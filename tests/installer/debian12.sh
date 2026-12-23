@@ -41,6 +41,7 @@ fi
 
 cli=/tmp/dev/bin/kscript
 needs /tmp/dev/bin/kscript-fmt
+needs /tmp/dev/bin/kscript-css
 case $("$cli" fmt hello.kscript --env dev) in *'echo 21 + 21'*) ;; *) echo 'The formatter did not run' >&2; exit 1 ;; esac
 "$cli" build hello.kscript --out hello
 needs hello

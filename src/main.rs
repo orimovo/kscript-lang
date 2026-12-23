@@ -114,6 +114,7 @@ const COMMANDS: &[&str] = &[
     "debug",
     "test",
     "check",
+    "css",
     "explain",
     #[cfg(not(feature = "ide"))]
     "fmt",
@@ -823,24 +824,48 @@ fn formatter(file: &str, json_mode: bool) -> Result<ExitCode> {
     };
     #[cfg(feature = "fmt")]
     {
-        // Never search the working directory, package paths or PATH for executable code.
-        let cli = env::current_exe().map_err(|_| unavailable())?;
-        let helper = cli.with_file_name(format!("kscript-fmt{}", env::consts::EXE_SUFFIX));
-        if !helper.symlink_metadata().is_ok_and(|meta| meta.is_file()) {
-            return Err(unavailable());
-        }
-        let status = std::process::Command::new(helper)
-            .arg(file)
-            .args(json_mode.then_some("--json"))
-            .status()
-            .map_err(|_| unavailable())?;
-        Ok(ExitCode::from(
-            status.code().and_then(|n| n.try_into().ok()).unwrap_or(1),
-        ))
+        sibling("kscript-fmt", &[file.to_owned()], json_mode).ok_or_else(unavailable)
     }
     #[cfg(not(feature = "fmt"))]
     {
         let _ = (file, json_mode);
+        Err(unavailable())
+    }
+}
+
+/// Run a tool installed beside this CLI, or nothing when it is missing.
+#[cfg(any(feature = "fmt", feature = "css"))]
+fn sibling(name: &str, args: &[String], json_mode: bool) -> Option<ExitCode> {
+    // Never search the working directory, package paths or PATH for executable code.
+    let cli = env::current_exe().ok()?;
+    let helper = cli.with_file_name(format!("{name}{}", env::consts::EXE_SUFFIX));
+    if !helper.symlink_metadata().is_ok_and(|meta| meta.is_file()) {
+        return None;
+    }
+    let status = std::process::Command::new(helper)
+        .args(args)
+        .args(json_mode.then_some("--json"))
+        .status()
+        .ok()?;
+    Some(ExitCode::from(
+        status.code().and_then(|n| n.try_into().ok()).unwrap_or(1),
+    ))
+}
+
+fn stylesheets(args: &[String], json_mode: bool) -> Result<ExitCode> {
+    let unavailable = || {
+        diagnostic(
+            "KS_CSS_UNAVAILABLE",
+            "Install the CLI and kscript-css together with the css feature.",
+        )
+    };
+    #[cfg(feature = "css")]
+    {
+        sibling("kscript-css", args, json_mode).ok_or_else(unavailable)
+    }
+    #[cfg(not(feature = "css"))]
+    {
+        let _ = (args, json_mode);
         Err(unavailable())
     }
 }
@@ -945,7 +970,6 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         terminal::result(&args, &value, human);
         return Ok(ExitCode::SUCCESS);
     }
-    #[cfg(any(feature = "testing", feature = "host"))]
     let implicit = env::var_os("KSCRIPT_ENV").is_none() && !args.iter().any(|s| s == "--env");
     let environment = if named {
         "prod"
@@ -1068,6 +1092,15 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             ));
         }
         return formatter(file, json_mode);
+    }
+    if let [name, rest @ ..] = args.as_slice()
+        && name == "css"
+    {
+        // As make and test: only a chosen production environment is refused.
+        if environment == "prod" && !implicit {
+            return Err(failure("KS_TOOL_ENVIRONMENT"));
+        }
+        return stylesheets(rest, json_mode);
     }
     #[cfg(feature = "docs")]
     if let [name, rest @ ..] = args.as_slice() {

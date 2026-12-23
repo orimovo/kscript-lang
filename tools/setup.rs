@@ -27,6 +27,11 @@ const FORMATTER: &str = if cfg!(windows) {
 } else {
     "kscript-fmt"
 };
+const STYLES: &str = if cfg!(windows) {
+    "kscript-css.exe"
+} else {
+    "kscript-css"
+};
 const CATALOG: &str = "kscript-libraries-v1.json";
 const EXTENSION: &str = "kscript-ide.vsix";
 // A signed catalogue release adds its index and signature beside it.
@@ -67,7 +72,7 @@ fn check_destination(bin: &Path) -> Result<bool> {
         let name = entry.file_name();
         if linked(&meta)
             || !meta.is_file()
-            || ![MARKER, CLI, FORMATTER, EXTENSION, CATALOG, INDEX, SIGNATURE]
+            || ![MARKER, CLI, FORMATTER, STYLES, EXTENSION, CATALOG, INDEX, SIGNATURE]
                 .iter()
                 .any(|n| name == *n)
         {
@@ -222,6 +227,14 @@ fn verify(stage: &Path) -> Result<Option<String>> {
         != r#"{"result":{"formatted":"echo 21 + 21"},"schemaVersion":1}"#
     {
         return Err("Unexpected KScript formatter result".into());
+    }
+    #[cfg(not(production))]
+    if probe(stage, STYLES, "--version", "dev")
+        .map_err(|e| format!("Verifying kscript-css failed: {e}"))?
+        .trim()
+        != format!("kscript-css {VERSION}")
+    {
+        return Err("Unexpected kscript-css version".into());
     }
     #[cfg(not(production))]
     let tag = probe(stage, CLI, "--verify-libraries", "dev")?;
@@ -401,6 +414,7 @@ fn install_with(
             || [CATALOG, EXTENSION, FORMATTER]
                 .iter()
                 .any(|name| bin.join(name).is_file() == PRODUCTION)
+            || PRODUCTION && bin.join(STYLES).is_file()
             || marker.metadata()?.len() != expected.len() as u64
             || fs::read_to_string(marker)? != expected
             || !version::Version::parse(VERSION)?
@@ -415,6 +429,8 @@ fn install_with(
     executable(&stage.join(CLI), include_bytes!(env!("KSCRIPT_CLI")))?;
     #[cfg(not(production))]
     executable(&stage.join(FORMATTER), include_bytes!(env!("KSCRIPT_FMT")))?;
+    #[cfg(not(production))]
+    executable(&stage.join(STYLES), include_bytes!(env!("KSCRIPT_CSS")))?;
     #[cfg(not(production))]
     let assets = assets.or_else(|| upgrade_from.map(|_| (bin.join(CATALOG), bin.join(EXTENSION))));
     #[cfg(not(production))]
@@ -645,8 +661,9 @@ mod tests {
             fs::read_to_string(bin.join(MARKER))?,
             format!("{VERSION}\n")
         );
-        assert_eq!(fs::read_dir(&bin)?.count(), if PRODUCTION { 2 } else { 5 });
+        assert_eq!(fs::read_dir(&bin)?.count(), if PRODUCTION { 2 } else { 6 });
         assert_eq!(bin.join(FORMATTER).exists(), !PRODUCTION);
+        assert_eq!(bin.join(STYLES).exists(), !PRODUCTION);
         assert_eq!(bin.join(EXTENSION).exists(), !PRODUCTION);
         assert_eq!(bin.join(CATALOG).exists(), !PRODUCTION);
         assert!(!root.0.join(".kscript-setup").exists());
@@ -676,6 +693,8 @@ mod tests {
             fs::remove_file(bin.join(FORMATTER))?;
             assert!(upgrade("0.0.1").is_err());
             fs::write(bin.join(FORMATTER), "old")?;
+            // An install from before kscript-css upgrades and gains it.
+            fs::remove_file(bin.join(STYLES))?;
             let catalogue = bin.join(CATALOG);
             let mut bytes = fs::read(&catalogue)?;
             fs::write(&catalogue, "corrupt")?;
@@ -691,6 +710,7 @@ mod tests {
         upgrade("0.0.1")?;
         assert_eq!(fs::read_to_string(marker)?, format!("{VERSION}\n"));
         assert_eq!(catalogue, fs::read(bin.join(CATALOG)).ok());
+        assert_eq!(bin.join(STYLES).exists(), !PRODUCTION);
         assert!(!root.0.join(".kscript-setup").exists());
         Ok(())
     }

@@ -20,6 +20,11 @@ name = "kscript-fmt"
 path = "src/bin/kscript-fmt.rs"
 required-features = ["fmt"]
 
+[[bin]]
+name = "kscript-css"
+path = "src/bin/kscript-css.rs"
+required-features = ["css"]
+
 [dependencies]
 kscript-meter = { path = "meter" }
 serde_json = "1.0"
@@ -57,6 +62,7 @@ default = []
 parallel-exec = []
 fast-build = []
 fmt = []
+css = []
 mcp = ["dep:ed25519-dalek"]
 stats_alloc = ["dep:stats_alloc"]
 lsp = ["dep:ed25519-dalek"]
@@ -64,4 +70,4 @@ host = ["dep:socket2", "dep:ed25519-dalek"]
 debug = ["lsp"]
 docs = ["lsp", "host"]
 testing = []
-ide = ["lsp", "docs", "fmt", "testing", "dep:ctrlc", "dep:rawzip"]
+ide = ["lsp", "docs", "fmt", "css", "testing", "dep:ctrlc", "dep:rawzip"]

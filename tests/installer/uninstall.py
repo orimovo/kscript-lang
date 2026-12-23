@@ -82,7 +82,8 @@ class Uninstall(unittest.TestCase):
         self.cli.write_bytes(b"managed CLI")
         if not production:
             formatter = "kscript-fmt.exe" if POWERSHELL else "kscript-fmt"
-            for name in (formatter, dist.CATALOG.name, dist.VSIX):
+            styles = "kscript-css.exe" if POWERSHELL else "kscript-css"
+            for name in (formatter, styles, dist.CATALOG.name, dist.VSIX):
                 (self.bin / name).write_bytes(b"managed asset")
 
     def test_both_profiles_and_repeat_removal(self):

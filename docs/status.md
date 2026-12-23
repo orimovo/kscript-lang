@@ -68,6 +68,7 @@ The [language example](../examples/language.kscript) exercises functions, recurs
 | `describe FILE`, `explain FILE`, `tree FILE` | Inspect symbols or the module graph. `describe` without a file returns the catalogue. |
 | `complete FILE OFFSET` | Suggest fields, methods, exports and arguments. Simple receivers follow parameters, prior locals, branches and shadowing. General expression inference remains open. |
 | `fmt FILE --env ci` | Dispatch the separately installed `kscript-fmt` executable. Also available in dev and local environments. |
+| `css [PATH] --out DIR --var name=value` | Dispatch the separately installed `kscript-css` executable to compile [`.ks.css` and `.ks.scss`](language.md#stylesheets-kscript-css). Not in prod. |
 | `mcp --env dev` | Serve the offline catalogue with the optional [MCP library](llm.md#use-the-offline-catalogue). |
 | `make app DIR`, `lib get --omit=local` | Generate an app with labelled tools or select libraries for this directory. See [package profiles](packages.md#choose-libraries-by-label). |
 | `make route Status`, `make env Staging` | Generate a [standalone route or a deployment target](scaffolding.md#generate-routes-and-environments). |

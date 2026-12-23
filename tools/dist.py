@@ -18,6 +18,7 @@ VERSION = re.search(r'^version = "([^"]+)"', (ROOT / "Cargo.toml").read_text(), 
 EXE = ".exe" if os.name == "nt" else ""
 CLI = "kscript" + EXE
 FORMATTER = "kscript-fmt" + EXE
+STYLES = "kscript-css" + EXE
 VSIX = "kscript-ide.vsix"
 CATALOG = ROOT / "target" / "kscript-libraries-v1.json"
 EXTENSION = ROOT / "target" / VSIX
@@ -43,7 +44,7 @@ def binaries(production):
         return (CLI,)
     check_release_catalogue()
     signed = (INDEX.name, SIGNATURE.name) if signed_catalogue() else ()
-    return (CLI, FORMATTER, VSIX, CATALOG.name, *signed)
+    return (CLI, FORMATTER, STYLES, VSIX, CATALOG.name, *signed)
 
 
 def check_release_catalogue():
@@ -107,6 +108,8 @@ def verify_profile(stage, production):
         sample.unlink()
         if result != {"schemaVersion": 1, "result": {"formatted": "echo 21 + 21"}}:
             raise ValueError("Unexpected KScript formatter result")
+        if run(STYLES, "--version").strip() != f"kscript-css {VERSION}".encode("ascii"):
+            raise ValueError("Unexpected kscript-css version")
 
 
 def package(bin_dir, production):
@@ -138,7 +141,8 @@ def setup(bin_dir, dest, production, target=None):
     if production:
         flags.extend(["--cfg", "production"])
     env = dict(os.environ, KSCRIPT_RELEASE_CATALOG=str(CATALOG), KSCRIPT_IDE_VSIX=str(EXTENSION), KSCRIPT_CLI=str((bin_dir / CLI).resolve()),
-               KSCRIPT_FMT=str((bin_dir / FORMATTER).resolve()), KSCRIPT_VERSION=VERSION)
+               KSCRIPT_FMT=str((bin_dir / FORMATTER).resolve()),
+               KSCRIPT_CSS=str((bin_dir / STYLES).resolve()), KSCRIPT_VERSION=VERSION)
     if not production and signed_catalogue():
         flags.extend(["--cfg", "signed_catalogue"])
         env.update(KSCRIPT_RELEASE_INDEX=str(INDEX), KSCRIPT_RELEASE_SIGNATURE=str(SIGNATURE))

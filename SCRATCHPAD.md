@@ -370,6 +370,23 @@ Paired branches `feat/deploy-provider-powers` (here) and `feat/deploy-container-
 | The stack of deep calls stayed with a small process | Fixed: `stacks_take_a_small_part_of_a_small_budget`, `calls_without_end_fail_only_their_request` |
 | Requests that waited for memory could keep every worker from small ones | Fixed: `a_wait_for_memory_does_not_keep_the_last_worker` |
 
+### CSS-1 · `kscript css`, security review · Open
+
+23 December · Compiler maintainers, branch `feat/kscript-css`. New input parser and file writer: [css.rs](src/css.rs), [kscript-css.rs](src/bin/kscript-css.rs), [rules](docs/security.md#stylesheet-values), [tests](tests/stylesheets.rs). Author's tests ran on macOS only. No independent review yet.
+
+| Reviewer checks |
+| --- |
+| The scanner and a browser agree on strings, comments, escapes, unquoted `url(`, brackets and newlines, so no slot is classified in the wrong place |
+| SCSS: `//` comments, `#{...}` inside strings and `url()`, nested quotes, and author text that could hide a `url(` |
+| No value passes `safe_value`, the name check or the media check that can load a resource, end a declaration or `<style>`, or open a comment, including values joined with adjacent text or another slot |
+| A quoted font name as a relative address in a property that takes a string |
+| Property name versus value: `:` handling, `--` names, `var()` names, Sass maps and `@include` |
+| Paths: linked sources, targets and folders, `..` in inputs, `--out` inside or above the input, case-folding clashes, the temporary file, races |
+| Limits: 256 KiB source, 1 KiB value, 1,024 values, 4 MiB output, folder depth and entries |
+| Dispatch and release: sibling only, `KSCRIPT_ENV`, setup upgrade from an install without `kscript-css`, uninstall |
+
+Pre-existing on `main` (6db49c78), not from this change: `a_run_is_charged_for_what_it_holds_and_nothing_beside_it` and `scoped_navigation_resolves_only_eligible_exports` fail on macOS with `--all-features`.
+
 ### PAGE-1 · `<k:page>` and `let` lines in views, security review · Done
 
 23 December · Compiler maintainers. The independent review passed kscript-lang #293 and #294 and kscript-libraries #140, with three low findings, all fixed. See [the rules](docs/language.md#the-document-of-a-page) and [the guard](docs/security.md#html-from-view-declarations).
