@@ -27,7 +27,7 @@ impl Project {
         let root = std::env::temp_dir()
             .canonicalize()
             .unwrap()
-            .join(format!("ks-rules-{}-{name}", std::process::id()));
+            .join(format!("ks-value-rules-{}-{name}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("orm.kscript"), orm).unwrap();
         Self(root)

@@ -93,6 +93,22 @@ def check_feature_tests(workflow):
         raise ValueError(f"{workflow.name} must run --bins --tests with the host features, without --test")
 
 
+def check_test_modules(tests, manifest):
+    """The one integration test binary holds every test file.
+
+    Cargo no longer finds them by itself, so a file that tests/main.rs does not
+    declare would never run.
+    """
+    if not re.search(r"(?m)^autotests = false$", manifest.read_text(encoding="utf-8")):
+        raise ValueError("Cargo.toml must keep autotests = false")
+    main = (tests / "main.rs").read_text(encoding="utf-8")
+    declared = set(re.findall(r"(?m)^mod (\w+);$", main))
+    found = {path.stem for path in tests.glob("*.rs")} - {"main"}
+    found |= {path.parent.name for path in tests.glob("*/mod.rs")}
+    if found != declared:
+        raise ValueError(f"tests/main.rs must declare every test file: {sorted(found ^ declared)}")
+
+
 def check_rust_cache(workflows):
     """rust-cache must leave Cargo's bin directory alone.
 
@@ -135,6 +151,7 @@ def main():
     check_catalogue_pins(ROOT / ".github/workflows")
     check_feature_tests(ROOT / ".github/workflows/ci.yml")
     check_rust_cache(ROOT / ".github/workflows")
+    check_test_modules(ROOT / "tests", ROOT / "Cargo.toml")
     check_suggestions((ROOT / "SUGGESTIONS.md").read_text(encoding="utf-8"))
     index = (ROOT / "README.md").read_text(encoding="utf-8")
     chapters = sorted((ROOT / "docs").rglob("*.md"))

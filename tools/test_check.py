@@ -2,7 +2,7 @@ import tempfile
 from pathlib import Path
 import unittest
 
-from check import check_catalogue_pins, check_doc, check_feature_tests, check_rust_cache, check_suggestions
+from check import check_catalogue_pins, check_doc, check_feature_tests, check_rust_cache, check_suggestions, check_test_modules
 
 
 class MarkdownChecks(unittest.TestCase):
@@ -63,6 +63,24 @@ class FeatureTestChecks(unittest.TestCase):
                 workflow.write_text(offline + step + broken + "\n", encoding="utf-8")
                 with self.subTest(broken), self.assertRaises(ValueError):
                     check_feature_tests(workflow)
+
+
+class TestModuleChecks(unittest.TestCase):
+    def test_every_test_file_is_declared(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tests = Path(tmp)
+            manifest = tests / "Cargo.toml"
+            manifest.write_text("autotests = false\n", encoding="utf-8")
+            (tests / "main.rs").write_text("mod first;\n", encoding="utf-8")
+            (tests / "first.rs").write_text("", encoding="utf-8")
+            check_test_modules(tests, manifest)
+            (tests / "second.rs").write_text("", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                check_test_modules(tests, manifest)
+            (tests / "second.rs").unlink()
+            manifest.write_text("", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                check_test_modules(tests, manifest)
 
 
 class RustCacheChecks(unittest.TestCase):

@@ -106,9 +106,9 @@ jobs:
       - name: Run the catalogue tests
         run: >-
           cargo test --locked --no-fail-fast --features host,lsp,mcp,fmt,debug,ide,fast-build
-          --test catalogue --test projects --test update --test lsp --test mcp --test debug
-          --test commands --test cli --test profiles --test service_workers --test block_editor
-          --test io --test process --test connect --test fast_build
+          --test it --
+          catalogue:: projects:: update:: lsp:: mcp:: debug:: commands::
+          cli:: profiles:: service_workers:: block_editor:: io:: process:: connect:: fast_build::
       - name: Run the first application guide
         run: python3 -B tests/installer/guide.py target/debug/kscript
 

@@ -1,4 +1,4 @@
-mod support;
+use crate::support;
 use serde_json::Value;
 use std::process::Command;
 
@@ -1265,7 +1265,7 @@ mod protocol {
         let root = std::env::temp_dir()
             .canonicalize()
             .unwrap()
-            .join(format!("ks-{label}-{}", std::process::id()));
+            .join(format!("ks-lsp-{label}-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let path = root
             .to_str()

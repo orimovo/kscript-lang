@@ -4,7 +4,7 @@ Run the [example](main.kscript) and [integration tests](../../tests/mathlib.rs) 
 
 ```sh
 cargo run --locked -- run examples/mathlib/main.kscript --locked
-cargo test --locked --test mathlib
+cargo test --locked --test it mathlib::
 ```
 
 To reuse the [library](packages/integer-math/src/index.kscript), copy `packages/integer-math` into your project, add the dependency from [kscript.json](kscript.json) and run `kscript lock main.kscript`. The package needs no host permissions or dependencies.

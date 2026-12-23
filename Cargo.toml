@@ -14,6 +14,12 @@ default-run = "kscript"
 version = "0.15.0"
 edition = "2024"
 publish = false
+# One test binary: see tests/main.rs.
+autotests = false
+
+[[test]]
+name = "it"
+path = "tests/main.rs"
 
 [[bin]]
 name = "kscript-fmt"

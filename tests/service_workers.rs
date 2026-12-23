@@ -1,6 +1,6 @@
 #![cfg(feature = "host")]
 
-mod support;
+use crate::support;
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
