@@ -8,6 +8,8 @@ from tempfile import TemporaryDirectory
 import unittest
 
 import site_deploy
+import site_versions
+from test_site_versions import extension, sums
 
 ROOT = site_deploy.ROOT
 
@@ -37,10 +39,47 @@ class SiteDeploy(unittest.TestCase):
             # One configuration, the one that tools/test_site_nginx.py runs.
             self.assertEqual((output / "nginx.conf").read_bytes(), (ROOT / site_deploy.NGINX).read_bytes())
 
+    def test_the_newest_version_has_its_files_and_latest_is_the_same_one(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            pages, source = root / "pages", root / "releases"
+            pages.mkdir()
+            (pages / "index.html").write_text("home", encoding="utf-8")
+            count = iter(range(100))
+
+            def stage(native=True):
+                return site_deploy.stage(ROOT, root / f"out{next(count)}", catalogue(root, "0.3.0"), pages, native)
+
+            stage(native=False)
+            with self.assertRaises(ValueError):
+                stage()
+            vsix = extension()
+            for name, data in ((site_versions.EXTENSION, vsix), (site_versions.SUMS, sums(vsix))):
+                path = source / "0.14.0" / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            for url, data in site_versions.pages(source).items():
+                path = pages / url[1:]
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            staged = stage()
+            for name in ("v/index.json", "v/0.14.0/SHA256SUMS", "v/latest/kscript-ide.vsix"):
+                self.assertEqual((staged / "site" / name).read_bytes(), (pages / name).read_bytes())
+            for name in ("v/0.14.0/SHA256SUMS", "v/latest/SHA256SUMS", "v/latest/languages/package.json"):
+                kept = (pages / name).read_bytes()
+                (pages / name).write_bytes(b"other")
+                with self.assertRaises(ValueError, msg=name):
+                    stage(native=False)
+                (pages / name).unlink()
+                with self.assertRaises(OSError, msg=name):
+                    stage(native=False)
+                (pages / name).write_bytes(kept)
+            stage()
+
     def test_the_image_and_mounts_are_where_nginx_looks(self):
         nginx = (ROOT / site_deploy.NGINX).read_text(encoding="utf-8")
         text = (ROOT / "site/deploy/environments.kscript").read_text(encoding="utf-8")
-        roots = set(re.findall(r"^\s*root (\S+);", nginx, re.M))
+        roots = set(re.findall(r"^\s*root (/\S+);", nginx, re.M))
         self.assertEqual(len(roots), 2)
         pages = re.search(r'"([^"]+)": "site"', text)[1]
         self.assertIn(pages, roots)
@@ -71,6 +110,7 @@ class SiteDeploy(unittest.TestCase):
         self.assertIn("github.event_name == 'push'", condition)
         self.assertEqual(condition.count("vars.DOCS_DEPLOY"), 3)
         self.assertIn("environment:", job)
+        self.assertIn('[ "${GITHUB_REF_TYPE}" = tag ] && args+=(--native)', job)
         before, last = job.split("- name: Deploy\n")
         self.assertNotIn("secrets.", before)
         self.assertEqual(set(re.findall(r"secrets\.(\w+)", last)), {"DEPLOY_HOST", "DEPLOY_SSH_KEY", "DEPLOY_KNOWN_HOSTS"})

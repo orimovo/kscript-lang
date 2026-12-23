@@ -73,7 +73,7 @@ The [documentation workflow](../.github/workflows/docs.yml) builds pull requests
 
 [deploy/environments.kscript](deploy/environments.kscript) names the two targets, and [nginx/nginx.conf](nginx/nginx.conf) goes into the image with the pages. [site_deploy.py](../tools/site_deploy.py) stages both with the built site and `kscript/server` from the pinned catalogue. After a change to the targets, or a new `kscript/server`, run `python3 -B tools/site_deploy.py --refresh-lock` with `KSCRIPT_CLI` and `KSCRIPT_CATALOG` set, and review the lock.
 
-The server keeps `v` (release files) and `docs` (older versions) beside the deployment. nginx serves them read-only, and a deployment never writes them. The production target takes over from the C# site in the same folder: its two containers are stopped and kept under the name `NAME-before-kscript`, and start again if the first release fails.
+The native files under [`/v/`](#files-for-editors) are in the image. [site_deploy.py](../tools/site_deploy.py) stops when `/v/index.json` names a version without its files, or `/v/latest/` is another one. For production (`--native`) it also stops when there is no native index. The server keeps `v` (the C# release files) and `docs` (older versions) beside the deployment. nginx serves them read-only, and a deployment never writes them. The production target takes over from the C# site in the same folder: its two containers are stopped and kept under the name `NAME-before-kscript`, and start again if the first release fails.
 
 What the owner sets up once for each target:
 

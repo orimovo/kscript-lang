@@ -222,7 +222,10 @@ jobs:
         run: |
           [ ! -d target/i18n/site ] || cp -R target/i18n/site/. target/site/
           [ ! -d target/i18n/docs ] || cp -R target/i18n/docs/. target/site/docs/
-          python3 -B tools/site_deploy.py
+          args=()
+          # Production never goes out while "latest" is still a C# release.
+          [ "${GITHUB_REF_TYPE}" = tag ] && args+=(--native)
+          python3 -B tools/site_deploy.py "${args[@]}"
       - name: Deploy
         working-directory: target/site-deploy
         env:

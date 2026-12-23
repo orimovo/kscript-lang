@@ -12,6 +12,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from docs_site import checked_file
+import site_versions
 
 ROOT = Path(__file__).resolve().parents[1]
 INPUTS = ("environments.kscript",)
@@ -33,10 +34,29 @@ def package(catalogue):
     return {name: files[f"kscript-server/{name}"] for name in PACKAGE}
 
 
-def stage(root, output, catalogue, pages):
+def check_releases(pages, native):
+    """The newest version in /v/index.json has its files, and /v/latest/ holds the same ones. A site
+    without an index leaves the server's own in place, which `native` refuses."""
+    index = pages / "v/index.json"
+    if not index.is_file():
+        if native:
+            raise ValueError("The site has no native /v/index.json. The release needs its editor extension")
+        return
+    newest = json.loads(index.read_bytes())["latest"]
+    if not site_versions.VERSION.fullmatch(newest):
+        raise ValueError("Unexpected latest version in /v/index.json")
+    sums, extension = ((pages / "v" / newest / name).read_bytes() for name in (site_versions.SUMS, site_versions.EXTENSION))
+    for name, data in site_versions.release(sums, extension).items():
+        for folder in (newest, "latest"):
+            if (pages / "v" / folder / name).read_bytes() != data:
+                raise ValueError(f"/v/{folder}/{name} is not the file of {newest}")
+
+
+def stage(root, output, catalogue, pages, native=False):
     sources = package(catalogue)
     if not (pages / "index.html").is_file():
         raise ValueError("Build the site first with tools/docs_site.py")
+    check_releases(pages, native)
     output.mkdir(parents=True)
     for name in INPUTS + PINNED:
         shutil.copyfile(checked_file(root, root / "site/deploy" / name), output / name)
@@ -67,6 +87,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "target/site-deploy")
     parser.add_argument("--pages", type=Path, default=ROOT / "target/site")
+    parser.add_argument("--native", action="store_true", help="refuse a site whose latest release files are not native")
     parser.add_argument("--refresh-lock", action="store_true")
     options = parser.parse_args()
     catalogue = os.environ.get("KSCRIPT_CATALOG", ROOT / "target/kscript-libraries-v1.json")
@@ -74,4 +95,4 @@ if __name__ == "__main__":
         cli = Path(os.environ.get("KSCRIPT_CLI", ROOT / "target/debug/kscript")).resolve()
         refresh_lock(ROOT, cli, catalogue)
     else:
-        print(stage(ROOT, options.output.absolute(), catalogue, options.pages))
+        print(stage(ROOT, options.output.absolute(), catalogue, options.pages, options.native))
