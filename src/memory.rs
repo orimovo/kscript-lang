@@ -338,6 +338,7 @@ pub fn aside<T>(change: impl FnOnce() -> T) -> T {
     result
 }
 
+/// What a block of `bytes` counts for, but for what the allocator rounds up.
 fn block(bytes: usize) -> isize {
     bytes as isize
         + if bytes > 0 {
