@@ -66,7 +66,8 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-        run: rm -rf target/releases && python3 -B tools/site_releases.py --fetch --output target/releases
+        # The build cache can restore a pruned target/release-files, which only a later step on main and tags rebuilds.
+        run: rm -rf target/releases target/release-files && python3 -B tools/site_releases.py --fetch --output target/releases
       # Not optional: an index without the native releases would leave editors on C#.
       - name: The files editors read for each release
         if: steps.library.outputs.present == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v'))
