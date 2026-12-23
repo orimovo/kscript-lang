@@ -169,6 +169,18 @@ class NativeRendering(unittest.TestCase):
         self.assertEqual(files["/docs/versions.json"], files[snapshot + "versions.json"])
         self.assertFalse(any(url.startswith("/v/") for url in files))
 
+    def test_the_native_releases_decide_the_latest_version(self):
+        with TemporaryDirectory() as folder:
+            data = Path(folder)
+            (data / "releases.txt").write_text("0.13.0|2026-12-22|December 22, 2026|1\n0.2.0|2026-12-01|December 1, 2026|1\n", encoding="utf-8")
+            for v in ("0.13.0", "0.2.0"):
+                (data / f"files-{v}.txt").write_text("", encoding="utf-8")
+                (data / f"notes-{v}.md").write_text("A thing\n", encoding="utf-8")
+            built = site.build(releases=data)
+        self.assertEqual(json.loads(built["/v/index.json"]), {"latest": "0.13.0", "versions": ["0.2.0", "0.13.0"]})
+        self.assertEqual(json.loads(built["/docs/versions.json"])["latest"], "0.13.0")
+        self.assertNotIn("/v/index.json", self.files)
+
 
 if __name__ == "__main__":
     unittest.main()
