@@ -28,6 +28,7 @@ import tempfile
 import threading
 import time
 from urllib.parse import quote, urlencode
+import uuid
 
 APP = Path(__file__).resolve().parent / "app"
 SUFFIX = ".exe" if os.name == "nt" else ""
@@ -36,7 +37,8 @@ ORIGIN = "https://" + HOST
 FORM = "application/x-www-form-urlencoded"
 LIBRARIES = "auth html http json middleware orm policy query router routes service socket sql view web".split()
 LISTEN, SERVICE = {"routes", "socket"}, {"auth", "orm", "sql"}
-SECRET = "outside-the-public-folder"
+# In every file that must not be served. Random, so a reply holds it only by reading one.
+MARKER = uuid.uuid4().hex
 # The request deadline of the host, and what a busy CI machine may add to it.
 DEADLINE, SLACK = 5, 4
 
@@ -71,8 +73,8 @@ def project(catalog, folder):
     public = folder / "public"
     public.mkdir()
     (public / "app.css").write_text("body{}", encoding="utf-8")
-    (public / ".env").write_text(SECRET, encoding="utf-8")
-    (folder / "secret.txt").write_text(SECRET, encoding="utf-8")
+    (public / ".env").write_text(MARKER, encoding="utf-8")
+    (folder / "secret.txt").write_text(MARKER, encoding="utf-8")
     return folder
 
 
@@ -344,7 +346,7 @@ def files_outside_the_public_folder_are_not_served(site):
                  "../server.log", "a" * 5000]:
         reply = site.get("/static/" + path)
         assert reply.status in (400, 404, 414), (path, reply.status)
-        assert SECRET.encode() not in reply.body, path
+        assert MARKER.encode() not in reply.body, path
     assert site.post("/static/app.css", b"{}").status == 405
 
 
