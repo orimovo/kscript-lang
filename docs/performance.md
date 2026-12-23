@@ -139,6 +139,14 @@ python3 -B tools/growth.py --kscript target/release/kscript --only 'list.map'
 python3 -B tools/deployed.py --kscript target/release/kscript --record
 ```
 
+### Updates in place
+
+A list or map method that gives a changed value reuses the object when nothing else holds it, and copies it otherwise. For `xs = xs->push(x)` and `r.xs = r.xs->push(x)` the VM and native code let go of the variable first, because the next instruction replaces it. This is safe only while a failure of the method, its type check or the store ends the program. Do not add a method to `updates` in [values.rs](../src/values.rs) whose failure `try` can catch.
+
+Each list and map keeps its rendered size and depth. A write through `make_mut` in [gc.rs](../src/gc.rs) forgets both, and the writer then states the new ones. A size that is too small would let a value pass the limits, so measure a value in the form it is stored. A checked list also keeps the element type and how many items hold it.
+
+A function that adds to a list it was given still copies once per call, since the caller holds the list too.
+
 ## Nightly performance requests
 
 The [benchmark agent](../benchmarks/agent.py) runs [nightly at 03:37 UTC and on demand](../.github/workflows/competition.yml). It checks output before accepting a time. Seven workloads compare the VM and standalone executable with Go and PHP. They cover startup, two integer loop sizes, repeated text extraction, validated IDs, a dependent integer recurrence and the same text operation with changing indices. The latter two controls preserve dependencies between iterations, so a fixed range sum or a short repeating input cannot stand in for general execution. The runner alternates the order and records versions, source hashes, raw samples, medians and p95. Build time, HTTP and long-running server memory require their own experiments.

@@ -183,6 +183,22 @@ impl Ranges {
     }
 }
 
+/// Where the value just made goes, when the next instructions only check it
+/// and store it: a local and the number of keys under it. A failed check or
+/// store ends the program, even inside `try`, so nothing reads the local in
+/// between. `Boundary` is not listed because its failure can be caught.
+pub(crate) fn destination(next: &[Op]) -> Option<(usize, usize)> {
+    let next = match next {
+        [Op::Cast(_) | Op::Refine(..), rest @ ..] => rest,
+        _ => next,
+    };
+    match *next.first()? {
+        Op::Store(slot) => Some((slot, 0)),
+        Op::SetPath(slot, keys) => Some((slot, keys)),
+        _ => None,
+    }
+}
+
 impl Program {
     pub fn run(&self) -> Result<String, Fault> {
         let mut output = String::new();
@@ -555,10 +571,25 @@ impl Program {
                     continue;
                 }
                 Raise => raise!(runtime::exception(pop!())?, "KS_THROW"),
-                Method(k, n) => match runtime::method(&mut stack, &strings[k], n) {
-                    Err(code) if code == "KS_TYPE" => raise!(runtime::type_error(), "KS_TYPE"),
-                    other => other?,
-                },
+                Method(k, n) => {
+                    // A debugger may show the variable before it is stored.
+                    if !observed
+                        && let Some((slot, keys)) = destination(&ops[f.pc..])
+                        && crate::values::updates(&strings[k], n)
+                    {
+                        let local = &mut locals[f.base + slot];
+                        match keys {
+                            0 => runtime::release(&stack, n, local),
+                            _ => local.release_path(&stack, n, keys),
+                        }
+                    }
+                    match runtime::method(&mut stack, &strings[k], n) {
+                        Err(code) if code == "KS_TYPE" => {
+                            raise!(runtime::type_error(), "KS_TYPE")
+                        }
+                        other => other?,
+                    }
+                }
                 Unary(k) => pop!().unary(&strings[k])?,
                 AddInt | SubInt | MulInt => {
                     let (Val::Int(rhs), Val::Int(lhs)) = (pop!(), pop!()) else {
