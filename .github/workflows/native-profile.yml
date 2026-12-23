@@ -5,6 +5,9 @@ on:
     branches: [feat/native-cpu-profile]
 permissions:
   contents: read
+env:
+  # The version in rust-toolchain.toml, also outside the checkout.
+  RUSTUP_TOOLCHAIN: 1.91.1
 concurrency:
   group: native-profile
   cancel-in-progress: true
@@ -21,7 +24,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - run: rustup target add x86_64-unknown-linux-musl
+      - run: rustup toolchain install 1.91.1 --profile minimal --target x86_64-unknown-linux-musl
       - name: CLI sizes
         if: matrix.part == 'sizes'
         run: |
