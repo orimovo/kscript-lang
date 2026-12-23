@@ -1,5 +1,5 @@
 #![cfg(feature = "ide")]
-mod support;
+use crate::support;
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf, process::Command};
 struct Project(PathBuf, Option<PathBuf>);

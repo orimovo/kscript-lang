@@ -9,7 +9,7 @@ struct Project(PathBuf);
 impl Project {
     fn new() -> Self {
         let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
-            "ks-guards-{}-{:?}",
+            "ks-lazy-guards-{}-{:?}",
             std::process::id(),
             std::thread::current().id()
         ));

@@ -143,16 +143,16 @@ jobs:
         shell: bash
         run: |
           unset KSCRIPT_CATALOG
-          cargo nextest run --locked --no-fail-fast --partition hash:${{ matrix.shard }}/6 --features host,lsp,mcp,fmt,debug,ide,fast-build --test catalogue --test projects --test update --test lsp --test mcp --test debug --test commands
+          cargo nextest run --locked --no-fail-fast --partition hash:${{ matrix.shard }}/6 --features host,lsp,mcp,fmt,debug,ide,fast-build --test it -E 'test(/^(catalogue|projects|update|lsp|mcp|debug|commands)::/)'
       # Every target, never a list of names, so a feature-gated test file cannot
       # be left out. tools/check.py holds this step to that.
       - env:
           KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
         run: cargo nextest run --locked --no-fail-fast --partition hash:${{ matrix.shard }}/6 --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
       - if: matrix.shard == 6
-        run: cargo nextest run --locked --features fmt --test formatter
+        run: cargo nextest run --locked --features fmt --test it -E 'test(/^formatter::/)'
       - if: matrix.shard == 6
-        run: cargo nextest run --locked --features parallel-exec,host --bin kscript --test parallel --test parallel_reads
+        run: cargo nextest run --locked --features parallel-exec,host --bin kscript --test it -E 'kind(bin) | test(/^(parallel|parallel_reads)::/)'
       - if: matrix.shard == 6
         run: cargo run --locked -- check examples/copy.kscript --json
       - if: matrix.shard == 6

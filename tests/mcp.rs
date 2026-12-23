@@ -1,4 +1,4 @@
-mod support;
+use crate::support;
 use serde_json::Value;
 #[cfg(feature = "mcp")]
 use serde_json::json;

@@ -171,19 +171,25 @@ fn main() {
         assert_eq!(host, target, "Unsupported fast-build target");
     }
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    templates(&out, &target, false, discard.as_deref());
-    if env::var_os("CARGO_FEATURE_HOST").is_some() {
-        templates(&out, &target, true, discard.as_deref());
-        // The GNU developer distribution can also build a static Linux
-        // executable on request. Avoid musl allocator contention in the
-        // default host-enabled runtime when running several server workers.
-        if host != target {
-            let native = out.join("native");
-            std::fs::create_dir_all(&native).unwrap();
-            templates(&native, &host, true, discard.as_deref());
-            println!("cargo:rustc-cfg=fast_gnu_host");
+    // Each set of templates takes several seconds of rustc, on every change to
+    // src. The sets share no file, so they are built at the same time.
+    let discard = discard.as_deref();
+    std::thread::scope(|scope| {
+        scope.spawn(|| templates(&out, &target, false, discard));
+        if env::var_os("CARGO_FEATURE_HOST").is_some() {
+            scope.spawn(|| templates(&out, &target, true, discard));
+            // The GNU developer distribution can also build a static Linux
+            // executable on request. Avoid musl allocator contention in the
+            // default host-enabled runtime when running several server workers.
+            if host != target {
+                let native = out.join("native");
+                std::fs::create_dir_all(&native).unwrap();
+                println!("cargo:rustc-cfg=fast_gnu_host");
+                let (host, native_out) = (host.clone(), native);
+                scope.spawn(move || templates(&native_out, &host, true, discard));
+            }
         }
-    }
+    });
 }
 
 fn templates(out: &std::path::Path, target: &str, host: bool, discard: Option<&std::ffi::OsStr>) {
@@ -211,8 +217,10 @@ fn templates(out: &std::path::Path, target: &str, host: bool, discard: Option<&s
         assert!(status.success(), "Failed to build the KScript stream host");
         dir.join(target).join("image")
     } else {
-        compile_runtime(out, target, host);
-        out.to_owned()
+        let dir = out.join(if host { "rlib-host" } else { "rlib" });
+        std::fs::create_dir_all(&dir).unwrap();
+        compile_runtime(&dir, target, host);
+        dir
     };
     use image_codec::{INLINE, LIMIT, MARKER};
     use std::fs;
@@ -227,17 +235,17 @@ fn templates(out: &std::path::Path, target: &str, host: bool, discard: Option<&s
             ("large", LIMIT),
         ]
     };
-    for &(name, cap) in variants {
+    let template = |name: &str, cap: usize| {
         let app = out.join(format!("{name}.exe"));
-        let slot = out.join("capacity");
+        let slot = out.join(format!("{name}-capacity"));
         fs::write(slot.with_extension("rs"), cap.to_string()).unwrap();
         let mut command = Command::new(env::var_os("RUSTC").unwrap());
         let mut archive = std::ffi::OsString::from("ks_image=");
         archive.push(lib.join("libks_image.rlib"));
-        if lib != out {
+        if host && target.contains("-linux-") {
             command.arg("-L").arg(lib.join("deps"));
         } else {
-            command.arg("-L").arg(out);
+            command.arg("-L").arg(&lib);
         }
         command
             .env("KSCRIPT_SLOT", slot)
@@ -297,7 +305,13 @@ fn templates(out: &std::path::Path, target: &str, host: bool, discard: Option<&s
         bytes.extend_from_slice(&(index as u32).to_le_bytes());
         bytes.extend_from_slice(&(cap as u32).to_le_bytes());
         fs::write(out.join(name), bytes).unwrap();
-    }
+    };
+    std::thread::scope(|scope| {
+        for &(name, cap) in variants {
+            let template = &template;
+            scope.spawn(move || template(name, cap));
+        }
+    });
 }
 
 // The runtime forbids unsafe code. Only the allocator it links is compiled

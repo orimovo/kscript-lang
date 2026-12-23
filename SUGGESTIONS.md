@@ -104,7 +104,7 @@ Define cancellation at the host interface. Preserve cancellation before work sta
 | Change | [prune.rs](src/prune.rs) keeps the bodies and argument layouts reachable from the entry before the image is emitted |
 | Result | 400 unused functions: image 1,039,296 → 793,056 bytes, median peak RSS 2,179,072 → 1,867,776 (macOS arm64) |
 | Limits | Unused strings and rules stay. `kscript run` is unchanged. The issues app was not re-measured |
-| Reproduce | [Test](tests/fast_build.rs): `cargo test --features fast-build --test fast_build unused_functions`. [Measurement](docs/performance.md#unused-library-functions-in-applications) |
+| Reproduce | [Test](tests/fast_build.rs): `cargo test --features fast-build --test it fast_build::`. [Measurement](docs/performance.md#unused-library-functions-in-applications) |
 
 ## 8. Entropy-code the runtime sources embedded for native builds
 
