@@ -102,3 +102,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+# temporary: run every platform for #263
