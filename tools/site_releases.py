@@ -7,7 +7,10 @@
 The release list is data from outside the repository, so everything here is checked and rebuilt
 rather than copied: a tag must be vX.Y.Z, a file name plain, and every download link is built from
 the tag and the name, never taken from the API. DIR gets releases.txt (version|date|long date|
-pre-release), files-X.Y.Z.txt (label|name|size) and notes-X.Y.Z.md. Without releases the pages say so.
+pre-release), files-X.Y.Z.txt (label|name|size) and notes-X.Y.Z.md. The C# version's releases are
+kept apart, as earlier.txt, files-cs-X.Y.Z.txt and notes-cs-X.Y.Z.md, so they never decide which
+release is the latest. releases.json lists both, newest first, and is served at /assets/releases.json.
+Without releases the pages say so.
 """
 import argparse
 import json
@@ -18,6 +21,7 @@ from datetime import datetime
 from pathlib import Path
 
 REPO = "orimovo/kscript-lang"
+EARLIER = "orimovo/kscript"  # the C# version
 TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 NOTES_LIMIT = 8000  # kscript/markdown renders at most 8192 characters
@@ -49,52 +53,93 @@ def tidy(notes):
     notes = re.sub(r" by @[\w-]+ in https://github\.com/[^\s)]+/pull/\d+", "", notes)
     notes = re.sub(r"(?m)^\*\*Full Changelog\*\*:.*$", "", notes)
     notes = re.sub(r"(?m)^(#{1,5}) ", r"#\1 ", notes)
+    notes = re.sub(r"(?m)^\* ", "- ", notes)  # GitHub writes "*" lists, kscript/markdown reads "-"
     return notes.strip()[:NOTES_LIMIT]
 
 
-def convert(releases, output):
-    output.mkdir(parents=True, exist_ok=True)
-    rows = []
+def published(releases):
+    """The releases with a vX.Y.Z tag that are not drafts, with when each was published."""
     for release in releases:
         match = TAG.fullmatch(release.get("tag_name") or "")
-        if not match or release.get("draft"):
-            continue
+        if match and not release.get("draft"):
+            yield match, datetime.strptime(release["published_at"], "%Y-%m-%dT%H:%M:%SZ"), release
+
+
+def assets(release):
+    """The (name, size) of each release file the site lists."""
+    for asset in release.get("assets", []):
+        name = asset.get("name") or ""
+        if NAME.fullmatch(name) and not name.startswith("kscript-runtime-"):
+            yield name, int(asset.get("size", 0))
+
+
+def pages(releases, output, index, prefix):
+    """Write one repository's list and each release's files and notes."""
+    rows = []
+    for match, when, release in published(releases):
         version = ".".join(match.groups())
-        when = datetime.strptime(release["published_at"], "%Y-%m-%dT%H:%M:%SZ")
         rows.append((tuple(map(int, match.groups())), version, when, bool(release.get("prerelease"))))
-        files = []
-        for asset in release.get("assets", []):
-            name = asset.get("name") or ""
-            if NAME.fullmatch(name) and not name.startswith("kscript-runtime-"):
-                files.append((label(name), name, size(int(asset.get("size", 0)))))
+        files = [(label(name), name, size(count)) for name, count in assets(release)]
         # The installers first, then the archives, then the checksums.
         files.sort(key=lambda f: ("installer" not in f[0], f[0] == "Checksums", f[0].lower()))
-        (output / f"files-{version}.txt").write_text("".join(f"{a}|{b}|{c}\n" for a, b, c in files), encoding="utf-8")
-        (output / f"notes-{version}.md").write_text(tidy(release.get("body")) + "\n", encoding="utf-8")
+        (output / f"files-{prefix}{version}.txt").write_text("".join(f"{a}|{b}|{c}\n" for a, b, c in files), encoding="utf-8")
+        (output / f"notes-{prefix}{version}.md").write_text(tidy(release.get("body")) + "\n", encoding="utf-8")
     rows.sort(reverse=True)
-    (output / "releases.txt").write_text(
+    (output / index).write_text(
         "".join(f"{v}|{w:%Y-%m-%d}|{w:%B} {w.day}, {w.year}|{int(pre)}\n" for _, v, w, pre in rows), encoding="utf-8")
     return len(rows)
 
 
-def fetch():
-    done = subprocess.run(["gh", "api", f"repos/{REPO}/releases?per_page=100", "--paginate", "--slurp"],
+def history(repositories):
+    """Every release as data, newest first, in the shape the original site's releases.json had."""
+    found = []
+    for repository, releases in repositories:
+        for match, when, release in published(releases):
+            tag = match[0]
+            found.append((when, {
+                "tag": tag, "version": tag[1:], "name": str(release.get("name") or tag),
+                "prerelease": bool(release.get("prerelease")), "published_at": release["published_at"],
+                "notes": str(release.get("body") or ""),
+                "files": [{"name": name, "size": count,
+                           "url": f"https://github.com/{repository}/releases/download/{tag}/{name}"}
+                          for name, count in assets(release)],
+            }))
+    return [entry for _, entry in sorted(found, key=lambda item: item[0], reverse=True)]
+
+
+def convert(releases, output, earlier=()):
+    output.mkdir(parents=True, exist_ok=True)
+    count = pages(releases, output, "releases.txt", "")
+    pages(earlier, output, "earlier.txt", "cs-")
+    (output / "releases.json").write_text(
+        json.dumps(history([(REPO, releases), (EARLIER, earlier)]), ensure_ascii=False) + "\n", encoding="utf-8")
+    return count
+
+
+def fetch(repository):
+    done = subprocess.run(["gh", "api", f"repos/{repository}/releases?per_page=100", "--paginate", "--slurp"],
                           capture_output=True, text=True, timeout=120)
     if done.returncode:
         sys.exit("Could not list the releases: " + done.stderr.strip().splitlines()[-1][:200] if done.stderr.strip() else "Could not list the releases")
     return [release for page in json.loads(done.stdout) for release in page]
 
 
+def load(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--input", help="a release list saved from the GitHub API")
-    parser.add_argument("--fetch", action="store_true", help="list the releases with the gh CLI")
+    parser.add_argument("--earlier-input", help="the C# version's release list, saved the same way")
+    parser.add_argument("--fetch", action="store_true", help="list both repositories' releases with the gh CLI")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
-    if bool(args.input) == args.fetch:
+    if bool(args.input) == args.fetch or (args.fetch and args.earlier_input):
         sys.exit("Give either --input or --fetch")
-    releases = fetch() if args.fetch else json.loads(Path(args.input).read_text(encoding="utf-8"))
-    print(json.dumps({"releases": convert(releases, args.output)}))
+    releases = fetch(REPO) if args.fetch else load(args.input)
+    earlier = fetch(EARLIER) if args.fetch else load(args.earlier_input) if args.earlier_input else []
+    print(json.dumps({"releases": convert(releases, args.output, earlier)}))
 
 
 if __name__ == "__main__":

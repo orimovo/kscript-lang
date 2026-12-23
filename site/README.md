@@ -27,7 +27,7 @@ The design uses the original KScript site's artwork, compiled styles, fonts and 
 
 ## Releases and downloads
 
-The releases and download pages show what GitHub lists for the repository. [site_releases.py](../tools/site_releases.py) turns the release list (`--fetch` uses the `gh` CLI, `--input` a saved file) into plain files: `releases.txt`, `files-X.Y.Z.txt` and `notes-X.Y.Z.md`. It checks each tag, file name and note, and builds download links itself from the tag and name. `tools/docs_site.py --releases DIR` hands the folder to `main.kscript`, which renders the notes with `kscript/markdown` (at most 8,000 characters each). Without `--releases` both pages still build and say that no release is listed. The documentation workflow fetches the list on every build.
+The releases and download pages show what GitHub lists for the repository. [site_releases.py](../tools/site_releases.py) turns the release list (`--fetch` uses the `gh` CLI, `--input` a saved file) into plain files: `releases.txt`, `files-X.Y.Z.txt` and `notes-X.Y.Z.md`. It checks each tag, file name and note, and builds download links itself from the tag and name. `tools/docs_site.py --releases DIR` hands the folder to `main.kscript`, which renders the notes with `kscript/markdown` (at most 8,000 characters each). The C# version's releases ([orimovo/kscript](https://github.com/orimovo/kscript/releases)) are listed below them as earlier releases, so they never decide the latest one, and their notes are not translated. `/assets/releases.json` lists both, newest first. Without `--releases` both pages still build and say that no release is listed. The documentation workflow fetches the list on every build.
 
 ## Relation to `kscript docs`
 

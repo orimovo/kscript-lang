@@ -37,7 +37,7 @@ class Convert(unittest.TestCase):
         output = self.convert([
             release("main"), release("v1.2"), release("v1.0.0", draft=True),
             release("v3.0.0", ["../evil", "has space", "ok-file.zip", "kscript-runtime-x"],
-                    body="## Heading\nBy @someone in https://github.com/orimovo/kscript-lang/pull/12\x00" + "x" * 20000)])
+                    body="## Heading\n* item\nBy @someone in https://github.com/orimovo/kscript-lang/pull/12\x00" + "x" * 20000)])
         self.assertEqual([row.split("|")[0] for row in (output / "releases.txt").read_text().splitlines()], ["3.0.0"])
         names = [line.split("|")[1] for line in (output / "files-3.0.0.txt").read_text().splitlines()]
         self.assertEqual(names, ["ok-file.zip"])
@@ -45,6 +45,21 @@ class Convert(unittest.TestCase):
         self.assertLessEqual(len(notes), site_releases.NOTES_LIMIT + 1)
         self.assertNotIn("\x00", notes)
         self.assertTrue(notes.startswith("### Heading"))
+        self.assertIn("\n- item", notes)
+
+    def test_the_earlier_releases_stay_out_of_the_latest_list(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        output = Path(folder.name)
+        older = release("v0.71.0", ["SHA256SUMS"], published_at="2026-12-14T00:00:00Z")
+        site_releases.convert([release("v0.2.0")], output, [older, release("v9.0.0", draft=True)])
+        self.assertEqual([row.split("|")[0] for row in (output / "releases.txt").read_text().splitlines()], ["0.2.0"])
+        self.assertEqual([row.split("|")[0] for row in (output / "earlier.txt").read_text().splitlines()], ["0.71.0"])
+        self.assertTrue((output / "files-cs-0.71.0.txt").is_file())
+        history = json.loads((output / "releases.json").read_text())
+        self.assertEqual([entry["version"] for entry in history], ["0.2.0", "0.71.0"])
+        self.assertEqual(history[1]["files"][0]["url"],
+                         f"https://github.com/{site_releases.EARLIER}/releases/download/v0.71.0/SHA256SUMS")
 
     def test_the_command_needs_one_source(self):
         done = subprocess.run([sys.executable, "-B", str(TOOL), "--output", "x"], capture_output=True, text=True)
