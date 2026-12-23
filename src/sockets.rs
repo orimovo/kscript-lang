@@ -2140,7 +2140,7 @@ impl Sockets {
     }
 
     /// What a test lets the host keep.
-    #[cfg(test)]
+    #[cfg(all(test, not(windows)))]
     pub fn keep(&self, share: usize) {
         self.lock().limits.share = share;
     }
