@@ -28,6 +28,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = ROOT / "tests/fixtures/memory"
 BLOB = "/etc/soak-blob"
+# ubuntu:24.04, for x86-64 and ARM. Another image is a change to review.
+IMAGE = "ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09"
 # Takes more than any budget. Each must fail alone.
 HOARDS = ["lists", "bytes", "captures", "hidden", "parsed", "nested", "recursion", "gaps"]
 UPGRADE = ("GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
@@ -294,7 +296,7 @@ def main():
     for command in (run, every):
         command.add_argument("--workers", type=int, default=4)
         # No older than the system that builds: the application may need its libc.
-        command.add_argument("--image", default="ubuntu:24.04")
+        command.add_argument("--image", default=IMAGE)
     args = parser.parse_args()
     if args.command == "project":
         return project(args.folder)
