@@ -779,6 +779,7 @@ fn a_failed_upgrading_request_closes_the_socket_and_drops_messages() {
 mod binary;
 mod client;
 mod clock;
+mod closing;
 mod heads;
 
 /// A host whose sockets have no room left for what `id` is sent.
