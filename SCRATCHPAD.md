@@ -327,6 +327,7 @@ Not reviewed: PostgreSQL, Linux and Windows, release builds of the CLI, the real
 | Finding | State |
 | --- | --- |
 | Requests and messages that are not whole yet could delay whole ones when the room for received data is used up | Fixed: `a_whole_request_does_not_wait_for_unfinished_ones`, `a_client_does_not_pay_for_time_the_host_did_not_read`, `a_whole_message_does_not_wait_for_an_unfinished_one`, and `unfinished_bodies_leave_room_for_whole_ones` in `tests/attacks` |
+| While messages wait for a worker, a request that needs that memory failed instead of having room | Fixed: `a_request_has_room_while_messages_wait` |
 | The totals for connections could pass 1024 descriptors | Fixed, checked when it compiles |
 | Socket buffer sizes used numbers that some Linux processors give another meaning | Fixed: set only on x86, x86-64, 32 and 64-bit ARM and 64-bit RISC-V |
 | Long output of a service | Open, with the part that streams `echo` |
