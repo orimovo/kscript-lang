@@ -14,4 +14,6 @@
 
 Needs kscript-libraries with the results of `pop` and validators in use: graph, latex, routes, style, migration, caddy, kubernetes and nginx fail to compile in `catalog/371.1`.
 
-Gaps: a bare call that may give null, or that gives another type, still drops its result. A bare call of your own method on `rows[0]` is refused rather than stored. A function value such as `fn() => xs->push(1)` returns the new list and changes nothing. A missing method on an untyped value is named when run, without a suggestion.
+A result that may hold the changed value under a wider type (a composed type, a contract, a union, `T?`, `any`) is refused too. An independent review found that gap and an exponential compile of nested keys. Both have regressions.
+
+Gaps: a bare call of your own method on `rows[0]` is refused rather than stored. A function value such as `fn() => xs->push(1)` returns the new list and changes nothing. A plain function with no declared result type, or one held in an untyped map, is not checked. A missing method on an untyped value is named when run, without a suggestion.

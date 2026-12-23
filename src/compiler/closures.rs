@@ -424,6 +424,12 @@ impl Compiler<'_, '_> {
         let pc = self.emit(Op::Apply(args.len()));
         self.spans[pc] = target;
         self.cast_result(&result, called)?;
+        let echoes = params.first().is_some_and(|p| updates::echoes(p, &result));
+        let back = match echoes {
+            true => updates::Back::First,
+            false => updates::Back::Other,
+        };
+        self.returned = (self.body.ops.len(), back);
         Ok(result)
     }
 

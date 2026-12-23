@@ -28,10 +28,20 @@ impl Back {
         match back {
             None if gives_value(&f.body) => Self::Undeclared,
             None => Self::Nothing,
-            Some(t) if t != "any" && first == back => Self::First,
+            Some(t) if first.is_some_and(|f| echoes(f, t)) => Self::First,
             Some(_) => Self::Other,
         }
     }
+}
+
+/// Whether a result of type `back` can be the changed first argument.
+pub(super) fn echoes(first: &str, back: &str) -> bool {
+    back != "any" && (first == back || first.strip_suffix('?') == Some(back))
+}
+
+/// A name for an error. Source is untrusted and a name can be long.
+pub(super) fn short(name: &str) -> &str {
+    &name[..name.floor_char_boundary(suggest::LONGEST)]
 }
 
 /// Whether running `body` can return a value.
@@ -146,6 +156,8 @@ enum Gives {
     Same,
     /// A list of something else.
     Items,
+    /// Something that may be a changed receiver under a wider type.
+    Wider,
     /// The receiver is untyped, so nothing says what comes back.
     Unknown,
     Other,
@@ -230,8 +242,72 @@ impl Compiler<'_, '_> {
         }
     }
 
+    /// Whether a declared result type can hold a value of the receiver's type:
+    /// `any`, the nullable type, a type or contract it stands for, or another
+    /// instance of its generic.
+    fn wider(&self, receiver: &str, result: &str) -> bool {
+        let result = result.trim_end_matches('?');
+        if result == "any" || result == receiver.trim_end_matches('?') {
+            return true;
+        }
+        let (Some(from), Some(to)) = (rule_id(receiver), rule_id(result)) else {
+            return false;
+        };
+        let holds = |to: usize| {
+            let name = |id: usize| self.cx.program.rules[id].name.split('<').next();
+            from == to
+                || self
+                    .cx
+                    .traits(from, self.at)
+                    .is_ok_and(|all| all.contains(&to))
+                || self.cx.contract(&format!("#{to}")).is_some()
+                    && self.cx.satisfies(self.module, from, to, self.at).is_ok()
+                || self.cx.program.rules[to].name.contains('<')
+                    && name(from) == name(to)
+                    && self.cx.owner_of(from) == self.cx.owner_of(to)
+        };
+        holds(to) || self.cx.program.rules[to].base == UNION && self.cx.union_members(to).any(holds)
+    }
+
+    /// `rows[key()]->push(x)`: compile the keys once, first, so that compiling
+    /// the path again never repeats them. Some once the call is compiled.
+    pub(super) fn held_call(&mut self, call: &Expr) -> Result<Option<String>> {
+        let E::Method(value, name, args, at) = &call.kind else {
+            return Ok(None);
+        };
+        let pops = name == "pop" && args.is_empty();
+        if !pops && !self.dropped.get(&node(call)).is_some_and(|d| d.alone) {
+            return Ok(None);
+        }
+        let (root, steps) = target(value);
+        let mutable = may_name(root)
+            .and_then(|name| self.find(name).ok())
+            .is_some_and(|b| b.mutable);
+        if !mutable || keys(&steps).iter().all(simple) {
+            return Ok(None);
+        }
+        let first = self.live;
+        let (read, _) = self.held_keys(root, &steps)?;
+        let held = Expr {
+            kind: E::Method(Box::new(read), name.clone(), args.clone(), *at),
+            start: call.start,
+            end: call.end,
+        };
+        let moved = self.dropped.remove(&node(call));
+        let dropped = moved.is_some();
+        self.dropped.extend(moved.map(|drop| (node(&held), drop)));
+        let kind = self.expr(&held)?;
+        if dropped && let Some(mut drop) = self.dropped.remove(&node(&held)) {
+            drop.settled = true;
+            self.dropped.insert(node(call), drop);
+        }
+        self.release_keys(first);
+        Ok(Some(kind))
+    }
+
     /// The `var` a call writes, or why it cannot.
     fn written(&mut self, root: &Expr, name: &str) -> Result<Binding> {
+        let method = short(name);
         let binding = match &root.kind {
             E::Name(name) => self.find(name).ok(),
             _ => None,
@@ -248,9 +324,9 @@ impl Compiler<'_, '_> {
             let mut error = err(
                 "KS_IMMUTABLE",
                 self.at,
-                &format!("->{name} changes the value it is called on, and this is not a var"),
+                &format!("->{method} changes the value it is called on, and this is not a var"),
             );
-            error["method"] = json!(name);
+            error["method"] = json!(method);
             error["help"] = json!(if name == "pop" {
                 "Call it on a var. To read the last item of any list, use ->last()."
             } else {
@@ -415,16 +491,12 @@ impl Compiler<'_, '_> {
     /// The read of a path and its keys, so that using both evaluates each key
     /// once. Ends with `release_keys`.
     fn held_keys(&mut self, root: &Expr, steps: &[&Expr]) -> Result<(Expr, Vec<Expr>)> {
-        let fixed = |key: &Expr| matches!(key.kind, E::Str(_) | E::Int(_));
         let mut path = keys(steps);
         self.scopes.push(HashMap::new());
         // Keys that only read a name cannot change one another.
-        if !path
-            .iter()
-            .all(|key| fixed(key) || matches!(key.kind, E::Name(_)))
-        {
+        if !path.iter().all(simple) {
             for (index, key) in path.iter_mut().enumerate() {
-                if fixed(key) {
+                if matches!(key.kind, E::Str(_) | E::Int(_)) {
                     continue;
                 }
                 let kind = self.operand(key, true)?;
@@ -517,14 +589,22 @@ impl Compiler<'_, '_> {
         let (alone, builtin) = (drop.alone, drop.builtin);
         let E::Method(value, name, ..) = &e.kind else {
             if back == Back::First {
-                return Err(self.unused(
+                let mut error = self.unused(
                     "",
                     "This function gives back its first argument's type, and the result is dropped",
                     "Assign the result, as in value = change(value).",
-                ));
+                );
+                error.as_object_mut().unwrap().remove("method");
+                if let E::Call(callee, _) = &e.kind
+                    && let Some(name) = dotted(callee)
+                {
+                    error["function"] = json!(short(&name));
+                }
+                return Err(error);
             }
             return Ok(());
         };
+        let name = short(name);
         let Some(receiver) = drop.receiver.clone() else {
             return Ok(());
         };
@@ -540,8 +620,19 @@ impl Compiler<'_, '_> {
                 "Declare the method's result type, or assign the result.",
             ));
         }
-        let reshapes = builtin && RESHAPES.contains(&name.as_str());
-        match self.gives(&receiver, kind, reshapes) {
+        let reshapes = builtin && RESHAPES.contains(&name);
+        let gives = match self.gives(&receiver, kind, reshapes) {
+            Gives::Other if !builtin && self.wider(&receiver, kind) => Gives::Wider,
+            gives => gives,
+        };
+        match gives {
+            Gives::Wider => {
+                return Err(self.unused(
+                    name,
+                    &format!("->{name} may give back a changed value under another type, and it is dropped"),
+                    "Assign the result, or declare the method to return the receiver's own type.",
+                ));
+            }
             Gives::Other => return Ok(()),
             // The table names no item type for a built-in that keeps items.
             Gives::Items if reshapes || !builtin => {
@@ -576,6 +667,12 @@ impl Compiler<'_, '_> {
         let stored = self.assign_binding(may_name(root).unwrap_or_default(), &binding, kind, e);
         self.updating = None;
         stored?;
+        // The verb of a query gives back a query of the same model.
+        let model = self.result_model;
+        let mut scopes = self.scopes.iter_mut().rev();
+        if let Some(b) = scopes.find_map(|s| s.get_mut(may_name(root)?)) {
+            b.model = model;
+        }
         if let Some(drop) = self.dropped.get_mut(&node(e)) {
             drop.settled = true;
             drop.stored = true;
@@ -593,6 +690,11 @@ impl Compiler<'_, '_> {
         }
         Ok(())
     }
+}
+
+/// A key that costs nothing to compile again and changes nothing.
+fn simple(key: &Expr) -> bool {
+    matches!(key.kind, E::Str(_) | E::Int(_) | E::Name(_))
 }
 
 fn may_name(root: &Expr) -> Option<&str> {

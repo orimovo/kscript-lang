@@ -35,7 +35,7 @@ const WORDS: &[(&str, &str)] = &[
 ];
 
 // Source is untrusted and a name can be long.
-const LONGEST: usize = 64;
+pub(super) const LONGEST: usize = 64;
 
 fn word(name: &str, has: impl Fn(&str) -> bool) -> Option<&'static str> {
     let known = |(from, to): &&(&str, &str)| *from == name && has(to);
@@ -166,6 +166,10 @@ impl Compiler<'_, '_> {
                 // Only a plain name or path can be written back exactly.
                 let fix = dotted(&first.value)
                     .filter(|_| rest.is_empty())
+                    .filter(|_| {
+                        better.starts_with('.')
+                            || crate::domain::methods().any(|m| m.1 == better && m.2 == 0)
+                    })
                     .map(|value| format!("{value}{call}"));
                 let at = if fix.is_some() { self.at } else { span(target) };
                 let mut error = err("KS_CALL", at, &text);

@@ -298,7 +298,7 @@ impl Compiled {
                 .get(f.body)
                 .and_then(|b| b.ops.get(f.pc))
         {
-            diag["method"] = json!(&*self.program.strings[name]);
+            diag["method"] = json!(updates::short(&self.program.strings[name]));
         }
         // Faults inside a package name the application's own call into it.
         if !self.own[f.body]
@@ -4740,6 +4740,9 @@ impl Compiler<'_, '_> {
                     && with == "withHidden"
                 {
                     return self.with_hidden(inner, fields);
+                }
+                if let Some(kind) = self.held_call(e)? {
+                    return Ok(kind);
                 }
                 let mark = self.call_mark(e, name);
                 let t = self.expr(v)?;

@@ -273,10 +273,9 @@ page->authorize(false)
 page->withHeader('c', 'd')
 assert(not page.allowed and page.headers == { a: 'b', c: 'd' })
 assert(before.allowed and before.headers == {})
-// Nothing to store: no result, another type, or perhaps null.
+// Nothing to store: no result, or another type.
 before->note()
 before->size()
-before->next()
 echo 'ok'
 "#,
     )
@@ -358,6 +357,7 @@ fn a_result_nothing_can_keep_is_refused() {
     }
     for body in [
         "var page = pages.page()\npage->untyped()",
+        "var page = pages.page()\npage->next()",
         "var names = 'a b'->split(' ')\nnames->sizes()",
     ] {
         let (error, _) = paged(body).fails("check");
@@ -367,6 +367,42 @@ fn a_result_nothing_can_keep_is_refused() {
     passes(
         "fn log(n: int) { let seen = n }\nfn label(n: int): string => 'a'\nfn twice(n: int): int => n * 2\nlog(1)\nlabel(1)\nlet _ = twice(1)",
     );
+}
+
+/// The changed value comes back as a type the receiver can stand for.
+#[test]
+fn a_changed_value_under_a_wider_type_is_not_dropped() {
+    let page = "struct Page {\n  ok: bool\n  fn show(): bool => this.ok\n";
+    for source in [
+        "struct Auth {\n  ok: bool\n  fn deny(): Auth => Auth(ok: false)\n}\nstruct Page with [Auth] { name: string }\nvar page = Page(ok: true, name: 'a')\npage->deny()".to_owned(),
+        format!("interface Shown {{ fn show(): bool }}\n{page}  fn deny(): Shown => Page(ok: false)\n}}\nvar page = Page(ok: true)\npage->deny()"),
+        format!("{page}  fn deny(): any => Page(ok: false)\n}}\nvar page = Page(ok: true)\npage->deny()"),
+        format!("struct Other {{ n: int }}\ntype Both = Page | Other\n{page}  fn deny(): Both => Page(ok: false)\n}}\nvar page = Page(ok: true)\npage->deny()"),
+        "struct Box<T> {\n  item: T\n  fn text(): Box<string> => Box(item: 'a')\n}\nvar box: Box<int> = Box(item: 1)\nbox->text()".to_owned(),
+        format!("{page}}}\nfn deny(page: Page): Page => Page(ok: false)\nfn go(change: fn(Page): Page): bool {{\n  var page = Page(ok: true)\n  change(page)\n  return page.ok\n}}\necho go(deny)"),
+        format!("{page}}}\nfn deny(page: Page?): Page => Page(ok: false)\nvar page = Page(ok: true)\ndeny(page)"),
+    ] {
+        fails(&source, "KS_UNUSED_RESULT");
+    }
+}
+
+#[test]
+fn nested_updates_compile_once() {
+    // Each call used to compile its keys twice, so 20 levels took 20 seconds.
+    let mut path = "0".to_owned();
+    for _ in 0..20 {
+        path = format!("xs[{path}]->pop()");
+    }
+    let start = "var xs: list<list<int>> = [[0, 0], [0, 0]]\n";
+    for source in [
+        format!("{start}echo {path}"),
+        format!("{start}xs[{path}]->push(1)"),
+    ] {
+        let begun = std::time::Instant::now();
+        let out = Script::new(&source).cli(&["check", "main.test.kscript"]);
+        assert!(out.status.success(), "{out:?}");
+        assert!(begun.elapsed().as_secs() < 8);
+    }
 }
 
 #[test]
@@ -576,6 +612,17 @@ fn unknown_methods_name_the_closest_real_one() {
     let (error, _) = fails("echo [1]->insert(1)", "KS_METHOD");
     assert_eq!(error["arguments"], serde_json::json!([2]), "{error}");
     let long = "z".repeat(5000);
+    for source in [
+        format!("let data = '[1]'->parseJson()\ndata->{long}()"),
+        format!(
+            "struct S {{\n  n: int\n  fn {long}(): S => this\n}}\nlet s = S(n: 1)\ns->{long}()"
+        ),
+    ] {
+        let (error, _) = Script::new(&source).fails("check");
+        assert!(error.to_string().len() < 2000, "{error}");
+    }
+    let (error, _) = fails("let xs = {a: 1}\ndelete(xs)", "KS_CALL");
+    assert!(error.get("fix").is_none(), "{error}");
     let (error, _) = fails(&format!("echo [1]->{long}()"), "KS_METHOD");
     assert!(error.to_string().len() < 2000, "{error}");
     // An untyped receiver is only known when run.
