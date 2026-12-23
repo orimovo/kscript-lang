@@ -72,6 +72,8 @@ const MAX_REPLIES: usize = 128;
 // When there is no room for more, whoever is further behind than this gives
 // way: a request that is not all here, or a reply taken slower than MIN_RATE.
 const BEHIND: Duration = Duration::from_secs(1);
+// The one whose turn it is gives it up when it is this far behind.
+const TURN: Duration = Duration::from_millis(100);
 // How long the host may leave a client's bytes unread at no cost to it.
 const HELD: Duration = Duration::from_secs(30);
 const CHUNK: usize = 64 * 1024;
@@ -241,6 +243,13 @@ struct Head {
     body: usize,
 }
 
+impl Head {
+    fn left(&self) -> usize {
+        let whole = self.head.as_ref().map_or(MAX_HEAD_BYTES + 1, |_| self.body);
+        whole.saturating_sub(self.bytes.len())
+    }
+}
+
 /// A connection whose request is read and that waits for a worker.
 pub struct Ready {
     pub stream: TcpStream,
@@ -301,6 +310,8 @@ struct Pace {
     due: Time,
     looked: Time,
     held: Duration,
+    /// It had its turn and did not use it.
+    passed: bool,
 }
 
 impl Pace {
@@ -309,7 +320,23 @@ impl Pace {
             due: now,
             looked: now,
             held: Duration::ZERO,
+            passed: false,
         }
+    }
+
+    /// Its turn begins, with its time so far forgiven once.
+    fn turn(&mut self, now: Time) {
+        if !self.passed {
+            self.due = now;
+        }
+    }
+
+    /// Whether its turn is over. Others go first from then on, and what it
+    /// waits is its own time.
+    fn over(&mut self, now: Time) -> bool {
+        let over = self.behind(now) > TURN;
+        self.passed |= over;
+        over
     }
 
     fn got(&mut self, bytes: usize, now: Time) {
@@ -321,7 +348,7 @@ impl Pace {
     fn look(&mut self, now: Time, held: bool) -> Duration {
         let gone = now.saturating_sub(self.looked);
         self.looked = now;
-        if !held || self.held > HELD {
+        if !held || self.passed || self.held > HELD {
             return Duration::ZERO;
         }
         self.held += gone;
@@ -677,30 +704,44 @@ impl Table {
         self.arrived >= most && size >= (self.limits.share / 512).min(16 * 1024)
     }
 
-    /// Picks the first of the requests and of the sockets: the oldest that has
-    /// more to read.
+    /// Picks the first of the requests, the one with the least left to read, and
+    /// of the sockets, where the oldest is first. Both have more to read now,
+    /// and one that then stalls makes way for the next.
     fn pick(&mut self) {
+        let now = self.now;
         let unfinished = |s: &Sock| s.state == State::Open && s.unfinished().is_some();
         if !self.short() {
             self.first = None;
             self.heads.iter_mut().for_each(|head| head.first = false);
             return;
         }
+        for head in &mut self.heads {
+            head.first = head.first && !head.pace.over(now);
+        }
         if !self.heads.iter().any(|head| head.first) {
             let heads = (0..self.heads.len()).filter(|i| {
                 let head = &self.heads[*i];
                 self.crowded(head.bytes.len(), false) && head.stream.waiting()
             });
-            if let Some(i) = heads.min_by_key(|i| self.heads[*i].since) {
+            let order = |i: &usize| {
+                let head = &self.heads[*i];
+                (head.pace.passed, head.left(), head.since)
+            };
+            if let Some(i) = heads.min_by_key(order) {
                 self.heads[i].first = true;
+                self.heads[i].pace.turn(now);
             }
         }
-        let first = self.first.and_then(|id| self.sockets.get(&id));
-        if !first.is_some_and(unfinished) {
+        let first = self.first.and_then(|id| self.sockets.get_mut(&id));
+        if !first.is_some_and(|s| unfinished(s) && !s.pace.over(now)) {
             let sockets = self.sockets.iter().filter(|(_, s)| {
                 unfinished(s) && self.crowded(s.kept(), false) && s.stream.waiting()
             });
-            self.first = sockets.min_by_key(|(_, s)| s.unfinished()).map(|(i, _)| *i);
+            let first = sockets.min_by_key(|(_, s)| (s.pace.passed, s.unfinished()));
+            self.first = first.map(|(id, _)| *id);
+            if let Some(sock) = self.first.and_then(|id| self.sockets.get_mut(&id)) {
+                sock.pace.turn(now);
+            }
         }
     }
 
@@ -877,9 +918,10 @@ impl Table {
         head.since += head.pace.look(self.now, held);
         for _ in 0..4 {
             let mut buf = [0u8; 8192];
-            let (limit, left) = match head.head {
-                None => (self.limits.head, MAX_HEAD_BYTES + 1 - head.bytes.len()),
-                Some(_) => (DEFAULT_HEAD, head.body.saturating_sub(head.bytes.len())),
+            let left = head.left();
+            let limit = match head.head {
+                None => self.limits.head,
+                Some(_) => DEFAULT_HEAD,
             };
             if left == 0 {
                 verdict = Some(true);
