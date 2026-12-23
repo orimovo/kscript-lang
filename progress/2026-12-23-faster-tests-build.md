@@ -1,0 +1,35 @@
+# Faster test builds and test runs
+
+| Change | Why |
+|---|---|
+| All `tests/*.rs` are modules of one binary, `it` (`tests/main.rs`) | 126 binaries were recompiled and relinked after any change under `src` |
+| `build.rs` compiles the embedded runtime templates in parallel | It took 16s of a 40s rebuild |
+| `tools/check.py` | A test file left out of `tests/main.rs`, a gated `mod` line, a filtered full run or a filter naming no module now fails |
+
+Run one file's tests with `cargo test --test it copy::`.
+
+## Measured
+
+Apple Silicon, 15 cores, Rust 1.91.1, all features, `CARGO_PROFILE_DEV_DEBUG=0`. Wall time. Other sessions shared the machine.
+
+| | Before (`2fc9e524`) | After |
+|---|---|---|
+| Clean test build | 31.6s | 18.2s |
+| Rebuild after one line in `src/values.rs` (3 runs) | 21.8 to 23.1s | 9.9 to 10.6s |
+| `cargo nextest run` (1 run) | 227s | 134s |
+| Clean release, minimal | 30.1s | 29.8s |
+| Clean release, all features | 63.8s | 59.6s |
+
+- Test lists match by module and name: 1622 all features, 936 default, 341 parallel-exec, 9 formatter.
+- The seven embedded templates were byte-identical to the serial build (debug, macOS).
+
+## Tried and left out
+
+| Option | Result |
+|---|---|
+| `opt-level = 1` for the dev profile | Clean build CPU 70s to 236s, test run no faster |
+| `debug = "line-tables-only"` | About 2s off a clean build, nothing off rebuilds |
+
+## Local macOS tip
+
+macOS checks each newly built program on first launch, one at a time: 20 at once took 1.83s, then 0.02s. Tests that build applications pay this. Adding your terminal under System Settings, Privacy & Security, Developer Tools should remove it (not measured).
