@@ -39,6 +39,19 @@ impl Compiler<'_, '_> {
                 Err(sealed_error(at))
             };
         }
+        // The escapes that follow are the built-in ones of `string`, not a
+        // method of a type over it.
+        if matches!(kind, Markup::Json) {
+            return if actual == "string" {
+                Ok(actual)
+            } else {
+                Err(err(
+                    "KS_TYPE",
+                    at,
+                    "Expected a typed value whose toJson gives a string",
+                ))
+            };
+        }
         // Another view's `Html` is already markup, so only element text takes
         // it. `Html?` shows nothing when null.
         if rule_id(&actual) == Some(sealed) {
@@ -53,9 +66,22 @@ impl Compiler<'_, '_> {
             }
             return Ok("string".into());
         }
+        if matches!(kind, Markup::Data) {
+            self.returnable(&actual, "", at)?;
+            return Ok(actual);
+        }
+        let base = self.cx.underlying(&actual);
+        let number = matches!(&*base, "int" | "float");
+        if matches!(kind, Markup::Number) && !number {
+            return Err(err("KS_TYPE", at, "Expected an int or a float here"));
+        }
+        if matches!(kind, Markup::Css) && !number && base != "string" {
+            return Err(err("KS_TYPE", at, "Expected a number or a string here"));
+        }
         let (name, literals) = match kind {
             Markup::Url(attribute, next) => ("escapeUrl", vec![attribute, next]),
             Markup::Path => ("escapePath", vec![]),
+            Markup::Css if !number => ("escapeCss", vec![]),
             _ => ("escapeValue", vec![]),
         };
         let owner = *self.cx.modules[self.module]
@@ -66,7 +92,7 @@ impl Compiler<'_, '_> {
             err(
                 "KS_SIGNATURE",
                 at,
-                "A view library exports escapeValue(value: any), escapeUrl(value: any, attribute: string, next: string) and escapePath(value: any), each returning string",
+                "A view library exports escapeValue(value: any), escapeUrl(value: any, attribute: string, next: string), escapePath(value: any) and, for text in CSS, escapeCss(value: any), each returning string",
             )
         };
         let id = *self.cx.names[owner].get(name).ok_or_else(signature)?;
