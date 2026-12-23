@@ -211,7 +211,7 @@ fn a_size_that_is_kept_still_stops_at_the_limit() {
         "room",
         &format!(
             "{big}var xs = []\nvar m = {{}}\nfor i in 1..30 {{\nxs = xs->push(big)\n\
-             xs = xs->pop()\nxs = xs->push(big)->removeAt(0)\nxs = xs->push(big)->take(0)\n\
+             xs->pop()\nxs = xs->push(big)->removeAt(0)\nxs = xs->push(big)->take(0)\n\
              m = m->set('k', big)\nm = m->merge({{k: 1, j: big}})\nm = m->remove('j')\n}}\n\
              echo xs.length\necho m\n"
         ),
@@ -272,7 +272,17 @@ fn in_place_and_copied_changes_agree() {
     );
     for (at, change) in list.iter().enumerate() {
         let of = list.len();
-        source += &format!("if pick % {of} == {at} {{\na = a->{change}\nb = b->{change}\n}}\n");
+        // Every other change is a call on its own line, which means the same.
+        let step = |name: &str| match (*change, at % 2) {
+            ("pop()", _) => format!("if {name}.length > 0 {{ {name}->pop() }}"),
+            (_, 0) => format!("{name} = {name}->{change}"),
+            _ => format!("{name}->{change}"),
+        };
+        source += &format!(
+            "if pick % {of} == {at} {{\n{}\n{}\n}}\n",
+            step("a"),
+            step("b")
+        );
     }
     for (at, change) in map.iter().enumerate() {
         let of = map.len();
@@ -284,4 +294,88 @@ fn in_place_and_copied_changes_agree() {
     source += "if a != b or m != o or \"{a}{m}\" != \"{b}{o}\" => wrong += 1\n\
                if i % 12 == 11 {\na = []\nb = []\nm = {}\no = {}\n}\n}\necho wrong\n";
     prints("random", &source, &["0"]);
+}
+
+/// `xs->push(1)` on its own line and `xs->pop()` change their `var` without
+/// naming it twice.
+#[test]
+fn calls_that_update_their_variable_keep_other_holders() {
+    prints(
+        "bare",
+        r#"fn total(xs: list<int>): int { return xs.length * 100 + xs[0] }
+var xs = [1, 2, 3, 4]
+let first = xs
+xs->push(5)
+let second = xs
+let last = xs->pop()
+xs->pop()
+xs->prepend(0)
+echo first
+echo second
+echo last
+echo xs
+xs->push(xs->pop())
+echo xs
+xs->push(xs.length)
+echo xs
+xs->push(total(xs))
+echo xs
+echo xs->pop() - xs->pop()
+var rows: list<list<int>> = [[1], [2]]
+let held = rows
+let row = rows[0]
+rows[0]->push(7)
+rows[0]->push(8)
+rows[1]->push(rows[0]->pop())
+echo held
+echo row
+echo rows
+var m = {a: 1}
+let kept = m
+m->set('b', 2)
+m->merge({c: xs})
+m->remove('a')
+xs->push(9)
+echo kept
+echo m
+let grow = fn(): int {
+    xs->push(10)
+    return xs.length
+}
+let snap = xs
+echo grow() + grow()
+echo snap
+echo xs
+var seen = []
+for x in xs {
+    xs->push(x)
+    seen->push(xs.length)
+}
+echo seen
+var self = [1]
+self->push(self)
+self->push(self)
+echo self
+"#,
+        &[
+            "[1, 2, 3, 4]",
+            "[1, 2, 3, 4, 5]",
+            "5",
+            "[0, 1, 2, 3]",
+            "[0, 1, 2, 3, 3]",
+            "[0, 1, 2, 3, 3, 5]",
+            "[0, 1, 2, 3, 3, 5, 600]",
+            "595",
+            "[[1], [2]]",
+            "[1]",
+            "[[1, 7], [2, 8]]",
+            "{a: 1}",
+            "{b: 2, c: [0, 1, 2, 3, 3]}",
+            "15",
+            "[0, 1, 2, 3, 3, 9]",
+            "[0, 1, 2, 3, 3, 9, 10, 10]",
+            "[9, 10, 11, 12, 13, 14, 15, 16]",
+            "[1, [1], [1, [1]]]",
+        ],
+    );
 }
