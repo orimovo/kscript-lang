@@ -63,6 +63,8 @@ impl State {
         self.remaining = self.remaining.checked_sub(1).ok_or("KS_STEP_LIMIT")?;
         if self.remaining <= self.next_check {
             check_deadline()?;
+            // Its only failure is this one.
+            self.output.late().map_err(|_| "KS_IO")?;
             self.next_check = Self::next_check(self.remaining);
         }
         if self.stack.len() + extra > 65_536 { return Err(LIMIT) }

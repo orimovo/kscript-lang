@@ -387,6 +387,28 @@ fn the_first_line_does_not_wait_for_long_work() {
     }
 }
 
+/// Neither does one that was printed right after another.
+#[test]
+fn a_later_line_does_not_wait_for_long_work() {
+    let source = "echo 'zq9'\necho 'zq8'\nvar n = 0\nlet text = 'ab'->repeat(400000)\n\
+                  for i in 0..400 { n = n + text->replace('a', 'c').length\n\
+                  for j in 0..2000 { n = n + j % 3 } }\necho n";
+    let project = Project::new("later", source);
+    for mut way in project.ways() {
+        let mut child = way.stdout(Stdio::piped()).spawn().unwrap();
+        let mut out = child.stdout.take().unwrap();
+        let mut some = [0; 8];
+        out.read_exact(&mut some).unwrap();
+        assert_eq!(&some, b"zq9\nzq8\n");
+        // The work goes on.
+        assert!(child.try_wait().unwrap().is_none(), "{way:?}");
+        let mut rest = Vec::new();
+        out.read_to_end(&mut rest).unwrap();
+        assert!(!rest.is_empty());
+        assert!(child.wait().unwrap().success());
+    }
+}
+
 /// What went wrong is no part of what a program prints.
 #[test]
 fn a_failure_is_not_mixed_into_the_output() {

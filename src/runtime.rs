@@ -340,6 +340,14 @@ impl Output {
         }
     }
 
+    /// Asked now and then: a line does not wait for the work after it.
+    pub fn late(&mut self) -> Result<(), String> {
+        match self.at {
+            Some(at) if !self.text.is_empty() && at.elapsed() >= PAUSE => self.send(),
+            _ => Ok(()),
+        }
+    }
+
     /// Writes what waits, before the program itself waits or ends.
     pub fn send(&mut self) -> Result<(), String> {
         if self.how != Printing::Live || self.text.is_empty() {
