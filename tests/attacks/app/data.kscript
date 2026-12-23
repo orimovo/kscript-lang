@@ -1,0 +1,73 @@
+import "kscript/auth" as auth
+import "kscript/http" as http
+import "kscript/orm" as orm
+import "kscript/routes" as routes
+import "kscript/sql" as sql
+import "kscript/web" as web
+
+// The public TLS endpoint is configuration, never read from a request.
+export const origin: string = "https://site.example.test"
+
+orm Book(table: "books") { id: orm.Id, title: string, secret: bool }
+
+fn reply(status: http.StatusCode): web.Response => routes.text("", status: status)
+
+fn field(request: http.Request, name: string): string => web.read(request).values->get(name, "")
+
+// Text from the request as a bound parameter, in a filter and in a pattern.
+fn search(request: http.Request): web.Response {
+    let title = field(request, "title")
+    let found = sql.query("SELECT id FROM books WHERE secret = $1 AND (title = $2 OR title LIKE $3)", params: [false, title, title])
+    return found.ok ? routes.text("{found.rows.length}") : reply(http.serviceUnavailable)
+}
+
+fn show(id: string): web.Response {
+    let book = Book->bind(id)
+    return book == null or book?.secret == true ? reply(http.notFound) : routes.text(book?.title ?? "")
+}
+
+fn add(request: http.Request): web.Response {
+    let input = web.read(request)
+    if not input.ok => return reply(input.status)
+    let total = sql.query("SELECT count(*) AS total FROM books")
+    let id: int = total.rows[0].total + 1
+    let made = Book->create({id: id, title: field(request, "title"), secret: false})
+    return made.ok ? routes.text("{id}", status: http.created) : reply(http.serviceUnavailable)
+}
+
+fn total(): string {
+    let found = sql.query("SELECT count(*) AS total FROM books")
+    return found.ok ? "{found.rows[0].total}" : "missing"
+}
+
+fn session(request: http.Request): web.Response {
+    let view = auth.browser(request, origin)
+    let state = view.identity->isSignedIn() ? "in" : view.identity->isGuest() ? "guest" : "invalid"
+    let status = state == "invalid" ? http.forbidden : http.ok
+    let answer = routes.text("{state} {view.csrf}", status: status)
+    return view.setCookie == "" ? answer : answer->withSession(view.setCookie)
+}
+
+fn login(request: http.Request): web.Response {
+    let input = web.read(request)
+    if not input.ok => return reply(input.status)
+    let address: email = field(request, "address") catch Type => return reply(http.unprocessableContent)
+    let cookie = auth.browserLogin(request, origin, field(request, "csrf"), address, field(request, "password"))
+    return cookie == null ? reply(http.forbidden) : reply(http.ok)->withSession(cookie)
+}
+
+fn change(request: http.Request): web.Response {
+    let input = web.read(request)
+    if not input.ok => return reply(input.status)
+    return auth.browserPost(request, origin, field(request, "csrf"))->isSignedIn() ? reply(http.accepted) : reply(http.forbidden)
+}
+
+routes {
+    get("/", total)
+    get("/search", search)
+    get("/books/:id", show)
+    post("/books", add)
+    get("/session", session)
+    post("/login", login)
+    post("/change", change)
+}

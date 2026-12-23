@@ -1,0 +1,9 @@
+import "kscript/auth" as auth
+import "kscript/sql" as sql
+
+let plan = [sql.migration(1, ["CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT NOT NULL, secret BOOLEAN NOT NULL)"], ["DROP TABLE books"])]
+if not sql.migrate(plan).ok => throw Seed "Could not migrate"
+for book in [[1, "Open", false], [2, "Closed", true]] {
+    if not sql.execute("INSERT INTO books (id, title, secret) VALUES ($1, $2, $3)", params: book).ok => throw Seed "Could not add a book"
+}
+if auth.register("reader@example.test", "attack suite fixture") == null => throw Seed "Could not add an account"

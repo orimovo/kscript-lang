@@ -1,0 +1,70 @@
+import "kscript/http" as http
+import "kscript/routes" as routes
+import "kscript/web" as web
+import "./views.kscript" as views
+
+export type Title with [string] { trim, min: 1, max: 200 }
+export type Code with [string] { pattern: "^(a+)+$", max: 4096 }
+export interface Note { title: Title, tags: list<string> }
+
+fn field(request: http.Request, name: string): string => web.read(request).values->get(name, "")
+
+fn home(): web.Response => routes.html(views.Home("reader"))
+fn echoed(request: http.Request): web.Response => routes.html(views.Echo(field(request, "text")))
+fn link(request: http.Request): web.Response => routes.html(views.Link(field(request, "to")))
+fn item(id: int): string => "item {id}"
+fn note(input: Note): Note => input
+
+fn code(request: http.Request): web.Response {
+    let checked: Code = field(request, "value") catch Type => return routes.text("", http.unprocessableContent)
+    return routes.text("matched")
+}
+
+// Every place where request text could reach a response header.
+fn go(request: http.Request): web.Response {
+    return {status: http.seeOther, body: "", contentType: "text/plain", allow: "", location: field(request, "to")}
+}
+fn cookie(request: http.Request): web.Response => routes.text("set")->addCookie({name: "theme", value: field(request, "value"), maxAge: 60})
+fn header(request: http.Request): web.Response => routes.text("sent")->withHeader("RateLimit-Policy", field(request, "value"))
+
+fn count(request: http.Request): web.Response {
+    let value = request.body->parseJson() catch Type => return routes.text("", http.badRequest)
+    return routes.text(value->type())
+}
+
+fn spin(): string {
+    var n = 0
+    while true { n = (n + 1) % 1000 }
+    return "never"
+}
+
+fn recurse(n: int): int => recurse(n + 1) + 1
+fn deep(): string => "{recurse(0)}"
+
+// Holds many values that are each within their own limit.
+fn hold(text: string): function => fn() => text
+fn hoard(): string {
+    var kept: list = []
+    for i in 0..800 { kept[i] = hold("{"x"->repeat(100000)}{i}") }
+    return "{kept.length}"
+}
+
+export fn serve() {
+    let request = http.receive()
+    if http.serveFile(request) => return
+    routes(request: request) {
+        get("/", home)
+        get("/echo", echoed)
+        get("/link", link)
+        get("/items/:id", item)
+        post("/notes", note)
+        get("/code", code)
+        get("/go", go)
+        get("/cookie", cookie)
+        get("/header", header)
+        post("/count", count)
+        get("/spin", spin)
+        get("/deep", deep)
+        get("/hoard", hoard)
+    }
+}
