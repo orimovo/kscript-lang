@@ -3,6 +3,7 @@
   "dependencies": {
     "kscript/html": {"path": "kscript-html"},
     "kscript/io": {"path": "kscript-io"},
-    "kscript/markdown": {"path": "kscript-markdown"}
+    "kscript/markdown": {"path": "kscript-markdown"},
+    "kscript/view": {"path": "kscript-view"}
   }
 }

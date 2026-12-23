@@ -7,7 +7,7 @@
       },
       "manifest": {
         "name": null,
-        "sha256": "3011fb8dbf94c087cba9e5031e63156c1e0d1469b3412faa9acd92024de314ac",
+        "sha256": "a3860736c0767f409b63b02624e87cd251df4108fb965367802dc53a80347643",
         "version": null
       }
     },
@@ -17,7 +17,7 @@
       },
       "manifest": {
         "name": null,
-        "sha256": "3011fb8dbf94c087cba9e5031e63156c1e0d1469b3412faa9acd92024de314ac",
+        "sha256": "a3860736c0767f409b63b02624e87cd251df4108fb965367802dc53a80347643",
         "version": null
       }
     },
@@ -27,7 +27,7 @@
       },
       "manifest": {
         "name": null,
-        "sha256": "3011fb8dbf94c087cba9e5031e63156c1e0d1469b3412faa9acd92024de314ac",
+        "sha256": "a3860736c0767f409b63b02624e87cd251df4108fb965367802dc53a80347643",
         "version": null
       }
     },
@@ -37,7 +37,7 @@
       },
       "manifest": {
         "name": null,
-        "sha256": "3011fb8dbf94c087cba9e5031e63156c1e0d1469b3412faa9acd92024de314ac",
+        "sha256": "a3860736c0767f409b63b02624e87cd251df4108fb965367802dc53a80347643",
         "version": null
       }
     },
@@ -47,7 +47,7 @@
       },
       "manifest": {
         "name": null,
-        "sha256": "3011fb8dbf94c087cba9e5031e63156c1e0d1469b3412faa9acd92024de314ac",
+        "sha256": "a3860736c0767f409b63b02624e87cd251df4108fb965367802dc53a80347643",
         "version": null
       }
     },
@@ -58,7 +58,7 @@
       },
       "manifest": {
         "name": null,
-        "sha256": "3011fb8dbf94c087cba9e5031e63156c1e0d1469b3412faa9acd92024de314ac",
+        "sha256": "a3860736c0767f409b63b02624e87cd251df4108fb965367802dc53a80347643",
         "version": null
       }
     },
@@ -68,7 +68,7 @@
       },
       "manifest": {
         "name": null,
-        "sha256": "3011fb8dbf94c087cba9e5031e63156c1e0d1469b3412faa9acd92024de314ac",
+        "sha256": "a3860736c0767f409b63b02624e87cd251df4108fb965367802dc53a80347643",
         "version": null
       }
     },
@@ -78,7 +78,7 @@
       },
       "manifest": {
         "name": null,
-        "sha256": "3011fb8dbf94c087cba9e5031e63156c1e0d1469b3412faa9acd92024de314ac",
+        "sha256": "a3860736c0767f409b63b02624e87cd251df4108fb965367802dc53a80347643",
         "version": null
       }
     },
@@ -86,10 +86,10 @@
       "imports": {},
       "manifest": {
         "name": "kscript/html",
-        "sha256": "2f9210cf62d5efcf5a26ca62ca6eb92a12bfab7ad1da57d5a14643f85b08cebc",
-        "version": "0.2.5"
+        "sha256": "91a327e72f71b94c624802bbadebdf3b51a5772893fa97b09f30863ce9c8212f",
+        "version": "0.2.6"
       },
-      "sha256": "b92fba864b1ffbbe9a73b10d13c28c0d05a63669010fbe0d3a9f6f8294556d90"
+      "sha256": "3f07dccca6570ef1300a6c4734769a8b2902b61f6d11c505e461ef9b1e4b71d9"
     },
     "kscript-io/src/index.kscript": {
       "imports": {},
@@ -102,14 +102,25 @@
     },
     "kscript-markdown/src/index.kscript": {
       "imports": {
-        "html": "kscript-html/src/index.kscript"
+        "view": "kscript-view/src/index.kscript"
       },
       "manifest": {
         "name": "kscript/markdown",
-        "sha256": "30fd9e559a5ce9ee80b322a35a63b342b47626908f0a4ba8e7b5bed31f48a89b",
-        "version": "0.1.0-rc.4"
+        "sha256": "734d635d9cc1e543eed5940b6af9c9b0ba205ff5836f97e1228d71212c3675f9",
+        "version": "0.1.0-rc.6"
       },
-      "sha256": "202e658b4982d4f07a0634b02a094178c8f25a0e447a1bcfda1a3189984c4271"
+      "sha256": "f09f6940340ccd3331a042c90b0e25d5b422d053ef302996ef4c14c8e506ed35"
+    },
+    "kscript-view/src/index.kscript": {
+      "imports": {
+        "html": "kscript-html/src/index.kscript"
+      },
+      "manifest": {
+        "name": "kscript/view",
+        "sha256": "c175d5058656586b6c9f6a84d6c6b556ea9526e323aab3087eecdfe03b5bbb9e",
+        "version": "0.1.0-rc.8"
+      },
+      "sha256": "28dceca9f19d8e681f42f141ee349f2f7e13336d1a1a6c47e79546456f91c585"
     },
     "main.kscript": {
       "imports": {
@@ -117,7 +128,7 @@
       },
       "manifest": {
         "name": null,
-        "sha256": "3011fb8dbf94c087cba9e5031e63156c1e0d1469b3412faa9acd92024de314ac",
+        "sha256": "a3860736c0767f409b63b02624e87cd251df4108fb965367802dc53a80347643",
         "version": null
       }
     }
