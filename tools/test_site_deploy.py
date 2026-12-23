@@ -109,6 +109,16 @@ class SiteDeploy(unittest.TestCase):
         condition = job[:job.index("runs-on:")]
         self.assertIn("github.event_name == 'push'", condition)
         self.assertEqual(condition.count("vars.DOCS_DEPLOY"), 3)
+        # A release starts it by a dispatch, on a tag that passed the check. A branch cannot.
+        branch, tag = condition.split("|| (needs.released")
+        self.assertNotIn("workflow_dispatch", branch)
+        for rule in ("outputs.ok == 'true'", "workflow_dispatch", "github.ref_type == 'tag'"):
+            self.assertIn(rule, tag)
+        self.assertNotIn("needs.released", branch)
+        self.assertIn("needs: [site, released, translate]", condition)
+        self.assertRegex(job, r"if: github\.ref_type != 'tag'\n        run: git merge-base --is-ancestor")
+        [cancelled] = re.findall(r"^  cancel-in-progress: (.*)$", text, re.M)
+        self.assertEqual(set(re.findall(r"github\.event_name == '(\w+)'", cancelled)), {"pull_request", "merge_group"})
         self.assertIn("environment:", job)
         self.assertIn('[ "${GITHUB_REF_TYPE}" = tag ] && args+=(--native)', job)
         before, last = job.split("- name: Deploy\n")

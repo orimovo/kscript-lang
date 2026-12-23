@@ -245,6 +245,8 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 
 23 December: glibc release builds discard `.eh_frame` too, unless they carry debug information (the `profile` job, or `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only` for a profiler). Linux arm64 production CLI with the [memory budget](security.md#memory-budget): 2,626,376 to 2,495,288 bytes.
 
+The runtime that built programs carry follows the same rule since 23 December. It also has the few functions it needs of `libgcc_s` instead of loading it, and decodes the program into lists of their exact size. The peak of the web starter fell from 2,984 to 2,824 KiB on Linux arm64 with glibc. A static `libm` is no option on x86-64: it needs private symbols of glibc.
+
 Use `ordered` for a new map from an iterator of pairs. Both keep the last value of a repeated key.
 
 | Not adopted | Bytes | Reason |

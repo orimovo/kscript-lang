@@ -63,7 +63,7 @@ node tools/site_diff.mjs --old http://127.0.0.1:8803 --new http://127.0.0.1:8802
 
 ## Package and host
 
-The [documentation workflow](../.github/workflows/docs.yml) builds pull requests and merge groups without uploading. A push to main, and a release tag `vX.Y.Z`, uploads a `kscript-docs-<ref>` artifact holding the static web root. A tag also stages an independent copy under `docs/X.Y.Z/`. The artifact of the latest push supplies `docs/versions.json`, so the version picker lists every earlier release. The `deploy` job is off until the owner sets it up.
+The [documentation workflow](../.github/workflows/docs.yml) builds pull requests and merge groups without uploading. A push to main, and a release tag `vX.Y.Z`, uploads a `kscript-docs-<ref>` artifact holding the static web root. A tag also stages an independent copy under `docs/X.Y.Z/`. The newest artifacts of main and of a release supply `docs/versions.json`, so the version picker lists every earlier release. The `deploy` job is off until the owner sets it up.
 
 | `DOCS_DEPLOY` | A push to main | A release tag |
 | --- | --- | --- |
