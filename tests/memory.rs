@@ -329,7 +329,7 @@ mod service {
                 for _ in 0..8 {
                     scope.spawn(|| {
                         for _ in 0..10 {
-                            works(&server, &program, "deep/170");
+                            works(&server, &program, "deep/120");
                         }
                     });
                 }
@@ -356,7 +356,7 @@ mod service {
                 first.join().unwrap();
             });
             works(&server, &program, "deep/200");
-            // The oldest does not wait, and could have worked alone.
+            // The other keeps what it has borrowed for longer than this can wait.
             works(&server, &program, "late/350");
             std::thread::scope(|scope| {
                 let first = scope.spawn(|| ask(&server, "late/350"));
@@ -365,6 +365,14 @@ mod service {
                 let reply = first.join().unwrap();
                 assert!(reply.starts_with("HTTP/1.1 503 "), "{program:?} {reply}");
                 second.join().unwrap();
+            });
+            // Each could work alone, and both would wait for the other.
+            std::thread::scope(|scope| {
+                let first = scope.spawn(|| works(&server, &program, "late/350"));
+                std::thread::sleep(Duration::from_millis(200));
+                let reply = ask(&server, "soon/350");
+                assert!(reply.starts_with("HTTP/1.1 503 "), "{program:?} {reply}");
+                first.join().unwrap();
             });
             // What never fits is not worth another try.
             assert_eq!(ask(&server, "captures/9000"), "", "{program:?}");

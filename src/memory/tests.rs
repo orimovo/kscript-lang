@@ -140,6 +140,24 @@ fn a_container_keeps_a_part_for_what_is_not_counted() {
 }
 
 #[test]
+fn the_youngest_that_borrowed_gives_way_when_all_would_wait() {
+    let mut pool = pool_of(64 * MB, 4);
+    pool.turns = (1..=4).map(|turn| (turn, State::Runs)).collect();
+    assert!(pool.wait(2, 5));
+    assert!(pool.wait(3, 5));
+    assert!(pool.wait(1, 0));
+    assert!(pool.wait(4, 0));
+    // The fourth has nothing to give back.
+    assert_eq!(pool.turns[2], (3, State::Leaves));
+    assert!(!pool.wait(3, 5));
+    // While that one ends, nobody else has to.
+    assert!(pool.wait(1, 0));
+    assert_eq!(pool.turns[1], (2, State::Waits(5)));
+    pool.turns = vec![(1, State::Runs)];
+    assert!(!pool.wait(1, 5));
+}
+
+#[test]
 fn memory_the_allocator_keeps_leaves_less_to_borrow() {
     let mut pool = pool_of(128 * MB, 4);
     let (share, free) = (pool.share(0), pool.free(0));

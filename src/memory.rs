@@ -60,8 +60,17 @@ struct Pool {
     /// blocks in use.
     slack: isize,
     /// Requests under way, the oldest first.
-    turns: Vec<u64>,
+    turns: Vec<(u64, State)>,
     turn: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum State {
+    Runs,
+    /// For memory, with this much borrowed already.
+    Waits(isize),
+    /// It has to end, so that the oldest can go on.
+    Leaves,
 }
 
 /// A run has ended, so there is more to borrow.
@@ -122,6 +131,37 @@ impl Pool {
             room / 2
         };
         (kept / self.workers as isize).max(SHARE as isize)
+    }
+
+    fn mark(&mut self, turn: u64, state: State) {
+        if let Some(found) = self.turns.iter_mut().find(|other| other.0 == turn) {
+            found.1 = state;
+        }
+    }
+
+    /// Whether it helps this request to wait. The last one that starts to wait
+    /// lets another go, or nobody would ever end.
+    fn wait(&mut self, turn: u64, lent: isize) -> bool {
+        if self.turns.contains(&(turn, State::Leaves)) {
+            return false;
+        }
+        self.mark(turn, State::Waits(lent));
+        if !self
+            .turns
+            .iter()
+            .all(|other| matches!(other.1, State::Waits(_)))
+        {
+            return true;
+        }
+        let oldest = self.turns[0].0;
+        let mut later = self.turns.iter_mut().skip(1).rev();
+        let Some(other) = later.find(|other| other.1 != State::Waits(0)) else {
+            // What is short is kept beside the requests, and may still go.
+            return turn != oldest;
+        };
+        other.1 = State::Leaves;
+        FREED.notify_all();
+        other.0 != turn
     }
 
     /// What only the oldest request may borrow, so it never waits for one that
@@ -251,7 +291,7 @@ impl Drop for Run {
         pool.promised -= own.share;
         pool.lent -= own.lent;
         if let Some((turn, _)) = own.turn {
-            pool.turns.retain(|other| *other != turn);
+            pool.turns.retain(|other| other.0 != turn);
         }
         if (own.failed || own.granted > SHARE as isize) && pool.budget > 0 {
             // The next run may be on another thread, which cannot use what
@@ -302,29 +342,27 @@ fn more() -> Result<(), &'static str> {
     if enough { Ok(()) } else { Err(CODE) }
 }
 
-/// The oldest request takes what it needs or fails. A later one waits for
-/// another to end, as long as its own deadline allows and it could fit at all.
+/// A request that finds no memory waits for another to end, as long as its own
+/// deadline allows and it could fit at all. When all of them would wait, one
+/// that has borrowed gives way to the oldest, the youngest first.
 fn borrow_or_wait(own: &mut Own) -> bool {
     let mut pool = pool();
     loop {
-        if borrow(&mut pool, own) {
+        let done = borrow(&mut pool, own);
+        let Some((turn, until)) = own.turn else {
+            return done;
+        };
+        if done {
+            pool.mark(turn, State::Runs);
             return true;
         }
-        let Some((turn, until)) = own.turn else {
-            return false;
-        };
         let beside = beside();
         let most = pool.share(beside) + pool.lane(beside) + pool.common(beside);
         if own.took() > most {
             return false;
         }
-        if pool.turns.first() == Some(&turn) {
-            // Others have borrowed what it needs, and may wait for it to end.
-            WAITED.set(true);
-            return false;
-        }
         let left = until.saturating_duration_since(Instant::now());
-        if left.is_zero() {
+        if left.is_zero() || !pool.wait(turn, own.lent) {
             WAITED.set(true);
             return false;
         }
@@ -352,7 +390,7 @@ fn borrow(pool: &mut Pool, own: &mut Own) -> bool {
     let over = took - own.share - own.lent - own.lane;
     let first = own
         .turn
-        .is_some_and(|(turn, _)| pool.turns.first() == Some(&turn));
+        .is_some_and(|(turn, _)| pool.turns.first().is_some_and(|first| first.0 == turn));
     let kept = own.lane;
     let lane = |pool: &Pool, others| {
         if first {
@@ -411,7 +449,7 @@ pub fn accepted(deadline: Instant) {
         let mut pool = pool();
         pool.turn += 1;
         let turn = pool.turn;
-        pool.turns.push(turn);
+        pool.turns.push((turn, State::Runs));
         drop(pool);
         own.turn = Some((turn, deadline.checked_sub(ANSWER).unwrap_or(deadline)));
         OWN.set(own);
