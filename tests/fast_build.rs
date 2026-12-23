@@ -269,14 +269,16 @@ fn approved_adapter_still_needs_grants() {
     project.write("name", "ok");
     #[cfg(fast_gnu_host)]
     {
-        let interpreter = b"ld-linux-x86-64.so.2";
-        let uses_glibc = |executable: &str| {
+        let names = |executable: &str, library: &[u8]| {
             fs::read(project.0.join(executable))
                 .unwrap()
-                .windows(interpreter.len())
-                .any(|bytes| bytes == interpreter)
+                .windows(library.len())
+                .any(|bytes| bytes == library)
         };
+        let uses_glibc = |executable: &str| names(executable, b"ld-linux-x86-64.so.2");
         assert!(uses_glibc(&out));
+        // A library that it loads is in the memory of each one that runs.
+        assert!(!names(&out, b"libgcc_s.so"));
         project.invoke(
             "build",
             &[

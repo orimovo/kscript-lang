@@ -2004,9 +2004,13 @@ export view Shelf(books: list<Book>) {
 | Element text | `Html` unchanged (`Html?` shows nothing when null). Anything else is escaped |
 | `title`, `textarea`, a quoted allowlisted attribute | Escaped. `Html` is `KS_TYPE` |
 | `href`, `src`, `action` | As above: the value that opens the URL is checked, later parts are percent-encoded |
+| `<link rel="canonical" href="{url}">`, also `alternate`, `next`, `prev`, `author`, `license`, `help` and icons | A checked URL, `http`, `https` or relative. The literal `rel` comes first |
+| `<script src="/js/{name}.js">`, and `link` with `rel="stylesheet"`, `modulepreload`, `preload`, `manifest` or `prefetch` | The address starts with a literal `/`. Each slot is one plain file name: letters, digits, `-`, `_` and `.` |
+| `<meta name="description" content="{text}">` | Escaped. The literal `name` or `property` comes first and is one that only describes the page: `description`, `keywords`, `author`, `robots`, `theme-color`, `color-scheme`, `csrf-token` and similar, or `og:…`, `twitter:…`, `article:…` and the other social ones. One that holds an address, such as `og:url`, `twitter:image` or `article:author`, takes a checked URL. `http-equiv`, `referrer`, `viewport` and unknown names take no slot |
+| `hreflang` | Escaped |
 | `disabled={done}` and other boolean attributes, unquoted | A `bool`. The attribute is left out when false |
 | `title={note}` and other allowlisted attributes, unquoted | Quoted and escaped, left out when null |
-| `style="--c:{color};--pad:{n}px"` | Each slot is one value of a property you wrote: an `int`, a `float` or a `string` that holds one colour (`#8A50FF`), word or number. Anything else fails when the view runs. Beside a slot, only `calc`, `clamp`, `max`, `min`, `var`, `rgb`, `rgba`, `hsl`, `hsla`, `rotate`, `scale`, `translate`, `translateX` and `translateY` may be called, with no quote, comment, escape or `url(` |
+| `style="--c:{color};--pad:{n}px"` | Each slot is one value of a property you wrote: an `int`, a `float` or a `string` that holds one colour (`#8A50FF`), word, number or gradient. Anything else fails when the view runs. Beside a slot, only `calc`, `clamp`, `max`, `min`, `var`, `rgb`, `rgba`, `hsl`, `hsla`, `rotate`, `scale`, `translate`, `translateX`, `translateY` and the CSS gradients may be called, with no quote, comment, escape or `url(` |
 | `viewBox="0 0 {w} {h}"`, `width`, `cx`, `transform="rotate({a})"`, `dur="{n}s"` and other svg numbers | An `int` or a `float`, else `KS_TYPE` |
 | `fill="{color}"`, `stroke`, `stop-color`, `flood-color`, `lighting-color`, `color` | One colour or word, as in `style` |
 | `fill="url(#ring-{id})"`, also in `clip-path`, `mask`, `filter`, `marker-*` | An id on the same page, percent-encoded |
@@ -2022,7 +2026,8 @@ The library contract, besides the sealed type:
 | `escapeValue(value: any): string` | Text, `title`, `textarea`, attributes |
 | `escapeUrl(value: any, attribute: string, next: string): string` | The value that opens a URL. `next` is the literal character after it. Refuses unsafe schemes, `//host`, and an empty or `/` value before a slash |
 | `escapePath(value: any): string` | Later URL parts and `url(#…)` ids, percent-encoded, never empty |
-| `escapeCss(value: any): string` | Text in `style` and colour attributes: `#` and letters or digits, or letters, digits, `-`, `.` and `%`. It throws for anything else. Without it such a slot is `KS_SIGNATURE`. Numbers do not need it |
+| `escapeCss(value: any): string` | Text in `style` and colour attributes: `#` and letters or digits, or letters, digits, `-`, `.` and `%`. It throws for anything else. Without it such a slot is `KS_SIGNATURE`. Numbers do not need it. `kscript/view` also accepts gradients of those |
+| `escapeAsset(value: any): string` | One file name in a `script src` or stylesheet address. It throws for a folder, `..` or `%`. Without it such a slot is `KS_SIGNATURE` |
 
 Errors are `KS_VIEW` unless a row says otherwise. Every tag, comment, block, `svg` and raw text element must be closed. Limits: 32 nested blocks, 1 KiB per expression, 4096 slots and directives, 1 MiB of source and of output. A routes or `handleHtml` handler may return `view.Html`. Views and sealed types are part of the language in every build. Component blocks still need a `host` build: they lower separately. [`tests/view_html.rs`](../tests/view_html.rs) covers both backends.
 

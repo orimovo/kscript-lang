@@ -82,6 +82,7 @@ impl Compiler<'_, '_> {
             Markup::Url(attribute, next) => ("escapeUrl", vec![attribute, next]),
             Markup::Path => ("escapePath", vec![]),
             Markup::Css if !number => ("escapeCss", vec![]),
+            Markup::Asset => ("escapeAsset", vec![]),
             _ => ("escapeValue", vec![]),
         };
         let owner = *self.cx.modules[self.module]
@@ -92,7 +93,7 @@ impl Compiler<'_, '_> {
             err(
                 "KS_SIGNATURE",
                 at,
-                "A view library exports escapeValue(value: any), escapeUrl(value: any, attribute: string, next: string), escapePath(value: any) and, for text in CSS, escapeCss(value: any), each returning string",
+                "A view library exports escapeValue(value: any), escapeUrl(value: any, attribute: string, next: string), escapePath(value: any) and, where a view needs them, escapeCss(value: any) and escapeAsset(value: any), each returning string",
             )
         };
         let id = *self.cx.names[owner].get(name).ok_or_else(signature)?;
