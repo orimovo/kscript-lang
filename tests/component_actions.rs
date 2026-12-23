@@ -218,6 +218,10 @@ fn markup_names_only_a_declared_action_on_a_button() {
         "    <k:layout Site(title: \"x\") />\n    <article",
     );
     assert_eq!(p.refused(&layout).0, "KS_VIEW");
+    let page = HEAD
+        .replace("    <article", "    <k:page x>\n    <article")
+        .replace("</article>", "</article></k:page>");
+    assert_eq!(p.refused(&page).0, "KS_VIEW");
     // Its markup reads the fields and computed values, never a local.
     let local = HEAD.replace(
         "component IssueCard {",
@@ -254,6 +258,11 @@ fn an_action_is_refused_outside_a_component_and_its_word_stays_free() {
             ("KS_SIGNATURE".into(), member.into()),
             "{library}"
         );
+        // Only a view starts with `let` lines.
+        let source = format!(
+            "import './{library}.kscript' as thing\nthing Book {{\n    let a = 1\n    fn {member}() => \"x\"\n}}\n"
+        );
+        assert_eq!(p.refused(&source).0, "KS_CALL", "{library}");
     }
     let field = "import './component.kscript' as component\ncomponent Log {\n    action: string\n    fn set(action: string) => {action: action}\n}\nlet s: Log = {action: \"a\"}\necho Log.set(s, \"b\").action\n";
     assert_eq!(p.output(field), "b");

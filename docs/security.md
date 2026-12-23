@@ -436,12 +436,15 @@ With a [typed view library](language.md#typed-views), `view.Html` is a sealed st
 | `url(#…)` | The literal `#` keeps it on this page, and the value is percent-encoded |
 | JSON scripts | Only when the first `type` is exactly `application/json` or `application/ld+json`, which no browser runs. The compiler writes the whole body and escapes `<`, `>` and `&`. The value's type follows the [exposed model](#exposed-models) rule, and hidden and private fields stay out. As everywhere, text the author already built from a model is only text |
 | Directives | Element text only, so no branch can finish a tag |
+| `<k:page>` | The compiler passes the library's `page` two `Html` values it joined itself, and the value only as the library's own type. The view's `head` and `body` are whole, in order and outside every branch, so neither can end the document early. The `head` holds no text, slot or other element that would make a browser start the body there. The library's `page` must be public, not generic and take and return `Html`, else `KS_SIGNATURE`. The library joins the rest as text inside the module that owns `Html`. `kscript/view` does so with the escapers above: text with `escapeValue`, addresses with `escapeUrl` as for `src`, and each part of a stylesheet, script or manifest path with `escapeAsset` after a literal `/` |
 | `unsafeRaw` | `KS_GRANT` when a package calls it |
 | `handleHtml` | Takes `Html` as markup only from the library application code imports as `view`. Another module's sealed `Html` is plain text |
 
 ⚠️ A word such as `fixed` is a valid CSS value, so `position:{x}` lets `x` choose the position. Write the property for the value you expect. ⚠️ Page scripts must read a JSON script with `JSON.parse(element.textContent)` and must not put its strings into `innerHTML`.
 
-⚠️ Trusted: the view library's escapers, and every view's literal markup, a dependency's included. Escaping is no defence against a client-side template engine that reads the page's DOM.
+⚠️ The duplicate checks of `<k:page>` help an author. They refuse character references in the words they compare, but they are not a guard: an `{html}` value in the body can hold any tag.
+
+⚠️ Trusted: the view library's escapers and `page`, and every view's literal markup, a dependency's included. Escaping is no defence against a client-side template engine that reads the page's DOM.
 
 ## Comparisons worth proving
 

@@ -410,7 +410,9 @@ impl Analysis<'_> {
         let mut prefix = &before[typed.len()..];
         let mut labels: Vec<String> = vec![];
         if typed.ends_with("<k:") {
-            let tags = ["if", "else", "for", "match", "case", "let", "layout", "raw"];
+            let tags = [
+                "if", "else", "for", "match", "case", "let", "layout", "page", "raw",
+            ];
             labels.extend(tags.map(str::to_owned));
         } else {
             let lead = before.rfind("</")?;
@@ -420,7 +422,7 @@ impl Analysis<'_> {
             }
             let mut open = vec![];
             for (i, _) in before[..lead].match_indices('k') {
-                let block = ["if", "for", "match"].into_iter().find(|name| {
+                let block = ["if", "for", "match", "page"].into_iter().find(|name| {
                     before[i..]
                         .strip_prefix("k:")
                         .is_some_and(|t| t.starts_with(name))

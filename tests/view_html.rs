@@ -46,6 +46,13 @@ export fn escapeAsset(value: any): string {
 export fn unsafeRaw(text: string): Html => text
 "##;
 
+// The rest of the contract, for `k:page`.
+const PAGE: &str = r##"
+export struct Page { title: string, lang: string = "en" }
+
+export fn page(self: Page, head: Html, body: Html): Html => "<!DOCTYPE html><html lang=\"{escapeValue(self.lang)}\"><head><title>{escapeValue(self.title)}</title>" + head + "</head>" + body + "</html>"
+"##;
+
 const PAGES: &str = r#"import './view.kscript' as view
 
 export interface Book { id: int, title: string }
@@ -1046,4 +1053,302 @@ fn only_let_lines_come_before_the_fence() {
     );
     let source = format!("export view V(n: int) {{\nlet x = 1\n{fence}\n}}");
     assert_eq!(p.diagnostic(&source).0, "KS_VIEW");
+}
+
+const DOCUMENT: &str = r##"import './view.kscript' as view
+
+view Whole(title: string, tone: string?, link: string, content: view.Html) {
+    let full = "{title} · Site"
+    ```html
+    <k:page view.Page(title: full, lang: tone ?? "en")>
+      <!-- extra tags -->
+      <head>
+        <k:if (tone != null)><link rel="icon" href="{link}"></k:if>
+        <k:let full = "inner" /><meta name="theme-color" content="{full}">
+      </head>
+      <body class={tone} data-link="{link}">
+        <main>{content}</main><svg><title>Close</title></svg>
+      </body>
+    </k:page>
+    ```
+}
+view Home(title: string, tone: string?, link: string) {
+    ```html
+    <k:layout Whole(title, tone, link) />
+    <p>{title}</p>
+    ```
+}
+view Small(p: view.Page) {
+    ```html
+    <k:page p>
+      <k:let after = "changed" />
+      <p>{after}</p>
+    </k:page>
+    ```
+}
+fn short(p: view.Page) => ```html
+<k:page p><head><script src="/a.js"></script></head></k:page>
+```
+echo Home("</title><script>", "x\" onload=\"y", "/i.png")
+echo "#"
+echo Home("t", null, "/i.png")
+echo "#"
+echo Small(view.Page(title: "first"))
+echo "#"
+echo short(view.Page(title: "t"))
+echo "#"
+echo Home("t", "a", "javascript:x") catch => "refused"
+"##;
+
+#[test]
+fn a_page_writes_the_document_on_both_backends() {
+    let p = Project::new("page");
+    p.put("view.kscript", &format!("{LIB}{PAGE}"));
+    p.put("main.test.kscript", DOCUMENT);
+    let output = p.both();
+    let pages: Vec<String> = output
+        .split("\n#\n")
+        .map(|page| page.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
+    let [hostile, plain, small, short, refused] = &pages[..] else {
+        panic!("{output}");
+    };
+    for page in [hostile, plain, small, short] {
+        // One of each part, in order.
+        let mut from = 0;
+        for tag in [
+            "<!DOCTYPE html><html lang=",
+            "<head><title>",
+            "</title>",
+            "</head>",
+            "<body",
+            "</body>",
+            "</html>",
+        ] {
+            from += page[from..]
+                .find(tag)
+                .unwrap_or_else(|| panic!("{tag}: {page}"));
+        }
+        for tag in ["<!DOCTYPE", "<html", "<head", "<body", "</body", "</html"] {
+            assert_eq!(page.matches(tag).count(), 1, "{tag}: {page}");
+        }
+    }
+    let (head, body) = hostile.split_once("</head>").unwrap();
+    assert!(
+        head.contains("&lt;/title&gt;&lt;script&gt; · Site</title>"),
+        "{head}"
+    );
+    assert!(head.contains("lang=\"x&quot; onload=&quot;y\""), "{head}");
+    assert!(
+        head.contains("<link rel=\"icon\" href=\"/i.png\">"),
+        "{head}"
+    );
+    assert!(head.contains("content=\"inner\""), "{head}");
+    assert!(
+        body.contains("<body class=\"x&quot; onload=&quot;y\" data-link=\"/i.png\">"),
+        "{body}"
+    );
+    assert!(body.contains("<main><p>&lt;/title&gt;"), "{body}");
+    assert!(!hostile.contains("<script>"), "{hostile}");
+    let (head, body) = plain.split_once("</head>").unwrap();
+    assert!(
+        !head.contains("<link") && body.contains("<body data-link="),
+        "{plain}"
+    );
+    assert!(small.contains("<title>first</title>"), "{small}");
+    assert!(small.contains("<body> <p>changed</p>"), "{small}");
+    assert!(
+        short.contains("<script src=\"/a.js\"></script></head><body></body>"),
+        "{short}"
+    );
+    assert_eq!(refused, "refused");
+}
+
+#[test]
+fn a_page_is_the_whole_view_and_its_parts_come_once() {
+    let p = Project::new("page-parts");
+    p.put("view.kscript", &format!("{LIB}{PAGE}"));
+    let refused =
+        |body: &str| p.refused("x: string, p: view.Page, h: view.Html", body, "KS_VIEW", "");
+    for body in [
+        "<p></p><k:page p></k:page>",
+        "{x}<k:page p></k:page>",
+        "<k:let a = 1 /><k:page p></k:page>",
+        "<k:if true><k:page p></k:page></k:if>",
+        "<k:page p></k:page><p></p>",
+        "<k:page p></k:page>{x}",
+        "<k:page p></k:page><k:page p></k:page>",
+        "<k:page p><k:page p></k:page></k:page>",
+        "<k:page p><k:layout V(x, p) /></k:page>",
+        "<k:layout V(x, p) /><k:page p></k:page>",
+        "<k:page p>",
+        "<k:page p />",
+        "<k:page></k:page>",
+        "<k:page p><k:else /></k:page>",
+        "<k:page p><k:if true></k:page></k:if>",
+        "<k:page p><svg></k:page></svg>",
+        "<p title=\"<k:page p>\"></p>",
+    ] {
+        refused(body);
+    }
+    for inner in [
+        // Written by the library.
+        "<!DOCTYPE html>",
+        "<!doctype html><p></p>",
+        "<html></html>",
+        "</html>",
+        "<title>a</title>",
+        "<TITLE>a</TITLE>",
+        "<base href=\"/\">",
+        "<noscript><base href=\"/\"></noscript>",
+        "<k:raw><title>a</title></k:raw>",
+        // The parts, in order, once and whole.
+        "<p></p><head></head>",
+        "{x}<head></head>",
+        "x<head></head>",
+        "<head></head><head></head>",
+        "<head>",
+        "</head>",
+        "</body>",
+        "<head></body>",
+        "<head><body></body></head>",
+        "<body></body><head></head>",
+        "<head lang=\"{x}\"></head>",
+        "<head></head><p></p><body></body>",
+        "<head></head>{x}<body></body>",
+        "<head></head><k:let a = 1 /><body></body>",
+        "<body></body><body></body>",
+        "<body><body></body></body>",
+        "<body></body><p></p>",
+        "<body></body>{x}",
+        "<body>",
+        "<body></body></body>",
+        "<body></body x=\">\">",
+        "<head></head x='>'>",
+        "<body><svg></body></svg>",
+        "<body><select></body></select>",
+        "<k:if true><head></head></k:if>",
+        "<k:if true><body></body></k:if>",
+        "<k:if true><head></k:if></head>",
+        "<head><k:if true></head></k:if>",
+        "<body><k:if true></body></k:if>",
+        "<k:raw><head></head></k:raw>",
+        "<k:raw><body></k:raw></body>",
+        "<body><k:raw></body></k:raw>",
+        "<head><k:raw></head></k:raw>",
+        // A browser would end the head there.
+        "<head><p></p></head>",
+        "<head><svg></svg></head>",
+        "<head>x</head>",
+        "<head><k:if true>x</k:if></head>",
+        "<head><k:raw><p></p></k:raw></head>",
+        "<head>{x}</head>",
+        "<head>{h}</head>",
+        "<head><k:if true>{h}</k:if></head>",
+        "<head>\\{x}</head>",
+        "<head><</head>",
+        "<head></br></head>",
+        "<head></p></head>",
+        "<head><k:raw>x</k:raw></head>",
+        "<head><k:raw>{x}</k:raw></head>",
+        "<head><k:raw><meta name=\"a\">x</k:raw></head>",
+        "<head><k:raw>x<meta name=\"a\"></k:raw></head>",
+        "<head><k:raw>< </k:raw></head>",
+        "<head><noscript>x<link rel=\"icon\" href=\"/\"></noscript></head>",
+        "<head><template>x</template></head>",
+        // Attributes keep their rules.
+        "<body onload=\"{x}\"></body>",
+        "<body style={x}></body>",
+        "<body background=\"{x}\"></body>",
+        "<body {x}></body>",
+        "<head><script>{x}</script></head>",
+        "<head><meta http-equiv=\"refresh\" content=\"{x}\"></head>",
+    ] {
+        refused(&format!("<k:page p>{inner}</k:page>"));
+    }
+    for tag in [
+        "<meta charset=\"utf-8\">",
+        "<meta http-equiv=\"Content-Type\" content=\"text/html\">",
+        "<meta name=\"viewport\" content=\"width=1\">",
+        "<meta NAME=Description content=\"a\">",
+        "<meta property=\"og:title\" content=\"{x}\">",
+        "<meta property=\"og:url\" content=\"/\">",
+        "<meta property=\"og:image\" content=\"/\">",
+        "<meta property=\"og:locale:alternate\" content=\"fr\">",
+        "<meta name=\"twitter:card\" content=\"a\">",
+        "<link rel=\"canonical\" href=\"/\">",
+        "<link rel=\"next canonical\" href=\"/\">",
+        "<link rel=\"c&#97;nonical\" href=\"/\">",
+        "<meta name=\"&#100;escription\" content=\"a\">",
+        "<meta property=\"og&colon;title\" content=\"a\">",
+        "<meta http-equiv=content&#45;type content=\"a\">",
+        "<link rel=\"alternate\" hreflang=\"fr\" href=\"/\">",
+        "<k:raw><link rel=\"canonical\" href=\"/\"></k:raw>",
+    ] {
+        refused(&format!("<k:page p><head>{tag}</head></k:page>"));
+        refused(&format!("<k:page p>{tag}</k:page>"));
+    }
+    let check = |body: &str| {
+        p.put(
+            "main.test.kscript",
+            &format!("import './view.kscript' as view\nview V(x: string, p: view.Page, h: view.Html) {{\n```html\n{body}\n```\n}}\n"),
+        );
+        let (status, data) = p.run(&["check", "main.test.kscript"]);
+        assert_eq!(status, Some(0), "{body}: {data}");
+    };
+    for inner in [
+        "",
+        "{x}",
+        "<!-- a --><head></head><!-- b --><body></body><!-- c -->",
+        "<HEAD></HEAD ><BODY></BODY >",
+        "<head> <k:raw> <meta name=\"a\" content=\"&amp;\"> </k:raw> <script>var a = 1 < 2;</script><script type=\"application/json\">{x}</script><k:if (x != \"\")><meta name=\"robots\" content=\"{x}\"></k:if></head>",
+        "<head><meta property=\"og:image:width\" content=\"1\"><meta name=\"twitter:image\" content=\"{x}\"></head>",
+        "<head><meta name=\"a\" content=\"description\"><link rel=\"alternate\" type=\"application/rss+xml\" href=\"/rss\"></head>",
+        "<head><noscript><link rel=\"stylesheet\" href=\"/a.css\"></noscript><style>p{}</style></head>",
+        "<header></header><a rel=\"canonical\" hreflang=\"fr\">x</a><svg><title>Close</title></svg>",
+    ] {
+        check(&format!("<k:page p>{inner}</k:page>"));
+    }
+    // Without `k:page` a view still writes any of it.
+    check(
+        "<!DOCTYPE html><html><head><base href=\"/\"><title>{x}</title></head><body>{h}</body></html>",
+    );
+}
+
+#[test]
+fn the_value_of_a_page_is_the_librarys_page() {
+    let p = Project::new("page-value");
+    p.put("view.kscript", &format!("{LIB}{PAGE}"));
+    for (value, code) in [
+        ("view.Page(title: x, langg: x)", "KS_LABEL"),
+        ("view.Page(lang: x)", "KS_MISSING"),
+        ("{title: x, lang: 1}", "KS_TYPE"),
+        ("x", "KS_TYPE"),
+        ("q", "KS_TYPE"),
+        ("m", "KS_TYPE"),
+        ("a", "KS_TYPE"),
+        ("missing", "KS_NAME"),
+        // Nothing in the page is known yet.
+        ("late", "KS_NAME"),
+    ] {
+        let body = format!("<k:page {value}><k:let late = x /></k:page>");
+        let source = format!(
+            "export view V(x: string, q: view.Page?, m: map, a: any) {{\n```html\n{body}\n```\n}}"
+        );
+        let (found, at) = p.diagnostic(&source);
+        assert_eq!(found, code, "{value}: {at}");
+        assert!(value.contains(&at), "{value}: {at}");
+    }
+    // A library without `page`, or with another one.
+    for page in [
+        "",
+        "export struct Page { title: string }\n",
+        "export struct Page { title: string }\nexport fn page(self: Page): Html => \"\"\n",
+        "export struct Page { title: string }\nexport fn page(self: Page, head: Html, body: Html): string => \"\"\n",
+        "export struct Page { title: string }\nfn page(self: Page, head: Html, body: Html): Html => \"\"\n",
+        "export struct Page { title: string }\nexport fn page<T>(self: T, head: Html, body: Html): Html => \"\"\n",
+    ] {
+        p.put("view.kscript", &format!("{LIB}{page}"));
+        p.refused("x: string", "<k:page x></k:page>", "KS_SIGNATURE", "x");
+    }
 }

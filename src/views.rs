@@ -19,6 +19,7 @@
 //! | No `plaintext`, no `template` in `select`, only complete plain tags in `noscript` | Parsers disagree about where they end |
 //! | `k:` tags only in element text | Each branch is checked once |
 //! | No space before an opening `k:` tag's `>`, and no bare `>` in the text after it | A comparison cannot silently end the tag |
+//! | `k:page` is the whole view, and its `head` and `body` are whole and in order | The library writes the document around them |
 //! | `k:raw` holds complete markup | Nothing after it can finish it |
 //! | A block ends with the `svg`/`math` depth it started with | The same |
 //! | Every tag, comment, raw text element and block is closed | The result is safe to put in another view |
@@ -159,6 +160,11 @@ pub(crate) enum Piece {
     Block(Directive, Range, Range),
     Else,
     End,
+    /// `<head>` in a `k:page`, up to its [`Piece::End`]. The tags themselves
+    /// are the library's.
+    Head,
+    /// The view writes its own `<body>` and `</body>`.
+    Body,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -170,13 +176,29 @@ pub(crate) enum Directive {
     Match,
     Case,
     Layout,
+    Page,
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 enum Kind {
     If,
     For,
     Match,
+    Page,
+}
+
+/// How much of a `k:page` has been read.
+#[derive(Clone, Copy, PartialEq)]
+enum Document {
+    /// The view has no `k:page`.
+    Absent,
+    Start,
+    Head,
+    /// After `</head>`.
+    Rest,
+    Body,
+    /// After `</body>`.
+    End,
 }
 
 struct Block {
@@ -209,6 +231,8 @@ const LOADERS: &str = "stylesheet modulepreload preload manifest prefetch";
 const DESCRIBES: &str = "description keywords author application-name apple-mobile-web-app-title theme-color color-scheme robots googlebot google-site-verification csrf-token";
 /// The last word of a social `property` that holds an address.
 const ADDRESSES: &str = "url secure_url image src video audio player stream see_also author publisher song album musician actor director writer series";
+/// What the library writes from the value of a `k:page`.
+const WRITTEN: &str = "viewport description content-type og:type og:title og:description og:url og:image og:locale og:locale:alternate twitter:card";
 /// Scripts a browser keeps as data and never runs.
 const DATA: &str = "application/json application/ld+json";
 
@@ -360,6 +384,10 @@ struct Scan<'a> {
     /// Of the tag being read, and whether a slot already relied on it.
     sink: Sink,
     relied: bool,
+    page: Document,
+    /// Only blank text and comments may stand between here and the next
+    /// `<head>`, `<body>` or `</k:page>` of the page.
+    page_from: usize,
     blocks: Vec<Block>,
 }
 
@@ -627,6 +655,7 @@ impl Scan<'_> {
 
     /// A slot in element text.
     fn unit(&mut self, at: usize) -> Result<usize, Bad> {
+        self.head_text(at, at + 1)?;
         // Markup built elsewhere could hold what a select refuses, so here a
         // slot is escaped and `Html` is a type error.
         let site = if self.select {
@@ -671,7 +700,8 @@ impl Scan<'_> {
                 "if" => Kind::If,
                 "for" => Kind::For,
                 "match" => Kind::Match,
-                _ => return Err(self.reject("Only k:if, k:for and k:match are closed", at, end)),
+                "page" => Kind::Page,
+                _ => return Err(self.reject("This k: tag is not closed", at, end)),
             };
             let Some(index) = self.innermost(kind) else {
                 return Err(self.reject("This tag does not close the open block", at, end));
@@ -680,6 +710,19 @@ impl Scan<'_> {
                 return Err(self.reject("k:match needs a k:case", at, end));
             }
             self.balanced(index, span)?;
+            if kind == Kind::Page {
+                match self.page {
+                    Document::Start | Document::Rest => {}
+                    Document::End if source[self.page_from..at].trim().is_empty() => {}
+                    Document::End => {
+                        return Err(self.reject("Nothing follows </body>", self.page_from, at));
+                    }
+                    _ => return Err(self.reject("Close head and body before this", at, end)),
+                }
+                if !source[end..].trim().is_empty() {
+                    return Err(self.reject("k:page is the whole view", at, end));
+                }
+            }
             self.blocks.pop();
             self.push(Piece::End, at, end)?;
             return Ok(end);
@@ -769,7 +812,7 @@ impl Scan<'_> {
                         && match block.kind {
                             Kind::If => rest.is_empty() || chained,
                             Kind::Match => rest.is_empty() && block.cases > 0,
-                            Kind::For => false,
+                            Kind::For | Kind::Page => false,
                         }
                 }) else {
                     return Err(self.reject("k:else does not belong here", at, end));
@@ -782,6 +825,18 @@ impl Scan<'_> {
                     self.blocks[index].otherwise = true;
                     Piece::Else
                 }
+            }
+            "page" => {
+                if self.component.is_some() {
+                    return Err(self.reject("A component is part of a page", at, end));
+                }
+                if self.count != 0 || !source[..at].trim().is_empty() {
+                    return Err(self.reject("k:page is the whole view", at, end));
+                }
+                self.open(Kind::Page, span)?;
+                self.page = Document::Start;
+                self.page_from = end;
+                Piece::Block(Directive::Page, (after, to), span)
             }
             "layout" => {
                 if self.count != 0 || !source[..at].trim().is_empty() {
@@ -857,12 +912,16 @@ impl Scan<'_> {
             data: None,
             sink: Sink::Unknown,
             relied: false,
+            page: self.page,
+            page_from: 0,
             blocks: vec![],
         };
         let mut next = 0;
         while let Some(found) = masked[next..].find('<') {
+            body.head_text(next, next + found)?;
             next = body.element(next + found)?;
         }
+        body.head_text(next, masked.len())?;
         if body.foreign != self.foreign
             || body.select != self.select
             || body.submit != self.submit
@@ -955,10 +1014,18 @@ impl Scan<'_> {
             if !closed {
                 return Err(self.reject("A comment is not closed", at, at + 4));
             }
+            if self.page_blank(at) {
+                self.page_from = at + 4 + len;
+            }
             return Ok(at + 4 + len);
         }
         if rest.starts_with("<![CDATA[") {
             return Err(self.reject("A view holds no CDATA section", at, at + 9));
+        }
+        if self.page != Document::Absent
+            && let Some(next) = self.document(at)?
+        {
+            return Ok(next);
         }
         if rest.starts_with("<!") || rest.starts_with("<?") {
             return self.skip(at);
@@ -969,6 +1036,14 @@ impl Scan<'_> {
                 // A quoted `>` would not end the tag in a browser.
                 if source[at + 2..next - 1].contains(['"', '\'', '<']) {
                     return Err(self.reject("An end tag holds only its name", at, next));
+                }
+                // `</br>` would start the body too.
+                if self.page == Document::Head
+                    && !["script", "style", "noscript", "template"]
+                        .iter()
+                        .any(|name| closes(source, at, name))
+                {
+                    return Err(self.reject("This element does not belong in head", at, next));
                 }
                 for name in ["svg", "math"] {
                     if closes(source, at, name)
@@ -990,10 +1065,15 @@ impl Scan<'_> {
             return Ok(next);
         }
         if !rest[1..].starts_with(|c: char| c.is_ascii_alphabetic()) {
+            self.head_text(at, at + 1)?;
             return Ok(at + 1);
         }
         let outer = self.submit;
         let (next, name) = self.tag(at)?;
+        if self.page == Document::Head && !listed("link meta script style noscript template", &name)
+        {
+            return Err(self.reject("This element does not belong in head", at, next));
+        }
         self.form |= name == "form";
         // A browser ignores `</form>` in there, so the two would disagree.
         if name == "template" && outer.is_some() {
@@ -1054,12 +1134,99 @@ impl Scan<'_> {
         }
     }
 
+    /// Whether a `head` or `body` of the page may start or end at `at`: outside
+    /// every other block, after nothing but blank text and comments.
+    #[inline(never)]
+    fn page_blank(&self, at: usize) -> bool {
+        !self.raw && self.blocks.len() == 1 && self.source[self.page_from..at].trim().is_empty()
+    }
+
+    /// A browser starts the body at the first text in a `<head>`.
+    #[inline(never)]
+    fn head_text(&self, from: usize, to: usize) -> Result<(), Bad> {
+        let text = &self.source[from..to];
+        if self.page == Document::Head && !text.bytes().all(blank) {
+            return Err(self.reject("Text does not belong in head", from, to));
+        }
+        Ok(())
+    }
+
+    /// The parts of a `k:page` that a view may write once, and what the library
+    /// writes instead. `None` is any other markup.
+    #[inline(never)]
+    fn document(&mut self, at: usize) -> Result<Option<usize>, Bad> {
+        let source = self.source;
+        let opened = |name: &str| {
+            let tail = source.as_bytes()[at + 1..].get(..=name.len());
+            tail.is_some_and(|t| {
+                t[..name.len()].eq_ignore_ascii_case(name.as_bytes())
+                    && (blank(t[name.len()]) || matches!(t[name.len()], b'>' | b'/'))
+            })
+        };
+        let whole = !self.raw && self.blocks.len() == 1;
+        let refused = |this: &Self| Err(this.reject("k:page writes this", at, at + 2));
+        if source[at..].starts_with("<!") || closes(source, at, "html") {
+            return refused(self);
+        }
+        for (name, open, after) in [
+            ("head", Document::Head, Document::Rest),
+            ("body", Document::Body, Document::End),
+        ] {
+            if !closes(source, at, name) {
+                continue;
+            }
+            if !whole || self.page != open {
+                return refused(self);
+            }
+            let next = self.skip(at)?;
+            if source[at + 2..next - 1].trim_end().len() != name.len() {
+                return Err(self.reject("An end tag holds only its name", at, next));
+            }
+            self.balanced(0, (at, next))?;
+            if after == Document::Rest {
+                self.flush(at);
+                self.push(Piece::End, at, next)?;
+            }
+            self.page = after;
+            self.page_from = next;
+            return Ok(Some(next));
+        }
+        if opened("head") {
+            if self.page != Document::Start || !self.page_blank(at) {
+                return Err(self.reject("Write one head, first in k:page", at, at + 5));
+            }
+            let next = at + "<head>".len();
+            if source.as_bytes()[next - 1] != b'>' {
+                return Err(self.reject("The head of a k:page takes no attributes", at, next));
+            }
+            self.flush(at);
+            self.push(Piece::Head, at, next)?;
+            self.page = Document::Head;
+            return Ok(Some(next));
+        }
+        if opened("body") {
+            if !matches!(self.page, Document::Start | Document::Rest) || !self.page_blank(at) {
+                return Err(self.reject(
+                    "Write one body, around everything after the head",
+                    at,
+                    at + 5,
+                ));
+            }
+            let (next, _) = self.tag(at)?;
+            self.pieces.push(Piece::Body);
+            self.page = Document::Body;
+            return Ok(Some(next));
+        }
+        Ok(None)
+    }
+
     /// With scripting off a `noscript` body is markup, so both readings must
     /// end it at the same `</noscript`: every tag closes inside the body, and
     /// nothing in it starts a comment or another raw text element. A tag there
     /// takes no slot.
     fn noscript(&mut self, mut at: usize, to: usize) -> Result<(), Bad> {
         while let Some(found) = self.source[at..to].find('<') {
+            self.head_text(at, at + found)?;
             at += found;
             let rest = &self.source[at..to];
             let next = if let Some(name) = rest.strip_prefix("</") {
@@ -1193,6 +1360,12 @@ impl Scan<'_> {
         if name == "form" && self.submit.is_some() {
             return Err(self.reject("A form holds no other form", start, at));
         }
+        // An svg has titles of its own.
+        if self.page != Document::Absent
+            && (listed("html base", &name) || name == "title" && self.foreign.is_empty())
+        {
+            return Err(self.reject("k:page writes this", start, at));
+        }
         self.sent = Sent::default();
         self.data = None;
         self.relied = false;
@@ -1319,6 +1492,17 @@ impl Scan<'_> {
                 }
                 None => {}
             }
+            // A browser would read a reference as the character it names.
+            if self.page != Document::Absent
+                && (name == "meta" && listed("name property http-equiv", &attribute)
+                    || name == "link" && attribute == "rel")
+                && source[value.0..value.1].contains('&')
+            {
+                return Err(self.reject("Write this value without &", from, at));
+            }
+            if self.page != Document::Absent && self.writes(&name, &attribute, value) {
+                return Err(self.reject("k:page writes this from its value", from, at));
+            }
             let sink = Self::describes(&name, &attribute, &source[value.0..value.1]);
             if sink > self.sink {
                 self.sink = sink;
@@ -1342,6 +1526,18 @@ impl Scan<'_> {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Whether the library writes the `link` or `meta` with this attribute.
+    #[inline(never)]
+    fn writes(&self, tag: &str, attribute: &str, value: Range) -> bool {
+        let value = self.source[value.0..value.1].trim().to_ascii_lowercase();
+        match (tag, attribute) {
+            ("link", "hreflang") | ("meta", "charset") => true,
+            ("link", "rel") => value.split_ascii_whitespace().any(|w| w == "canonical"),
+            ("meta", "name" | "property" | "http-equiv") => listed(WRITTEN, &value),
+            _ => false,
         }
     }
 
@@ -1684,6 +1880,7 @@ impl Scan<'_> {
         let mut at = 0;
         while at < bytes.len() {
             if bytes[at] == b'\\' && bytes.get(at + 1) == Some(&b'{') {
+                self.head_text(at, at + 2)?;
                 at += 2;
             } else if opens(source, at) {
                 at = self.unit(at)?;
@@ -1692,7 +1889,9 @@ impl Scan<'_> {
             } else if bytes[at] == b'<' {
                 at = self.markup(at)?;
             } else {
-                at += source[at..].chars().next().map_or(1, char::len_utf8);
+                let c = source[at..].chars().next().unwrap_or(' ');
+                self.head_text(at, at + c.len_utf8())?;
+                at += c.len_utf8();
             }
         }
         self.flush(source.len());
@@ -1747,6 +1946,8 @@ fn scan(
         data: None,
         sink: Sink::Unknown,
         relied: false,
+        page: Document::Absent,
+        page_from: 0,
         blocks: vec![],
     };
     if source.len() > MAX_SOURCE {
@@ -1769,10 +1970,10 @@ pub(crate) fn typed(
     if let Some(Piece::Static(text)) = pieces.first_mut() {
         *text = text.trim_start_matches(space).to_owned();
     }
-    // Text before `layout` is blank, so the content starts after it.
+    // Text before these is blank, so the content starts after it.
     let layout = pieces
         .iter()
-        .position(|p| matches!(p, Piece::Block(Directive::Layout, ..)));
+        .position(|p| matches!(p, Piece::Block(Directive::Layout | Directive::Page, ..)));
     if let Some(Piece::Static(text)) = layout.and_then(|i| pieces.get_mut(i + 1)) {
         *text = text.trim_start_matches(space).to_owned();
     }

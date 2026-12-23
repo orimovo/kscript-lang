@@ -20,6 +20,38 @@ impl Compiler<'_, '_> {
             return Err(sealed_error(at));
         };
         let actual = self.expr(value)?;
+        // The type itself, so that no map or `any` with other keys passes.
+        if matches!(kind, Markup::Page) {
+            let modules = &self.cx.modules;
+            let owner = modules[self.module].imports.get(alias).copied();
+            let page = owner.and_then(|owner| {
+                let id = *self.cx.names[owner].get("page")?;
+                self.check_access(owner, id, at).ok()?;
+                let function = self.cx.functions[id - 1].1;
+                let [page, head, body] = function.params.as_slice() else {
+                    return None;
+                };
+                let html = [Some(&*head.ty), Some(&*body.ty), function.result.as_deref()];
+                (function.generic.is_none() && html.iter().all(|ty| *ty == Some("Html")))
+                    .then_some((owner, &*page.ty))
+            });
+            let Some((owner, page)) = page else {
+                return Err(err(
+                    "KS_SIGNATURE",
+                    at,
+                    "k:page needs a view library that exports page(self: Page, head: Html, body: Html): Html",
+                ));
+            };
+            return if actual == self.cx.checked_type(owner, page, self.at)? {
+                Ok(actual)
+            } else {
+                Err(err(
+                    "KS_TYPE",
+                    at,
+                    "k:page takes a Page of the view library",
+                ))
+            };
+        }
         // Anything else would show the token as text.
         if matches!(kind, Markup::Fields) {
             return if actual == html {
