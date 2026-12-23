@@ -5459,7 +5459,7 @@ impl Compiler<'_, '_> {
         }
         let key = self.layout(layout);
         self.emit(Op::Call(id, key));
-        let back = updates::Back::of(f);
+        let back = updates::Back::of(f, |f| self.cx.gives_value(owner, f));
         if let Some(g) = generic {
             // A variable no argument fixed is `any`.
             self.hold_contracts(owner, g, &mut inferred);

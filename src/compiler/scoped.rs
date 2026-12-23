@@ -3074,7 +3074,7 @@ impl Compiler<'_, '_> {
             self.cast(&actual, &expected, Some(&arg.value))?;
             kinds.push(if expected == "any" { actual } else { expected });
         }
-        let back = updates::Back::of(f);
+        let back = updates::Back::of(f, |f| updates::gives_value(&f.body));
         let kind = self.expand(&lambda, first, kinds)?;
         self.returned = (self.body.ops.len(), back);
         Ok(kind)

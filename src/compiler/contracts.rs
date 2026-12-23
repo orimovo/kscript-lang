@@ -84,11 +84,15 @@ impl Context<'_> {
             }
             // A bare call through the contract would drop the value silently.
             if sig.result.is_none()
-                && (function.result.is_some() || updates::gives_value(&function.body))
+                && (function.result.is_some() || self.gives_value(module, function))
             {
-                return Err(missing(&format!(
-                    "{name} returns a value, and the contract declares none. Declare its result type there"
-                )));
+                let mut error = missing(&format!(
+                    "{name} returns a value, and the contract declares none"
+                ));
+                error["help"] = json!(
+                    "Declare the result type in the contract, or give the method a { } body that returns nothing."
+                );
+                return Err(error);
             }
             let params: Vec<String> = own.iter().map(|p| self.resolve(module, &p.ty)).collect();
             let result = self.resolve(module, function.result.as_deref().unwrap_or("any"));

@@ -402,6 +402,10 @@ export fn code(self: string): Code => 'a'
 export fn grow(self: list<int>): list<int>? => [1, 2]
 export fn record(self: map): Rec => {ok: false}
 export fn count(self: Rec): int => 1
+export fn mail(self: string): email => 'z@b.co'
+export fn id(self: string): uuid => '00000000-0000-4000-8000-000000000000'
+export fn wait(self: string): duration => '5m'
+export fn sender(self: Code): email => 'z@b.co'
 ";
     for (start, call) in [
         ("var x: lib.Wide = {ok: true}", "deny()"),
@@ -413,6 +417,10 @@ export fn count(self: Rec): int => 1
         ("var x = 2.5", "round()"),
         ("var x: email = 'A@b.co'", "lower()"),
         ("var x: hidden string = 'abc'", "reveal()"),
+        ("var x = 'a@b.co'", "mail()"),
+        ("var x = 'abc'", "id()"),
+        ("var x = '1m'", "wait()"),
+        ("var x: lib.Code = 'a@b.c'", "sender()"),
     ] {
         let run = |line: String, code: Option<&str>| {
             let script = Script::new(&format!(
@@ -434,6 +442,35 @@ export fn count(self: Rec): int => 1
     script.passes();
 }
 
+/// A record of its own is not a changed receiver, so the call runs for its effect.
+#[test]
+fn a_result_that_could_not_be_the_receiver_is_dropped() {
+    let order = "struct Order {\n  id: string\n  total: int\n}\n";
+    for (fields, value) in [("", ""), ("from?: string", ""), ("id: int", "id: 1")] {
+        passes(&format!(
+            "{order}struct Shop {{\n  {fields}\n  fn buy(): Order => Order(id: 'a', total: 1)\n}}\nlet shop = Shop({value})\nshop->buy()"
+        ));
+    }
+    // The same fields with the same types could be.
+    fails(
+        &format!(
+            "{order}struct Shop {{\n  id: string\n  fn buy(): Order => Order(id: 'a', total: 1)\n}}\nvar shop = Shop(id: 'b')\nshop->buy()"
+        ),
+        "KS_UNUSED_RESULT",
+    );
+}
+
+/// Only running could check plain data against the record.
+#[test]
+fn a_plain_map_from_a_record_s_own_method_is_refused() {
+    let user =
+        "struct User {\n  id: int\n  fn save(): map => {ok: true}\n}\nvar user = User(id: 1)\n";
+    fails(&format!("{user}user->save()"), "KS_UNUSED_RESULT");
+    passes(&format!(
+        "{user}let _ = user->save()\nuser->set('id', 2)\nassert(user.id == 2)"
+    ));
+}
+
 #[test]
 fn a_contract_method_without_a_result_may_be_called_alone() {
     let log = "interface Log { fn log(n: int) }\n";
@@ -450,6 +487,16 @@ direct(l)
 bound(Sink(name: 'b'))
 "#
     ));
+    let puts = "fn put(n: int) { assert(n > 0) }\nfn twice(n: int) => n * 2\n";
+    passes(&format!(
+        "{log}{puts}struct Sink {{\n  name: string\n  fn log(n: int) => put(n)\n}}\nlet own = Sink(name: 'a')\nown->log(1)\nlet l: Log = own\nl->log(2)"
+    ));
+    fails(
+        &format!(
+            "{log}{puts}struct Sink {{\n  name: string\n  fn log(n: int) => twice(n)\n}}\nlet l: Log = Sink(name: 'a')"
+        ),
+        "KS_CONTRACT",
+    );
     // The value would be dropped through the contract, so it must declare one.
     for method in [
         "fn log(n: int): int => n",

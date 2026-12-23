@@ -20,13 +20,13 @@ pub(super) enum Back {
 }
 
 impl Back {
-    pub(super) fn of(f: &Function) -> Self {
+    pub(super) fn of(f: &Function, gives_value: impl Fn(&Function) -> bool) -> Self {
         let (first, back) = match &f.generic {
             Some(g) => (g.params.first(), g.result.as_ref()),
             None => (f.params.first().map(|p| &p.ty), f.result.as_ref()),
         };
         match back {
-            None if gives_value(&f.body) => Self::Undeclared,
+            None if gives_value(f) => Self::Undeclared,
             None => Self::Nothing,
             Some(t) if first.is_some_and(|f| echoes(f, t)) => Self::First,
             Some(_) => Self::Other,
@@ -43,6 +43,28 @@ pub(super) fn echoes(first: &str, back: &str) -> bool {
 /// A name for an error. Source is untrusted and a name can be long.
 pub(super) fn short(name: &str) -> &str {
     &name[..name.floor_char_boundary(suggest::LONGEST)]
+}
+
+impl Context<'_> {
+    /// Whether a function of the module `owner` can return a value.
+    /// `=> save(x)` returns none when `save` does not.
+    pub(super) fn gives_value(&self, owner: usize, f: &Function) -> bool {
+        if let [
+            Stmt {
+                kind: S::Return(Some(value)),
+                ..
+            },
+        ] = f.body.as_slice()
+            && let E::Call(callee, _) = &value.kind
+            && let E::Name(name) = &callee.kind
+            && !f.params.iter().any(|p| p.name == *name)
+            && let Some(&id) = self.names[owner].get(name.as_str())
+        {
+            let called = self.functions[id - 1].1;
+            return called.result.is_some() || gives_value(&called.body);
+        }
+        gives_value(&f.body)
+    }
 }
 
 /// Whether running `body` can return a value.
@@ -267,7 +289,10 @@ impl Compiler<'_, '_> {
             return true;
         }
         // An assignment also takes an int for a float, and text for an email.
-        if from == "float" && to == "int" || text_native(&from) && to == "string" {
+        if from == "float" && to == "int"
+            || text_native(&from) && to == "string"
+            || from == "string" && text_native(&to)
+        {
             return true;
         }
         let (a, b) = (rule_id(&receiver), rule_id(&result));
@@ -285,13 +310,26 @@ impl Compiler<'_, '_> {
         self.stands(a, b) || self.stands(b, a)
     }
 
-    /// Whether the record `from` has every field that `to` requires.
+    /// Whether the record `from` has every field that `to` requires, with a
+    /// type it takes. A record that requires nothing would match anything.
     fn fits(&self, from: usize, to: usize) -> bool {
         let rules = &self.cx.program.rules;
         let (from, to) = (&rules[from], &rules[to]);
-        to.fields.keys().all(|name| {
-            name.starts_with('#') || to.optional.contains(name) || from.fields.contains_key(name)
-        })
+        let mut required = to
+            .fields
+            .iter()
+            .filter(|(name, _)| !name.starts_with('#') && !to.optional.contains(*name))
+            .peekable();
+        let same = |a: &str, b: &str| {
+            let plain = |t: &str| {
+                let t = t.trim_end_matches('?').trim_start_matches("hidden ");
+                self.cx.underlying(t).into_owned()
+            };
+            let (a, b) = (plain(a), plain(b));
+            a == b || a == "any" || b == "any"
+        };
+        required.peek().is_some()
+            && required.all(|(name, kind)| from.fields.get(name).is_some_and(|k| same(k, kind)))
     }
 
     /// Whether a value of `from` can stand for `to`: a type it composes, a
@@ -667,6 +705,10 @@ impl Compiler<'_, '_> {
         }
         let reshapes = builtin && RESHAPES.contains(&name);
         let gives = match self.gives(&receiver, kind, reshapes) {
+            // Plain data that only running could check against the record.
+            Gives::Same if !builtin && rule_id(&receiver).is_some() && kind == "map" => {
+                Gives::Wider
+            }
             // A built-in that may give anything, such as `get`, changes nothing.
             Gives::Other if !(builtin && kind == "any") && self.related(&receiver, kind) => {
                 Gives::Wider
