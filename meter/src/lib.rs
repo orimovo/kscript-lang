@@ -1,0 +1,257 @@
+//! The system allocator, counting what the process holds and what each run may
+//! still take. This is the only unsafe code of KScript (docs/security.md,
+//! "Memory budget"): it forwards every call unchanged, decides nothing and
+//! never refuses an allocation. The runtime asks `left` between operations and
+//! stops there.
+use std::{
+    alloc::{GlobalAlloc, Layout, System},
+    cell::Cell,
+    sync::atomic::{AtomicIsize, Ordering::Relaxed},
+};
+
+/// Charged for each block beside its size: the allocator's own header and
+/// rounding.
+pub const HEADER: usize = 16;
+/// Taken from a run when the process passes its ceiling, so its next look at
+/// `left` finds nothing.
+const TRIP: isize = isize::MAX / 8;
+/// A run that lets go of more than this has to ask again before it grows back:
+/// what it freed can still be the process's memory.
+const LOOK: isize = 1 << 20;
+
+/// What the process holds. Exact whenever no run is under way, and otherwise
+/// off by at most one batch for each run.
+static HELD: AtomicIsize = AtomicIsize::new(0);
+/// The part of it that runs under way took since they began.
+static RUNS: AtomicIsize = AtomicIsize::new(0);
+static CEILING: AtomicIsize = AtomicIsize::new(isize::MAX);
+
+struct Count {
+    left: Cell<isize>,
+    pending: Cell<isize>,
+    /// Zero outside a run: every change goes to the total at once, so a
+    /// thread leaves nothing uncounted when it ends.
+    batch: Cell<usize>,
+    /// Taken from `left` for a reason above, and given back by `settle`.
+    withheld: Cell<isize>,
+}
+
+thread_local! {
+    // Constant and without a destructor, so reading it never allocates and it
+    // stays readable while a thread ends.
+    static COUNT: Count = const {
+        Count {
+            left: Cell::new(0),
+            pending: Cell::new(0),
+            batch: Cell::new(0),
+            withheld: Cell::new(0),
+        }
+    };
+}
+
+impl Count {
+    #[inline(always)]
+    fn add(&self, bytes: isize) {
+        self.left.set(self.left.get().wrapping_sub(bytes));
+        let pending = self.pending.get().wrapping_add(bytes);
+        self.pending.set(pending);
+        if pending.unsigned_abs() > self.batch.get() {
+            self.flush();
+        }
+    }
+
+    #[cold]
+    fn flush(&self) {
+        let bytes = self.pending.replace(0);
+        let held = HELD.fetch_add(bytes, Relaxed).wrapping_add(bytes);
+        if self.batch.get() == 0 {
+            return;
+        }
+        RUNS.fetch_add(bytes, Relaxed);
+        if held > CEILING.load(Relaxed) && self.withheld.get() < TRIP {
+            self.withhold(TRIP);
+        } else if bytes < 0 && self.left.get() > LOOK {
+            self.withhold(self.left.get() - LOOK);
+        }
+    }
+
+    fn withhold(&self, bytes: isize) {
+        self.left.set(self.left.get().wrapping_sub(bytes));
+        self.withheld.set(self.withheld.get().wrapping_add(bytes));
+    }
+}
+
+/// Bytes this run may still take. Below zero it has taken too much, or the
+/// process has.
+#[inline(always)]
+pub fn left() -> isize {
+    COUNT.with(|count| count.left.get())
+}
+
+/// What this run was granted and has not taken, whatever is withheld from it
+/// until its next look.
+pub fn unspent() -> isize {
+    COUNT.with(|count| count.left.get().wrapping_add(count.withheld.get()))
+}
+
+/// Lets this run take `bytes` more, or fewer when negative.
+pub fn grant(bytes: isize) {
+    COUNT.with(|count| count.left.set(count.left.get().wrapping_add(bytes)));
+}
+
+/// A run begins on this thread and may take `bytes`. The total learns of its
+/// changes once they pass `batch`.
+pub fn begin(bytes: isize, batch: usize) {
+    COUNT.with(|count| {
+        count.left.set(bytes);
+        count.batch.set(batch);
+    });
+}
+
+/// The run ends. `net` is what it took and did not give back.
+pub fn end(net: isize) {
+    COUNT.with(|count| {
+        count.flush();
+        count.batch.set(0);
+        count.withheld.set(0);
+    });
+    RUNS.fetch_sub(net, Relaxed);
+}
+
+/// This run now holds `bytes` another thread made, or with a negative number
+/// gave them away. The process holds as much as before.
+pub fn adopt(bytes: isize) {
+    COUNT.with(|count| {
+        if count.batch.get() > 0 {
+            count.left.set(count.left.get().wrapping_sub(bytes));
+            RUNS.fetch_add(bytes, Relaxed);
+        }
+    });
+}
+
+/// Undoes what the total took from `left`, so that it shows what the run may
+/// really take. Whoever calls this looks at the whole process next.
+pub fn settle() {
+    COUNT.with(|count| {
+        let withheld = count.withheld.take();
+        count.left.set(count.left.get().wrapping_add(withheld));
+    });
+}
+
+/// Runs are told once the process holds more than this.
+pub fn ceiling(bytes: isize) {
+    CEILING.store(bytes, Relaxed);
+}
+
+/// What the process holds, and how much of it belongs to runs under way.
+pub fn held() -> (isize, isize) {
+    (HELD.load(Relaxed), RUNS.load(Relaxed))
+}
+
+/// Gives pages of freed blocks back to the system. glibc keeps them for each
+/// thread otherwise, and they are the process's memory all the same.
+pub fn trim() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> i32;
+        }
+        // SAFETY: glibc's own function, safe to call from any thread at any
+        // time. It touches only blocks that are already free.
+        unsafe { malloc_trim(0) };
+    }
+}
+
+/// Lets glibc keep at most `count` pools of blocks. By default nearly every new
+/// thread gets its own, which then keeps what that thread freed.
+pub fn pools(count: usize) {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        const ARENA_MAX: i32 = -8;
+        unsafe extern "C" {
+            fn mallopt(option: i32, value: i32) -> i32;
+        }
+        // SAFETY: glibc's own function, which takes two numbers and locks what
+        // it changes.
+        unsafe { mallopt(ARENA_MAX, i32::try_from(count).unwrap_or(1).max(1)) };
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    let _ = count;
+}
+
+/// What a block takes, with its header. The allocator knows, so whoever frees
+/// one need not say: that alone makes a program much smaller.
+#[inline(always)]
+fn block(block: *mut u8, layout: usize) -> isize {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        unsafe extern "C" {
+            #[cfg_attr(target_os = "macos", link_name = "malloc_size")]
+            fn malloc_usable_size(block: *mut u8) -> usize;
+        }
+        let _ = layout;
+        // SAFETY: `block` is one of the system allocator's that is not freed
+        // yet, and the function only reads what the allocator noted about it.
+        unsafe { malloc_usable_size(block) }.wrapping_add(HEADER) as isize
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = block;
+        layout.wrapping_add(HEADER) as isize
+    }
+}
+
+pub struct Meter;
+
+impl Meter {
+    // Wrapping keeps even a wrong size from panicking inside the allocator.
+    #[inline(always)]
+    fn took(new: *mut u8, size: usize) -> *mut u8 {
+        if !new.is_null() {
+            COUNT.with(|count| count.add(block(new, size)));
+        }
+        new
+    }
+}
+
+// SAFETY: every method passes its arguments to `System` unchanged and returns
+// its result unchanged, so `System` upholds the contract of `GlobalAlloc` as
+// long as the caller does. Counting touches one thread-local without a
+// destructor and three atomics: it neither allocates nor panics.
+//
+// None is inlined: each is used in thousands of places.
+unsafe impl GlobalAlloc for Meter {
+    #[inline(never)]
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: the caller's guarantees for `layout` are those of `System`.
+        Self::took(unsafe { System.alloc(layout) }, layout.size())
+    }
+
+    #[inline(never)]
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: as in `alloc`.
+        Self::took(unsafe { System.alloc_zeroed(layout) }, layout.size())
+    }
+
+    #[inline(never)]
+    unsafe fn dealloc(&self, old: *mut u8, layout: Layout) {
+        COUNT.with(|count| count.add(block(old, layout.size()).wrapping_neg()));
+        // SAFETY: `old` came from `System`, through this type, with `layout`.
+        unsafe { System.dealloc(old, layout) };
+    }
+
+    #[inline(never)]
+    unsafe fn realloc(&self, old: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        let before = block(old, layout.size());
+        // SAFETY: as in `dealloc`, and the caller vouches for `size`.
+        let new = unsafe { System.realloc(old, layout, size) };
+        // On failure the old block is still there.
+        if !new.is_null() {
+            COUNT.with(|count| count.add(block(new, size).wrapping_sub(before)));
+        }
+        new
+    }
+}
+
+#[cfg(test)]
+mod tests;

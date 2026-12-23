@@ -89,6 +89,7 @@ pub(crate) fn topic(name: &str) -> Result<&'static str> {
         #[cfg(not(feature = "host"))]
         "run" => concat!(
             run_usage!(),
+            "  --memory SIZE        Stay inside this much memory, such as 64MB or 2GB\n\n",
             "Example\n  kscript run main.kscript --gc-stats"
         ),
         #[cfg(feature = "host")]
@@ -97,6 +98,10 @@ pub(crate) fn topic(name: &str) -> Result<&'static str> {
             r#"Budgets for trusted workers (not with --serve or a listener)
   --deadline SECONDS   Stop the whole run after 1..900 seconds
   --steps N            Run up to 4000000000 steps (needs --deadline)
+
+Memory
+  --memory SIZE        Stay inside this much, such as 64MB or 2GB. The default
+                       is what the container leaves, or 512MB without one
 
 "#,
             "Example\n  kscript run main.kscript --gc-stats"
@@ -112,6 +117,7 @@ The default URL is http://127.0.0.1:8000/ and no certificate is required.
   --listen 127.0.0.1:PORT    Specify the loopback address and port
   --listen-public IPV4:PORT  Expose plain HTTP on an IPv4 address, 0.0.0.0 or NAME:PORT
   --workers 1..32            Set the number of workers (default 1)
+  --memory SIZE              Stay inside this much memory, such as 64MB or 2GB
   --public DIR               Let http.serveFile send static files below DIR
   --socket-idle SECONDS      Close sockets silent this long (1..3600, default 300)
   --socket-head SECONDS      Time for a request head (1..5, default 5)

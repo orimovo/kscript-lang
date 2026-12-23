@@ -13,6 +13,9 @@ doctest = false
 [features]
 host = ["dep:socket2"]
 
+[dependencies]
+kscript-meter = { path = "../meter" }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 socket2 = { workspace = true, optional = true }
 

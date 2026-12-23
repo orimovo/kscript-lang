@@ -11,4 +11,4 @@ Tests and CI only, no behaviour change. [`tests/attacks/attacks.py`](../tests/at
 | Authority | host operations, imports, lock changes, command-line grants, minimal CLI |
 | Data (`--service`) | bound SQL values, session rotation, CSRF proof and Origin |
 
-Checked on macOS arm64 with `--targets build,native,vm --service PROVIDER --production CLI`: the results are the same for every target. Expected to fail: the memory budget case, until that work lands. CI gives the same results on Linux (with the static build), Windows and macOS. The `--service` cases ran on macOS only, until the compatibility job runs on main. PostgreSQL is not covered.
+Checked on macOS arm64 with `--targets build,native,vm --service PROVIDER --production CLI`: the results are the same for every target. CI gives the same results on Linux (with the static build), Windows and macOS. The `--service` cases ran on macOS only, until the compatibility job runs on main. PostgreSQL is not covered.

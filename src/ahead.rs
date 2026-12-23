@@ -74,6 +74,14 @@ struct Block {
     stop: AtomicBool,
 }
 
+// Reads nobody asked for: this thread frees them, so it holds them first.
+impl Drop for Block {
+    fn drop(&mut self) {
+        let state = self.state.get_mut().unwrap_or_else(|e| e.into_inner());
+        crate::memory::received(state.held);
+    }
+}
+
 impl Block {
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
@@ -218,6 +226,8 @@ fn start(
         Pool::release(helpers);
         return;
     }
+    // The helpers free these.
+    crate::memory::sent(room.used());
     let block = Arc::new(Block {
         state: Mutex::new(State {
             next: 1,
@@ -225,7 +235,8 @@ fn start(
             helpers,
             ..State::default()
         }),
-        ..Block::default()
+        changed: Condvar::new(),
+        stop: AtomicBool::new(false),
     });
     let range = (entries[0].0, end);
     let starts: Arc<[usize]> = entries.iter().map(|entry| entry.0).collect();
@@ -375,7 +386,9 @@ fn collect(
                 let Some(Read::Done(asked, reply)) = state.reads.remove(&at) else {
                     break;
                 };
-                state.held = state.held.saturating_sub(size(&asked, &reply));
+                let bytes = size(&asked, &reply);
+                state.held = state.held.saturating_sub(bytes);
+                crate::memory::received(bytes);
                 // The same entry with the same values asks the same thing.
                 // Nothing else may answer it.
                 if request(name, args).as_ref() == Some(&asked) {
@@ -408,6 +421,9 @@ fn help(
     if stopped() || state.reads.contains_key(&at) || state.held + MAX_BYTES > MAX_HELD {
         return Err(STOPPED);
     }
+    if !crate::memory::fits(MAX_BYTES) {
+        return Err(STOPPED);
+    }
     state.held += MAX_BYTES;
     state.reads.insert(at, Read::Claimed);
     drop(state);
@@ -420,7 +436,9 @@ fn help(
     if stopped() {
         state.reads.remove(&at);
     } else {
-        state.held += size(&asked, &reply);
+        let bytes = size(&asked, &reply);
+        crate::memory::sent(bytes);
+        state.held += bytes;
         state.reads.insert(at, Read::Done(asked, reply.clone()));
     }
     drop(state);

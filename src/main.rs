@@ -51,6 +51,7 @@ mod issues_starter;
 mod lsp;
 #[cfg(feature = "host")]
 mod make;
+mod memory;
 mod migrate;
 mod modules;
 mod naming;
@@ -90,10 +91,14 @@ mod vm;
 mod web_starter;
 
 use frontend::catalog;
+use kscript_meter as meter;
 use serde_json::{Value, json};
 use std::{env, fs, path::Path, process::ExitCode};
 use syntax::read;
 
+#[cfg(not(feature = "stats_alloc"))]
+#[global_allocator]
+static HEAP: meter::Meter = meter::Meter;
 #[cfg(feature = "stats_alloc")]
 #[global_allocator]
 static HEAP: &stats_alloc::StatsAlloc<std::alloc::System> = &stats_alloc::INSTRUMENTED_SYSTEM;
@@ -391,6 +396,14 @@ fn command(
     // A web entry whose manifest delegates `listen` runs like `kscript serve`:
     // the same loopback listener and announcement, no wider grant. A program
     // that never calls receive still runs and exits as before.
+    #[cfg(not(feature = "host"))]
+    let extra = match extra {
+        [flag, value] if action == "run" && flag == "--memory" => {
+            memory::configure(Some(value)).map_err(failure)?;
+            &extra[..0]
+        }
+        _ => extra,
+    };
     #[cfg(feature = "host")]
     let serves = action == "run"
         && !extra
@@ -465,6 +478,9 @@ fn command(
         #[cfg(feature = "host")]
         "serve" => {
             system::configure_serve(extra).map_err(|code| {
+                if code == memory::SETTING {
+                    return failure(&code);
+                }
                 diagnostic(
                     &code,
                     "Check the listener and permissions with 'kscript help serve'.",

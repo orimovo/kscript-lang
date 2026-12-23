@@ -90,12 +90,12 @@ pub fn start(numbers: Numbers, strings: Strings) {{
 // Omit only the trailing reference to our separate unit test module.
 fn runtime_source(source: &str) -> &str {
     match source.rsplit_once("#[cfg(test)]") {
-        Some((code, tests)) if tests.trim() == "mod tests;" => code,
+        Some((code, tests)) if tests.trim_start().starts_with("mod tests") => code,
         _ => source,
     }
 }
 
-// Inverse of `pack` in build.rs: `values`, then the ten other runtime sources.
+// Inverse of `pack` in build.rs: `values`, then the twelve other runtime sources.
 fn packed_sources() -> Vec<String> {
     let bytes =
         crate::pack_codec::decode(include_bytes!(concat!(env!("OUT_DIR"), "/runtime.pack")))
@@ -122,15 +122,17 @@ fn standalone_runtime_sources_match_the_stripped_files() {
         include_str!("assign.rs"),
         include_str!("sha256.rs"),
         include_str!("slots.rs"),
+        include_str!("memory.rs"),
+        include_str!("../meter/src/lib.rs"),
     ]) {
         assert_eq!(*packed, crate::pack_codec::strip(file));
     }
-    assert_eq!(packed.len(), 11);
+    assert_eq!(packed.len(), 13);
 }
 
 fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String> {
     let mut source = String::from(
-        "#![forbid(unsafe_code)]\n#![allow(unused_imports,unused_variables,unused_mut,dead_code)]\n",
+        "#![deny(unsafe_code)]\n#![allow(unused_imports,unused_variables,unused_mut,dead_code)]\n",
     );
     let packed = packed_sources();
     let [
@@ -145,8 +147,10 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         assign,
         sha256,
         slots,
-    ] = <[&str; 11]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
-        .expect("eleven packed runtime sources");
+        memory,
+        meter,
+    ] = <[&str; 13]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
+        .expect("thirteen packed runtime sources");
     // Only programs that assign under a binding carry the code for it.
     if program
         .bodies
@@ -156,6 +160,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         writeln!(source, "mod assign {{\n{assign}\n}}").unwrap();
     }
     for (name, code) in [
+        ("memory", runtime_source(memory)),
         ("domain", domain),
         ("version", version),
         ("email", email),
@@ -167,6 +172,13 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     ] {
         writeln!(source, "pub mod {name} {{\n{code}\n}}").unwrap();
     }
+    // The one module with unsafe code: the audited allocator, as it is.
+    writeln!(
+        source,
+        "#[allow(unsafe_code)]\nmod meter {{\n{}\n}}\n#[global_allocator]\nstatic HEAP: meter::Meter = meter::Meter;",
+        runtime_source(meter)
+    )
+    .unwrap();
     let stub = r#"pub const METHODS: &[(&str, &str, usize, &str)] = &[];
             pub fn shown(_: &crate::values::Val, _: &[crate::values::Val]) -> Result<crate::values::Val, String> {
                 Err("KS_METHOD".into())
@@ -212,7 +224,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     } else {
         r#"pub fn call(_: &crate::values::Val, _: &str, _: &[crate::values::Val]) -> Result<crate::values::Val, String> {
                 Err("KS_METHOD".into())
-            }"#
+            }
+            pub fn evict() {}"#
     };
     writeln!(source, "pub mod slots {{\n{slots}\n}}").unwrap();
     #[cfg(not(feature = "host"))]
@@ -317,7 +330,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     }
     if setup.is_empty() {
         writeln!(source, "mod cycle {{\n{}\n}}", include_str!("vm/cycle.rs")).unwrap();
-        source.push_str("use execute as dispatch;\nfn check_deadline() -> Result<(), &'static str> { Ok(()) }\nfn check_run() -> Result<(), &'static str> { Ok(()) }\nfn step_budget() -> usize { runtime::STEPS }\n");
+        source.push_str("fn dispatch(slots: usize) -> Execution { memory::arguments().map_err(|code| (code.into(), (0, 0)))?; execute(slots) }\nfn check_deadline() -> Result<(), &'static str> { Ok(()) }\nfn check_run() -> Result<(), &'static str> { Ok(()) }\nfn step_budget() -> usize { runtime::STEPS }\n");
     } else {
         source.push_str(
             "use system::{check_deadline, check_run, steps as step_budget};\nfn dispatch(slots: usize) -> Execution { system::run(|| execute(slots), || || execute(slots), |error| &error.0) }\n"
@@ -584,7 +597,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         source.push_str("}\n");
     }
     if reads_ahead(program) {
-        source.push_str("fn resume(body:usize,pc:usize,locals:Vec<Val>){ let mut state=State::new(locals); let s=&mut state; let _=match body {");
+        source.push_str("fn resume(body:usize,pc:usize,locals:Vec<Val>){ let _memory=memory::enter(true); let mut state=State::new(locals); let s=&mut state; let _=match body {");
         for id in 0..program.bodies.len() {
             if !marked(program, id).is_empty() {
                 write!(source, "{id}=>e{id}(s,0,pc),").unwrap();

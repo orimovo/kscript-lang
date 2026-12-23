@@ -1,5 +1,5 @@
 [workspace]
-members = ["image"]
+members = ["image", "meter"]
 default-members = ["."]
 # CI checks kscript-libraries out under target/ and builds its crates there.
 exclude = ["target"]
@@ -21,6 +21,7 @@ path = "src/bin/kscript-fmt.rs"
 required-features = ["fmt"]
 
 [dependencies]
+kscript-meter = { path = "meter" }
 serde_json = "1.0"
 sha2 = { version = "0.10.9", default-features = false }
 # Verify-only Ed25519 for signed library catalogues. No precomputed tables.

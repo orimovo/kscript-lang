@@ -360,6 +360,10 @@ fn encode(value: &Val, out: &mut String, depth: usize, shown: bool) -> Result<()
 fn quote(text: &str, out: &mut String) {
     out.push('"');
     for c in text.chars() {
+        // Refused by the caller. A control character is written as six.
+        if out.len() > MAX_BYTES {
+            return;
+        }
         match c {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
@@ -414,7 +418,7 @@ impl Parser<'_> {
 
     fn value(&mut self, depth: usize) -> Option<Val> {
         self.nodes += 1;
-        if self.nodes > MAX_NODES {
+        if self.nodes > MAX_NODES || crate::memory::check().is_err() {
             return None;
         }
         self.space();

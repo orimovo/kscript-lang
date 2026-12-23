@@ -106,7 +106,12 @@ const DISCARD: &str = "SECTIONS { /DISCARD/ : { \
 
 fn discard_unwind_tables(out: &std::path::Path) {
     let is = |name: &str, value: &str| env::var(name).is_ok_and(|v| v == value);
-    if is("CARGO_CFG_TARGET_ENV", "musl") && is("PROFILE", "release") {
+    // A glibc build with debug information is for a profiler, which reads them.
+    let unread = is("CARGO_CFG_TARGET_ENV", "musl")
+        || is("CARGO_CFG_TARGET_ENV", "gnu")
+            && is("CARGO_CFG_TARGET_OS", "linux")
+            && is("DEBUG", "false");
+    if unread && is("PROFILE", "release") {
         let script = out.join("discard-unwind.ld");
         std::fs::write(&script, DISCARD).unwrap();
         println!("cargo:rustc-link-arg-bins=-T{}", script.display());
@@ -131,6 +136,8 @@ fn main() {
             "src/assign.rs",
             "src/sha256.rs",
             "src/slots.rs",
+            "src/memory.rs",
+            "meter/src/lib.rs",
         ],
     );
     println!("cargo:rerun-if-changed=build.rs");
@@ -145,6 +152,7 @@ fn main() {
         return;
     }
     println!("cargo:rerun-if-changed=src");
+    println!("cargo:rerun-if-changed=meter");
     println!("cargo:rerun-if-changed=image/Cargo.toml");
     println!("cargo:rerun-if-changed=Cargo.lock");
     let host = env::var("TARGET").unwrap();
@@ -224,6 +232,8 @@ fn templates(out: &std::path::Path, target: &str, host: bool) {
         archive.push(lib.join("libks_image.rlib"));
         if lib != out {
             command.arg("-L").arg(lib.join("deps"));
+        } else {
+            command.arg("-L").arg(out);
         }
         command
             .env("KSCRIPT_SLOT", slot)
@@ -279,17 +289,35 @@ fn templates(out: &std::path::Path, target: &str, host: bool) {
     }
 }
 
+// The runtime forbids unsafe code. Only the allocator it links is compiled
+// without that, so it stays a crate of its own here as well.
 fn compile_runtime(out: &std::path::Path, target: &str, host: bool) {
-    let mut rustc = Command::new(env::var_os("RUSTC").unwrap());
+    let meter = out.join("libkscript_meter.rlib");
+    library(target, "kscript_meter", "meter/src/lib.rs", &meter, &[]);
+    let mut link = std::ffi::OsString::from("kscript_meter=");
+    link.push(&meter);
+    let mut flags: Vec<std::ffi::OsString> = vec!["-Funsafe_code".into(), "--extern".into(), link];
     if host {
-        rustc.args(["--cfg", "feature=\"host\""]);
+        flags.extend(["--cfg".into(), "feature=\"host\"".into()]);
     }
-    let status = rustc
+    let runtime = out.join("libks_image.rlib");
+    library(target, "ks_image", "src/image_runtime.rs", &runtime, &flags);
+}
+
+fn library(
+    target: &str,
+    name: &str,
+    source: &str,
+    output: &std::path::Path,
+    flags: &[std::ffi::OsString],
+) {
+    let status = Command::new(env::var_os("RUSTC").unwrap())
         .args([
             "--edition=2024",
             "--target",
             target,
-            "--crate-name=ks_image",
+            "--crate-name",
+            name,
             "--crate-type=rlib",
             "-Copt-level=s",
             "-Ccodegen-units=1",
@@ -297,11 +325,11 @@ fn compile_runtime(out: &std::path::Path, target: &str, host: bool) {
             "-Cpanic=abort",
             "-Coverflow-checks=yes",
             "-Cdebuginfo=0",
-            "-Funsafe_code",
-            "src/image_runtime.rs",
-            "-o",
         ])
-        .arg(out.join("libks_image.rlib"))
+        .args(flags)
+        .arg(source)
+        .arg("-o")
+        .arg(output)
         .status()
         .expect("Cannot launch rustc to build the KScript runtime");
     assert!(status.success(), "Failed to build the KScript runtime");

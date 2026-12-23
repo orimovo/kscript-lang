@@ -868,7 +868,10 @@ impl Val {
             }
             let checked = items
                 .iter()
-                .map(|v| v.clone().coerce(inner))
+                .map(|v| {
+                    crate::memory::check()?;
+                    v.clone().coerce(inner)
+                })
                 .collect::<Result<Vec<_>, _>>()?;
             return Ok(List(Shared::new(checked)));
         }
@@ -1747,9 +1750,14 @@ pub fn ordered<K: Ord, V>(items: impl IntoIterator<Item = (K, V)>) -> BTreeMap<K
 }
 
 fn list(items: impl Iterator<Item = Val>) -> ValueResult {
-    let out: Vec<_> = items.take(MAX_ITEMS + 1).collect();
-    if out.len() > MAX_ITEMS {
-        return Err(LIMIT.into());
+    let mut out = Vec::with_capacity(items.size_hint().0.min(MAX_ITEMS));
+    for item in items {
+        if out.len() == MAX_ITEMS {
+            return Err(LIMIT.into());
+        }
+        out.push(item);
+        // Each item can be a record of its own.
+        crate::memory::check()?;
     }
     Ok(List(Shared::new(out)))
 }

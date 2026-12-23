@@ -1,0 +1,427 @@
+//! One memory budget for the whole process (docs/security.md, "Memory
+//! budget"): a program that asks for more ends with `KS_MEMORY`, whatever
+//! holds the memory and in every kind of build, and the process goes on.
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+struct Project(PathBuf);
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+impl Project {
+    fn new(label: &str, source: &str) -> Self {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("ks-memory-{}-{label}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("main.kscript"), source).unwrap();
+        Self(root)
+    }
+
+    fn cli(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&self.0)
+            .env_remove("KSCRIPT_ENV")
+            .args(args)
+            .output()
+            .unwrap()
+    }
+
+    fn run(&self, memory: &str) -> Output {
+        self.cli(&["run", "main.kscript", "--memory", memory])
+    }
+
+    /// The program as each kind of standalone build this CLI can make.
+    fn builds(&self) -> Vec<PathBuf> {
+        let kinds: &[&[&str]] = if cfg!(feature = "fast-build") {
+            &[&["--native"], &["--fast"]]
+        } else {
+            &[&[]]
+        };
+        let build = |(i, kind): (usize, &&[&str])| {
+            let name = format!("app{i}{}", std::env::consts::EXE_SUFFIX);
+            let args = [&["build", "main.kscript", "--out", &name], *kind].concat();
+            let output = self.cli(&args);
+            assert!(output.status.success(), "{output:?}");
+            self.0.join(name)
+        };
+        kinds.iter().enumerate().map(build).collect()
+    }
+}
+
+fn start(program: &Path, args: &[&str]) -> Output {
+    Command::new(program).args(args).output().unwrap()
+}
+
+/// The code a run ended with, from its diagnostic or a standalone's stop.
+fn code(output: &Output) -> String {
+    assert!(!output.status.success(), "{output:?}");
+    match serde_json::from_slice::<serde_json::Value>(&output.stdout) {
+        Ok(answer) => answer["diagnostics"][0]["code"]
+            .as_str()
+            .unwrap()
+            .to_owned(),
+        Err(_) => {
+            let text = String::from_utf8_lossy(&output.stderr);
+            text.split_whitespace().next().unwrap_or("").to_owned()
+        }
+    }
+}
+
+fn echoed(output: &Output) -> String {
+    assert!(output.status.success(), "{output:?}");
+    let answer: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    answer["result"]["output"].as_str().unwrap().to_owned()
+}
+
+/// Every value here is far inside its own limits. Only the total is not.
+const HOARDS: [(&str, &str); 7] = [
+    ("lists", "kept[i] = hold(big->reverse())"),
+    ("bytes", "kept[i] = hold(wide(i)->toBytes())"),
+    ("captures", "kept[i] = hold(wide(i))"),
+    ("hidden", "kept[i] = hold(wide(i)->hide())"),
+    ("parsed", "kept[i] = hold(json->parseJson())"),
+    ("nested", "kept[i] = hold(hold(hold(wide(i))))"),
+    ("recursion", "let _ = deep(250)"),
+];
+
+fn hoard(step: &str) -> String {
+    format!(
+        "fn hold(x: any) {{ return fn() => x }}
+fn wide(n: int): string => \"{{'a'->repeat(100000)}}{{n}}\"
+fn deep(n: int): int {{
+    let mine = wide(n)
+    if n == 0 {{ return 0 }}
+    return deep(n - 1) + mine.length
+}}
+let json = \"[{{'1,'->repeat(9000)}}1]\"
+var big: list = []
+for i in 0..5000 {{ big[i] = i }}
+var kept: list = []
+for i in 0..9000 {{ {step} }}
+echo 'zq9end'
+"
+    )
+}
+
+#[test]
+fn the_budget_holds_whatever_takes_the_memory() {
+    for (label, step) in HOARDS {
+        let project = Project::new(label, &hoard(step));
+        let output = project.run("24MB");
+        assert_eq!(code(&output), "KS_MEMORY", "{label}");
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("zq9end"));
+    }
+}
+
+#[test]
+fn a_standalone_build_has_the_same_budget() {
+    let project = Project::new("standalone", &hoard(HOARDS[2].1));
+    for program in project.builds() {
+        let output = start(&program, &["--memory", "24MB"]);
+        assert_eq!(code(&output), "KS_MEMORY", "{program:?}");
+        let refused = start(&program, &["--memory", "1MB"]);
+        assert_eq!(code(&refused), "KS_MEMORY_BUDGET", "{program:?}");
+        let late = start(&program, &["--gc-stats", "--memory", "24MB"]);
+        assert!(!late.status.success(), "{program:?}");
+        assert!(String::from_utf8_lossy(&late.stderr).contains("KS_MEMORY"));
+        let refused = start(&program, &["--memory"]);
+        assert_eq!(code(&refused), "KS_MEMORY_BUDGET", "{program:?}");
+    }
+}
+
+const REUSE: &str = "fn wide(n: int): string => \"{'a'->repeat(100000)}{n}\"
+fn deep(n: int): int {
+    let mine = wide(n)
+    if n == 0 { return 0 }
+    return deep(n - 1) + mine.length
+}
+var total = 0
+for i in 0..200 { total = total + deep(40) }
+echo total > 0
+";
+
+// About 800 MB in all, 4 MB at a time.
+#[test]
+fn memory_that_is_let_go_is_used_again() {
+    let project = Project::new("reuse", REUSE);
+    assert_eq!(echoed(&project.run("16MB")), "true");
+    for program in project.builds() {
+        let output = start(&program, &["--memory", "16MB"]);
+        assert!(output.status.success(), "{output:?}");
+    }
+}
+
+#[test]
+fn no_handler_catches_it() {
+    let source = "fn hold(x: any) { return fn() => x }
+fn hoard(text: string): string {
+    var kept: list = []
+    for i in 0..9000 { kept[i] = hold(\"{'a'->repeat(100000)}{i}\") }
+    return 'zq9kept'
+}
+interface Row {
+    a: int
+}
+let row = '{\"a\":1}'
+let text = \"[{\"{row},\"->repeat(9000)}{row}]\"
+fn parse(text: string): string {
+    var kept: list = []
+    for i in 0..9000 {
+        let rows: list<Row> = text->parseJson() catch => []
+        kept[i] = hold(text->parseJson())
+    }
+    return 'zq9kept'
+}
+let first = STEP(text) catch => 'zq9caught'
+echo first
+";
+    for step in ["hoard", "parse"] {
+        let project = Project::new(step, &source.replace("STEP", step));
+        let output = project.run("24MB");
+        assert_eq!(code(&output), "KS_MEMORY", "{output:?}");
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("zq9"));
+        for program in project.builds() {
+            let output = start(&program, &["--memory", "24MB"]);
+            assert_eq!(code(&output), "KS_MEMORY", "{program:?}");
+        }
+    }
+}
+
+#[test]
+fn a_budget_that_cannot_work_is_refused_before_anything_runs() {
+    let project = Project::new("refused", "echo 'zq9marker'\n");
+    for bad in ["1MB", "15MB", "0MB", "64", "64mb", "1.5GB", "9999GB"] {
+        let output = project.run(bad);
+        assert_eq!(code(&output), "KS_MEMORY_BUDGET", "{bad}");
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("zq9marker"));
+    }
+    assert_eq!(echoed(&project.run("16MB")), "zq9marker");
+}
+
+#[cfg(feature = "host")]
+mod service {
+    use super::*;
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        net::TcpStream,
+        process::{Child, Stdio},
+        time::Duration,
+    };
+
+    struct Server(Child, String);
+
+    impl Drop for Server {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// The application in tests/fixtures/memory, which tools/soak.py runs too:
+    /// its requests choose what takes the memory.
+    fn site(label: &str) -> Project {
+        let site = Project::new(label, "");
+        let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/memory");
+        fs::create_dir(site.0.join("lib")).unwrap();
+        for file in ["kscript.json", "lib/kscript.json", "lib/index.kscript"] {
+            fs::copy(from.join(file), site.0.join(file)).unwrap();
+        }
+        // A granted program starts in its own folder.
+        let blob = site.0.join("blob");
+        fs::write(&blob, "x".repeat(900_000)).unwrap();
+        let blob = blob.to_str().unwrap().replace('\\', "/");
+        let main = fs::read_to_string(from.join("main.kscript")).unwrap();
+        fs::write(site.0.join("main.kscript"), main.replace("BLOB", &blob)).unwrap();
+        let locked = site.cli(&["lock", "main.kscript"]);
+        assert!(locked.status.success(), "{locked:?}");
+        site
+    }
+
+    /// The application as it is deployed first, then in the VM.
+    fn programs(site: &Project) -> Vec<Option<PathBuf>> {
+        site.builds().into_iter().map(Some).chain([None]).collect()
+    }
+
+    fn serve(site: &Project, program: &Option<PathBuf>, flags: &[&str]) -> Server {
+        let mut command = match program {
+            Some(program) => Command::new(program),
+            None => Command::new(env!("CARGO_BIN_EXE_kscript")),
+        };
+        if program.is_none() {
+            command.args(["run", "main.kscript"]);
+        }
+        let mut child = command
+            .current_dir(&site.0)
+            .env_remove("KSCRIPT_ENV")
+            .args(["--serve", "--listen", "127.0.0.1:0"])
+            .args(flags)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut log = BufReader::new(child.stderr.take().unwrap()).lines();
+        let address = log
+            .by_ref()
+            .map_while(Result::ok)
+            .find_map(|line| line.strip_prefix("LISTENING ").map(str::to_owned))
+            .unwrap();
+        std::thread::spawn(move || log.map_while(Result::ok).count());
+        Server(child, address)
+    }
+
+    fn connect(server: &Server) -> TcpStream {
+        let client = TcpStream::connect(&server.1).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        client
+    }
+
+    fn ask(server: &Server, path: &str) -> String {
+        let mut client = connect(server);
+        let head = format!("GET /{path} HTTP/1.1\r\nHost: x\r\n\r\n");
+        client.write_all(head.as_bytes()).unwrap();
+        let mut reply = String::new();
+        let _ = client.read_to_string(&mut reply);
+        reply
+    }
+
+    fn works(server: &Server, program: &Option<PathBuf>, path: &str) {
+        assert!(ask(server, path).contains("done "), "{path} {program:?}");
+    }
+
+    #[test]
+    fn only_the_request_that_takes_too_much_fails() {
+        let site = site("serve");
+        for program in programs(&site) {
+            let mut server = serve(&site, &program, &["--workers", "2", "--memory", "40MB"]);
+            for (label, _) in HOARDS {
+                std::thread::scope(|scope| {
+                    let greedy = scope.spawn(|| ask(&server, &format!("{label}/9000")));
+                    works(&server, &program, "deep/20");
+                    assert_eq!(greedy.join().unwrap(), "", "{label} {program:?}");
+                });
+                works(&server, &program, "deep/20");
+            }
+            assert!(server.0.try_wait().unwrap().is_none(), "{program:?}");
+        }
+    }
+
+    /// A WebSocket that has read what the application sends first.
+    fn open(server: &Server) -> TcpStream {
+        let mut client = connect(server);
+        client
+            .write_all(
+                b"GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\n\
+                  Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\
+                  Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\n\r\n",
+            )
+            .unwrap();
+        let mut pushed = vec![0; 200_000];
+        client.read_exact(&mut pushed).unwrap();
+        client
+    }
+
+    #[test]
+    fn an_idle_socket_keeps_nothing_of_its_last_message() {
+        let site = site("idle");
+        for program in programs(&site) {
+            let flags = ["--memory", "48MB", "--socket-per-ip", "64"];
+            let server = serve(&site, &program, &flags);
+            let mut message = vec![0x81, 0xff];
+            message.extend(900_000u64.to_be_bytes());
+            message.extend([0; 4]);
+            message.resize(message.len() + 900_000, b'a');
+            let mut sockets: Vec<TcpStream> = (0..40).map(|_| open(&server)).collect();
+            for socket in &mut sockets {
+                socket.write_all(&message).unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(500));
+            works(&server, &program, "deep/200");
+        }
+    }
+
+    #[test]
+    fn workers_do_not_take_memory_from_each_other_as_they_start() {
+        let site = site("heavy");
+        let main = site.0.join("main.kscript");
+        let source = fs::read_to_string(&main).unwrap().replace(
+            "let event = receive()",
+            "var built: list = []
+for i in 0..80 { built[i] = hold(wide(i)) }
+let event = receive()",
+        );
+        fs::write(&main, source).unwrap();
+        assert!(site.cli(&["lock", "main.kscript"]).status.success());
+        for program in programs(&site) {
+            for memory in ["36MB", "48MB", "64MB"] {
+                for _ in 0..3 {
+                    let flags = ["--workers", "4", "--memory", memory];
+                    let mut server = serve(&site, &program, &flags);
+                    std::thread::scope(|scope| {
+                        for _ in 0..8 {
+                            scope.spawn(|| works(&server, &program, "small/1"));
+                        }
+                    });
+                    assert!(server.0.try_wait().unwrap().is_none(), "{program:?}");
+                }
+            }
+        }
+    }
+
+    // Each of these moves far more than the budget through another thread,
+    // which makes or frees the bytes.
+    #[test]
+    #[cfg(unix)]
+    fn what_threads_hand_each_other_never_adds_up() {
+        let site = site("handover");
+        // The folder is a link on some systems, which no grant follows.
+        let cat = fs::canonicalize("/bin/cat").unwrap();
+        let cat = cat.to_str().unwrap();
+        let flags = ["--workers", "2", "--memory", "24MB", "--exec", cat];
+        for program in programs(&site) {
+            let mut server = serve(&site, &program, &flags);
+            for i in 0..60 {
+                assert!(
+                    ask(&server, "file/0").contains("done 900000"),
+                    "{program:?}"
+                );
+                works(&server, &program, &format!("slot/{i}"));
+            }
+            for _ in 0..150 {
+                open(&server);
+            }
+            works(&server, &program, "deep/20");
+            assert!(server.0.try_wait().unwrap().is_none(), "{program:?}");
+        }
+    }
+
+    #[test]
+    fn a_service_starts_with_the_workers_its_budget_has_room_for() {
+        let site = site("workers");
+        for program in programs(&site) {
+            let server = serve(&site, &program, &["--workers", "32", "--memory", "24MB"]);
+            works(&server, &program, "deep/5");
+        }
+        let refused = site.cli(&[
+            "run",
+            "main.kscript",
+            "--serve",
+            "--listen",
+            "127.0.0.1:0",
+            "--memory",
+            "8MB",
+        ]);
+        assert_eq!(code(&refused), "KS_MEMORY_BUDGET");
+    }
+}

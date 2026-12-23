@@ -1,0 +1,72 @@
+// A service whose requests choose what takes the memory, for tests/memory.rs
+// and tools/soak.py. Every value stays far inside its own limits.
+import "acme/lib" { receive, socket, reply, run, keep }
+
+fn hold(x: any) { return fn() => x }
+fn wide(n: int): string => "{'a'->repeat(100000)}{n}"
+// Holds n times 100 KB until it answers.
+fn deep(n: int): int {
+    let mine = wide(n)
+    if n == 0 { return 0 }
+    return deep(n - 1) + mine.length
+}
+// Many small texts, of which only a few stay: their gaps are of no use to a
+// larger one.
+fn rows(n: int): list {
+    var all: list = []
+    for i in 0..9000 { all[i] = "row {n} number {i} with some more text in it" }
+    return all
+}
+fn few(all: list): list {
+    var kept: list = []
+    for i in 0..225 { kept[i] = all[i * 40] }
+    return kept
+}
+fn gaps(n: int): list {
+    let all = rows(n)
+    if n == 0 { return [hold(few(all))] }
+    let below = gaps(n - 1)
+    return below->push(hold(few(all)))
+}
+fn cached(n: int): string->keep() => "{n}{'k'->repeat(200000)}"
+
+fn answer(path: string, n: int): int {
+    if path == "small" { return n }
+    if path == "deep" { return deep(n) }
+    if path == "slot" { return cached(n).length }
+    if path == "file" { return run(["BLOB"])["output"].length }
+    if path == "control" { return ("\u{1}"->repeat(1000000)->toJson() catch => "").length }
+    let json = "[{'1,'->repeat(9000)}1]"
+    var big: list = []
+    for i in 0..5000 { big[i] = i }
+    var kept: list = []
+    if path == "gaps" {
+        let sparse = gaps(n)
+        for i in 0..9000 { kept[i] = hold(wide(i)) }
+        return sparse.length
+    }
+    for i in 0..n {
+        if path == "lists" { kept[i] = hold(big->reverse()) }
+        if path == "bytes" { kept[i] = hold(wide(i)->toBytes()) }
+        if path == "rows" { kept[i] = hold(rows(i)) }
+        if path == "captures" { kept[i] = hold(wide(i)) }
+        if path == "hidden" { kept[i] = hold(wide(i)->hide()) }
+        if path == "parsed" { kept[i] = hold(json->parseJson()) }
+        if path == "nested" { kept[i] = hold(hold(hold(wide(i)))) }
+        if path == "recursion" { let _ = deep(250) }
+    }
+    return kept.length
+}
+
+let event = receive()
+if event["kind"] == "http" {
+    let head: string = event["head"]
+    if head->contains("Upgrade: websocket") {
+        let opened = socket({"op": "upgrade", "maxMessage": 1000000})
+        let _ = socket({"op": "send", "socket": opened["socket"], "text": 'a'->repeat(200000)})
+    } else {
+        let parts = head->split(" ")[1]->split("/")
+        let result = answer(parts[1], parts[2]->toInt())
+        reply("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\ndone {result}")
+    }
+}

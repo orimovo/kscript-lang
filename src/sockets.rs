@@ -412,7 +412,9 @@ impl Sock {
             self.progress = now;
         }
         *total += bytes.len();
-        self.out.extend(bytes);
+        // The host thread frees what a worker queues here.
+        crate::memory::sent(bytes.capacity());
+        crate::memory::aside(|| self.out.extend(bytes));
     }
 
     fn report(&mut self, code: u16, peer: bool) {
@@ -676,6 +678,7 @@ impl Table {
     fn take_ready(&mut self) -> Option<Next> {
         let ready = self.ready.pop_front()?;
         self.release_ip(ready.ip);
+        crate::memory::received(ready.head.capacity() + ready.remainder.capacity());
         Some(Next::Http(ready))
     }
 
@@ -699,11 +702,13 @@ impl Table {
         let handle = Val::Int(id as i64);
         let value = match event {
             Event::Message(data) => {
+                crate::memory::received(data.capacity());
                 sock.queued -= data.len();
                 self.queued = self.queued.saturating_sub(data.len());
                 message("data", handle, Val::Str(data.into()))
             }
             Event::Binary(data) => {
+                crate::memory::received(data.capacity());
                 sock.queued -= data.len();
                 self.queued = self.queued.saturating_sub(data.len());
                 message("bytes", handle, Val::Bytes(data.into()))
@@ -741,6 +746,9 @@ impl Table {
                 }
                 Ok(n) => {
                     sock.out.drain(..n);
+                    if sock.out.is_empty() {
+                        sock.out = VecDeque::new();
+                    }
                     sock.progress = now;
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
@@ -912,6 +920,10 @@ impl Table {
                     used,
                 } => {
                     sock.input.drain(..used);
+                    // An idle socket keeps no room for the message it had.
+                    if sock.input.is_empty() {
+                        sock.input = Vec::new();
+                    }
                     sock.started = None;
                     sock.active = self.now;
                     active = true;
@@ -1408,6 +1420,7 @@ impl Sockets {
         let copy = stream.try_clone().map_err(|_| "KS_IO")?;
         copy.set_nonblocking(true).map_err(|_| "KS_IO")?;
         let _ = copy.set_nodelay(true);
+        crate::memory::sent(remainder.capacity());
         self.register(Box::new(copy), ip, remainder, head, options)
     }
 

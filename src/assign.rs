@@ -142,6 +142,7 @@ impl Val {
         let mut size = total;
         let mut value = Some(value);
         for (depth, key) in keys.iter().enumerate() {
+            crate::memory::check()?;
             let last = depth + 1 == keys.len();
             match (at, key) {
                 (List(xs), Int(n)) => {
