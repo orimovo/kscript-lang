@@ -190,6 +190,11 @@ jobs:
             args+=(--service target/native/release/kscript-services --postgres "$ECOSYSTEM_POSTGRES")
           fi
           $py -B tools/ecosystem.py run "${args[@]}"
+      - name: Send hostile traffic to a built application with a database and sign-in
+        if: always() && runner.os == 'Linux'
+        run: >-
+          python3 -B tests/attacks/attacks.py target/release/kscript --targets build,native,vm
+          --service target/native/release/kscript-services
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:

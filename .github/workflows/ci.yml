@@ -180,6 +180,9 @@ jobs:
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/preview.py
       - name: Package production
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist --production
+      - name: Keep the minimal CLI for the attack suite
+        shell: bash
+        run: mkdir -p target/minimal && cp target/release/kscript${{ runner.os == 'Windows' && '.exe' || '' }} target/minimal/
       - run: cargo build --locked --release --features host,mcp,fmt,lsp,debug,ide,fast-build --bins
       - name: Check synthetic site migrations on VM and standalone
         if: runner.os == 'Linux'
@@ -190,6 +193,13 @@ jobs:
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/installer/smoke.py --dist dist
       - name: Run the first application guide without build tools
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/installer/guide.py target/release/kscript${{ runner.os == 'Windows' && '.exe' || '' }}
+      - name: Send hostile traffic to a built application
+        shell: bash
+        run: >-
+          ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/attacks/attacks.py
+          target/release/kscript${{ runner.os == 'Windows' && '.exe' || '' }}
+          --production target/minimal/kscript${{ runner.os == 'Windows' && '.exe' || '' }}
+          --targets ${{ runner.os == 'Linux' && 'build,static,vm' || 'build,vm' }}
       - name: Verify managed uninstall and user file preservation
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/installer/uninstall.py --dist dist
 
@@ -261,6 +271,8 @@ jobs:
         run: python3 -B tests/installer/smoke.py --dist dist
       - name: Run the first application guide without build tools
         run: python3 -B tests/installer/guide.py macos/dev/kscript
+      - name: Send hostile traffic to a built application
+        run: python3 -B tests/attacks/attacks.py macos/dev/kscript --production macos/prod/kscript
       - name: Verify managed uninstall and user file preservation
         run: python3 -B tests/installer/uninstall.py --dist dist
 
