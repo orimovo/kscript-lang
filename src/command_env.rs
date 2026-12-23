@@ -340,12 +340,19 @@ fn sweep() {
 }
 
 fn private_dir() -> Result<PathBuf, &'static str> {
+    use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
+    // The clock can give two threads the same time.
+    static NEXT: AtomicU32 = AtomicU32::new(0);
     sweep();
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
-    let dir = std::env::temp_dir().join(format!("kscript-{}-{nanos:x}", std::process::id()));
+    let next = NEXT.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "kscript-{}-{nanos:x}{next:08x}",
+        std::process::id()
+    ));
     create_private(&dir)?;
     Ok(dir)
 }

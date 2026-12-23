@@ -265,7 +265,16 @@ fn a_failed_step_ends_the_plan() {
             "KS_COMMAND_EXIT",
         ),
         ("time", r#"args: ["sleep"], timeout: 1"#, "KS_TIMEOUT"),
-        ("file", r#"args: ["x"], files: ["/no/such/file"]"#, "KS_IO"),
+        (
+            "file",
+            // Absolute on this system.
+            if cfg!(windows) {
+                r#"args: ["x"], files: ["C:/no/such/file"]"#
+            } else {
+                r#"args: ["x"], files: ["/no/such/file"]"#
+            },
+            "KS_IO",
+        ),
     ] {
         let p = Project::new(
             name,
