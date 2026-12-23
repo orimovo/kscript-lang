@@ -376,10 +376,11 @@ class Provenance(Tree):
         run = {**self.GOOD, **changes}
         return dp.trusted_run(run, "o/r", lambda tag: self.SHA if tag == "v1.2.3" else "b" * 40, lambda sha: sha == self.SHA)
 
-    def test_only_a_release_tag_push_of_the_docs_workflow_on_main_is_trusted(self):
+    def test_only_the_docs_workflow_on_a_release_tag_on_main_is_trusted(self):
         self.assertTrue(self.trusted())
         self.assertTrue(self.trusted(path=".github/workflows/docs.yml@refs/tags/v1.2.3"))
-        for change in ({"event": "pull_request"}, {"event": "workflow_dispatch"}, {"path": ".github/workflows/evil.yml"},
+        self.assertTrue(self.trusted(event="workflow_dispatch"))
+        for change in ({"event": "pull_request"}, {"event": "workflow_dispatch", "head_branch": "main"}, {"path": ".github/workflows/evil.yml"},
                        {"head_branch": "v9.9.9"},  # A branch named like a tag: no such tag at that commit.
                        {"head_branch": "main"}, {"head_branch": "v1.2.3-x"}, {"head_sha": "c" * 40},
                        {"head_sha": "short"}, {"head_repository": {"full_name": "fork/r"}}, {"head_repository": None}):

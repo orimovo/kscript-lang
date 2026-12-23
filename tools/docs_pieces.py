@@ -574,7 +574,7 @@ WORKFLOW = ".github/workflows/docs.yml"
 
 
 def trusted_run(run, repo, tag_commit, on_main):
-    """True only for a release-tag push of this repository's own docs workflow, on a commit that is on main.
+    """True only for this repository's own docs workflow on a release tag, pushed or started on it, on a commit that is on main.
     A branch named like a tag, another workflow file or a fork's run never qualifies."""
     if not isinstance(run, dict):
         return False
@@ -582,7 +582,7 @@ def trusted_run(run, repo, tag_commit, on_main):
     branch = run.get("head_branch") or ""
     sha = run.get("head_sha") or ""
     path = (run.get("path") or "").split("@")[0]
-    return (run.get("event") == "push" and source.get("full_name") == repo and path == WORKFLOW
+    return (run.get("event") in ("push", "workflow_dispatch") and source.get("full_name") == repo and path == WORKFLOW
             and TAG_NAME.fullmatch(branch) is not None and re.fullmatch(r"[0-9a-f]{40}", sha) is not None
             and tag_commit(branch) == sha and on_main(sha))
 
