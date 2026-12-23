@@ -3,9 +3,11 @@ import "kscript/markdown" as markdown
 import "./layout.kscript" as layout
 
 // The release data is the folder tools/site_releases.py writes (releases.txt, files-X.Y.Z.txt and
-// notes-X.Y.Z.md), so every value here was checked there. Text is still escaped when it is shown.
+// notes-X.Y.Z.md, and earlier.txt with its -cs- files for the C# version), so every value here was checked there. Text is still escaped when it is shown.
 // main.kscript reads the files and passes their text in, so this module needs no file grant.
 export const download = "https://github.com/orimovo/kscript-lang/releases/download/"
+export const repository = "https://github.com/orimovo/kscript-lang"
+export const earlierRepository = "https://github.com/orimovo/kscript"
 
 /// The non-blank lines of a text file.
 export fn rows(text: string): list<string> {
@@ -19,10 +21,10 @@ export fn rows(text: string): list<string> {
 /// The newest version of the published ones (version|date|long date|pre-release), or an empty string.
 export fn latest(versions: list<string>): string => versions.length > 0 ? versions[0]->before("|") : ""
 
-fn card(row: string, first: bool, files: map, notes: map): string {
+fn card(row: string, first: bool, files: map, notes: map, source: string, anchor: string): string {
     let part = row->split("|")
     let version = part[0]
-    var out = '<details class="rel glass" id="v' + html.escape(version) + '"' + (first ? " open" : "") + ">"
+    var out = '<details class="rel glass" id="' + anchor + html.escape(version) + '"' + (first ? " open" : "") + ">"
     out += '<summary class="rel-head"><h2 class="rel-version">v' + html.escape(version) + "</h2>"
     if first { out += '<span class="rel-tag">Latest</span>' }
     if part[3] == "1" { out += '<span class="rel-tag rel-pre">Pre-release</span>' }
@@ -33,24 +35,35 @@ fn card(row: string, first: bool, files: map, notes: map): string {
         out += '<h3 class="rel-dl-h">Downloads</h3><ul class="rel-files">'
         for file in listed {
             let fields = file->split("|")
-            out += '<li><a href="' + download + "v" + html.escape(version) + "/" + html.escape(fields[1]) + '" download>'
+            out += '<li><a href="' + source + "/releases/download/v" + html.escape(version) + "/" + html.escape(fields[1]) + '" download>'
             out += "<b>" + html.escape(fields[0]) + "</b><code>" + html.escape(fields[1]) + "</code><span>" + html.escape(fields[2]) + "</span></a></li>"
         }
         out += "</ul>"
     }
-    out += '<p class="rel-more muted"><a href="https://github.com/orimovo/kscript-lang/releases/tag/v' + html.escape(version) + '">All files</a></p>'
+    out += '<p class="rel-more muted"><a href="' + source + '/releases/tag/v' + html.escape(version) + '">All files</a></p>'
     return out + "</div></details>"
 }
 
-export fn render(versions: list<string>, files: map, notes: map): string {
+export fn render(versions: list<string>, files: map, notes: map, earlier: list<string>, earlierFiles: map, earlierNotes: map): string {
     var list = ""
     var first = true
     for row in versions {
-        list += card(row, first, files, notes)
+        list += card(row, first, files, notes, repository, "v")
         first = false
     }
     if list == "" {
         list = '<p class="muted">The release notes are added when the site is deployed. Every release is on <a href="https://github.com/orimovo/kscript-lang/releases">GitHub</a>.</p>'
+    }
+    var older = ""
+    // A version both have published keeps the plain anchor for the newer one.
+    var taken: list<string> = []
+    for row in versions { taken = taken->push(row->before("|")) }
+    for row in earlier {
+        let anchor = taken->contains(row->before("|")) ? "csharp-v" : "v"
+        older += card(row, false, earlierFiles, earlierNotes, earlierRepository, anchor)
+    }
+    if older != "" {
+        older = '<div class="rel-earlier"><h2>Earlier releases</h2><p class="muted">The C# version of KScript. These downloads are not the native toolchain.</p><div class="rel-list">' + older + "</div></div>"
     }
     let content = ```html
 <section class="band rel-page">
@@ -58,8 +71,9 @@ export fn render(versions: list<string>, files: map, notes: map): string {
     <h1>Releases</h1>
     <p class="lede">What changed in each version of KScript, with its downloads. Run <code>kscript update</code> to get the newest.</p>
     <div class="rel-list">{{>list}}</div>
+    {{>older}}
   </div>
 </section>
 ```
-    return layout.page(html.compose(content, {}, {list: list}), "Releases · KScript", "Every KScript release: what changed, when, and its downloads.", "/releases/", "releases")
+    return layout.page(html.compose(content, {}, {list: list, older: older}), "Releases · KScript", "Every KScript release: what changed, when, and its downloads.", "/releases/", "releases")
 }

@@ -104,23 +104,27 @@ const DISCARD: &str = "SECTIONS { /DISCARD/ : { \
     *(EXCLUDE_FILE(*crtbegin*.o *crtend*.o) .eh_frame) \
     *(.eh_frame.* .gcc_except_table .gcc_except_table.*) } } INSERT AFTER .text;\n";
 
-fn discard_unwind_tables(out: &std::path::Path) {
+fn discard_unwind_tables(out: &std::path::Path) -> Option<std::ffi::OsString> {
     let is = |name: &str, value: &str| env::var(name).is_ok_and(|v| v == value);
     // A glibc build with debug information is for a profiler, which reads them.
     let unread = is("CARGO_CFG_TARGET_ENV", "musl")
         || is("CARGO_CFG_TARGET_ENV", "gnu")
             && is("CARGO_CFG_TARGET_OS", "linux")
             && is("DEBUG", "false");
-    if unread && is("PROFILE", "release") {
-        let script = out.join("discard-unwind.ld");
-        std::fs::write(&script, DISCARD).unwrap();
-        println!("cargo:rustc-link-arg-bins=-T{}", script.display());
+    if !unread || !is("PROFILE", "release") {
+        return None;
     }
+    let script = out.join("discard-unwind.ld");
+    std::fs::write(&script, DISCARD).unwrap();
+    println!("cargo:rustc-link-arg-bins=-T{}", script.display());
+    let mut flag = std::ffi::OsString::from("-Clink-arg=-T");
+    flag.push(script);
+    Some(flag)
 }
 
 fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    discard_unwind_tables(&out);
+    let discard = discard_unwind_tables(&out);
     pack(
         &out,
         "runtime.pack",
@@ -167,22 +171,22 @@ fn main() {
         assert_eq!(host, target, "Unsupported fast-build target");
     }
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    templates(&out, &target, false);
+    templates(&out, &target, false, discard.as_deref());
     if env::var_os("CARGO_FEATURE_HOST").is_some() {
-        templates(&out, &target, true);
+        templates(&out, &target, true, discard.as_deref());
         // The GNU developer distribution can also build a static Linux
         // executable on request. Avoid musl allocator contention in the
         // default host-enabled runtime when running several server workers.
         if host != target {
             let native = out.join("native");
             std::fs::create_dir_all(&native).unwrap();
-            templates(&native, &host, true);
+            templates(&native, &host, true, discard.as_deref());
             println!("cargo:rustc-cfg=fast_gnu_host");
         }
     }
 }
 
-fn templates(out: &std::path::Path, target: &str, host: bool) {
+fn templates(out: &std::path::Path, target: &str, host: bool, discard: Option<&std::ffi::OsStr>) {
     let lib = if host && target.contains("-linux-") {
         // A private target directory keeps the inner build independent of
         // the publisher's lock. Only this template needs a socket helper.
@@ -256,6 +260,13 @@ fn templates(out: &std::path::Path, target: &str, host: bool) {
             flag.push(linker);
             command.arg(flag);
         }
+        if target.contains("-linux-gnu") {
+            // A program needs a few functions of this library, not all of it
+            // in its memory.
+            command.args(["-l", "static:+whole-archive=gcc_eh"]);
+        }
+        // A built program aborts on a panic too.
+        command.args(discard);
         if matches!(name, "scalar" | "copy") {
             command.arg("--cfg").arg(name);
         }
