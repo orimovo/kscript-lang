@@ -1,10 +1,14 @@
 use values::Val;
 use runtime::{LIMIT,boolean};
 
+// Data the program never changes, so requests, workers and helper threads read
+// one copy.
+static RULES: std::sync::OnceLock<Vec<refinement::Rule>> = std::sync::OnceLock::new();
+
 struct State {
     methods: runtime::MethodScope,
     thrown: Option<Val>,
-    rules: Vec<refinement::Rule>,
+    rules: &'static [refinement::Rule],
     locals: Vec<Val>,
     stack: Vec<Val>,
     output: String,
@@ -25,7 +29,7 @@ impl State {
         State {
             methods: runtime::MethodScope::default(),
             thrown: None,
-            rules: rules(), locals, stack: Vec::with_capacity(32),
+            rules: RULES.get_or_init(rules), locals, stack: Vec::with_capacity(32),
             output: String::new(), depth: 0, remaining: step_budget(), next_check: State::next_check(step_budget()), location: (0, 0),
             floor: runtime::stack().saturating_sub(memory::stack())
         }
@@ -106,6 +110,8 @@ impl State {
 type Execution = Result<String, (String, (usize, usize))>;
 
 fn execute(slots: usize) -> Execution {
+    // Before the run begins: they stay when it ends.
+    RULES.get_or_init(rules);
     let _memory = memory::enter(false);
     let mut state = State::new(vec![Val::Null; slots]);
     f0(&mut state, 0).map_err(|code| (memory::cause(code), state.location))?;
