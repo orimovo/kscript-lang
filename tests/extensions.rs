@@ -178,8 +178,9 @@ fn named_extensions_resolve_in_the_defining_module_for_calls_and_completion() {
         let expr = format!("x->{method}()");
         p.write("main.kscript", &format!("{prefix}{expr}"));
         let error = p.invoke("check", &[], Some("KS_METHOD"));
-        assert_eq!(error["start"], prefix.len());
-        assert_eq!(error["end"], prefix.len() + expr.len());
+        let at = prefix.len() + "x->".len();
+        assert_eq!(error["start"], at);
+        assert_eq!(error["end"], at + method.len());
         let completion = p.complete(&format!("{prefix}x->{method}▏"));
         assert_eq!(completion["items"], json!([]), "{binding}");
     }

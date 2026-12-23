@@ -817,6 +817,83 @@ mod protocol {
     }
 
     #[test]
+    fn a_bare_update_is_a_write_and_its_errors_have_fixes() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let own = "struct Box {\n  n: int\n  fn add(): Box => Box(n: this.n + 1)\n}\n";
+        for (n, (source, line, kind, old, new)) in [
+            (
+                "let xs = [1]\nxs->push(2)",
+                1,
+                "quickfix",
+                span(0, 0, 3),
+                "var",
+            ),
+            (
+                "let xs = [1]\necho xs->pop()",
+                1,
+                "quickfix",
+                span(0, 0, 3),
+                "var",
+            ),
+            (
+                "var xs = [1]\nxs->append(2)",
+                1,
+                "quickfix",
+                span(1, 4, 10),
+                "push",
+            ),
+            (
+                "let s = '5'\necho int(s)",
+                1,
+                "quickfix",
+                span(1, 5, 11),
+                "s->toInt()",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let uri = format!("file:///folder/update{n}.kscript");
+            assert_ne!(c.open(&uri, source), json!([]), "{source}");
+            let actions = c.request(
+                "textDocument/codeAction",
+                json!({"textDocument":{"uri":uri},"range":span(line,0,12),"context":{"only":[kind]}}),
+            );
+            assert_eq!(
+                actions[0]["edit"]["changes"][uri.as_str()][0],
+                json!({"range":old,"newText":new}),
+                "{source}"
+            );
+        }
+        // A `var` that is only updated stays a `var`.
+        for (n, (source, offered)) in [
+            ("var xs = [1]\nxs->push(2)".to_owned(), false),
+            ("var xs = [1]\necho xs->pop()".to_owned(), false),
+            ("var s = ' a'\ns->trim()".to_owned(), false),
+            (format!("{own}var b = Box(n: 1)\nb->add()"), false),
+            ("var xs = [1]\necho xs->push(2)".to_owned(), true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let uri = format!("file:///folder/kept{n}.kscript");
+            assert_eq!(c.open(&uri, &source), json!([]), "{source}");
+            let line = source.lines().position(|l| l.starts_with("var")).unwrap();
+            let actions = c.request(
+                "textDocument/codeAction",
+                json!({"textDocument":{"uri":uri},"range":span(line as u32, 0, 8),"context":{"only":["refactor"]}}),
+            );
+            assert_eq!(
+                actions.to_string().contains("\"let\""),
+                offered,
+                "{source}\n{actions}"
+            );
+        }
+    }
+
+    #[test]
     fn a_match_missing_a_variant_offers_the_arm() {
         let Some(mut c) = Client::editor() else {
             return;
