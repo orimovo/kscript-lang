@@ -889,7 +889,7 @@ A range counts up. A reversed range such as `3..0` is empty, in a loop and as a 
 | Failure | What was printed before it is there. The code goes to standard error, with exit code 3 |
 | Nobody reads any more (`app \| head -1`) | `KS_IO`, which ends the program unless it catches it |
 | `--workers` | Every worker prints. A write holds whole lines |
-| `kscript serve` | Standard output, as above |
+| `kscript serve` | Standard output, as above. Not with `--json` |
 | JSON result (`kscript run`, `--json`) | One document, so `output` comes at the end. Past 1 MiB it is the last whole lines that fit, and `omittedBytes` counts what came before. Without `omittedBytes`, `output` is all of it. A failed run has only `diagnostics`, as before |
 | Tests, `kscript bench` and the debugger | They keep all output, at most 1 MiB (`KS_RESOURCE_LIMIT`) |
 
