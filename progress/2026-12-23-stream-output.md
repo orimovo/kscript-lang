@@ -8,6 +8,6 @@ Unreleased, every profile; runtime change, fourth part of the [memory budget](20
 | A run that fails | Printed nothing | What it printed first is there |
 | JSON result past 1 MiB | Failed | The last 1 MiB, and `omittedBytes` |
 | Other workers | Printed nothing | Print as well |
-| Nobody reads the output | A panic at the end | `KS_IO`, exit code 3 |
+| Nobody reads the output | A panic at the end | `KS_IO`, exit code 3. A service drops the output and goes on |
 
 Check: `cargo test --features host,fast-build --test echo`.

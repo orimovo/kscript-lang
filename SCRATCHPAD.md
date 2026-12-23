@@ -329,4 +329,6 @@ Not reviewed: PostgreSQL, Linux and Windows, release builds of the CLI, the real
 | Requests and messages that are not whole yet could delay whole ones when the room for received data is used up | Fixed: `a_whole_request_does_not_wait_for_unfinished_ones`, `a_client_does_not_pay_for_time_the_host_did_not_read`, `a_whole_message_does_not_wait_for_an_unfinished_one`, and `unfinished_bodies_leave_room_for_whole_ones` in `tests/attacks` |
 | The totals for connections could pass 1024 descriptors | Fixed, checked when it compiles |
 | Socket buffer sizes used numbers that some Linux processors give another meaning | Fixed: set only on x86, x86-64, 32 and 64-bit ARM and 64-bit RISC-V |
-| Long output of a service | Open, with the part that streams `echo` |
+| Long output with characters of several bytes could end a run or a service that prints JSON | Fixed: `a_cut_keeps_whole_characters`, `a_service_keeps_the_end_of_long_output_for_json` |
+| A service waited for whoever reads its output | Fixed: `a_service_goes_on_when_nobody_reads_what_it_prints` |
+| A service still waits for whoever reads its log on standard error | Open |
