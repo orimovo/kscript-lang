@@ -432,10 +432,11 @@ fn command(
         extra
     };
     // A person or a script reads it as it comes. JSON is one document.
-    let live = matches!(action, "run" | "serve") && plain && extra.is_empty();
-    if live {
+    let live = action == "run" && plain && extra.is_empty();
+    // A service has no result.
+    if live || action == "serve" {
         runtime::printing(runtime::Printing::Live);
-    } else if matches!(action, "run" | "serve") {
+    } else if action == "run" {
         runtime::printing(runtime::Printing::Last);
     }
     let omitted = std::cell::Cell::new(0);

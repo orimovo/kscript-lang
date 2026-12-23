@@ -145,8 +145,9 @@ impl Output {
         let from = self.text.len().saturating_sub(MAX_BYTES);
         if from > 0 {
             let from = self.text.ceil_char_boundary(from);
-            let line = self.text[from..self.text.len() - 1].find('\n');
-            let from = line.map_or(from, |at| from + at + 1);
+            // It can be the start of a line already.
+            let line = self.text[from - 1..self.text.len() - 1].find('\n');
+            let from = line.map_or(from, |at| from + at);
             self.text.drain(..from);
             self.omitted += from;
         }
