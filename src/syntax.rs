@@ -506,6 +506,8 @@ pub enum Markup {
     Json,
     /// A form's hidden fields, which only `Html` can hold.
     Fields,
+    /// The value of a `k:page`, which is what the library's `page` takes.
+    Page,
     /// A posted component input. The node's name is the declared type, not a
     /// view library: text for an `int` is read as one.
     #[cfg(feature = "host")]

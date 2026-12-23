@@ -1693,7 +1693,7 @@ impl<'a> Analysis<'a> {
                     .map(|(i, t)| (from + i, t))
                     .collect();
                 self.fence_tokens.extend(tokens);
-                if matches!(word, "if" | "for" | "match") {
+                if matches!(word, "if" | "for" | "match" | "page") {
                     open.push(named.clone());
                 }
             }
@@ -1750,7 +1750,7 @@ impl<'a> Analysis<'a> {
                     at += body;
                     continue;
                 }
-                "if" | "match" | "layout" => {}
+                "if" | "match" | "layout" | "page" => {}
                 _ => {
                     if let Some(path) = paths.get(&(from - base)) {
                         self.fence_path(base, text, path, actions);
@@ -1761,7 +1761,7 @@ impl<'a> Analysis<'a> {
             if let Ok(value) = syntax::fragment(&padded[..to], code) {
                 self.expr(&value);
             }
-            if matches!(word, "if" | "match") {
+            if matches!(word, "if" | "match" | "page") {
                 self.scopes.push(Scope::new());
             }
         }

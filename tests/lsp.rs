@@ -2563,6 +2563,23 @@ echo plain";
         assert!(labels_at(&mut c, "{it").contains(&"item".to_owned()));
         assert!(labels_at(&mut c, "<k:ma").contains(&"match".to_owned()));
         assert_eq!(labels_at(&mut c, "</"), ["k:for>"]);
+        assert!(labels_at(&mut c, "<k:pa").contains(&"page".to_owned()));
+        assert_eq!(labels_at(&mut c, "<k:page done></"), ["k:page>"]);
+        // A page pairs with its end, and its header is code.
+        let page = "file:///folder/page.kscript";
+        let source = "import './view.kscript' as view\nview Site(p: view.Page) {\n    ```html\n    <k:page p>\n    <main></main>\n    </k:page>\n    ```\n}\n";
+        c.open(page, source);
+        let pair = c.request(
+            "textDocument/documentHighlight",
+            point(page, 3, column(source, 3, "k:page", 1)),
+        );
+        assert_eq!(pair[1]["range"]["start"]["line"], 5, "{pair}");
+        let at = column(source, 1, "p:", 0);
+        let definition = c.request(
+            "textDocument/definition",
+            point(page, 3, column(source, 3, "p>", 0)),
+        );
+        assert_eq!(definition["range"], span(1, at, at + 1));
         c.finish();
     }
 

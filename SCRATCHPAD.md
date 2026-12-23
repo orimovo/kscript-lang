@@ -369,3 +369,14 @@ Paired branches `feat/deploy-provider-powers` (here) and `feat/deploy-container-
 | A worker that ended still counted as busy | Fixed: `a_worker_that_ends_is_not_busy` |
 | The stack of deep calls stayed with a small process | Fixed: `stacks_take_a_small_part_of_a_small_budget`, `calls_without_end_fail_only_their_request` |
 | Requests that waited for memory could keep every worker from small ones | Fixed: `a_wait_for_memory_does_not_keep_the_last_worker` |
+
+### PAGE-1 · `<k:page>` and `let` lines in views, security review · Open
+
+23 December · Compiler maintainers. An independent review is due before either is merged. Start with [the rules](docs/language.md#the-document-of-a-page) and [the guard](docs/security.md#html-from-view-declarations).
+
+| To review | Where |
+| --- | --- |
+| The library joins the document as text in the module that owns `Html` | `page` in `kscript/view`, `tests/view_page.py` in kscript-libraries |
+| `head` and `body` cannot end early, repeat or sit in a branch | `document` in `src/views.rs`, `a_page_is_the_whole_view_and_its_parts_come_once` |
+| Only the library's own type reaches `page` | `Markup::Page` in `src/compiler/markup.rs`, `the_value_of_a_page_is_the_librarys_page` |
+| `let` lines before the fence give no other way to make `Html` | `lower_fence_function` in `src/modules.rs`, `let_lines_before_the_fence_are_locals_of_the_view` |

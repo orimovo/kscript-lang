@@ -218,6 +218,10 @@ fn markup_names_only_a_declared_action_on_a_button() {
         "    <k:layout Site(title: \"x\") />\n    <article",
     );
     assert_eq!(p.refused(&layout).0, "KS_VIEW");
+    let page = HEAD
+        .replace("    <article", "    <k:page x>\n    <article")
+        .replace("</article>", "</article></k:page>");
+    assert_eq!(p.refused(&page).0, "KS_VIEW");
     // Its markup reads the fields and computed values, never a local.
     let local = HEAD.replace(
         "component IssueCard {",

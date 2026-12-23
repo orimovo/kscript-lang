@@ -1995,10 +1995,11 @@ export view Shelf(books: list<Book>) {
 | `<k:match e>` `<k:case p />` … `<k:else />` `</k:match>` | The first case equal to `e` |
 | `<k:let n = e />` | A local of the enclosing block |
 | `<k:layout V(args) />` | First in the fence. The rest becomes `content:` of `V`, which declares `content: view.Html`. At most 8 deep |
+| `<k:page value>` `</k:page>` | Around the whole view: [the document](#the-document-of-a-page) |
 | `<k:raw>` `</k:raw>` | The body is copied as written: braces are literal and no slot or tag is read. It must be complete HTML |
 | `name: T?`, `name: T = value` | Nullable parameters and defaults |
 
-`k:` tags are written in lower case and sit in element text (a comment may mention them). A tag's header is KScript: the first `>` outside brackets and strings ends it, so `->`, `=>` and `>=` do not. So that `a > b` can never end a tag early, an opening tag takes no space before its `>`, the text after it holds no bare `>` up to the next tag (write `&gt;`), and a comparison goes in brackets: `<k:if (a > b)>`. A comparison written with no space, such as `a>b`, reads as the tag `a` followed by the text `b`; the closing `>` you meant then makes it an error. The retired `{if}`, `{for}`, `{end}` and other brace directives are `KS_VIEW` errors that name the new form. Editors read braces and tag headers as KScript: completion, highlighting and errors work inside them, and each `<k:if>`, `<k:for>` and `<k:match>` pairs with its closing tag.
+`k:` tags are written in lower case and sit in element text (a comment may mention them). A tag's header is KScript: the first `>` outside brackets and strings ends it, so `->`, `=>` and `>=` do not. So that `a > b` can never end a tag early, an opening tag takes no space before its `>`, the text after it holds no bare `>` up to the next tag (write `&gt;`), and a comparison goes in brackets: `<k:if (a > b)>`. A comparison written with no space, such as `a>b`, reads as the tag `a` followed by the text `b`; the closing `>` you meant then makes it an error. The retired `{if}`, `{for}`, `{end}` and other brace directives are `KS_VIEW` errors that name the new form. Editors read braces and tag headers as KScript: completion, highlighting and errors work inside them, and each `<k:if>`, `<k:for>`, `<k:match>` and `<k:page>` pairs with its closing tag.
 
 #### Locals of a view
 
@@ -2020,6 +2021,32 @@ view Page(post: Post, content: view.Html) {
 | Not in | A component (use `computed`) or a view kept as source: `KS_VIEW` |
 | Inside `<k:for>` or `<k:if>` | `<k:let n = e />` |
 | A value that belongs to a type | A struct method, as in `{post->fullTitle()}` |
+
+#### The document of a page
+
+`<k:page value>` writes the doctype, `<html>`, `<head>` and `<body>` from one typed value of the view library. A page uses `<k:layout Site(…) />`, and `Site` uses `<k:page>`.
+
+````kscript fragment
+view Site(title: string, theme: string?, content: view.Html) {
+    let full = "{title} · Books"
+    ```html
+    <k:page view.Page(title: full, lang: "en", url: "https://e.org/", styles: ["/assets/app.css"])>
+      <head><link rel="stylesheet" href="https://e.org/badge.css"></head>
+      <body class={theme}><main>{content}</main></body>
+    </k:page>
+    ```
+}
+````
+
+| Part | Rule |
+| --- | --- |
+| The value | Any expression of the library's own `Page` type: `view.Page(…)`, `<k:page p>` or a call. A `map`, `any` or nullable value is `KS_TYPE`, and an unknown field is `KS_LABEL`. It is read before the page, so it sees `let` lines but no `<k:let>` of the page |
+| Position | Once, around everything. Not with `<k:layout>` in the same view, and not in a component |
+| `<head>` | Optional, first, without attributes. It holds only `link`, `meta`, `script`, `style`, `noscript` and `template`, with their usual slots, and `k:` tags. A `<k:let>` in it stays in it |
+| `<body …>` | Optional, around everything after the head. Write it for its attributes, which keep their usual slots. Without it a plain `<body>` is written |
+| Written by hand in the page | `KS_VIEW` for a doctype, `html`, `title`, `base`, a charset, `viewport`, `description`, canonical or `hreflang` link, `og:type`, `og:title`, `og:description`, `og:url`, `og:image`, `og:locale`, `og:locale:alternate` or `twitter:card`, in `<k:raw>` too. An svg keeps its own `title`. Tags inside an `{html}` value are not seen |
+
+The compiler writes no tag itself: it calls `view.page(value, head, body)`. The [`kscript/view` guide](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-view/README.md#the-document-of-a-page) lists the fields and what each writes.
 
 | Slot | Value |
 | --- | --- |
@@ -2050,6 +2077,7 @@ The library contract, besides the sealed type:
 | `escapePath(value: any): string` | Later URL parts and `url(#…)` ids, percent-encoded, never empty |
 | `escapeCss(value: any): string` | Text in `style` and colour attributes: `#` and letters or digits, or letters, digits, `-`, `.` and `%`. It throws for anything else. Without it such a slot is `KS_SIGNATURE`. Numbers do not need it. `kscript/view` also accepts gradients of those |
 | `escapeAsset(value: any): string` | One file name in a `script src` or stylesheet address. It throws for a folder, `..` or `%`. Without it such a slot is `KS_SIGNATURE` |
+| `page(self: Page, head: Html, body: Html): Html` | The document of a `<k:page>`. `Page` is the library's own type. `head` is the markup inside the author's `<head>`, and `body` the whole `<body>`. Without it, or with another signature, `<k:page>` is `KS_SIGNATURE` |
 
 Errors are `KS_VIEW` unless a row says otherwise. Every tag, comment, block, `svg` and raw text element must be closed. Limits: 32 nested blocks, 1 KiB per expression, 4096 slots and directives, 1 MiB of source and of output. A routes or `handleHtml` handler may return `view.Html`. Views and sealed types are part of the language in every build. Component blocks still need a `host` build: they lower separately. [`tests/view_html.rs`](../tests/view_html.rs) covers both backends.
 

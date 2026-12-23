@@ -20,6 +20,10 @@ pub(crate) struct Layout {
 /// The accumulator. No source name holds `#`, so no slot can reach it.
 const OUT: &str = "#out";
 
+/// The value of a `k:page` and the markup of its `<head>`.
+const PAGE: &str = "#page";
+const HEAD: &str = "#head";
+
 /// The key a component's view takes for its forms.
 pub(crate) const KEY: &str = "#key";
 
@@ -33,6 +37,10 @@ struct Lower<'a> {
     component: Option<&'a Component<'a>>,
     keyed: bool,
     layout: Option<(Expr, Layout)>,
+    /// The value of `k:page` was read, and where it is written.
+    page: Option<Range>,
+    /// The author wrote `<body>`.
+    body: bool,
 }
 
 /// The piece that closes a branch.
@@ -337,6 +345,18 @@ impl Lower<'_> {
                             append(&mut body, &mut parts, at);
                             return Ok((body, Stop::Case(code)));
                         }
+                        // Read before anything in the page, which cannot
+                        // change it then.
+                        Directive::Page => {
+                            let value = self.expr(code)?;
+                            let at = (value.start, value.end);
+                            self.page = Some(at);
+                            let value = self.markup(Markup::Page, value);
+                            body.push(bind("let", PAGE, value, at));
+                            body.push(bind("var", HEAD, string("", at), at));
+                            body.extend(self.branch(span)?.0);
+                            continue;
+                        }
                         Directive::Layout => {
                             let mut call = self.expr(code)?;
                             let E::Call(callee, _) = &call.kind else {
@@ -361,6 +381,21 @@ impl Lower<'_> {
                         _ => append(&mut body, &mut parts, at),
                     }
                     body.push(self.block(directive, code, span)?);
+                }
+                Piece::Body => self.body = true,
+                // Its own `#out`, in a scope of its own.
+                Piece::Head => {
+                    append(&mut body, &mut parts, at);
+                    let mut inner = vec![bind("var", OUT, string("", at), at)];
+                    inner.extend(self.branch(at)?.0);
+                    let kind = S::Assign {
+                        name: HEAD.into(),
+                        path: Vec::new(),
+                        op: "=".into(),
+                        value: name(OUT, at),
+                    };
+                    push(&mut inner, kind, at);
+                    body.push(when(node(E::Bool(true), at), inner, at));
                 }
                 Piece::Else => {
                     append(&mut body, &mut parts, at);
@@ -451,10 +486,23 @@ pub(crate) fn lower(
         component,
         keyed: false,
         layout: None,
+        page: None,
+        body: false,
     };
     let mut body = vec![bind("var", OUT, string("", at), at)];
     body.extend(lower.branch(at)?.0);
-    let mut result = lower.markup(Markup::Seal, name(OUT, at));
+    let mut out = name(OUT, at);
+    if lower.page.is_some() && !lower.body {
+        let parts = vec![string("<body>", at), out, string("</body>", at)];
+        out = node(E::Interpolate(parts), at);
+    }
+    let mut result = lower.markup(Markup::Seal, out);
+    if let Some(at) = lower.page {
+        let head = lower.markup(Markup::Seal, name(HEAD, at));
+        let args = vec![argument(name(PAGE, at)), argument(head), argument(result)];
+        let hook = member(name(alias, at), "page", at);
+        result = node(E::Call(Box::new(hook), args), at);
+    }
     let mut layout = None;
     if let Some((mut call, target)) = lower.layout.take() {
         if let E::Call(_, args) = &mut call.kind {
