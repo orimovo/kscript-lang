@@ -259,14 +259,14 @@ pub fn stuck() -> bool {
     state.on && (state.stalled || state.writing)
 }
 
-/// Whether a program of this process prints as it runs. What went wrong is then
-/// no part of its output.
+/// Whether a program of this process has printed something. What went wrong is
+/// then no part of its output.
 #[allow(dead_code)]
-pub fn prints() -> bool {
-    PRINTS.load(Ordering::Relaxed)
+pub fn printed() -> bool {
+    PRINTED.load(Ordering::Relaxed)
 }
 
-static PRINTS: AtomicBool = AtomicBool::new(false);
+static PRINTED: AtomicBool = AtomicBool::new(false);
 
 /// A line for whoever runs the service. Nobody has to read it.
 #[allow(dead_code)]
@@ -299,12 +299,8 @@ impl Output {
 
     /// As this process prints. Not for work done ahead, which may be undone.
     pub fn new() -> Self {
-        let how = *PRINTING.lock().unwrap_or_else(PoisonError::into_inner);
-        if how == Printing::Live {
-            PRINTS.store(true, Ordering::Relaxed);
-        }
         Output {
-            how,
+            how: *PRINTING.lock().unwrap_or_else(PoisonError::into_inner),
             ..Output::held()
         }
     }
@@ -336,6 +332,7 @@ impl Output {
         if self.how != Printing::Live || self.text.is_empty() {
             return Ok(());
         }
+        PRINTED.store(true, Ordering::Relaxed);
         let sent = if LOG.take(&self.text) {
             Ok(())
         } else {
