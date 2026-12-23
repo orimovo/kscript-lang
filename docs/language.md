@@ -1992,7 +1992,7 @@ export view Shelf(books: list<Book>) {
 | `href`, `src`, `action` | As above: the value that opens the URL is checked, later parts are percent-encoded |
 | `<link rel="canonical" href="{url}">`, also `alternate`, `next`, `prev`, `author`, `license`, `help` and icons | A checked URL, `http`, `https` or relative. The literal `rel` comes first |
 | `<script src="/js/{name}.js">`, and `link` with `rel="stylesheet"`, `modulepreload`, `preload`, `manifest` or `prefetch` | The address starts with a literal `/`. Each slot is one plain file name: letters, digits, `-`, `_` and `.` |
-| `<meta name="description" content="{text}">` | Escaped. The literal `name` or `property` comes first and is one that only describes the page: `description`, `keywords`, `author`, `robots`, `theme-color`, `color-scheme`, `csrf-token` and similar, or `og:…`, `twitter:…`, `article:…` and the other social ones. One that ends in an address, such as `og:url` or `twitter:image`, takes a checked URL. `http-equiv`, `referrer`, `viewport` and unknown names take no slot |
+| `<meta name="description" content="{text}">` | Escaped. The literal `name` or `property` comes first and is one that only describes the page: `description`, `keywords`, `author`, `robots`, `theme-color`, `color-scheme`, `csrf-token` and similar, or `og:…`, `twitter:…`, `article:…` and the other social ones. One that holds an address, such as `og:url`, `twitter:image` or `article:author`, takes a checked URL. `http-equiv`, `referrer`, `viewport` and unknown names take no slot |
 | `hreflang` | Escaped |
 | `disabled={done}` and other boolean attributes, unquoted | A `bool`. The attribute is left out when false |
 | `title={note}` and other allowlisted attributes, unquoted | Quoted and escaped, left out when null |

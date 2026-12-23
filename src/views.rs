@@ -208,7 +208,7 @@ const LOADERS: &str = "stylesheet modulepreload preload manifest prefetch";
 /// on others, such as `referrer`, `viewport` and `htmx-config`.
 const DESCRIBES: &str = "description keywords author application-name apple-mobile-web-app-title theme-color color-scheme robots googlebot google-site-verification csrf-token";
 /// The last word of a social `property` that holds an address.
-const ADDRESSES: &str = "url secure_url image src video audio player stream see_also";
+const ADDRESSES: &str = "url secure_url image src video audio player stream see_also author publisher song album musician actor director writer series";
 /// Scripts a browser keeps as data and never runs.
 const DATA: &str = "application/json application/ld+json";
 
@@ -603,6 +603,7 @@ impl Scan<'_> {
                     Sink::Text
                 } else if !social
                     || last.is_none()
+                    || value.contains(":app:url:")
                     || !value
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || b"-_:".contains(&b))
@@ -1344,6 +1345,36 @@ impl Scan<'_> {
         }
     }
 
+    /// Whether the address at `from` stays on this host and in its literal
+    /// folders, whatever name the slot at `at` holds.
+    fn local(&self, from: usize, at: usize, quote: u8) -> Result<bool, Bad> {
+        let source = self.source;
+        let bytes = source.as_bytes();
+        if bytes[from] != b'/' || matches!(bytes.get(from + 1), Some(b'/' | b'\\')) {
+            return Ok(false);
+        }
+        // The slot would finish an escape that starts right before it.
+        let mut before = source[from..at].bytes().rev();
+        let last = before.next();
+        if last == Some(b'%')
+            || last.is_some_and(|b| b.is_ascii_hexdigit()) && before.next() == Some(b'%')
+        {
+            return Ok(false);
+        }
+        let mut i = from;
+        while i < bytes.len() && !matches!(bytes[i], b'?' | b'#') && bytes[i] != quote {
+            if opens(source, i) {
+                i = self.close(i)? + 1;
+                continue;
+            }
+            if matches!(bytes[i], b'&' | b'\\') || bytes[i].is_ascii_control() {
+                return Ok(false);
+            }
+            i += 1;
+        }
+        Ok(true)
+    }
+
     /// Whether a slot in this attribute is plain text to a browser.
     fn names(&self, attribute: &str) -> bool {
         allowed(attribute) || self.typed && attribute == "hreflang"
@@ -1591,12 +1622,7 @@ impl Scan<'_> {
                 // The library allows `src` only http, https and relative URLs.
                 Sink::Page => kind = "src",
                 Sink::Asset => {
-                    let prefix = &source[value..at];
-                    let head = &prefix[..prefix.find('{').unwrap_or(prefix.len())];
-                    let safe = head.starts_with('/')
-                        && !head[1..].starts_with(['/', '\\'])
-                        && !head.contains(|c: char| matches!(c, '&' | '\\') || c.is_control());
-                    if !safe {
+                    if !self.local(value, at, quote)? {
                         return Err(self.reject(
                             "Start this address with a literal /, as in /assets/{name}.js",
                             at,
