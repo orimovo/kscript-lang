@@ -75,6 +75,7 @@ if event["kind"] == "http" {
     } else {
         let parts = head->split(" ")[1]->split("/")
         let result = answer(parts[1], parts[2]->toInt())
-        reply("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\ndone {result}")
+        let page = parts[1] == "page" ? 'a'->repeat(900000) : ""
+        reply("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\ndone {result}{page}")
     }
 }

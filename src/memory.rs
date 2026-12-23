@@ -73,7 +73,7 @@ static BUFFERS: AtomicIsize = AtomicIsize::new(0);
 /// Looks at that. A service with open connections does so now and then: they
 /// take it without any run asking.
 #[allow(dead_code)]
-pub fn outside() {
+pub fn outside() -> usize {
     static FILE: OnceLock<Option<String>> = OnceLock::new();
     let file = FILE.get_or_init(|| {
         let groups = std::fs::read_to_string("/proc/self/cgroup").ok()?;
@@ -89,7 +89,9 @@ pub fn outside() {
         let line = text.lines().find_map(|l| l.strip_prefix("sock "))?;
         line.trim().parse().ok()
     };
-    BUFFERS.store(read().unwrap_or(0), Ordering::Relaxed);
+    let bytes: isize = read().unwrap_or(0);
+    BUFFERS.store(bytes, Ordering::Relaxed);
+    bytes.max(0) as usize
 }
 
 /// A run has ended, so there is more to borrow.

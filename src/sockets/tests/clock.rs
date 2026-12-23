@@ -376,3 +376,31 @@ fn the_app_sends_to_a_client_by_handle_and_a_timer_event_can_answer() {
         .unwrap();
     assert_eq!(client.expect_text(), "tick");
 }
+
+#[test]
+fn an_unfinished_message_gives_way_when_there_is_no_room() {
+    let host = Host::new();
+    host.sockets.lock().limits.share = 100_000;
+    let mut first = host.open(&[]).unwrap();
+    let mut idle = host.open(&[]).unwrap();
+    let begin = |length: u16| {
+        let mut start = vec![0x01, 0xfe];
+        start.extend(length.to_be_bytes());
+        start.extend([0; 4]);
+        start.extend(vec![b'a'; 60_000]);
+        start
+    };
+    first.send_raw(&begin(60_000));
+    host.pump();
+    // Nobody else needs the room yet.
+    host.advance(seconds(3));
+    first.expect_quiet();
+    let mut second = host.open(&[]).unwrap();
+    second.send_raw(&begin(60_001));
+    host.pump();
+    host.pump();
+    // The one that began first is behind, the other is not.
+    assert_eq!(first.expect_close(), LATER);
+    second.expect_quiet();
+    idle.expect_quiet();
+}

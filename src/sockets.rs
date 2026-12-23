@@ -101,6 +101,7 @@ const ABNORMAL: u16 = 1006;
 const BAD_DATA: u16 = 1007;
 const POLICY: u16 = 1008;
 const TOO_BIG: u16 = 1009;
+const LATER: u16 = 1013;
 
 /// Time since the host started, from a clock that never goes backwards. Every
 /// timeout and timer reads this one clock, so a test can drive it by hand.
@@ -271,14 +272,17 @@ struct Reply {
     taken: u64,
 }
 
+/// How far a client is behind the slowest rate that keeps a place when there
+/// is no room for more.
+fn behind(now: Time, since: Time, bytes: u64) -> Duration {
+    let due = Duration::from_secs_f64(bytes as f64 / crate::files::MIN_RATE as f64);
+    now.saturating_sub(since).saturating_sub(due)
+}
+
 impl Reply {
-    /// How long its client took nothing, or is behind the slowest rate that
-    /// keeps a place.
     fn behind(&self, now: Time) -> Duration {
-        let due = Duration::from_secs_f64(self.taken as f64 / crate::files::MIN_RATE as f64);
-        let slow = now.saturating_sub(self.since).saturating_sub(due);
         // The system takes the first part without the client reading any.
-        slow.max(now.saturating_sub(self.progress))
+        behind(now, self.since, self.taken).max(now.saturating_sub(self.progress))
     }
 }
 
@@ -356,6 +360,8 @@ struct Sock {
     out: VecDeque<u8>,
     progress: Time,
     started: Option<Time>,
+    // The first part of a message in several frames.
+    begun: Option<Time>,
     // The last complete frame from the peer, and how long silence is allowed.
     active: Time,
     idle: Duration,
@@ -681,11 +687,43 @@ impl Table {
         self.heads.len() + self.ready.len() >= MAX_HEADS
     }
 
-    /// The oldest unfinished request leaves when no other has a place.
+    /// What has arrived is all there may be: the unfinished message furthest
+    /// behind leaves. Nobody reads that socket any more, so not even its end
+    /// would be seen.
+    fn shed_message(&mut self) {
+        if self.arrived < self.limits.share {
+            return;
+        }
+        let now = self.now;
+        let late = |s: &Sock| {
+            let kept = s.input.len() + s.fragments.len();
+            let since = s.begun.or(s.started).filter(|_| s.state == State::Open)?;
+            Some(behind(now, since, kept as u64)).filter(|late| *late > BEHIND)
+        };
+        let sockets = self.sockets.iter();
+        let last = sockets.filter_map(|(id, s)| Some((late(s)?, *id))).max();
+        if let Some((_, id)) = last
+            && let Some(sock) = self.sockets.get_mut(&id)
+        {
+            sock.peer_closed = true;
+            sock.input = Vec::new();
+            sock.fragments = Vec::new();
+            self.begin_close(id, LATER, false);
+        }
+    }
+
+    /// The same for a request body, and for the oldest unfinished request when
+    /// no other has a place.
     fn shed(&mut self) {
-        if self.full()
-            && let Some(i) = (0..self.heads.len()).min_by_key(|i| self.heads[*i].since)
-            && self.now.saturating_sub(self.heads[i].since) > BEHIND
+        let short = self.arrived >= self.limits.share;
+        let now = self.now;
+        let late = |head: &Head| {
+            let kept = if self.full() { 0 } else { head.bytes.len() };
+            behind(now, head.since, kept as u64)
+        };
+        if (short || self.full())
+            && let Some(i) = (0..self.heads.len()).max_by_key(|i| late(&self.heads[*i]))
+            && late(&self.heads[i]) > BEHIND
         {
             let head = self.heads.swap_remove(i);
             self.turn_away(&head.stream, "408 Request Timeout");
@@ -886,6 +924,7 @@ impl Table {
         self.arrived = self.received();
         self.unpark();
         self.shed();
+        self.shed_message();
         let mut active = self.read_heads();
         active |= self.write_replies();
         self.drain_refused();
@@ -1244,6 +1283,11 @@ impl Table {
                 }
                 sock.fragments.extend_from_slice(&payload);
                 sock.fragmenting = !fin;
+                sock.begun = if fin {
+                    None
+                } else {
+                    sock.begun.or(Some(self.now))
+                };
                 if !fin {
                     return;
                 }
@@ -1828,6 +1872,7 @@ impl Sockets {
             out: VecDeque::new(),
             progress: table.now,
             started: None,
+            begun: None,
             active: table.now,
             idle,
             timers: BTreeMap::new(),
@@ -2092,6 +2137,7 @@ fn accept(listener: TcpListener, inner: std::sync::Weak<Inner>) {
 fn reactor(inner: Arc<Inner>) {
     let mut pause = POLL_MIN;
     let mut looked = Instant::now();
+    let mut buffered = 0;
     let mut table = inner.table.lock().unwrap_or_else(|e| e.into_inner());
     table.refresh();
     let mut last_scan = table.now;
@@ -2136,10 +2182,11 @@ fn reactor(inner: Arc<Inner>) {
         } else {
             (pause * 2).min(POLL_MAX)
         };
-        if !empty && looked.elapsed() > LOOK {
-            // What the system buffers for clients is this container's too.
+        if (!empty || buffered > CHUNK) && looked.elapsed() > LOOK {
+            // What the system buffers for clients is this container's too, for
+            // a moment even after they left.
             drop(table);
-            crate::memory::outside();
+            buffered = crate::memory::outside();
             looked = Instant::now();
             table = inner.table.lock().unwrap_or_else(|e| e.into_inner());
         }
