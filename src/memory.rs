@@ -282,7 +282,7 @@ impl Drop for Run {
         if let Some((turn, _)) = own.turn {
             pool.turns.retain(|other| *other != turn);
         }
-        if own.granted > SHARE as isize && pool.budget > 0 {
+        if (own.failed || own.granted > SHARE as isize) && pool.budget > 0 {
             // The next run may be on another thread, which cannot use what
             // the allocator keeps for this one.
             pool.look();
@@ -570,6 +570,12 @@ pub fn workers(wanted: usize) -> usize {
     // Reading threads come and go beside the workers and share their pools.
     crate::meter::pools(pool.workers);
     pool.workers
+}
+
+/// How many of them are there. The others' shares go to these.
+#[allow(dead_code)]
+pub fn started(count: usize) {
+    pool().workers = count.max(1);
 }
 
 /// `64MB` or `2GB`, in powers of two like a container's own limit.
