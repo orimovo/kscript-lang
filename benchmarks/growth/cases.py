@@ -124,7 +124,10 @@ CASES = {
     "list.prepend/1": loop("var xs = []", "xs = xs->prepend(i)", "xs"),
     "list.prepend/2": loop("var xs = []", "if i % 2 == 0 => xs = xs->prepend(i, i)", "xs"),
     "list.insert/2": loop("var xs = []", "xs = xs->insert(i, i)", "xs"),
-    "list.pop/0": loop("var xs = 0..n", "xs = xs->pop()", "xs"),
+    "list.pop/0": loop("var xs = 0..n", "t += xs->pop()", "xs"),
+    "list.pop dropped": loop("var xs = 0..n", "xs->pop()", "xs"),
+    "list.push bare": loop("var xs = []", "xs->push(i)", "xs"),
+    "map.set bare": loop("var m = {}", 'm->set("k{i}", i)', "m"),
     "list.removeAt/1": loop("var xs = 0..n", "xs = xs->removeAt(-1)", "xs"),
     "list.replaceAt/2": loop("var xs = 0..n", "xs = xs->replaceAt(i, 1)", "xs"),
     # Maps.

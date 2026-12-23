@@ -111,6 +111,13 @@
       "native": 2.0
     }
   },
+  "list.push bare": {
+    "why": "Copies the whole collection for every item added or changed",
+    "order": {
+      "fast": 2.01,
+      "native": 2.01
+    }
+  },
   "list.push typed": {
     "why": "Copies the whole collection for every item added or changed",
     "order": {
@@ -181,6 +188,13 @@
       "native": 2.0
     }
   },
+  "list.pop dropped": {
+    "why": "Copies the whole collection for every item added or changed",
+    "order": {
+      "fast": 2.01,
+      "native": 2.01
+    }
+  },
   "list.removeAt/1": {
     "why": "Copies the whole collection for every item added or changed",
     "order": {
@@ -207,6 +221,13 @@
     "order": {
       "fast": 2.0,
       "native": 2.0
+    }
+  },
+  "map.set bare": {
+    "why": "Copies the whole collection for every item added or changed",
+    "order": {
+      "fast": 2.01,
+      "native": 2.01
     }
   },
   "map.set replace": {
