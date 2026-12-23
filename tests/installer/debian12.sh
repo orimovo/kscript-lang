@@ -32,6 +32,12 @@ done
 size=$(stat -c %s /tmp/prod/bin/kscript)
 echo "Production CLI: $size of $LIMIT bytes"
 [ "$size" -le "$LIMIT" ]
+# On x64 production is static, so it runs on any Linux.
+if [ "$(uname -m)" = x86_64 ]; then
+    for file in /dist/kscript-setup-linux-x64-prod /tmp/prod/bin/kscript; do
+        if grep -aq 'ld-linux\|GLIBC_2' "$file"; then echo "$file is not static" >&2; exit 1; fi
+    done
+fi
 
 cli=/tmp/dev/bin/kscript
 needs /tmp/dev/bin/kscript-fmt
