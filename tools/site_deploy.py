@@ -1,7 +1,7 @@
 """Stage the built site with its environments, to plan or run `kscript deploy`.
 
-`stage` writes a folder with site/deploy, the built pages and kscript/server from the verified
-catalogue. `--refresh-lock` selects kscript/server again and writes the manifest and the command
+`stage` writes a folder with site/deploy, site/nginx/nginx.conf, the built pages and kscript/server
+from the verified catalogue. `--refresh-lock` selects kscript/server again and writes the manifest and the command
 lock in site/deploy, to review with the change."""
 import argparse
 import json
@@ -14,7 +14,9 @@ from tempfile import TemporaryDirectory
 from docs_site import checked_file
 
 ROOT = Path(__file__).resolve().parents[1]
-INPUTS = ("environments.kscript", "nginx.conf")
+INPUTS = ("environments.kscript",)
+# What the site is served with. The image takes it as /etc/nginx/conf.d/default.conf.
+NGINX = "site/nginx/nginx.conf"
 # Written by the CLI: the exact package and everything the plan is made from.
 PINNED = ("kscript.json", "kscript.command-deploy.lock")
 PACKAGE = ("kscript.json", "src/index.kscript")
@@ -38,6 +40,7 @@ def stage(root, output, catalogue, pages):
     output.mkdir(parents=True)
     for name in INPUTS + PINNED:
         shutil.copyfile(checked_file(root, root / "site/deploy" / name), output / name)
+    shutil.copyfile(checked_file(root, root / NGINX), output / "nginx.conf")
     for name, text in sources.items():
         path = output / "libraries/kscript-server" / name
         path.parent.mkdir(parents=True, exist_ok=True)

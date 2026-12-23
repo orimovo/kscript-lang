@@ -33,7 +33,27 @@ class SiteDeploy(unittest.TestCase):
             self.assertFalse(output.exists())
             site_deploy.stage(ROOT, output, catalogue(root, "0.3.0"), pages)
             self.assertEqual({path.name for path in output.iterdir()},
-                             {*site_deploy.INPUTS, *site_deploy.PINNED, "libraries", "site"})
+                             {*site_deploy.INPUTS, *site_deploy.PINNED, "nginx.conf", "libraries", "site"})
+            # One configuration, the one that tools/test_site_nginx.py runs.
+            self.assertEqual((output / "nginx.conf").read_bytes(), (ROOT / site_deploy.NGINX).read_bytes())
+
+    def test_the_image_and_mounts_are_where_nginx_looks(self):
+        nginx = (ROOT / site_deploy.NGINX).read_text(encoding="utf-8")
+        text = (ROOT / "site/deploy/environments.kscript").read_text(encoding="utf-8")
+        roots = set(re.findall(r"^\s*root (\S+);", nginx, re.M))
+        self.assertEqual(len(roots), 2)
+        pages = re.search(r'"([^"]+)": "site"', text)[1]
+        self.assertIn(pages, roots)
+        [served] = roots - {pages}
+        mounts = re.findall(r"^    mounts: \{(.*)\}", text, re.M)
+        self.assertEqual(len(mounts), 2)
+        for line in mounts:
+            self.assertEqual(dict(re.findall(r'"([^"]+)": "([^"]+)"', line)), {f"{served}/v": "v", f"{served}/docs": "docs"})
+        self.assertIn('"/etc/nginx/conf.d/default.conf": "nginx.conf"', text)
+        ports = set(re.findall(r"^    sitePort: (\d+)", text, re.M))
+        self.assertEqual(ports, set(re.findall(r"^\s*listen (\d+);", nginx, re.M)))
+        for path in re.findall(r'^    health: "([^"]+)"', text, re.M):
+            self.assertIn(f"location = {path} ", nginx)
 
     def test_the_environments_share_no_folder_container_or_repository(self):
         text = (ROOT / "site/deploy/environments.kscript").read_text(encoding="utf-8")
