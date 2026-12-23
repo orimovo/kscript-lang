@@ -175,7 +175,7 @@ fn scalar_limits() {
         -> (Result<(), String>, (usize, usize)) {
         let mut state = State {
             methods: Default::default(), thrown: None, rules: RULES.get_or_init(rules), locals: vec![Val::Null; locals], stack: vec![Val::Null; stack],
-            output: String::new(), depth, remaining, next_check: State::next_check(remaining), location: (0, 0), floor: 0
+            output: runtime::Output::held(), depth, remaining, next_check: State::next_check(remaining), location: (0, 0), floor: 0
         };
         let outcome = f0(&mut state, 0);
         if outcome.is_ok() {

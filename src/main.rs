@@ -430,8 +430,20 @@ fn command(
     } else {
         extra
     };
+    // A person or a script reads it as it comes. JSON is one document.
+    let live = action == "run" && plain && extra.is_empty();
+    if live {
+        runtime::printing(runtime::Printing::Live);
+    } else if action == "run" {
+        runtime::printing(runtime::Printing::Last);
+    }
+    let omitted = std::cell::Cell::new(0);
     let run = || {
-        let execute = || compiled.program.run();
+        let execute = || {
+            let (text, missing) = compiled.program.run_all()?;
+            omitted.set(missing);
+            Ok(text)
+        };
         #[cfg(feature = "host")]
         let result = {
             let vm::Program {
@@ -471,6 +483,13 @@ fn command(
     let run = || match lifecycle.as_ref() {
         Some(plan) => plan.execute(run),
         None => run(),
+    };
+    let printed = |text: String| {
+        let mut result = json!({"output":text.strip_suffix('\n').unwrap_or_default()});
+        if omitted.get() > 0 {
+            result["omittedBytes"] = json!(omitted.get());
+        }
+        result
     };
     match action {
         "bytecode" => Ok(compiled.disassemble()),
@@ -528,7 +547,9 @@ fn command(
             });
             match result {
                 Ok(text) => {
-                    Ok(json!({"output":text.strip_suffix('\n').unwrap_or_default(),"gc":gc}))
+                    let mut result = printed(text);
+                    result["gc"] = gc;
+                    Ok(result)
                 }
                 Err(mut error) => {
                     error["gc"] = gc;
@@ -536,10 +557,8 @@ fn command(
                 }
             }
         }
-        "run" if plain && extra.is_empty() => Ok(Value::String(run()?)),
-        "run" if extra.is_empty() => {
-            Ok(json!({"output":run()?.strip_suffix('\n').unwrap_or_default()}))
-        }
+        "run" if live => Ok(Value::String(run()?)),
+        "run" if extra.is_empty() => Ok(printed(run()?)),
         "check" => {
             #[allow(unused_mut)]
             let mut found = naming::warnings(&modules);
@@ -1189,15 +1208,26 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             return Ok(ExitCode::SUCCESS);
         }
     }
+    // A service has no result to keep, but JSON is all there is with `--json`.
+    if args.first().is_some_and(|action| action == "serve") {
+        runtime::printing(if json_mode {
+            runtime::Printing::Last
+        } else {
+            runtime::Printing::Live
+        });
+    }
     let data = command(
         &args,
         environment,
-        script && !json_mode,
+        script && !json_mode || human,
         #[cfg(all(feature = "host", feature = "ide"))]
         lifecycle,
     )?;
     if let Value::String(output) = &data {
-        print!("{output}");
+        // With nothing to add it does not wait for whoever reads the rest.
+        if !output.is_empty() && !runtime::stuck() {
+            print!("{output}");
+        }
         return Ok(ExitCode::SUCCESS);
     }
     terminal::result(&args, &data, human);
@@ -1243,7 +1273,15 @@ fn main() -> ExitCode {
             if human {
                 terminal::diagnostic(&error);
             } else {
-                println!("{}", json!({"schemaVersion":1,"diagnostics":[error]}));
+                // Whoever read the output may be gone, which can be the error.
+                let report = json!({"schemaVersion":1,"diagnostics":[error]});
+                let line = format!("{report}\n");
+                // What a program printed is not cut short by a document.
+                let _ = if runtime::printed() {
+                    std::io::Write::write_all(&mut std::io::stderr(), line.as_bytes())
+                } else {
+                    std::io::Write::write_all(&mut std::io::stdout(), line.as_bytes())
+                };
             }
             ExitCode::from(status)
         }
@@ -1300,10 +1338,10 @@ fn managed_site(
                     slots::clear();
                     current = source;
                     graph = lock;
-                    eprintln!("Reloaded application");
+                    runtime::report(format_args!("Reloaded application"));
                 }
                 Ok(None) => {}
-                Err(e) => eprintln!("Reload rejected: {}", e["code"]),
+                Err(e) => runtime::report(format_args!("Reload rejected: {}", e["code"])),
             }
         }
         let app = replacement.as_ref().unwrap_or(initial);

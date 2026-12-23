@@ -321,7 +321,7 @@ fn unavailable<T, E>(result: &Result<T, E>, error_code: fn(&E) -> &str) {
     if let Err(error) = result
         && error_code(error) == crate::memory::CODE
     {
-        let _ = writeln!(io::stderr(), "Worker unavailable: {}", crate::memory::CODE);
+        crate::runtime::report(format_args!("Worker unavailable: {}", crate::memory::CODE));
     }
 }
 
@@ -332,12 +332,17 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
     make_worker: impl Fn() -> F + Sync,
     error_code: fn(&E) -> &str,
 ) -> Result<T, E> {
+    let serve = HOST.with_borrow(|host| host.serve);
+    if serve {
+        crate::runtime::serving();
+    }
     if !parallel() {
-        if HOST.with_borrow(|host| host.serve) {
+        if serve {
             crate::memory::workers(1);
         }
         let result = worker(execute, error_code);
         crate::ahead::close();
+        crate::runtime::served();
         return result;
     }
     let result = std::thread::scope(|scope| {
@@ -348,7 +353,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
         });
         let fit = crate::memory::workers(workers);
         if fit < workers {
-            let _ = writeln!(io::stderr(), "Worker unavailable: {}", crate::memory::CODE);
+            crate::runtime::report(format_args!("Worker unavailable: {}", crate::memory::CODE));
         }
         let open = Arc::default();
         let mut started = 1;
@@ -388,7 +393,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
                 })
                 .is_err()
             {
-                let _ = writeln!(io::stderr(), "Worker unavailable: KS_RESOURCE_LIMIT");
+                crate::runtime::report(format_args!("Worker unavailable: KS_RESOURCE_LIMIT"));
                 break;
             }
             if arrived.recv().is_err() {
@@ -413,6 +418,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
         result
     });
     crate::ahead::close();
+    crate::runtime::served();
     result
 }
 
@@ -460,7 +466,7 @@ fn worker<T, E>(
         if let Err(error) = result
             && !told
         {
-            let _ = writeln!(io::stderr(), "Request failed: {}", error_code(&error));
+            crate::runtime::report(format_args!("Request failed: {}", error_code(&error)));
         }
     }
 }
@@ -1028,11 +1034,11 @@ impl Host {
                 let listener = TcpListener::bind(addr).map_err(|_| "KS_IO")?;
                 listener.set_nonblocking(!serve).map_err(|_| "KS_IO")?;
                 let address = listener.local_addr().map_err(|_| "KS_IO")?;
-                eprintln!("LISTENING {address}");
+                let _ = writeln!(io::stderr(), "LISTENING {address}");
                 if self.announce_http {
-                    eprintln!("Serving http://{address}/");
+                    let _ = writeln!(io::stderr(), "Serving http://{address}/");
                     if self.public {
-                        eprintln!("Warning  --listen-public exposes plain HTTP. Use a TLS reverse proxy for public HTTPS.");
+                        let _ = writeln!(io::stderr(), "Warning  --listen-public exposes plain HTTP. Use a TLS reverse proxy for public HTTPS.");
                     }
                 }
                 Ok(listener)
@@ -1088,6 +1094,7 @@ impl Host {
     fn begin(&mut self) -> Instant {
         let until = Instant::now() + TIMEOUT;
         self.deadline = Some(until);
+        crate::runtime::until(until);
         crate::memory::accepted(until);
         until
     }
@@ -1468,6 +1475,18 @@ mod tests;
 #[cfg(feature = "ide")]
 pub(crate) fn managed(
     stopped: fn() -> bool,
+    execute: impl FnMut() -> crate::Result<String>,
+) -> crate::Result<String> {
+    crate::runtime::serving();
+    let result = serve_managed(stopped, execute);
+    crate::ahead::close();
+    crate::runtime::served();
+    result
+}
+
+#[cfg(feature = "ide")]
+fn serve_managed(
+    stopped: fn() -> bool,
     mut execute: impl FnMut() -> crate::Result<String>,
 ) -> crate::Result<String> {
     let io_error = |_| crate::diagnostic("KS_IO", "Managed listener failed");
@@ -1506,9 +1525,8 @@ pub(crate) fn managed(
             ));
         }
         if let Err(err) = result {
-            eprintln!("Request failed: {}", err["code"])
+            crate::runtime::report(format_args!("Request failed: {}", err["code"]));
         }
     }
-    crate::ahead::close();
     Ok(String::new())
 }

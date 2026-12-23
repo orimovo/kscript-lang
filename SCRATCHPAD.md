@@ -347,6 +347,13 @@ Paired branches `feat/deploy-provider-powers` (here) and `feat/deploy-container-
 | The totals for connections could pass 1024 descriptors | Fixed, checked when it compiles |
 | Without a container limit, socket buffers of other programs in the same cgroup counted against the budget | Fixed: they count only where a limit is set |
 | Socket buffer sizes used numbers that some Linux processors give another meaning | Fixed: set only on x86, x86-64, 32 and 64-bit ARM and 64-bit RISC-V |
+| Long output with characters of several bytes could end a run or a service that prints JSON | Fixed: `a_cut_keeps_whole_characters`, `a_service_keeps_the_end_of_long_output_for_json` |
+| A service waited for whoever reads its output | Fixed: `a_service_goes_on_when_nobody_reads_what_it_prints` |
+| A service also waited for a slow reader of its output | Fixed: `a_slow_reader_holds_up_no_request`, `a_service_keeps_no_more_output_than_its_limit` |
+| Output that was written still counted as the request's memory | Fixed: `what_a_service_printed_is_not_the_requests_memory`, `workers_that_print_together_keep_their_memory_and_their_lines` |
+| A failed script without a terminal wrote its diagnostics into its output | Fixed: `a_failure_is_not_mixed_into_the_output` |
+| A managed site wrote its output itself | Fixed: `managed_site_swaps_valid_edits_and_stops_once` |
+| A service waited for whoever reads its log on standard error, and a managed site ended when nobody could | Fixed: `a_service_goes_on_when_nobody_reads_its_log`, `managed_site_swaps_valid_edits_and_stops_once` |
 | What waits for a worker or for its file was not all counted | Fixed: `whole_requests_count_until_a_worker_has_them`, `a_file_reply_keeps_room_for_its_next_part` |
 | Deadlines could give way to work that was ready | Fixed: `what_comes_after_the_deadline_is_too_late`, `a_parked_connection_past_its_time_is_not_let_in`, `a_reply_after_the_deadline_is_not_begun` |
 | A pause of the host counted against its clients | Fixed: `a_pause_of_the_host_ends_no_turn` |
@@ -362,4 +369,3 @@ Paired branches `feat/deploy-provider-powers` (here) and `feat/deploy-container-
 | A worker that ended still counted as busy | Fixed: `a_worker_that_ends_is_not_busy` |
 | The stack of deep calls stayed with a small process | Fixed: `stacks_take_a_small_part_of_a_small_budget`, `calls_without_end_fail_only_their_request` |
 | Requests that waited for memory could keep every worker from small ones | Fixed: `a_wait_for_memory_does_not_keep_the_last_worker` |
-| Long output of a service | Open, with the part that streams `echo` |

@@ -632,6 +632,25 @@ fn managed_site_swaps_valid_edits_and_stops_once() {
         fs::write(&entry, src.replace("pong", "fresh")).unwrap();
     }
     assert!(get().contains("fresh"));
+    // Nobody reads what it prints. Neither a request nor its end waits.
+    let src = fs::read_to_string(&entry).unwrap();
+    let much = "for i in 0..10 { echo 'x'->repeat(80000) }";
+    fs::write(&entry, format!("{src}\n{much}\n")).unwrap();
+    run(&["lock", entry_of(&root)]);
+    for _ in 0..6 {
+        assert!(get().contains("fresh"));
+    }
+    // Nor does it need anybody to be there.
+    fs::write(&entry, format!("{src}\n{much}\n")).unwrap();
+    drop(child.0.stdout.take());
+    for _ in 0..3 {
+        assert!(get().contains("fresh"));
+    }
+    drop(child.0.stderr.take());
+    fs::write(&entry, "fn broken(").unwrap();
+    for _ in 0..3 {
+        assert!(get().contains("fresh"));
+    }
     assert!(
         Command::new("kill")
             .args(["-TERM", &child.0.id().to_string()])

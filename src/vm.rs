@@ -1,5 +1,5 @@
 // Only compiler-created instructions reach this interpreter. No external bytecode loader.
-use crate::runtime::{self, LIMIT, boolean};
+use crate::runtime::{self, LIMIT, Output, boolean};
 use crate::values::Val;
 
 mod cycle;
@@ -200,19 +200,36 @@ pub(crate) fn destination(next: &[Op]) -> Option<(usize, usize)> {
 }
 
 impl Program {
+    #[allow(dead_code)]
     pub fn run(&self) -> Result<String, Fault> {
-        let mut output = String::new();
-        self.run_to(
+        self.run_all().map(|(text, _)| text)
+    }
+
+    /// What the program printed, and how many bytes were left out before it.
+    pub fn run_all(&self) -> Result<(String, usize), Fault> {
+        let mut output = Output::new();
+        let mut result = self.run_to(
             &mut output,
             #[cfg(feature = "debug")]
             None,
-        )?;
-        Ok(output)
+        );
+        // Also what it printed before it failed.
+        if let Err(code) = output.send()
+            && result.is_ok()
+        {
+            result = Err(Fault {
+                code,
+                body: 0,
+                pc: 0,
+                callers: Vec::new(),
+            });
+        }
+        result.map(|()| output.end())
     }
 
     pub(crate) fn run_to(
         &self,
-        output: &mut String,
+        output: &mut Output,
         #[cfg(feature = "debug")] observer: Option<&mut Observer<'_>>,
     ) -> Result<(), Fault> {
         let _memory = crate::memory::enter(false);
@@ -250,7 +267,7 @@ impl Program {
         let _ = self.execute_with(
             &mut Frame { body, pc, base: 0 },
             locals,
-            &mut String::new(),
+            &mut Output::held(),
             &mut Vec::new(),
             Vec::with_capacity(32),
             #[cfg(feature = "parallel-exec")]
@@ -269,7 +286,7 @@ impl Program {
         // Nor does an earlier caller's kept value.
         crate::slots::clear();
         let _memory = crate::memory::enter(false);
-        let mut output = String::new();
+        let mut output = Output::held();
         let value = self
             .execute(
                 &mut Frame::default(),
@@ -279,7 +296,7 @@ impl Program {
                 None,
             )
             .map_err(crate::memory::cause)?;
-        if !output.is_empty() {
+        if !output.text.is_empty() {
             return Err("KS_OUTPUT".into());
         }
         value.ok_or_else(|| "KS_RETURN".into())
@@ -290,7 +307,7 @@ impl Program {
         &self,
         f: &mut Frame,
         locals: Vec<Val>,
-        output: &mut String,
+        output: &mut Output,
         #[cfg(feature = "debug")] observer: Option<&mut Observer<'_>>,
     ) -> Result<Option<Val>, String> {
         self.execute_with(
@@ -313,7 +330,7 @@ impl Program {
         &self,
         f: &mut Frame,
         mut locals: Vec<Val>,
-        output: &mut String,
+        output: &mut Output,
         frames: &mut Vec<Frame>,
         mut stack: Vec<Val>,
         #[cfg(feature = "parallel-exec")] state: &mut parallel::State,
@@ -393,7 +410,6 @@ impl Program {
         // as steps, so creating values in a loop stays within the budget.
         // Charges and fused operations can step over any one value, so poll
         // once the count has passed a threshold.
-        #[cfg(any(feature = "host", feature = "parallel-exec"))]
         let mut next_check = remaining.saturating_sub(1) / 1024 * 1024;
         macro_rules! charge {
             ($cost:expr) => {{
@@ -407,10 +423,10 @@ impl Program {
         }
         while remaining > 0 {
             remaining -= 1;
-            #[cfg(any(feature = "host", feature = "parallel-exec"))]
             if remaining <= next_check {
                 #[cfg(feature = "host")]
                 crate::system::check_deadline()?;
+                output.late()?;
                 #[cfg(feature = "parallel-exec")]
                 if state.cancelled() {
                     return Err("KS_CANCELLED".into());
@@ -425,7 +441,7 @@ impl Program {
             let op = *ops.get(f.pc).ok_or("KS_INSTRUCTION")?;
             #[cfg(feature = "debug")]
             if let Some(visit) = &mut observer
-                && !visit(f, frames, &locals, output)
+                && !visit(f, frames, &locals, &output.text)
             {
                 return Ok(None);
             }
@@ -517,7 +533,7 @@ impl Program {
                     continue;
                 }
                 Echo => {
-                    runtime::echo(output, pop!())?;
+                    output.echo(pop!())?;
                     continue;
                 }
                 List(n) => runtime::list(&mut stack, n)?,
@@ -561,7 +577,10 @@ impl Program {
                     )?
                 }
                 #[cfg(feature = "host")]
-                Host(k) => crate::system::call(&strings[k], &mut stack)?,
+                Host(k) => {
+                    output.send()?;
+                    crate::system::call(&strings[k], &mut stack)?
+                }
                 Guard(dest) => {
                     guards.push((frames.len(), stack.len(), dest));
                     continue;

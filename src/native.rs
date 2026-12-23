@@ -996,7 +996,10 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands) 
             layout(p, op).unwrap()
         ),
         #[cfg(feature = "host")]
-        Host(k) => format!("system::call({}, &mut s.stack)?", string(k)),
+        Host(k) => format!(
+            "{{s.output.send()?;system::call({}, &mut s.stack)?}}",
+            string(k)
+        ),
         Method(k, n) => format!(
             "runtime::method(&mut s.stack,{}, {n}).inspect_err(|code|{{if code==\"KS_TYPE\"{{s.thrown=Some(runtime::type_error())}}}})?",
             string(k)
@@ -1038,7 +1041,7 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands) 
                     format!("s.locals[base+{start}..base+{end}].fill(Val::Null);")
                 }
                 Pop => "s.pop()?;".into(),
-                Echo => "let v=s.pop()?;runtime::echo(&mut s.output,v)?;".into(),
+                Echo => "let v=s.pop()?;s.output.echo(v)?;".into(),
                 Jump(d) => format!("block={d};continue;"),
                 BranchFalse(d) => format!("if !boolean(&s.pop()?)?{{block={d};continue}}"),
                 KeepTrue(d) | KeepFalse(d) | KeepValue(d) => {

@@ -676,6 +676,39 @@ fn a_client_does_not_pay_for_time_the_host_did_not_read() {
     }
 }
 
+/// Short of memory a worker waits for others to end. With no other there is
+/// nothing to wait for.
+#[test]
+fn the_only_worker_does_not_wait_for_memory() {
+    let time = Duration::from_millis(400);
+    let (sockets, address) = serve(16, 5);
+    crate::memory::SHORT.set(true);
+    let ask = || {
+        let mut client = TcpStream::connect(address).unwrap();
+        client.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+        // The host has it whole, so what follows is the wait for memory alone.
+        while sockets.lock().ready.is_empty() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        client
+    };
+    let _first = ask();
+    let begun = Instant::now();
+    let running = sockets.next(time, true);
+    assert!(running.is_some());
+    assert!(begun.elapsed() < time);
+    let _second = ask();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            crate::memory::SHORT.set(true);
+            let begun = Instant::now();
+            assert!(sockets.next(time, true).is_some());
+            assert!(begun.elapsed() >= time);
+        });
+    });
+    crate::memory::SHORT.set(false);
+}
+
 /// Three replies that wait for their file, each with a place of its client.
 fn three_due(sockets: &Sockets) -> Vec<TcpStream> {
     let mut clients = Vec::new();

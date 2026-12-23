@@ -587,6 +587,10 @@ pub fn waited() -> bool {
 /// should leave it where it is for a while. Kept values go first.
 #[allow(dead_code)]
 pub fn full() -> bool {
+    #[cfg(test)]
+    if SHORT.get() {
+        return true;
+    }
     let short = || {
         let pool = pool();
         pool.short(beside())
@@ -595,6 +599,12 @@ pub fn full() -> bool {
         aside(crate::slots::evict);
         short()
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What a test says of the memory.
+    pub static SHORT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Whether there is room for `bytes` more beside the runs, such as an answer

@@ -386,11 +386,11 @@ mod tests {
             );
             let module = crate::modules::memory_source(&src, true).unwrap();
             let program = crate::compiler::compile(&[module]).unwrap().program;
-            let mut observed = String::new();
+            let mut observed = crate::runtime::Output::held();
             let slow = program.run_to(&mut observed, Some(&mut |_, _, _, _| true));
             let fast = program.run();
             match (slow, fast) {
-                (Ok(()), Ok(value)) => assert_eq!(observed, value),
+                (Ok(()), Ok(value)) => assert_eq!(observed.text, value),
                 (Err(a), Err(b)) => assert_eq!((a.code, a.body, a.pc), (b.code, b.body, b.pc)),
                 other => panic!("{other:?}"),
             }
