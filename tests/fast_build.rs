@@ -258,14 +258,16 @@ fn approved_adapter_still_needs_grants() {
     project.write("name", "ok");
     #[cfg(fast_gnu_host)]
     {
-        let interpreter = b"ld-linux-x86-64.so.2";
-        let uses_glibc = |executable: &str| {
+        let names = |executable: &str, library: &[u8]| {
             fs::read(project.0.join(executable))
                 .unwrap()
-                .windows(interpreter.len())
-                .any(|bytes| bytes == interpreter)
+                .windows(library.len())
+                .any(|bytes| bytes == library)
         };
+        let uses_glibc = |executable: &str| names(executable, b"ld-linux-x86-64.so.2");
         assert!(uses_glibc(&out));
+        // A library that it loads is in the memory of each one that runs.
+        assert!(!names(&out, b"libgcc_s.so"));
         project.invoke(
             "build",
             &[
@@ -375,16 +377,4 @@ export interface Box {
     let out = format!("app{EXE_SUFFIX}");
     project.invoke("build", &["--out", &out, "--fast", "--locked"], 0);
     project.verify(&out, Ok("4\n6\n10\n7"));
-}
-
-/// A library that a program loads is in the memory of each one that runs.
-#[test]
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
-fn a_built_program_does_not_load_the_unwinding_library() {
-    let project = Project::new("echo 1");
-    project.invoke("build", &["--out", "app"], 0);
-    let app = fs::read(project.0.join("app")).unwrap();
-    let names = |library: &[u8]| app.windows(library.len()).any(|part| part == library);
-    assert!(names(b"libc.so"));
-    assert!(!names(b"libgcc_s.so"));
 }
