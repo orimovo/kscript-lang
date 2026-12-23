@@ -232,6 +232,15 @@ def build(root=ROOT, version=None, versions=(), releases=None, release_files=Non
     return files
 
 
+def earlier(files, releases=None):
+    """The versions of previous /docs/versions.json files. A tag that is not a release drops out, if the list is there."""
+    found = {item["version"] for file in files for item in json.loads(file.read_text(encoding="utf-8"))["versions"]
+             if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", item["version"])}
+    if releases:
+        found &= {line.split("|")[0] for line in (releases / "releases.txt").read_text(encoding="utf-8").splitlines()}
+    return found
+
+
 def write(files, target):
     # Only replace this tool's own generated directory, after all checks succeed.
     output = target / "site"
@@ -276,8 +285,6 @@ if __name__ == "__main__":
     try:
         if args.refresh_lock:
             refresh_lock(ROOT)
-        earlier = [item["version"] for file in args.versions_file for item in json.loads(file.read_text())["versions"]
-                   if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", item["version"])]
-        write(build(version=args.version, versions=earlier, releases=args.releases, release_files=args.release_files), ROOT / "target")
+        write(build(version=args.version, versions=earlier(args.versions_file, args.releases), releases=args.releases, release_files=args.release_files), ROOT / "target")
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         sys.exit(str(error))
