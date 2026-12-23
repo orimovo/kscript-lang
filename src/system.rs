@@ -1470,6 +1470,18 @@ mod tests;
 #[cfg(feature = "ide")]
 pub(crate) fn managed(
     stopped: fn() -> bool,
+    execute: impl FnMut() -> crate::Result<String>,
+) -> crate::Result<String> {
+    crate::runtime::serving();
+    let result = serve_managed(stopped, execute);
+    crate::ahead::close();
+    crate::runtime::served();
+    result
+}
+
+#[cfg(feature = "ide")]
+fn serve_managed(
+    stopped: fn() -> bool,
     mut execute: impl FnMut() -> crate::Result<String>,
 ) -> crate::Result<String> {
     let io_error = |_| crate::diagnostic("KS_IO", "Managed listener failed");
@@ -1511,6 +1523,5 @@ pub(crate) fn managed(
             eprintln!("Request failed: {}", err["code"])
         }
     }
-    crate::ahead::close();
     Ok(String::new())
 }

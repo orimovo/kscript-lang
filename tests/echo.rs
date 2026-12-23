@@ -318,6 +318,47 @@ fn a_service_keeps_the_end_of_long_output_for_json() {
 
 #[cfg(feature = "host")]
 #[test]
+fn a_slow_reader_holds_up_no_request() {
+    // In one request, and over many.
+    let much = service("slow-one", "for i in 0..30 { echo 'x'->repeat(80000) }");
+    let many = service("slow-many", "for i in 0..5 { echo 'x'->repeat(80000) }");
+    let ways = services(&much).into_iter().map(|way| (way, 1));
+    for (way, count) in ways.chain(services(&many).into_iter().map(|way| (way, 20))) {
+        let mut service = Service::start(way);
+        let mut out = service.child.stdout.take().unwrap();
+        // It never stands still for a second.
+        std::thread::spawn(move || {
+            let mut some = vec![0; 80_000];
+            while out.read_exact(&mut some).is_ok() {
+                std::thread::sleep(std::time::Duration::from_millis(240));
+            }
+        });
+        let started = std::time::Instant::now();
+        assert!((0..count).all(|_| service.answers()));
+        assert!(started.elapsed() < std::time::Duration::from_secs(4));
+    }
+}
+
+/// The writer frees it, so a run that prints on and on keeps its room.
+#[cfg(feature = "host")]
+#[test]
+fn what_a_service_printed_is_not_the_requests_memory() {
+    let source = "let line = 'x'->repeat(80000)\nfor i in 0..240 { echo line }";
+    for mut way in services(&service("printed", source)) {
+        way.args(["--memory", "16MB"]);
+        let mut service = Service::start(way);
+        let mut out = service.child.stdout.take().unwrap();
+        let reader = std::thread::spawn(move || {
+            let mut printed = vec![0; 240 * 80_001];
+            out.read_exact(&mut printed)
+        });
+        assert!(service.answers());
+        reader.join().unwrap().unwrap();
+    }
+}
+
+#[cfg(feature = "host")]
+#[test]
 fn a_service_goes_on_when_nobody_reads_what_it_prints() {
     let source = "for i in 0..10 { echo 'x'->repeat(80000) }";
     let open = service("open", source);
