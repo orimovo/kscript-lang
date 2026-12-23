@@ -18,6 +18,7 @@ PATH_FILES = {
     "Cargo.toml",
     "Cargo.lock",
     "catalogue.json",
+    "tools/debian12.sh",
     "tools/dist.py",
     "tools/preview.py",
     "tools/nextest.py",

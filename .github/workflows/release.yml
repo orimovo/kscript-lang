@@ -48,6 +48,9 @@ jobs:
         os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel, windows-2022, windows-11-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    env:
+      # Linux programs must start on Debian 12.
+      BUILD: ${{ startsWith(matrix.os, 'ubuntu') && 'bash tools/debian12.sh' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -58,24 +61,24 @@ jobs:
         run: |
           target=x86_64-unknown-linux-musl
           rustup target add "$target"
-          cargo build --locked --release --no-default-features --bin kscript --target "$target"
-          python3 -B tools/dist.py --bin-dir "target/$target/release" --output dist --production --target "$target"
+          $BUILD cargo build --locked --release --no-default-features --bin kscript --target "$target"
+          $BUILD python3 -B tools/dist.py --bin-dir "target/$target/release" --output dist --production --target "$target"
           for binary in "target/$target/release/kscript" dist/kscript-setup-linux-x64-prod; do
             readelf -l "$binary" > "$RUNNER_TEMP/segments"
             if grep -q INTERP "$RUNNER_TEMP/segments"; then exit 1; fi
           done
       - name: Build production
         if: matrix.os != 'ubuntu-24.04'
-        run: cargo build --locked --release --no-default-features --bin kscript
+        run: ${{ env.BUILD }} cargo build --locked --release --no-default-features --bin kscript
       - name: Package production
         if: matrix.os != 'ubuntu-24.04'
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist --production
+        run: ${{ env.BUILD }} ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist --production
       - name: Build developer tools
         env:
           KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
           # Once set, the developer CLI rejects an unsigned or foreign catalogue.
           KSCRIPT_CATALOGUE_PUBLIC_KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
-        run: cargo build --locked --release --features host,fmt,mcp,lsp,debug,ide,fast-build --bins
+        run: ${{ env.BUILD }} cargo build --locked --release --features host,fmt,mcp,lsp,debug,ide,fast-build --bins
       - name: Require a well-formed publisher key when one is configured
         shell: bash
         env:
@@ -86,9 +89,12 @@ jobs:
           KSCRIPT_CATALOGUE_PUBLIC_KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
       - name: Package developer tools
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist
+        run: ${{ env.BUILD }} ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist
       - name: Install and run both archives
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/installer/smoke.py --dist dist
+      - name: Install and run both archives on Debian 12
+        if: runner.os == 'Linux'
+        run: bash tests/installer/debian12.sh dist
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: kscript-${{ matrix.os }}
