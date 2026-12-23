@@ -7,9 +7,10 @@ use crate::values::{
 
 impl Val {
     /// Measures, adding the walk to `cost`, including one that fails. A size
-    /// already known takes no walk.
+    /// already known takes no walk, unless its depth may no longer fit here.
     fn charged(&self, depth: usize, cost: &mut usize) -> Result<(usize, usize), String> {
-        let walks = self.measured().0 == 0;
+        let (size, height) = self.measured();
+        let walks = size == 0 || depth + height > 64;
         let measured = self.measure(depth);
         if walks || measured.is_err() {
             *cost += measured.as_ref().map_or(MAX_BYTES, |n| n.0) / 16;

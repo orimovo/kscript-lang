@@ -171,23 +171,26 @@ fn replacing_a_large_value_is_charged() {
     let dir = std::env::temp_dir().join(format!("ks-assign-{}-charge", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let script = dir.join("main.kscript");
-    // The inner write forgets the size of a large list, so replacing the list
-    // measures all of it in every pass.
-    fs::write(
-        &script,
+    for source in [
+        // The inner write forgets the size of a large list, so replacing the
+        // list measures all of it in every pass.
         "var h = [[0, 'x'->repeat(500000)]]\nfor i in 0..200000 {\n    h[0][0] = i\n    h[0] = h[0]\n}\necho 'finished'\n",
-    )
-    .unwrap();
-    let run = Command::new(env!("CARGO_BIN_EXE_kscript"))
-        .arg("run")
-        .arg(&script)
-        .output()
-        .unwrap();
-    assert!(!run.status.success(), "{run:?}");
-    assert!(
-        String::from_utf8_lossy(&run.stdout).contains("KS_STEP"),
-        "{run:?}"
-    );
+        // A list that once held a deep item is measured again, in case it is
+        // still too deep for where it goes.
+        "var deep: any = 1\nfor i in 0..63 {\n    deep = [deep]\n}\nvar q: any = ['x'->repeat(500000)]\nvar m: any = {k: 0}\nfor i in 0..200000 {\n    q = q->push(deep)\n    q = q->removeAt(-1)\n    m.k = q\n    m.k = 0\n}\necho 'finished'\n",
+    ] {
+        fs::write(&script, source).unwrap();
+        let run = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .arg("run")
+            .arg(&script)
+            .output()
+            .unwrap();
+        assert!(!run.status.success(), "{run:?}");
+        assert!(
+            String::from_utf8_lossy(&run.stdout).contains("KS_STEP"),
+            "{run:?}"
+        );
+    }
     fs::remove_dir_all(&dir).unwrap();
 }
 
