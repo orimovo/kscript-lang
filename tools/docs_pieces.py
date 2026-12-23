@@ -458,6 +458,7 @@ def apply_command(args):
 
 
 SITE_PAGE_ROOTS = ("download", "releases", "benchmarks")
+ORIGIN = "https://kscript.orimovo.co.uk"
 MENU = re.compile(r'<details class="lang-menu">.*?</details>', re.S)
 
 
@@ -472,6 +473,13 @@ def site_menu(path, current, offered):
     code = (current or "en").split("-")[0].upper()
     return (f'<details class="lang-menu"><summary aria-label="{label}: {name}">{GLOBE}<span class="lang-code">{code}</span>{CHEVRON}</summary>'
             f'<div class="lang-panel glass"><p class="lang-head">{label}</p><ul>{"".join(items)}</ul></div></details>')
+
+
+def alternates(path, offered):
+    """The hreflang links of a site page: itself in English and in each offered language."""
+    codes = ["en"] + [c for c in LANGUAGE_NAMES if c != "en" and c in offered]
+    links = [(code, ("" if code == "en" else f"/{code}") + path) for code in codes] + [("x-default", path)]
+    return "".join(f'<link rel="alternate" hreflang="{code}" href="{escape(ORIGIN + target, quote=True)}">' for code, target in links)
 
 
 def localise_links(text, lang, docs_offered):
@@ -533,13 +541,15 @@ def apply_site(args, langs, docs_offered):
             text = localise_links(page.read_text(encoding="utf-8"), lang, docs_offered)
             where = site_path(relative)
             text = MENU.sub(lambda _m: site_menu(where, lang, offered), text, count=1)
-            origin = "https://kscript.orimovo.co.uk"
             if relative.name != "404.html":
-                text = text.replace(f'"{origin}{where}"', f'"{origin}/{lang}{where}"')
+                text = text.replace(f'"{ORIGIN}{where}"', f'"{ORIGIN}/{lang}{where}"')
+                text = text.replace("</head>", alternates(where, offered) + "</head>", 1)
             page.write_text(text, encoding="utf-8")
     if args.english:
         for path, relative in pages:
             text = MENU.sub(lambda _m: site_menu(site_path(relative), None, offered), path.read_text(encoding="utf-8"), count=1)
+            if offered and relative.name != "404.html":
+                text = text.replace("</head>", alternates(site_path(relative), offered) + "</head>", 1)
             (out_root / relative).parent.mkdir(parents=True, exist_ok=True)
             (out_root / relative).write_text(text, encoding="utf-8")
     return report, coverage, offered

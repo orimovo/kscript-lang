@@ -257,6 +257,10 @@ class Site(Tree):
         english = (out / "site/download/index.html").read_text(encoding="utf-8")
         self.assertIn('href="/fr/download/" hreflang="fr"', english)
         self.assertFalse((out / "site/docs").exists())
+        for built in (page, english):
+            self.assertIn('hreflang="fr" href="https://kscript.orimovo.co.uk/fr/download/"', built)
+            self.assertIn('hreflang="x-default" href="https://kscript.orimovo.co.uk/download/"', built)
+        self.assertNotIn('rel="alternate"', (out / "site/404.html").read_text(encoding="utf-8"))
 
     def test_docs_links_follow_the_language_once_the_docs_are_offered(self):
         self.locales("fr", {dp.key("fr", "html", "Install KScript"): "Installer"})
