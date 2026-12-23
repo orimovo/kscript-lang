@@ -360,6 +360,10 @@ fn encode(value: &Val, out: &mut String, depth: usize, shown: bool) -> Result<()
 fn quote(text: &str, out: &mut String) {
     out.push('"');
     for c in text.chars() {
+        // Refused by the caller. A control character is written as six.
+        if out.len() > MAX_BYTES {
+            return;
+        }
         match c {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),

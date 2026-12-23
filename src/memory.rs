@@ -2,7 +2,7 @@
 //! `meter` counts what every thread takes. This lends each running program a
 //! part of the budget and stops the one that asks for more than there is.
 //! Std alone, because standalone programs compile this file.
-use crate::meter::{adopt, left};
+use crate::meter::{adopt, left, unspent};
 use std::{
     cell::Cell,
     marker::PhantomData,
@@ -20,6 +20,9 @@ pub const SETTING: &str = "KS_MEMORY_BUDGET";
 const MB: usize = 1 << 20;
 /// Without a container limit, and never more than half of the machine.
 const DEFAULT: usize = 512 * MB;
+/// On Linux when nothing says whether there is a limit. Too little ends one
+/// request, too much the process.
+const UNKNOWN: usize = 64 * MB;
 /// The smallest budget that starts.
 const MIN: usize = 16 * MB;
 /// The largest one this version takes. Raising it breaks nothing.
@@ -31,7 +34,10 @@ const FREE: isize = 8 * MB as isize;
 /// operation can take this much before the next check.
 const RESERVE: usize = 4 * MB;
 /// A worker with less guaranteed than this is not started.
-const SHARE: usize = MB;
+const SHARE: usize = 2 * MB;
+/// What the process takes that is no heap block, such as stacks. A container
+/// keeps more than this outside the budget.
+const SPARE: isize = 8 * MB as isize;
 /// How much is borrowed at a time.
 const STEP: isize = 256 * 1024;
 /// How much a run takes before the total learns of it.
@@ -48,6 +54,10 @@ struct Pool {
     promised: isize,
     /// Borrowed from the common part.
     lent: isize,
+    /// What the process has from the system above what is counted, when last
+    /// looked at: freed blocks the allocator keeps, and the holes between
+    /// blocks in use.
+    slack: isize,
 }
 
 static POOL: Mutex<Pool> = Mutex::new(Pool {
@@ -56,6 +66,7 @@ static POOL: Mutex<Pool> = Mutex::new(Pool {
     running: 0,
     promised: 0,
     lent: 0,
+    slack: 0,
 });
 
 fn pool() -> MutexGuard<'static, Pool> {
@@ -69,13 +80,30 @@ fn beside() -> isize {
     (held - runs).max(0)
 }
 
+/// What the process really has, in memory no file backs. Only Linux says.
+fn resident() -> Option<isize> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let text = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = text.lines().find_map(|l| l.strip_prefix("RssAnon:"))?;
+    let kilobytes: isize = line.trim().strip_suffix("kB")?.trim().parse().ok()?;
+    kilobytes.checked_mul(1024)
+}
+
 impl Pool {
+    fn look(&mut self) {
+        let held = crate::meter::held().0;
+        self.slack = resident().map_or(0, |all| (all - held - SPARE).max(0));
+    }
+
     /// What all runs together may take.
     fn room(&self, beside: isize) -> isize {
         self.budget as isize - (RESERVE * self.workers) as isize - beside
     }
 
-    /// What a run that begins now is guaranteed.
+    /// What a run that begins now is guaranteed. Whatever else is there, a
+    /// small one can go on: a service that is short must still get out of it.
     fn share(&self, beside: isize) -> isize {
         let room = self.room(beside).max(0);
         // They borrow from the rest.
@@ -84,13 +112,13 @@ impl Pool {
         } else {
             room / 2
         };
-        kept / self.workers as isize
+        (kept / self.workers as isize).max(SHARE as isize)
     }
 
     /// What is free to borrow. Workers at rest keep their share.
     fn free(&self, beside: isize) -> isize {
         let resting = self.workers.saturating_sub(self.running) as isize;
-        self.room(beside) - self.promised - self.share(beside) * resting - self.lent
+        self.room(beside) - self.promised - self.share(beside) * resting - self.lent - self.slack
     }
 
     fn look_up(&mut self) {
@@ -131,7 +159,7 @@ thread_local! {
 
 impl Own {
     fn took(&self) -> isize {
-        self.granted - left()
+        self.granted - unspent()
     }
 
     fn grant(&mut self, to: isize) {
@@ -164,9 +192,14 @@ pub fn enter(helper: bool) -> Option<Run> {
     if pool.budget == 0 {
         crate::meter::ceiling(crate::meter::held().0 + FREE);
     }
+    // The rest of it comes in steps, each with a look at the whole process.
+    own.granted = if pool.budget == 0 {
+        own.share
+    } else {
+        own.share.min(SHARE as isize)
+    };
     drop(pool);
     own.entered = true;
-    own.granted = own.share;
     OWN.set(own);
     crate::meter::begin(own.granted, BATCH);
     Some(Run(PhantomData))
@@ -175,12 +208,21 @@ pub fn enter(helper: bool) -> Option<Run> {
 impl Drop for Run {
     fn drop(&mut self) {
         let mut own = OWN.get();
-        crate::meter::tripped();
+        crate::meter::settle();
         crate::meter::end(own.took());
         let mut pool = pool();
         pool.running -= usize::from(own.guaranteed);
         pool.promised -= own.share;
         pool.lent -= own.lent;
+        if own.granted > SHARE as isize && pool.budget > 0 {
+            // The next run may be on another thread, which cannot use what
+            // the allocator keeps for this one.
+            pool.look();
+            if pool.slack > pool.budget as isize / 8 {
+                crate::meter::trim();
+                pool.look();
+            }
+        }
         drop(pool);
         (own.lent, own.entered, own.failed) = (0, false, false);
         OWN.set(own);
@@ -209,8 +251,8 @@ fn more() -> Result<(), &'static str> {
     if !own.entered {
         return Ok(());
     }
-    let full = crate::meter::tripped();
-    let enough = !own.failed && borrow(&mut own, full);
+    crate::meter::settle();
+    let enough = !own.failed && borrow(&mut own);
     if !enough && !own.failed {
         own.failed = true;
         own.grant(own.granted - SPENT);
@@ -219,10 +261,11 @@ fn more() -> Result<(), &'static str> {
     if enough { Ok(()) } else { Err(CODE) }
 }
 
-fn borrow(own: &mut Own, full: bool) -> bool {
+fn borrow(own: &mut Own) -> bool {
     let mut pool = pool();
     let new = pool.budget == 0;
     pool.look_up();
+    pool.look();
     let mut others = beside();
     if new && own.guaranteed {
         pool.promised -= own.share;
@@ -231,24 +274,29 @@ fn borrow(own: &mut Own, full: bool) -> bool {
         pool.promised += own.share;
         pool.running += 1;
     }
-    let over = own.took() - own.share - own.lent;
-    let within = own.took() <= own.share;
-    // The total never lies, whoever a block was charged to. A run inside its
-    // own share is not the one to stop until nothing else is left.
-    let most = pool.budget as isize
-        - if within {
-            0
-        } else {
-            (RESERVE * pool.workers) as isize
-        };
-    let short = |pool: &Pool, others| {
-        full && crate::meter::held().0 > most || over > 0 && over > pool.free(others)
+    let took = own.took();
+    let over = took - own.share - own.lent;
+    // What the process really has never lies, whoever a block was charged to.
+    // A run inside its own share is not the first to stop, and one that has
+    // next to nothing never does.
+    let most = match took {
+        _ if took <= SHARE as isize => isize::MAX / 2,
+        _ if took <= own.share => pool.budget as isize - RESERVE as isize,
+        _ => pool.room(0),
     };
-    if short(&pool, others) {
+    let short = |pool: &Pool, others, more| {
+        crate::meter::held().0 + pool.slack + more > most
+            || over > 0 && over + more > pool.free(others)
+    };
+    if short(&pool, others, 0) {
         // What is kept only to save time goes first.
         aside(crate::slots::evict);
+        crate::meter::trim();
+        pool.look();
         others = beside();
-        if short(&pool, others) {
+        // That takes a while, so it has to be worth it. A run that needs it at
+        // every step would only crawl to its end.
+        if short(&pool, others, pool.budget as isize / 32) {
             return false;
         }
     }
@@ -258,7 +306,7 @@ fn borrow(own: &mut Own, full: bool) -> bool {
         own.lent += lent;
     }
     drop(pool);
-    own.grant(own.share + own.lent);
+    own.grant((own.share + own.lent).min(took + STEP));
     true
 }
 
@@ -284,9 +332,9 @@ pub fn cache() -> usize {
 /// value again and again would seem to hold less and less.
 #[allow(dead_code)]
 pub fn aside<T>(change: impl FnOnce() -> T) -> T {
-    let before = left();
+    let before = unspent();
     let result = change();
-    adopt(left() - before);
+    adopt(unspent() - before);
     result
 }
 
@@ -357,6 +405,8 @@ pub fn workers(wanted: usize) -> usize {
     pool.workers = wanted.min(pool.budget / each).max(1);
     let budget = pool.budget;
     pool.set(budget);
+    // Reading threads come and go beside the workers and share their pools.
+    crate::meter::pools(pool.workers);
     pool.workers
 }
 
@@ -374,12 +424,22 @@ fn size(text: &str) -> Option<usize> {
 }
 
 fn available() -> usize {
+    if hidden() {
+        return UNKNOWN;
+    }
     match (limit(), physical()) {
         (Some(limit), _) => within(limit),
         (None, Some(all)) => DEFAULT.min(all / 2),
         // Every machine these systems run on has more than twice as much.
         (None, None) => DEFAULT,
     }
+}
+
+/// Whether a container's limit could be there without this process seeing it.
+fn hidden() -> bool {
+    cfg!(target_os = "linux")
+        && (std::fs::read_to_string("/proc/self/cgroup").is_err()
+            || std::fs::read_dir("/sys/fs/cgroup").map_or(true, |mut all| all.next().is_none()))
 }
 
 /// What of a container's limit is for the budget. A fifth, and at least 12 MB,

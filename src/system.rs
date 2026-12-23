@@ -264,6 +264,9 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
     error_code: fn(&E) -> &str,
 ) -> Result<T, E> {
     if !parallel() {
+        if HOST.with_borrow(|host| host.serve) {
+            crate::memory::workers(1);
+        }
         let result = worker(execute, error_code);
         crate::ahead::close();
         return result;
@@ -323,7 +326,7 @@ fn worker<T, E>(
     error_code: impl Fn(&E) -> &str,
 ) -> Result<T, E> {
     let mut served = false;
-    let mut waits = 0;
+    let mut waiting = false;
     loop {
         let result = execute();
         // A failure can leave a block before its end.
@@ -339,9 +342,7 @@ fn worker<T, E>(
         });
         // Between requests the process can be out of memory for a moment. A
         // program that starts is worth another try, one that never did is not.
-        // After five seconds whoever watches the process should start it anew.
         let short = served
-            && waits < 100
             && result
                 .as_ref()
                 .is_err_and(|error| error_code(error) == crate::memory::CODE);
@@ -349,13 +350,14 @@ fn worker<T, E>(
             return result;
         }
         served = true;
-        if handled {
-            waits = 0;
-        } else {
-            waits += 1;
+        if !handled {
             std::thread::sleep(Duration::from_millis(50));
         }
-        if let Err(error) = result {
+        // Say once that it waits, not at every try.
+        let told = std::mem::replace(&mut waiting, !handled) && !handled;
+        if let Err(error) = result
+            && !told
+        {
             let _ = writeln!(io::stderr(), "Request failed: {}", error_code(&error));
         }
     }

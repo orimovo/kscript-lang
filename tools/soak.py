@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = ROOT / "tests/fixtures/memory"
 BLOB = "/etc/soak-blob"
 # Takes more than any budget. Each must fail alone.
-HOARDS = ["lists", "bytes", "captures", "hidden", "parsed", "nested", "recursion"]
+HOARDS = ["lists", "bytes", "captures", "hidden", "parsed", "nested", "recursion", "gaps"]
 UPGRADE = ("GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
            "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: "
            + base64.b64encode(bytes(16)).decode() + "\r\n\r\n").encode()
@@ -130,13 +130,13 @@ class Service:
 
 def rising(samples, limit):
     """Whether memory at rest still grows after the first third of the rounds:
-    the later half of what remains lies more than a twentieth of the limit
-    above the earlier one."""
+    the later half of what remains lies more than a sixth of the limit above
+    the earlier one. The allocator may keep an eighth between requests."""
     settled = samples[len(samples) // 3:]
     half = len(settled) // 2
     if half < 2:
         return False
-    return statistics.median(settled[half:]) - statistics.median(settled[:half]) > limit / 20
+    return statistics.median(settled[half:]) - statistics.median(settled[:half]) > limit / 6
 
 
 def together(jobs):
@@ -162,7 +162,9 @@ def soak(service, rounds):
         expect("push", service.push())
 
     def greedy(kind):
-        if service.ask(f"{kind}/9000"):
+        # Gaps between small blocks take what the count alone does not show.
+        size = service.memory * 75 // 128 if kind == "gaps" else 9000
+        if service.ask(f"{kind}/{size}"):
             wrong[kind] = wrong.get(kind, 0) + 1
 
     for number in range(rounds):
@@ -170,6 +172,11 @@ def soak(service, rounds):
         # Four at once asked for 80 MB each when this killed the process.
         jobs += [lambda i=i: greedy(HOARDS[(number + i) % len(HOARDS)]) for i in range(4)]
         together(jobs)
+        # Many small blocks, on each worker in turn, well inside its part.
+        for _ in range(4):
+            expect("rows", service.ask(f"rows/{service.memory * 20 // 128}"))
+        # Written six times as long: refused, but not after building it all.
+        service.ask("control/0")
         time.sleep(0.1)
         if service.killed():
             break

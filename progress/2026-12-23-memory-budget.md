@@ -14,7 +14,8 @@ Unreleased, every profile; runtime and CLI change, security-relevant, first of f
 | --- | --- |
 | Replies, process output and socket messages were charged to the wrong thread, so long-lived services slowly lost their budget | One exact total for the process. Each run starts from zero |
 | The slot store kept up to 64 MB whatever the budget | An eighth of the budget, and it goes first |
-| Checking types of nested lists took 10 MB between two checks | A check for each element |
+| Checking types of nested lists took 10 MB between two checks, `toJson` of control characters 9 MB | A check for each element, and `toJson` stops at its limit |
+| Many small blocks: the allocator kept freed pages and holes that no count shows, and a 128 MB container was killed by ordinary requests | A run that borrows looks at what the process really occupies |
 
 Reproduce with `cargo test --features host,fast-build --test memory`, and the first row with `tools/soak.py`, which needs Docker. One new crate, [`meter`](../meter/src/lib.rs), holds the only unsafe code ([decision](../docs/compiler.md#why-the-first-frontend-uses-rust)).
 

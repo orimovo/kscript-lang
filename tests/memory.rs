@@ -323,7 +323,10 @@ mod service {
     #[cfg(unix)]
     fn what_threads_hand_each_other_never_adds_up() {
         let site = site("handover");
-        let flags = ["--workers", "2", "--memory", "24MB", "--exec", "/bin/cat"];
+        // The folder is a link on some systems, which no grant follows.
+        let cat = fs::canonicalize("/bin/cat").unwrap();
+        let cat = cat.to_str().unwrap();
+        let flags = ["--workers", "2", "--memory", "24MB", "--exec", cat];
         for program in programs(&site) {
             let mut server = serve(&site, &program, &flags);
             for i in 0..60 {

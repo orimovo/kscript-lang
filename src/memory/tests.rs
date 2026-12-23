@@ -62,6 +62,7 @@ fn pool_of(budget: usize, workers: usize) -> Pool {
         running: 0,
         promised: 0,
         lent: 0,
+        slack: 0,
     }
 }
 
@@ -73,8 +74,9 @@ fn every_part_comes_from_the_budget_and_they_never_exceed_it() {
                 let pool = pool_of(budget, workers);
                 let (share, free) = (pool.share(beside), pool.free(beside));
                 let all = share * workers as isize + free + (RESERVE * workers) as isize + beside;
+                // Nothing is lent once the guaranteed parts take it all.
                 assert_eq!(all, budget as isize, "{budget} {workers} {beside}");
-                assert!(share >= 0);
+                assert!(share >= SHARE as isize);
             }
         }
     }
@@ -126,4 +128,14 @@ fn a_container_keeps_a_part_for_what_is_not_counted() {
     assert_eq!(within(28 * MB), MIN);
     assert!(within(27 * MB) < MIN);
     assert_eq!(within(MB), 0);
+}
+
+#[test]
+fn memory_the_allocator_keeps_leaves_less_to_borrow() {
+    let mut pool = pool_of(128 * MB, 4);
+    let (share, free) = (pool.share(0), pool.free(0));
+    pool.slack = 40 * MB as isize;
+    assert_eq!(pool.free(0), free - 40 * MB as isize);
+    // What is guaranteed stays.
+    assert_eq!(pool.share(0), share);
 }

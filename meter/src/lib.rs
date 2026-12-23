@@ -15,6 +15,9 @@ pub const HEADER: usize = 16;
 /// Taken from a run when the process passes its ceiling, so its next look at
 /// `left` finds nothing.
 const TRIP: isize = isize::MAX / 8;
+/// A run that lets go of more than this has to ask again before it grows back:
+/// what it freed can still be the process's memory.
+const LOOK: isize = 1 << 20;
 
 /// What the process holds. Exact whenever no run is under way, and otherwise
 /// off by at most one batch for each run.
@@ -29,7 +32,8 @@ struct Count {
     /// Zero outside a run: every change goes to the total at once, so a
     /// thread leaves nothing uncounted when it ends.
     batch: Cell<usize>,
-    tripped: Cell<bool>,
+    /// Taken from `left` for a reason above, and given back by `settle`.
+    withheld: Cell<isize>,
 }
 
 thread_local! {
@@ -40,7 +44,7 @@ thread_local! {
             left: Cell::new(0),
             pending: Cell::new(0),
             batch: Cell::new(0),
-            tripped: Cell::new(false),
+            withheld: Cell::new(0),
         }
     };
 }
@@ -64,9 +68,16 @@ impl Count {
             return;
         }
         RUNS.fetch_add(bytes, Relaxed);
-        if held > CEILING.load(Relaxed) && !self.tripped.replace(true) {
-            self.left.set(self.left.get().wrapping_sub(TRIP));
+        if held > CEILING.load(Relaxed) && self.withheld.get() < TRIP {
+            self.withhold(TRIP);
+        } else if bytes < 0 && self.left.get() > LOOK {
+            self.withhold(self.left.get() - LOOK);
         }
+    }
+
+    fn withhold(&self, bytes: isize) {
+        self.left.set(self.left.get().wrapping_sub(bytes));
+        self.withheld.set(self.withheld.get().wrapping_add(bytes));
     }
 }
 
@@ -75,6 +86,12 @@ impl Count {
 #[inline(always)]
 pub fn left() -> isize {
     COUNT.with(|count| count.left.get())
+}
+
+/// What this run was granted and has not taken, whatever is withheld from it
+/// until its next look.
+pub fn unspent() -> isize {
+    COUNT.with(|count| count.left.get().wrapping_add(count.withheld.get()))
 }
 
 /// Lets this run take `bytes` more, or fewer when negative.
@@ -96,7 +113,7 @@ pub fn end(net: isize) {
     COUNT.with(|count| {
         count.flush();
         count.batch.set(0);
-        count.tripped.set(false);
+        count.withheld.set(0);
     });
     RUNS.fetch_sub(net, Relaxed);
 }
@@ -112,15 +129,13 @@ pub fn adopt(bytes: isize) {
     });
 }
 
-/// Whether the process passed its ceiling since this was last asked.
-pub fn tripped() -> bool {
+/// Undoes what the total took from `left`, so that it shows what the run may
+/// really take. Whoever calls this looks at the whole process next.
+pub fn settle() {
     COUNT.with(|count| {
-        let tripped = count.tripped.replace(false);
-        if tripped {
-            count.left.set(count.left.get().wrapping_add(TRIP));
-        }
-        tripped
-    })
+        let withheld = count.withheld.take();
+        count.left.set(count.left.get().wrapping_add(withheld));
+    });
 }
 
 /// Runs are told once the process holds more than this.
@@ -131,6 +146,37 @@ pub fn ceiling(bytes: isize) {
 /// What the process holds, and how much of it belongs to runs under way.
 pub fn held() -> (isize, isize) {
     (HELD.load(Relaxed), RUNS.load(Relaxed))
+}
+
+/// Gives pages of freed blocks back to the system. glibc keeps them for each
+/// thread otherwise, and they are the process's memory all the same.
+pub fn trim() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> i32;
+        }
+        // SAFETY: glibc's own function, safe to call from any thread at any
+        // time. It touches only blocks that are already free.
+        unsafe { malloc_trim(0) };
+    }
+}
+
+/// Lets glibc keep at most `count` pools of blocks. By default nearly every new
+/// thread gets its own, which then keeps what that thread freed.
+pub fn pools(count: usize) {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        const ARENA_MAX: i32 = -8;
+        unsafe extern "C" {
+            fn mallopt(option: i32, value: i32) -> i32;
+        }
+        // SAFETY: glibc's own function, which takes two numbers and locks what
+        // it changes.
+        unsafe { mallopt(ARENA_MAX, i32::try_from(count).unwrap_or(1).max(1)) };
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    let _ = count;
 }
 
 pub struct Meter;
@@ -247,17 +293,18 @@ mod tests {
         begin(8 * BIG, 1024);
         let start = left();
         let small = vec![1u8; 4096];
-        assert!(left() > 0 && !tripped());
+        assert!(left() > 0);
         let large = vec![1u8; 2 * BIG as usize];
         assert!(left() < 0);
-        assert!(tripped() && !tripped());
+        settle();
+        assert!(left() > 0);
         // Only what it took is gone.
         let net = start - left();
         assert_eq!(net, 4096 + 2 * BIG + 32);
         assert_eq!(held().1, net, "flushed");
         drop((small, large));
         ceiling(isize::MAX);
-        tripped();
+        settle();
         end(start - left());
         assert_eq!(held().1, 0);
     }
@@ -275,5 +322,18 @@ mod tests {
         end(0);
         // Outside a run there is nothing to move.
         assert_eq!(taken(|| adopt(5)).1, 0);
+    }
+
+    #[test]
+    fn a_run_that_frees_much_asks_again() {
+        let _alone = alone();
+        ceiling(isize::MAX);
+        begin(8 * BIG, 1024);
+        let start = left();
+        drop(vec![1u8; BIG as usize]);
+        assert!(left() <= LOOK);
+        settle();
+        assert_eq!(left(), start);
+        end(0);
     }
 }
