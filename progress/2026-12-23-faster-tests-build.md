@@ -8,6 +8,8 @@
 
 Run one file's tests with `cargo test --test it copy::`.
 
+⚠️ `compatibility.yml` now runs its tests with nextest, as CI does. Under plain `cargo test` the timed tests compete with every other test: one full run failed `parallel_reads::host::a_failure_or_a_deadline_does_not_wait_for_reads_in_flight` (1621 of 1622 passed), which then passed alone three times. It also failed under load on unchanged `main`.
+
 ## Measured
 
 Apple Silicon, 15 cores, Rust 1.91.1, all features, `CARGO_PROFILE_DEV_DEBUG=0`. Wall time. Other sessions shared the machine.
