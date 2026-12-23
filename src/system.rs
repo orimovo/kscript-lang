@@ -23,7 +23,7 @@ const MAX_PROCESS_MS: u64 = MAX_RUN_SECONDS * 1000;
 const MAX_RUN_STEPS: u64 = 4_000_000_000;
 // One operation of a worker with raised caps may finish this long after its
 // deadline. Then the process ends.
-const OVERRUN: Duration = Duration::from_secs(10);
+const OVERRUN: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 10 });
 const DENIED: &str = "KS_GRANT";
 // A helper thread was told to stop. No program sees this.
 const STOPPED: &str = "KS_CANCELLED";

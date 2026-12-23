@@ -144,7 +144,7 @@ fn the_size_of_one_value_follows_from_the_budget() {
     let text = |n: usize| format!("echo 'x'->repeat({n}).length\n");
     let project = Project::new("edge", "", Value::Null);
     // The largest budget meets the compiled ceilings of one value.
-    for (memory, items, bytes) in [(64, 1 << 21, 16 << 20), (2048, 1 << 23, 64 << 20)] {
+    for (memory, items, bytes) in [(64, 1 << 21, 8 << 20), (2048, 1 << 23, 64 << 20)] {
         project.limit(json!({"memoryMiB": memory}));
         for (source, most) in [(&list as &dyn Fn(usize) -> String, items), (&text, bytes)] {
             project.write("solve.kscript", &source(most));

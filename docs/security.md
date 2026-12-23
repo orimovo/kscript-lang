@@ -216,9 +216,10 @@ kscript run solve.kscript --deadline 300 --locked
 
 | `memoryMiB` | Items in one list or map | One text |
 |---|---|---|
-| 64 | 2,097,152 | 16 MiB |
-| 128 | 4,194,304 | 32 MiB |
-| 256 and over, the compiled ceilings | 8,388,608 | 64 MiB |
+| 64 | 2,097,152 | 8 MiB |
+| 128 | 4,194,304 | 16 MiB |
+| 256 | 8,388,608 | 32 MiB |
+| 512 and over, the compiled ceilings | 8,388,608 | 64 MiB |
 
 | Case | Result |
 |---|---|

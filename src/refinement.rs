@@ -145,10 +145,9 @@ impl Rule {
         if depth >= 48 {
             return Err("KS_RESOURCE_LIMIT".into());
         }
-        let checked = items
-            .iter()
-            .map(|v| Self::kind(item, v.clone(), rules, depth + 1, decode))
-            .collect::<Result<Vec<_>, _>>()?;
+        let checked = crate::values::converted(&items, |v| {
+            Self::kind(item, v.clone(), rules, depth + 1, decode)
+        })?;
         Ok(Val::List(Shared::new(checked)))
     }
 

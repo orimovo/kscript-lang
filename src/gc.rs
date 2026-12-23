@@ -169,7 +169,12 @@ impl<T: Clone + Weigh, M> Shared<T, M> {
 
     /// Fails unless a raised worker has room for a copy of this collection.
     pub fn room(&self) -> Result<(), &'static str> {
-        crate::caps::fits(self.value.weight.get())
+        crate::caps::fits(self.weight())
+    }
+
+    /// What this collection counts for. Zero unless raised.
+    pub fn weight(&self) -> usize {
+        self.value.weight.get()
     }
 
     /// Count what one write in place added and removed.

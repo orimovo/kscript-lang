@@ -913,10 +913,7 @@ impl Val {
             {
                 return Ok(List(items));
             }
-            let checked = items
-                .iter()
-                .map(|v| v.clone().coerce(inner))
-                .collect::<Result<Vec<_>, _>>()?;
+            let checked = converted(&items, |v| v.clone().coerce(inner))?;
             return Ok(List(Shared::new(checked)));
         }
         if ty == "any" || ty == self.ty() {
@@ -1588,7 +1585,11 @@ impl Val {
             (Map(xs), _, _) => {
                 // These copy the map first.
                 if matches!(name, "set" | "remove" | "merge") {
-                    xs.room()?;
+                    let other = match args {
+                        [Map(other)] => other.weight(),
+                        _ => 0,
+                    };
+                    crate::caps::fits(xs.weight() + other)?;
                 }
                 map_method(&xs, name, args)
             }
@@ -1666,10 +1667,24 @@ fn grow<T>(out: &mut Vec<T>, item: T) -> Result<(), String> {
         return Err(LIMIT.into());
     }
     if out.len() == out.capacity() {
-        crate::caps::fits(2 * size_of_val(&**out))?;
+        // The new storage is twice the old, which lives until it is moved.
+        crate::caps::fits(3 * size_of_val(&**out))?;
     }
     out.push(item);
     Ok(())
+}
+
+/// One checked result for each of these items, if a raised worker has room.
+pub(crate) fn converted(
+    xs: &[Val],
+    mut each: impl FnMut(&Val) -> ValueResult,
+) -> Result<Vec<Val>, String> {
+    crate::caps::fits(size_of_val(xs))?;
+    let mut out = Vec::with_capacity(xs.len());
+    for item in xs {
+        out.push(each(item)?);
+    }
+    Ok(out)
 }
 
 /// A copy of these items, if a raised worker has room for it.
@@ -1908,6 +1923,19 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
         }
         ("trim", _) => Ok(Str(s.trim().into())),
         ("upper" | "lower", _) => {
+            // A character can grow, so measure a large text before making it.
+            if s.len() > crate::caps::bytes() / 3 {
+                let size: usize = if name == "upper" {
+                    let sizes = s.chars().flat_map(char::to_uppercase);
+                    sizes.map(char::len_utf8).sum()
+                } else {
+                    let sizes = s.chars().flat_map(char::to_lowercase);
+                    sizes.map(char::len_utf8).sum()
+                };
+                if size > crate::caps::bytes() {
+                    return Err(LIMIT.into());
+                }
+            }
             let out = if name == "upper" {
                 s.to_uppercase()
             } else {

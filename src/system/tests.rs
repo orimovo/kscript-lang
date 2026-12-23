@@ -589,7 +589,8 @@ fn a_request_deadline_bounds_a_process_whatever_its_own_limit() {
 fn a_worker_past_its_deadline_is_ended_from_outside() {
     const CHILD: &str = "KSCRIPT_TEST_WATCHED";
     if std::env::var_os(CHILD).is_some() {
-        watch(Instant::now()).unwrap();
+        let flags = ["--deadline".to_string(), "1".into()];
+        configure_worker(&flags, Some(64 << 20)).unwrap();
         std::thread::sleep(Duration::from_secs(60));
         return;
     }

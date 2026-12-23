@@ -96,7 +96,7 @@ fn selected(value: &Val, names: &[Val], out: &mut String, depth: usize) -> Resul
                 if i > 0 {
                     out.push(',');
                 }
-                quote(key, out);
+                quote(key, out)?;
                 out.push(':');
                 encode(item, out, depth + 1, false)?;
                 if out.len() > crate::caps::bytes() {
@@ -241,6 +241,7 @@ fn draw(generator: &str, name: &str, args: &[Val]) -> Option<Val> {
             items[between(&mut state, 0, items.len() as i64 - 1) as usize].clone()
         }
         ("randomShuffle", [Val::List(items)]) => {
+            crate::caps::need(size_of_val(&***items));
             let mut copy = items.to_vec();
             for i in (1..copy.len()).rev() {
                 let j = between(&mut state, 0, i as i64) as usize;
@@ -335,7 +336,7 @@ fn encode(value: &Val, out: &mut String, depth: usize, shown: bool) -> Result<()
                 if i > 0 {
                     out.push(',');
                 }
-                quote(key, out);
+                quote(key, out)?;
                 out.push(':');
                 encode(item, out, depth + 1, shown)?;
             }
@@ -345,7 +346,7 @@ fn encode(value: &Val, out: &mut String, depth: usize, shown: bool) -> Result<()
         Val::Hidden(_) => return Err("KS_HIDDEN".into()),
         // A function has no data form.
         Val::Function(_) => return Err("KS_TYPE".into()),
-        _ => quote(&value.checked_text()?, out),
+        _ => quote(&value.checked_text()?, out)?,
     }
     // Checked after every value: shared subtrees cannot expand without bound.
     if out.len() > crate::caps::bytes() {
@@ -354,7 +355,19 @@ fn encode(value: &Val, out: &mut String, depth: usize, shown: bool) -> Result<()
     Ok(())
 }
 
-fn quote(text: &str, out: &mut String) {
+fn quote(text: &str, out: &mut String) -> Result<(), String> {
+    // An escape is up to six times its character. Measure a large text first.
+    let left = crate::caps::bytes().saturating_sub(out.len());
+    if text.len() > left / 6 {
+        let size = |b: u8| match b {
+            b'"' | b'\\' | b'\n' | b'\r' | b'\t' => 2,
+            b if b < b' ' => 6,
+            _ => 1,
+        };
+        if text.bytes().map(size).sum::<usize>() > left {
+            return Err("KS_VALUE_LIMIT".into());
+        }
+    }
     out.push('"');
     for c in text.chars() {
         match c {
@@ -368,6 +381,7 @@ fn quote(text: &str, out: &mut String) {
         }
     }
     out.push('"');
+    Ok(())
 }
 
 fn parse(text: &str) -> Option<Val> {

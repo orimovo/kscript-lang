@@ -29,7 +29,7 @@ pub fn valid(memory: Caps) -> bool {
 pub fn set(memory: Option<Caps>) {
     let memory = memory.unwrap_or(0);
     ITEMS.store((memory / 32).clamp(MAX_ITEMS, MOST_ITEMS), Relaxed);
-    BYTES.store((memory / 4).clamp(MAX_BYTES, MOST_TEXT), Relaxed);
+    BYTES.store((memory / 8).clamp(MAX_BYTES, MOST_TEXT), Relaxed);
     MEMORY.store(memory, Relaxed);
 }
 
