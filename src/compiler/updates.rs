@@ -36,6 +36,7 @@ impl Back {
 
 /// Whether a result of type `back` can be the changed first argument.
 pub(super) fn echoes(first: &str, back: &str) -> bool {
+    // `accept(limit: int): int?` acts and reports, so `T?` for a `T` is not one.
     back != "any" && (first == back || first.strip_suffix('?') == Some(back))
 }
 
@@ -156,7 +157,7 @@ enum Gives {
     Same,
     /// A list of something else.
     Items,
-    /// Something that may be a changed receiver under a wider type.
+    /// Something that may be a changed receiver under another type.
     Wider,
     /// The receiver is untyped, so nothing says what comes back.
     Unknown,
@@ -247,7 +248,8 @@ impl Compiler<'_, '_> {
     /// instance of its generic.
     fn wider(&self, receiver: &str, result: &str) -> bool {
         let result = result.trim_end_matches('?');
-        if result == "any" || result == receiver.trim_end_matches('?') {
+        let receiver = receiver.trim_end_matches('?');
+        if result == "any" || result.split('|').any(|part| part == receiver) {
             return true;
         }
         let (Some(from), Some(to)) = (rule_id(receiver), rule_id(result)) else {
@@ -622,7 +624,11 @@ impl Compiler<'_, '_> {
         }
         let reshapes = builtin && RESHAPES.contains(&name);
         let gives = match self.gives(&receiver, kind, reshapes) {
-            Gives::Other if !builtin && self.wider(&receiver, kind) => Gives::Wider,
+            Gives::Other
+                if !builtin && (self.wider(&receiver, kind) || self.wider(kind, &receiver)) =>
+            {
+                Gives::Wider
+            }
             gives => gives,
         };
         match gives {

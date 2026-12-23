@@ -638,12 +638,12 @@ echo page.open  // false
 | Gives a list of other items: `map`, `pluck`, `chunk`, `window`, `zip`, `split`, `flatten` | `KS_UNUSED_RESULT` |
 | On an untyped value, such as parsed JSON or a field of a map literal | `KS_UNUSED_RESULT`. Assign the result, or declare the type |
 | Calls your own method that returns a value and declares no result type | `KS_UNUSED_RESULT` |
-| Calls your own method, which may give back a changed value under a wider type: `any`, the nullable type, a composed type or contract, a union that holds it, or another instance of its generic | `KS_UNUSED_RESULT` |
+| Calls your own method, which may give back a changed value under another type: `any`, the nullable type, a type, contract or union that one of the two can stand for, or another instance of its generic | `KS_UNUSED_RESULT` |
 | Gives any other type, or nothing | Unchanged. The result is dropped |
 | Names a method that is both built in and declared by the type | `KS_METHOD_AMBIGUOUS` |
 | A plain function that gives back its first argument's type, as in `sorted(xs)` | `KS_UNUSED_RESULT`. A function never changes its argument. Write `xs = sorted(xs)`, or `let _ = check(xs)` to run it for its failures |
 
-Two cases still drop a changed value: a function value that is only an update, such as `fn() => xs->push(1)`, returns the new list and changes nothing, and a plain function without a declared result type is not checked. The receiver is read before the arguments run, so `xs->push(xs->pop())` keeps the popped item, as the written assignment does.
+Two cases still drop a changed value: a function value that is only an update, such as `fn() => xs->push(1)`, returns the new list and changes nothing, and a plain function is not checked when its result type is `any`, may be null or is not declared, or when it is held in an untyped value. The receiver is read before the arguments run, so `xs->push(xs->pop())` keeps the popped item, as the written assignment does.
 
 Steps inside a block declaration, such as `get("/", home)->name("home")` in `routes { }`, are applied in order as before.
 

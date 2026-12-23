@@ -369,9 +369,10 @@ fn a_result_nothing_can_keep_is_refused() {
     );
 }
 
-/// The changed value comes back as a type the receiver can stand for.
+/// The changed value comes back as a type that can stand for the receiver's,
+/// or the other way round.
 #[test]
-fn a_changed_value_under_a_wider_type_is_not_dropped() {
+fn a_changed_value_under_another_type_is_not_dropped() {
     let page = "struct Page {\n  ok: bool\n  fn show(): bool => this.ok\n";
     for source in [
         "struct Auth {\n  ok: bool\n  fn deny(): Auth => Auth(ok: false)\n}\nstruct Page with [Auth] { name: string }\nvar page = Page(ok: true, name: 'a')\npage->deny()".to_owned(),
@@ -380,6 +381,7 @@ fn a_changed_value_under_a_wider_type_is_not_dropped() {
         format!("struct Other {{ n: int }}\ntype Both = Page | Other\n{page}  fn deny(): Both => Page(ok: false)\n}}\nvar page = Page(ok: true)\npage->deny()"),
         "struct Box<T> {\n  item: T\n  fn text(): Box<string> => Box(item: 'a')\n}\nvar box: Box<int> = Box(item: 1)\nbox->text()".to_owned(),
         format!("{page}}}\nfn deny(page: Page): Page => Page(ok: false)\nfn go(change: fn(Page): Page): bool {{\n  var page = Page(ok: true)\n  change(page)\n  return page.ok\n}}\necho go(deny)"),
+        format!("interface Shown {{\n  fn deny(): Page\n  fn show(): bool\n}}\n{page}  fn deny(): Page => Page(ok: false)\n}}\nvar shown: Shown = Page(ok: true)\nshown->deny()"),
         format!("{page}}}\nfn deny(page: Page?): Page => Page(ok: false)\nvar page = Page(ok: true)\ndeny(page)"),
     ] {
         fails(&source, "KS_UNUSED_RESULT");
