@@ -232,6 +232,15 @@ def build(root=ROOT, version=None, versions=(), releases=None, release_files=Non
     return files
 
 
+def earlier(files, releases=None):
+    """The versions of previous /docs/versions.json files. A tag that is not a release drops out, if the list is there."""
+    found = {item["version"] for file in files for item in json.loads(file.read_text(encoding="utf-8"))["versions"]
+             if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", item["version"])}
+    if releases:
+        found &= {line.split("|")[0] for line in (releases / "releases.txt").read_text(encoding="utf-8").splitlines()}
+    return found
+
+
 def write(files, target):
     # Only replace this tool's own generated directory, after all checks succeed.
     output = target / "site"
@@ -268,7 +277,7 @@ def write(files, target):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", help="Also stage a release snapshot at /docs/X.Y.Z/")
-    parser.add_argument("--versions-file", help="The previous /docs/versions.json, to keep earlier releases in the picker")
+    parser.add_argument("--versions-file", type=Path, action="append", default=[], help="A previous /docs/versions.json, repeatable, to keep earlier releases in the picker")
     parser.add_argument("--releases", type=Path, help="The folder tools/site_releases.py wrote, for the releases and download pages")
     parser.add_argument("--release-files", type=Path, help="The folder tools/site_versions.py wrote, for the files editors read under /v/")
     parser.add_argument("--refresh-lock", action="store_true", help="Update the reviewed site graph before building")
@@ -276,10 +285,6 @@ if __name__ == "__main__":
     try:
         if args.refresh_lock:
             refresh_lock(ROOT)
-        earlier = []
-        if args.versions_file:
-            earlier = [item["version"] for item in json.loads(Path(args.versions_file).read_text())["versions"]
-                       if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", item["version"])]
-        write(build(version=args.version, versions=earlier, releases=args.releases, release_files=args.release_files), ROOT / "target")
+        write(build(version=args.version, versions=earlier(args.versions_file, args.releases), releases=args.releases, release_files=args.release_files), ROOT / "target")
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         sys.exit(str(error))
