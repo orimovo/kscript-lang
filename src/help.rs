@@ -121,7 +121,7 @@ The default URL is http://127.0.0.1:8000/ and no certificate is required.
   --public DIR               Let http.serveFile send static files below DIR
   --socket-idle SECONDS      Close sockets silent this long (1..3600, default 300)
   --socket-head SECONDS      Time for a request head (1..5, default 5)
-  --socket-per-ip N          Sockets and half-open connections per address (1..256, default 16)
+  --socket-per-ip N          Connections and sockets per address (1..256, default 16, 256 on loopback)
   --locked                   Require the matching dependency lock (give it last)
 
 Choose at most one listener option. Use a TLS reverse proxy for public HTTPS.

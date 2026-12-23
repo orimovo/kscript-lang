@@ -299,29 +299,40 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         let files = if uses("hostFileInfo") || uses("hostSendFile") {
             runtime_source(include_str!("files.rs"))
         } else {
-            r#"use std::{fs::File, net::TcpStream, path::Path, time::Instant};
+            r#"use std::{fs::File, path::Path, time::{Duration, Instant}};
             #[derive(Default)] pub struct Files;
             impl Files {
                 pub fn info(&mut self,_:&Path,_:&str,_:Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}
                 pub fn unchanged(&self,_:&Path,_:&str,_:&str,_:Instant)->Option<(File,())>{None}
             }
-            pub fn stream(_:&TcpStream,_:&[u8],_:File,_:())->Result<(),&'static str>{Err("KS_GRANT")}"#
+            pub const STALL: Duration = Duration::from_secs(5);
+            pub const MIN_RATE: u64 = 128 * 1024;
+            pub fn allowance(bytes: u64) -> Duration { STALL + Duration::from_secs(bytes / MIN_RATE) }
+            pub struct Rest;
+            impl Rest {
+                pub fn new(_: File, _: ()) -> Self { Rest }
+                pub fn left(&self) -> u64 { 0 }
+                pub fn next(&mut self, _: &mut Vec<u8>) -> Result<bool, &'static str> { Ok(false) }
+            }"#
         };
         writeln!(source, "mod files {{\n{files}\n}}").unwrap();
-        let sockets = if uses("hostSocket") {
+        let sockets = if uses("hostSocket") || uses("hostReceive") {
             runtime_source(include_str!("sockets.rs"))
         } else {
             r#"use std::{collections::BTreeMap, net::{TcpListener, TcpStream}, time::Duration};
             use crate::values::Val;
             #[derive(Clone, Default)] pub struct Sockets;
-            pub struct Ready { pub stream: TcpStream, pub head: String, pub remainder: Vec<u8> }
+            pub struct Claim;
+            pub struct Unsent { pub stream: TcpStream, pub claim: Option<Claim>, pub bytes: Vec<u8>, pub rest: Option<crate::files::Rest> }
+            pub struct Ready { pub stream: TcpStream, pub head: String, pub remainder: Vec<u8>, pub claim: Option<Claim> }
             pub enum Next { Socket(u64, Val), Http(Ready) }
             pub fn http(head: Val) -> Val { head }
             impl Sockets {
                 pub fn event(&self) -> Option<(u64, Val)> { None }
-                pub fn next(&self, _: Duration) -> Option<Next> { None }
-                pub fn attach(&self, _: &TcpListener, _: bool) -> Result<(), &'static str> { Err("KS_GRANT") }
+                pub fn next(&self, _: Duration, _: bool) -> Option<Next> { None }
+                pub fn attach(&self, _: &TcpListener, _: bool, _: &str) -> Result<(), &'static str> { Err("KS_GRANT") }
                 pub fn attached(&self) -> bool { false }
+                pub fn reply(&self, unsent: Unsent) -> Option<Unsent> { Some(unsent) }
                 pub fn configure(&self, _: Option<u64>, _: Option<u64>, _: Option<u64>) {}
                 pub fn release(&self, _: u64) {}
                 pub fn fail(&self, _: u64) {}
@@ -610,7 +621,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     }
     writeln!(
         source,
-        "fn main() {{ {setup} launch({}); }}",
+        // The first thread has whatever stack the system gives it.
+        "fn main() {{ let run=std::thread::Builder::new().stack_size(runtime::STACK).spawn(||{{ {setup} launch({}); }}); match run.map(std::thread::JoinHandle::join) {{ Ok(Ok(()))=>(), Ok(Err(_))=>std::process::exit(101), Err(_)=>{{ eprintln!(\"{{}}\", runtime::LIMIT); std::process::exit(3) }} }} }}",
         program.bodies[0].slots
     )
     .unwrap();
