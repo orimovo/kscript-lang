@@ -171,11 +171,11 @@ fn replacing_a_large_value_is_charged() {
     let dir = std::env::temp_dir().join(format!("ks-assign-{}-charge", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let script = dir.join("main.kscript");
-    // The inner write forgets the size of a long list, so replacing the list
-    // walks all of it in every pass.
+    // The inner write forgets the size of a large list, so replacing the list
+    // measures all of it in every pass.
     fs::write(
         &script,
-        "var h = [[]]\nfor j in 0..10000 {\n    h[0][j] = 0\n}\nfor i in 0..200000 {\n    h[0][0] = i\n    h[0] = h[0]\n}\necho 'finished'\n",
+        "var h = [[0, 'x'->repeat(500000)]]\nfor i in 0..200000 {\n    h[0][0] = i\n    h[0] = h[0]\n}\necho 'finished'\n",
     )
     .unwrap();
     let run = Command::new(env!("CARGO_BIN_EXE_kscript"))
