@@ -250,26 +250,29 @@ fn post(address: std::net::SocketAddr, size: usize, short: usize) -> TcpStream {
 fn a_whole_request_does_not_wait_for_unfinished_ones() {
     let (sockets, address) = serve(16, 5);
     sockets.lock().limits.share = 200_000;
-    // The room is full before the last ones begin, so those are read in turn.
+    // Each is told whether it was turned away. More of each is there than fits.
     let hold = |_| {
-        std::thread::sleep(Duration::from_millis(30));
-        post(address, 100_000, 1)
+        std::thread::spawn(move || {
+            let mut client = connect(address);
+            let mut request = b"POST / HTTP/1.1\r\nContent-Length: 300000\r\n\r\n".to_vec();
+            request.resize(request.len() + 299_999, b'a');
+            let _ = client.write_all(&request);
+            let mut reply = String::new();
+            let _ = client.read_to_string(&mut reply);
+            reply.starts_with("HTTP/1.1 408")
+        })
     };
-    let mut held: Vec<_> = (0..6).map(hold).collect();
+    let held: Vec<_> = (0..6).map(hold).collect();
+    std::thread::sleep(Duration::from_millis(200));
     let started = Instant::now();
     let _whole = post(address, 150_000, 0);
     let got = ready(&sockets, Duration::from_secs(3)).unwrap();
     assert_eq!(got.remainder.len(), 150_000);
-    assert!(started.elapsed() < Duration::from_millis(600));
+    // One turn of a stalled one may pass first, not the turn of each.
+    assert!(started.elapsed() < Duration::from_millis(700));
     drop(got);
-    // What they sent before buys no time: some leave long before the deadline.
-    let mut reply = String::new();
-    let left = held.iter_mut().any(|client| {
-        reply.clear();
-        let _ = client.set_read_timeout(Some(Duration::from_millis(700)));
-        client.read_to_string(&mut reply).is_ok() && reply.starts_with("HTTP/1.1 408")
-    });
-    assert!(left);
+    // What they sent before buys them no time.
+    assert!(held.into_iter().any(|client| client.join().unwrap()));
 }
 
 #[test]

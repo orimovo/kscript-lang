@@ -399,27 +399,73 @@ mod service {
         client
     }
 
+    /// The application with an answer to each message, which says that a worker
+    /// took it.
+    fn answering(label: &str) -> Project {
+        let site = site(label);
+        let main = site.0.join("main.kscript");
+        let source = fs::read_to_string(&main).unwrap();
+        let answer = "\nif event[\"kind\"] == \"message\" {\n    let _ = socket({\"op\": \"send\", \"socket\": event[\"socket\"], \"text\": \"ok\"})\n}\n";
+        fs::write(&main, source + answer).unwrap();
+        assert!(site.cli(&["lock", "main.kscript"]).status.success());
+        site
+    }
+
+    fn message() -> Vec<u8> {
+        let mut message = vec![0x81, 0xff];
+        message.extend(900_000u64.to_be_bytes());
+        message.extend([0; 4]);
+        message.resize(message.len() + 900_000, b'a');
+        message
+    }
+
+    fn answered(socket: &mut TcpStream) {
+        // The end of what was sent first comes before it.
+        let mut seen = Vec::new();
+        while !seen.ends_with(b"\x81\x02ok") {
+            let mut byte = [0];
+            socket.read_exact(&mut byte).unwrap();
+            seen.extend(byte);
+        }
+    }
+
+    const SOCKETS: [&str; 4] = ["--memory", "48MB", "--socket-per-ip", "64"];
+
     #[test]
     fn an_idle_socket_keeps_nothing_of_its_last_message() {
-        let site = site("idle");
+        let site = answering("idle");
         for program in programs(&site) {
-            let flags = ["--memory", "48MB", "--socket-per-ip", "64"];
-            let server = serve(&site, &program, &flags);
-            let mut message = vec![0x81, 0xff];
-            message.extend(900_000u64.to_be_bytes());
-            message.extend([0; 4]);
-            message.resize(message.len() + 900_000, b'a');
+            let server = serve(&site, &program, &SOCKETS);
             let mut sockets: Vec<TcpStream> = (0..40).map(|_| open(&server)).collect();
             for socket in &mut sockets {
-                // A slow machine can turn one away until it has read the others.
-                let _ = socket.write_all(&message);
+                socket.write_all(&message()).unwrap();
             }
-            // The application takes a while to read all of them.
-            let until = std::time::Instant::now() + Duration::from_secs(20);
-            while !ask(&server, "deep/200").contains("done ") {
-                assert!(std::time::Instant::now() < until, "{program:?}");
-                std::thread::sleep(Duration::from_millis(100));
-            }
+            sockets.iter_mut().for_each(answered);
+            works(&server, &program, "deep/200");
+        }
+    }
+
+    // The messages are most of the budget together, and the request half of it.
+    #[test]
+    fn a_request_has_room_while_messages_wait() {
+        let site = answering("backlog");
+        for program in programs(&site) {
+            let server = serve(&site, &program, &SOCKETS);
+            let mut sockets: Vec<TcpStream> = (0..40).map(|_| open(&server)).collect();
+            std::thread::scope(|scope| {
+                let clients: Vec<_> = sockets
+                    .iter_mut()
+                    .map(|socket| {
+                        scope.spawn(|| {
+                            socket.write_all(&message()).unwrap();
+                            answered(socket);
+                        })
+                    })
+                    .collect();
+                while !clients.iter().all(|client| client.is_finished()) {
+                    works(&server, &program, "deep/200");
+                }
+            });
         }
     }
 
