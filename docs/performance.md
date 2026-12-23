@@ -116,6 +116,29 @@ python3 -B tools/pr_profile.py --base "$BASE/target/base-build/release/kscript" 
 
 Instruction counts measure CPU work on these four paths. They cannot establish wall time, latency under contention, I/O cost or memory consumption. Keep the [absolute budgets](../benchmarks/budgets.json), standalone measurements and [application benchmarks](../benchmarks/application/run.py) alongside this comparison.
 
+## Growth in built applications
+
+The `package` job builds [one application](../benchmarks/growth/cases.py) with `kscript build` and runs every list, map, text and byte operation in it at three sizes: *n*, 2*n* and 4*n*. [The check](../tools/growth.py) also grows [22 kinds of source](../benchmarks/growth/compiling.py) for `kscript check`. A single-size budget cannot see an operation that copies the whole list for every item. This one can.
+
+| Part | Rule |
+| --- | --- |
+| Cost | Instructions executed, from Cachegrind on Linux and retired instructions on macOS. A busy runner cannot change the outcome |
+| Order | log2 of (cost at 4*n* less cost at 2*n*) over (cost at 2*n* less cost at *n*). In proportion is 1, quadratic is 2 |
+| Failure | Order over **1.35** unless [known.json](../benchmarks/growth/known.json) lists the case and build |
+| Leaving the list | A listed case under 1.2 fails too, so a fix removes its entry in the same change |
+| Same results | Every case prints the same with `--fast`, `--native` and `kscript run`, or the job fails |
+| New operations | `tools/test_growth.py` fails while a built-in has no case |
+
+Pull requests measure the default `--fast` build. The [nightly run](../.github/workflows/competition.yml) measures `--native`. `kscript run` shares the interpreter with `--fast` and showed the same cases over the limit.
+
+[The deployed check](../tools/deployed.py) builds the web starter and the [issues benchmark](../benchmarks/application/issues.kscript), serves them as in production and compares startup instructions, instructions for each request and peak memory with [baseline.json](../benchmarks/growth/baseline.json). Over 10% more of any fails. It also reports size, startup time, p50, p95 and p99 without failing on them. After an intended change, copy the figures the job prints into the baseline.
+
+```sh
+cargo build --release --locked --features host,mcp,fmt,lsp,debug,ide,fast-build --bins
+python3 -B tools/growth.py --kscript target/release/kscript --only 'list.map'
+python3 -B tools/deployed.py --kscript target/release/kscript --record
+```
+
 ## Nightly performance requests
 
 The [benchmark agent](../benchmarks/agent.py) runs [nightly at 03:37 UTC and on demand](../.github/workflows/competition.yml). It checks output before accepting a time. Seven workloads compare the VM and standalone executable with Go and PHP. They cover startup, two integer loop sizes, repeated text extraction, validated IDs, a dependent integer recurrence and the same text operation with changing indices. The latter two controls preserve dependencies between iterations, so a fixed range sum or a short repeating input cannot stand in for general execution. The runner alternates the order and records versions, source hashes, raw samples, medians and p95. Build time, HTTP and long-running server memory require their own experiments.

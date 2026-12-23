@@ -1,0 +1,90 @@
+"""The growth checks: their arithmetic, their verdicts and that every built-in has a case."""
+
+from pathlib import Path
+import re
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import deployed  # noqa: E402
+import growth  # noqa: E402
+from growth import cases, compiling  # noqa: E402
+
+
+def cost(n, power, fixed=10**7):
+    return fixed + round(100 * n ** power)
+
+
+def counts(power):
+    return [cost(n, power) for n in (1000, 2000, 4000)]
+
+
+class Growth(unittest.TestCase):
+    def test_order_leaves_startup_out(self):
+        self.assertAlmostEqual(growth.order(counts(1), 0), 1, places=3)
+        self.assertAlmostEqual(growth.order(counts(2), 0), 2, places=3)
+        self.assertEqual(growth.order([5, 5, 5], 0), 0)
+
+    def test_a_small_wobble_is_not_growth(self):
+        self.assertLess(growth.order([1000, 1001, 1100], 20_000), growth.LIMIT)
+        self.assertGreater(growth.order([1000, 1000, 100_000], 20_000), growth.LIMIT)
+
+    def test_a_quadratic_case_fails_and_a_fixed_one_must_leave_the_list(self):
+        for order, known, expected in [
+            (1.1, False, "pass"), (2.0, False, "FAIL"), (2.0, True, "known"),
+            (1.0, True, "FIXED"), (1.3, True, "known"),
+        ]:
+            self.assertEqual(growth.verdict(order, known, exact=True), expected)
+
+    def test_a_failure_known_on_one_backend_still_fails_on_another(self):
+        rows = [(b, "x", [1], [1], 2.0) for b in ("fast", "native")]
+        _, failed = growth.report(rows, [], {}, {"x": {"order": {"fast": 2.0}}}, 0)
+        self.assertEqual([row[0] for row in failed], ["native"])
+
+    def test_counts_are_read_from_both_tools(self):
+        self.assertEqual(growth.instructions("==1== I   refs:      1,234,567\n"), 1234567)
+        self.assertEqual(growth.instructions("  98765  instructions retired\n"), 98765)
+        with self.assertRaises(ValueError):
+            growth.instructions("killed")
+
+    def test_the_known_list_is_well_formed(self):
+        growth.load()
+
+    def test_every_built_in_of_unbounded_size_has_a_case(self):
+        methods = set()
+        for file in ("values", "domain", "codec"):
+            text = (growth.ROOT / f"src/{file}.rs").read_text(encoding="utf-8")
+            table = text.split("METHODS: &[(&str, &str, usize, &str)] = &[", 1)[1].split("\n];", 1)[0]
+            found = re.findall(r'\("([^"]+)", "([^"]+)", ([0-9]+), "[^"]+"\)', table)
+            self.assertEqual(len(found), table.count('("'), file)
+            methods |= {f"{kind}.{name}/{count}" for kind, name, count in found
+                        if kind not in cases.BOUNDED}
+        self.assertGreater(len(methods), 100)
+        self.assertEqual(sorted(methods - set(cases.CASES) - set(cases.ALIASES) - cases.FIXED), [])
+        self.assertLessEqual(set(cases.ALIASES.values()), set(cases.CASES))
+        self.assertLessEqual(set(cases.SIZES), set(cases.CASES))
+        self.assertLessEqual(set(compiling.SIZES), set(compiling.CASES))
+
+
+class Deployed(unittest.TestCase):
+    result = {"startupInstructions": 100, "peakKiB": 100, "keptKiB": 0,
+              "requestInstructions": {"page": 100}}
+
+    def failures(self, **changes):
+        baseline = {"app": deployed.gated(self.result)}
+        return deployed.compare({"app": {**self.result, **changes}}, baseline)[1]
+
+    def test_only_figures_over_the_limit_fail(self):
+        self.assertEqual(self.failures(), [])
+        self.assertEqual(self.failures(startupInstructions=110), [])
+        for change in ({"startupInstructions": 111}, {"peakKiB": 120}, {"keptKiB": 5000},
+                       {"requestInstructions": {"page": 111}}, {"bodyOrder": 2.0}):
+            self.assertEqual(len(self.failures(**change)), 1, change)
+
+    def test_a_figure_without_a_baseline_is_refused(self):
+        with self.assertRaises(ValueError):
+            self.failures(requestInstructions={"page": 100, "other": 1})
+
+
+if __name__ == "__main__":
+    unittest.main()
