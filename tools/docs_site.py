@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 # so an archived version keeps the styles and fonts it was released with.
 # The pages main.kscript writes beside the homepage, each written as <name>.html (the write grant is one flat folder).
 PAGES = ("download", "releases", "benchmarks")
+# The installers, served at the site's root exactly as the repository has them.
+INSTALLERS = ("install.sh", "install.ps1")
 THEME = ("docs-base.css", "docs-theme.css", "docs-menu.js", "native.css", "favicon.svg", "LICENSE.txt")
 
 
@@ -174,6 +176,8 @@ def home_pages(root, files, releases=None):
 def render(files, root, version=None, versions=(), releases=None):
     if not version:
         site_assets(root, files, "/assets/", None)
+        for name in INSTALLERS:
+            files["/" + name] = checked_file(root, root / name).read_bytes()
     newest = published(releases) or list(versions)
     docs_tree(root, files, version, versions, newest[0] if newest else "")
     if not version:
