@@ -318,6 +318,81 @@ fn a_service_keeps_the_end_of_long_output_for_json() {
 
 #[cfg(feature = "host")]
 #[test]
+fn a_slow_reader_holds_up_no_request() {
+    // In one request, and over many.
+    let much = service("slow-one", "for i in 0..30 { echo 'x'->repeat(80000) }");
+    let many = service("slow-many", "for i in 0..5 { echo 'x'->repeat(80000) }");
+    let ways = services(&much).into_iter().map(|way| (way, 1));
+    for (way, count) in ways.chain(services(&many).into_iter().map(|way| (way, 20))) {
+        let mut service = Service::start(way);
+        let mut out = service.child.stdout.take().unwrap();
+        // It never stands still for a second.
+        std::thread::spawn(move || {
+            let mut some = vec![0; 80_000];
+            while out.read_exact(&mut some).is_ok() {
+                std::thread::sleep(std::time::Duration::from_millis(240));
+            }
+        });
+        let started = std::time::Instant::now();
+        assert!((0..count).all(|_| service.answers()));
+        assert!(started.elapsed() < std::time::Duration::from_secs(4));
+    }
+}
+
+/// The writer frees it, so a run that prints on and on keeps its room.
+#[cfg(feature = "host")]
+#[test]
+fn what_a_service_printed_is_not_the_requests_memory() {
+    let source = "let line = 'x'->repeat(80000)\nfor i in 0..240 { echo line }";
+    for mut way in services(&service("printed", source)) {
+        way.args(["--memory", "16MB"]);
+        let mut service = Service::start(way);
+        let mut out = service.child.stdout.take().unwrap();
+        let reader = std::thread::spawn(move || {
+            let mut printed = vec![0; 240 * 80_001];
+            out.read_exact(&mut printed)
+        });
+        assert!(service.answers());
+        reader.join().unwrap().unwrap();
+    }
+}
+
+/// Each request fails, which is a line on standard error.
+#[cfg(feature = "host")]
+#[test]
+fn a_service_goes_on_when_nobody_reads_its_log() {
+    use std::io::{BufRead, BufReader, Write};
+    let project = service("log", "let none: list<int> = []\necho none[3]");
+    for mut way in services(&project) {
+        let (log, full) = std::io::pipe().unwrap();
+        let child = way.stdout(Stdio::null()).stderr(full.try_clone().unwrap());
+        let child = child.spawn().unwrap();
+        drop(way);
+        let mut line = String::new();
+        let mut log = BufReader::new(log);
+        log.read_line(&mut line).unwrap();
+        let address = line.trim().rsplit(' ').next().unwrap().to_owned();
+        let service = Service { child, address };
+        // It fills what the system holds, and then waits as the service would.
+        let mut other = full;
+        let filler = std::thread::spawn(move || other.write_all(&vec![b'.'; 4 << 20]));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        for _ in 0..5 {
+            let mut client = std::net::TcpStream::connect(&service.address).unwrap();
+            let limit = std::time::Duration::from_secs(3);
+            client.set_read_timeout(Some(limit)).unwrap();
+            client.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+            let mut reply = Vec::new();
+            let _ = client.read_to_end(&mut reply);
+            assert!(reply.starts_with(b"HTTP/1.1 500"));
+        }
+        drop(log);
+        assert!(filler.join().unwrap().is_err());
+    }
+}
+
+#[cfg(feature = "host")]
+#[test]
 fn a_service_goes_on_when_nobody_reads_what_it_prints() {
     let source = "for i in 0..10 { echo 'x'->repeat(80000) }";
     let open = service("open", source);

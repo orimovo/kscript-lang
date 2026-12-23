@@ -14,6 +14,8 @@ use std::{
 
 const FRAME: usize = 64 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a worker keeps a reply that the host has no room for.
+const ROOM: Duration = Duration::from_secs(2);
 // The longest run deadline an operator can set.
 const MAX_RUN_SECONDS: u64 = 900;
 // A program cannot be given longer than the longest run.
@@ -319,7 +321,7 @@ fn unavailable<T, E>(result: &Result<T, E>, error_code: fn(&E) -> &str) {
     if let Err(error) = result
         && error_code(error) == crate::memory::CODE
     {
-        let _ = writeln!(io::stderr(), "Worker unavailable: {}", crate::memory::CODE);
+        crate::runtime::report(format_args!("Worker unavailable: {}", crate::memory::CODE));
     }
 }
 
@@ -351,7 +353,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
         });
         let fit = crate::memory::workers(workers);
         if fit < workers {
-            let _ = writeln!(io::stderr(), "Worker unavailable: {}", crate::memory::CODE);
+            crate::runtime::report(format_args!("Worker unavailable: {}", crate::memory::CODE));
         }
         let open = Arc::default();
         let mut started = 1;
@@ -390,7 +392,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
                 })
                 .is_err()
             {
-                let _ = writeln!(io::stderr(), "Worker unavailable: KS_RESOURCE_LIMIT");
+                crate::runtime::report(format_args!("Worker unavailable: KS_RESOURCE_LIMIT"));
                 break;
             }
             if arrived.recv().is_err() {
@@ -463,7 +465,7 @@ fn worker<T, E>(
         if let Err(error) = result
             && !told
         {
-            let _ = writeln!(io::stderr(), "Request failed: {}", error_code(&error));
+            crate::runtime::report(format_args!("Request failed: {}", error_code(&error)));
         }
     }
 }
@@ -806,6 +808,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             let Some((body, seen)) = host.files.unchanged(root, file, sha256, deadline) else {
                 return Ok(Val::Bool(false));
             };
+            check(deadline)?;
             let stream = host.stream.take().ok_or("KS_STREAM")?;
             let rest = crate::files::Rest::new(body, seen);
             host.deliver(stream, head, Some(rest), deadline)?;
@@ -813,6 +816,8 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         }
         ("hostSend", [Val::Str(text)]) => {
             host.listen.ok_or(DENIED)?;
+            // What came before can have used up the time. Its client hears so.
+            check(deadline)?;
             let stream = host.stream.take().ok_or("KS_STREAM")?;
             let bytes = payload(text)?;
             host.deliver(stream, bytes, None, deadline)?;
@@ -924,7 +929,7 @@ pub(crate) fn resolve(root: &Option<PathBuf>, name: &str, deadline: Instant) -> 
 }
 
 /// Sends what the client takes right now.
-fn push(mut stream: &TcpStream, bytes: &[u8]) -> Checked<usize> {
+pub(crate) fn push(mut stream: &TcpStream, bytes: &[u8]) -> Checked<usize> {
     let mut sent = 0;
     while sent < bytes.len() {
         match stream.write(&bytes[sent..bytes.len().min(sent + FRAME)]) {
@@ -993,7 +998,9 @@ impl Host {
             left.drain(..sent);
         }
         cork(&stream, false);
-        // Without room it stays here until those furthest behind give way.
+        // Without room it stays here until those furthest behind give way. When
+        // all keep up this one is cut, so its worker serves others again.
+        let deadline = deadline.min(Instant::now() + ROOM);
         let mut unsent = crate::sockets::Unsent {
             stream,
             claim,
@@ -1006,6 +1013,10 @@ impl Host {
             std::thread::sleep(Duration::from_millis(5));
             let sent = push(&unsent.stream, &unsent.bytes)?;
             unsent.bytes.drain(..sent);
+            // Its client took it all meanwhile.
+            if unsent.bytes.is_empty() && unsent.rest.is_none() {
+                return end(&unsent.stream);
+            }
         }
         Ok(())
     }
@@ -1019,11 +1030,11 @@ impl Host {
                 let listener = TcpListener::bind(addr).map_err(|_| "KS_IO")?;
                 listener.set_nonblocking(!serve).map_err(|_| "KS_IO")?;
                 let address = listener.local_addr().map_err(|_| "KS_IO")?;
-                eprintln!("LISTENING {address}");
+                let _ = writeln!(io::stderr(), "LISTENING {address}");
                 if self.announce_http {
-                    eprintln!("Serving http://{address}/");
+                    let _ = writeln!(io::stderr(), "Serving http://{address}/");
                     if self.public {
-                        eprintln!("Warning  --listen-public exposes plain HTTP. Use a TLS reverse proxy for public HTTPS.");
+                        let _ = writeln!(io::stderr(), "Warning  --listen-public exposes plain HTTP. Use a TLS reverse proxy for public HTTPS.");
                     }
                 }
                 Ok(listener)
@@ -1459,6 +1470,18 @@ mod tests;
 #[cfg(feature = "ide")]
 pub(crate) fn managed(
     stopped: fn() -> bool,
+    execute: impl FnMut() -> crate::Result<String>,
+) -> crate::Result<String> {
+    crate::runtime::serving();
+    let result = serve_managed(stopped, execute);
+    crate::ahead::close();
+    crate::runtime::served();
+    result
+}
+
+#[cfg(feature = "ide")]
+fn serve_managed(
+    stopped: fn() -> bool,
     mut execute: impl FnMut() -> crate::Result<String>,
 ) -> crate::Result<String> {
     let io_error = |_| crate::diagnostic("KS_IO", "Managed listener failed");
@@ -1497,9 +1520,8 @@ pub(crate) fn managed(
             ));
         }
         if let Err(err) = result {
-            eprintln!("Request failed: {}", err["code"])
+            crate::runtime::report(format_args!("Request failed: {}", err["code"]));
         }
     }
-    crate::ahead::close();
     Ok(String::new())
 }

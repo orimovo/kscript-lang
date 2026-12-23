@@ -1215,7 +1215,10 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         lifecycle,
     )?;
     if let Value::String(output) = &data {
-        print!("{output}");
+        // With nothing to add it does not wait for whoever reads the rest.
+        if !output.is_empty() {
+            print!("{output}");
+        }
         return Ok(ExitCode::SUCCESS);
     }
     terminal::result(&args, &data, human);
@@ -1321,10 +1324,10 @@ fn managed_site(
                     slots::clear();
                     current = source;
                     graph = lock;
-                    eprintln!("Reloaded application");
+                    runtime::report(format_args!("Reloaded application"));
                 }
                 Ok(None) => {}
-                Err(e) => eprintln!("Reload rejected: {}", e["code"]),
+                Err(e) => runtime::report(format_args!("Reload rejected: {}", e["code"])),
             }
         }
         let app = replacement.as_ref().unwrap_or(initial);

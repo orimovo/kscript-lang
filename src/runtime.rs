@@ -3,7 +3,7 @@ use crate::gc::Shared;
 use crate::values::{JOIN_BYTES, MAX_BYTES, Text, TextOutput, Val, copy_fragment, ordered};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 pub const LIMIT: &str = "KS_RESOURCE_LIMIT";
@@ -86,11 +86,12 @@ const PAUSE: Duration = Duration::from_millis(50);
 const LOGGED: usize = 256 * 1024;
 const STALLED: Duration = Duration::from_secs(1);
 
-/// The output of a service. One thread writes it, so a reader that is gone or
-/// stands still costs output and never a request.
+/// What a service writes to one stream. A thread does it, so a reader that is
+/// gone, slow or stands still costs output and never a request.
 struct Log {
     state: Mutex<Logged>,
     moved: Condvar,
+    errors: bool,
 }
 
 struct Logged {
@@ -101,50 +102,88 @@ struct Logged {
     writing: bool,
     /// Nobody reads: what comes is dropped until all before it is written.
     stalled: bool,
+    /// How long requests waited, up to when. Only what the reader takes makes
+    /// up for it, so a slow one does not hold up each of them.
+    waited: Duration,
+    counted: Option<Instant>,
 }
 
-static LOG: Log = Log {
-    state: Mutex::new(Logged {
-        on: false,
-        begun: false,
-        text: String::new(),
-        writing: false,
-        stalled: false,
-    }),
-    moved: Condvar::new(),
-};
+static LOG: Log = Log::new(false);
+static ERRORS: Log = Log::new(true);
 
 impl Log {
+    const fn new(errors: bool) -> Self {
+        Log {
+            state: Mutex::new(Logged {
+                on: false,
+                begun: false,
+                text: String::new(),
+                writing: false,
+                stalled: false,
+                waited: Duration::ZERO,
+                counted: None,
+            }),
+            moved: Condvar::new(),
+            errors,
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Logged> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// False when this process is no service.
-    fn take(&self, text: &str) -> bool {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+    fn take(&'static self, text: &str) -> bool {
+        let mut state = self.lock();
         if !state.on {
             return false;
         }
         if !state.begun {
             let writer = std::thread::Builder::new().name("kscript-output".into());
-            state.begun = writer.spawn(|| LOG.write()).is_ok();
+            state.begun = writer.spawn(|| self.write()).is_ok();
             // Without one it is dropped, and the next text tries again.
             if !state.begun {
                 return true;
             }
         }
-        let full =
-            |s: &mut Logged| !s.stalled && !s.text.is_empty() && s.text.len() + text.len() > LOGGED;
-        let (mut state, late) = self
-            .moved
-            .wait_timeout_while(state, STALLED, full)
-            .unwrap_or_else(PoisonError::into_inner);
-        state.stalled |= late.timed_out();
-        if !state.stalled {
-            state.text.push_str(text);
+        // More than fits goes in parts, with room for the end of a cut line.
+        let mut rest = text;
+        while !rest.is_empty() {
+            let (part, more) = rest.split_at(rest.floor_char_boundary(LOGGED - 1));
+            state = self.room(state, part.len());
+            if state.stalled {
+                if rest.len() < text.len() {
+                    state.add("\n");
+                }
+                break;
+            }
+            state.add(part);
             self.moved.notify_all();
+            rest = more;
         }
         true
     }
 
+    /// Waits until `size` more fit, or the reader has had its time.
+    fn room<'a>(&self, state: MutexGuard<'a, Logged>, size: usize) -> MutexGuard<'a, Logged> {
+        let full = |s: &mut Logged| !s.stalled && s.text.len() + size >= LOGGED;
+        let from = Instant::now();
+        let left = STALLED.saturating_sub(state.waited);
+        let (mut state, late) = self
+            .moved
+            .wait_timeout_while(state, left, full)
+            .unwrap_or_else(PoisonError::into_inner);
+        // Those that wait together count once.
+        let now = Instant::now();
+        let from = state.counted.map_or(from, |counted| counted.max(from));
+        state.waited += now.saturating_duration_since(from);
+        state.counted = Some(now);
+        state.stalled |= late.timed_out();
+        state
+    }
+
     fn write(&self) {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = self.lock();
         loop {
             state.writing = false;
             if state.text.is_empty() {
@@ -159,26 +198,50 @@ impl Log {
             state.writing = true;
             self.moved.notify_all();
             drop(state);
-            let mut out = std::io::stdout().lock();
-            let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
-            drop(out);
-            state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            let _ = if self.errors {
+                std::io::stderr().lock().write_all(text.as_bytes())
+            } else {
+                let mut out = std::io::stdout().lock();
+                out.write_all(text.as_bytes()).and_then(|()| out.flush())
+            };
+            state = self.lock();
+            // A reader of 4 MiB a second or more is never too slow.
+            let earned = STALLED / (16 * LOGGED) as u32 * text.len() as u32;
+            state.waited = state.waited.saturating_sub(earned);
         }
+    }
+}
+
+impl Logged {
+    /// The writer frees this, so it is not the memory of whoever prints.
+    fn add(&mut self, text: &str) {
+        crate::memory::aside(|| self.text.push_str(text));
     }
 }
 
 /// From here on this process is a service.
 #[allow(dead_code)]
 pub fn serving() {
-    LOG.state.lock().unwrap_or_else(PoisonError::into_inner).on = true;
+    LOG.lock().on = true;
+    ERRORS.lock().on = true;
 }
 
-/// Waits for what a service printed, before the process ends.
+/// Waits a moment for what a service printed, before the process ends.
 #[allow(dead_code)]
 pub fn served() {
-    let state = LOG.state.lock().unwrap_or_else(PoisonError::into_inner);
-    let left = |s: &mut Logged| !s.stalled && (s.writing || !s.text.is_empty());
-    let _ = LOG.moved.wait_timeout_while(state, STALLED, left);
+    for log in [&LOG, &ERRORS] {
+        let left = |s: &mut Logged| !s.stalled && (s.writing || !s.text.is_empty());
+        let _ = log.moved.wait_timeout_while(log.lock(), STALLED, left);
+    }
+}
+
+/// A line for whoever runs the service. Nobody has to read it.
+#[allow(dead_code)]
+pub fn report(line: std::fmt::Arguments) {
+    let line = format!("{line}\n");
+    if !ERRORS.take(&line) {
+        let _ = std::io::stderr().write_all(line.as_bytes());
+    }
 }
 
 pub struct Output {
@@ -1016,6 +1079,30 @@ fn check_capture(value: &Val, depth: usize, remaining: &mut usize) -> Result<(),
 mod tests {
     use super::*;
     use Val::{Int, List, Money, Null, Str};
+
+    static FULL: Log = Log::new(false);
+
+    #[test]
+    fn a_service_keeps_no_more_output_than_its_limit() {
+        {
+            let mut state = FULL.lock();
+            // Its writer is busy for good.
+            (state.on, state.begun, state.writing) = (true, true, true);
+        }
+        assert!(FULL.take(&"é".repeat(LOGGED)));
+        let state = FULL.lock();
+        assert!(state.stalled && state.text.len() <= LOGGED);
+        assert!(state.text.ends_with("é\n"));
+        assert!(state.waited >= STALLED);
+        drop(state);
+        // The next one does not wait again, nor when the first is written.
+        FULL.lock().stalled = false;
+        let started = Instant::now();
+        assert!(FULL.take("more"));
+        assert!(FULL.take(&"x".repeat(LOGGED)));
+        assert!(started.elapsed() < STALLED / 2);
+        assert!(FULL.lock().text.len() <= LOGGED);
+    }
 
     #[test]
     fn integer_text_is_canonical() {
