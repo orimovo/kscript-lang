@@ -640,6 +640,12 @@ fn managed_site_swaps_valid_edits_and_stops_once() {
     for _ in 0..6 {
         assert!(get().contains("fresh"));
     }
+    // Nor does it need anybody for its log.
+    drop(child.0.stderr.take());
+    fs::write(&entry, "fn broken(").unwrap();
+    for _ in 0..3 {
+        assert!(get().contains("fresh"));
+    }
     assert!(
         Command::new("kill")
             .args(["-TERM", &child.0.id().to_string()])

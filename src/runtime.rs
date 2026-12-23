@@ -86,11 +86,12 @@ const PAUSE: Duration = Duration::from_millis(50);
 const LOGGED: usize = 256 * 1024;
 const STALLED: Duration = Duration::from_secs(1);
 
-/// The output of a service. A thread does it, so a reader that is
+/// What a service writes to one stream. A thread does it, so a reader that is
 /// gone, slow or stands still costs output and never a request.
 struct Log {
     state: Mutex<Logged>,
     moved: Condvar,
+    errors: bool,
 }
 
 struct Logged {
@@ -107,10 +108,11 @@ struct Logged {
     counted: Option<Instant>,
 }
 
-static LOG: Log = Log::new();
+static LOG: Log = Log::new(false);
+static ERRORS: Log = Log::new(true);
 
 impl Log {
-    const fn new() -> Self {
+    const fn new(errors: bool) -> Self {
         Log {
             state: Mutex::new(Logged {
                 on: false,
@@ -122,6 +124,7 @@ impl Log {
                 counted: None,
             }),
             moved: Condvar::new(),
+            errors,
         }
     }
 
@@ -195,9 +198,12 @@ impl Log {
             state.writing = true;
             self.moved.notify_all();
             drop(state);
-            let mut out = std::io::stdout().lock();
-            let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
-            drop(out);
+            let _ = if self.errors {
+                std::io::stderr().lock().write_all(text.as_bytes())
+            } else {
+                let mut out = std::io::stdout().lock();
+                out.write_all(text.as_bytes()).and_then(|()| out.flush())
+            };
             state = self.lock();
             // A reader of 4 MiB a second or more is never too slow.
             let earned = STALLED / (16 * LOGGED) as u32 * text.len() as u32;
@@ -217,13 +223,25 @@ impl Logged {
 #[allow(dead_code)]
 pub fn serving() {
     LOG.lock().on = true;
+    ERRORS.lock().on = true;
 }
 
 /// Waits a moment for what a service printed, before the process ends.
 #[allow(dead_code)]
 pub fn served() {
-    let left = |s: &mut Logged| !s.stalled && (s.writing || !s.text.is_empty());
-    let _ = LOG.moved.wait_timeout_while(LOG.lock(), STALLED, left);
+    for log in [&LOG, &ERRORS] {
+        let left = |s: &mut Logged| !s.stalled && (s.writing || !s.text.is_empty());
+        let _ = log.moved.wait_timeout_while(log.lock(), STALLED, left);
+    }
+}
+
+/// A line for whoever runs the service. Nobody has to read it.
+#[allow(dead_code)]
+pub fn report(line: std::fmt::Arguments) {
+    let line = format!("{line}\n");
+    if !ERRORS.take(&line) {
+        let _ = std::io::stderr().write_all(line.as_bytes());
+    }
 }
 
 pub struct Output {
@@ -1062,7 +1080,7 @@ mod tests {
     use super::*;
     use Val::{Int, List, Money, Null, Str};
 
-    static FULL: Log = Log::new();
+    static FULL: Log = Log::new(false);
 
     #[test]
     fn a_service_keeps_no_more_output_than_its_limit() {

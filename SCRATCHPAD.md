@@ -336,7 +336,7 @@ Not reviewed: PostgreSQL, Linux and Windows, release builds of the CLI, the real
 | A service also waited for a slow reader of its output | Fixed: `a_slow_reader_holds_up_no_request`, `a_service_keeps_no_more_output_than_its_limit` |
 | Output that was written still counted as the request's memory | Fixed: `what_a_service_printed_is_not_the_requests_memory` |
 | A managed site wrote its output itself | Fixed: `managed_site_swaps_valid_edits_and_stops_once` |
-| A service still waits for whoever reads its log on standard error | Open |
+| A service waited for whoever reads its log on standard error, and a managed site ended when nobody could | Fixed: `a_service_goes_on_when_nobody_reads_its_log`, `managed_site_swaps_valid_edits_and_stops_once` |
 | What waits for a worker or for its file was not all counted | Fixed: `whole_requests_count_until_a_worker_has_them`, `a_file_reply_keeps_room_for_its_next_part` |
 | Deadlines could give way to work that was ready | Fixed: `what_comes_after_the_deadline_is_too_late`, `a_parked_connection_past_its_time_is_not_let_in`, `a_reply_after_the_deadline_is_not_begun` |
 | A pause of the host counted against its clients | Fixed: `a_pause_of_the_host_ends_no_turn` |

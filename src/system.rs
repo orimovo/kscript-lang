@@ -321,7 +321,7 @@ fn unavailable<T, E>(result: &Result<T, E>, error_code: fn(&E) -> &str) {
     if let Err(error) = result
         && error_code(error) == crate::memory::CODE
     {
-        let _ = writeln!(io::stderr(), "Worker unavailable: {}", crate::memory::CODE);
+        crate::runtime::report(format_args!("Worker unavailable: {}", crate::memory::CODE));
     }
 }
 
@@ -353,7 +353,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
         });
         let fit = crate::memory::workers(workers);
         if fit < workers {
-            let _ = writeln!(io::stderr(), "Worker unavailable: {}", crate::memory::CODE);
+            crate::runtime::report(format_args!("Worker unavailable: {}", crate::memory::CODE));
         }
         let open = Arc::default();
         let mut started = 1;
@@ -392,7 +392,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
                 })
                 .is_err()
             {
-                let _ = writeln!(io::stderr(), "Worker unavailable: KS_RESOURCE_LIMIT");
+                crate::runtime::report(format_args!("Worker unavailable: KS_RESOURCE_LIMIT"));
                 break;
             }
             if arrived.recv().is_err() {
@@ -465,7 +465,7 @@ fn worker<T, E>(
         if let Err(error) = result
             && !told
         {
-            let _ = writeln!(io::stderr(), "Request failed: {}", error_code(&error));
+            crate::runtime::report(format_args!("Request failed: {}", error_code(&error)));
         }
     }
 }
@@ -1030,11 +1030,11 @@ impl Host {
                 let listener = TcpListener::bind(addr).map_err(|_| "KS_IO")?;
                 listener.set_nonblocking(!serve).map_err(|_| "KS_IO")?;
                 let address = listener.local_addr().map_err(|_| "KS_IO")?;
-                eprintln!("LISTENING {address}");
+                let _ = writeln!(io::stderr(), "LISTENING {address}");
                 if self.announce_http {
-                    eprintln!("Serving http://{address}/");
+                    let _ = writeln!(io::stderr(), "Serving http://{address}/");
                     if self.public {
-                        eprintln!("Warning  --listen-public exposes plain HTTP. Use a TLS reverse proxy for public HTTPS.");
+                        let _ = writeln!(io::stderr(), "Warning  --listen-public exposes plain HTTP. Use a TLS reverse proxy for public HTTPS.");
                     }
                 }
                 Ok(listener)
@@ -1520,7 +1520,7 @@ fn serve_managed(
             ));
         }
         if let Err(err) = result {
-            eprintln!("Request failed: {}", err["code"])
+            crate::runtime::report(format_args!("Request failed: {}", err["code"]));
         }
     }
     Ok(String::new())

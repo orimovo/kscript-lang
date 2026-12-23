@@ -357,6 +357,40 @@ fn what_a_service_printed_is_not_the_requests_memory() {
     }
 }
 
+/// Each request fails, which is a line on standard error.
+#[cfg(feature = "host")]
+#[test]
+fn a_service_goes_on_when_nobody_reads_its_log() {
+    use std::io::{BufRead, BufReader, Write};
+    let project = service("log", "let none: list<int> = []\necho none[3]");
+    for mut way in services(&project) {
+        let (log, full) = std::io::pipe().unwrap();
+        let child = way.stdout(Stdio::null()).stderr(full.try_clone().unwrap());
+        let child = child.spawn().unwrap();
+        drop(way);
+        let mut line = String::new();
+        let mut log = BufReader::new(log);
+        log.read_line(&mut line).unwrap();
+        let address = line.trim().rsplit(' ').next().unwrap().to_owned();
+        let service = Service { child, address };
+        // It fills what the system holds, and then waits as the service would.
+        let mut other = full;
+        let filler = std::thread::spawn(move || other.write_all(&vec![b'.'; 4 << 20]));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        for _ in 0..5 {
+            let mut client = std::net::TcpStream::connect(&service.address).unwrap();
+            let limit = std::time::Duration::from_secs(3);
+            client.set_read_timeout(Some(limit)).unwrap();
+            client.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+            let mut reply = Vec::new();
+            let _ = client.read_to_end(&mut reply);
+            assert!(reply.starts_with(b"HTTP/1.1 500"));
+        }
+        drop(log);
+        assert!(filler.join().unwrap().is_err());
+    }
+}
+
 #[cfg(feature = "host")]
 #[test]
 fn a_service_goes_on_when_nobody_reads_what_it_prints() {
