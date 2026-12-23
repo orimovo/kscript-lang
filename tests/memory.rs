@@ -355,6 +355,16 @@ mod service {
                 first.join().unwrap();
             });
             works(&server, &program, "deep/200");
+            // The oldest does not wait, and could have worked alone.
+            works(&server, &program, "late/350");
+            std::thread::scope(|scope| {
+                let first = scope.spawn(|| ask(&server, "late/350"));
+                std::thread::sleep(Duration::from_millis(200));
+                let second = scope.spawn(|| ask(&server, "stay/250"));
+                let reply = first.join().unwrap();
+                assert!(reply.starts_with("HTTP/1.1 503 "), "{program:?} {reply}");
+                second.join().unwrap();
+            });
             // What never fits is not worth another try.
             assert_eq!(ask(&server, "captures/9000"), "", "{program:?}");
         }

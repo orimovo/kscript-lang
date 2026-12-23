@@ -315,7 +315,12 @@ fn borrow_or_wait(own: &mut Own) -> bool {
         };
         let beside = beside();
         let most = pool.share(beside) + pool.lane(beside) + pool.common(beside);
-        if pool.turns.first() == Some(&turn) || own.took() > most {
+        if own.took() > most {
+            return false;
+        }
+        if pool.turns.first() == Some(&turn) {
+            // Others have borrowed what it needs, and may wait for it to end.
+            WAITED.set(true);
             return false;
         }
         let left = until.saturating_duration_since(Instant::now());
