@@ -69,7 +69,8 @@ struct Pool {
     stuck: Option<Instant>,
 }
 
-/// What the system buffers for this container's connections.
+/// What the system buffers for this container's connections, if it has a limit.
+/// Without one that ends nobody, and other programs may be in the same group.
 static BUFFERS: AtomicIsize = AtomicIsize::new(0);
 
 /// Looks at that. A service with open connections does so now and then: they
@@ -78,6 +79,7 @@ static BUFFERS: AtomicIsize = AtomicIsize::new(0);
 pub fn outside() -> usize {
     static FILE: OnceLock<Option<String>> = OnceLock::new();
     let file = FILE.get_or_init(|| {
+        limit()?;
         let groups = std::fs::read_to_string("/proc/self/cgroup").ok()?;
         // Version 1 has no such figure.
         let (root, path, _) = groups
@@ -416,7 +418,9 @@ fn borrow_or_wait(own: &mut Own) -> bool {
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() || !pool.wait(turn, own.lent) {
             pool.mark(turn, State::Leaves);
-            WAITED.set(true);
+            // With no other and next to nothing beside it, it is too large and
+            // another try is no use.
+            WAITED.set(pool.turns.len() > 1 || beside > pool.budget as isize / 8);
             return false;
         }
         // What is kept beside the runs changes without a notice.
