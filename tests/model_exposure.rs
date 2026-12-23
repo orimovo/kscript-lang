@@ -471,3 +471,28 @@ fn a_library_with_methods_keeps_the_rule_wherever_the_model_is_declared() {
     assert_eq!(p.diagnostic(&own)["code"], "KS_EXPOSE");
     p.accepts(&own.replace("orm Book {", "orm Book(exposed) {"));
 }
+
+// JSON in a page is data for a client, like a handler's result.
+#[test]
+fn page_data_holds_only_exposed_models() {
+    let p = Project::new("page");
+    p.put(
+        "view.kscript",
+        "export sealed type Html with [string] {}\nexport fn escapeValue(value: any): string => \"\"\n",
+    );
+    let page = |ty: &str, slot: &str| {
+        format!(
+            "import './orm.kscript' as orm\nimport './view.kscript' as view\nimport './models.kscript' as models\n{BOOK}\
+             struct Card {{ book: Book }}\nview Page(x: {ty}) {{\n```html\n<script type=\"application/json\">{{{slot}}}</script>\n```\n}}\n"
+        )
+    };
+    for ty in ["Book", "list<Book>", "Card", "models.Secret", "map"] {
+        for slot in ["x", "x->toJson()"] {
+            let d = p.diagnostic(&page(ty, slot));
+            assert_eq!(d["code"], "KS_EXPOSE", "{ty}: {d}");
+        }
+    }
+    for ty in ["models.Post", "list<models.Post>", "string"] {
+        p.accepts(&page(ty, "x"));
+    }
+}

@@ -7,7 +7,7 @@ use std::{fs, path::PathBuf, process::Command};
 
 // A stand-in for the view library: the contract the compiler calls, with
 // escaping just strong enough to show which function filled each slot.
-const LIB: &str = r#"
+const LIB: &str = r##"
 export sealed type Html with [string] {}
 
 fn entities(text: string): string {
@@ -29,8 +29,16 @@ export fn escapeUrl(value: any, attribute: string, next: string): string {
 
 export fn escapePath(value: any): string => entities("{value}"->replace("/", "%2F")->replace(":", "%3A"))
 
+export fn escapeCss(value: any): string {
+    let text = "{value}"
+    let token = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.%"
+    let body = text->startsWith("#") ? text->slice(1) : text
+    if body.length == 0 or not body->containsOnly(token) => throw ViewError "css"
+    return text
+}
+
 export fn unsafeRaw(text: string): Html => text
-"#;
+"##;
 
 const PAGES: &str = r#"import './view.kscript' as view
 
@@ -507,4 +515,255 @@ echo banner("a&b")"#,
     );
     let output = p.ok(&["run", "main.test.kscript"])["output"].clone();
     assert!(output.as_str().unwrap().contains("a&amp;b"), "{output}");
+}
+
+const DRAWN: &str = r##"import './view.kscript' as view
+struct Ring { w: int, tilt: float, uid: string, route: string }
+struct Nav { label: string, secret: hidden string, items: list<string> }
+view Glyph(o: Ring, color: string) {
+    ```html
+    <i style="--c:{color};--pad:{o.w}px; width:calc(100% - {o.w}px)"></i><svg viewBox="0 0 {o.w} {o.w * 2}" width="{o.w}"><g id="g-{o.uid}" class={o.uid} transform="rotate({o.tilt} 1 2)" clip-path="url(#c-{o.uid})"><k:for at in 0..2><stop offset="{at}" stop-color="{color}"/></k:for><path d="{o.route}" stroke="url(#g-{o.uid})"/></g></svg>
+    ```
+}
+view Data(nav: Nav, items: list<string>) {
+    ```html
+    <script type="application/json">{nav}</script><script type="application/ld+json"> {items->toJson()} </script>
+    ```
+}
+let ring = Ring(w: 3, tilt: -1.5, uid: "u", route: "M0 0\"><script>")
+echo Glyph(ring, "#8A50FF")
+echo Data({label: "</script><!--&", secret: "s3cret", items: ["<b>"]}, ["</SCRIPT>"])
+for hostile in ["red;background:url(//x)", "url(//x)", "}", "\"><script>", "", "a b", "x/**/", "\\75rl", "expression(1)", "&#59;", "var(--x)"] {
+    let out = Glyph(ring, hostile) catch => null
+    if out != null => echo "accepted " + hostile
+}"##;
+
+#[test]
+fn drawings_styles_and_page_data_take_values_on_both_backends() {
+    let p = Project::new("drawn");
+    p.put("main.test.kscript", DRAWN);
+    p.ok(&["lock", "main.test.kscript"]);
+    let vm = p.ok(&["run", "main.test.kscript", "--locked"]);
+    let output = vm["output"].as_str().unwrap().to_owned();
+    let expected = [
+        r##"<i style="--c:#8A50FF;--pad:3px; width:calc(100% - 3px)"></i><svg viewBox="0 0 3 6" width="3"><g id="g-u" class="u" transform="rotate(-1.5 1 2)" clip-path="url(#c-u)"><stop offset="0" stop-color="#8A50FF"/><stop offset="1" stop-color="#8A50FF"/><path d="M0 0&quot;&gt;&lt;script&gt;" stroke="url(#g-u)"/></g></svg>"##,
+        r#"<script type="application/json">{"items":["\u003cb\u003e"],"label":"\u003c/script\u003e\u003c!--\u0026"}</script><script type="application/ld+json"> ["\u003c/SCRIPT\u003e"] </script>"#,
+    ]
+    .join("\n");
+    assert_eq!(output, expected);
+    let exe = format!("drawn{}", std::env::consts::EXE_SUFFIX);
+    let mode = if cfg!(feature = "fast-build") {
+        "--fast"
+    } else {
+        "--native"
+    };
+    p.ok(&[
+        "build",
+        "main.test.kscript",
+        "--out",
+        &exe,
+        mode,
+        "--locked",
+    ]);
+    let native = Command::new(p.0.join(&exe))
+        .current_dir(&p.0)
+        .output()
+        .unwrap();
+    assert!(native.status.success(), "{native:?}");
+    assert_eq!(native.stdout, format!("{expected}\n").as_bytes());
+}
+
+#[test]
+fn a_style_slot_is_one_value_of_a_literal_property() {
+    let p = Project::new("style");
+    for style in [
+        "{x}",
+        "{x}:red",
+        "color:red;{x}",
+        "co{x}:red",
+        "color:r{x}",
+        "color:{x}{x}",
+        "color:{x}px{x}",
+        "color:{x}(1)",
+        "color:{x}rl(1)",
+        "color:url({x})",
+        "color:URL({x})",
+        "color:src({x})",
+        "color:image-set({x})",
+        "color:attr({x})",
+        "color:expression({x})",
+        "color:u\\72l({x})",
+        "color:'{x}'",
+        "color:&#34;{x}",
+        "color:/*{x}*/",
+        "color:{x}/**/",
+        "color:{x};background:url(//e.test)",
+        "color:{x};background:'a'",
+        "color:{x};@import a",
+        "filter:progid:{x}",
+        "color:({x}",
+        "color:{x})",
+        "color:(;color:{x})",
+        "color:é{x}",
+        ":{x}",
+        "a b:{x}",
+    ] {
+        p.refused(
+            "x: string",
+            &format!("<p style=\"{style}\">"),
+            "KS_VIEW",
+            "",
+        );
+    }
+    for body in [
+        "<p style={x}>",
+        "<math style=\"color:{x}\"><mrow style=\"color:{x}\"></mrow></math>",
+        "<style>p{color:{x}}</style>",
+    ] {
+        p.refused("x: string", body, "KS_VIEW", "{x}");
+    }
+}
+
+#[test]
+fn an_svg_takes_no_url_text_or_animated_value() {
+    let p = Project::new("vector");
+    for body in [
+        "<svg><text>{x}</text></svg>",
+        "<svg><a href=\"{x}\">y</a></svg>",
+        "<svg><a href=\"/b/{x}\">y</a></svg>",
+        "<svg><a xlink:href=\"{x}\">y</a></svg>",
+        "<svg><use href=\"#{x}\"/></svg>",
+        "<svg><image href=\"{x}\"/></svg>",
+        "<svg><img src=\"{x}\"></svg>",
+        "<svg><set attributeName=\"href\" to=\"{x}\"/></svg>",
+        "<svg><animate attributeName=\"{x}\"/></svg>",
+        "<svg><animate values=\"{x}\"/></svg>",
+        "<svg><animate from=\"{x}\" by=\"{x}\"/></svg>",
+        "<svg><g onclick=\"{x}\"/></svg>",
+        "<svg><g onbegin=\"{x}\"/></svg>",
+        "<svg><script>{x}</script></svg>",
+        "<svg><script type=\"application/json\">{x}</script></svg>",
+        "<svg><style>{x}</style></svg>",
+        "<svg><title>{x}</title></svg>",
+        "<svg><g fill=\"url({x})\"/></svg>",
+        "<svg><g fill=\"url(//e.test/#{x})\"/></svg>",
+        "<svg><g fill=\"url(#a) {x}\"/></svg>",
+        "<svg><g fill=\"url(#{x}\"/></svg>",
+        "<svg><g fill=\"url(#a{x}) url(//e.test)\"/></svg>",
+        "<svg><g fill=\"url(#&#41;{x})\"/></svg>",
+        "<svg><g fill=\"{x}{x}\"/></svg>",
+        "<svg><g fill=\"x{x}\"/></svg>",
+        "<svg><g mask=\"{x}\"/></svg>",
+        "<svg><math><mrow class=\"{x}\"/></math></svg>",
+        "<math><mrow class=\"{x}\"/></math>",
+        "<svg><g width={x}/></svg>",
+        "<p d=\"{x}\">",
+    ] {
+        p.refused("x: string", body, "KS_VIEW", "{");
+    }
+    // Geometry takes a number the compiler can see, never text or `any`.
+    for params in ["x: string", "x: any", "x: int?", "x: bool", "x: money"] {
+        for attribute in ["width", "viewBox", "transform", "dur"] {
+            let body = format!("<svg {attribute}=\"1 {{x}}\"></svg>");
+            p.refused(params, &body, "KS_TYPE", "x");
+        }
+    }
+    for params in ["x: any", "x: string?", "x: list<string>", "x: view.Html"] {
+        p.refused(params, "<p style=\"color:{x}\">", "KS_TYPE", "x");
+        p.refused(params, "<svg><g fill=\"{x}\"/></svg>", "KS_TYPE", "x");
+    }
+}
+
+#[test]
+fn only_a_script_that_never_runs_takes_page_data() {
+    let p = Project::new("data");
+    for body in [
+        "<script>{x}</script>",
+        "<script type>{x}</script>",
+        "<script type=\"\">{x}</script>",
+        "<script type type=\"application/json\">{x}</script>",
+        "<script type=\"module\" type=\"application/json\">{x}</script>",
+        "<script type=\"module\">{x}</script>",
+        "<script type=\"importmap\">{x}</script>",
+        "<script type=\"speculationrules\">{x}</script>",
+        "<script type=\"text/javascript\">{x}</script>",
+        "<script type=\" application/json\">{x}</script>",
+        "<script data-type=\"application/json\">{x}</script>",
+        "<script type=\"application/json\">{x}{x}</script>",
+        "<script type=\"application/json\">{x},1</script>",
+        "<script type=\"application/json\">[{x}]</script>",
+        "<script type=\"application/json\">{x}<!--</script>",
+        "<script type=\"application/json\">{x}",
+        "<select><script type=\"application/json\">{x}</script></select>",
+        "<style type=\"application/json\">{x}</style>",
+        "<noscript><script type=\"application/json\">{x}</script></noscript>",
+    ] {
+        p.refused("x: string", body, "KS_VIEW", "");
+    }
+    let body = "<script type=\"application/json\">{x}</script>";
+    p.refused("x: view.Html", body, "KS_TYPE", "x");
+    p.refused("x: hidden string", body, "KS_HIDDEN", "x");
+}
+
+// A library without `escapeCss` still fills numbers, never text.
+#[test]
+fn text_in_css_needs_the_library_to_check_it() {
+    let p = Project::new("older");
+    let (before, after) = LIB.split_once("export fn escapeCss").unwrap();
+    let (_, after) = after.split_once("\n}\n").unwrap();
+    p.put("view.kscript", &format!("{before}{after}"));
+    let body = "<p style=\"--c:{x}\">";
+    p.refused("x: string", body, "KS_SIGNATURE", "x");
+    p.put(
+        "main.test.kscript",
+        &format!("import './view.kscript' as view\nview V(x: int) {{\n```html\n{body}\n```\n}}\necho V(4)\n"),
+    );
+    let data = p.ok(&["run", "main.test.kscript"]);
+    assert_eq!(data["output"], "<p style=\"--c:4\">");
+}
+
+// Page data follows `toJson`: marked fields stay out and nothing in the view
+// can ask for them.
+#[test]
+fn page_data_leaves_out_what_json_leaves_out() {
+    let p = Project::new("secrets");
+    let source = |params: &str, slot: &str, call: &str| {
+        format!(
+            r#"import './view.kscript' as view
+struct Kept {{ a: string, h: hidden string, p?: private string }}
+struct Own {{ a: string, b: string
+    fn toJson(): string => "[\"<\"]"
+}}
+view V({params}) {{
+    ```html
+    <script type="application/json">{{{slot}}}</script>
+    ```
+}}
+echo V({call})
+"#
+        )
+    };
+    let kept = "Kept(a: \"x\", h: \"SECRET\", p: \"SECRET\")";
+    for (params, slot, call, json) in [
+        ("x: Kept", "x", kept, r#"{"a":"x"}"#),
+        ("x: list<Kept>", "x", &format!("[{kept}]"), r#"[{"a":"x"}]"#),
+        ("x: Own", "x", "{a: \"x\", b: \"INNER\"}", r#"["\u003c"]"#),
+        ("x: int?", "x ?? 4", "null", "4"),
+    ] {
+        p.put("main.test.kscript", &source(params, slot, call));
+        let output = p.ok(&["run", "main.test.kscript"])["output"].take();
+        let expected = format!("<script type=\"application/json\">{json}</script>");
+        assert_eq!(output, expected, "{params}");
+    }
+    for (params, slot, call, code) in [
+        ("x: Kept", "x->withHidden()", kept, "KS_HIDDEN"),
+        ("x: Kept", "x->withHidden()->toJson()", kept, "KS_HIDDEN"),
+        ("x: any", "x", "1", "KS_TYPE"),
+        ("x: int?", "x", "null", "KS_NULLABLE"),
+    ] {
+        p.put("main.test.kscript", &source(params, slot, call));
+        let (status, data) = p.run(&["check", "main.test.kscript"]);
+        assert_eq!(status, Some(3), "{slot}: {data}");
+        assert_eq!(data["diagnostics"][0]["code"], code, "{slot}: {data}");
+    }
 }

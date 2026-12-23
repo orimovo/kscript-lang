@@ -188,6 +188,39 @@ impl Lower<'_> {
         node(E::Markup(kind, self.alias.into(), Box::new(value)), at)
     }
 
+    /// A value as the body of a JSON script: `let #v = value`, then
+    /// `#v->toJson()` with every character that markup could start with written
+    /// as a JSON escape. In JSON those characters only occur inside strings.
+    #[inline(never)]
+    fn json(&mut self, value: Expr, at: Range) -> Stmt {
+        let method = |value, name: &str, args| {
+            let call = E::Method(Box::new(value), name.into(), args, at.0);
+            node(call, at)
+        };
+        let (value, shape) = match value.kind {
+            E::Method(value, name, args, _) if name == "toJson" => (*value, args),
+            _ => (value, vec![]),
+        };
+        let temporary = self.temporary();
+        let local = name(&temporary, at);
+        // `toJson(Shape)` names the fields it writes.
+        let (first, text) = if shape.is_empty() {
+            let checked = self.markup(Markup::Data, value);
+            (checked, method(local, "toJson", vec![]))
+        } else {
+            (method(value, "toJson", shape), local)
+        };
+        let mut text = self.markup(Markup::Json, text);
+        for (from, to) in [("<", "\\u003c"), (">", "\\u003e"), ("&", "\\u0026")] {
+            let args = vec![argument(string(from, at)), argument(string(to, at))];
+            text = method(text, "replace", args);
+        }
+        let mut inner = vec![];
+        append(&mut inner, &mut vec![text], at);
+        let first = bind("let", &temporary, first, at);
+        scoped(first, inner.remove(0), at)
+    }
+
     /// The attributes that submit the action named at `code`.
     fn control(&self, code: Range) -> Expr {
         let action = string(&self.source[code.0..code.1], code);
@@ -211,6 +244,11 @@ impl Lower<'_> {
                         parts.push(node(E::Str(text), at));
                     }
                 }
+                Piece::Slot(code, Site::Json) => {
+                    append(&mut body, &mut parts, at);
+                    let value = self.expr(code)?;
+                    body.push(self.json(value, self.file(code)));
+                }
                 Piece::Slot(code, context) => {
                     let value = self.expr(code)?;
                     if let E::Name(name) = &value.kind
@@ -227,8 +265,12 @@ impl Lower<'_> {
                         Site::Text => Markup::Text,
                         Site::Url(attribute, next) => Markup::Url(attribute, next),
                         Site::Path(_) => Markup::Path,
+                        Site::Number => Markup::Number,
+                        Site::Css => Markup::Css,
                         // `on=` belongs to views kept as source.
-                        Site::Rcdata | Site::Attribute(_) | Site::Handler => Markup::Attribute,
+                        Site::Rcdata | Site::Attribute(_) | Site::Handler | Site::Json => {
+                            Markup::Attribute
+                        }
                     };
                     parts.push(self.markup(kind, value));
                 }
@@ -480,6 +522,8 @@ pub(crate) fn reference(r: &Reference, source: &str, base: usize, at: Range) -> 
         Site::Url(name, _) => ("url", name.as_str()),
         Site::Path(name) => ("path", name.as_str()),
         Site::Handler => ("handler", ""),
+        // Typed views only.
+        Site::Number | Site::Css | Site::Json => ("", ""),
     };
     let mut path = vec![];
     for field in &r.path {
