@@ -25,6 +25,10 @@ Update the introduction in [the README](../README.md) or a chapter under [docs](
 
 The design uses the original KScript site's artwork, compiled styles, fonts and browser interactions from [6b94f615](https://github.com/orimovo/kscript/tree/6b94f61531e3e1a9a5a8638a9534600756ecf137/site), adapted to native components and static delivery. See the [source licence](assets/LICENSE.txt) and the licences for [Nunito Sans](assets/fonts/OFL-NunitoSans.txt) and [JetBrains Mono](assets/fonts/OFL-JetBrainsMono.txt). Current homepage charts use the [Linux comparison](../docs/performance.md#http).
 
+## Installers
+
+The build copies [install.sh](../install.sh) and [install.ps1](../install.ps1) unchanged to `/install.sh` and `/install.ps1`, served as `text/plain`. They are as new as the deployed site: production changes on a release tag.
+
 ## Releases and downloads
 
 The releases and download pages show what GitHub lists for the repository. [site_releases.py](../tools/site_releases.py) turns the release list (`--fetch` uses the `gh` CLI, `--input` a saved file) into plain files: `releases.txt`, `files-X.Y.Z.txt` and `notes-X.Y.Z.md`. It checks each tag, file name and note, and builds download links itself from the tag and name. `tools/docs_site.py --releases DIR` hands the folder to `main.kscript`, which renders the notes with `kscript/markdown` (at most 8,000 characters each). The build also writes the `latest` field of `/docs/versions.json` from the native releases. The C# version's releases ([orimovo/kscript](https://github.com/orimovo/kscript/releases)) are listed below them as earlier releases, so they never decide the latest one, and their notes are not translated. `/assets/releases.json` lists both, newest first. If that repository cannot be listed, the build goes on without them. Without `--releases` both pages still build and say that no release is listed. The documentation workflow fetches the list on every build.

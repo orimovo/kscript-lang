@@ -1,15 +1,15 @@
 //! `kscript make app DIR --issues`: the files come from the installed library
 //! catalogue, so a small one stands in for it here.
 #![cfg(feature = "host")]
-mod support;
 
+use crate::support;
+use crate::support::{Catalogue, Package};
 use serde_json::{Value, json};
 use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
 };
-use support::{Catalogue, Package};
 
 struct Work(PathBuf);
 impl Work {

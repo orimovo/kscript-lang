@@ -2,7 +2,7 @@
 //! code defines, and every runnable example must still check. Generated
 //! pages are never committed, so they cannot differ from the code.
 #![cfg(feature = "docs")]
-mod support;
+use crate::support;
 use serde_json::Value;
 use std::{
     collections::BTreeSet,

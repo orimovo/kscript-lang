@@ -103,12 +103,12 @@ jobs:
             --compiler "$compiler" --output "$RUNNER_TEMP/catalog"
           cp "$RUNNER_TEMP/catalog/kscript-libraries-v1.json" "$RUNNER_TEMP/catalog/kscript-ide.vsix" target/
       - run: cargo build --locked --features host,lsp,mcp,fmt,debug,ide,fast-build --bins
+      - name: Install cargo-nextest by digest
+        run: python3 -B tools/nextest.py
       - name: Run the catalogue tests
         run: >-
-          cargo test --locked --no-fail-fast --features host,lsp,mcp,fmt,debug,ide,fast-build
-          --test catalogue --test projects --test update --test lsp --test mcp --test debug
-          --test commands --test cli --test profiles --test service_workers --test block_editor
-          --test io --test process --test connect --test fast_build
+          cargo nextest run --locked --no-fail-fast --features host,lsp,mcp,fmt,debug,ide,fast-build
+          --test it -E 'test(/^(catalogue|projects|update|lsp|mcp|debug|commands|cli|profiles|service_workers|block_editor|io|process|connect|fast_build)::/)'
       - name: Run the first application guide
         run: python3 -B tests/installer/guide.py target/debug/kscript
 
@@ -223,7 +223,11 @@ jobs:
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
       - if: runner.os == 'Linux'
         run: rustup target add x86_64-unknown-linux-musl
-      - run: cargo test --locked --no-fail-fast
+      - name: Install cargo-nextest by digest
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/nextest.py
+      # nextest, as in CI: under `cargo test` every test shares one process and
+      # the timed ones compete with all the rest.
+      - run: cargo nextest run --locked --no-fail-fast
       - env:
           KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
-        run: cargo test --locked --no-fail-fast --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
+        run: cargo nextest run --locked --no-fail-fast --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests

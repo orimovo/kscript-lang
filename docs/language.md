@@ -419,7 +419,7 @@ This prints `{"age":30,"displayName":"Ann","id":1}`.
 | `hidden`, `private` | Never written. `private set` is written from the value, and only its own file may give another |
 | Refused, `KS_TYPE` | A list, a union, a map or an untyped value (use a typed `let` first), and a struct with its own `toJson` on either side. An own `toJson` that takes arguments is called instead |
 
-Check: `cargo test --locked --all-features --test derived_types --test lsp`.
+Check: `cargo test --locked --all-features --test it -- derived_types:: lsp::`.
 
 ## Unions of structs
 
@@ -472,7 +472,7 @@ for pet in pets { echo say(pet) }
 
 ⚠️ A `match` arm naming a struct needs a union. On any other subject it is `KS_TYPE`; it used to compile and never run.
 
-Not built: narrowing with `if` and unions of models. A model's field can hold [the ID of one of several models](#the-id-of-one-of-several-models). Check: `cargo test --locked --all-features --test struct_unions`.
+Not built: narrowing with `if` and unions of models. A model's field can hold [the ID of one of several models](#the-id-of-one-of-several-models). Check: `cargo test --locked --all-features --test it struct_unions::`.
 
 ## JSON mappings
 
@@ -1136,7 +1136,7 @@ echo delete({admin: false}, 1) catch Forbidden => "403"
 | Overrides | A composing type's own method replaces the composed one, guard included |
 | Contracts | A bodyless method takes no guard (`KS_SYNTAX`). The struct that meets it guards its own method |
 
-Take the person from a provider or another trusted source. A path segment is the client's choice. Arguments are evaluated by the caller before the policy runs. Keep policies free of effects. Check: `cargo test --locked --all-features --test function_guards`.
+Take the person from a provider or another trusted source. A path segment is the client's choice. Arguments are evaluated by the caller before the policy runs. Keep policies free of effects. Check: `cargo test --locked --all-features --test it function_guards::`.
 
 ## Add-ons
 
@@ -1198,7 +1198,7 @@ The function's own guards run on every call, kept or not. Pass whatever decides 
 
 An add-on's body is checked where it is declared, used or not. It keeps its library's grants and the wrapped body keeps its own ([security](security.md#function-add-ons)).
 
-Not built: clearing a kept value, keys of your own, add-ons on methods, `->alias.name()`, and hover, definition and rename on an add-on's name ([design](../plans/plan-web.md#library-add-ons)). Check: `cargo test --locked --all-features --test add_ons --test add_on_slots`.
+Not built: clearing a kept value, keys of your own, add-ons on methods, `->alias.name()`, and hover, definition and rename on an add-on's name ([design](../plans/plan-web.md#library-add-ons)). Check: `cargo test --locked --all-features --test it -- add_ons:: add_on_slots::`.
 
 ## Typed route literals
 
@@ -1234,7 +1234,7 @@ String paths still work and are not type checked. The editor works inside a lite
 | Pinned packages | A rename that would edit any file inside a pinned dependency is refused whole; unpinned `path` dependencies still rename |
 | Rename refused | An imported handler, guard or policy reads the segment, no parameter reads it, or the new name repeats a segment. In a file with imports, rename needs a checked workspace, as elsewhere |
 
-Not built: a literal `prefix:` in `bootstrap`, a typed `resource` path and named errors choosing a guard's status. Check: `cargo test --locked --all-features --test route_literals --test lsp`.
+Not built: a literal `prefix:` in `bootstrap`, a typed `resource` path and named errors choosing a guard's status. Check: `cargo test --locked --all-features --test it -- route_literals:: lsp::`.
 
 ## Records: fields, defaults, methods and composition
 
@@ -1295,7 +1295,7 @@ let u: User = {name: 'ann', actve: false}    // KS_FIELD. Did you mean active?
 | Bound to an untyped name first, then used as the type | No. It narrows, as above |
 | Built at run time: `parseJson`, `merge`, `set`, a `map` value | No. It narrows |
 
-To drop keys on purpose, bind the wider value first. A literal in a list, branch or arm must also have every required field, which was a run-time `KS_FIELD` before. Check: `cargo test --locked --test records literal`.
+To drop keys on purpose, bind the wider value first. A literal in a list, branch or arm must also have every required field, which was a run-time `KS_FIELD` before. Check: `cargo test --locked --test it records::`.
 
 An exported record with methods or defaults also exports its constructor. A plain exported data shape exports only its type. Every `catch` level works in a record: a handler after the closing brace, a handler after a method, and `catch` on a function, block, expression, lambda or typed boundary.
 
@@ -1340,7 +1340,7 @@ Tests: `contract` in `tests/records.rs`, `tests/generics.rs` and `tests/completi
 
 `interface User with [Authable] { name: string }` composes the interfaces in the list, the same `with [...]` as `type X with [string]`. Each must be an exported interface in a direct import, or a local one. The composing type gets their fields, so a literal needs them (`KS_FIELD` when missing). It also gets their methods: `user->verify(pw)` calls the method declared by `Authable`. Everything is resolved while compiling, so no method appears at run time unless the declaration names its interface.
 
-The composing constructor keeps every composed default. A default is resolved where its interface declares it, so a constant or enum member there never picks up a same-named one in the composing module. A default the declaring module cannot resolve is `KS_DEFAULT`. Defaults still fill constructor calls only, never a literal. When composed interfaces give one field different defaults it is `KS_DUPLICATE`, unless the type declares the field itself or one interface composes the other, whose default it then overrides. A field one interface requires and an unrelated one defaults stays required, whatever order `with` lists them; the composing one wins over the composed. Check: `cargo test --locked --test records composed`.
+The composing constructor keeps every composed default. A default is resolved where its interface declares it, so a constant or enum member there never picks up a same-named one in the composing module. A default the declaring module cannot resolve is `KS_DEFAULT`. Defaults still fill constructor calls only, never a literal. When composed interfaces give one field different defaults it is `KS_DUPLICATE`, unless the type declares the field itself or one interface composes the other, whose default it then overrides. A field one interface requires and an unrelated one defaults stays required, whatever order `with` lists them; the composing one wins over the composed. Check: `cargo test --locked --test it records::`.
 
 A composed method may name what it needs from its receiver with `requires`. A requirement adds no field and no constructor parameter. The composing type must have a field of that name and exactly that type, its own or composed. Otherwise `KS_FIELD` lands on the composing declaration, with `related` giving the requirement's span, `relatedFile` its file and `requirement` its name. A record with a requirement has no constructor, so it cannot be built alone. A composing type that declares its own `requires` is checked against itself, so the requirement must be met by its own or its composed fields (`KS_FIELD` otherwise, so it fails closed). Reading a host field without `requires` still works. Not built: `requires fn …` for methods.
 
@@ -1705,7 +1705,7 @@ fn rows(): list => User->page(limit: 10).rows    // KS_EXPOSE: untyped
 - ⚠️ Fields written out are the author's choice. A `Secret` value assigned or returned as an exposed model or struct that declares the same fields, such as `{id: int, hash: string}`, passes, and those fields are sent. So does a derived field, `hash from Secret`. Declare only the public ones.
 - A field is left out by checking the value against a copy of the type without it, on the VM and in standalone programs. A field the compiler cannot see through still refuses the whole result, and so does a tagged enum whose payload would lose a field.
 
-Check: `cargo test --locked --all-features --test model_exposure`.
+Check: `cargo test --locked --all-features --test it model_exposure::`.
 
 ### Model IDs and relations
 
@@ -1777,7 +1777,7 @@ echo title(note.target)
 
 ⚠️ `kscript/orm` in the current catalogue does not declare them yet. Not built: loading the target itself through `with`, and nested loading. Match, then `find`.
 
-Check: `cargo test --locked --all-features --test model_relations --test default_tables --test polymorphic_ids`.
+Check: `cargo test --locked --all-features --test it -- model_relations:: default_tables:: polymorphic_ids::`.
 
 ### Component actions
 

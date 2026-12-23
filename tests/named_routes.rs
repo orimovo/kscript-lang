@@ -57,7 +57,7 @@ impl Project {
         let root = std::env::temp_dir()
             .canonicalize()
             .unwrap()
-            .join(format!("ks-named-{tag}-{}", std::process::id()));
+            .join(format!("ks-named-routes-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir(&root).unwrap();
         let p = Self(root);

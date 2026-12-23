@@ -117,7 +117,7 @@ Arithmetic and text transformations produce base values. Assigning them back to 
 ```sh
 cargo run --locked -- describe examples/refinements.kscript
 cargo run --locked -- bytecode examples/refinements.kscript
-cargo test --locked --test refinements
+cargo test --locked --test it refinements::
 ```
 
 The first two commands expose the same normalised descriptors. The [tests](../tests/refinements.rs) check rejection, byte offsets, control flow, compiler folding, reuse, module identity and editor replacements. The [matched workload](performance.md#pull-request-profiles) separates build time from execution. Reusing a checked value saves runtime work. Declaring a type alone carries no compile-time speed guarantee.

@@ -48,7 +48,7 @@ cargo test --locked
 python3 -B tools/catalogue.py fetch --output target
 export KSCRIPT_CATALOG="$PWD/target/kscript-libraries-v1.json"
 cargo test --locked --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
-cargo test --locked --features fmt --test formatter
+cargo test --locked --features fmt --test it formatter::
 cargo run --locked -- check examples/copy.kscript --json
 cargo run --locked -- explain examples/copy.kscript
 cargo run --locked -- complete examples/copy.kscript 32
@@ -89,7 +89,7 @@ Run `cargo run --locked -- run examples/email.kscript`. A typed email binding su
 
 ```sh
 cargo run --locked -- run examples/copy.kscript --read ./input --write ./new-output --timeout-ms 5000 --audit
-cargo test --locked --test copy
+cargo test --locked --test it copy::
 ```
 
 Use a trusted, stationary input directory and a fresh output path under an existing trusted parent. These paths are explicit host grants. The only executable filesystem operation is `folder->copy(to: destination, recursive)` with optional recursion and no overwrite. A literal destination or overwrite request fails at lowering. The CLI checks a versioned single-instruction program before dispatch. The native experiment uses `emit-rust` to generate a standalone Rust source string in the JSON result and the integration test compiles it with rustc. Both call the same host implementation.
