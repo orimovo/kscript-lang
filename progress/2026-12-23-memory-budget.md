@@ -7,8 +7,8 @@ Unreleased, every profile; runtime and CLI change, security-relevant, first of f
 | [Soak](../tools/soak.py), one and four workers, 20 to 30 rounds, `--native` and `--fast`, in 128, 64, 48 and 28 MB | 0 OOM kills. Every small, slot, process and WebSocket request answered, every greedy one failed alone. Memory at rest stays at 7 to 23 MB |
 | Before this change, 128 MB | killed by four 80 MB requests |
 | Smallest container that starts and serves | 28 MB. At 27 MB it refuses with `KS_MEMORY_BUDGET`. With less kept back, 24 MB was killed after 5 to 8 rounds |
-| Instructions, [profiler](../tools/pr_profile.py) | check +3.2% and +4.3%, run +1.4% and +2.4%. The gate is 10% |
-| Production CLI, x64 musl | 2,868,528 to 2,922,320 bytes of 3,000,000 |
+| Instructions, [profiler](../tools/pr_profile.py) | check +4.3% and +6.2%, run +0.5% and +1.7%. The gate is 10% |
+| Production CLI, x64 musl | 2,894,928 to 2,917,200 bytes of 3,000,000. The glibc build shrinks, since it no longer carries [unwind tables](../docs/performance.md#trimming-the-cli-without-slowing-it) |
 
 | Found by review, now a regression in `tests/memory.rs` or `memory::tests` | Fix |
 | --- | --- |

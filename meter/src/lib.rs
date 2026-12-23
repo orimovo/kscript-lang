@@ -199,17 +199,38 @@ pub fn buffers(socket: i32, bytes: usize) {
     }
 }
 
+/// What a block takes, with its header. The allocator knows, so whoever frees
+/// one need not say: that alone makes a program much smaller.
+#[inline(always)]
+fn block(block: *mut u8, layout: usize) -> isize {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        unsafe extern "C" {
+            #[cfg_attr(target_os = "macos", link_name = "malloc_size")]
+            fn malloc_usable_size(block: *mut u8) -> usize;
+        }
+        let _ = layout;
+        // SAFETY: `block` is one of the system allocator's that is not freed
+        // yet, and the function only reads what the allocator noted about it.
+        unsafe { malloc_usable_size(block) }.wrapping_add(HEADER) as isize
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = block;
+        layout.wrapping_add(HEADER) as isize
+    }
+}
+
 pub struct Meter;
 
 impl Meter {
-    // A block's size is at most `isize::MAX`. Wrapping keeps even a wrong one
-    // from panicking inside the allocator.
+    // Wrapping keeps even a wrong size from panicking inside the allocator.
     #[inline(always)]
-    fn took(block: *mut u8, size: usize) -> *mut u8 {
-        if !block.is_null() {
-            COUNT.with(|count| count.add(size.wrapping_add(HEADER) as isize));
+    fn took(new: *mut u8, size: usize) -> *mut u8 {
+        if !new.is_null() {
+            COUNT.with(|count| count.add(block(new, size)));
         }
-        block
+        new
     }
 }
 
@@ -217,143 +238,40 @@ impl Meter {
 // its result unchanged, so `System` upholds the contract of `GlobalAlloc` as
 // long as the caller does. Counting touches one thread-local without a
 // destructor and three atomics: it neither allocates nor panics.
+//
+// None is inlined: each is used in thousands of places.
 unsafe impl GlobalAlloc for Meter {
-    #[inline]
+    #[inline(never)]
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         // SAFETY: the caller's guarantees for `layout` are those of `System`.
         Self::took(unsafe { System.alloc(layout) }, layout.size())
     }
 
-    #[inline]
+    #[inline(never)]
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         // SAFETY: as in `alloc`.
         Self::took(unsafe { System.alloc_zeroed(layout) }, layout.size())
     }
 
-    #[inline]
-    unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
-        // SAFETY: `block` came from `System`, through this type, with `layout`.
-        unsafe { System.dealloc(block, layout) };
-        COUNT.with(|count| count.add((layout.size().wrapping_add(HEADER) as isize).wrapping_neg()));
+    #[inline(never)]
+    unsafe fn dealloc(&self, old: *mut u8, layout: Layout) {
+        COUNT.with(|count| count.add(block(old, layout.size()).wrapping_neg()));
+        // SAFETY: `old` came from `System`, through this type, with `layout`.
+        unsafe { System.dealloc(old, layout) };
     }
 
-    #[inline]
-    unsafe fn realloc(&self, block: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+    #[inline(never)]
+    unsafe fn realloc(&self, old: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        let before = block(old, layout.size());
         // SAFETY: as in `dealloc`, and the caller vouches for `size`.
-        let moved = unsafe { System.realloc(block, layout, size) };
+        let new = unsafe { System.realloc(old, layout, size) };
         // On failure the old block is still there.
-        if !moved.is_null() {
-            COUNT.with(|count| count.add((size as isize).wrapping_sub(layout.size() as isize)));
+        if !new.is_null() {
+            COUNT.with(|count| count.add(block(new, size).wrapping_sub(before)));
         }
-        moved
+        new
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::{Mutex, MutexGuard};
-
-    #[global_allocator]
-    static METER: Meter = Meter;
-
-    // The totals belong to the process, so one test at a time.
-    static ONE: Mutex<()> = Mutex::new(());
-    fn alone() -> MutexGuard<'static, ()> {
-        ONE.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    fn taken<T>(work: impl FnOnce() -> T) -> (T, isize) {
-        let before = left();
-        let value = work();
-        (value, before - left())
-    }
-
-    #[test]
-    fn a_block_is_charged_while_it_lives() {
-        let _alone = alone();
-        let (block, cost) = taken(|| Vec::<u8>::with_capacity(1000));
-        assert_eq!(cost, 1016);
-        assert_eq!(taken(|| drop(block)).1, -1016);
-        let (block, cost) = taken(|| vec![0u64; 100]);
-        assert_eq!(cost, 816);
-        assert_eq!(taken(|| drop(block)).1, -816);
-    }
-
-    #[test]
-    fn a_resized_block_is_charged_its_new_size() {
-        let _alone = alone();
-        let (mut block, _) = taken(|| Vec::<u8>::with_capacity(100));
-        assert_eq!(taken(|| block.reserve_exact(5000)).1, 4900);
-        block.push(1);
-        assert_eq!(taken(|| block.shrink_to_fit()).1, -4999);
-        assert_eq!(block, [1]);
-    }
-
-    const BIG: isize = 1 << 24;
-
-    #[test]
-    fn the_total_is_right_whichever_thread_frees() {
-        let _alone = alone();
-        let (before, _) = held();
-        for _ in 0..20 {
-            let block = std::thread::spawn(|| Vec::<u8>::with_capacity(BIG as usize))
-                .join()
-                .unwrap();
-            assert!(held().0 - before > BIG / 2);
-            drop(block);
-        }
-        assert!((held().0 - before).abs() < 1 << 20);
-    }
-
-    #[test]
-    fn a_run_is_told_when_the_process_holds_too_much() {
-        let _alone = alone();
-        ceiling(held().0 + BIG);
-        begin(8 * BIG, 1024);
-        let start = left();
-        let small = vec![1u8; 4096];
-        assert!(left() > 0);
-        let large = vec![1u8; 2 * BIG as usize];
-        assert!(left() < 0);
-        settle();
-        assert!(left() > 0);
-        // Only what it took is gone.
-        let net = start - left();
-        assert_eq!(net, 4096 + 2 * BIG + 32);
-        assert_eq!(held().1, net, "flushed");
-        drop((small, large));
-        ceiling(isize::MAX);
-        settle();
-        end(start - left());
-        assert_eq!(held().1, 0);
-    }
-
-    #[test]
-    fn adopted_bytes_belong_to_the_run_alone() {
-        let _alone = alone();
-        begin(0, 1024);
-        let before = held().0;
-        adopt(100);
-        assert_eq!((left(), held().1), (-100, 100));
-        adopt(-100);
-        assert_eq!(left(), 0);
-        assert!((held().0 - before).abs() < 1 << 16);
-        end(0);
-        // Outside a run there is nothing to move.
-        assert_eq!(taken(|| adopt(5)).1, 0);
-    }
-
-    #[test]
-    fn a_run_that_frees_much_asks_again() {
-        let _alone = alone();
-        ceiling(isize::MAX);
-        begin(8 * BIG, 1024);
-        let start = left();
-        drop(vec![1u8; BIG as usize]);
-        assert!(left() <= LOOK);
-        settle();
-        assert_eq!(left(), start);
-        end(0);
-    }
-}
+mod tests;
