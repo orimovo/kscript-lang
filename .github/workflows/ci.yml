@@ -184,6 +184,30 @@ jobs:
       - name: Check synthetic site migrations on VM and standalone
         if: runner.os == 'Linux'
         run: python3 -B tests/compatibility/migration.py --kscript target/release/kscript
+      - name: Install the instruction profiler
+        if: runner.os == 'Linux'
+        run: |
+          if ! command -v valgrind >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends valgrind
+          fi
+          valgrind --version
+      - name: Check how the cost of each operation grows in built applications
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p target/growth
+          python3 -B tools/growth.py --kscript target/release/kscript --json target/growth/growth.json
+      - name: Compare deployed web applications with their baseline
+        if: runner.os == 'Linux' && !cancelled()
+        run: python3 -B tools/deployed.py --kscript target/release/kscript --json target/growth/deployed.json
+      - name: Save the growth figures including failed comparisons
+        if: runner.os == 'Linux' && !cancelled() && hashFiles('target/growth/*.json') != ''
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: growth
+          path: target/growth/
+          if-no-files-found: error
+          retention-days: 14
       - name: Package developer tools
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist
       - name: Install prebuilt archives without build tools
