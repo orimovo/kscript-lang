@@ -45,6 +45,8 @@ The native emitter recognises straight-line assignments of up to 24 operations a
 
 KScript currently has immutable lists and maps. The [shared handle](../src/gc.rs) uses reference counting. Copying a handle, passing a list into a function and returning it all preserve the underlying object. Dropping the last handle frees it and releases its children. Text uses ordinary owned strings. Numbers and booleans are inline values. No script has to trigger collection.
 
+A [raised worker](security.md#value-limits-for-a-worker) also counts live bytes. [`caps.rs`](../src/caps.rs) keeps the process totals and each shared collection stores the weight it added, so dropping it gives back the same amount. An in-place write adjusts the weight. Text counts only in a raised worker. This is accounting in safe code: a custom allocator would measure exactly but needs `unsafe`, which the crate forbids. A program without host calls uses [fixed limits](../src/caps_fixed.rs) and pays nothing.
+
 ```kscript
 var saved = []
 if true {

@@ -104,6 +104,9 @@ pub struct Program {
     pub rules: Vec<crate::refinement::Rule>,
     #[cfg(feature = "host")]
     pub ahead: Ahead,
+    /// Raised only by the application's manifest, for its own entry.
+    #[cfg(feature = "host")]
+    pub caps: Option<crate::caps::Caps>,
 }
 /// How a helper thread runs an entry of this program, if a block has any.
 #[cfg(feature = "host")]

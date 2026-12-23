@@ -269,6 +269,46 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
     digest(source) == expected
 }
 
+// One entry of the root manifest's `workers` object. Memory is always stated,
+// and one of the caps it pays for.
+#[cfg(feature = "host")]
+fn caps(limits: &Value) -> Option<crate::caps::Caps> {
+    let fields = limits.as_object().filter(|f| f.len() > 1)?;
+    let mut caps = [crate::values::MAX_ITEMS, crate::values::MAX_BYTES, 0];
+    for (key, value) in fields {
+        let (at, unit) = match key.as_str() {
+            "items" => (0, 1),
+            "textMiB" => (1, 1 << 20),
+            "memoryMiB" => (2, 1 << 20),
+            _ => return None,
+        };
+        caps[at] = usize::try_from(value.as_u64()?).ok()?.checked_mul(unit)?;
+    }
+    crate::caps::valid(&caps).then_some(caps)
+}
+
+/// The raised caps of a program, if the application's own manifest names its
+/// entry. Importing a worker's file raises nothing.
+#[cfg(feature = "host")]
+pub(crate) fn worker_caps(modules: &[Module]) -> Option<crate::caps::Caps> {
+    let entry = &modules[0];
+    let file = entry.path.file_name()?.to_str()?;
+    caps(entry.manifest.as_ref()?["workers"].get(file)?)
+}
+
+// Whether the lock already allows this much of a worker's limit.
+fn allowed(grant: &str, had: &BTreeSet<String>) -> bool {
+    let split = |s: &str| {
+        let (limit, n) = s.strip_prefix("workers.")?.rsplit_once(':')?;
+        Some((limit.to_owned(), n.parse::<u64>().ok()?))
+    };
+    split(grant).is_some_and(|(limit, n)| {
+        had.iter()
+            .filter_map(|s| split(s))
+            .any(|(other, most)| other == limit && n <= most)
+    })
+}
+
 // The root manifest's `http` object. Every entry is an exact value the
 // reviewed HTTP adapter may emit beyond its strict defaults.
 #[cfg(feature = "host")]
@@ -1193,11 +1233,13 @@ impl Package {
                         | "capabilities"
                         | "commands"
                         | "http"
+                        | "workers"
                         | "kscript"
                 )
             })
             || member_count(text) != member_count(&data.to_string())
-            || (!cfg!(feature = "host") && fields.contains_key("http"))
+            || (!cfg!(feature = "host")
+                && (fields.contains_key("http") || fields.contains_key("workers")))
             || (expected.is_some() && fields.contains_key("devDependencies"))
             || fields.get("capabilities").is_some_and(|v| v != &json!([]))
         {
@@ -1294,6 +1336,20 @@ impl Package {
                 return Err(manifest_error());
             }
             info["httpPolicy"] = policy.clone();
+        }
+        #[cfg(feature = "host")]
+        if let Some(workers) = fields.get("workers") {
+            // As above: a dependency can never raise its caller's limits.
+            let valid = workers.as_object().is_some_and(|w| {
+                (1..=32).contains(&w.len())
+                    && w.iter().all(|(file, limits)| {
+                        script_name(&json!(file)).is_some() && caps(limits).is_some()
+                    })
+            });
+            if expected.is_some() || !valid {
+                return Err(manifest_error());
+            }
+            info["workers"] = workers.clone();
         }
         self.manifest = Some(Rc::new(info));
         if expected.is_some() || fields.contains_key("version") {
@@ -5238,7 +5294,9 @@ pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
     let path = root.join(filename);
     let exists = lock_exists(&path)?;
     #[cfg(feature = "host")]
-    let required = required || modules.iter().any(|m| m.grants.any() || m.listen_access);
+    let required = required
+        || modules.iter().any(|m| m.grants.any() || m.listen_access)
+        || worker_caps(modules).is_some();
     if !write && !exists {
         if required {
             return Err(error(
@@ -5406,6 +5464,15 @@ pub fn lock_auto(modules: &[Module], locked: bool) -> Result<Value> {
                             .map(|v| format!("http.{key}:{v}")),
                     );
             }
+            #[cfg(feature = "host")]
+            for (worker, limits) in m["workers"].as_object().into_iter().flatten() {
+                for (key, n) in limits.as_object().into_iter().flatten() {
+                    by_name
+                        .entry("the application".to_owned())
+                        .or_default()
+                        .insert(format!("workers.{worker}.{key}:{n}"));
+                }
+            }
             let Some(name) = m["name"].as_str() else {
                 continue;
             };
@@ -5427,7 +5494,11 @@ pub fn lock_auto(modules: &[Module], locked: bool) -> Result<Value> {
     let (had, has) = (rights(old), rights(new));
     for (name, set) in &has {
         let empty = BTreeSet::new();
-        let added: Vec<_> = set.difference(had.get(name).unwrap_or(&empty)).collect();
+        let before = had.get(name).unwrap_or(&empty);
+        let added: Vec<_> = set
+            .difference(before)
+            .filter(|grant| !allowed(grant, before))
+            .collect();
         if !added.is_empty() {
             let mut e = drift(
                 if modules[0].dev {

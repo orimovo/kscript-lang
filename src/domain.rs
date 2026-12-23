@@ -1,7 +1,7 @@
 // Checked, pure domain values. Neither backend resolves names or opens sockets.
 use crate::{
     gc::Shared,
-    values::{MAX_BYTES, Text, Val},
+    values::{Text, Val},
     version::Version,
 };
 use std::{
@@ -300,7 +300,7 @@ impl Domain {
             }
             (Semver(v), "bump", [Str(part)]) => {
                 let next = v.bump(part)?;
-                if next.text.len() > MAX_BYTES {
+                if next.text.len() > crate::caps::bytes() {
                     return Err("KS_VALUE_LIMIT".into());
                 }
                 Native(Semver(Rc::new(next)))

@@ -278,6 +278,9 @@ pub(crate) fn join(
             strings: strings.iter().map(|s| (*s).into()).collect(),
             #[cfg(feature = "host")]
             ahead: Default::default(),
+            // The process holds them.
+            #[cfg(feature = "host")]
+            caps: None,
         };
         while !cancel.set() {
             let entry = next.fetch_add(1, Relaxed);

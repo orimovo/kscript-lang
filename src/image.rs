@@ -142,12 +142,32 @@ impl Encoder {
                 self.text(term)?;
             }
         }
+        // Read back only by the host runtime, which alone can raise a cap.
+        #[cfg(feature = "host")]
+        if hosted(program) {
+            for cap in program.caps.unwrap_or_default() {
+                self.usize(cap)?;
+            }
+        }
         (self.0.len() <= LIMIT).then_some(self.0)
     }
 }
 
+// Raised caps need a deadline, which only the host runtime takes.
+#[cfg(feature = "host")]
+fn hosted(program: &Program) -> bool {
+    program.caps.is_some()
+        || program
+            .bodies
+            .iter()
+            .flat_map(|b| &b.ops)
+            .any(|op| matches!(op, Op::Host(_)))
+}
+
 pub fn emit(program: &Program) -> crate::Result<Image> {
     let scalar = scalar_output(program);
+    #[cfg(feature = "host")]
+    let scalar = scalar && program.caps.is_none();
     let mut encoder = Encoder(Vec::new());
     let bytes = if scalar {
         // Keep literal-only executables independent of the VM decoder. Use
@@ -193,15 +213,6 @@ pub fn emit(program: &Program) -> crate::Result<Image> {
         bytes.ok_or_else(|| crate::diagnostic("KS_NATIVE_LIMIT", "Generated program too large"))?;
     let kind = Kind::Pure;
     #[cfg(feature = "host")]
-    let kind = if program
-        .bodies
-        .iter()
-        .flat_map(|b| &b.ops)
-        .any(|op| matches!(op, Op::Host(_)))
-    {
-        Kind::Host
-    } else {
-        kind
-    };
+    let kind = if hosted(program) { Kind::Host } else { kind };
     Ok(Image { kind, bytes })
 }

@@ -28,9 +28,16 @@ pub struct Shared<T, M = ()> {
     pub(crate) metadata: M,
 }
 
+/// Storage a value takes, for a worker with a memory bound.
+pub trait Weigh {
+    fn weigh(&self) -> usize;
+}
+
 #[derive(Debug)]
 struct Object<T> {
     value: T,
+    // What this object counts for in a raised worker. Zero in any other.
+    weight: Cell<usize>,
     // Rendered size, kept by index assignment. Zero means unknown.
     size: Cell<usize>,
     // Runtime provenance: `TAGGED` on a map a tagged enum's construction or
@@ -48,14 +55,17 @@ impl<T: PartialEq> PartialEq for Object<T> {
     }
 }
 
-impl<T: Clone> Clone for Object<T> {
+impl<T: Clone + Weigh> Clone for Object<T> {
     fn clone(&self) -> Self {
         record(|stats| {
             stats.created += 1;
             stats.peak_live = stats.peak_live.max(stats.live());
         });
+        crate::caps::need(self.weight.get());
+        let value = self.value.clone();
         Self {
-            value: self.value.clone(),
+            weight: hold(&value),
+            value,
             size: self.size.clone(),
             mark: self.mark.clone(),
             written: self.written.clone(),
@@ -63,10 +73,20 @@ impl<T: Clone> Clone for Object<T> {
     }
 }
 
-impl<T, M: Default> Shared<T, M> {
+fn hold<T: Weigh>(value: &T) -> Cell<usize> {
+    let mut weight = 0;
+    if crate::caps::raised() {
+        weight = value.weigh();
+        crate::caps::hold(weight);
+    }
+    Cell::new(weight)
+}
+
+impl<T: Weigh, M: Default> Shared<T, M> {
     pub fn new(value: T) -> Self {
         let handle = Self {
             value: Rc::new(Object {
+                weight: hold(&value),
                 value,
                 size: Cell::new(0),
                 mark: Cell::new(0),
@@ -89,7 +109,7 @@ impl<T, M> Deref for Shared<T, M> {
     }
 }
 
-impl<T: Clone, M> Shared<T, M> {
+impl<T: Clone + Weigh, M> Shared<T, M> {
     pub fn is_shared(&self) -> bool {
         Rc::strong_count(&self.value) > 1
     }
@@ -100,6 +120,23 @@ impl<T: Clone, M> Shared<T, M> {
         object.mark.set(0);
         object.written = None;
         &mut object.value
+    }
+
+    /// Fails unless a raised worker has room for a copy of this collection.
+    pub fn room(&self) -> Result<(), &'static str> {
+        crate::caps::fits(self.value.weight.get())
+    }
+
+    /// Count what one write in place added and removed.
+    pub fn reweigh(&self, added: usize, gone: usize) {
+        let weight = self.value.weight.get();
+        if weight != 0 {
+            crate::caps::hold(added);
+            // Never more than is counted, so the total cannot wrap.
+            let gone = gone.min(weight + added);
+            crate::caps::free(gone);
+            self.value.weight.set(weight + added - gone);
+        }
     }
 
     /// This map with the provenance mark set, copied first when shared.
@@ -161,6 +198,9 @@ impl<T: Clone, M> Shared<T, M> {
 impl<T> Drop for Object<T> {
     fn drop(&mut self) {
         record(|stats| stats.reclaimed += 1);
+        if self.weight.get() != 0 {
+            crate::caps::free(self.weight.get());
+        }
     }
 }
 
@@ -217,6 +257,17 @@ pub(crate) fn measure<E>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl Weigh for i32 {
+        fn weigh(&self) -> usize {
+            0
+        }
+    }
+    impl Weigh for Vec<Shared<i32>> {
+        fn weigh(&self) -> usize {
+            0
+        }
+    }
 
     #[test]
     fn aliases_keep_children_alive_and_runs_are_isolated() {

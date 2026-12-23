@@ -1,8 +1,10 @@
 //! Index and field assignment. Kept apart from `values` so a standalone program
 //! that never assigns under a binding does not carry it.
+use crate::caps;
 use crate::values::{
-    Discard, LIMIT, MAX_BYTES, MAX_ITEMS, Renderer, SECRET, Secrets,
+    Discard, LIMIT, Renderer, SECRET, Secrets,
     Val::{self, *},
+    key, loose, nodes,
 };
 
 impl Val {
@@ -12,17 +14,17 @@ impl Val {
         let mut target = Renderer {
             secrets: Secrets::Count,
             out: &mut out,
-            remaining: MAX_BYTES,
+            remaining: caps::rendered(),
             overflowed: false,
         };
         self.render(&mut target, depth)?;
-        Ok(MAX_BYTES - target.remaining)
+        Ok(caps::rendered() - target.remaining)
     }
 
     /// Measures, adding the walk to `cost`, including one that fails.
     fn charged(&self, depth: usize, cost: &mut usize) -> Result<usize, String> {
         let size = self.measure(depth);
-        *cost += size.as_ref().map_or(MAX_BYTES, |n| *n) / 16;
+        *cost += size.as_ref().map_or(caps::rendered(), |n| *n) / 16;
         size
     }
 
@@ -37,13 +39,13 @@ impl Val {
     ) -> Result<(), String> {
         // Check the whole path before measuring or writing any of it.
         let (mut at, mut removed, mut extra) = (&*self, None, 0);
-        for (depth, key) in keys.iter().enumerate() {
+        for (depth, name) in keys.iter().enumerate() {
             let last = depth + 1 == keys.len();
-            let next = match (at, key) {
+            let next = match (at, name) {
                 (List(xs), Int(n)) => {
                     let n = usize::try_from(*n).map_err(|_| "KS_INDEX")?;
                     if last && n == xs.len() {
-                        if n == MAX_ITEMS {
+                        if n == caps::items() {
                             return Err(LIMIT.into());
                         }
                         extra = if n == 0 { 0 } else { 2 };
@@ -58,7 +60,7 @@ impl Val {
                         if !last {
                             return Err("KS_KEY".into());
                         }
-                        if xs.len() == MAX_ITEMS {
+                        if xs.len() == caps::items() {
                             return Err(LIMIT.into());
                         }
                         extra = k.len() + if xs.is_empty() { 2 } else { 4 };
@@ -90,15 +92,15 @@ impl Val {
             held
         };
         let total = (held + added + extra).saturating_sub(removed);
-        if total > MAX_BYTES {
+        if total > caps::rendered() {
             return Err(LIMIT.into());
         }
         let mut at = self;
         let mut size = total;
         let mut value = Some(value);
-        for (depth, key) in keys.iter().enumerate() {
+        for (depth, name) in keys.iter().enumerate() {
             let last = depth + 1 == keys.len();
-            match (at, key) {
+            match (at, name) {
                 (List(xs), Int(n)) => {
                     let n = *n as usize;
                     if xs.is_shared() {
@@ -106,16 +108,21 @@ impl Val {
                     }
                     xs.make_mut();
                     xs.size().set(size);
-                    let items = xs.make_mut();
                     if last {
+                        let items = xs.make_mut();
                         let value = value.take().ok_or("KS_STACK")?;
+                        let before = items.capacity();
+                        let gone = items.get(n).map_or(0, loose);
                         match items.get_mut(n) {
                             Some(slot) => *slot = covered(slot, value),
                             None => items.push(value),
                         }
+                        let grown = (items.capacity() - before) * size_of::<Val>();
+                        let added = grown + loose(&items[n]);
+                        xs.reweigh(added, gone);
                         break;
                     }
-                    at = &mut items[n];
+                    at = &mut xs.make_mut()[n];
                 }
                 (Map(xs), Str(k)) => {
                     if xs.is_shared() {
@@ -123,17 +130,22 @@ impl Val {
                     }
                     xs.make_mut();
                     xs.size().set(size);
-                    let items = xs.make_mut();
                     if last {
+                        let items = xs.make_mut();
                         let value = value.take().ok_or("KS_STACK")?;
                         let value = match items.get(&**k) {
                             Some(old) => covered(old, value),
                             None => value,
                         };
-                        items.insert(k.to_string(), value);
+                        let (before, mut added) = (items.len(), loose(&value));
+                        let gone = items.insert(k.to_string(), value).as_ref().map_or(0, loose);
+                        if items.len() > before {
+                            added += key(k) + nodes(before + 1) - nodes(before);
+                        }
+                        xs.reweigh(added, gone);
                         break;
                     }
-                    at = items.get_mut(&**k).ok_or("KS_KEY")?;
+                    at = xs.make_mut().get_mut(&**k).ok_or("KS_KEY")?;
                 }
                 _ => return Err("KS_INDEX".into()),
             }

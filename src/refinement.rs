@@ -440,6 +440,9 @@ impl Rule {
                 // Preserve aliases to the original map. Only allocate a new
                 // map when conversion changes a field's representation.
                 if !checked.unchanged(raw) {
+                    if copy.is_none() {
+                        items.room()?;
+                    }
                     copy.get_or_insert_with(|| (**items).clone())
                         .insert(key.clone(), checked);
                 }

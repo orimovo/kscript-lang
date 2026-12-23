@@ -2379,6 +2379,10 @@ fn compile_with_root(
         own.push(modules[deferred.module].is_local());
         cx.program.bodies.push(deferred.body);
     }
+    #[cfg(feature = "host")]
+    {
+        cx.program.caps = crate::modules::worker_caps(modules);
+    }
     Ok(Compiled {
         program: cx.program,
         notes: cx.notes,

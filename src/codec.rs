@@ -1,10 +1,7 @@
 //! Bounded JSON (RFC 8259), unpadded base64url, a seeded generator and the maths
 //! it needs. Std alone, because standalone programs compile this file with
 //! `rustc`.
-use crate::{
-    gc::Shared,
-    values::{MAX_BYTES, MAX_ITEMS, Val},
-};
+use crate::{gc::Shared, values::Val};
 use std::collections::BTreeMap;
 
 const MAX_DEPTH: usize = 64;
@@ -102,7 +99,7 @@ fn selected(value: &Val, names: &[Val], out: &mut String, depth: usize) -> Resul
                 quote(key, out);
                 out.push(':');
                 encode(item, out, depth + 1, false)?;
-                if out.len() > MAX_BYTES {
+                if out.len() > crate::caps::bytes() {
                     return Err("KS_VALUE_LIMIT".into());
                 }
             }
@@ -110,7 +107,7 @@ fn selected(value: &Val, names: &[Val], out: &mut String, depth: usize) -> Resul
         }
         other => encode(other, out, depth, false)?,
     }
-    if out.len() > MAX_BYTES {
+    if out.len() > crate::caps::bytes() {
         return Err("KS_VALUE_LIMIT".into());
     }
     Ok(())
@@ -261,7 +258,7 @@ fn draw(generator: &str, name: &str, args: &[Val]) -> Option<Val> {
 }
 
 fn to_base64(bytes: &[u8]) -> Result<Val, String> {
-    if bytes.len().div_ceil(3) * 4 > MAX_BYTES {
+    if bytes.len().div_ceil(3) * 4 > crate::caps::bytes() {
         return Err("KS_VALUE_LIMIT".into());
     }
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
@@ -351,7 +348,7 @@ fn encode(value: &Val, out: &mut String, depth: usize, shown: bool) -> Result<()
         _ => quote(&value.checked_text()?, out),
     }
     // Checked after every value: shared subtrees cannot expand without bound.
-    if out.len() > MAX_BYTES {
+    if out.len() > crate::caps::bytes() {
         return Err("KS_VALUE_LIMIT".into());
     }
     Ok(())
@@ -374,7 +371,7 @@ fn quote(text: &str, out: &mut String) {
 }
 
 fn parse(text: &str) -> Option<Val> {
-    if text.len() > MAX_BYTES {
+    if text.len() > crate::caps::bytes() {
         return None;
     }
     let mut parser = Parser {
@@ -425,7 +422,7 @@ impl Parser<'_> {
                 let mut items = Vec::new();
                 self.space();
                 while !self.eat(b']') {
-                    if !items.is_empty() && !self.eat(b',') || items.len() == MAX_ITEMS {
+                    if !items.is_empty() && !self.eat(b',') || items.len() == crate::caps::items() {
                         return None;
                     }
                     items.push(self.value(depth + 1)?);
@@ -438,10 +435,13 @@ impl Parser<'_> {
                 let mut items = BTreeMap::new();
                 self.space();
                 while !self.eat(b'}') {
-                    if !items.is_empty() && !self.eat(b',') || items.len() == MAX_ITEMS {
+                    if !items.is_empty() && !self.eat(b',') || items.len() == crate::caps::items() {
                         return None;
                     }
                     self.space();
+                    if items.len() % 1024 == 1023 {
+                        crate::caps::need(crate::values::nodes(items.len()));
+                    }
                     let key = self.string()?;
                     self.space();
                     if !self.eat(b':') {

@@ -1,5 +1,6 @@
 // Shared by the VM and generated programs. As with the copy prototype, roots
 // must be trusted and stationary. Path checks cannot prevent concurrent swaps.
+use crate::caps::Caps;
 use crate::values::{MAX_BYTES, Val};
 use std::{
     cell::RefCell,
@@ -20,6 +21,9 @@ const MAX_RUN_SECONDS: u64 = 900;
 const MAX_PROCESS_MS: u64 = MAX_RUN_SECONDS * 1000;
 // The largest step budget an operator can set.
 const MAX_RUN_STEPS: u64 = 4_000_000_000;
+// One operation of a worker with raised caps may finish this long after its
+// deadline. Then the process ends.
+const OVERRUN: Duration = Duration::from_secs(10);
 const DENIED: &str = "KS_GRANT";
 // A helper thread was told to stop. No program sees this.
 const STOPPED: &str = "KS_CANCELLED";
@@ -212,6 +216,7 @@ pub fn check_deadline() -> Checked<()> {
             .min()
             .map_or(Ok(()), check)
     })?;
+    crate::caps::check()?;
     if crate::ahead::stopped() {
         return Err(STOPPED);
     }
@@ -339,20 +344,27 @@ fn worker<T, E>(
     }
 }
 
+#[cfg(test)]
 pub fn configure(flags: &[String]) -> Result<(), String> {
-    configure_host(flags, false)
+    configure_host(flags, false, None)
+}
+
+/// As `configure`, for a program whose caps its application's manifest raised.
+pub fn configure_worker(flags: &[String], caps: Option<Caps>) -> Result<(), String> {
+    configure_host(flags, false, caps)
 }
 
 // The serve subcommand, or a plain run of an entry whose locked manifest
 // delegates listen, grants the default loopback listener.
 // A run or standalone program still needs both --serve and a listener.
 pub fn configure_serve(flags: &[String]) -> Result<(), String> {
-    configure_host(flags, true)
+    configure_host(flags, true, None)
 }
 
 // A failed configuration must revoke all rights and close any old sockets.
-fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
+fn configure_host(flags: &[String], serve_command: bool, caps: Option<Caps>) -> Result<(), String> {
     HOST.set(Host::default());
+    crate::caps::set(None);
     let mut host = Host {
         serve: serve_command,
         announce_http: serve_command,
@@ -466,6 +478,21 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
         || (host.steps.is_some() && host.until.is_none())
     {
         return Err(DENIED.into());
+    }
+    if let Some(caps) = caps {
+        // The deadline also proves that nothing here can listen.
+        let until = host
+            .until
+            .filter(|_| crate::caps::valid(&caps))
+            .ok_or(DENIED)?;
+        // A step can take long on values this large, so do not wait for one.
+        std::thread::Builder::new()
+            .spawn(move || {
+                std::thread::sleep((until + OVERRUN).saturating_duration_since(Instant::now()));
+                crate::caps::stop("KS_TIMEOUT")
+            })
+            .map_err(|_| "KS_RESOURCE_LIMIT")?;
+        crate::caps::set(Some(caps));
     }
     HOST.set(host);
     Ok(())

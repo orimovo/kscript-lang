@@ -6,6 +6,8 @@ mod ahead;
 mod arm;
 mod assign;
 mod backend;
+#[cfg_attr(not(feature = "host"), path = "caps_fixed.rs")]
+mod caps;
 #[cfg(any(feature = "lsp", feature = "mcp", feature = "host"))]
 mod catalogue;
 #[cfg(feature = "ide")]
@@ -393,6 +395,7 @@ fn command(
     // that never calls receive still runs and exits as before.
     #[cfg(feature = "host")]
     let serves = action == "run"
+        && compiled.program.caps.is_none()
         && !extra
             .iter()
             .any(|s| s == "--serve" || s.starts_with("--listen") || s == "--gc-stats")
@@ -400,8 +403,9 @@ fn command(
         && web_entry(&modules);
     #[cfg(feature = "host")]
     let extra = if action == "run"
-        && extra != ["--gc-stats"]
-        && (extra.iter().any(|flag| system::budget_flag(flag))
+        && (extra != ["--gc-stats"] || compiled.program.caps.is_some())
+        && (compiled.program.caps.is_some()
+            || extra.iter().any(|flag| system::budget_flag(flag))
             || compiled
                 .program
                 .bodies
@@ -411,7 +415,7 @@ fn command(
         if serves {
             system::configure_serve(extra)
         } else {
-            system::configure(extra)
+            system::configure_worker(extra, compiled.program.caps)
         }
         .map_err(|code| failure(&code))?;
         &extra[..0]
@@ -428,6 +432,8 @@ fn command(
                 slots,
                 rules,
                 ahead,
+                // Never raised where several workers serve.
+                caps: _,
             } = &compiled.program;
             // Rc literals belong to one thread. Borrow their immutable text
             // across the scope and materialize a local pool once per worker.
@@ -445,6 +451,7 @@ fn command(
                         rules: rules.clone(),
                         strings: literals.iter().map(|s| (*s).into()).collect(),
                         ahead: ahead.clone(),
+                        caps: None,
                     };
                     move || program.run()
                 },
@@ -464,6 +471,12 @@ fn command(
         "bytecode" => Ok(compiled.disassemble()),
         #[cfg(feature = "host")]
         "serve" => {
+            if compiled.program.caps.is_some() {
+                return Err(diagnostic(
+                    "KS_GRANT",
+                    "This entry is a worker in kscript.json. Serve another entry.",
+                ));
+            }
             system::configure_serve(extra).map_err(|code| {
                 diagnostic(
                     &code,

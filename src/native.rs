@@ -215,16 +215,28 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             }"#
     };
     writeln!(source, "pub mod slots {{\n{slots}\n}}").unwrap();
+    // Only a program that takes run flags can have its caps raised.
+    #[cfg(not(feature = "host"))]
+    let caps = include_str!("caps_fixed.rs");
+    #[cfg(feature = "host")]
+    let hosted = program.caps.is_some()
+        || program
+            .bodies
+            .iter()
+            .any(|body| body.ops.iter().any(|op| matches!(op, Op::Host(_))));
+    #[cfg(feature = "host")]
+    let caps = if hosted {
+        include_str!("caps.rs")
+    } else {
+        include_str!("caps_fixed.rs")
+    };
+    writeln!(source, "mod caps {{\n{caps}\n}}").unwrap();
     #[cfg(not(feature = "host"))]
     let setup = "";
     #[cfg(feature = "host")]
-    let mut setup = "";
+    let mut setup = String::new();
     #[cfg(feature = "host")]
-    if program
-        .bodies
-        .iter()
-        .any(|body| body.ops.iter().any(|op| matches!(op, Op::Host(_))))
-    {
+    if hosted {
         let uses = |name: &str| {
             program
                 .bodies
@@ -313,7 +325,10 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             runtime_source(include_str!("system.rs"))
         )
         .unwrap();
-        setup = r#"if let Err(code) = system::configure(&std::env::args().skip(1).collect::<Vec<_>>()) { eprintln!("{code}"); std::process::exit(3); }"#;
+        setup = format!(
+            r#"if let Err(code) = system::configure_worker(&std::env::args().skip(1).collect::<Vec<_>>(), {:?}) {{ eprintln!("{{code}}"); std::process::exit(3); }}"#,
+            program.caps
+        );
     }
     if setup.is_empty() {
         writeln!(source, "mod cycle {{\n{}\n}}", include_str!("vm/cycle.rs")).unwrap();

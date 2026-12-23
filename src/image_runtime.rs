@@ -5,6 +5,8 @@
 #[cfg(feature = "host")]
 mod ahead;
 mod assign;
+#[cfg_attr(not(feature = "host"), path = "caps_fixed.rs")]
+mod caps;
 mod codec;
 #[cfg(feature = "host")]
 mod connect;
@@ -133,6 +135,11 @@ impl Input {
                     .filter(|terms| image_codec::checks(terms))?,
             })
         })?;
+        #[cfg(feature = "host")]
+        let caps = match [self.usize()?, self.usize()?, self.usize()?] {
+            [0, 0, 0] => None,
+            caps => Some(caps),
+        };
         // A mapping flag needs a string base and normalised rule values.
         let mapped = rules.iter().all(|r: &Rule| {
             r.fold == 0 && r.pattern.is_none()
@@ -145,6 +152,8 @@ impl Input {
             rules,
             #[cfg(feature = "host")]
             ahead: Default::default(),
+            #[cfg(feature = "host")]
+            caps,
         })
     }
 }
@@ -158,7 +167,8 @@ pub fn start(bytes: &'static [u8]) {
     launch(|| program.run());
     #[cfg(feature = "host")]
     {
-        if let Err(code) = system::configure(&std::env::args().skip(1).collect::<Vec<_>>()) {
+        let flags: Vec<_> = std::env::args().skip(1).collect();
+        if let Err(code) = system::configure_worker(&flags, program.caps) {
             eprintln!("{code}");
             std::process::exit(3);
         }

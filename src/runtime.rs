@@ -404,6 +404,7 @@ fn read(
     let mut unknown = vec![];
     let value = match value {
         Val::Map(data) => {
+            data.room()?;
             let declared = map.fields.iter().filter(|(f, _)| !f.starts_with('#'));
             let mut fields = ordered(declared.filter_map(|(field, key)| {
                 // A supplied private field is refused, never dropped.
@@ -548,6 +549,7 @@ fn written(value: Val, table: &str, rules: &[crate::refinement::Rule]) -> Result
         Val::Hidden(_) => return Err("KS_HIDDEN".into()),
         _ => return Err("KS_TYPE".into()),
     };
+    data.room()?;
     let declared = map
         .fields
         .iter()

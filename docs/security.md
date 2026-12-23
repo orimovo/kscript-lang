@@ -192,7 +192,62 @@ A library that delegates HTTP calls to the reviewed adapter needs `"listen": tru
 
 Run `kscript serve` in a generated full-stack or API project. It serves plain HTTP on `127.0.0.1:8000`. No certificate, directory, process, provider or outbound connection is required. The file-backed web starter needs `kscript serve --read data`. Supply a file explicitly or use the project entry. To require a current lock append `--locked`. Use `--port 0` for an available port, or explicitly choose one listener. The server prints its URL after binding. The developer command warns when you opt in to public HTTP. Network observers can read or change plaintext traffic. Keep credentials off public HTTP and leave secure cookies and outbound certificate checks enabled.
 
-**Budgets for trusted workers.** The operator can bound a whole run with `kscript run worker.kscript --deadline SECONDS`, or with the same flag on a built program that has host calls. The value is 1 to 900. `--steps N` replaces the 50,000,000-step budget with up to 4,000,000,000. It needs `--deadline`, and each worker process has one budget for all the jobs it runs. The run fails with `KS_TIMEOUT` when it expires, and each host call still gets at most five seconds, except a [process with a longer `timeout:`](#process-time-limit), which the deadline still ends. Only the command line can set a budget: source, packages, libraries, `kscript.json` and the build cannot. `--serve`, `--workers` and listeners refuse it, so request handling keeps its five-second deadline. The clock is read between instructions, so one long built-in operation can overrun it. A run that finishes late still fails. A deployment command that you review, such as a container command, is your command line: check it for budget flags. A built program without host calls ignores its arguments. See the [budget regressions](../tests/budgets.rs).
+**Budgets for trusted workers.** The operator can bound a whole run with `kscript run worker.kscript --deadline SECONDS`, or with the same flag on a built program that has host calls. The value is 1 to 900. `--steps N` replaces the 50,000,000-step budget with up to 4,000,000,000. It needs `--deadline`, and each worker process has one budget for all the jobs it runs. The run fails with `KS_TIMEOUT` when it expires, and each host call still gets at most five seconds, except a [process with a longer `timeout:`](#process-time-limit), which the deadline still ends. Only the command line can set a time or step budget: source, packages, libraries, `kscript.json` and the build cannot. [Value limits](#value-limits-for-a-worker) are separate. `--serve`, `--workers` and listeners refuse it, so request handling keeps its five-second deadline. The clock is read between instructions, so one long built-in operation can overrun it. A run that finishes late still fails. A deployment command that you review, such as a container command, is your command line: check it for budget flags. A built program without host calls ignores its arguments. See the [budget regressions](../tests/budgets.rs).
+
+### Value limits for a worker
+
+One list or map holds 10,000 items and one text 1 MiB. The root application's `kscript.json` can raise that for one background worker, named by its entry file beside the manifest.
+
+```json
+{
+  "schemaVersion": 1,
+  "workers": {
+    "solve.kscript": {"items": 5000000, "textMiB": 8, "memoryMiB": 1024}
+  }
+}
+```
+
+```sh
+kscript lock solve.kscript
+kscript run solve.kscript --deadline 300 --locked
+```
+
+| Key | Least | Most, compiled in |
+|---|---|---|
+| `items` in one list or map | 10,000 | 8,388,608 |
+| `textMiB` in one text | 1 | 64 |
+| `memoryMiB` held by all values | 64 | 2,048 |
+
+`memoryMiB` is required, with at least one of the others. Anything else in the entry is `KS_MANIFEST`.
+
+| Case | Result |
+|---|---|
+| Another entry, or a program that imports the worker's file | Default limits |
+| `workers` in a dependency's manifest | `KS_MANIFEST` |
+| No lock | `KS_LOCK_MISSING` |
+| New or higher value | `KS_LOCK_DRIFT` until `kscript lock`. A lower one refreshes by itself, except with `--locked` |
+| No `--deadline` | `KS_GRANT`. `--steps` stays optional and 50,000,000 stays the default |
+| `--serve`, `--workers`, a listener or `kscript serve` | `KS_GRANT`, so no request or socket runs with raised limits |
+| Script code, package code, request data, a flag or an environment variable | Cannot set a limit |
+| `kscript build`, also `--fast` | The locked values are fixed into the program. It still needs `--deadline` at start |
+| A build without the `host` feature | Refuses the manifest as `KS_MANIFEST` |
+
+**Memory.** The bound counts what lists, maps and texts hold, so many small values count like one large value. Past it the run fails with `KS_MEMORY_LIMIT`. One operation can build many values before the next check, so the process stops at an eighth past the bound, with the code on stderr and exit status 3. A copy or a result list that cannot fit is refused before it is made. The count is an estimate and leaves out the process itself and an operation's temporary text, at most one `textMiB` each. Leave room for both in the container's memory limit.
+
+**Time.** The clock is also read inside operations on large values. A process still running ten seconds after its deadline is stopped with `KS_TIMEOUT`.
+
+**Leaving the program.** Raised limits apply only to values inside the worker. Everything that enters or leaves keeps its own limit, so read and write a large input in parts.
+
+| Boundary | Limit |
+|---|---|
+| File read or write, HTTP, Redis, process, standard input and output | 1 MiB each, as before |
+| Job payload, database and other service calls | 1 MiB a frame, as before |
+| State and slots | As before |
+| All output of `echo` | 1 MiB in total (`KS_RESOURCE_LIMIT`) |
+| `bytes` value | 1 MiB |
+| List written out in source | 10,000 items |
+
+`map`, `filter`, `sortBy` and `push` copy the list for each item they add. Build a large list by index instead: `items[i] = value`. See the [worker limit regressions](../tests/worker_limits.rs).
 
 Use `--listen 127.0.0.1:PORT` behind a reverse proxy. The separate `--listen-public IPV4:PORT` grant permits binding one explicit unicast address, or `0.0.0.0` for every IPv4 interface, including any added later. It serves plain HTTP, so use `0.0.0.0` only where the network limits who can connect, such as a container with no published port. It also accepts `NAME:PORT`, such as a Docker network alias: the name is resolved once at startup and must point at exactly one unicast IPv4 address of this machine, otherwise the server does not start. A name that resolves on two local networks is refused, so use an alias that exists on one. A handler receives a UTF-8 HTTP/1.1 request with bounded headers and a length-delimited body. A connection closes after its response. With `--serve`, idle time waiting for clients does not consume the five-second request deadline. Each connection gets fresh VM state and limits. One worker is the default. With `--serve --workers N`, 1 to 32 workers share one listener. Each worker has its own state, the same explicit grants and a separate per-request budget. With multiple workers, file, network and process effects require an accepted connection. Concurrency can multiply total memory and simultaneously exercise the same grants. Limit worker count, terminate TLS and throttle clients at the proxy. Grant only a directory containing intended public data.
 

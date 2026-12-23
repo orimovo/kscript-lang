@@ -297,6 +297,25 @@ enum Storage {
     Shared(Rc<str>),
     Static(&'static str),
     Joined(Joined),
+    Counted(Rc<Counted>),
+}
+
+// Text a raised worker holds, counted against its memory.
+#[derive(Debug, PartialEq)]
+struct Counted(Box<str>);
+
+impl Counted {
+    const EXTRA: usize = 64;
+
+    fn new(s: &str) -> Self {
+        crate::caps::hold(s.len() + Self::EXTRA);
+        Self(s.into())
+    }
+}
+impl Drop for Counted {
+    fn drop(&mut self) {
+        crate::caps::free(self.0.len() + Self::EXTRA);
+    }
 }
 
 // Long VM literals already have an interned allocation. Keep short values
@@ -313,6 +332,9 @@ impl From<&Rc<str>> for Text {
 impl From<&str> for Text {
     fn from(s: &str) -> Self {
         if s.len() > INLINE {
+            if crate::caps::raised() {
+                return Self(Storage::Counted(Rc::new(Counted::new(s))));
+            }
             return Self(Storage::Shared(s.into()));
         }
         let mut bytes = [0; INLINE];
@@ -329,7 +351,7 @@ impl From<String> for Text {
 
 impl Text {
     pub(crate) fn joined(s: &str) -> Self {
-        if s.len() <= INLINE || s.len() > JOIN_BYTES {
+        if s.len() <= INLINE || s.len() > JOIN_BYTES || crate::caps::raised() {
             return s.into();
         }
         let bytes = match SPARE.take() {
@@ -354,6 +376,7 @@ impl Text {
             Storage::Shared(s) => s.as_bytes(),
             Storage::Static(s) => s.as_bytes(),
             Storage::Joined(s) => &s.0,
+            Storage::Counted(s) => s.0.as_bytes(),
         }
     }
 
@@ -429,6 +452,7 @@ impl std::ops::Deref for Text {
             Storage::Shared(s) => s,
             Storage::Static(s) => s,
             Storage::Joined(s) => std::str::from_utf8(&s.0).expect("whole UTF-8 fragments"),
+            Storage::Counted(s) => &s.0,
         }
     }
 }
@@ -474,6 +498,41 @@ impl PartialEq for FunctionValue {
 
 type ValueResult = Result<Val, String>;
 use Val::*;
+
+// What a collection takes in a raised worker: rounded up to include the
+// allocator and part-full map nodes. Nested collections and text count
+// themselves. What cannot is counted here, once for each place it is held.
+const HEADER: usize = 112;
+const NODE: usize = 12 * (size_of::<String>() + size_of::<Val>());
+
+/// What `value` adds to the collection that holds it, besides its slot.
+pub(crate) fn loose(value: &Val) -> usize {
+    match value {
+        Hidden(v) => 64 + loose(v),
+        Bytes(b) => 32 + b.len(),
+        Native(Domain::Semver(v)) => 192 + 2 * v.text.len(),
+        Native(Domain::Hex(s) | Domain::Slug(s)) => 32 + s.len(),
+        _ => 0,
+    }
+}
+/// A map of this many entries, without its keys and values.
+pub(crate) fn nodes(len: usize) -> usize {
+    len.div_ceil(5) * NODE
+}
+/// A map key on the heap.
+pub(crate) fn key(text: &str) -> usize {
+    16 + text.len()
+}
+impl crate::gc::Weigh for Vec<Val> {
+    fn weigh(&self) -> usize {
+        HEADER + self.capacity() * size_of::<Val>() + self.iter().map(loose).sum::<usize>()
+    }
+}
+impl crate::gc::Weigh for BTreeMap<String, Val> {
+    fn weigh(&self) -> usize {
+        HEADER + nodes(self.len()) + self.iter().map(|(k, v)| key(k) + loose(v)).sum::<usize>()
+    }
+}
 
 pub(crate) const LIMIT: &str = "KS_VALUE_LIMIT";
 pub(crate) const SECRET: &str = "KS_HIDDEN";
@@ -638,7 +697,7 @@ fn uuid(raw: Text) -> Result<Text, &'static str> {
 }
 
 fn append(to: &mut String, s: &str) -> Result<(), &'static str> {
-    if s.len() > MAX_BYTES.saturating_sub(to.len()) {
+    if s.len() > crate::caps::bytes().saturating_sub(to.len()) {
         return Err(LIMIT);
     }
     to.push_str(s);
@@ -805,7 +864,7 @@ impl Val {
     }
 
     pub fn literal(text: &str) -> ValueResult {
-        if text.len() > MAX_BYTES {
+        if text.len() > crate::caps::bytes() {
             return Err(LIMIT.into());
         }
         match text {
@@ -875,7 +934,7 @@ impl Val {
             ("string", v @ (Email(_) | Path(_) | Money(..) | Duration(_))) => {
                 Ok(Str(v.checked_text()?.into()))
             }
-            (_, Str(s)) if s.len() > MAX_BYTES => Err(LIMIT.into()),
+            (_, Str(s)) if s.len() > crate::caps::bytes() => Err(LIMIT.into()),
             ("uuid", Str(s)) => Ok(Uuid(uuid(s)?)),
             (kind, Str(s)) if crate::domain::TYPES.contains(&kind) => {
                 Ok(Native(Domain::parse(kind, &s)?))
@@ -956,15 +1015,23 @@ impl Val {
         aggregate_limit: &str,
         secrets: Secrets,
     ) -> Result<(), String> {
+        // Counting makes no text, so it is held to the size of a collection.
+        let most = match secrets {
+            Secrets::Count => crate::caps::rendered(),
+            _ => crate::caps::bytes(),
+        };
         let mut target = Renderer {
             secrets,
             out,
-            remaining: MAX_BYTES,
+            remaining: most,
             overflowed: false,
         };
         self.render(&mut target, 0)?;
         if target.overflowed {
             return Err(aggregate_limit.into());
+        }
+        if most - target.remaining > 64 * 1024 {
+            crate::caps::poll()?;
         }
         Ok(())
     }
@@ -1041,7 +1108,7 @@ impl Val {
                 Ok(())
             }
             List(xs) => {
-                if xs.len() > MAX_ITEMS {
+                if xs.len() > crate::caps::items() {
                     return Err(LIMIT.into());
                 }
                 out.push("[")?;
@@ -1054,7 +1121,7 @@ impl Val {
                 out.push("]")
             }
             Map(xs) => {
-                if xs.len() > MAX_ITEMS {
+                if xs.len() > crate::caps::items() {
                     return Err(LIMIT.into());
                 }
                 out.push("{")?;
@@ -1179,6 +1246,8 @@ impl Val {
             }
             _ => {}
         }
+        self.poll_if_large()?;
+        right.poll_if_large()?;
         match op {
             "==" | "!=" | "===" | "!==" => {
                 let eq = if op.len() == 3 {
@@ -1229,9 +1298,10 @@ impl Val {
                 } else {
                     a.abs_diff(b).saturating_add(u64::from(op == "..="))
                 };
-                if count > MAX_ITEMS as u64 {
+                if count > crate::caps::items() as u64 {
                     return Err(LIMIT.into());
                 }
+                crate::caps::fits(count as usize * size_of::<Val>())?;
                 Ok(List(Shared::new(
                     (0..count as i64).map(|i| Int(a + i)).collect(),
                 )))
@@ -1429,6 +1499,16 @@ impl Val {
         }
     }
 
+    // Work on a large operand can outlast many steps, so it reads the clock.
+    fn poll_if_large(&self) -> Result<(), &'static str> {
+        match self {
+            List(xs) if xs.len() > 1024 => crate::caps::poll(),
+            Map(xs) if xs.len() > 1024 => crate::caps::poll(),
+            Str(s) if s.len() > 64 * 1024 => crate::caps::poll(),
+            _ => Ok(()),
+        }
+    }
+
     pub fn method(self, name: &str, args: &[Self]) -> ValueResult {
         let exposed = match &self {
             Hidden(_) => true,
@@ -1457,6 +1537,7 @@ impl Val {
         if exposed {
             return Err(SECRET.into());
         }
+        self.poll_if_large()?;
         if !accepts_method(self.ty(), name, args.len()) {
             // These keep their own table, so they pack separately.
             return crate::codec::method(&self, name, args);
@@ -1505,7 +1586,13 @@ impl Val {
             (Str(s), _, _) => text_method(s, name, args),
             (Bytes(b), _, _) => bytes_method(&b, name, args),
             (List(xs), _, _) => list_method(&xs, name, args),
-            (Map(xs), _, _) => map_method(&xs, name, args),
+            (Map(xs), _, _) => {
+                // These copy the map first.
+                if matches!(name, "set" | "remove" | "merge") {
+                    xs.room()?;
+                }
+                map_method(&xs, name, args)
+            }
             (Money(c, n), "split", [Int(p)]) if (1..=10000).contains(p) => Ok(List(Shared::new(
                 (0..*p)
                     .map(|i| {
@@ -1537,10 +1624,12 @@ pub fn ordered<K: Ord, V>(items: impl IntoIterator<Item = (K, V)>) -> BTreeMap<K
 }
 
 fn list(items: impl Iterator<Item = Val>) -> ValueResult {
-    let out: Vec<_> = items.take(MAX_ITEMS + 1).collect();
-    if out.len() > MAX_ITEMS {
+    let room = crate::caps::left() / size_of::<Val>();
+    let out: Vec<_> = items.take(crate::caps::items().min(room) + 1).collect();
+    if out.len() > crate::caps::items() {
         return Err(LIMIT.into());
     }
+    crate::caps::fits(size_of_val(&*out))?;
     Ok(List(Shared::new(out)))
 }
 
@@ -1575,7 +1664,7 @@ fn numbers(s: &str) -> ValueResult {
     let mut out = Vec::new();
     let mut cursor = 0;
     while let Some(offset) = s[cursor..].find(|c: char| c.is_ascii_digit()) {
-        if out.len() == MAX_ITEMS {
+        if out.len() == crate::caps::items() {
             return Err(LIMIT.into());
         }
         let first = cursor + offset;
@@ -1607,14 +1696,14 @@ fn words(text: &str) -> ValueResult {
             || !chars.peek().is_some_and(|(_, c)| c.is_alphanumeric()))
             && let Some(begin) = start.take()
         {
-            if out.len() == MAX_ITEMS {
+            if out.len() == crate::caps::items() {
                 return Err(LIMIT.into());
             }
             out.push(Str(text[begin..i].into()));
         }
     }
     if let Some(begin) = start {
-        if out.len() == MAX_ITEMS {
+        if out.len() == crate::caps::items() {
             return Err(LIMIT.into());
         }
         out.push(Str(text[begin..].into()));
@@ -1665,9 +1754,9 @@ fn rows(s: &str, name: &str) -> ValueResult {
         return Ok(List(Shared::new(out)));
     }
     if name == "grid" {
-        let mut remaining = MAX_ITEMS;
+        let mut remaining = crate::caps::items();
         for line in text.split('\n') {
-            if out.len() == MAX_ITEMS {
+            if out.len() == crate::caps::items() {
                 return Err(LIMIT.into());
             }
             remaining = remaining.checked_sub(line.chars().count()).ok_or(LIMIT)?;
@@ -1681,7 +1770,7 @@ fn rows(s: &str, name: &str) -> ValueResult {
             let end = pos + line.len();
             if pos > 0 && line.ends_with('\n') && line.trim_matches([' ', '\t', '\n']).is_empty() {
                 if start < pos {
-                    if out.len() == MAX_ITEMS {
+                    if out.len() == crate::caps::items() {
                         return Err(LIMIT.into());
                     }
                     out.push(Str(text[start..pos - 1].into()));
@@ -1690,7 +1779,7 @@ fn rows(s: &str, name: &str) -> ValueResult {
             }
             pos = end;
         }
-        if out.len() == MAX_ITEMS {
+        if out.len() == crate::caps::items() {
             return Err(LIMIT.into());
         }
         out.push(Str(text[start..].into()));
@@ -1783,11 +1872,14 @@ fn bytes_method(bytes: &[u8], name: &str, args: &[Val]) -> ValueResult {
 
 fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
     match (name, args) {
+        // `bytes` keeps its own cap, which no worker raises.
+        ("fromBase64", []) if s.as_bytes().len() / 4 * 3 > MAX_BYTES => Err(LIMIT.into()),
+        ("toBytes", []) if s.as_bytes().len() > MAX_BYTES => Err(LIMIT.into()),
         ("toBytes", []) => Ok(Bytes(s.as_bytes().into())),
         // Standard padded base64 with one spelling per value.
         ("fromBase64", []) => Ok(from_base64(s.as_bytes()).map_or(Null, |b| Bytes(b.into()))),
         ("utf8Bytes", []) => {
-            if s.as_bytes().len() > MAX_ITEMS {
+            if s.as_bytes().len() > crate::caps::items() {
                 return Err(LIMIT.into());
             }
             list(s.as_bytes().iter().map(|&b| Int(i64::from(b))))
@@ -1816,7 +1908,7 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
             } else {
                 s.to_lowercase()
             };
-            if out.len() > MAX_BYTES {
+            if out.len() > crate::caps::bytes() {
                 return Err(LIMIT.into());
             }
             Ok(Str(out.into()))
@@ -1891,7 +1983,7 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
             if s.is_empty() || *n == 0 {
                 return Ok(Str("".into()));
             }
-            if *n > (MAX_BYTES / s.len()) as i64 {
+            if *n > (crate::caps::bytes() / s.len()) as i64 {
                 return Err(LIMIT.into());
             }
             Ok(Str(s.repeat(*n as usize).into()))
@@ -1931,11 +2023,11 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
                 _ => '*',
             };
             let keep = match args.get(1) {
-                Some(Int(n)) => (*n).clamp(0, MAX_BYTES as i64) as usize,
+                Some(Int(n)) => (*n).clamp(0, crate::caps::bytes() as i64) as usize,
                 _ => 0,
             };
             let hidden = s.chars().count().saturating_sub(keep);
-            if hidden > MAX_BYTES / fill.len_utf8() {
+            if hidden > crate::caps::bytes() / fill.len_utf8() {
                 return Err(LIMIT.into());
             }
             let mut out = fill.to_string().repeat(hidden);
@@ -1950,11 +2042,11 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
 // Keep the first representative. Common's stable sort also preserves the
 // original order of ties. Unlike the set operations, unique uses ===.
 fn grouped(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
-    let mut count = MAX_ITEMS;
+    let mut count = crate::caps::items();
     let other: &[Val] = match (name, args) {
         ("common", []) | ("unique", []) => &[],
         ("common", [Int(n)]) if *n >= 0 => {
-            count = (*n).min(MAX_ITEMS as i64) as usize;
+            count = (*n).min(crate::caps::items() as i64) as usize;
             &[]
         }
         ("difference" | "intersect" | "union", [List(items)]) => items,
@@ -1962,7 +2054,18 @@ fn grouped(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
     };
     let mut groups: Vec<(&Val, usize)> = Vec::new();
     let extra = if name == "union" { other } else { &[] };
+    // Comparisons since the last read of the clock. These scans are quadratic.
+    let mut work = 0;
+    let mut tick = |scanned: usize| {
+        work += scanned + 1;
+        if work < 1 << 20 {
+            return Ok(());
+        }
+        work = 0;
+        crate::caps::poll()
+    };
     for item in xs.iter().chain(extra) {
+        tick(groups.len())?;
         if let Some((_, frequency)) = groups.iter_mut().find(|(key, _)| {
             if name == "unique" {
                 *key == item
@@ -1972,7 +2075,7 @@ fn grouped(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
         }) {
             *frequency += 1;
         } else {
-            if groups.len() == MAX_ITEMS {
+            if groups.len() == crate::caps::items() {
                 return Err(LIMIT.into());
             }
             groups.push((item, 1));
@@ -1981,7 +2084,14 @@ fn grouped(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
     match name {
         "common" => groups.sort_by_key(|(_, n)| std::cmp::Reverse(*n)),
         "difference" | "intersect" => {
-            groups.retain(|(key, _)| other.iter().any(|v| v.equals(key)) == (name == "intersect"))
+            let mut kept = Vec::new();
+            for group in &groups {
+                tick(other.len())?;
+                if other.iter().any(|v| v.equals(group.0)) == (name == "intersect") {
+                    kept.push(*group);
+                }
+            }
+            groups = kept;
         }
         _ => {}
     }
@@ -1996,11 +2106,11 @@ fn pluck(xs: &[Val], selector: &Val) -> ValueResult {
     match selector {
         Str(k) => list(xs.iter().map(|row| field(row, k))),
         List(keys) => {
-            if keys.len().saturating_mul(xs.len()) > MAX_ITEMS {
+            if keys.len().saturating_mul(xs.len()) > crate::caps::items() {
                 return Err(LIMIT.into());
             }
             let mut names = Vec::new();
-            let mut bytes = MAX_BYTES;
+            let mut bytes = crate::caps::rendered();
             for k in keys.iter() {
                 let Str(key) = k else {
                     return Err("KS_ARGUMENT".into());
@@ -2113,7 +2223,7 @@ fn list_method(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
         ("reverse", _) => list(xs.iter().rev().cloned()),
         ("remove", [x]) => list(xs.iter().filter(|v| !v.equals(x)).cloned()),
         ("insert", [Int(i), x]) => {
-            if xs.len() == MAX_ITEMS {
+            if xs.len() == crate::caps::items() {
                 return Err(LIMIT.into());
             }
             let mut copy = xs.to_vec();
@@ -2142,7 +2252,7 @@ fn list_method(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
             Ok(List(Shared::new(copy)))
         }
         ("chunk", [Int(n)]) => {
-            let size = (*n).clamp(1, MAX_ITEMS as i64) as usize;
+            let size = (*n).clamp(1, crate::caps::items() as i64) as usize;
             list(xs.chunks(size).map(|row| List(Shared::new(row.to_vec()))))
         }
         ("window", [Int(n)] | [Int(n), Int(_)]) => {
@@ -2159,9 +2269,9 @@ fn list_method(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
             let size = *n as usize;
             let windows = xs
                 .windows(size)
-                .step_by(step.min(MAX_ITEMS as i64) as usize);
+                .step_by(step.min(crate::caps::items() as i64) as usize);
             // The outer list alone does not bound the cost of overlapping rows.
-            if windows.len() > MAX_ITEMS / size {
+            if windows.len() > crate::caps::items() / size {
                 return Err(LIMIT.into());
             }
             list(windows.map(|w| List(Shared::new(w.to_vec()))))
@@ -2217,7 +2327,7 @@ fn map_method(xs: &BTreeMap<String, Val>, name: &str, args: &[Val]) -> ValueResu
             let mut set = |key: &str, value: &Val| -> Result<(), String> {
                 if !copy.contains_key(key) {
                     key_bytes = key_bytes.saturating_add(key.len());
-                    if copy.len() == MAX_ITEMS || key_bytes > MAX_BYTES {
+                    if copy.len() == crate::caps::items() || key_bytes > crate::caps::rendered() {
                         return Err(LIMIT.into());
                     }
                 }
