@@ -237,3 +237,51 @@ fn the_host_sends_a_whole_file() {
     assert!(read == [b"head", &data[..]].concat());
     std::fs::remove_file(path).unwrap();
 }
+
+/// A request that ends `short` bytes before its body does.
+fn post(address: std::net::SocketAddr, size: usize, short: usize) -> TcpStream {
+    let mut client = connect(address);
+    write!(client, "POST / HTTP/1.1\r\nContent-Length: {size}\r\n\r\n").unwrap();
+    client.write_all(&vec![b'a'; size - short]).unwrap();
+    client
+}
+
+#[test]
+fn a_whole_request_does_not_wait_for_unfinished_ones() {
+    let (sockets, address) = serve(16, 5);
+    sockets.lock().limits.share = 200_000;
+    let mut held: Vec<_> = (0..4).map(|_| post(address, 100_000, 1)).collect();
+    std::thread::sleep(Duration::from_millis(200));
+    let started = Instant::now();
+    let _whole = post(address, 150_000, 0);
+    let got = ready(&sockets, Duration::from_secs(3)).unwrap();
+    assert_eq!(got.remainder.len(), 150_000);
+    assert!(started.elapsed() < Duration::from_millis(900));
+    drop(got);
+    // What they sent before buys no time: some leave long before the deadline.
+    let mut reply = String::new();
+    let left = held.iter_mut().any(|client| {
+        reply.clear();
+        let _ = client.set_read_timeout(Some(Duration::from_millis(700)));
+        client.read_to_string(&mut reply).is_ok() && reply.starts_with("HTTP/1.1 408")
+    });
+    assert!(left);
+}
+
+#[test]
+fn a_client_does_not_pay_for_time_the_host_did_not_read() {
+    let (sockets, address) = serve(16, 5);
+    sockets.lock().limits.share = 100_000;
+    let clients: Vec<_> = (0..12)
+        .map(|_| std::thread::spawn(move || post(address, 300_000, 0)))
+        .collect();
+    // Workers are slow, so most wait far longer than a silent client may.
+    for _ in 0..clients.len() {
+        let got = ready(&sockets, Duration::from_secs(3)).expect("a whole request");
+        assert_eq!(got.remainder.len(), 300_000);
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    for client in clients {
+        client.join().unwrap();
+    }
+}

@@ -10,6 +10,7 @@ Unreleased, every profile that serves; runtime change, security-relevant, third 
 | Open sockets | Counted with requests | Counted beside them |
 | A program that fails before it answers | The connection closed | 500 without a body |
 | Data waiting in either direction | Up to 32 MB, whatever the budget | An eighth of the budget, at most 32 MB |
+| Waiting for a place, and replies the host sends | No such lists | 128 each, so all totals fit in 1024 descriptors |
 | Programs that wait with a delimiter of their own | Could change it between requests | One delimiter for the process, else `KS_STREAM` |
 
 | Measured | Result |

@@ -182,7 +182,19 @@ pub fn pools(count: usize) {
 /// Sets how much the system buffers in each direction for a socket, and for
 /// every connection it accepts later. It keeps up to twice this, and up to
 /// several megabytes for a slow client when nobody says.
-#[cfg(target_os = "linux")]
+///
+/// Only where these numbers are known to mean that. Elsewhere the system's own
+/// sizes stay.
+#[cfg(all(
+    target_os = "linux",
+    any(
+        target_arch = "x86",
+        target_arch = "x86_64",
+        target_arch = "arm",
+        target_arch = "aarch64",
+        target_arch = "riscv64"
+    )
+))]
 pub fn buffers(socket: i32, bytes: usize) {
     const SOL_SOCKET: i32 = 1;
     const SO_SNDBUF: i32 = 7;
@@ -198,6 +210,18 @@ pub fn buffers(socket: i32, bytes: usize) {
         unsafe { setsockopt(socket, SOL_SOCKET, name, &value, size_of::<i32>() as u32) };
     }
 }
+
+#[cfg(all(
+    target_os = "linux",
+    not(any(
+        target_arch = "x86",
+        target_arch = "x86_64",
+        target_arch = "arm",
+        target_arch = "aarch64",
+        target_arch = "riscv64"
+    ))
+))]
+pub fn buffers(_: i32, _: usize) {}
 
 /// What a block takes, with its header. The allocator knows, so whoever frees
 /// one need not say: that alone makes a program much smaller.
