@@ -319,3 +319,25 @@ Not reviewed: PostgreSQL, Linux and Windows, concurrent `link` calls, the real w
 | Checking many models with 32-part fields grows faster than their number: 21.7 s for 800, debug build | Open |
 
 Not reviewed: PostgreSQL, Linux and Windows, release builds of the CLI, the real web library, MCP and `describe` output.
+
+### MEMORY-1 · Memory budget and connections, security review · Open
+
+23 December · Compiler maintainers · PRs #267 to #269. An independent reviewer ran probes against a service on macOS.
+
+| Finding | State |
+| --- | --- |
+| Requests and messages that are not whole yet could delay whole ones when the room for received data is used up | Fixed: `a_whole_request_does_not_wait_for_unfinished_ones`, `a_client_does_not_pay_for_time_the_host_did_not_read`, `a_whole_message_does_not_wait_for_an_unfinished_one`, and `unfinished_bodies_leave_room_for_whole_ones` in `tests/attacks` |
+| While messages wait for a worker, a request that needs that memory failed instead of having room | Fixed: `a_request_has_room_while_messages_wait` |
+| The totals for connections could pass 1024 descriptors | Fixed, checked when it compiles |
+| Without a container limit, socket buffers of other programs in the same cgroup counted against the budget | Fixed: they count only where a limit is set |
+| Socket buffer sizes used numbers that some Linux processors give another meaning | Fixed: set only on x86, x86-64, 32 and 64-bit ARM and 64-bit RISC-V |
+| What waits for a worker or for its file was not all counted | Fixed: `whole_requests_count_until_a_worker_has_them`, `a_file_reply_keeps_room_for_its_next_part` |
+| Deadlines could give way to work that was ready | Fixed: `what_comes_after_the_deadline_is_too_late`, `a_parked_connection_past_its_time_is_not_let_in`, `a_reply_after_the_deadline_is_not_begun` |
+| A pause of the host counted against its clients | Fixed: `a_pause_of_the_host_ends_no_turn` |
+| Replies without room and slow storage held up others | Fixed: `a_reply_without_room_leaves_its_worker_soon`, `slow_storage_holds_up_no_other_client` |
+| A whole request could wait for a worker without end | Fixed: `a_whole_request_waits_for_a_worker_only_so_long`, `waiting_and_running_are_counted_apart` |
+| With one worker, as at the smallest budgets, unread replies held up small requests one after the other | Fixed: `many_unread_replies_cost_a_worker_little` |
+| Sockets whose clients read nothing could keep `send` from working for others | Fixed: `a_socket_that_reads_nothing_gives_way_to_one_that_does` |
+| Two limits could be passed by one | Fixed: `the_last_place_is_given_once`, `a_head_has_a_strict_limit` |
+| Calls that nest without end in a function with many values ended a `--native` program | Fixed: `calls_without_end_are_an_error`, `calls_without_end_fail_only_their_request` |
+| Long output of a service | Open, with the part that streams `echo` |

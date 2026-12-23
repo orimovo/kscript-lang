@@ -41,6 +41,8 @@ LISTEN, SERVICE = {"routes", "socket"}, {"auth", "orm", "sql"}
 MARKER = uuid.uuid4().hex
 # The request deadline of the host, and what a busy CI machine may add to it.
 DEADLINE, SLACK = 5, 4
+# More than the system buffers for one connection.
+BIG = 12 << 20
 
 
 # Building ------------------------------------------------------------------
@@ -73,6 +75,7 @@ def project(catalog, folder):
     public = folder / "public"
     public.mkdir()
     (public / "app.css").write_text("body{}", encoding="utf-8")
+    (public / "big.css").write_bytes(b"\0" * BIG)
     (public / ".env").write_text(MARKER, encoding="utf-8")
     (folder / "secret.txt").write_text(MARKER, encoding="utf-8")
     return folder
@@ -329,8 +332,8 @@ def a_nested_pattern_takes_linear_time(site):
 @case()
 def runaway_handlers_end_alone(site):
     for path in ["/spin", "/deep", "/spin"]:
-        # The connection closes without a success. The code is in the log.
-        assert site.get(path).status in (None, 500), path
+        # The code is in the log, not in the reply.
+        assert site.get(path).status == 500, path
         assert site.get("/items/3").body == b"item 3"
     codes = set(re.findall(r"KS_[A-Z_]+", site.log.read_text(errors="replace")))
     assert {"KS_STEP_LIMIT", "KS_RESOURCE_LIMIT"} <= codes, codes
@@ -445,28 +448,77 @@ def a_connection_flood_leaves_the_server_working(site):
     site.serving()
 
 
-@case("main")
+@case(flags=("--socket-per-ip", "16"))
 def one_address_has_a_connection_limit(site):
-    held = [site.connect() for _ in range(40)]
+    # 16 are read, and four times as many wait for one of those to end.
+    held = [site.connect() for _ in range(80)]
     for stream in held:
         stream.sendall(b"GET /")
     time.sleep(0.3)
-    assert site.get("/").status == 503
+    reply = site.get("/")
+    assert reply.status == 503 and reply.all("retry-after")
     # Forwarding headers are data from the client. They do not lift the limit.
     assert site.get("/", **{"X-Forwarded-For": "203.0.113.9", "X-Real-IP": "203.0.113.9"}).status == 503
     # The head deadline gives the places back without any close from the client.
-    site.serving()
+    site.serving(2 * DEADLINE + SLACK)
     for stream in held:
         stream.close()
 
 
-@case("main", flags=("--socket-per-ip", "64"))
-def a_proxy_address_can_be_given_more_connections(site):
+@case()
+def a_proxy_on_this_machine_has_room_for_its_clients(site):
     held = [site.connect() for _ in range(40)]
     for stream in held:
         stream.sendall(b"GET /")
     time.sleep(0.3)
     assert site.get("/").status == 200
+    for stream in held:
+        stream.close()
+
+
+@case(flags=("--workers", "2"))
+def a_slow_client_holds_no_worker(site):
+    big = request("/static/big.css")
+    body = b"POST /count HTTP/1.1\r\nHost: a\r\nContent-Length: 100\r\n\r\n{"
+    for data in [b"GET / HTTP/1.1\r\nHost:", body, big]:
+        held = []
+        for _ in range(12):
+            stream = socket.socket()
+            stream.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 2048)
+            stream.connect(("127.0.0.1", site.port))
+            stream.sendall(data)
+            held.append(stream)
+        time.sleep(0.3)
+        for _ in range(5):
+            assert site.serving() < 1, data[:30]
+        for stream in held:
+            stream.close()
+    # Whoever does read gets all of it.
+    reply = site.raw(big)
+    assert reply.status == 200 and len(reply.body) == BIG
+
+
+@case(flags=("--memory", "32MB", "--workers", "2"))
+def unfinished_bodies_leave_room_for_whole_ones(site):
+    size = 1 << 20
+    body = b"[" + b"1," * 100_000 + b"1]"
+    alone = site.post("/count", body).status
+    held = []
+    for _ in range(3):
+        for _ in range(8):
+            stream = site.connect()
+            stream.settimeout(1)
+            try:
+                stream.sendall(f"POST /count HTTP/1.1\r\nHost: {HOST}\r\nContent-Length: {size}\r\n\r\n".encode())
+                stream.sendall(b"1" * (size - 1))
+            except OSError:
+                pass  # Not read any further, or turned away.
+            held.append(stream)
+        started = time.monotonic()
+        status = site.post("/count", body).status
+        took = time.monotonic() - started
+        assert status == alone and took < 3, (status, alone, took)
+        assert site.serving() < 1
     for stream in held:
         stream.close()
 

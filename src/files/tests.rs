@@ -93,7 +93,7 @@ fn a_transfer_never_holds_a_worker_past_the_ceiling() {
 
 #[test]
 fn a_file_rewritten_after_its_check_is_cut_short() {
-    use std::{io::Write, net::TcpListener};
+    use std::io::Write;
     let root = std::env::temp_dir()
         .canonicalize()
         .unwrap()
@@ -113,13 +113,8 @@ fn a_file_rewritten_after_its_check_is_cut_short() {
     let (file, seen) = files.unchanged(&root, "a.txt", hash, deadline).unwrap();
     let mut rewrite = fs::OpenOptions::new().write(true).open(&path).unwrap();
     rewrite.write_all(b"other and longer").unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-    let (server, _) = listener.accept().unwrap();
-    assert_eq!(stream(&server, b"head", file, seen), Err("KS_IO"));
-    drop(server);
-    let mut got = Vec::new();
-    client.read_to_end(&mut got).unwrap();
-    assert_eq!(got, b"head");
+    // The chunk that ends the file is not sent, so the reply is too short.
+    let mut chunk = Vec::new();
+    assert_eq!(Rest::new(file, seen).next(&mut chunk), Err("KS_IO"));
     fs::remove_dir_all(&root).unwrap();
 }

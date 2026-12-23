@@ -20,6 +20,23 @@ impl Transport for NoLink {
     fn close(&mut self) {}
 }
 
+/// The system takes a byte now and then, as from a client that reads that much.
+struct Trickle(u32);
+impl Transport for Trickle {
+    fn pull(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        Err(io::ErrorKind::WouldBlock.into())
+    }
+    fn push(&mut self, _: &[u8]) -> io::Result<usize> {
+        self.0 += 1;
+        if self.0.is_multiple_of(4) {
+            Ok(1)
+        } else {
+            Err(io::ErrorKind::WouldBlock.into())
+        }
+    }
+    fn close(&mut self) {}
+}
+
 fn try_register(host: &Host, pairs: &[(&'static str, Val)]) -> Checked<Val> {
     host.sockets.register(
         Box::new(NoLink),
@@ -375,4 +392,148 @@ fn the_app_sends_to_a_client_by_handle_and_a_timer_event_can_answer() {
         )
         .unwrap();
     assert_eq!(client.expect_text(), "tick");
+}
+
+/// Lets `by` pass as it does for a host that is not held up.
+fn pass(host: &Host, by: Duration) {
+    for _ in 0..by.as_millis().div_ceil(20) {
+        host.advance(Duration::from_millis(20));
+    }
+}
+
+/// The start of a message, or all of it, in one frame of 60,000 bytes.
+fn large(first: u8, there: usize) -> Vec<u8> {
+    let mut frame = vec![first, 0xfe];
+    frame.extend(60_000u16.to_be_bytes());
+    frame.extend([0; 4]);
+    frame.extend(vec![b'a'; there]);
+    frame
+}
+
+/// Two sockets with half a message each, and bytes of both that wait. The
+/// first one has its turn.
+fn two_unfinished(host: &Host) -> [super::client::Client; 2] {
+    let mut clients = [host.open(&[]).unwrap(), host.open(&[]).unwrap()];
+    for client in &mut clients {
+        client.send_raw(&large(0x01, 40_000));
+        for _ in 0..8 {
+            host.pump();
+        }
+    }
+    host.sockets.lock().limits.share = 50_000;
+    for client in &mut clients {
+        client.send_raw(&[b'a'; 1000]);
+    }
+    clients
+}
+
+#[test]
+fn a_pause_of_the_host_ends_no_turn() {
+    let host = Host::new();
+    let clients = two_unfinished(&host);
+    host.sockets.lock().first = Some(clients[0].id);
+    host.advance(seconds(5));
+    let table = host.sockets.lock();
+    assert_eq!(table.first, Some(clients[0].id));
+    assert!(!table.sockets[&clients[0].id].pace.passed);
+    assert_eq!(table.sockets.len(), 2);
+}
+
+#[test]
+fn a_socket_that_is_not_read_has_no_turn() {
+    for had in [false, true] {
+        let host = Host::new();
+        let clients = two_unfinished(&host);
+        let mut table = host.sockets.lock();
+        let busy = table.sockets.get_mut(&clients[0].id).unwrap();
+        for _ in 0..MAX_PENDING {
+            busy.pending.push_back(Event::Message(String::new()));
+        }
+        table.first = had.then_some(clients[0].id);
+        table.arrived = table.received();
+        table.pick();
+        assert_eq!(table.first, Some(clients[1].id));
+    }
+}
+
+#[test]
+fn a_socket_that_reads_nothing_gives_way_to_one_that_does() {
+    let host = Host::new();
+    let idle = host.open(&[]).unwrap();
+    let mut reads = host.open(&[]).unwrap();
+    let send = |client: &super::client::Client| {
+        let socket = ("socket", Val::Int(client.id as i64));
+        let text = ("text", Val::Str("a".repeat(1000).into()));
+        host.sockets.act("send", &options(&[socket, text]))
+    };
+    {
+        // Its client takes next to nothing.
+        let mut table = host.sockets.lock();
+        table.limits.share = 1500;
+        table.sockets.get_mut(&idle.id).unwrap().stream = Box::new(Trickle(0));
+    }
+    assert_eq!(send(&idle), Ok(Val::Bool(true)));
+    pass(&host, Duration::from_millis(500));
+    // It has a second. Neither a pause of the host nor a client at rest counts.
+    assert_eq!(send(&reads), Err(LIMIT));
+    host.advance(seconds(5));
+    assert_eq!(send(&reads), Err(LIMIT));
+    pass(&host, SECOND);
+    assert_eq!(send(&reads), Ok(Val::Bool(true)));
+    assert_eq!(reads.expect_text().len(), 1000);
+    assert_eq!(host.events(), [format!("close:{LATER}")]);
+    assert_eq!(host.sockets.lock().out_total, 0);
+}
+
+#[test]
+fn an_unfinished_message_gives_way_when_there_is_no_room() {
+    let host = Host::new();
+    host.sockets.lock().limits.share = 100_000;
+    let mut first = host.open(&[]).unwrap();
+    let mut idle = host.open(&[]).unwrap();
+    let begin = |length: u16| {
+        let mut start = vec![0x01, 0xfe];
+        start.extend(length.to_be_bytes());
+        start.extend([0; 4]);
+        start.extend(vec![b'a'; 60_000]);
+        start
+    };
+    first.send_raw(&begin(60_000));
+    host.pump();
+    // Nobody else needs the room yet.
+    pass(&host, seconds(3));
+    first.expect_quiet();
+    let mut second = host.open(&[]).unwrap();
+    second.send_raw(&begin(60_001));
+    host.pump();
+    host.pump();
+    // The one that began first is behind, the other is not.
+    assert_eq!(first.expect_close(), LATER);
+    second.expect_quiet();
+    idle.expect_quiet();
+}
+
+#[test]
+fn a_whole_message_does_not_wait_for_an_unfinished_one() {
+    let host = Host::new();
+    host.sockets.lock().limits.share = 50_000;
+    let mut held = host.open(&[]).unwrap();
+    let mut whole = host.open(&[]).unwrap();
+    let frame = |first: u8| {
+        let mut frame = vec![first, 0xfe];
+        frame.extend(60_000u16.to_be_bytes());
+        frame.extend([0; 4]);
+        frame.extend(vec![b'a'; 60_000]);
+        frame
+    };
+    held.send_raw(&frame(0x01));
+    host.pump();
+    // No time passes, and the other one has no more than its share.
+    whole.send_raw(&frame(0x81));
+    for _ in 0..8 {
+        host.pump();
+    }
+    assert_eq!(host.events().len(), 1);
+    held.expect_quiet();
+    whole.expect_quiet();
 }
