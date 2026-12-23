@@ -300,7 +300,7 @@ mod tests {
         let module = crate::modules::memory(source).unwrap();
         let program = crate::compiler::compile(&[module]).unwrap().program;
         let mut visits = 0;
-        let mut output = String::new();
+        let mut output = crate::runtime::Output::held();
         program
             .run_to(
                 &mut output,
@@ -313,6 +313,6 @@ mod tests {
             )
             .unwrap();
         assert_eq!(visits, 100);
-        assert_eq!(output, "5050\n");
+        assert_eq!(output.text, "5050\n");
     }
 }

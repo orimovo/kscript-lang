@@ -173,7 +173,7 @@ Independent review of `src/command_env.rs` and `execute`. Static plus a scratch 
 | --- | --- | --- |
 | F1 a granted name can be sent anywhere the executable reaches | Medium, design | Plan must declare names in `values` (`declares`), `--plan` shows `passEnv`, docs say use a dedicated variable. Residual: the grant is per name, not per position |
 | F2 no list of needed names | Medium | `passEnv` in the plan output |
-| F3 a `file` secret survives a kill (`panic = "abort"`, signals) | Medium | Next run sweeps our `kscript-<pid>-<hex>` folders older than 10 minutes. Residual: up to 10 minutes on disk after a kill |
+| F3 a `file` secret survives a kill (`panic = "abort"`, signals) | Medium | Next run sweeps our `kscript-<pid>-<hex>` folders older than 20 minutes. Residual: up to 20 minutes on disk after a kill |
 | F4 unbounded expansion | Low | 1 MiB cap, unit test |
 | F5 values in argv visible via `ps` | Low | Documented: secrets go in `file` or `input` |
 | F6 file written before later checks | Low | Open, removed by Drop. Final newline documented |
@@ -320,6 +320,22 @@ Not reviewed: PostgreSQL, Linux and Windows, concurrent `link` calls, the real w
 
 Not reviewed: PostgreSQL, Linux and Windows, release builds of the CLI, the real web library, MCP and `describe` output.
 
+## 23 December · deploy plans with steps, `kscript/server` 0.3.0 and the site's deploy job (independent review done)
+
+Paired branches `feat/deploy-provider-powers` (here) and `feat/deploy-container-sites` (kscript-libraries). The reviewer ran the CLI, and the receiver with a fake Docker and some throwaway containers. No critical or high finding. It found no way past `--exec` or `--pass-env` and no Dockerfile, Compose or marker injection.
+
+| Finding | Severity | Resolution |
+| --- | --- | --- |
+| S1 a key without `--name` could use every version 2 policy | Medium | Refused. Test in `stack.py` |
+| S2 a branch can carry its own workflow and ask for the environment's secrets | Medium | **Owner**: [environment limits](site/README.md#package-and-host). Nothing in the repository can stop it |
+| S3 the workflow's push token went to the server | Medium | Not sent. The server has a read-only login of its own |
+| S4 to S6 recovery lost containers after a crash, stopped at the first error, or used the new settings | Medium | Moves are recorded before they happen, each is tried, a release keeps its settings. Tests in `stack.py` |
+| S7 an upload key can swap a folder below its own for a link that Docker later mounts | Medium | Documented: mount the upload folder itself, limit the key with `rrsync -munge`. **Open** as a check |
+| S8 a bad `files` entry or a NUL in a later step surfaced after earlier steps ran | Low | Checked first. `tests/deploy_steps.rs` |
+| S9 to S11, S14 `--rm` containers, tasks that outlive their time, an unapproved image in the history, credential helpers | Low | Fixed. Tests in `stack.py` for all but the helpers |
+| S12 the plan check of `kscript/run` is only a sanity check | Low | Said so in the code. The lock and `--exec` are the limit |
+| S13 `rrsync` doubles an absolute path | Low | `Upload(restricted: true)`. Checked with the real `rrsync` 3.5.0 |
+
 ### MEMORY-1 · Memory budget and connections, security review · Open
 
 23 December · Compiler maintainers · PRs #267 to #269. An independent reviewer ran probes against a service on macOS.
@@ -331,6 +347,13 @@ Not reviewed: PostgreSQL, Linux and Windows, release builds of the CLI, the real
 | The totals for connections could pass 1024 descriptors | Fixed, checked when it compiles |
 | Without a container limit, socket buffers of other programs in the same cgroup counted against the budget | Fixed: they count only where a limit is set |
 | Socket buffer sizes used numbers that some Linux processors give another meaning | Fixed: set only on x86, x86-64, 32 and 64-bit ARM and 64-bit RISC-V |
+| Long output with characters of several bytes could end a run or a service that prints JSON | Fixed: `a_cut_keeps_whole_characters`, `a_service_keeps_the_end_of_long_output_for_json` |
+| A service waited for whoever reads its output | Fixed: `a_service_goes_on_when_nobody_reads_what_it_prints` |
+| A service also waited for a slow reader of its output | Fixed: `a_slow_reader_holds_up_no_request`, `a_service_keeps_no_more_output_than_its_limit` |
+| Output that was written still counted as the request's memory | Fixed: `what_a_service_printed_is_not_the_requests_memory`, `workers_that_print_together_keep_their_memory_and_their_lines` |
+| A failed script without a terminal wrote its diagnostics into its output | Fixed: `a_failure_is_not_mixed_into_the_output` |
+| A managed site wrote its output itself | Fixed: `managed_site_swaps_valid_edits_and_stops_once` |
+| A service waited for whoever reads its log on standard error, and a managed site ended when nobody could | Fixed: `a_service_goes_on_when_nobody_reads_its_log`, `managed_site_swaps_valid_edits_and_stops_once` |
 | What waits for a worker or for its file was not all counted | Fixed: `whole_requests_count_until_a_worker_has_them`, `a_file_reply_keeps_room_for_its_next_part` |
 | Deadlines could give way to work that was ready | Fixed: `what_comes_after_the_deadline_is_too_late`, `a_parked_connection_past_its_time_is_not_let_in`, `a_reply_after_the_deadline_is_not_begun` |
 | A pause of the host counted against its clients | Fixed: `a_pause_of_the_host_ends_no_turn` |
@@ -340,4 +363,9 @@ Not reviewed: PostgreSQL, Linux and Windows, release builds of the CLI, the real
 | Sockets whose clients read nothing could keep `send` from working for others | Fixed: `a_socket_that_reads_nothing_gives_way_to_one_that_does` |
 | Two limits could be passed by one | Fixed: `the_last_place_is_given_once`, `a_head_has_a_strict_limit` |
 | Calls that nest without end in a function with many values ended a `--native` program | Fixed: `calls_without_end_are_an_error`, `calls_without_end_fail_only_their_request` |
-| Long output of a service | Open, with the part that streams `echo` |
+| A `send` without room could outlast its run, and pass the limit of its socket | Fixed: `a_send_without_room_ends_with_its_run`, `a_socket_has_its_limit_after_a_wait_too` |
+| Replies that waited for their file could not end or give way, and could keep their place | Fixed: `a_reply_that_waits_for_storage_gives_way_and_ends_in_time`, `a_reply_whose_file_nobody_reads_gives_its_place_back`, `a_file_reply_keeps_room_for_its_next_part` |
+| A pause, or a host at rest, changed how long a request may wait | Fixed: `a_pause_of_the_host_is_not_a_wait_for_a_worker`, `a_host_at_rest_does_not_stretch_a_wait` |
+| A worker that ended still counted as busy | Fixed: `a_worker_that_ends_is_not_busy` |
+| The stack of deep calls stayed with a small process | Fixed: `stacks_take_a_small_part_of_a_small_budget`, `calls_without_end_fail_only_their_request` |
+| Requests that waited for memory could keep every worker from small ones | Fixed: `a_wait_for_memory_does_not_keep_the_last_worker` |

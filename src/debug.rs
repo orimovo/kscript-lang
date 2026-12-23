@@ -444,7 +444,7 @@ impl Session {
         if !self.commands(io, None)? {
             return Ok(());
         }
-        let mut output = String::new();
+        let mut output = crate::runtime::Output::held();
         let mut connected = Ok(true);
         let result = program.run_to(
             &mut output,
@@ -472,7 +472,7 @@ impl Session {
         if !connected? {
             return Ok(());
         }
-        io.output("stdout", &output[self.printed..])?;
+        io.output("stdout", &output.text[self.printed..])?;
         let code = match result {
             Ok(()) => 0,
             Err(fault) => {

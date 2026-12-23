@@ -1,0 +1,44 @@
+// Where the site goes. Run it through tools/site_deploy.py, which stages the built pages.
+// The host, key and registry login come from variables. Nothing secret is written here.
+// The server reads the registry with a login of its own: the one here can also push.
+import "kscript/server" as environment
+
+// Each environment has a repository of its own: a deployment removes older images from it.
+fn pages(repository: string): environment.Build {
+    return environment.Build(
+        repository: repository,
+        base: "docker.io/nginxinc/nginx-unprivileged@sha256:0c79d56aee561a1d81c63f00eee5fb5fe29279560cdc55e91425133104c7fbe6",
+        copy: {"/usr/share/nginx/html": "site", "/etc/nginx/conf.d/default.conf": "nginx.conf"}
+    )
+}
+
+environment {
+    name: "kscript-lang-staging",
+    folder: "/opt/kscript-lang-staging",
+    access: environment.Access(),
+    registry: environment.Registry(),
+    build: pages("ghcr.io/orimovo/kscript-lang-site-staging"),
+    container: "kscript-lang-staging",
+    networks: ["orimovo-edge"],
+    mounts: {"/srv/files/v": "v", "/srv/files/docs": "docs"},
+    memory: "256m",
+    sitePort: 8080,
+    health: "/healthz"
+}
+
+// Same folder as the C# site, so its releases and versioned docs stay. Its two
+// containers are stopped and kept, and come back if the first release fails.
+environment {
+    name: "kscript-lang-site",
+    folder: "/opt/kscript-site",
+    access: environment.Access(),
+    registry: environment.Registry(),
+    build: pages("ghcr.io/orimovo/kscript-lang-site"),
+    container: "kscript-site",
+    networks: ["orimovo-edge"],
+    mounts: {"/srv/files/v": "v", "/srv/files/docs": "docs"},
+    memory: "256m",
+    sitePort: 8080,
+    health: "/healthz",
+    setAside: ["kscript-site", "kscript-web"]
+}

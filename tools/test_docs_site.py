@@ -150,7 +150,17 @@ class NativeRendering(unittest.TestCase):
             (data / "releases.txt").write_text("1.2.3|2026-12-16|December 16, 2026|1\n", encoding="utf-8")
             (data / "files-1.2.3.txt").write_text("Linux x64 developer installer|kscript-setup-linux-x64-dev|1.0 MB\n", encoding="utf-8")
             (data / "notes-1.2.3.md").write_text("### Changed\n- A thing\n", encoding="utf-8")
+            (data / "earlier.txt").write_text("1.2.3|2026-12-01|December 1, 2026|0\n0.71.0|2026-11-01|November 1, 2026|0\n", encoding="utf-8")
+            for version in ("1.2.3", "0.71.0"):
+                (data / f"files-cs-{version}.txt").write_text("Checksums|SHA256SUMS|1 KB\n", encoding="utf-8")
+                (data / f"notes-cs-{version}.md").write_text("### Fixed\n- Another\n", encoding="utf-8")
+            (data / "releases.json").write_text("[]", encoding="utf-8")
             built = site.build(releases=data)
+        self.assertIn(b'id="v0.71.0"', built["/releases/"])
+        self.assertIn(b'id="csharp-v1.2.3"', built["/releases/"])
+        self.assertIn(b"orimovo/kscript/releases/download/v0.71.0/SHA256SUMS", built["/releases/"])
+        self.assertNotIn(b"0.71.0", built["/download/"])
+        self.assertIn("/assets/releases.json", built)
         self.assertIn(b'id="v1.2.3"', built["/releases/"])
         self.assertIn(b"releases/download/v1.2.3/kscript-setup-linux-x64-dev", built["/releases/"])
         self.assertIn(b"releases/download/v1.2.3/kscript-setup-linux-x64-dev", built["/download/"])
@@ -169,6 +179,17 @@ class NativeRendering(unittest.TestCase):
         self.assertEqual(files["/docs/versions.json"], files[snapshot + "versions.json"])
         self.assertFalse(any(url.startswith("/v/") for url in files))
 
+    def test_the_picker_keeps_the_releases_of_every_previous_list(self):
+        with TemporaryDirectory() as folder:
+            data = Path(folder)
+            (data / "releases.txt").write_text("1.2.0|d|d|0\n1.1.0|d|d|0\n1.0.0|d|d|0\n", encoding="utf-8")
+            lists = []
+            for name, versions in (("main", ["latest", "1.1.0", "9.9.9"]), ("tag", ["1.2.0", "1.1.0", "../x"])):
+                lists.append(data / name)
+                lists[-1].write_text(json.dumps({"versions": [{"version": v} for v in versions]}), encoding="utf-8")
+            self.assertEqual(site.earlier(lists, data), {"1.1.0", "1.2.0"})
+            self.assertEqual(site.earlier(lists), {"1.1.0", "1.2.0", "9.9.9"})
+
     def test_the_native_releases_decide_the_latest_version(self):
         with TemporaryDirectory() as folder:
             data = Path(folder)
@@ -177,9 +198,8 @@ class NativeRendering(unittest.TestCase):
                 (data / f"files-{v}.txt").write_text("", encoding="utf-8")
                 (data / f"notes-{v}.md").write_text("A thing\n", encoding="utf-8")
             built = site.build(releases=data)
-        self.assertEqual(json.loads(built["/v/index.json"]), {"latest": "0.13.0", "versions": ["0.2.0", "0.13.0"]})
         self.assertEqual(json.loads(built["/docs/versions.json"])["latest"], "0.13.0")
-        self.assertNotIn("/v/index.json", self.files)
+        self.assertNotIn("/v/index.json", built)
 
 
 if __name__ == "__main__":

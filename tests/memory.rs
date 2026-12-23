@@ -232,6 +232,22 @@ fn calls_without_end_are_an_error() {
     }
 }
 
+/// One function has half of the stack for itself, however it is called.
+#[test]
+fn a_function_too_large_for_its_stack_is_not_built() {
+    let body = "    sum = sum + '{n}7'->replace('a', 'b')->trim().length\n";
+    for (count, fits) in [(1000, true), (8300, false)] {
+        let lines = body.repeat(count);
+        let source = format!(
+            "fn big(n: int): int {{\n    var sum = 0\n{lines}    return sum\n}}\necho big(1)\n"
+        );
+        let project = Project::new(&format!("large{count}"), &source);
+        let output = project.cli(&["emit-rust", "main.kscript"]);
+        assert_eq!(output.status.success(), fits);
+        assert!(fits || code(&output) == "KS_NATIVE_LIMIT");
+    }
+}
+
 #[cfg(feature = "host")]
 mod service {
     use super::*;
@@ -269,6 +285,50 @@ mod service {
         let locked = site.cli(&["lock", "main.kscript"]);
         assert!(locked.status.success(), "{locked:?}");
         site
+    }
+
+    /// A site whose `stay` holds its memory until this pipe is closed, or its
+    /// five seconds are over.
+    #[cfg(unix)]
+    fn held_site(label: &str) -> (Project, PathBuf, String) {
+        let site = site(label);
+        let pipe = site.0.join("held");
+        assert!(
+            Command::new("mkfifo")
+                .arg(&pipe)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let main = site.0.join("main.kscript");
+        let source = fs::read_to_string(&main).unwrap();
+        let sleeps = "run([\"10\"])";
+        assert_eq!(source.matches(sleeps).count(), 1);
+        let waits = format!("run([\"{}\"])", pipe.display());
+        fs::write(&main, source.replace(sleeps, &waits)).unwrap();
+        let cat = fs::canonicalize("/bin/cat").unwrap();
+        (site, pipe, cat.to_str().unwrap().into())
+    }
+
+    /// Returns once `stay` has all its memory: only then is its pipe read.
+    #[cfg(unix)]
+    fn holds(pipe: &Path) -> fs::File {
+        let (done, opened) = std::sync::mpsc::channel();
+        let pipe = pipe.to_owned();
+        std::thread::spawn(move || done.send(fs::File::create(pipe).unwrap()));
+        opened.recv_timeout(Duration::from_secs(20)).unwrap()
+    }
+
+    /// It got no memory while the other held it, for five seconds `since` that
+    /// one was sent.
+    #[cfg(unix)]
+    fn waited(reply: &str, since: Duration) {
+        if reply.starts_with("HTTP/1.1 503 ") {
+            assert!(reply.contains("\r\nRetry-After: "), "{reply}");
+        } else {
+            assert!(reply.contains("done "), "{reply}");
+            assert!(since > Duration::from_millis(4900), "{since:?}");
+        }
     }
 
     /// The application as it is deployed first, then in the VM.
@@ -365,25 +425,95 @@ mod service {
         }
     }
 
+    /// One request keeps its memory, and another waits for it with the last
+    /// worker.
+    #[test]
+    #[cfg(unix)]
+    fn a_wait_for_memory_does_not_keep_the_last_worker() {
+        let (site, pipe, cat) = held_site("worker");
+        let flags = ["--workers", "2", "--memory", "64MB", "--exec", &cat];
+        for program in programs(&site) {
+            let server = serve(&site, &program, &flags);
+            std::thread::scope(|scope| {
+                scope.spawn(|| ask(&server, "stay/300"));
+                let _held = holds(&pipe);
+                let waits = scope.spawn(|| ask(&server, "deep/200"));
+                std::thread::sleep(Duration::from_millis(150));
+                let started = std::time::Instant::now();
+                works(&server, &program, "small/1");
+                assert!(started.elapsed() < Duration::from_secs(3), "{program:?}");
+                let reply = waits.join().unwrap();
+                assert!(reply.starts_with("HTTP/1.1 503 "), "{program:?} {reply}");
+                assert!(reply.contains("\r\nRetry-After: "), "{program:?}");
+            });
+        }
+    }
+
+    /// One gives its worker away. The others go on waiting.
+    #[test]
+    #[cfg(unix)]
+    fn one_wait_for_memory_is_enough_to_free_a_worker() {
+        let (site, pipe, cat) = held_site("enough");
+        let flags = ["--workers", "4", "--memory", "128MB", "--exec", &cat];
+        for program in programs(&site) {
+            let server = serve(&site, &program, &flags);
+            std::thread::scope(|scope| {
+                let first = std::time::Instant::now();
+                // All that can be borrowed, so no other gets beyond its part.
+                scope.spawn(|| ask(&server, "stay/600"));
+                let _held = holds(&pipe);
+                let begun = std::time::Instant::now();
+                let waits: Vec<_> = (0..3)
+                    .map(|_| {
+                        let server = &server;
+                        scope.spawn(move || {
+                            let reply = ask(server, "deep/200");
+                            (begun.elapsed(), first.elapsed(), reply)
+                        })
+                    })
+                    .collect();
+                std::thread::sleep(Duration::from_millis(150));
+                works(&server, &program, "small/1");
+                let mut early = 0;
+                for wait in waits {
+                    let (took, since, reply) = wait.join().unwrap();
+                    waited(&reply, since);
+                    // By itself a wait ends after 4.5 seconds.
+                    early += usize::from(took < Duration::from_secs(4));
+                }
+                assert_eq!(early, 1, "{program:?}");
+            });
+        }
+    }
+
     #[test]
     #[cfg(unix)]
     fn a_wait_that_ends_is_answered_with_another_time() {
-        let site = site("later");
+        let (site, pipe, cat) = held_site("later");
+        let flags = ["--workers", "2", "--memory", "64MB", "--exec", &cat];
+        for program in programs(&site) {
+            let server = serve(&site, &program, &flags);
+            std::thread::scope(|scope| {
+                let begun = std::time::Instant::now();
+                let first = scope.spawn(|| ask(&server, "stay/300"));
+                let _held = holds(&pipe);
+                let reply = ask(&server, "deep/200");
+                waited(&reply, begun.elapsed());
+                first.join().unwrap();
+            });
+            works(&server, &program, "deep/200");
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_wait_ends_for_the_one_that_goes_on() {
+        let site = site("other");
         let sleep = fs::canonicalize("/bin/sleep").unwrap();
         let sleep = sleep.to_str().unwrap();
         let flags = ["--workers", "2", "--memory", "64MB", "--exec", sleep];
         for program in programs(&site) {
             let server = serve(&site, &program, &flags);
-            std::thread::scope(|scope| {
-                let first = scope.spawn(|| ask(&server, "stay/300"));
-                std::thread::sleep(Duration::from_millis(150));
-                let second = scope.spawn(|| ask(&server, "deep/200"));
-                let reply = second.join().unwrap();
-                assert!(reply.starts_with("HTTP/1.1 503 "), "{program:?} {reply}");
-                assert!(reply.contains("\r\nRetry-After: "), "{program:?}");
-                first.join().unwrap();
-            });
-            works(&server, &program, "deep/200");
             // The other keeps what it has borrowed for longer than this can wait.
             works(&server, &program, "late/350");
             std::thread::scope(|scope| {
@@ -560,15 +690,38 @@ mod service {
         assert!(source.contains(route));
         fs::write(&main, source.replace(route, &endless)).unwrap();
         assert!(site.cli(&["lock", "main.kscript"]).status.success());
-        for program in programs(&site) {
-            let mut server = serve(&site, &program, &["--workers", "2"]);
+        let built = programs(&site);
+        for program in &built {
+            let mut server = serve(&site, program, &["--workers", "2"]);
             for _ in 0..6 {
                 let reply = ask(&server, "endless/1");
                 assert!(reply.starts_with("HTTP/1.1 500 "), "{program:?} {reply}");
             }
-            works(&server, &program, "small/1");
+            works(&server, program, "small/1");
             assert!(server.0.try_wait().unwrap().is_none());
         }
+        // At the smallest budget what they leave behind is a small part of it.
+        #[cfg(target_os = "linux")]
+        for program in &built {
+            let server = serve(&site, program, &["--memory", "16MB"]);
+            works(&server, program, "small/1");
+            let before = resident(&server);
+            for _ in 0..4 {
+                ask(&server, "endless/1");
+            }
+            works(&server, program, "small/1");
+            let grown = resident(&server) - before;
+            assert!(grown < 6 << 10, "{program:?} {grown} KiB");
+        }
+    }
+
+    /// In KiB.
+    #[cfg(target_os = "linux")]
+    fn resident(server: &Server) -> usize {
+        let status = fs::read_to_string(format!("/proc/{}/status", server.0.id())).unwrap();
+        let line = status.lines().find(|line| line.starts_with("VmRSS:"));
+        let size = line.unwrap().split_whitespace().nth(1).unwrap();
+        size.parse().unwrap()
     }
 
     #[test]

@@ -271,6 +271,7 @@ impl Lower<'_> {
                         Site::Path(_) => Markup::Path,
                         Site::Number => Markup::Number,
                         Site::Css => Markup::Css,
+                        Site::Asset => Markup::Asset,
                         // `on=` belongs to views kept as source.
                         Site::Rcdata | Site::Attribute(_) | Site::Handler | Site::Json => {
                             Markup::Attribute
@@ -527,7 +528,7 @@ pub(crate) fn reference(r: &Reference, source: &str, base: usize, at: Range) -> 
         Site::Path(name) => ("path", name.as_str()),
         Site::Handler => ("handler", ""),
         // Typed views only.
-        Site::Number | Site::Css | Site::Json => ("", ""),
+        Site::Asset | Site::Number | Site::Css | Site::Json => ("", ""),
     };
     let mut path = vec![];
     for field in &r.path {

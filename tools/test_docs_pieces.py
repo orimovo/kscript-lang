@@ -356,10 +356,14 @@ class Release(Tree):
 
     def test_the_workflow_runs_translation_only_for_a_tag_on_main_and_holds_the_key_in_one_step(self):
         text = (Path(dp.__file__).resolve().parents[1] / ".github/workflows/docs.yml").read_text(encoding="utf-8")
-        job = text[text.index("  translate:"):text.index("  # Disabled unless the repository variable DOCS_DEPLOY")]
+        job = text[text.index("  released:"):text.index("  # Disabled unless the repository variable DOCS_DEPLOY")]
         self.assertIn("github.ref_type == 'tag'", job)
         self.assertIn("github.repository == 'orimovo/kscript-lang'", job)
-        self.assertIn("merge-base --is-ancestor", job)
+        self.assertIn('if bash tools/require_released_commit.sh "$GITHUB_REF_NAME"; then', job)
+        guard = (Path(dp.__file__).resolve().parent / "require_released_commit.sh").read_text(encoding="utf-8")
+        self.assertIn("needs: [site, released]\n    if: ${{ needs.released.outputs.ok == 'true' && ", job)
+        self.assertIn("merge-base --is-ancestor", guard)
+        self.assertIn("git write-tree", guard)
         self.assertEqual(job.count("secrets.OPENAI_API_KEY"), 1)
         self.assertNotIn("pull_request", job)
         self.assertIn("contents: read", job)
@@ -380,10 +384,11 @@ class Provenance(Tree):
         run = {**self.GOOD, **changes}
         return dp.trusted_run(run, "o/r", lambda tag: self.SHA if tag == "v1.2.3" else "b" * 40, lambda sha: sha == self.SHA)
 
-    def test_only_a_release_tag_push_of_the_docs_workflow_on_main_is_trusted(self):
+    def test_only_the_docs_workflow_on_a_release_tag_on_main_is_trusted(self):
         self.assertTrue(self.trusted())
         self.assertTrue(self.trusted(path=".github/workflows/docs.yml@refs/tags/v1.2.3"))
-        for change in ({"event": "pull_request"}, {"event": "workflow_dispatch"}, {"path": ".github/workflows/evil.yml"},
+        self.assertTrue(self.trusted(event="workflow_dispatch"))
+        for change in ({"event": "pull_request"}, {"event": "workflow_dispatch", "head_branch": "main"}, {"path": ".github/workflows/evil.yml"},
                        {"head_branch": "v9.9.9"},  # A branch named like a tag: no such tag at that commit.
                        {"head_branch": "main"}, {"head_branch": "v1.2.3-x"}, {"head_sha": "c" * 40},
                        {"head_sha": "short"}, {"head_repository": {"full_name": "fork/r"}}, {"head_repository": None}):

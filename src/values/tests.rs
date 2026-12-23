@@ -257,7 +257,7 @@ fn inline_parts_match_the_text_search_without_decoding() {
 
 #[test]
 fn a_cast_copies_a_list_only_when_an_element_changes() {
-    let (_, stats) = crate::gc::measure::<()>(|| {
+    let (_, stats) = crate::gc::measure::<Result<String, ()>>(|| {
         let list = List(Shared::new(vec![Int(1), Int(2)]));
         for ty in ["int[]", "any[]", "int[]?"] {
             assert_eq!(list.clone().coerce(ty).unwrap(), list, "{ty}");

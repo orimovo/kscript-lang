@@ -26,6 +26,11 @@ archives=(kscript-{linux,macos,windows}-{x64,arm64}-{dev,prod}.zip)
 installers=(kscript-setup-{linux,macos}-{x64,arm64}-{dev,prod} kscript-setup-windows-{x64,arm64}-{dev,prod}.exe)
 files=("${archives[@]}" "${installers[@]}")
 test "$(find . -type f | wc -l)" -eq 24
+# Editors read the extension on its own. It is the one inside every developer archive.
+vsix=kscript-ide.vsix
+unzip -p kscript-linux-x64-dev.zip "$vsix" > "$vsix"
+for file in kscript-*-dev.zip; do unzip -p "$file" "$vsix" | cmp - "$vsix"; done
+files+=("$vsix")
 for file in "${files[@]}"; do [[ -s $file && ! -L $file ]]; done
 for file in "${archives[@]}"; do unzip -tq "$file"; done
 sha256sum "${files[@]}" > SHA256SUMS
@@ -54,7 +59,7 @@ gh release download "$tag" --dir "$verify"
 cmp SHA256SUMS "$verify/SHA256SUMS"
 (cd "$verify" && sha256sum --check --strict SHA256SUMS)
 test "$(gh api "$repo/git/ref/tags/$tag" --jq .object.sha)" = "$target"
-echo "Published [KScript $tag](https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag) at $target. Verified all 24 downloads." >> "$GITHUB_STEP_SUMMARY"
+echo "Published [KScript $tag](https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag) at $target. Verified all ${#files[@]} downloads." >> "$GITHUB_STEP_SUMMARY"
 
 # main takes changes only through a pull request, so never write to it from here.
 if [[ -n ${CANDIDATE:-} ]]; then

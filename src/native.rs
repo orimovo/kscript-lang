@@ -338,7 +338,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 pub fn fail(&self, _: u64) {}
                 pub fn wait(&self, _: Duration) {}
                 pub fn upgrade(&self,_:&TcpStream,_:Vec<u8>,_:&str,_:&BTreeMap<String,Val>)->Result<Val,&'static str>{Err("KS_GRANT")}
-                pub fn command(&self,_:&str,_:&BTreeMap<String,Val>)->Result<Val,&'static str>{Err("KS_GRANT")}
+                pub fn command(&self,_:&str,_:&BTreeMap<String,Val>,_:std::time::Instant)->Result<Val,&'static str>{Err("KS_GRANT")}
             }"#
         };
         writeln!(source, "mod sockets {{\n{sockets}\n}}").unwrap();
@@ -454,6 +454,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         );
     }
     for (id, body) in reached() {
+        let begin = source.len();
         let mut blocks = BTreeSet::from([0]);
         for (i, op) in body.ops.iter().enumerate() {
             match *op {
@@ -581,7 +582,9 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 instruction(&mut source, program, op, operands);
                 pc += 1;
             }
-            if source.len() > 16 * 1024 * 1024 {
+            // What a function takes of the stack grows with its size. It is
+            // called with half of the stack left, far more than this can take.
+            if source.len() > 16 * 1024 * 1024 || source.len() - begin > 8 * 1024 * 1024 {
                 return Err(crate::diagnostic(
                     "KS_NATIVE_LIMIT",
                     "Generated program too large",
@@ -993,7 +996,10 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands) 
             layout(p, op).unwrap()
         ),
         #[cfg(feature = "host")]
-        Host(k) => format!("system::call({}, &mut s.stack)?", string(k)),
+        Host(k) => format!(
+            "{{s.output.send()?;system::call({}, &mut s.stack)?}}",
+            string(k)
+        ),
         Method(k, n) => format!(
             "runtime::method(&mut s.stack,{}, {n}).inspect_err(|code|{{if code==\"KS_TYPE\"{{s.thrown=Some(runtime::type_error())}}}})?",
             string(k)
@@ -1035,7 +1041,7 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands) 
                     format!("s.locals[base+{start}..base+{end}].fill(Val::Null);")
                 }
                 Pop => "s.pop()?;".into(),
-                Echo => "let v=s.pop()?;runtime::echo(&mut s.output,v)?;".into(),
+                Echo => "let v=s.pop()?;s.output.echo(v)?;".into(),
                 Jump(d) => format!("block={d};continue;"),
                 BranchFalse(d) => format!("if !boolean(&s.pop()?)?{{block={d};continue}}"),
                 KeepTrue(d) | KeepFalse(d) | KeepValue(d) => {

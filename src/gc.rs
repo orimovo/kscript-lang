@@ -246,9 +246,7 @@ fn record(change: impl FnOnce(&mut Stats)) {
 
 // Profile one isolated execution on its own thread. Compiled programs hold
 // no Shared values. Only output text or diagnostics may leave this boundary.
-pub(crate) fn measure<E>(
-    execute: impl FnOnce() -> Result<String, E>,
-) -> (Result<String, E>, Stats) {
+pub(crate) fn measure<T>(execute: impl FnOnce() -> T) -> (T, Stats) {
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {
@@ -269,7 +267,7 @@ mod tests {
     #[test]
     fn aliases_keep_children_alive_and_runs_are_isolated() {
         for _ in 0..2 {
-            let (_, stats) = measure::<()>(|| {
+            let (_, stats) = measure::<Result<String, ()>>(|| {
                 let child: Shared<_> = Shared::new(7);
                 let parent: Shared<_> = Shared::new(vec![child.clone(), child.clone()]);
                 drop(child);

@@ -58,6 +58,11 @@ impl Project {
     }
 
     fn verify(&self, name: &str, expected: Result<&str, &str>) {
+        self.verify_after(name, "", expected);
+    }
+
+    /// `printed` is what goes out before a failure.
+    fn verify_after(&self, name: &str, printed: &str, expected: Result<&str, &str>) {
         let status = if expected.is_ok() { 0 } else { 3 };
         let vm = self.invoke("run", &["--gc-stats", "--locked"], status);
         let run = Command::new(self.0.join(name))
@@ -81,7 +86,7 @@ impl Project {
             Err(message) => {
                 assert_eq!(vm["code"], message.split_whitespace().next().unwrap());
                 assert_eq!(diagnostic, format!("{message}\n"));
-                assert!(run.stdout.is_empty());
+                assert_eq!(run.stdout, printed.as_bytes());
             }
         }
     }
@@ -116,19 +121,21 @@ echo '🧪 "); panic!("not code"); //'
 }
 
 #[test]
-fn scalar_output_keeps_literal_values_and_reports_the_failing_echo() {
+fn scalar_output_keeps_literal_values_and_has_no_limit() {
     let project = Project::new("echo 5\necho 1.25\necho null\necho false\necho '🐜'");
     project.invoke("lock", &[], 0);
     let out = format!("values{EXE_SUFFIX}");
     project.invoke("build", &["--out", &out, "--fast", "--locked"], 0);
     project.verify(&out, Ok("5\n1.25\nnull\nfalse\n🐜"));
 
-    // Both values fit individually. Their two newlines exceed the output budget.
-    let line = format!("echo '{}'\n", "x".repeat(512 * 1024));
-    project.write("main.test.kscript", &line.repeat(2));
-    let out = format!("too-long{EXE_SUFFIX}");
+    // More than one text can hold, all of it at once.
+    let line = "x".repeat(512 * 1024);
+    project.write("main.test.kscript", &format!("echo '{line}'\n").repeat(3));
+    let out = format!("long{EXE_SUFFIX}");
     project.invoke("build", &["--out", &out, "--fast", "--locked"], 0);
-    project.verify(&out, Err("KS_RESOURCE_LIMIT (function 0, instruction 3)"));
+    let run = Command::new(project.0.join(out)).output().unwrap();
+    assert!(run.status.success());
+    assert!(run.stdout == format!("{line}\n").repeat(3).as_bytes());
 }
 
 #[test]
@@ -211,7 +218,11 @@ echo cost.total(ship, row: {qty: qty, unit: "pc"})"#,
     );
     let checked = request(&fault);
     assert_eq!(checked["result"]["reused"], true, "{checked}");
-    project.verify(&fault, Err("KS_REFINEMENT (function 0, instruction 7)"));
+    project.verify_after(
+        &fault,
+        "partial\n",
+        Err("KS_REFINEMENT (function 0, instruction 7)"),
+    );
 
     // Project files cannot substitute an archive for the built-in runtime.
     fs::write(project.0.join("libkscript_image.rlib"), b"damaged").unwrap();
@@ -258,14 +269,16 @@ fn approved_adapter_still_needs_grants() {
     project.write("name", "ok");
     #[cfg(fast_gnu_host)]
     {
-        let interpreter = b"ld-linux-x86-64.so.2";
-        let uses_glibc = |executable: &str| {
+        let names = |executable: &str, library: &[u8]| {
             fs::read(project.0.join(executable))
                 .unwrap()
-                .windows(interpreter.len())
-                .any(|bytes| bytes == interpreter)
+                .windows(library.len())
+                .any(|bytes| bytes == library)
         };
+        let uses_glibc = |executable: &str| names(executable, b"ld-linux-x86-64.so.2");
         assert!(uses_glibc(&out));
+        // A library that it loads is in the memory of each one that runs.
+        assert!(!names(&out, b"libgcc_s.so"));
         project.invoke(
             "build",
             &[

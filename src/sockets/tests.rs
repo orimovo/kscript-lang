@@ -780,3 +780,64 @@ mod binary;
 mod client;
 mod clock;
 mod heads;
+
+/// A host whose sockets have no room left for what `id` is sent.
+fn without_room(sockets: &Sockets) -> (i64, TcpStream) {
+    let opened = open(sockets, &[]);
+    let mut table = sockets.lock();
+    table.limits.share = 2000;
+    table.out_total = 1500;
+    drop(table);
+    opened
+}
+
+fn send_by(sockets: &Sockets, id: i64, size: usize, deadline: Instant) -> Checked<Val> {
+    let text = Val::Str("a".repeat(size).into());
+    let request = options(&[("socket", Val::Int(id)), ("text", text)]);
+    sockets.act_by("send", &request, deadline)
+}
+
+#[test]
+fn a_send_without_room_ends_with_its_run() {
+    let sockets = Sockets::default();
+    let (id, _client) = without_room(&sockets);
+    let started = Instant::now();
+    let sent = send_by(&sockets, id, 1000, started + Duration::from_millis(100));
+    assert_eq!(sent, Err("KS_TIMEOUT"));
+    assert!(started.elapsed() < crate::system::ROOM / 2);
+    // With time left it is the room that is missing.
+    let sent = send_by(&sockets, id, 1000, started + Duration::from_secs(30));
+    assert_eq!(sent, Err(LIMIT));
+}
+
+#[test]
+fn a_socket_has_its_limit_after_a_wait_too() {
+    let sockets = Sockets::default();
+    let (id, _client) = without_room(&sockets);
+    let late = Instant::now() + Duration::from_secs(30);
+    std::thread::scope(|scope| {
+        let sent = scope.spawn(|| send_by(&sockets, id, 1000, late).err());
+        std::thread::sleep(Duration::from_millis(100));
+        {
+            // Another worker filled it, and then there was room again.
+            let mut table = sockets.lock();
+            let sock = table.sockets.values_mut().next().unwrap();
+            sock.stream = Box::new(Stuck);
+            sock.out = vec![0; MAX_OUT].into();
+            table.limits.share = 4 * MAX_OUT;
+        }
+        assert_eq!(sent.join().unwrap(), Some(LIMIT));
+    });
+}
+
+/// A client that reads nothing and says nothing.
+struct Stuck;
+impl Transport for Stuck {
+    fn pull(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        Err(io::ErrorKind::WouldBlock.into())
+    }
+    fn push(&mut self, _: &[u8]) -> io::Result<usize> {
+        Err(io::ErrorKind::WouldBlock.into())
+    }
+    fn close(&mut self) {}
+}

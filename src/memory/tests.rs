@@ -66,6 +66,7 @@ fn pool_of(budget: usize, workers: usize) -> Pool {
         turns: Vec::new(),
         turn: 0,
         stuck: None,
+        pressed: false,
     }
 }
 
@@ -184,4 +185,53 @@ fn memory_the_allocator_keeps_leaves_less_to_borrow() {
     assert_eq!(pool.free(0), free - 40 * MB as isize);
     // What is guaranteed stays.
     assert_eq!(pool.share(0), share);
+}
+
+#[test]
+fn stacks_take_a_small_part_of_a_small_budget() {
+    for (budget, workers, each) in [
+        (16, 1, 1),
+        (64, 4, 1),
+        (128, 2, 4),
+        (512, 4, 8),
+        (4096, 1, 8),
+    ] {
+        assert_eq!(pool_of(budget * MB, workers).stack(), each * MB);
+    }
+}
+
+/// Those that give way when another request waits for a worker.
+fn given(pool: &mut Pool) -> Vec<u64> {
+    pool.pressed = true;
+    (1..=4).filter(|turn| pool.gives_way(*turn)).collect()
+}
+
+#[test]
+fn the_youngest_that_waits_gives_its_worker_away() {
+    let mut pool = pool_of(64 * MB, 4);
+    pool.turns = (1..=4).map(|turn| (turn, State::Waits(0))).collect();
+    // One has ended. Whoever looks first is not the youngest for that.
+    pool.turns.remove(0);
+    pool.wake();
+    assert!(pool.wait(3, 0));
+    assert_eq!(given(&mut pool), [4]);
+    // One is enough: nobody is asked again, and not while that one ends.
+    assert!(!pool.pressed);
+    pool.mark(4, State::Leaves);
+    assert!(given(&mut pool).is_empty());
+}
+
+#[test]
+fn a_worker_is_only_asked_for_when_waits_for_memory_hold_them() {
+    let mut pool = pool_of(64 * MB, 4);
+    pool.turns = (1..=4).map(|turn| (turn, State::Waits(0))).collect();
+    pool.mark(1, State::Runs);
+    assert_eq!(given(&mut pool), [4]);
+    // Two at work end by themselves.
+    pool.mark(2, State::Runs);
+    assert!(given(&mut pool).is_empty());
+    // The oldest never has to.
+    let mut pool = pool_of(64 * MB, 2);
+    pool.turns = vec![(1, State::Waits(0)), (2, State::Runs)];
+    assert!(given(&mut pool).is_empty());
 }
