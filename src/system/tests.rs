@@ -583,3 +583,25 @@ fn a_request_deadline_bounds_a_process_whatever_its_own_limit() {
         assert_eq!(process_deadline(refused, None), Err("KS_VALUE_LIMIT"));
     }
 }
+
+// The child never reads the clock, so only the watchdog can end it.
+#[test]
+fn a_worker_past_its_deadline_is_ended_from_outside() {
+    const CHILD: &str = "KSCRIPT_TEST_WATCHED";
+    if std::env::var_os(CHILD).is_some() {
+        watch(Instant::now()).unwrap();
+        std::thread::sleep(Duration::from_secs(60));
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "a_worker_past_its_deadline_is_ended_from_outside",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert!(text.lines().any(|line| line == "KS_TIMEOUT"), "{text}");
+}

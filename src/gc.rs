@@ -73,6 +73,51 @@ impl<T: Clone + Weigh> Clone for Object<T> {
     }
 }
 
+/// Immutable storage outside any collection. It is counted once, however many
+/// values, locals and captures share it.
+#[derive(Debug, PartialEq)]
+pub struct Raw<T: Weigh + ?Sized>(Rc<T>);
+
+impl<T: Weigh + ?Sized> Raw<T> {
+    pub fn new(value: Rc<T>) -> Self {
+        crate::caps::hold(value.weigh());
+        Self(value)
+    }
+}
+impl<T: Weigh + ?Sized> Clone for Raw<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+impl<T: Weigh + ?Sized> Drop for Raw<T> {
+    fn drop(&mut self) {
+        if Rc::strong_count(&self.0) == 1 {
+            crate::caps::free(self.0.weigh());
+        }
+    }
+}
+impl<T: Weigh + ?Sized> Deref for Raw<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+impl<T: Weigh + ?Sized, V: Into<Rc<T>>> From<V> for Raw<T> {
+    fn from(value: V) -> Self {
+        Self::new(value.into())
+    }
+}
+impl Weigh for [u8] {
+    fn weigh(&self) -> usize {
+        32 + self.len()
+    }
+}
+impl Weigh for str {
+    fn weigh(&self) -> usize {
+        32 + self.len()
+    }
+}
+
 fn hold<T: Weigh>(value: &T) -> Cell<usize> {
     let mut weight = 0;
     if crate::caps::raised() {

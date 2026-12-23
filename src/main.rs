@@ -462,6 +462,11 @@ fn command(
         let result = execute();
         result.map_err(|fault| compiled.diagnostic(fault))
     };
+    // A raised worker can end without running the steps after it.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if action == "run" && lifecycle.is_some() && compiled.program.caps.is_some() {
+        return Err(failure("KS_GRANT"));
+    }
     #[cfg(all(feature = "host", feature = "ide"))]
     let run = || match lifecycle.as_ref() {
         Some(plan) => plan.execute(run),

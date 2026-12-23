@@ -474,7 +474,7 @@ pub enum Val {
     Native(Domain),
     Path(Text),
     /// Immutable raw bytes, at most `MAX_BYTES`. Never text until converted.
-    Bytes(Rc<[u8]>),
+    Bytes(crate::gc::Raw<[u8]>),
     Function(FunctionValue),
     /// A value a `hidden` mark covers. Never wraps `null` or another mark.
     Hidden(Rc<Val>),
@@ -500,18 +500,15 @@ type ValueResult = Result<Val, String>;
 use Val::*;
 
 // What a collection takes in a raised worker: rounded up to include the
-// allocator and part-full map nodes. Nested collections and text count
-// themselves. What cannot is counted here, once for each place it is held.
+// allocator and part-full map nodes. Nested collections, text and bytes count
+// themselves. A hidden mark is counted here, once for each place it is held.
 const HEADER: usize = 112;
 const NODE: usize = 12 * (size_of::<String>() + size_of::<Val>());
 
 /// What `value` adds to the collection that holds it, besides its slot.
 pub(crate) fn loose(value: &Val) -> usize {
     match value {
-        Hidden(v) => 64 + loose(v),
-        Bytes(b) => 32 + b.len(),
-        Native(Domain::Semver(v)) => 192 + 2 * v.text.len(),
-        Native(Domain::Hex(s) | Domain::Slug(s)) => 32 + s.len(),
+        Hidden(_) => 64,
         _ => 0,
     }
 }
@@ -1474,6 +1471,8 @@ impl Val {
                     .map(|(k, v)| List(Shared::new(vec![Str(k.as_str().into()), v.clone()]))),
             ),
             (List(xs), "#sortBy", [List(keys), Bool(descending)]) if keys.len() == xs.len() => {
+                // The order, the sort's own buffer and the result.
+                crate::caps::fits(xs.len() * (12 + size_of::<Val>()))?;
                 let mut order: Vec<usize> = (0..xs.len()).collect();
                 let mut failed = false;
                 order.sort_by(|&a, &b| {
@@ -1660,13 +1659,29 @@ fn number(s: &str, whole: bool, fallback: Option<&Val>) -> ValueResult {
     Ok(Int(n.trunc() as i64))
 }
 
+/// Append to a result still being built. Nothing counts it until it is a
+/// value, so ask for room each time it doubles.
+fn grow<T>(out: &mut Vec<T>, item: T) -> Result<(), String> {
+    if out.len() == crate::caps::items() {
+        return Err(LIMIT.into());
+    }
+    if out.len() == out.capacity() {
+        crate::caps::fits(2 * size_of_val(&**out))?;
+    }
+    out.push(item);
+    Ok(())
+}
+
+/// A copy of these items, if a raised worker has room for it.
+fn copied(xs: &[Val]) -> Result<Vec<Val>, String> {
+    crate::caps::fits(size_of_val(xs))?;
+    Ok(xs.to_vec())
+}
+
 fn numbers(s: &str) -> ValueResult {
     let mut out = Vec::new();
     let mut cursor = 0;
     while let Some(offset) = s[cursor..].find(|c: char| c.is_ascii_digit()) {
-        if out.len() == crate::caps::items() {
-            return Err(LIMIT.into());
-        }
         let first = cursor + offset;
         // A dash after a digit or identifier is a separator, as in 1-3.
         let negative = s[..first]
@@ -1680,7 +1695,7 @@ fn numbers(s: &str) -> ValueResult {
                 cursor += n + 1;
             }
         }
-        out.push(number(&s[start..cursor], false, None)?);
+        grow(&mut out, number(&s[start..cursor], false, None)?)?;
     }
     Ok(List(Shared::new(out)))
 }
@@ -1696,17 +1711,11 @@ fn words(text: &str) -> ValueResult {
             || !chars.peek().is_some_and(|(_, c)| c.is_alphanumeric()))
             && let Some(begin) = start.take()
         {
-            if out.len() == crate::caps::items() {
-                return Err(LIMIT.into());
-            }
-            out.push(Str(text[begin..i].into()));
+            grow(&mut out, Str(text[begin..i].into()))?;
         }
     }
     if let Some(begin) = start {
-        if out.len() == crate::caps::items() {
-            return Err(LIMIT.into());
-        }
-        out.push(Str(text[begin..].into()));
+        grow(&mut out, Str(text[begin..].into()))?;
     }
     Ok(List(Shared::new(out)))
 }
@@ -1770,19 +1779,13 @@ fn rows(s: &str, name: &str) -> ValueResult {
             let end = pos + line.len();
             if pos > 0 && line.ends_with('\n') && line.trim_matches([' ', '\t', '\n']).is_empty() {
                 if start < pos {
-                    if out.len() == crate::caps::items() {
-                        return Err(LIMIT.into());
-                    }
-                    out.push(Str(text[start..pos - 1].into()));
+                    grow(&mut out, Str(text[start..pos - 1].into()))?;
                 }
                 start = end;
             }
             pos = end;
         }
-        if out.len() == crate::caps::items() {
-            return Err(LIMIT.into());
-        }
-        out.push(Str(text[start..].into()));
+        grow(&mut out, Str(text[start..].into()))?;
     }
     Ok(List(Shared::new(out)))
 }
@@ -1873,7 +1876,9 @@ fn bytes_method(bytes: &[u8], name: &str, args: &[Val]) -> ValueResult {
 fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
     match (name, args) {
         // `bytes` keeps its own cap, which no worker raises.
-        ("fromBase64", []) if s.as_bytes().len() / 4 * 3 > MAX_BYTES => Err(LIMIT.into()),
+        ("fromBase64", []) if s.trim_end_matches('=').len() * 3 / 4 > MAX_BYTES => {
+            Err(LIMIT.into())
+        }
         ("toBytes", []) if s.as_bytes().len() > MAX_BYTES => Err(LIMIT.into()),
         ("toBytes", []) => Ok(Bytes(s.as_bytes().into())),
         // Standard padded base64 with one spelling per value.
@@ -2075,10 +2080,7 @@ fn grouped(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
         }) {
             *frequency += 1;
         } else {
-            if groups.len() == crate::caps::items() {
-                return Err(LIMIT.into());
-            }
-            groups.push((item, 1));
+            grow(&mut groups, (item, 1))?;
         }
     }
     match name {
@@ -2212,11 +2214,11 @@ fn list_method(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
             }
             let at = cut(*n, xs.len());
             let slice = if name == "take" { &xs[..at] } else { &xs[at..] };
-            Ok(List(Shared::new(slice.to_vec())))
+            Ok(List(Shared::new(copied(slice)?)))
         }
-        ("slice", _) => Ok(List(Shared::new(
-            xs[slice_bounds(args, xs.len())?].to_vec(),
-        ))),
+        ("slice", _) => Ok(List(Shared::new(copied(
+            &xs[slice_bounds(args, xs.len())?],
+        )?))),
         ("push", _) => list(xs.iter().chain(args).cloned()),
         ("prepend", _) => list(args.iter().chain(xs).cloned()),
         ("pop", _) => list(xs.iter().take(xs.len().saturating_sub(1)).cloned()),
@@ -2226,13 +2228,13 @@ fn list_method(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
             if xs.len() == crate::caps::items() {
                 return Err(LIMIT.into());
             }
-            let mut copy = xs.to_vec();
+            let mut copy = copied(xs)?;
             copy.insert(cut(*i, xs.len()), x.clone());
             Ok(List(Shared::new(copy)))
         }
         ("removeAt", [Int(i)]) | ("replaceAt", [Int(i), _]) => {
             let at = if *i < 0 { *i + xs.len() as i64 } else { *i };
-            let mut copy = xs.to_vec();
+            let mut copy = copied(xs)?;
             if !(0..xs.len() as i64).contains(&at) {
                 if name == "replaceAt" {
                     return Err("KS_ARGUMENT".into());
@@ -2245,7 +2247,7 @@ fn list_method(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
             Ok(List(Shared::new(copy)))
         }
         ("rotate", [Int(n)]) => {
-            let mut copy = xs.to_vec();
+            let mut copy = copied(xs)?;
             if !xs.is_empty() {
                 copy.rotate_left(n.rem_euclid(xs.len() as i64) as usize);
             }

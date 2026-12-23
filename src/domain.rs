@@ -1,6 +1,6 @@
 // Checked, pure domain values. Neither backend resolves names or opens sockets.
 use crate::{
-    gc::Shared,
+    gc::{Raw, Shared, Weigh},
     values::{Text, Val},
     version::Version,
 };
@@ -27,9 +27,15 @@ pub enum Domain {
     Cidr(IpAddr, u8),
     Mac([u8; 6]),
     Port(u16),
-    Semver(Rc<Version>),
-    Hex(Rc<str>),
-    Slug(Rc<str>),
+    Semver(Raw<Version>),
+    Hex(Raw<str>),
+    Slug(Raw<str>),
+}
+
+impl Weigh for Version {
+    fn weigh(&self) -> usize {
+        192 + 2 * self.text.len()
+    }
 }
 
 use Domain::*;
@@ -150,7 +156,7 @@ impl Domain {
                 }
                 Ok(Slug(s.into()))
             }
-            "semver" => Ok(Semver(Rc::new(Version::parse(s)?))),
+            "semver" => Ok(Semver(Raw::new(Rc::new(Version::parse(s)?)))),
             _ => Err("KS_TYPE"),
         }
     }
@@ -177,7 +183,7 @@ impl Domain {
 
     pub fn text(&self) -> Text {
         match self {
-            Hex(text) | Slug(text) => text.as_ref().into(),
+            Hex(text) | Slug(text) => (**text).into(),
             Semver(version) => version.text.as_str().into(),
             _ => self.to_string().into(),
         }
@@ -303,7 +309,7 @@ impl Domain {
                 if next.text.len() > crate::caps::bytes() {
                     return Err("KS_VALUE_LIMIT".into());
                 }
-                Native(Semver(Rc::new(next)))
+                Native(Semver(Raw::new(Rc::new(next))))
             }
             (Semver(v), "satisfies", [Str(range)]) => Bool(v.satisfies(range)?),
             _ => return Err("KS_METHOD".into()),

@@ -269,12 +269,15 @@ fn raising_a_limit_needs_a_reviewed_lock() {
 }
 
 // Each keeps far less in any one value than its items or text allow.
-const HOARDS: [(&str, &str); 5] = [
+const HOARDS: [(&str, &str); 7] = [
     ("lists", "kept[i] = [i, i]"),
     ("maps", "kept[i] = {x: i}"),
     ("texts", "kept[i] = \"abcdefghijklmnopqrstuvwxyz{i}\""),
     ("hidden", "kept[i] = i->hide()"),
     ("copies", "kept[i] = big->reverse()"),
+    // Held by a capture, not by a collection.
+    ("captures", "kept[i] = hold(\"{wide}{i}\"->toBytes())"),
+    ("hexes", "let h: hex = wide\n kept[i] = hold(h)"),
 ];
 
 #[test]
@@ -282,7 +285,8 @@ fn memory_is_bounded_whatever_holds_it() {
     let limits = json!({"items": 8_388_608, "textMiB": 64, "memoryMiB": 64});
     for (label, step) in HOARDS {
         let source = format!(
-            "let big = 0..100000\nvar kept: list = []\nfor i in 0..8000000 {{ {step} }}\necho kept.length\n"
+            "fn hold(x: any) {{ return fn() => x }}
+let wide = 'a'->repeat(100000)\nlet big = 0..100000\nvar kept: list = []\nfor i in 0..8000000 {{ {step} }}\necho kept.length\n"
         );
         let project = Project::new(label, &source, limits.clone());
         assert_eq!(code(&project.solve()), "KS_MEMORY_LIMIT", "{label}");
@@ -295,7 +299,10 @@ fn one_operation_cannot_pass_the_memory_bound() {
     let limits = json!({"items": 8_388_608, "memoryMiB": 128});
     let source = "let rows = (0..2000000)->chunk(1)\necho rows.length\n";
     let project = Project::new("operation", source, limits);
-    assert_eq!(code(&project.solve()), "KS_MEMORY_LIMIT");
+    let output = project.solve();
+    assert_eq!(code(&output), "KS_MEMORY_LIMIT");
+    // Ended there, not at the check that follows.
+    assert!(output.stdout.is_empty(), "{output:?}");
 }
 
 #[test]
@@ -328,28 +335,19 @@ fn step_and_time_budgets_still_apply() {
     assert!(started.elapsed() < Duration::from_secs(30));
 }
 
-// Equal but separate chains of shared lists: comparing them doubles at each
-// level and never reads the clock.
+// A list that holds one list twice doubles at each level. Memory never sees
+// it, so its rendered size stays bounded, or comparing two would never end.
 #[test]
-fn an_operation_that_never_checks_the_clock_is_stopped() {
+fn a_shared_value_cannot_double_without_end() {
     let source = "fn chain(): list {
     var at: list = [1]
-    for i in 0..60 { at = []->push(at, at)->slice(0) }
+    for i in 0..60 { at = []->push(at, at) }
     return at
 }
 echo chain() == chain()
 ";
-    let project = Project::new("endless", source, limits());
-    let started = Instant::now();
-    let output = {
-        project.lock();
-        project.run(&["--deadline", "1"])
-    };
-    assert!(
-        ["KS_TIMEOUT", "KS_VALUE_LIMIT"].contains(&code(&output).as_str()),
-        "{output:?}"
-    );
-    assert!(started.elapsed() < Duration::from_secs(60));
+    let project = Project::new("doubling", source, limits());
+    assert_eq!(code(&project.solve()), "KS_VALUE_LIMIT");
 }
 
 /// A package with the file operations, for what leaves the program.

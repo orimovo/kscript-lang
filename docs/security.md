@@ -232,9 +232,9 @@ kscript run solve.kscript --deadline 300 --locked
 | `kscript build`, also `--fast` | The locked values are fixed into the program. It still needs `--deadline` at start |
 | A build without the `host` feature | Refuses the manifest as `KS_MANIFEST` |
 
-**Memory.** The bound counts what lists, maps and texts hold, so many small values count like one large value. Past it the run fails with `KS_MEMORY_LIMIT`. One operation can build many values before the next check, so the process stops at an eighth past the bound, with the code on stderr and exit status 3. A copy or a result list that cannot fit is refused before it is made. The count is an estimate and leaves out the process itself and an operation's temporary text, at most one `textMiB` each. Leave room for both in the container's memory limit.
+**Memory.** The bound counts what lists, maps and texts hold, so many small values count like one large value. Past it the run fails with `KS_MEMORY_LIMIT`. One operation can build many values before the next check, so the process stops at an eighth past the bound, with the code on stderr and exit status 3. No later step of the program runs, so a managed `kscript/run` environment refuses a raised worker (`KS_GRANT`). A copy or a result list that cannot fit is refused before it is made. The count is an estimate and leaves out the process itself and an operation's temporary text, at most one `textMiB` each. Leave room for both in the container's memory limit.
 
-**Time.** The clock is also read inside operations on large values. A process still running ten seconds after its deadline is stopped with `KS_TIMEOUT`.
+**Time.** The clock is also read inside operations on large values. A process still running ten seconds after its deadline is stopped with `KS_TIMEOUT`. A file write that the system holds up that long can leave part of the file.
 
 **Leaving the program.** Raised limits apply only to values inside the worker. Everything that enters or leaves keeps its own limit, so read and write a large input in parts.
 
@@ -245,6 +245,7 @@ kscript run solve.kscript --deadline 300 --locked
 | State and slots | As before |
 | All output of `echo` | 1 MiB in total (`KS_RESOURCE_LIMIT`) |
 | `bytes` value | 1 MiB |
+| `parseJson` document | 100,000 values, and the worker's own limits |
 | List written out in source | 10,000 items |
 
 `map`, `filter`, `sortBy` and `push` copy the list for each item they add. Build a large list by index instead: `items[i] = value`. See the [worker limit regressions](../tests/worker_limits.rs).

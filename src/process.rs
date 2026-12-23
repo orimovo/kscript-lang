@@ -149,7 +149,8 @@ fn collect(
         2
     };
     drop(sender);
-    let mut output = [Val::Null, Val::Null];
+    // Made into values once the child is gone: a raised worker can end there.
+    let mut output = [String::new(), String::new()];
     for _ in 0..count {
         let (index, text) = receiver
             .recv_timeout(remaining(deadline)?)
@@ -158,7 +159,7 @@ fn collect(
                 mpsc::RecvTimeoutError::Disconnected => "KS_IO",
             })??;
         if index < 2 {
-            output[index] = Val::Str(text.into());
+            output[index] = text;
         }
     }
     // The child can also close both streams and keep running.
@@ -169,7 +170,7 @@ fn collect(
         }
         thread::sleep(budget.min(Duration::from_millis(1)));
     };
-    let [output, errors] = output;
+    let [output, errors] = output.map(|text| Val::Str(text.into()));
     Ok(Val::Map(Shared::new(BTreeMap::from([
         ("code".into(), Val::Int(status.code().unwrap_or(-1).into())),
         ("output".into(), output),

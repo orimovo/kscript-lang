@@ -486,16 +486,22 @@ fn configure_host(flags: &[String], serve_command: bool, caps: Option<Caps>) -> 
             .filter(|_| crate::caps::valid(&caps))
             .ok_or(DENIED)?;
         // A step can take long on values this large, so do not wait for one.
-        std::thread::Builder::new()
-            .spawn(move || {
-                std::thread::sleep((until + OVERRUN).saturating_duration_since(Instant::now()));
-                crate::caps::stop("KS_TIMEOUT")
-            })
-            .map_err(|_| "KS_RESOURCE_LIMIT")?;
+        watch(until + OVERRUN)?;
         crate::caps::set(Some(caps));
     }
     HOST.set(host);
     Ok(())
+}
+
+/// End the process at this time, whatever it is doing.
+fn watch(end: Instant) -> Result<(), String> {
+    std::thread::Builder::new()
+        .spawn(move || {
+            std::thread::sleep(end.saturating_duration_since(Instant::now()));
+            crate::caps::stop("KS_TIMEOUT")
+        })
+        .map(drop)
+        .map_err(|_| "KS_RESOURCE_LIMIT".into())
 }
 
 // Canonical decimal from 1 to the ceiling.
