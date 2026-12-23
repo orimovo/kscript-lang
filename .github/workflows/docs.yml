@@ -65,7 +65,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -B tools/site_releases.py --fetch --output target/releases
+        run: rm -rf target/releases && python3 -B tools/site_releases.py --fetch --output target/releases
       # Not optional: an index without the native releases would leave editors on C#.
       - name: The files editors read for each release
         if: steps.library.outputs.present == 'true' && github.event_name == 'push'

@@ -23,7 +23,7 @@ SITE = ("index.html", "404.html", "download/index.html", "releases/index.html", 
         "v/0.14.0/SHA256SUMS", "v/0.14.0/languages/package.json", "v/latest/SHA256SUMS")
 # The C# folders stay on the server. Nothing may send a reader to them.
 RELEASES = ("v/index.json", "v/latest/SHA256SUMS", "v/latest/kscript-osx-arm64.tar.gz", "v/0.71.0/SHA256SUMS",
-            "v/0.71.0/kscript-osx-arm64.tar.gz", "docs/0.12.0/index.html",
+            "v/0.71.0/kscript-osx-arm64.tar.gz", "v/0.71.0/kscript-vscode.vsix", "v/0.70.0/kscript-vscode.vsix", "docs/0.12.0/index.html",
             "docs/0.12.0/guide/index.html", "docs/0.71.0/guide/web.html")
 
 
@@ -155,6 +155,11 @@ class Serve(unittest.TestCase):
         self.assert_serves("/v/0.71.0/kscript-osx-arm64.tar.gz", "srv:v/0.71.0/kscript-osx-arm64.tar.gz")
         self.assert_serves("/v/latest/SHA256SUMS", "html:v/latest/SHA256SUMS")
         self.assertEqual(self.get("/v/latest/kscript-osx-arm64.tar.gz")[0], 404)
+        # A FlowIDE that still runs C# reads the extension of "latest" by its old name.
+        for version in ("0.14.0", "latest", "0.71.0"):
+            self.assert_serves(f"/v/{version}/kscript-vscode.vsix", "srv:v/0.71.0/kscript-vscode.vsix")
+        self.assert_serves("/v/0.70.0/kscript-vscode.vsix", "srv:v/0.70.0/kscript-vscode.vsix")
+        self.assertEqual(self.get("/v/9.9.9/kscript-vscode.vsix")[0], 404)
 
     def test_languages(self):
         self.assert_moves("/?lang=fr", "/fr/?lang=fr")

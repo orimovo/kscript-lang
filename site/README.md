@@ -36,11 +36,11 @@ FlowIDE installs KScript from `/v/`. [site_versions.py](../tools/site_versions.p
 | Address | Answer |
 | --- | --- |
 | `/v/index.json` | `latest` is the newest native version. `versions` also lists the C# ones, so a FlowIDE from before native stays on C#. A newer FlowIDE leaves out versions above `latest` |
-| `/v/X.Y.Z/`, `/v/latest/` | `SHA256SUMS`, `kscript-ide.vsix` (also as `kscript-vscode.vsix`) and `languages/` |
+| `/v/X.Y.Z/`, `/v/latest/` | `SHA256SUMS`, `kscript-ide.vsix` and `languages/`. `kscript-vscode.vsix` here is the last C# one, for a FlowIDE from before native |
 | `/v/X.Y.Z/kscript-OS-CPU-dev.zip` and the other programs | Redirect to the GitHub release. `/v/latest/` has no programs |
 | `/v/` for C# | The server's own files, unchanged |
 
-To take back a bad release, delete `kscript-ide.vsix` from its GitHub release and build again: the site drops the version and `latest` moves back. While no native release has the extension, the server's own index answers.
+To take back a bad release, delete the GitHub release, keep its tag, and build again: the site drops the version and `latest` moves back. Deleting only the extension is not enough, because FlowIDE asks GitHub when the site does not answer. A copy FlowIDE already keeps stays usable offline. While no native release has the extension, the server's own index answers.
 
 ## Relation to `kscript docs`
 

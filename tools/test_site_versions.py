@@ -40,7 +40,7 @@ class Versions(unittest.TestCase):
         files = site.pages(self.folder("0.9.0", "0.14.0"))
         for version in ("0.9.0", "0.14.0", "latest"):
             names = {url.removeprefix(f"/v/{version}/") for url in files if url.startswith(f"/v/{version}/")}
-            self.assertEqual(names, {site.SUMS, site.EXTENSION, site.OLD_EXTENSION, "languages/package.json", "languages/kscript.schema.json",
+            self.assertEqual(names, {site.SUMS, site.EXTENSION, "languages/package.json", "languages/kscript.schema.json",
                                      "languages/language-configuration.json", "languages/syntaxes/kscript.tmLanguage.json"})
 
     def test_latest_is_the_newest_native_version(self):

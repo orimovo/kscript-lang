@@ -22,8 +22,6 @@ from zipfile import BadZipFile, ZipFile
 REPO = "orimovo/kscript-lang"
 VERSION = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
 SUMS, EXTENSION = "SHA256SUMS", "kscript-ide.vsix"
-# FlowIDE before its native release asks for this name.
-OLD_EXTENSION = "kscript-vscode.vsix"
 PROGRAMS = tuple(f"kscript-{system}-{cpu}-dev.zip" for system in ("linux", "macos", "windows") for cpu in ("x64", "arm64"))
 LANGUAGE_FILE = re.compile(r"extension/((?:package|snippets|language-configuration[\w-]*|[\w.-]+\.schema)\.json|(?:syntaxes|schemas)/[\w.-]+\.json)")
 MAX_BYTES = 4 * 1024 * 1024
@@ -56,7 +54,7 @@ def release(sums, extension):
         raise ValueError(f"{SUMS} does not list {', '.join(missing)}")
     if sha256(extension).hexdigest() != listed[EXTENSION]:
         raise ValueError(f"{EXTENSION} does not match {SUMS}")
-    files = {SUMS: sums, EXTENSION: extension, OLD_EXTENSION: extension}
+    files = {SUMS: sums, EXTENSION: extension}
     with ZipFile(BytesIO(extension)) as archive:
         entries = archive.infolist()
         if sum(entry.file_size for entry in entries) > MAX_BYTES:
