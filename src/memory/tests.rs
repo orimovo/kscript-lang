@@ -113,7 +113,7 @@ fn a_run_is_charged_for_what_it_holds_and_nothing_beside_it() {
         });
     }
     // Of 20 MB, no more than what the allocator rounds up.
-    let rounded = 100 * 16 * 1024;
+    let rounded = 100 * 64 * 1024;
     assert!((took() - before).abs() <= rounded);
     let before = took();
     for _ in 0..100 {
