@@ -2024,8 +2024,11 @@ fn body(head: &str) -> usize {
         let Some((name, value)) = line.split_once(':') else {
             continue;
         };
-        // With `Expect` the client may wait for the program's word first.
-        if name.eq_ignore_ascii_case("transfer-encoding") || name.eq_ignore_ascii_case("expect") {
+        // With the last two the client may wait for the program's word first.
+        if ["transfer-encoding", "expect", "upgrade"]
+            .iter()
+            .any(|other| name.eq_ignore_ascii_case(other))
+        {
             return 0;
         }
         if name.eq_ignore_ascii_case("content-length") {
