@@ -335,5 +335,8 @@ Not reviewed: PostgreSQL, Linux and Windows, release builds of the CLI, the real
 | Deadlines could give way to work that was ready | Fixed: `what_comes_after_the_deadline_is_too_late`, `a_parked_connection_past_its_time_is_not_let_in`, `a_reply_after_the_deadline_is_not_begun` |
 | A pause of the host counted against its clients | Fixed: `a_pause_of_the_host_ends_no_turn` |
 | Replies without room and slow storage held up others | Fixed: `a_reply_without_room_leaves_its_worker_soon`, `slow_storage_holds_up_no_other_client` |
+| A whole request could wait for a worker without end | Fixed: `a_whole_request_waits_for_a_worker_only_so_long`, `waiting_and_running_are_counted_apart` |
+| With one worker, as at the smallest budgets, unread replies held up small requests one after the other | Fixed: `many_unread_replies_cost_a_worker_little` |
+| Sockets whose clients read nothing could keep `send` from working for others | Fixed: `a_socket_that_reads_nothing_gives_way_to_one_that_does` |
 | Two limits could be passed by one | Fixed: `the_last_place_is_given_once`, `a_head_has_a_strict_limit` |
 | Long output of a service | Open, with the part that streams `echo` |

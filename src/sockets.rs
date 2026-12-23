@@ -6,6 +6,7 @@
 // before an upgrade, frames before a message, and every buffer is bounded.
 use crate::{gc::Shared, values::Val};
 use std::{
+    cell::Cell,
     collections::{BTreeMap, VecDeque},
     hash::{BuildHasher, RandomState},
     io::{self, Read, Write},
@@ -75,6 +76,9 @@ const MAX_REPLIES: usize = 128;
 const BEHIND: Duration = Duration::from_secs(1);
 // The one whose turn it is gives it up when it is this far behind.
 const TURN: Duration = Duration::from_millis(100);
+// How long a whole request waits for a worker. With the time it may then take
+// its client hears within ten seconds.
+const QUEUED: Duration = Duration::from_secs(5);
 // The most one pass counts against a client. The rest is a pause of the host,
 // such as a suspended process or a machine with too much to do.
 const PASS: Duration = Duration::from_millis(50);
@@ -262,6 +266,7 @@ pub struct Ready {
     /// Always there once a worker has it.
     pub claim: Option<Claim>,
     ip: IpAddr,
+    since: Time,
 }
 
 /// A place among its address's connections, given back when the connection
@@ -371,6 +376,65 @@ impl Pace {
     }
 }
 
+/// How busy the workers are. Waiting and running are apart: a request that waits
+/// long says nothing about how long programs take.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Load {
+    /// Workers that run a request now.
+    active: usize,
+    /// Since the last report: the longest wait for a worker, the longest run,
+    /// the requests that no worker took in time, and the workers busy then.
+    waited: Duration,
+    ran: Duration,
+    late: usize,
+    busy: usize,
+    reported: Option<Time>,
+}
+
+impl Load {
+    /// What to tell whoever runs the service, once in a while.
+    fn report(&mut self, now: Time) -> Option<Load> {
+        let soon = |told: Time| now.saturating_sub(told) < QUEUED;
+        if self.late == 0 || self.reported.is_some_and(soon) {
+            return None;
+        }
+        let report = *self;
+        *self = Load {
+            active: self.active,
+            reported: Some(now),
+            ..Load::default()
+        };
+        Some(report)
+    }
+}
+
+thread_local! {
+    /// Since when this worker runs a request.
+    static RUNS: Cell<Option<Time>> = const { Cell::new(None) };
+}
+
+/// Since when workers find no room for what they send, and when they last did.
+#[derive(Clone, Copy, Default)]
+struct Pressure(Option<(Time, Time)>);
+
+impl Pressure {
+    /// How far behind one may be while a worker waits for its room: less when
+    /// that goes on for more than a moment.
+    fn patience(&mut self, now: Time) -> Duration {
+        self.0 = self
+            .0
+            .filter(|(_, last)| now.saturating_sub(*last) <= BEHIND);
+        match self.0 {
+            Some((since, _)) if now.saturating_sub(since) > BEHIND => TURN,
+            _ => BEHIND,
+        }
+    }
+
+    fn goes_on(&mut self, now: Time) {
+        self.0 = Some((self.0.map_or(now, |(since, _)| since), now));
+    }
+}
+
 impl Reply {
     /// Whether some of its file is not read yet.
     fn more(&self) -> bool {
@@ -442,6 +506,9 @@ struct Table {
     ready: VecDeque<Ready>,
     parked: VecDeque<(TcpStream, IpAddr, Time)>,
     replies: Vec<Reply>,
+    load: Load,
+    /// Of replies, and of what sockets have to send.
+    pressed: [Pressure; 2],
     /// Those that wait for the next part of their file, and who reads it.
     reading: usize,
     files: Option<Sender<Reply>>,
@@ -494,6 +561,8 @@ struct Sock {
     binary_message: bool,
     out: VecDeque<u8>,
     progress: Time,
+    // Of the client with what is sent to it.
+    takes: Pace,
     started: Option<Time>,
     // The first part of a message in several frames.
     begun: Option<Time>,
@@ -637,6 +706,7 @@ impl Sock {
     fn queue(&mut self, bytes: Vec<u8>, total: &mut usize, now: Time) {
         if self.out.is_empty() {
             self.progress = now;
+            self.takes = Pace::new(now);
         }
         *total += bytes.len();
         // The host thread frees what a worker queues here.
@@ -763,8 +833,33 @@ impl Table {
             head.since = (head.since + pause).min(now);
             head.pace.excuse(pause, now);
         }
+        for ready in &mut self.ready {
+            ready.since = (ready.since + pause).min(now);
+        }
         for sock in self.sockets.values_mut() {
             sock.pace.excuse(pause, now);
+            sock.takes.excuse(pause, now);
+            sock.progress = (sock.progress + pause).min(now);
+        }
+        for reply in &mut self.replies {
+            reply.since = (reply.since + pause).min(now);
+            reply.progress = (reply.progress + pause).min(now);
+        }
+    }
+
+    /// Turns away whole requests that no worker took in time. The first is the
+    /// oldest.
+    fn expire(&mut self) {
+        let now = self.now;
+        let late = |ready: &Ready| now.saturating_sub(ready.since) > QUEUED;
+        while self.ready.front().is_some_and(late)
+            && let Some(ready) = self.ready.pop_front()
+        {
+            self.load.late += 1;
+            self.load.busy = self.load.busy.max(self.load.active);
+            self.load.waited = self.load.waited.max(now.saturating_sub(ready.since));
+            self.turn_away(&ready.stream, "503 Service Unavailable");
+            self.release_ip(ready.ip);
         }
     }
 
@@ -1075,6 +1170,7 @@ impl Table {
                 remainder: head.bytes,
                 claim: None,
                 ip: head.ip,
+                since: self.now,
             }),
             None => self.release_ip(head.ip),
         }
@@ -1162,23 +1258,47 @@ impl Table {
         active
     }
 
-    /// Room for `size` more bytes to send.
+    /// Room for `size` more bytes that a socket has to send. One whose client
+    /// takes too little gives way.
+    fn make_socket_room(&mut self, id: u64, size: usize) -> bool {
+        let now = self.now;
+        let patience = self.pressed[1].patience(now);
+        while self.out_total + size > self.limits.share {
+            let sockets = self.sockets.iter();
+            let full = sockets.filter(|(other, s)| **other != id && !s.out.is_empty());
+            let last = full.map(|(other, s)| (s.takes.behind(now), *other)).max();
+            match last {
+                Some((behind, other)) if behind > patience => self.kill(other, LATER),
+                _ => {
+                    self.pressed[1].goes_on(now);
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Room for `size` more bytes of a reply.
     fn make_room(&mut self, size: usize) -> bool {
+        let now = self.now;
+        let patience = self.pressed[0].patience(now);
         loop {
             let kept: usize = self.replies.iter().map(Reply::kept).sum();
             let kept = kept + self.reading * CHUNK;
             if self.replies.len() + self.reading < MAX_REPLIES && kept + size <= self.limits.share {
                 return true;
             }
-            let now = self.now;
             let last = (0..self.replies.len()).max_by_key(|i| self.replies[*i].behind(now));
             match last {
-                Some(i) if self.replies[i].behind(now) > BEHIND => {
+                Some(i) if self.replies[i].behind(now) > patience => {
                     if let Some(ip) = self.replies.swap_remove(i).ip {
                         self.release_ip(ip);
                     }
                 }
-                _ => return false,
+                _ => {
+                    self.pressed[0].goes_on(now);
+                    return false;
+                }
             }
         }
     }
@@ -1188,6 +1308,7 @@ impl Table {
     fn tick(&mut self, scan: bool) -> bool {
         self.refresh();
         self.excuse();
+        self.expire();
         self.arrived = self.received();
         self.unpark();
         self.shed();
@@ -1220,8 +1341,21 @@ impl Table {
     }
 
     /// A plain request whose head is read.
+    /// This worker is done with what it had.
+    fn rests(&mut self) {
+        self.refresh();
+        if let Some(since) = RUNS.take() {
+            self.load.active = self.load.active.saturating_sub(1);
+            self.load.ran = self.load.ran.max(self.now.saturating_sub(since));
+        }
+    }
+
     fn take_ready(&mut self) -> Option<Next> {
+        self.refresh();
+        self.expire();
         let ready = self.ready.pop_front()?;
+        let waited = self.now.saturating_sub(ready.since);
+        self.load.waited = self.load.waited.max(waited);
         crate::memory::received(ready.head.capacity() + ready.remainder.capacity());
         Some(Next::Http(ready))
     }
@@ -1307,6 +1441,7 @@ impl Table {
                         sock.out = VecDeque::new();
                     }
                     sock.progress = now;
+                    sock.takes.got(n, now);
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
@@ -1871,11 +2006,26 @@ impl Sockets {
     pub fn next(&self, time: Duration, sockets: bool) -> Option<Next> {
         let until = Instant::now() + time;
         let mut table = self.lock();
+        table.rests();
+        let now = table.now;
+        if let Some(load) = table.load.report(now) {
+            drop(table);
+            let _ = writeln!(
+                io::stderr(),
+                "Requests turned away: {}, longest wait {} ms, longest run {} ms, busy workers {}",
+                load.late,
+                load.waited.as_millis(),
+                load.ran.as_millis(),
+                load.busy
+            );
+            table = self.lock();
+        }
         loop {
             table.turn = !table.turn;
-            // Short of memory it waits, but not longer than `time`: sockets
-            // free memory only when somebody takes their messages.
-            let short = crate::memory::full();
+            // Short of memory it waits for others to end, but not longer than
+            // `time`: sockets free memory only when somebody takes their
+            // messages. With no other it goes on at once.
+            let short = table.load.active > 0 && crate::memory::full();
             let work = if short && Instant::now() < until {
                 None
             } else if !sockets {
@@ -1886,6 +2036,8 @@ impl Sockets {
                 table.take_socket().or_else(|| table.take_ready())
             };
             if let Some(mut work) = work {
+                table.load.active += 1;
+                RUNS.set(Some(table.now));
                 if let Next::Http(ready) = &mut work {
                     ready.claim = Some(Claim {
                         inner: Arc::clone(&self.0),
@@ -2190,6 +2342,7 @@ impl Sockets {
             binary_message: false,
             out: VecDeque::new(),
             progress: table.now,
+            takes: Pace::new(table.now),
             started: None,
             begun: None,
             pace: Pace::new(table.now),
@@ -2285,14 +2438,28 @@ impl Sockets {
                     return Err(LIMIT);
                 }
                 let bytes = frame(opcode, data);
-                let used = table.out_total;
-                let share = table.limits.share;
-                let now = table.now;
-                let sock = table.sockets.get_mut(&id).unwrap();
-                if sock.out.len() + bytes.len() > MAX_OUT || used + bytes.len() > share {
+                let size = bytes.len();
+                if size > table.limits.share || table.sockets[&id].out.len() + size > MAX_OUT {
                     return Err(LIMIT);
                 }
-                let mut total = used;
+                // Those furthest behind give way soon.
+                let until = Instant::now() + crate::system::ROOM;
+                while !table.make_socket_room(id, size) {
+                    if table.clock.0.manual || Instant::now() >= until {
+                        return Err(LIMIT);
+                    }
+                    drop(table);
+                    thread::sleep(POLL_MAX);
+                    table = self.lock();
+                    // It can be gone by now.
+                    let open = table.sockets.get(&id).map(|s| &s.state);
+                    if open != Some(&State::Open) {
+                        return Ok(Val::Bool(false));
+                    }
+                }
+                let now = table.now;
+                let mut total = table.out_total;
+                let sock = table.sockets.get_mut(&id).unwrap();
                 sock.queue(bytes, &mut total, now);
                 table.out_total = total;
                 drop(table);
