@@ -141,6 +141,19 @@ fn a_container_keeps_a_part_for_what_is_not_counted() {
 }
 
 #[test]
+fn no_request_is_taken_while_the_shares_are_not_there() {
+    let mut pool = pool_of(64 * MB, 4);
+    pool.running = 4;
+    pool.promised = 4 * pool.share(0);
+    assert!(!pool.short(0));
+    // The other half is there to be used by what is kept beside the runs.
+    assert!(!pool.short(24 * MB as isize));
+    assert!(pool.short(25 * MB as isize));
+    pool.workers = 1;
+    assert!(!pool.short(25 * MB as isize));
+}
+
+#[test]
 fn the_youngest_that_borrowed_gives_way_when_all_would_wait() {
     let mut pool = pool_of(64 * MB, 4);
     pool.turns = (1..=4).map(|turn| (turn, State::Runs)).collect();

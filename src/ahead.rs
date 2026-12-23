@@ -33,9 +33,6 @@ const STEPS: usize = 100_000;
 /// Bounds on the values copied to the helpers of one block.
 const MAX_NODES: usize = 10_000;
 const MAX_COPIED: usize = 256 * 1024;
-/// As much as a plain run has, and more: an entry that nests calls as deep as
-/// it may must not end the process on a helper alone.
-const STACK: usize = 16 * 1024 * 1024;
 /// How long a block that failed waits for its helpers to stop. Longer than a
 /// provider has to acknowledge that (500 ms), so a silent one is ended first.
 const GRACE: Duration = Duration::from_millis(750);
@@ -492,7 +489,7 @@ impl Pool {
         let got = wanted.min(HELPERS - pool.busy);
         while pool.threads < pool.busy + got {
             // Fewer threads than allowed is slower, not a failure.
-            let thread = std::thread::Builder::new().stack_size(STACK);
+            let thread = std::thread::Builder::new().stack_size(crate::runtime::STACK);
             if thread.spawn(serve).is_err() {
                 break;
             }

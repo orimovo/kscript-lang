@@ -362,6 +362,73 @@ fn one_reply_per_connection_and_one_listener() {
     assert_eq!(invoke("hostSend", &["x"]), Err("KS_STREAM".into()));
 }
 
+/// A service with one request to answer.
+fn asked() -> TcpStream {
+    flags(&["--serve", "--listen", "127.0.0.1:0"]).unwrap();
+    let addr = HOST.with_borrow_mut(|h| h.listener().unwrap().local_addr().unwrap());
+    let mut client = TcpStream::connect(addr).unwrap();
+    client.set_read_timeout(Some(TIMEOUT)).unwrap();
+    client.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+    invoke("hostReceive", &["\r\n\r\n"]).unwrap();
+    client
+}
+
+#[test]
+fn a_reply_after_the_deadline_is_not_begun() {
+    let mut client = asked();
+    HOST.with_borrow_mut(|h| h.deadline = Some(Instant::now()));
+    assert_eq!(invoke("hostSend", &["late"]), Err("KS_TIMEOUT".into()));
+    // Its worker still has the connection, to say so.
+    let connection = HOST.with_borrow_mut(|h| h.stream.take()).unwrap();
+    failed(&connection.socket, false);
+    let mut reply = Vec::new();
+    client.read_to_end(&mut reply).unwrap();
+    assert!(reply.starts_with(b"HTTP/1.1 500"));
+}
+
+// Windows takes one send of any size, however full its buffers are.
+#[cfg(not(windows))]
+#[test]
+fn a_reply_without_room_leaves_its_worker_soon() {
+    // The client takes it after a moment, or never.
+    for reads in [true, false] {
+        let mut client = asked();
+        // The system takes no more for this client.
+        let filled = HOST.with_borrow(|h| {
+            h.sockets.keep(0);
+            let stream = &h.stream.as_ref().unwrap().socket;
+            stream.set_nonblocking(true).unwrap();
+            let mut filled = 0;
+            for _ in 0..20 {
+                filled += push(stream, &vec![b'x'; 8 << 20]).unwrap();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            filled
+        });
+        let started = Instant::now();
+        let reader = std::thread::spawn(move || {
+            if !reads {
+                std::thread::sleep(ROOM + Duration::from_secs(1));
+            }
+            std::thread::sleep(Duration::from_millis(200));
+            let mut reply = Vec::new();
+            let _ = client.read_to_end(&mut reply);
+            reply.len()
+        });
+        let sent = invoke("hostSend", &[&"x".repeat(MAX_BYTES)]);
+        let took = started.elapsed();
+        assert_eq!(sent.is_ok(), reads);
+        assert!(
+            took < if reads {
+                ROOM
+            } else {
+                ROOM + Duration::from_secs(1)
+            }
+        );
+        assert_eq!(reader.join().unwrap() == filled + MAX_BYTES, reads);
+    }
+}
+
 #[test]
 fn finishing_a_reply_does_not_wait_for_the_peer_to_close() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -371,7 +438,7 @@ fn finishing_a_reply_does_not_wait_for_the_peer_to_close() {
     server.set_read_timeout(Some(TIMEOUT)).unwrap();
     client.write_all(b"extra").unwrap();
     server.write_all(b"ok").unwrap();
-    finish_reply(&server, Instant::now() + TIMEOUT).unwrap();
+    end(&server).unwrap();
     let mut reply = Vec::new();
     client.read_to_end(&mut reply).unwrap();
     assert_eq!(reply, b"ok");
