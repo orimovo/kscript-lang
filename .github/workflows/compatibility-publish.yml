@@ -70,6 +70,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
+      actions: write
       contents: write
       pull-requests: write
     env:
@@ -101,3 +102,6 @@ jobs:
           git push origin "HEAD:refs/heads/$branch"
           gh pr create --base main --head "$branch" --title "Raise the library catalogue to $NEWEST" \
             --body "The compatibility job passed against $NEWEST. This changes only catalogue.json (tag and SHA-256)."
+          # GitHub starts no pull_request workflow for a PR that a workflow opened.
+          # A dispatched run reports ci-ok on the same commit.
+          gh workflow run ci.yml --ref "$branch"
