@@ -26,7 +26,7 @@ HOST = "127.0.0.1"
 WARM, TIMED, STARTS = 200, 1000, 7
 # Requests of each kind in the two counted runs. Their difference leaves startup out.
 FEW, MANY = 5, 25
-BODIES = (4096, 8192, 16384)
+BODIES = (65536, 131072, 262144)
 # A server must not keep memory for every request it has answered.
 KEPT_KIB = 512
 APPS = {
@@ -226,7 +226,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kscript", type=Path, required=True,
                         help="a release build with the host and fast-build features")
-    parser.add_argument("--backends", default="fast,native,vm")
+    parser.add_argument("--backends", default="fast,native",
+                        help="add vm to measure `kscript run` as well")
     parser.add_argument("--json", type=Path)
     parser.add_argument("--record", action="store_true", help="print a new baseline, compare nothing")
     args = parser.parse_args()

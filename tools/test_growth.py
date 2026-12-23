@@ -34,7 +34,7 @@ class Growth(unittest.TestCase):
             (1.1, False, "pass"), (2.0, False, "FAIL"), (2.0, True, "known"),
             (1.0, True, "FIXED"), (1.3, True, "known"),
         ]:
-            self.assertEqual(growth.verdict(order, known), expected)
+            self.assertEqual(growth.verdict(order, known, exact=True), expected)
 
     def test_a_failure_known_on_one_backend_still_fails_on_another(self):
         rows = [(b, "x", [1], [1], 2.0) for b in ("fast", "native")]
