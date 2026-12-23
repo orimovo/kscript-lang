@@ -93,9 +93,10 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.platforms.outputs.os) }}
-        # The tests are CPU-bound on the runner's 3 or 4 cores, so four shards each
-        # run a quarter of every partitioned step. Together they run every test once.
-        shard: [1, 2, 3, 4]
+        # The tests are CPU-bound on the runner's 3 or 4 cores, so six shards each
+        # run a sixth of every partitioned step. Together they run every test once.
+        # Shard 1 also lints and shard 6 runs the unpartitioned steps.
+        shard: [1, 2, 3, 4, 5, 6]
     # runner-warden (home-ci) when the repo variable for that OS is set, never for
     # fork pull requests: their code always runs on GitHub's runners.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS || matrix.os == 'macos-15' && vars.WARDEN_MACOS) || matrix.os }}
@@ -123,29 +124,108 @@ jobs:
       - name: Install cargo-nextest by digest
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/nextest.py
       # nextest runs the test binaries in parallel. There are no doctests.
-      - run: cargo nextest run --locked --no-fail-fast --partition hash:${{ matrix.shard }}/4
+      - run: cargo nextest run --locked --no-fail-fast --partition hash:${{ matrix.shard }}/6
       - name: Run the catalogue tests offline with the stand-ins each test builds
         shell: bash
         run: |
           unset KSCRIPT_CATALOG
-          cargo nextest run --locked --no-fail-fast --partition hash:${{ matrix.shard }}/4 --features host,lsp,mcp,fmt,debug,ide,fast-build --test catalogue --test projects --test update --test lsp --test mcp --test debug --test commands
+          cargo nextest run --locked --no-fail-fast --partition hash:${{ matrix.shard }}/6 --features host,lsp,mcp,fmt,debug,ide,fast-build --test catalogue --test projects --test update --test lsp --test mcp --test debug --test commands
       # Every target, never a list of names, so a feature-gated test file cannot
       # be left out. tools/check.py holds this step to that.
       - env:
           KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
-        run: cargo nextest run --locked --no-fail-fast --partition hash:${{ matrix.shard }}/4 --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
-      - if: matrix.shard == 2
+        run: cargo nextest run --locked --no-fail-fast --partition hash:${{ matrix.shard }}/6 --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
+      - if: matrix.shard == 6
         run: cargo nextest run --locked --features fmt --test formatter
-      - if: matrix.shard == 2
+      - if: matrix.shard == 6
         run: cargo nextest run --locked --features parallel-exec,host --bin kscript --test parallel --test parallel_reads
-      - if: matrix.shard == 2
+      - if: matrix.shard == 6
         run: cargo run --locked -- check examples/copy.kscript --json
-      - if: matrix.shard == 2
+      - if: matrix.shard == 6
         run: cargo run --locked -- run examples/email.kscript --json
 
-  # Release builds, packaging and installs run beside the tests, not after them.
+  # Release builds run beside the tests, not after them. The minimal CLI and the
+  # developer tools are separate builds, so each has its own runner, and
+  # package-install, package-growth and package-attacks take them as artifacts.
   package:
     needs: platforms
+    env:
+      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+      KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
+      KSCRIPT_TEST_NO_OPT: '1'
+      # As release.yml: Linux programs must start on Debian 12.
+      BUILD: ${{ matrix.os == 'ubuntu-24.04' && 'bash tools/debian12.sh' || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.platforms.outputs.os) }}
+        profile: [minimal, dev]
+        exclude:
+          - os: macos-15 # package-macos
+    # runner-warden (home-ci) when the repo variable for that OS is set, never for
+    # fork pull requests: their code always runs on GitHub's runners.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS) || matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate || github.sha }}
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: rustup target add x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: 'false'
+          # A cache for each build. The developer tools keep the key both had.
+          key: ${{ matrix.profile == 'dev' && 'package-debian-12' || 'package-debian-12-minimal' }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      # After rust-cache: a partial cache restore empties target/.
+      - name: Fetch the catalogue named by catalogue.json
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
+      - if: matrix.profile == 'minimal'
+        run: ${{ env.BUILD }} cargo build --locked --release --no-default-features
+      - name: Rehearse unsigned production preview
+        if: matrix.profile == 'minimal'
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/preview.py
+      - name: Build and package static production as a release does
+        if: matrix.profile == 'minimal' && runner.os == 'Linux'
+        run: |
+          target=x86_64-unknown-linux-musl
+          $BUILD cargo build --locked --release --no-default-features --bin kscript --target "$target"
+          $BUILD python3 -B tools/dist.py --bin-dir "target/$target/release" --output dist --production --target "$target"
+      - name: Package production
+        if: matrix.profile == 'minimal' && runner.os != 'Linux'
+        run: ${{ env.BUILD }} ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist --production
+      - name: Keep the minimal CLI for the attack suite
+        if: matrix.profile == 'minimal'
+        shell: bash
+        run: mkdir -p target/minimal && cp target/release/kscript${{ runner.os == 'Windows' && '.exe' || '' }} target/minimal/
+      # Paths in an artifact start where its paths part: here the repository root,
+      # and target/release for the developer tools.
+      - if: matrix.profile == 'minimal'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: package-${{ matrix.os }}-minimal
+          path: |
+            target/minimal/
+            dist/
+          if-no-files-found: error
+          retention-days: 3
+      - if: matrix.profile == 'dev'
+        run: ${{ env.BUILD }} cargo build --locked --release --features host,mcp,fmt,lsp,debug,ide,fast-build --bins
+      - if: matrix.profile == 'dev'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: package-${{ matrix.os }}-dev
+          path: |
+            target/release/kscript${{ runner.os == 'Windows' && '.exe' || '' }}
+            target/release/kscript-fmt${{ runner.os == 'Windows' && '.exe' || '' }}
+          if-no-files-found: error
+          retention-days: 3
+
+  # Packaging and installs, from the binaries package built.
+  package-install:
+    needs: [platforms, package]
     env:
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
       KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
@@ -167,59 +247,21 @@ jobs:
         with:
           ref: ${{ inputs.candidate || github.sha }}
           persist-credentials: false
-      - if: runner.os == 'Linux'
-        run: rustup target add x86_64-unknown-linux-musl
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          cache-bin: 'false'
-          key: package-debian-12
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-      # After rust-cache: a partial cache restore empties target/.
+          name: package-${{ matrix.os }}-minimal
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: package-${{ matrix.os }}-dev
+          path: target/release
+      # Artifacts drop the executable bit.
+      - shell: bash
+        run: chmod +x target/release/* target/minimal/* dist/kscript-setup-*
       - name: Fetch the catalogue named by catalogue.json
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
-      - run: ${{ env.BUILD }} cargo build --locked --release --no-default-features
-      - name: Rehearse unsigned production preview
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/preview.py
-      - name: Build and package static production as a release does
-        if: runner.os == 'Linux'
-        run: |
-          target=x86_64-unknown-linux-musl
-          $BUILD cargo build --locked --release --no-default-features --bin kscript --target "$target"
-          $BUILD python3 -B tools/dist.py --bin-dir "target/$target/release" --output dist --production --target "$target"
-      - name: Package production
-        if: runner.os != 'Linux'
-        run: ${{ env.BUILD }} ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist --production
-      - name: Keep the minimal CLI for the attack suite
-        shell: bash
-        run: mkdir -p target/minimal && cp target/release/kscript${{ runner.os == 'Windows' && '.exe' || '' }} target/minimal/
-      - run: ${{ env.BUILD }} cargo build --locked --release --features host,mcp,fmt,lsp,debug,ide,fast-build --bins
       - name: Check synthetic site migrations on VM and standalone
         if: runner.os == 'Linux'
         run: python3 -B tests/compatibility/migration.py --kscript target/release/kscript
-      - name: Install the instruction profiler
-        if: runner.os == 'Linux'
-        run: |
-          if ! command -v valgrind >/dev/null; then
-            sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends valgrind
-          fi
-          valgrind --version
-      - name: Check how the cost of each operation grows in built applications
-        if: runner.os == 'Linux'
-        run: |
-          mkdir -p target/growth
-          python3 -B tools/growth.py --kscript target/release/kscript --backends fast --json target/growth/growth.json
-      - name: Compare deployed web applications with their baseline
-        if: runner.os == 'Linux' && !cancelled()
-        run: python3 -B tools/deployed.py --kscript target/release/kscript --backends fast --json target/growth/deployed.json
-      - name: Save the growth figures including failed comparisons
-        if: runner.os == 'Linux' && !cancelled() && hashFiles('target/growth/*.json') != ''
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        with:
-          name: growth
-          path: target/growth/
-          if-no-files-found: error
-          retention-days: 14
       - name: Package developer tools
         run: ${{ env.BUILD }} ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist
       - name: Install prebuilt archives without build tools
@@ -229,6 +271,90 @@ jobs:
         run: bash tests/installer/debian12.sh dist
       - name: Run the first application guide without build tools
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/installer/guide.py target/release/kscript${{ runner.os == 'Windows' && '.exe' || '' }}
+      - name: Verify managed uninstall and user file preservation
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/installer/uninstall.py --dist dist
+
+  # Linux only: the instruction profiler counts what built applications run.
+  package-growth:
+    needs: package
+    env:
+      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+      KSCRIPT_FAST_TARGET: x86_64-unknown-linux-musl
+      KSCRIPT_TEST_NO_OPT: '1'
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.WARDEN_LINUX || 'ubuntu-24.04' }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate || github.sha }}
+          persist-credentials: false
+      - run: rustup target add x86_64-unknown-linux-musl
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: package-ubuntu-24.04-dev
+          path: target/release
+      # Artifacts drop the executable bit.
+      - run: chmod +x target/release/*
+      - name: Fetch the catalogue named by catalogue.json
+        run: python3 -B tools/catalogue.py fetch --output target
+      - name: Install the instruction profiler
+        run: |
+          if ! command -v valgrind >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends valgrind
+          fi
+          valgrind --version
+      - name: Check how the cost of each operation grows in built applications
+        run: |
+          mkdir -p target/growth
+          python3 -B tools/growth.py --kscript target/release/kscript --backends fast --json target/growth/growth.json
+      - name: Compare deployed web applications with their baseline
+        if: ${{ !cancelled() }}
+        run: python3 -B tools/deployed.py --kscript target/release/kscript --backends fast --json target/growth/deployed.json
+      - name: Save the growth figures including failed comparisons
+        if: ${{ !cancelled() && hashFiles('target/growth/*.json') != '' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: growth
+          path: target/growth/
+          if-no-files-found: error
+          retention-days: 14
+
+  package-attacks:
+    needs: [platforms, package]
+    env:
+      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+      KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
+      KSCRIPT_TEST_NO_OPT: '1'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.platforms.outputs.os) }}
+        exclude:
+          - os: macos-15 # package-macos
+    # runner-warden (home-ci) when the repo variable for that OS is set, never for
+    # fork pull requests: their code always runs on GitHub's runners.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS) || matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate || github.sha }}
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: rustup target add x86_64-unknown-linux-musl
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: package-${{ matrix.os }}-minimal
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: package-${{ matrix.os }}-dev
+          path: target/release
+      # Artifacts drop the executable bit.
+      - shell: bash
+        run: chmod +x target/release/* target/minimal/*
+      - name: Fetch the catalogue named by catalogue.json
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
       - name: Send hostile traffic to a built application
         shell: bash
         run: >-
@@ -236,8 +362,6 @@ jobs:
           target/release/kscript${{ runner.os == 'Windows' && '.exe' || '' }}
           --production target/minimal/kscript${{ runner.os == 'Windows' && '.exe' || '' }}
           --targets ${{ runner.os == 'Linux' && 'build,static,vm' || 'build,vm' }}
-      - name: Verify managed uninstall and user file preservation
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/installer/uninstall.py --dist dist
 
   # No other job builds Linux ARM64 before a release does.
   package-linux-arm64:
@@ -367,9 +491,16 @@ jobs:
 
   # Built applications in a container of the smallest size, with more asked of
   # them than it holds: fails when the system ends one or its memory grows.
+  # A runner each: they take minutes one after another, and beside each other
+  # on one runner they would slow the requests that are timed. The list is
+  # CHECKS in tools/soak.py, which tools/test_soak.py holds it to.
   soak:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        check: ['native:28', 'fast:28', 'static:28', 'fast:128', 'static:128', 'vm:128']
     env:
       KSCRIPT_FAST_TARGET: x86_64-unknown-linux-musl
     steps:
@@ -384,7 +515,7 @@ jobs:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - run: rustup target add x86_64-unknown-linux-musl
       - run: cargo build --locked --release --features host,fast-build --bin kscript
-      - run: python3 -B tools/soak.py check target/release/kscript
+      - run: python3 -B tools/soak.py check target/release/kscript --only ${{ matrix.check }}
 
   profile:
     runs-on: ubuntu-24.04
@@ -458,11 +589,11 @@ jobs:
 
   required:
     if: always()
-    needs: [platforms, quick, frontend, package, package-linux-arm64, macos-binaries, package-macos, performance, soak, profile]
+    needs: [platforms, quick, frontend, package, package-install, package-growth, package-attacks, package-linux-arm64, macos-binaries, package-macos, performance, soak, profile]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - run: test "$PLATFORMS" = success && test "$QUICK" = success && test "$FRONTEND" = success && test "$PACKAGE" = success && [[ "$PACKAGE_LINUX_ARM64" =~ ^(success|skipped)$ ]] && [[ "$MACOS_BINARIES/$PACKAGE_MACOS" =~ ^(success/success|skipped/skipped)$ ]] && test "$PERFORMANCE" = success && test "$SOAK" = success && test "$PROFILE" = success
+      - run: test "$PLATFORMS" = success && test "$QUICK" = success && test "$FRONTEND" = success && test "$PACKAGE" = success && test "$PACKAGE_INSTALL" = success && test "$PACKAGE_GROWTH" = success && test "$PACKAGE_ATTACKS" = success && [[ "$PACKAGE_LINUX_ARM64" =~ ^(success|skipped)$ ]] && [[ "$MACOS_BINARIES/$PACKAGE_MACOS" =~ ^(success/success|skipped/skipped)$ ]] && test "$PERFORMANCE" = success && test "$SOAK" = success && test "$PROFILE" = success
         env:
           PLATFORMS: ${{ needs.platforms.result }}
           PROFILE: ${{ needs.profile.result }}
@@ -470,6 +601,9 @@ jobs:
           PERFORMANCE: ${{ needs.performance.result }}
           FRONTEND: ${{ needs.frontend.result }}
           PACKAGE: ${{ needs.package.result }}
+          PACKAGE_INSTALL: ${{ needs.package-install.result }}
+          PACKAGE_GROWTH: ${{ needs.package-growth.result }}
+          PACKAGE_ATTACKS: ${{ needs.package-attacks.result }}
           # These are skipped when a pull request needs Linux x64 only.
           PACKAGE_LINUX_ARM64: ${{ needs.package-linux-arm64.result }}
           MACOS_BINARIES: ${{ needs.macos-binaries.result }}
@@ -478,7 +612,7 @@ jobs:
 
   ci-ok:
     if: always()
-    needs: [platforms, quick, frontend, package, package-linux-arm64, macos-binaries, package-macos, performance, soak, profile]
+    needs: [platforms, quick, frontend, package, package-install, package-growth, package-attacks, package-linux-arm64, macos-binaries, package-macos, performance, soak, profile]
     permissions:
       actions: read
     runs-on: ubuntu-24.04
