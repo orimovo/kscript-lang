@@ -196,6 +196,14 @@ pub(super) struct Mark {
     debug: (usize, usize),
 }
 
+/// Whether an assignment to `to` takes a `from` although they differ: an int
+/// for a float, and text for an email or the reverse.
+fn takes(to: &str, from: &str) -> bool {
+    to == "float" && from == "int"
+        || text_native(to) && from == "string"
+        || to == "string" && text_native(from)
+}
+
 impl Compiler<'_, '_> {
     /// Call before compiling the receiver of `call`.
     pub(super) fn call_mark(&self, call: &Expr, name: &str) -> Option<Mark> {
@@ -288,11 +296,7 @@ impl Compiler<'_, '_> {
         if from == to && !record(&from) && *from != *UNION {
             return true;
         }
-        // An assignment also takes an int for a float, and text for an email.
-        if from == "float" && to == "int"
-            || text_native(&from) && to == "string"
-            || from == "string" && text_native(&to)
-        {
+        if takes(&from, &to) {
             return true;
         }
         let (a, b) = (rule_id(&receiver), rule_id(&result));
@@ -326,7 +330,7 @@ impl Compiler<'_, '_> {
                 self.cx.underlying(t).into_owned()
             };
             let (a, b) = (plain(a), plain(b));
-            a == b || a == "any" || b == "any"
+            a == b || a == "any" || b == "any" || takes(&b, &a)
         };
         required.peek().is_some()
             && required.all(|(name, kind)| from.fields.get(name).is_some_and(|k| same(k, kind)))
@@ -700,11 +704,18 @@ impl Compiler<'_, '_> {
                 &format!(
                     "->{name} declares no result type, so this cannot tell if it updates the value"
                 ),
-                "Declare the method's result type, or assign the result.",
+                "Declare the method's result type, give it a { } body that returns nothing, or assign the result.",
             ));
         }
         let reshapes = builtin && RESHAPES.contains(&name);
         let gives = match self.gives(&receiver, kind, reshapes) {
+            // A contract holds a struct, never plain data.
+            _ if !builtin
+                && kind.trim_end_matches('?') == "map"
+                && self.cx.contract(&receiver).is_some() =>
+            {
+                Gives::Other
+            }
             // Plain data that only running could check against the record.
             Gives::Same if !builtin && rule_id(&receiver).is_some() && kind == "map" => {
                 Gives::Wider

@@ -16,6 +16,6 @@ Needs kscript-libraries with the results of `pop` and validators in use: graph, 
 
 A result that may hold the changed value under another type (a refinement, a record with the same fields and types, a plain `map` from a record's method, text as `email` or the reverse, a composed type, a contract, a union, `T?`, `any`) is refused too. An independent review found that gap and an exponential compile of nested keys. Both have regressions.
 
-⚠️ A contract method with no result type is met only by a method that returns no value (`KS_CONTRACT`). A bare call through the contract would drop that value. `=> put(n)` counts as no value when `put` returns none.
+⚠️ A contract method with no result type is met only by a method that returns no value (`KS_CONTRACT`). A bare call through the contract would drop that value. `=> put(n)` counts as no value when `put` is a function of the same module that returns none.
 
 Gaps: a bare call of your own method on `rows[0]` is refused rather than stored. A function value such as `fn() => xs->push(1)` returns the new list and changes nothing. A plain function whose result is `any`, may be null or is not declared, or one held in an untyped map, is not checked. A missing method on an untyped value is named when run, without a suggestion.

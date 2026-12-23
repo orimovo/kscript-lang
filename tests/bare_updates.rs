@@ -458,6 +458,19 @@ fn a_result_that_could_not_be_the_receiver_is_dropped() {
         ),
         "KS_UNUSED_RESULT",
     );
+    // So could fields an assignment converts.
+    for (own, given) in [("float", "int"), ("email", "string"), ("string", "email")] {
+        let script = Script::new("import './lib.kscript' as lib\nfn go(x: lib.A) { x->next() }");
+        script.file(
+            "lib.kscript",
+            &format!("export interface A {{ x: {own} }}\nexport interface B {{ x: {given} }}\nexport fn next(self: A): B => next(self)\n"),
+        );
+        assert_eq!(
+            script.fails("check").0["code"],
+            "KS_UNUSED_RESULT",
+            "{own} {given}"
+        );
+    }
 }
 
 /// Only running could check plain data against the record.
@@ -469,6 +482,20 @@ fn a_plain_map_from_a_record_s_own_method_is_refused() {
     passes(&format!(
         "{user}let _ = user->save()\nuser->set('id', 2)\nassert(user.id == 2)"
     ));
+    // A contract holds a struct, so a map cannot be its changed value.
+    for result in ["map", "map?"] {
+        passes(&format!(
+            "interface Store {{ fn save(): {result} }}\nstruct Db {{\n  n: int\n  fn save(): map => {{ok: true}}\n}}\nfn go(s: Store) {{ s->save() }}\ngo(Db(n: 1))"
+        ));
+    }
+    // An interface of fields does hold plain data.
+    let script =
+        Script::new("import './lib.kscript' as lib\nvar x: lib.Rec = {ok: true}\nx->deny()");
+    script.file(
+        "lib.kscript",
+        "export interface Rec { ok: bool }\nexport fn deny(self: Rec): map => {ok: false}\n",
+    );
+    assert_eq!(script.fails("check").0["code"], "KS_UNUSED_RESULT");
 }
 
 #[test]
