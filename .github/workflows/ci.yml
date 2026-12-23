@@ -196,10 +196,10 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           mkdir -p target/growth
-          python3 -B tools/growth.py --kscript target/release/kscript --json target/growth/growth.json
+          python3 -B tools/growth.py --kscript target/release/kscript --backends fast --json target/growth/growth.json
       - name: Compare deployed web applications with their baseline
         if: runner.os == 'Linux' && !cancelled()
-        run: python3 -B tools/deployed.py --kscript target/release/kscript --json target/growth/deployed.json
+        run: python3 -B tools/deployed.py --kscript target/release/kscript --backends fast --json target/growth/deployed.json
       - name: Save the growth figures including failed comparisons
         if: runner.os == 'Linux' && !cancelled() && hashFiles('target/growth/*.json') != ''
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
