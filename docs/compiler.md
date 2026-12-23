@@ -41,6 +41,10 @@ Run `kscript bytecode examples/loop.kscript` to see the [loop](../examples/loop.
 
 The native emitter recognises straight-line assignments of up to 24 operations and small arithmetic callees of up to eight operations. Eligible expressions use checked integer temporaries. Unsupported effects, branches into the expression and incompatible argument layouts retain normal stack lowering. The emitter charges the original steps, virtual operand depth and frame limits. [Parity tests](../tests/perf.rs) check results, failure locations and resource exhaustion.
 
+## Method calls that update
+
+[updates.rs](../src/compiler/updates.rs) handles a statement that is only a call. It records the calls whose value the statement drops, including those in `match` arms and ternaries. Each one is settled once its result type is known: the same type is stored, checked as an assignment, and a result with nowhere to go is an error. A built-in on a path such as `rows[key()]->push(x)` drops the receiver code already emitted and compiles `rows[k] = rows[k]->push(x)` through the ordinary path assignment, with `k` evaluated once. `xs->pop()` becomes a read of the last item and an assignment of `xs->take(xs.length - 1)`. The backends see only existing instructions, so the checks on parallel blocks and captures apply unchanged.
+
 ## Automatic memory reclamation
 
 KScript currently has immutable lists and maps. The [shared handle](../src/gc.rs) uses reference counting. Copying a handle, passing a list into a function and returning it all preserve the underlying object. Dropping the last handle frees it and releases its children. Text uses ordinary owned strings. Numbers and booleans are inline values. No script has to trigger collection.
