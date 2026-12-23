@@ -532,7 +532,7 @@ pub fn full() -> bool {
         pool.short(beside())
     };
     short() && {
-        crate::slots::evict();
+        aside(crate::slots::evict);
         short()
     }
 }
