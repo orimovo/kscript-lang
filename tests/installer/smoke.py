@@ -88,6 +88,10 @@ class InstallSmoke(unittest.TestCase):
             self.assertEqual(self.invoke(binary), "42")
             formatted = self.invoke(self.cli, "fmt", program, "--env", "dev")
             self.assertEqual(json.loads(formatted)["result"]["formatted"], "echo 21 + 21")
+            sheet = self.home / "theme.ks.css"
+            sheet.write_text("a { color: {$brand}; }")
+            self.invoke(self.cli, "css", sheet, "--var", "brand=red", "--env", "dev")
+            self.assertEqual((self.home / "theme.css").read_text(), "a { color: red; }")
         else:
             self.assertNotIn(b"extension.vsixmanifest", self.cli.read_bytes())
 
@@ -112,7 +116,7 @@ class InstallSmoke(unittest.TestCase):
         self.invoke(self.cli, "make", "app", "--fullstack", "site")
         self.invoke(self.cli, "check", "--locked", cwd=self.home / "site")
         self.invoke(self.asset(True), "--root", self.root)
-        for name in (dist.VSIX, dist.CATALOG.name, dist.FORMATTER):
+        for name in (dist.VSIX, dist.CATALOG.name, dist.FORMATTER, dist.STYLES):
             self.assertFalse((self.bin / name).exists(), name)
 
     def test_native_install_without_tools(self):

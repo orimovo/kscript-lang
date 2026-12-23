@@ -669,3 +669,17 @@ Sign-in is a library and provider feature. The compiler and the production CLI h
 ## Plain runs of a web entry
 
 `kscript FILE` opens the default loopback listener (127.0.0.1:8000, never public) only when the file is the manifest `main`, the graph calls `http.receive`, and the application manifest delegates `listen` to a package the entry imports directly. Delegations are read only from the application manifest, which the lock pins; editing it afterwards is `KS_LOCK_DRIFT`. Any other file runs as a plain script and `http.receive` is denied with `KS_GRANT`; use `kscript serve` or the manifest `main`. The program blocks in accept like `kscript serve`.
+
+## Stylesheet values
+
+[`kscript css`](language.md#stylesheets-kscript-css) treats the stylesheet as the author's source and each `--var` value as untrusted. A value is checked for the place of its slot and refused, never repaired.
+
+| Threat | Guard |
+| --- | --- |
+| Ending the declaration or the `<style>` element | No `;`, braces, `<`, backslash, `$`, comment mark or control character, and only printable ASCII |
+| Loading a resource | No `url(`; only the listed functions; no slot in a string, `url()` or an unlisted function; a quoted value is a font name of letters, digits, spaces and `-` |
+| A slot building a function name | A slot before `(` or earlier in the name before it is refused, and a function named partly by Sass takes none |
+| Writing elsewhere | Targets come from source paths under the output folder. Linked stylesheets, linked targets and linked folders under `--out` are refused. Each file is written beside its target and renamed over it |
+| Running another program | The CLI starts only the regular file `kscript-css` beside itself |
+
+A search does not follow links. Valid CSS can still hide or cover controls, so choose which values a user may set. A folder replaced by a link while the command runs is not guarded against.

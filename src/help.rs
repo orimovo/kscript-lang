@@ -31,6 +31,7 @@ Libraries
 Developer tools
   test        Run .test.kscript files
   fmt         Format a source file
+  css         Compile .ks.css and .ks.scss stylesheets
   ide         Install the VS Code extension
   lsp         Start the language server
   debug       Start the debug adapter
@@ -234,6 +235,9 @@ Generators never install dependencies or grant permissions."#
             "kscript migrate FILE --dry-run\n\nList the edits that rename legacy `interface` records to `struct`, with each file's SHA-256, and the declarations that need manual review. Nothing is written."
         }
         "tree" => "kscript tree FILE [--why PACKAGE] [--locked]",
+        "css" => {
+            "kscript css [FILE|DIR]... [--out DIR] [--var name=value]\n\nFill the {$name} slots of .ks.css and .ks.scss files and write the CSS."
+        }
         "fmt" => {
             "kscript fmt FILE --env dev\n\nPrint formatted source without overwriting the file."
         }

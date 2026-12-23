@@ -234,6 +234,7 @@ jobs:
           path: |
             target/release/kscript${{ runner.os == 'Windows' && '.exe' || '' }}
             target/release/kscript-fmt${{ runner.os == 'Windows' && '.exe' || '' }}
+            target/release/kscript-css${{ runner.os == 'Windows' && '.exe' || '' }}
           if-no-files-found: error
           retention-days: 3
 
@@ -434,7 +435,7 @@ jobs:
           cargo build --locked --release --no-default-features --bin kscript --target aarch64-apple-darwin
           cp "$out/kscript" macos/prod/
           cargo build --locked --release --features host,mcp,fmt,lsp,debug,ide,fast-build --bins --target aarch64-apple-darwin
-          cp "$out/kscript" "$out/kscript-fmt" macos/dev/
+          cp "$out/kscript" "$out/kscript-fmt" "$out/kscript-css" macos/dev/
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: macos-binaries

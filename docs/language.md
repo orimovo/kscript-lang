@@ -2147,6 +2147,37 @@ echo routes.url(bookPage, id: 7)     // /books/7
 
 The [tests](../tests/named_routes.rs) cover both backends, diagnostics with spans and offline completion.
 
+## Stylesheets: `kscript css`
+
+A `.ks.css` or `.ks.scss` file is CSS or Sass with `{$name}` slots. `kscript css` fills them from `--var` and writes `theme.css` or `theme.scss`.
+
+```css
+:root { {$theme} }
+.button { color: {$brand}; padding: {$pad}; }
+.p-{$size} { margin: calc({$pad} / 2); }
+@media {$md} { .grid { display: grid; } }
+```
+
+```sh
+kscript css styles --out public/css \
+  --var theme.color.primary=#3355ff --var brand=#3355ff --var pad=12px \
+  --var size=4 --var 'md=(min-width: 768px)'
+```
+
+With no file or folder the command searches the current folder. A search skips `node_modules`, `.git`, linked folders and files whose names start with `_`. It is a developer tool, installed as `kscript-css` beside the CLI, and refuses `--env prod`. It runs no code and reads no file but the stylesheets.
+
+| Slot | Value from `--var` |
+| --- | --- |
+| Property value | Colours, words, numbers with units, lists, quoted font names, and `var`, `calc`, `clamp`, `min`, `max`, `rgb`, `rgba`, `hsl`, `hsla` and gradients |
+| Alone in a rule, `{$theme}` | Every `theme.a.b=value`, written as `--a-b: value;` |
+| After `.`, `-` or `_` in a selector, such as `.p-{$n}` or `#top-{$n}`, or in an `@keyframes` name | A name. `#{$n}` is always Sass, never a slot |
+| In a property name after `--` | A name |
+| In an `@media` or `@container` prelude | `(min-width: Npx)` or `(max-width: Npx)`, joined with `and` |
+
+`{$vars.name}` is the same slot as `{$name}`. A slot in a string, comment, `url()` or Sass `#{...}`, in another at-rule, or anywhere else is an error, as is a slot without a value. An error writes nothing. Every other brace is left as written, including Sass `#{$var}`. [What is checked](security.md#stylesheet-values).
+
+Differences from the C# `kscript css`: values come only from `--var`; there are no expressions, helpers or `<let>`, `<if>` and `<for>` tags (using one is an error); `.ks.sass`, `make css`, `@stylesheet()` and compiling in `serve` are not provided.
+
 ## Reading text blocks
 
 Install `kscript/csv` and `kscript/convert` with `kscript lib add`. The fence label describes the text. Calling `convert` parses it using the format you select. This [runnable example](../examples/convert/main.kscript) reads settings, prices and an order.
