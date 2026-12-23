@@ -11,6 +11,6 @@ Size, x64 musl production CLI built on macOS: 2,981,528 on `6db49c78` to 2,982,7
 
 Differences from C#: `--var` is the only source of values; no expressions, helpers or control tags; no `.ks.sass`, `make css`, `@stylesheet()` or compiling in `serve`; nothing is written if any stylesheet fails.
 
-Checks: `cargo test --locked --all-features --test stylesheets` and `--test formatter`; `cargo test --locked --test stylesheets` without the feature.
+Checks: `cargo test --locked --all-features --test it -- stylesheets formatter`; `cargo test --locked --test it -- stylesheets` without the feature.
 
 Reviewed independently; four findings fixed (CSS-1 in the [scratch pad](../SCRATCHPAD.md)).
