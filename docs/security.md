@@ -429,7 +429,7 @@ With a [typed view library](language.md#typed-views), `view.Html` is a sealed st
 | `style` and colour attributes | A slot is one token of letters, digits, `#`, `.`, `%` and `-`. The compiler refuses a `style` whose literal text could join it into a function, string, comment, URL or property name |
 | svg geometry | The static type is `int` or `float`, so no text reaches it. SMIL `to`, `from`, `by`, `values` and `attributeName` take no slot: they could write an `href` |
 | `url(#…)` | The literal `#` keeps it on this page, and the value is percent-encoded |
-| JSON scripts | Only when the first `type` is exactly `application/json` or `application/ld+json`, which no browser runs. The compiler writes the whole body and escapes `<`, `>` and `&`. The value follows the [exposed model](#exposed-models) rule and `toJson`, so hidden and private fields stay out |
+| JSON scripts | Only when the first `type` is exactly `application/json` or `application/ld+json`, which no browser runs. The compiler writes the whole body and escapes `<`, `>` and `&`. The value's type follows the [exposed model](#exposed-models) rule, and hidden and private fields stay out. As everywhere, text the author already built from a model is only text |
 | Directives | Element text only, so no branch can finish a tag |
 | `unsafeRaw` | `KS_GRANT` when a package calls it |
 | `handleHtml` | Takes `Html` as markup only from the library application code imports as `view`. Another module's sealed `Html` is plain text |

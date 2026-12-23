@@ -1997,7 +1997,7 @@ export view Shelf(books: list<Book>) {
 | `fill="{color}"`, `stroke`, `stop-color`, `flood-color`, `lighting-color`, `color` | One colour or word, as in `style` |
 | `fill="url(#ring-{id})"`, also in `clip-path`, `mask`, `filter`, `marker-*` | An id on the same page, percent-encoded |
 | `d`, `path`, `points` inside `<svg>` | Escaped |
-| `<script type="application/json">{data}</script>`, or `application/ld+json` | The value as JSON, with `<`, `>` and `&` written as JSON escapes. The slot is the whole body. `{data}` and `{data->toJson()}` are the same. Hidden and private fields stay out, and an [unexposed model](#exposed-models) or `any` is refused. `{data->toJson(Shape)}` also works |
+| `<script type="application/json">{data}</script>`, or `application/ld+json` | The value as JSON, with `<`, `>` and `&` written as JSON escapes. The slot is the whole body. `{data}` and `{data->toJson()}` are the same. Hidden and private fields stay out, and an [unexposed model](#exposed-models) or `any` is refused, as is `toJson` with an argument (`KS_VIEW`): build a struct to choose fields. A `string` is written as a JSON string, whatever it holds |
 
 Inside `<svg>`, text, `href`, `to`, `from`, `by`, `values`, `attributeName` and event attributes take no slot, and `<math>` takes none at all. These rows are for typed views only. A whole `style={x}` is refused: choose between two values with `{small ? 24 : 48}`, or between two elements with `<k:if>`.
 

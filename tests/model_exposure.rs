@@ -492,6 +492,14 @@ fn page_data_holds_only_exposed_models() {
             assert_eq!(d["code"], "KS_EXPOSE", "{ty}: {d}");
         }
     }
+    // Neither a struct derived from one nor a JSON mapping gets past it.
+    for shape in ["Derived", "BookApi"] {
+        let source = page("Card", &format!("x->toJson({shape})")).replace(
+            "view Page",
+            "struct Derived { book from Card }\njson BookApi for Card { book: \"b\" }\nview Page",
+        );
+        assert_eq!(p.diagnostic(&source)["code"], "KS_VIEW", "{shape}");
+    }
     for ty in ["models.Post", "list<models.Post>", "string"] {
         p.accepts(&page(ty, "x"));
     }

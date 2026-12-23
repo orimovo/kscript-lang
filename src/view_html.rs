@@ -192,33 +192,37 @@ impl Lower<'_> {
     /// `#v->toJson()` with every character that markup could start with written
     /// as a JSON escape. In JSON those characters only occur inside strings.
     #[inline(never)]
-    fn json(&mut self, value: Expr, at: Range) -> Stmt {
+    fn json(&mut self, value: Expr, at: Range) -> Result<Stmt, Rejection> {
         let method = |value, name: &str, args| {
             let call = E::Method(Box::new(value), name.into(), args, at.0);
             node(call, at)
         };
-        let (value, shape) = match value.kind {
-            E::Method(value, name, args, _) if name == "toJson" => (*value, args),
-            _ => (value, vec![]),
+        let value = match value.kind {
+            E::Method(value, name, args, _) if name == "toJson" => {
+                // A shape or a mapping could name fields of an unexposed model
+                // after the check below.
+                if !args.is_empty() {
+                    let mut rejection = self.invalid(at);
+                    rejection.message =
+                        "Pass the value itself here. Build a struct to choose its fields".into();
+                    return Err(rejection);
+                }
+                *value
+            }
+            _ => value,
         };
         let temporary = self.temporary();
         let local = name(&temporary, at);
-        // `toJson(Shape)` names the fields it writes.
-        let (first, text) = if shape.is_empty() {
-            let checked = self.markup(Markup::Data, value);
-            (checked, method(local, "toJson", vec![]))
-        } else {
-            (method(value, "toJson", shape), local)
-        };
-        let mut text = self.markup(Markup::Json, text);
+        let checked = self.markup(Markup::Data, value);
+        let mut text = self.markup(Markup::Json, method(local, "toJson", vec![]));
         for (from, to) in [("<", "\\u003c"), (">", "\\u003e"), ("&", "\\u0026")] {
             let args = vec![argument(string(from, at)), argument(string(to, at))];
             text = method(text, "replace", args);
         }
         let mut inner = vec![];
         append(&mut inner, &mut vec![text], at);
-        let first = bind("let", &temporary, first, at);
-        scoped(first, inner.remove(0), at)
+        let first = bind("let", &temporary, checked, at);
+        Ok(scoped(first, inner.remove(0), at))
     }
 
     /// The attributes that submit the action named at `code`.
@@ -247,7 +251,7 @@ impl Lower<'_> {
                 Piece::Slot(code, Site::Json) => {
                     append(&mut body, &mut parts, at);
                     let value = self.expr(code)?;
-                    body.push(self.json(value, self.file(code)));
+                    body.push(self.json(value, self.file(code))?);
                 }
                 Piece::Slot(code, context) => {
                     let value = self.expr(code)?;

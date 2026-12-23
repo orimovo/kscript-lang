@@ -1199,8 +1199,8 @@ impl Scan<'_> {
                         } else if self.typed && attribute == "style" && opens(source, at) {
                             at = self.style(value.0, quote)?;
                         } else if self.typed
-                            && listed(&format!("{PAINTS} {REFERENCES}"), &attribute)
                             && opens(source, at)
+                            && (listed(PAINTS, &attribute) || listed(REFERENCES, &attribute))
                         {
                             at = self.paint(&attribute, value.0, at, quote)?;
                         } else if opens(source, at) {
@@ -1349,7 +1349,7 @@ impl Scan<'_> {
     ///
     /// The library lets a slot be one token of letters, digits, `#`, `.`, `%`
     /// and `-`, so what is left to check is the text around it: a slot is in a
-    /// value, starts its token and never names a function.
+    /// value, starts its token (after a sign at most) and never names a function.
     fn style(&mut self, from: usize, quote: u8) -> Result<usize, Bad> {
         let source = self.source;
         let bytes = source.as_bytes();
@@ -1358,12 +1358,16 @@ impl Scan<'_> {
         while at < bytes.len() && bytes[at] != quote {
             let ok = match bytes[at] {
                 b'{' if opens(source, at) => {
-                    let before = bytes[at - 1];
+                    // A sign belongs to a number, never to a longer name.
+                    let sign = usize::from(bytes[at - 1] == b'-' && at > from + 1);
+                    let before = bytes[at - 1 - sign];
+                    let bang = source[start..at].trim_end().ends_with('!');
                     let end = self.close(at)? + 1;
                     let tail = bytes[end..].iter().take_while(|b| part(b)).count();
                     let after = bytes.get(end + tail);
                     if !value
-                        || !(blank(before) || b":,(+-*/".contains(&before))
+                        || bang
+                        || !(blank(before) || b":,(+*/".contains(&before))
                         || matches!(after, Some(b'(' | b'{'))
                     {
                         return Err(self.reject(

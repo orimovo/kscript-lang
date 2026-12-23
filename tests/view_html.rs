@@ -522,7 +522,7 @@ struct Ring { w: int, tilt: float, uid: string, route: string }
 struct Nav { label: string, secret: hidden string, items: list<string> }
 view Glyph(o: Ring, color: string) {
     ```html
-    <i style="--c:{color};--pad:{o.w}px; width:calc(100% - {o.w}px)"></i><svg viewBox="0 0 {o.w} {o.w * 2}" width="{o.w}"><g id="g-{o.uid}" class={o.uid} transform="rotate({o.tilt} 1 2)" clip-path="url(#c-{o.uid})"><k:for at in 0..2><stop offset="{at}" stop-color="{color}"/></k:for><path d="{o.route}" stroke="url(#g-{o.uid})"/></g></svg>
+    <i style="--c:{color};--pad:{o.w}px; width:calc(100% - {o.w}px);margin:-{o.w}px"></i><svg viewBox="0 0 {o.w} {o.w * 2}" width="{o.w}"><g id="g-{o.uid}" class={o.uid} transform="rotate({o.tilt} 1 2)" clip-path="url(#c-{o.uid})"><k:for at in 0..2><stop offset="{at}" stop-color="{color}"/></k:for><path d="{o.route}" stroke="url(#g-{o.uid})"/></g></svg>
     ```
 }
 view Data(nav: Nav, items: list<string>) {
@@ -546,7 +546,7 @@ fn drawings_styles_and_page_data_take_values_on_both_backends() {
     let vm = p.ok(&["run", "main.test.kscript", "--locked"]);
     let output = vm["output"].as_str().unwrap().to_owned();
     let expected = [
-        r##"<i style="--c:#8A50FF;--pad:3px; width:calc(100% - 3px)"></i><svg viewBox="0 0 3 6" width="3"><g id="g-u" class="u" transform="rotate(-1.5 1 2)" clip-path="url(#c-u)"><stop offset="0" stop-color="#8A50FF"/><stop offset="1" stop-color="#8A50FF"/><path d="M0 0&quot;&gt;&lt;script&gt;" stroke="url(#g-u)"/></g></svg>"##,
+        r##"<i style="--c:#8A50FF;--pad:3px; width:calc(100% - 3px);margin:-3px"></i><svg viewBox="0 0 3 6" width="3"><g id="g-u" class="u" transform="rotate(-1.5 1 2)" clip-path="url(#c-u)"><stop offset="0" stop-color="#8A50FF"/><stop offset="1" stop-color="#8A50FF"/><path d="M0 0&quot;&gt;&lt;script&gt;" stroke="url(#g-u)"/></g></svg>"##,
         r#"<script type="application/json">{"items":["\u003cb\u003e"],"label":"\u003c/script\u003e\u003c!--\u0026"}</script><script type="application/ld+json"> ["\u003c/SCRIPT\u003e"] </script>"#,
     ]
     .join("\n");
@@ -607,6 +607,10 @@ fn a_style_slot_is_one_value_of_a_literal_property() {
         "color:é{x}",
         ":{x}",
         "a b:{x}",
+        "color:var(--{x})",
+        "color:a-{x}",
+        "color:red ! {x}",
+        "color:red !{x}",
     ] {
         p.refused(
             "x: string",
@@ -697,6 +701,7 @@ fn only_a_script_that_never_runs_takes_page_data() {
         "<select><script type=\"application/json\">{x}</script></select>",
         "<style type=\"application/json\">{x}</style>",
         "<noscript><script type=\"application/json\">{x}</script></noscript>",
+        "<script type=\"application/json\">{x->toJson(x)}</script>",
     ] {
         p.refused("x: string", body, "KS_VIEW", "");
     }
