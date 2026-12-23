@@ -81,7 +81,13 @@ impl Input {
         if n > self.0.len() {
             return None;
         }
-        (0..n).map(|_| f(self)).collect()
+        // An iterator that can fail has no size, so collecting would leave each
+        // list with room for up to as much again. The program stays for good.
+        let mut list = Vec::with_capacity(n);
+        for _ in 0..n {
+            list.push(f(self)?);
+        }
+        Some(list)
     }
     fn op(&mut self) -> Option<Op> {
         macro_rules! read_ops {

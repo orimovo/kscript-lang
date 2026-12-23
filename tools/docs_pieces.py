@@ -34,7 +34,7 @@ OPAQUE = {"script", "style", "pre", "code", "kbd", "samp", "var", "svg", "math",
 INLINE = {"a", "abbr", "b", "bdi", "bdo", "br", "cite", "code", "data", "del", "dfn", "em", "i", "img", "ins", "kbd",
           "mark", "q", "s", "samp", "small", "span", "strong", "sub", "sup", "time", "u", "var", "wbr"}
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
-SKIP_CLASSES = {"lang-menu", "code-bar"}
+SKIP_CLASSES = {"lang-menu", "code-bar", "rel-earlier"}  # rel-earlier: the C# release notes stay English
 ATTRIBUTES = ("title", "alt", "aria-label", "placeholder")
 META = {"description", "og:title", "og:description", "twitter:title", "twitter:description"}
 SEARCH_FIELDS = ("heading", "label", "title", "text")
