@@ -5,13 +5,15 @@
 set -euo pipefail
 
 tag=$1
-[[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+[[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
 sha=$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}")
 test "$(git rev-parse HEAD)" = "$sha"
+version=$(git show "$sha:Cargo.toml" | python3 -c 'import sys, tomllib; print(tomllib.load(sys.stdin.buffer)["package"]["version"])')
+test "$version" = "${tag#v}"
 if git merge-base --is-ancestor "$sha" origin/main; then exit 0; fi
 
 parent=$(git show -s --format=%P "$sha")
-[[ $parent =~ ^[0-9a-f]{40}$ ]]
+[[ $parent =~ ^[0-9a-f]{40}$ ]] || exit 1
 git merge-base --is-ancestor "$parent" origin/main
 # main's own copy makes the change again, so nothing else can differ.
 temp=$(mktemp -d)

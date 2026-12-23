@@ -58,12 +58,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p target/previous
-          run=$(for event in push workflow_dispatch; do
-            gh run list --workflow docs.yml --event "$event" --status success --limit 20 --json databaseId,headBranch \
-              --jq '[.[] | select(.headBranch | test("^(main|v[0-9.]+)$"))][0].databaseId // empty'
-          done | sort -n | tail -n 1)
-          gh run download "$run" --pattern 'kscript-docs-*' --dir target/previous
-          find target/previous -path '*/docs/versions.json' | head -n 1 | xargs -I{} cp {} target/previous.json
+          rm -rf target/previous && mkdir -p target/previous
+          # The newest set of main and of a release: either can lack the other's last version.
+          # A run without a set, such as one still building, is passed over.
+          runs=$(for event in push workflow_dispatch; do
+            gh run list --workflow docs.yml --event "$event" --limit 20 --json databaseId,headBranch --jq '.[] | "\(.databaseId) \(.headBranch)"'
+          done | sort -rn)
+          for kind in '^main$ [0-9a-f]*' '^v[0-9.]+$ v*'; do
+            for run in $(awk -v branch="${kind% *}" '$2 ~ branch { print $1 }' <<< "$runs"); do
+              if gh run download "$run" --pattern "kscript-docs-${kind#* }" --dir "target/previous/$run"; then break; fi
+            done
+          done
       # The releases and download pages show what GitHub lists. Without it they say so.
       - name: The releases, for the releases and download pages
         if: steps.library.outputs.present == 'true'
@@ -88,7 +93,7 @@ jobs:
           [ -d target/releases ] && args+=(--releases target/releases)
           [ -d target/release-files ] && args+=(--release-files target/release-files)
           [ "${GITHUB_REF_TYPE}" = tag ] && args+=(--version "${GITHUB_REF_NAME#v}")
-          [ -f target/previous.json ] && args+=(--versions-file target/previous.json)
+          for file in target/previous/*/docs/versions.json target/previous/*/*/docs/versions.json; do [ -f "$file" ] && args+=(--versions-file "$file"); done
           python3 -B tools/test_docs_site.py
           python3 -B tools/test_site_versions.py
           python3 -B tools/docs_site.py "${args[@]}"
@@ -101,15 +106,39 @@ jobs:
           path: target/site/
           if-no-files-found: error
 
-  # Machine translation of the docs. It runs only for a release tag on this
-  # repository that is on main, or is main plus its version bump: never for a
-  # pull request, a merge group, a fork or a branch, so the organisation's
-  # OPENAI_API_KEY is never reachable
-  # from code a contributor controls. The key is passed to one step only. With
-  # no key the step reports what is missing and the pages stay English.
-  translate:
+  # A release tag's commit is on main, or is main plus its version bump. Translation
+  # and deployment both wait for this.
+  released:
     needs: site
     if: ${{ contains(fromJSON('["push", "workflow_dispatch"]'), github.event_name) && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && github.repository == 'orimovo/kscript-lang' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      ok: ${{ steps.guard.outputs.ok }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: guard
+        run: |
+          if bash tools/require_released_commit.sh "$GITHUB_REF_NAME"; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The tag is not a released commit, so the docs are not translated or deployed."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Machine translation of the docs. It runs only for a release tag on this
+  # repository that passes the check above: never for a pull request, a merge
+  # group, a fork or a branch, so none of them reaches the organisation's
+  # OPENAI_API_KEY through it. The key is passed to one step only. With
+  # no key the step reports what is missing and the pages stay English.
+  translate:
+    needs: [site, released]
+    if: ${{ needs.released.outputs.ok == 'true' && contains(fromJSON('["push", "workflow_dispatch"]'), github.event_name) && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && github.repository == 'orimovo/kscript-lang' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     permissions:
@@ -122,17 +151,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Only a released commit
-        id: guard
-        run: |
-          if bash tools/require_released_commit.sh "$GITHUB_REF_NAME"; then
-            echo "ok=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::The tag is not a released commit, so the docs are not translated."
-            echo "ok=false" >> "$GITHUB_OUTPUT"
-          fi
       - name: The built docs and the earlier translations
-        if: steps.guard.outputs.ok == 'true'
         continue-on-error: true
         run: |
           mkdir -p target/site target/locales
@@ -143,7 +162,6 @@ jobs:
           # Then the reviewed translations in the repository, which replace those files.
           [ -d site/locales ] && cp -R site/locales/. target/locales/
       - name: Translate the missing pieces
-        if: steps.guard.outputs.ok == 'true'
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
@@ -156,7 +174,6 @@ jobs:
           # 4 means some pieces were refused twice. They are denylisted and stay English.
           [ "$code" = 0 ] || [ "$code" = 4 ] || exit "$code"
       - name: Write the translated trees and list what is still missing
-        if: steps.guard.outputs.ok == 'true'
         run: |
           [ -d target/site/docs ] || exit 0
           langs=$(python3 -B tools/docs_pieces.py languages)
@@ -167,13 +184,12 @@ jobs:
           fi
           python3 -B tools/docs_pieces.py summary target/i18n/missing.json --pieces target/pieces.json | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: ${{ always() && steps.guard.outputs.ok == 'true' }}
+        if: ${{ always() }}
         with:
           name: kscript-docs-locales
           path: target/locales/
           if-no-files-found: ignore
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: steps.guard.outputs.ok == 'true'
         with:
           name: kscript-docs-i18n-${{ github.ref_name }}
           path: target/i18n/
@@ -183,8 +199,8 @@ jobs:
   # credentials, host or secret. Add the destination, its protected
   # environment and its credentials in a separate reviewed change.
   deploy:
-    needs: site
-    if: ${{ vars.DOCS_DEPLOY == 'true' && contains(fromJSON('["push", "workflow_dispatch"]'), github.event_name) && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') }}
+    needs: [site, released]
+    if: ${{ needs.released.outputs.ok == 'true' && vars.DOCS_DEPLOY == 'true' && contains(fromJSON('["push", "workflow_dispatch"]'), github.event_name) && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

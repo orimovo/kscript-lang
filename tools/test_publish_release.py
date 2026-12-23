@@ -182,6 +182,7 @@ class PublishReleaseTests(unittest.TestCase):
         candidate = self.env["CANDIDATE"]
         self.assertTrue(released("v1.9.9", candidate))
         self.assertTrue(released("v1.9.8", "main"))
+        self.assertFalse(released("v9.9.9", "main"))
         self.assertFalse(released("v2.0.0", candidate))  # another version than its commit
         self.assertFalse(released("latest", candidate))
         self.git("switch", "--quiet", "--detach", candidate)

@@ -264,7 +264,7 @@ def write(files, target):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", help="Also stage a release snapshot at /docs/X.Y.Z/")
-    parser.add_argument("--versions-file", help="The previous /docs/versions.json, to keep earlier releases in the picker")
+    parser.add_argument("--versions-file", type=Path, action="append", default=[], help="A previous /docs/versions.json, repeatable, to keep earlier releases in the picker")
     parser.add_argument("--releases", type=Path, help="The folder tools/site_releases.py wrote, for the releases and download pages")
     parser.add_argument("--release-files", type=Path, help="The folder tools/site_versions.py wrote, for the files editors read under /v/")
     parser.add_argument("--refresh-lock", action="store_true", help="Update the reviewed site graph before building")
@@ -272,10 +272,8 @@ if __name__ == "__main__":
     try:
         if args.refresh_lock:
             refresh_lock(ROOT)
-        earlier = []
-        if args.versions_file:
-            earlier = [item["version"] for item in json.loads(Path(args.versions_file).read_text())["versions"]
-                       if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", item["version"])]
+        earlier = [item["version"] for file in args.versions_file for item in json.loads(file.read_text())["versions"]
+                   if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", item["version"])]
         write(build(version=args.version, versions=earlier, releases=args.releases, release_files=args.release_files), ROOT / "target")
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         sys.exit(str(error))
