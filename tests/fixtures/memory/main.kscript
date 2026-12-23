@@ -41,6 +41,12 @@ fn answer(path: string, n: int): int {
     if path == "small" { return n }
     if path == "deep" { return deep(n) }
     if path == "stay" { return stay(n) }
+    if path == "late" {
+        let _ = run(["1"])
+        var kept: list = []
+        for i in 0..n { kept[i] = hold(wide(i)) }
+        return kept.length
+    }
     if path == "slot" { return cached(n).length }
     if path == "file" { return run(["BLOB"])["output"].length }
     if path == "control" { return ("\u{1}"->repeat(1000000)->toJson() catch => "").length }
