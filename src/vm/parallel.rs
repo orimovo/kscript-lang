@@ -511,7 +511,7 @@ mod tests {
     #[test]
     fn a_discarded_attempt_stops_every_thread_of_the_execution() {
         let source = format!(
-            "{WORK}fn mk(n: int): ip {{ work(n)\n return \"10.0.0.1\" }}\n\
+            "{WORK}fn mk(n: int): ip {{ let _ = work(n)\n return \"10.0.0.1\" }}\n\
              fn inner(n: int): int {{ let r = parallel {{ a: mk(n), b: work(n) }}\n return r.b }}\n\
              var total = 0\nfor i in 0..8 {{\n let o = parallel {{ a: inner(30000), b: inner(30000) }}\n total += o.a + o.b\n}}\n"
         );

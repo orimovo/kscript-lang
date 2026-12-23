@@ -95,7 +95,7 @@ KS_IDE_INTEGRITY	IDE library failed integrity check	The IDE library must match t
 KS_IDE_OMITTED	IDE library is excluded by library selection	The project's selected library labels exclude the IDE developer tool.	Remove the omitting label from your library selection, for example rerun kscript lib get without --omit=dev.
 KS_IDE_USAGE	Wrong ide command usage	The ide command supports only the install action.	Run kscript ide install.
 KS_IMAGE	Embedded image data invalid	A standalone executable must carry intact embedded program data.	Rebuild the standalone executable from source with a matching kscript version.
-KS_IMMUTABLE	Assignment to an immutable binding	A binding declared with let cannot be reassigned.	Declare the binding with var instead of let.
+KS_IMMUTABLE	Assignment to an immutable binding	Only a var can be reassigned, by an assignment or by a method call on its own line.	Declare the binding with var instead of let.
 KS_IMPORT	Unknown or indirect import	A name or command provider must come from an import alias declared directly in the entry file.	Add import 'NAME' as alias at the top of the file, or add the package with kscript lib add NAME. A package's own imports are not visible to your file.
 KS_IMPORT_CYCLE	Cyclic module import	Modules cannot import each other in a cycle.	Move shared code into a third module that both files import.
 KS_IMPORT_PATH	Import path is not a safe local path	Local imports must stay inside the package and cannot go through links.	Use a relative path such as './helpers.kscript' to a regular file inside the project. Symbolic links, '..' escapes and absolute paths are refused.
@@ -191,6 +191,7 @@ KS_TRAILING	Unexpected trailing input	A call must end after its closing parenthe
 KS_TYPE	Value has the wrong type	A value must match the type its declaration or refinement requires.	Pass a value of the declared type or convert it first. The message names the expected and actual types.
 KS_UNREACHABLE	Match arm can never run	An arm or rule match line whose values earlier ones already take, or an any arm after every variant is named, is never chosen.	Remove the arm. Keep an any arm only for a nullable subject or an open input.
 KS_UNSUPPORTED	Unsupported operation	Only operations the runtime implements can be executed.	Use only copy to the destination grant without overwrite.
+KS_UNUSED_RESULT	Result is dropped	This call changes nothing by itself. It gives back a new value, and nothing keeps it.	Assign the result, or call the method on a var in a statement of its own.
 KS_UPDATE	Update failed	The update command works only on a managed installation and must verify and install the release.	Reinstall with the official installer, then rerun kscript update.
 KS_USAGE	Invalid command usage	The command was called with arguments it does not accept.	Run kscript help or kscript help COMMAND for usage.
 KS_UTF8	Data is not valid UTF-8	Text reads and process output must be valid UTF-8.	Read binary data as bytes, or fix the source to emit UTF-8.

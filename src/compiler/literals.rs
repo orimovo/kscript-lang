@@ -101,7 +101,7 @@ fn unknown_field<'a>(at: Span, key: &str, fields: impl Iterator<Item = &'a Strin
 }
 
 // One letter added, dropped or changed, or a neighbouring pair swapped.
-fn near_miss(a: &[u8], b: &[u8]) -> bool {
+pub(super) fn near_miss(a: &[u8], b: &[u8]) -> bool {
     let start = a.iter().zip(b).take_while(|(x, y)| x == y).count();
     let (a, b) = (&a[start..], &b[start..]);
     let same = a.iter().rev().zip(b.iter().rev());

@@ -36,8 +36,10 @@ mod parallel;
 mod queries;
 mod relations;
 mod scoped;
+mod suggest;
 mod tables;
 mod unions;
+mod updates;
 use exceptions::Exit;
 use nullability::{Facts, accepts_null, exits, merge, non_null, nullable, present};
 pub(crate) use relations::{PLAIN, column as snake_case};
@@ -288,6 +290,16 @@ impl Compiled {
         let (path, spans) = &self.sources[f.body];
         let mut diag = err(&f.code, spans[f.pc], "Execution failed");
         diag["file"] = json!(path);
+        // The receiver was untyped, so only running found the missing method.
+        if f.code == "KS_METHOD"
+            && let Some(&Op::Method(name, _)) = self
+                .program
+                .bodies
+                .get(f.body)
+                .and_then(|b| b.ops.get(f.pc))
+        {
+            diag["method"] = json!(updates::short(&self.program.strings[name]));
+        }
         // Faults inside a package name the application's own call into it.
         if !self.own[f.body]
             && let Some(&(body, pc)) = f.callers.iter().rev().find(|(b, _)| self.own[*b])
@@ -298,6 +310,8 @@ impl Compiled {
         diag
     }
 }
+
+const REBUILD: &str = "Assign into a plain list or map, or rebuild the value";
 
 /// The kind of a binding that only hides an outer `any`.
 const SKIPPED: &str = "#skipped";
@@ -1734,6 +1748,8 @@ fn in_module(module: &Module, mut diagnostic: Value) -> Value {
 pub(crate) struct ExpressionTypes {
     pub values: HashMap<Span, String>,
     pub deferred: HashMap<Span, (String, String)>,
+    /// Where each binding that a bare `names->push(x)` updates is named.
+    pub updates: HashSet<usize>,
 }
 
 #[cfg(feature = "lsp")]
@@ -2441,6 +2457,12 @@ struct Compiler<'a, 'b> {
     /// The slot kind a plain call is compiled for, read once by its binding
     /// so a generic record constructor can take its instance from it.
     wanted: Option<String>,
+    /// Calls in the current statement whose value nothing reads.
+    dropped: updates::Drops,
+    /// The slot a method call is updating.
+    updating: Option<usize>,
+    /// Where the last call to a declared function ended, and what it gives.
+    returned: (usize, updates::Back),
 }
 
 impl<'a, 'b> Compiler<'a, 'b> {
@@ -2480,6 +2502,9 @@ impl<'a, 'b> Compiler<'a, 'b> {
             at: (0, 0),
             spans: vec![],
             wanted: None,
+            dropped: Default::default(),
+            updating: None,
+            returned: (usize::MAX, updates::Back::Other),
             function,
             copied: false,
         }
@@ -3127,10 +3152,33 @@ impl Compiler<'_, '_> {
             ..Loop::default()
         });
     }
+    /// The type of what `depth` keys under a binding hold, if they may be
+    /// assigned.
+    fn path_kind(&self, b: &Binding, depth: usize) -> Option<String> {
+        if b.model.is_some() || b.kind.contains('|') {
+            return None;
+        }
+        let mut kind = b.kind.trim_end_matches('?');
+        for _ in 0..depth {
+            kind = match kind.strip_suffix("[]") {
+                Some(item) => item,
+                None if matches!(kind, "any" | "list" | "map") => "any",
+                None => return None,
+            };
+        }
+        Some(self.item_kind(kind))
+    }
+    /// A list names a hidden element type by its rule alone; keep the mark.
+    fn item_kind(&self, kind: &str) -> String {
+        match rule_id(kind) {
+            Some(id) if self.cx.program.rules[id].hidden => format!("hidden {kind}"),
+            _ => kind.to_owned(),
+        }
+    }
     /// `xs[i] = v`, `m.k += v`: keys, then the value, then one `SetPath`.
     fn assign_path(&mut self, b: &Binding, path: &[Expr], op: &str, value: &Expr) -> Result<()> {
         // Declared shapes keep their invariants by being rebuilt, never patched.
-        let mut kind = self.narrowed(Some((b.slot, String::new())), b.kind.clone());
+        let kind = self.narrowed(Some((b.slot, String::new())), b.kind.clone());
         present(&kind, self.at)?;
         // A union names no single item type: `int | list<string>` is not a list
         // of `int | list`, so no index write can be checked against it.
@@ -3139,30 +3187,9 @@ impl Compiler<'_, '_> {
         {
             self.private_key(&kind, name, true, span(first))?;
         }
-        let mut typed = b.model.is_none() && !b.kind.contains('|');
-        for _ in path {
-            kind = match kind.strip_suffix("[]") {
-                Some(item) => item.into(),
-                None if matches!(kind.as_str(), "any" | "list" | "map") => "any".into(),
-                None => {
-                    typed = false;
-                    break;
-                }
-            };
-        }
-        // A list names a hidden element type by its rule alone; keep the mark.
-        if let Some(id) = rule_id(&kind)
-            && self.cx.program.rules[id].hidden
-        {
-            kind = format!("hidden {kind}");
-        }
-        if !typed {
-            return Err(err(
-                "KS_TYPE",
-                self.at,
-                "Assign into a plain list or map, or rebuild the value",
-            ));
-        }
+        let kind = self
+            .path_kind(b, path.len())
+            .ok_or_else(|| err("KS_TYPE", self.at, REBUILD))?;
         let mut temps = vec![];
         for key in path {
             self.operand(key, true)?;
@@ -3320,25 +3347,8 @@ impl Compiler<'_, '_> {
                         let rhs = self.expr(value)?;
                         self.binary(&kind, op.trim_end_matches('='), &rhs)?
                     };
-                    self.cast(&actual, &b.kind, if op == "=" { Some(value) } else { None })?;
-                    for scope in self.scopes.iter_mut().rev() {
-                        if let Some(b) = scope.get_mut(name.as_str()) {
-                            b.model = None;
-                            break;
-                        }
-                    }
-                    self.emit(Op::Store(b.slot));
-                    self.forget(b.slot);
-                    self.assigned.push(b.slot);
-                    // An inlined function runs where it is called, so only
-                    // a direct assignment can prove the binding present.
-                    if self.expanding == 0
-                        && !nullable(&actual)
-                        && !matches!(actual.as_str(), "null" | "any" | "any?")
-                        && !actual.contains('|')
-                    {
-                        self.learn(Facts::from([(b.slot, String::new())]));
-                    }
+                    let value = (op == "=").then_some(value);
+                    self.assign_binding(name, &b, &actual, value)?;
                 }
                 S::Return(v) => self.return_value(v.as_ref())?,
                 S::Echo(e) => {
@@ -3350,8 +3360,7 @@ impl Compiler<'_, '_> {
                 }
                 S::Expr(e) => {
                     let mark = self.assigned.len();
-                    self.expr(e)?;
-                    self.emit(Op::Pop);
+                    self.expression_statement(e)?;
                     // Only an `assert` statement always runs.
                     if let E::Call(callee, args) = &e.kind
                         && matches!(&callee.kind, E::Name(n) if n == "assert")
@@ -4163,6 +4172,9 @@ impl Compiler<'_, '_> {
         if !self.facts.is_empty() && matches!(e.kind, E::Name(_) | E::Property(..)) {
             t = self.narrowed(self.path(e), t);
         }
+        if !self.dropped.is_empty() {
+            self.settle(e, &t)?;
+        }
         self.model = match &e.kind {
             E::Name(_) => self.model,
             E::Method(..) => self.result_model.take(),
@@ -4579,7 +4591,8 @@ impl Compiler<'_, '_> {
                 }
                 self.operand(key, true)?;
                 self.emit(Op::Index);
-                "any"
+                // `split` gives text, so an item is text too.
+                if t == "string[]" { "string" } else { "any" }
             }
             E::Property(..) if self.call_key(e)? => "string",
             E::Property(v, name, optional, at) => {
@@ -4728,11 +4741,16 @@ impl Compiler<'_, '_> {
                 {
                     return self.with_hidden(inner, fields);
                 }
+                if let Some(kind) = self.held_call(e)? {
+                    return Ok(kind);
+                }
+                let mark = self.call_mark(e, name);
                 let t = self.expr(v)?;
                 // These three pass null through, and keep `?` in their result.
                 if !matches!(name.as_str(), "reveal" | "hide" | "isHidden") {
                     present(&t, span(v))?;
                 }
+                self.call_receiver(e, &t);
                 let model = self.model.take();
                 if let Some(contract) = self.cx.contract(&t) {
                     return self.contract_call(contract, name, args);
@@ -4847,6 +4865,12 @@ impl Compiler<'_, '_> {
                     }
                     None => {}
                 }
+                let owned = foreign.is_some() && !crate::codec::METHODS.iter().any(|m| m.1 == name);
+                if let Some(mark) = mark
+                    && let Some(kind) = self.builtin_update(e, &t, owned, &mark)?
+                {
+                    return Ok(kind);
+                }
                 if matches!(name.as_str(), "map" | "filter" | "count" | "sortBy")
                     && matches!(receiver(&base), "list" | "any")
                 {
@@ -4884,13 +4908,7 @@ impl Compiler<'_, '_> {
                         .find(|(recv, n, count, _)| {
                             accepts_receiver(recv, &base) && n == name && *count == arity
                         })
-                        .ok_or_else(|| {
-                            err(
-                                "KS_METHOD",
-                                self.at,
-                                "Unknown method or wrong argument count",
-                            )
-                        })?
+                        .ok_or_else(|| self.unknown_method(e, &t, &base))?
                         .3
                 };
                 let k = self.key(name);
@@ -5094,7 +5112,7 @@ impl Compiler<'_, '_> {
         };
         let id = *self.cx.names[owner]
             .get(name.as_str())
-            .ok_or_else(|| err("KS_CALL", span(target), "Unknown function"))?;
+            .ok_or_else(|| self.unknown_call(owner, target, name, args))?;
         self.check_access(owner, id, span(target))?;
         if let Some(args) = self.index_values(owner, id, args)? {
             return self.bind_call(owner, id, &args, None);
@@ -5441,6 +5459,7 @@ impl Compiler<'_, '_> {
         }
         let key = self.layout(layout);
         self.emit(Op::Call(id, key));
+        let back = updates::Back::of(f, |f| self.cx.gives_value(owner, f));
         if let Some(g) = generic {
             // A variable no argument fixed is `any`.
             self.hold_contracts(owner, g, &mut inferred);
@@ -5471,11 +5490,13 @@ impl Compiler<'_, '_> {
                 }
             }
             self.check_self_result(model, f.result.as_deref().unwrap_or("any"), &result)?;
+            self.returned = (self.body.ops.len(), back);
             return Ok(result);
         }
         let declared = f.result.as_deref().unwrap_or("any");
         let result = self.bound_type(owner, model, declared)?;
         self.check_self_result(model, declared, &result)?;
+        self.returned = (self.body.ops.len(), back);
         Ok(result)
     }
     // A library checks its `Self` result only as a plain map. Check it as the

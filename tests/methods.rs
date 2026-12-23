@@ -150,7 +150,7 @@ assert([2,2,4]->countOf(2) == 2 and [2,2,4]->remove(2) == [4])
 assert(ids->indexOf(9) == 2 and ids->indexOf(3) == -1)
 assert(ids->reverse()->take(2) == [15,12] and ids->skip(3) == [12,15])
 assert(ids->slice(1,-1) == [7,9,12] and ids->slice(8) == [])
-assert(ids->removeAt(-1) == ids->pop() and ids->removeAt(5) == ids)
+assert(ids->removeAt(-1) == ids->take(ids.length - 1) and ids->removeAt(5) == ids)
 assert([]->push(2)->prepend(1)->insert(2,3)->join() == '1, 2, 3')
 assert(ids == [4,7,9,12,15])
 let settings = { retries: null, alerts: false }

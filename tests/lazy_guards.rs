@@ -72,7 +72,7 @@ export fn group(self: State, prefix: string): State {
 }
 export fn leaveGroup(self: State): State {
     if self.selected { return self }
-    return {request: self.request, prefix: self.parents[self.parents.length - 1], parents: self.parents->pop(), selected: false, failure: 0}
+    return {request: self.request, prefix: self.parents[self.parents.length - 1], parents: self.parents->take(self.parents.length - 1), selected: false, failure: 0}
 }
 export fn get(self: State, path: string): State {
     if self.selected or self.request !== self.prefix + path { return self }
