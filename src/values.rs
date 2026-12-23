@@ -60,7 +60,7 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("string", "endsWith", 1, "bool"),
     ("string", "contains", 1, "bool"),
     ("string", "containsOnly", 1, "bool"),
-    ("string", "split", 1, "list"),
+    ("string", "split", 1, "string[]"),
     ("string", "replace", 2, "string"),
     ("string", "countOf", 1, "int"),
     ("string", "isEmpty", 0, "bool"),
@@ -93,7 +93,7 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("string", "lines", 0, "list"),
     ("string", "blocks", 0, "list"),
     ("string", "grid", 0, "list"),
-    ("string", "split", 0, "list"),
+    ("string", "split", 0, "string[]"),
     ("string", "squish", 0, "string"),
     ("string", "words", 0, "list"),
     ("string", "numbers", 0, "list"),
@@ -103,7 +103,7 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("string", "mask", 2, "string"),
     ("email", "upper", 0, "string"),
     ("email", "lower", 0, "string"),
-    ("email", "split", 1, "list"),
+    ("email", "split", 1, "string[]"),
     ("email", "startsWith", 1, "bool"),
     ("email", "endsWith", 1, "bool"),
     ("email", "includes", 1, "bool"),
@@ -112,7 +112,7 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("handle", "endsWith", 1, "bool"),
     ("handle", "includes", 1, "bool"),
     ("uuid", "upper", 0, "string"),
-    ("uuid", "split", 1, "list"),
+    ("uuid", "split", 1, "string[]"),
     ("uuid", "startsWith", 1, "bool"),
     ("uuid", "endsWith", 1, "bool"),
     ("uuid", "includes", 1, "bool"),
@@ -142,7 +142,8 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("list", "prepend", 1, "list"),
     ("list", "prepend", 2, "list"),
     ("list", "insert", 2, "list"),
-    ("list", "pop", 0, "list"),
+    // Shortens its `var`. The compiler lowers it, so no value runs it.
+    ("list", "pop", 0, "any"),
     ("list", "remove", 1, "list"),
     ("list", "removeAt", 1, "list"),
     ("list", "replaceAt", 2, "list"),
@@ -1579,7 +1580,6 @@ pub(crate) fn updates(name: &str, count: usize) -> bool {
         ("push" | "prepend", 0..=2)
             | ("insert" | "replaceAt" | "set", 2)
             | ("removeAt" | "take" | "merge" | "remove", 1)
-            | ("pop", 0)
     )
 }
 
@@ -1645,7 +1645,6 @@ fn update_list(
         ("push", [] | [_] | [_, _]) => (len, 0, args),
         ("prepend", [] | [_] | [_, _]) => (0, 0, args),
         ("insert", [Int(i), _]) => (cut(*i, len), 0, &args[1..]),
-        ("pop", []) => (len.saturating_sub(1), len.min(1), args),
         ("removeAt", [Int(i)]) => match at_index(*i, len) {
             Some(at) => (at, 1, &args[1..]),
             None => (len, 0, &args[1..]),
@@ -2357,7 +2356,6 @@ fn list_method(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
         ))),
         ("push", _) => list(xs.iter().chain(args).cloned()),
         ("prepend", _) => list(args.iter().chain(xs).cloned()),
-        ("pop", _) => list(xs.iter().take(xs.len().saturating_sub(1)).cloned()),
         ("reverse", _) => list(xs.iter().rev().cloned()),
         ("remove", [x]) => list(xs.iter().filter(|v| !v.equals(x)).cloned()),
         ("insert", [Int(i), x]) => {

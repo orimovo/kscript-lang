@@ -873,7 +873,7 @@ let next: string = lines.Line.dispatch(s, lines.Line.Action.add, {by: 4}, {token
 echo next->contains("<b>a &lt; b 5</b>")
 fn post(name: string, input: map): string {
     let action: lines.Line.Action = name catch Type => return "refused"
-    try { lines.Line.apply({title: "", count: 0}, action, input) } catch Forbidden { return "forbidden" } catch Validation { return "invalid" }
+    try { let _ = lines.Line.apply({title: "", count: 0}, action, input) } catch Forbidden { return "forbidden" } catch Validation { return "invalid" }
     return "ran"
 }
 for name in ["add", "wipe", "reset", "caption", "@action:add"] { echo post(name, {}) }

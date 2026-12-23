@@ -401,6 +401,8 @@ impl<'a> Analysis<'a> {
     }
 
     pub(super) fn record(&mut self, span: Span, id: usize, write: bool) {
+        // `names->push(x)` on its own line writes `names`.
+        let write = write || self.doc.types.updates.contains(&span.start);
         self.uses.push(Usage { span, id, write });
     }
 

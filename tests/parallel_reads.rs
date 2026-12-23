@@ -324,7 +324,7 @@ export fn send(fields: list<string>): any => hostService(fields)
              there: lib.ask([\"EXISTS\", \"n\"]),\n\
              up: lib.ask([\"PING\"])\n}\n\
              echo r.name->contains(\"Ann\") and r.there->contains(\":1\") and r.up->contains(\"PONG\")\n\
-             lib.send(\"SET\")\n";
+             let _ = lib.send(\"SET\")\n";
         let project = Project::new("redis", &["connect"], LIBRARY_REDIS, main);
         let quit = "*1\r\n$4\r\nQUIT\r\n";
         let expected = [
@@ -478,7 +478,7 @@ done
     fn a_failing_block_reads_once() {
         let main = "fn work(n: int): int {\n var total = 0\n\
              for i in 0..n { if i > total { total += 1 } }\n return total\n}\n\
-             fn row(n: int): int { work(n)\nlib.ask([\"sql.query\"])\nreturn work(n) }\n\
+             fn row(n: int): int { let _ = work(n)\nlib.ask([\"sql.query\"])\nreturn work(n) }\n\
              fn outside(n: int): int => [work(n)][n]\n\
              let r = parallel { a: row(20000), b: outside(20000) }\n\
              echo r.a\n";
