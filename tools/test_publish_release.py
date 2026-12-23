@@ -70,6 +70,16 @@ class ReleaseWorkflowTests(unittest.TestCase):
             if "github.event_name" in line and "workflow_dispatch" in line:
                 self.assertIn("startsWith(github.ref, 'refs/tags/v')", line)
 
+    def test_a_catalogue_raise_runs_ci_and_the_site_build_under_the_required_check(self):
+        workflows = TOOLS.parent / ".github/workflows"
+        job = (workflows / "compatibility-publish.yml").read_text().split("\n  raise:\n")[1]
+        self.assertIn("      actions: write\n", job)
+        self.assertLess(job.index("gh pr create"), job.index('gh workflow run ci.yml --ref "$branch"'))
+        ci = (workflows / "ci.yml").read_text()
+        self.assertIn("\n  workflow_dispatch:\n", ci)
+        self.assertIn("uses: ./.github/workflows/docs-site.yml", ci.split("\n  site:\n")[1].split("\n\n")[0])
+        self.assertRegex(ci.split("\n  ci-ok:\n")[1], r"needs: \[.*\bsite\b.*\]")
+
     def test_ci_and_release_artifacts_never_share_a_name(self):
         # A release runs ci.yml inside its own run, where a name is used once.
         def uploads(name):
