@@ -179,6 +179,17 @@ class NativeRendering(unittest.TestCase):
         self.assertEqual(files["/docs/versions.json"], files[snapshot + "versions.json"])
         self.assertFalse(any(url.startswith("/v/") for url in files))
 
+    def test_the_picker_keeps_the_releases_of_every_previous_list(self):
+        with TemporaryDirectory() as folder:
+            data = Path(folder)
+            (data / "releases.txt").write_text("1.2.0|d|d|0\n1.1.0|d|d|0\n1.0.0|d|d|0\n", encoding="utf-8")
+            lists = []
+            for name, versions in (("main", ["latest", "1.1.0", "9.9.9"]), ("tag", ["1.2.0", "1.1.0", "../x"])):
+                lists.append(data / name)
+                lists[-1].write_text(json.dumps({"versions": [{"version": v} for v in versions]}), encoding="utf-8")
+            self.assertEqual(site.earlier(lists, data), {"1.1.0", "1.2.0"})
+            self.assertEqual(site.earlier(lists), {"1.1.0", "1.2.0", "9.9.9"})
+
     def test_the_native_releases_decide_the_latest_version(self):
         with TemporaryDirectory() as folder:
             data = Path(folder)
