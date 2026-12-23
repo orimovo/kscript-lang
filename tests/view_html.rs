@@ -37,6 +37,12 @@ export fn escapeCss(value: any): string {
     return text
 }
 
+export fn escapeAsset(value: any): string {
+    let text = "{value}"
+    if text == "" or text->contains("/") or text->contains("..") => throw ViewError "asset"
+    return entities(text)
+}
+
 export fn unsafeRaw(text: string): Html => text
 "##;
 
@@ -771,4 +777,159 @@ echo V({call})
         assert_eq!(status, Some(3), "{slot}: {data}");
         assert_eq!(data["diagnostics"][0]["code"], code, "{slot}: {data}");
     }
+}
+
+const HEAD: &str = r##"import './view.kscript' as view
+
+view Head(here: string, title: string, lang: string, name: string) {
+    ```html
+    <link rel="canonical" href="{here}"><link REL=alternate hreflang="{lang}" href="{here}/{lang}"><link rel="icon" href="/i/{name}.png">
+    <link rel="stylesheet" href="/css/{name}.css?v={lang}"><script type="module" src="/js/{lang}/{name}.js"></script>
+    <meta name="description" content="{title}"><meta property="og:title" content='{title}'><meta property="og:url" content="{here}"><meta property="og:image" content="{here}/a.png">
+    <a href="{here}" hreflang="{lang}" lang="{lang}">x</a><p style="background:linear-gradient(90deg, {name}, red 35%)"></p>
+    ```
+}
+fn head(here: string, title: string, lang: string, name: string): string => Head(here, title, lang, name) catch => "refused"
+echo head("https://e.test", "\"><script>'&", "x\" onclick=\"y", "app")
+for bad in ["javascript:alert(1)", "data:text/html,x", "//e.test"] { echo head(bad, "t", "en", "app") }
+for bad in ["../up/evil", "//e.test/x", ""] { echo head("https://e.test", "t", "en", bad) }
+"##;
+
+#[test]
+fn a_page_head_takes_values_on_both_backends() {
+    let p = Project::new("head");
+    p.put("main.test.kscript", HEAD);
+    p.ok(&["lock", "main.test.kscript"]);
+    let vm = p.ok(&["run", "main.test.kscript", "--locked"]);
+    let output = vm["output"].as_str().unwrap().to_owned();
+    let (page, refused) = output.split_at(output.find("\nrefused").unwrap());
+    assert_eq!(refused, "\nrefused".repeat(6));
+    for part in [
+        r#"<link rel="canonical" href="https://e.test">"#,
+        r#"hreflang="x&quot; onclick=&quot;y" href="https://e.test/x" onclick="y">"#,
+        r#"src="/js/x&quot; onclick=&quot;y/app.js"></script>"#,
+        r#"<meta name="description" content="&quot;&gt;&lt;script&gt;&#39;&amp;">"#,
+        r#"content='&quot;&gt;&lt;script&gt;&#39;&amp;'"#,
+        r#"<meta property="og:image" content="https://e.test/a.png">"#,
+        "linear-gradient(90deg, app, red 35%)",
+    ] {
+        // The stand-in library's `escapePath` writes quotes as references too.
+        let part = part.replace("/x\" onclick=\"y\"", "/x&quot; onclick=&quot;y\"");
+        assert!(page.contains(&part), "{part}: {page}");
+    }
+    let exe = format!("head{}", std::env::consts::EXE_SUFFIX);
+    let mode = if cfg!(feature = "fast-build") {
+        "--fast"
+    } else {
+        "--native"
+    };
+    p.ok(&[
+        "build",
+        "main.test.kscript",
+        "--out",
+        &exe,
+        mode,
+        "--locked",
+    ]);
+    let native = Command::new(p.0.join(&exe))
+        .current_dir(&p.0)
+        .output()
+        .unwrap();
+    assert!(native.status.success(), "{native:?}");
+    assert_eq!(native.stdout, format!("{output}\n").as_bytes());
+}
+
+// What a browser does with these depends on a word beside the slot, so that
+// word is literal, known and first.
+#[test]
+fn a_page_head_slot_needs_a_literal_harmless_meaning() {
+    let p = Project::new("headless");
+    for body in [
+        "<meta content=\"{x}\">",
+        "<meta content=\"{x}\" name=\"description\">",
+        "<meta charset=\"{x}\">",
+        "<meta http-equiv=\"refresh\" content=\"0;url={x}\">",
+        "<meta http-equiv=\"Content-Security-Policy\" content=\"{x}\">",
+        "<meta name=\"description\" http-equiv=\"refresh\" content=\"{x}\">",
+        "<meta name=\"description\" content=\"{x}\" http-equiv=\"refresh\">",
+        "<meta name=\"description\" content=\"{x}\" HTTP-EQUIV>",
+        "<meta name=\"{x}\" content=\"{x}\">",
+        "<meta name={x} content=\"{x}\">",
+        "<meta name=\"referrer\" content=\"{x}\">",
+        "<meta name=\"viewport\" content=\"{x}\">",
+        "<meta name=\"htmx-config\" content=\"{x}\">",
+        "<meta name=\"description\" name=\"referrer\" content=\"{x}\">",
+        "<meta name=\"&#114;eferrer\" content=\"{x}\">",
+        "<meta name=\"og&colon;url\" content=\"{x}\">",
+        "<meta name=\"description\" content={x}>",
+        "<meta property=\"og\" content=\"{x}\">",
+        "<meta property=\"og:url\" content=\"java{x}\">",
+        "<meta name=\"description\" property=\"og:url\" content=\"java{x}\">",
+        "<svg><meta name=\"description\" content=\"{x}\"></svg>",
+        "<noscript><meta name=\"description\" content=\"{x}\"></noscript>",
+        "<link href=\"{x}\">",
+        "<link href=\"{x}\" rel=\"canonical\">",
+        "<link rel href=\"{x}\">",
+        "<link rel=\"\" href=\"{x}\">",
+        "<link rel=\"{x}\" href=\"{x}\">",
+        "<link rel=\"import\" href=\"{x}\">",
+        "<link rel=\"preconnect\" href=\"{x}\">",
+        "<link rel=\"canonical unknown\" href=\"{x}\">",
+        "<link rel=\"canonical\" href=\"{x}\" rel=\"stylesheet\">",
+        "<link rel=\"canonical\" href=\"https://{x}\">",
+        "<link rel=\"canonical\" href=\"{x}:a\">",
+        "<link rel=\"stylesheet\" href=\"{x}\">",
+        "<link rel=\"STYLESHEET\" href=\"{x}\">",
+        "<link rel=\"alternate stylesheet\" href=\"{x}\">",
+        "<link rel=\"alternate\tstylesheet\" href=\"{x}\">",
+        "<link rel=\"canonical\" rel=\"stylesheet\" href=\"{x}\">",
+        "<link rel=\"modulepreload\" href=\"{x}\">",
+        "<link rel=\"manifest\" href=\"{x}\">",
+        "<link rel=\"stylesheet\" href=\"//{x}\">",
+        "<link rel=\"stylesheet\" href=\"/&#47;{x}\">",
+        "<link rel=\"stylesheet\" href=\"/\t/{x}\">",
+        "<link rel=\"stylesheet\" href=\"https://e.test/{x}.css\">",
+        "<link rel=\"stylesheet\" href={x}>",
+        "<link rel=\"icon\" imagesrcset=\"{x}\">",
+        "<script src=\"{x}\"></script>",
+        "<script src=\"{x}/a.js\"></script>",
+        "<script src=\"a/{x}.js\"></script>",
+        "<script src=\"?{x}\"></script>",
+        "<script src=\"//{x}\"></script>",
+        "<script src=\"/\\/{x}\"></script>",
+        "<script src=\"https://e.test/{x}.js\"></script>",
+        "<script src={x}></script>",
+        "<script src=\"/a/%{x}.js\"></script>",
+        "<script src=\"/a/%2{x}.js\"></script>",
+        "<script src=\"/a/{x}/&#{x};&#46;/b.js\"></script>",
+        "<script src=\"/a/{x}\\b.js\"></script>",
+        "<meta name=\"twitter:app:url:iphone\" content=\"{x}\">",
+        "<meta property=\"music:song\" content=\"java{x}\">",
+        "<script integrity=\"{x}\"></script>",
+        "<svg><script src=\"/{x}.js\"></script></svg>",
+        "<svg><script href=\"/{x}.js\"></script></svg>",
+        "<iframe src=\"/{x}\"></iframe>",
+        "<p content=\"{x}\">",
+    ] {
+        p.refused("x: string", body, "KS_VIEW", "");
+    }
+    for body in [
+        "<link rel=\"canonical\" href=\"{x}\">",
+        "<script src=\"/{x}.js\"></script>",
+        "<meta name=\"description\" content=\"{x}\">",
+        "<a hreflang=\"{x}\">y</a>",
+    ] {
+        p.refused("x: view.Html", body, "KS_TYPE", "x");
+    }
+}
+
+// A library without `escapeAsset` never loads a script by a value.
+#[test]
+fn a_loaded_file_needs_the_library_to_check_its_name() {
+    let p = Project::new("assets");
+    let (before, after) = LIB.split_once("export fn escapeAsset").unwrap();
+    let (_, after) = after.split_once("\n}\n").unwrap();
+    p.put("view.kscript", &format!("{before}{after}"));
+    let body = "<script src=\"/a/{x}.js\"></script>";
+    p.refused("x: string", body, "KS_SIGNATURE", "x");
 }
