@@ -52,6 +52,8 @@ node tools/site_diff.mjs --old http://127.0.0.1:8803 --new http://127.0.0.1:8802
 
 The [documentation workflow](../.github/workflows/docs.yml) builds pull requests and merge groups without uploading. A push to main, and a release tag `vX.Y.Z`, uploads a `kscript-docs-<ref>` artifact holding the static web root. A tag also stages an independent copy under `docs/X.Y.Z/`. The artifact of the latest push supplies `docs/versions.json`, so the version picker lists every earlier release. The deploy job is off unless the repository variable `DOCS_DEPLOY` is `true`, and it has no target, credentials or host until a reviewed change adds them.
 
+[nginx/nginx.conf](nginx/nginx.conf) and [nginx/security-headers.conf](nginx/security-headers.conf) serve it: the web root at `/usr/share/nginx/html`, the server's `v/` and `docs/` folders at `/srv/kscript`. They keep the original site's addresses: `/latest`, `/healthz`, the language redirects, and old docs addresses, which go to the native page on the same subject or to the C# 0.71.0 docs. [test_site_nginx.py](../tools/test_site_nginx.py) runs them under a real nginx; the documentation workflow requires it.
+
 Before changing kscript.orimovo.co.uk, test on a staging host with the artifact mounted at the web root.
 
 1. Serve directory indexes and return `404.html` with HTTP 404 for unknown paths. Set the proper MIME types for HTML, JavaScript, CSS, fonts, images and JSON. Retain security headers and revalidate current files when switching revisions.
