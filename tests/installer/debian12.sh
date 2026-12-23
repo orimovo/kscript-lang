@@ -7,7 +7,8 @@ if [ "${1:-}" != --inside ]; then
     image=debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
     here=$(cd "$(dirname "$0")" && pwd)
     dist=$(cd "$1" && pwd)
-    exec docker run --rm --network none --user 1000:1000 --workdir /tmp --env HOME=/tmp \
+    limit=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["cli_bytes"])' "$here/../../benchmarks/budgets.json")
+    exec docker run --rm --network none --user 1000:1000 --workdir /tmp --env HOME=/tmp --env LIMIT="$limit" \
         --volume "$here/debian12.sh:/check.sh:ro" --volume "$dist:/dist:ro" "$image" bash /check.sh --inside
 fi
 
@@ -15,6 +16,7 @@ same() { [ "$1" = "$2" ] || { echo "Expected $2, got $1" >&2; exit 1; }; }
 needs() {
     newest=$(grep -aoE 'GLIBC_2\.[0-9]+' "$1" | sort -Vu | tail -n 1 || true)
     echo "$1: ${newest:-static}"
+    [ "$(printf '%s\n' GLIBC_2.36 $newest | sort -V | tail -n 1)" = GLIBC_2.36 ] || { echo "$1 needs a newer glibc than Debian 12" >&2; exit 1; }
 }
 
 echo 'echo 21+21' > hello.kscript
@@ -25,6 +27,11 @@ for profile in prod dev; do
     needs "/tmp/$profile/bin/kscript"
     same "$("/tmp/$profile/bin/kscript" hello.kscript)" 42
 done
+
+# The shipped file, which the performance job does not build.
+size=$(stat -c %s /tmp/prod/bin/kscript)
+echo "Production CLI: $size of $LIMIT bytes"
+[ "$size" -le "$LIMIT" ]
 
 cli=/tmp/dev/bin/kscript
 needs /tmp/dev/bin/kscript-fmt
