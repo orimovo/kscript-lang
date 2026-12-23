@@ -27,7 +27,7 @@ The design uses the original KScript site's artwork, compiled styles, fonts and 
 
 ## Releases and downloads
 
-The releases and download pages show what GitHub lists for the repository. [site_releases.py](../tools/site_releases.py) turns the release list (`--fetch` uses the `gh` CLI, `--input` a saved file) into plain files: `releases.txt`, `files-X.Y.Z.txt` and `notes-X.Y.Z.md`. It checks each tag, file name and note, and builds download links itself from the tag and name. `tools/docs_site.py --releases DIR` hands the folder to `main.kscript`, which renders the notes with `kscript/markdown` (at most 8,000 characters each). Without `--releases` both pages still build and say that no release is listed. The documentation workflow fetches the list on every build.
+The releases and download pages show what GitHub lists for the repository. [site_releases.py](../tools/site_releases.py) turns the release list (`--fetch` uses the `gh` CLI, `--input` a saved file) into plain files: `releases.txt`, `files-X.Y.Z.txt` and `notes-X.Y.Z.md`. It checks each tag, file name and note, and builds download links itself from the tag and name. `tools/docs_site.py --releases DIR` hands the folder to `main.kscript`, which renders the notes with `kscript/markdown` (at most 8,000 characters each). The build also writes `/v/index.json` (`latest` and `versions`, oldest first) and the `latest` field of `/docs/versions.json` from the native releases. Without `--releases` both pages still build and say that no release is listed. The documentation workflow fetches the list on every build.
 
 ## Relation to `kscript docs`
 
@@ -68,6 +68,8 @@ What the owner sets up once for each target:
 2. A read-only registry login on the server, in `/etc/kscript/docker`. The workflow's own token can push, so it is never sent there.
 3. A GitHub environment, `staging` or `production`, with the secrets `DEPLOY_HOST`, `DEPLOY_SSH_KEY` and `DEPLOY_KNOWN_HOSTS`. ⚠️ Limit `staging` to the branch `main`. Limit `production` to tags `v*`, with a required reviewer and a ruleset on who may create such a tag. Without these limits anyone who can push a branch can write a workflow that reads the secrets.
 4. A route from the edge proxy to the container on port 8080.
+
+[nginx/nginx.conf](nginx/nginx.conf) serves it, as `/etc/nginx/conf.d/default.conf`: the web root at `/usr/share/nginx/html`, the server's `v/` and `docs/` folders at `/srv/files`. It keeps the original site's addresses: `/latest`, `/healthz`, the language redirects, and the C# docs addresses, which go to the native page on the same subject. [test_site_nginx.py](../tools/test_site_nginx.py) runs them under a real nginx; the documentation workflow requires it.
 
 Before changing kscript.orimovo.co.uk, test on a staging host with the artifact mounted at the web root.
 

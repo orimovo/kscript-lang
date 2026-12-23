@@ -164,6 +164,8 @@ The [regressions](../tests/fast_build.rs) build with an empty PATH and check the
 
 `kscript build app.kscript --out app --native` selects the separate optimizing Rust backend. On Linux x64 append `--target x86_64-unknown-linux-musl` for a static executable with the installed Rust target and bundled `rust-lld`. The production CLI and source builds without the `fast-build` feature default to this backend.
 
+Append `--release` after `--native` for the executable you ship: `kscript build app.kscript --out app --native --release`. It adds link-time optimization over the whole program and one code generation unit, for a smaller file and a [longer build](performance.md#native-release-builds). Checks, panics, target and stripping stay the same. Sessions and `--fast` refuse it with `KS_USAGE`.
+
 For native builds in an editor or watcher, start one `kscript build app.kscript --session --native` process and send a JSON object per line on standard input. Each line requests a fresh output path. Wait for its one-line JSON result before updating sources for the next build. Close input to end the session.
 
 ```sh

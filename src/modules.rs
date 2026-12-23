@@ -174,9 +174,12 @@ pub(crate) fn policy_lines(root: &Module) -> String {
 // Adapters that apply `http.sessionSameSite`. An older one would ignore the
 // key and send Lax cookies, so the application is refused instead.
 #[cfg(feature = "host")]
-const SESSION_POLICY_ADAPTERS: [&str; 1] =
+const SESSION_POLICY_ADAPTERS: [&str; 2] = [
     // 0.3.0-rc.3
-    ["d7746bc847c72dbb25fccc2880dc87dcbbf8cd9cb494966cf042dc43256f2f4e"];
+    "d7746bc847c72dbb25fccc2880dc87dcbbf8cd9cb494966cf042dc43256f2f4e",
+    // 0.3.0-rc.4
+    "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505",
+];
 
 #[cfg(feature = "host")]
 fn session_policy(modules: &[Module]) -> Result<()> {
@@ -371,6 +374,8 @@ fn http_set(types: &str, status: &str, source: &str) -> bool {
                         | "cd97561eb60fd2ceec8abac945d9f54bbef829fdb186807e7ea321dfe2e444cf"
                     // 0.3.0-rc.3 allows a Lax or Strict session cookie.
                     | "d7746bc847c72dbb25fccc2880dc87dcbbf8cd9cb494966cf042dc43256f2f4e"
+                    // 0.3.0-rc.4 serves `.webmanifest` files.
+                    | "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505"
                 )
         }
         _ => false,
@@ -471,6 +476,11 @@ fn http_adapter_status_and_source_are_reviewed_together() {
         types,
         auth_status,
         "d7746bc847c72dbb25fccc2880dc87dcbbf8cd9cb494966cf042dc43256f2f4e"
+    ));
+    assert!(http_set(
+        types,
+        auth_status,
+        "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505"
     ));
     assert!(!http_set(old_types, auth_status, source));
     assert!(!http_set(types, auth_status, auth_source));
