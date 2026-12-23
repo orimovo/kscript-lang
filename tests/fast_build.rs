@@ -376,3 +376,15 @@ export interface Box {
     project.invoke("build", &["--out", &out, "--fast", "--locked"], 0);
     project.verify(&out, Ok("4\n6\n10\n7"));
 }
+
+/// A library that a program loads is in the memory of each one that runs.
+#[test]
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn a_built_program_does_not_load_the_unwinding_library() {
+    let project = Project::new("echo 1");
+    project.invoke("build", &["--out", "app"], 0);
+    let app = fs::read(project.0.join("app")).unwrap();
+    let names = |library: &[u8]| app.windows(library.len()).any(|part| part == library);
+    assert!(names(b"libc.so"));
+    assert!(!names(b"libgcc_s.so"));
+}

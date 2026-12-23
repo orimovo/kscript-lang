@@ -256,6 +256,11 @@ fn templates(out: &std::path::Path, target: &str, host: bool) {
             flag.push(linker);
             command.arg(flag);
         }
+        if target.contains("-linux-gnu") {
+            // A program needs a few functions of this library, not all of it
+            // in its memory.
+            command.args(["-l", "static:+whole-archive=gcc_eh"]);
+        }
         if matches!(name, "scalar" | "copy") {
             command.arg("--cfg").arg(name);
         }
