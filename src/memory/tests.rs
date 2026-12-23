@@ -63,6 +63,8 @@ fn pool_of(budget: usize, workers: usize) -> Pool {
         promised: 0,
         lent: 0,
         slack: 0,
+        turns: Vec::new(),
+        turn: 0,
     }
 }
 
@@ -73,7 +75,11 @@ fn every_part_comes_from_the_budget_and_they_never_exceed_it() {
             for beside in [0, 3 * MB as isize, budget as isize] {
                 let pool = pool_of(budget, workers);
                 let (share, free) = (pool.share(beside), pool.free(beside));
-                let all = share * workers as isize + free + (RESERVE * workers) as isize + beside;
+                let all = share * workers as isize
+                    + pool.lane(beside)
+                    + free
+                    + (RESERVE * workers) as isize
+                    + beside;
                 // Nothing is lent once the guaranteed parts take it all.
                 assert_eq!(all, budget as isize, "{budget} {workers} {beside}");
                 assert!(share >= SHARE as isize);
@@ -93,7 +99,7 @@ fn a_promise_is_kept_when_less_is_left() {
     pool.promised = pool.share(0);
     let promised = pool.promised;
     let later = 20 * MB as isize;
-    let all = promised + pool.share(later) + pool.free(later) + later;
+    let all = promised + pool.share(later) + pool.free(later) + pool.lane(later) + later;
     assert_eq!(all, 56 * MB as isize);
 }
 

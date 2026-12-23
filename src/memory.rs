@@ -6,7 +6,8 @@ use crate::meter::{adopt, left, unspent};
 use std::{
     cell::Cell,
     marker::PhantomData,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Condvar, Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
 };
 
 /// A program took more than its part. Never caught: `failed` keeps every
@@ -58,7 +59,13 @@ struct Pool {
     /// looked at: freed blocks the allocator keeps, and the holes between
     /// blocks in use.
     slack: isize,
+    /// Requests under way, the oldest first.
+    turns: Vec<u64>,
+    turn: u64,
 }
+
+/// A run has ended, so there is more to borrow.
+static FREED: Condvar = Condvar::new();
 
 static POOL: Mutex<Pool> = Mutex::new(Pool {
     budget: 0,
@@ -67,6 +74,8 @@ static POOL: Mutex<Pool> = Mutex::new(Pool {
     promised: 0,
     lent: 0,
     slack: 0,
+    turns: Vec::new(),
+    turn: 0,
 });
 
 fn pool() -> MutexGuard<'static, Pool> {
@@ -115,10 +124,30 @@ impl Pool {
         (kept / self.workers as isize).max(SHARE as isize)
     }
 
+    /// What only the oldest request may borrow, so it never waits for one that
+    /// waits for it. A single worker has nobody to keep it from.
+    fn lane(&self, beside: isize) -> isize {
+        if self.workers == 1 {
+            0
+        } else {
+            self.room(beside).max(0) / 4
+        }
+    }
+
+    /// What runs may borrow when none has.
+    fn common(&self, beside: isize) -> isize {
+        self.room(beside) - self.share(beside) * self.workers as isize - self.lane(beside)
+    }
+
     /// What is free to borrow. Workers at rest keep their share.
     fn free(&self, beside: isize) -> isize {
         let resting = self.workers.saturating_sub(self.running) as isize;
-        self.room(beside) - self.promised - self.share(beside) * resting - self.lent - self.slack
+        self.room(beside)
+            - self.promised
+            - self.share(beside) * resting
+            - self.lane(beside)
+            - self.lent
+            - self.slack
     }
 
     fn look_up(&mut self) {
@@ -139,6 +168,11 @@ struct Own {
     granted: isize,
     share: isize,
     lent: isize,
+    /// Borrowed from what is kept for the oldest request.
+    lane: isize,
+    /// Its place among the requests, and until when it may wait. A run that
+    /// answers no request never waits: nobody else would end.
+    turn: Option<(u64, Instant)>,
     entered: bool,
     guaranteed: bool,
     failed: bool,
@@ -150,6 +184,8 @@ thread_local! {
             granted: 0,
             share: 0,
             lent: 0,
+            lane: 0,
+            turn: None,
             entered: false,
             guaranteed: false,
             failed: false,
@@ -214,6 +250,9 @@ impl Drop for Run {
         pool.running -= usize::from(own.guaranteed);
         pool.promised -= own.share;
         pool.lent -= own.lent;
+        if let Some((turn, _)) = own.turn {
+            pool.turns.retain(|other| *other != turn);
+        }
         if own.granted > SHARE as isize && pool.budget > 0 {
             // The next run may be on another thread, which cannot use what
             // the allocator keeps for this one.
@@ -224,7 +263,9 @@ impl Drop for Run {
             }
         }
         drop(pool);
-        (own.lent, own.entered, own.failed) = (0, false, false);
+        FREED.notify_all();
+        (own.lent, own.lane, own.turn) = (0, 0, None);
+        (own.entered, own.failed) = (false, false);
         OWN.set(own);
     }
 }
@@ -252,7 +293,7 @@ fn more() -> Result<(), &'static str> {
         return Ok(());
     }
     crate::meter::settle();
-    let enough = !own.failed && borrow(&mut own);
+    let enough = !own.failed && borrow_or_wait(&mut own);
     if !enough && !own.failed {
         own.failed = true;
         own.grant(own.granted - SPENT);
@@ -261,8 +302,36 @@ fn more() -> Result<(), &'static str> {
     if enough { Ok(()) } else { Err(CODE) }
 }
 
-fn borrow(own: &mut Own) -> bool {
+/// The oldest request takes what it needs or fails. A later one waits for
+/// another to end, as long as its own deadline allows and it could fit at all.
+fn borrow_or_wait(own: &mut Own) -> bool {
     let mut pool = pool();
+    loop {
+        if borrow(&mut pool, own) {
+            return true;
+        }
+        let Some((turn, until)) = own.turn else {
+            return false;
+        };
+        let beside = beside();
+        let most = pool.share(beside) + pool.lane(beside) + pool.common(beside);
+        if pool.turns.first() == Some(&turn) || own.took() > most {
+            return false;
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            WAITED.set(true);
+            return false;
+        }
+        // What is kept beside the runs changes without a notice.
+        pool = FREED
+            .wait_timeout(pool, left.min(Duration::from_millis(100)))
+            .unwrap_or_else(PoisonError::into_inner)
+            .0;
+    }
+}
+
+fn borrow(pool: &mut Pool, own: &mut Own) -> bool {
     let new = pool.budget == 0;
     pool.look_up();
     pool.look();
@@ -275,7 +344,18 @@ fn borrow(own: &mut Own) -> bool {
         pool.running += 1;
     }
     let took = own.took();
-    let over = took - own.share - own.lent;
+    let over = took - own.share - own.lent - own.lane;
+    let first = own
+        .turn
+        .is_some_and(|(turn, _)| pool.turns.first() == Some(&turn));
+    let kept = own.lane;
+    let lane = |pool: &Pool, others| {
+        if first {
+            (pool.lane(others) - kept).max(0)
+        } else {
+            0
+        }
+    };
     // What the process really has never lies, whoever a block was charged to.
     // A run inside its own share is not the first to stop, and one that has
     // next to nothing never does.
@@ -286,9 +366,9 @@ fn borrow(own: &mut Own) -> bool {
     };
     let short = |pool: &Pool, others, more| {
         crate::meter::held().0 + pool.slack + more > most
-            || over > 0 && over + more > pool.free(others)
+            || over > 0 && over + more > pool.free(others).max(0) + lane(pool, others)
     };
-    if short(&pool, others, 0) {
+    if short(pool, others, 0) {
         // What is kept only to save time goes first.
         aside(crate::slots::evict);
         crate::meter::trim();
@@ -296,18 +376,70 @@ fn borrow(own: &mut Own) -> bool {
         others = beside();
         // That takes a while, so it has to be worth it. A run that needs it at
         // every step would only crawl to its end.
-        if short(&pool, others, pool.budget as isize / 32) {
+        if short(pool, others, pool.budget as isize / 32) {
             return false;
         }
     }
     if over > 0 {
-        let lent = (over + STEP).min(pool.free(others));
+        let lent = (over + STEP).min(pool.free(others)).max(0);
         pool.lent += lent;
         own.lent += lent;
+        if over > lent {
+            own.lane += (over - lent + STEP).min(lane(pool, others));
+        }
     }
-    drop(pool);
-    own.grant((own.share + own.lent).min(took + STEP));
+    own.grant((own.share + own.lent + own.lane).min(took + STEP));
     true
+}
+
+/// Of a request's time, what is left for its answer once it has waited.
+const ANSWER: Duration = Duration::from_millis(500);
+
+/// The run on this thread now answers a request that ends at `deadline`, and
+/// may wait for memory until shortly before.
+#[allow(dead_code)]
+pub fn accepted(deadline: Instant) {
+    let mut own = OWN.get();
+    if own.entered && own.turn.is_none() {
+        let mut pool = pool();
+        pool.turn += 1;
+        let turn = pool.turn;
+        pool.turns.push(turn);
+        drop(pool);
+        own.turn = Some((turn, deadline.checked_sub(ANSWER).unwrap_or(deadline)));
+        OWN.set(own);
+    }
+}
+
+thread_local! {
+    static WAITED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether the last run here ended because its wait for memory did.
+#[allow(dead_code)]
+pub fn waited() -> bool {
+    WAITED.take()
+}
+
+/// Holds back a worker that would take the next request while the process has
+/// no room for one: the request then waits in the system's queue. Kept values
+/// go first. After five seconds it goes on, since sockets free memory only
+/// when somebody reads them.
+#[allow(dead_code)]
+pub fn ready() {
+    let until = Instant::now() + Duration::from_secs(5);
+    let mut pool = pool();
+    let full =
+        |pool: &Pool| pool.budget > 0 && pool.workers > 1 && pool.room(beside()) < pool.promised;
+    if full(&pool) {
+        crate::slots::evict();
+    }
+    while full(&pool) && Instant::now() < until {
+        pool = FREED
+            .wait_timeout(pool, Duration::from_millis(20))
+            .unwrap_or_else(PoisonError::into_inner)
+            .0;
+    }
 }
 
 /// Whether there is room for `bytes` more beside the runs, such as an answer

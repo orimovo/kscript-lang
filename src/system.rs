@@ -185,6 +185,24 @@ struct Connection {
     replay: Option<String>,
     // The head of the request, kept to check an upgrade against.
     head: Option<String>,
+    // An HTTP request, so the host can answer it where the program could not.
+    http: bool,
+}
+
+fn http(head: &str) -> bool {
+    let line = head.lines().next().unwrap_or_default();
+    line.ends_with(" HTTP/1.1") || line.ends_with(" HTTP/1.0")
+}
+
+/// Says that there was no memory for this request in time, and that another
+/// try is worth it. The program has sent nothing yet.
+fn busy(stream: &TcpStream) {
+    let until = Instant::now() + Duration::from_secs(1);
+    let reply = b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 5\r\n\
+        Content-Length: 0\r\nConnection: close\r\n\r\n";
+    if send(TimedSocket(stream, until), reply, until).is_ok() {
+        let _ = finish_reply(stream, until);
+    }
 }
 
 thread_local! {
@@ -336,7 +354,12 @@ fn worker<T, E>(
             if !host.serve || host.deadline.take().is_none() {
                 return false;
             }
-            host.stream = None;
+            let stream = host.stream.take();
+            if crate::memory::waited()
+                && let Some(connection) = stream.filter(|c| c.http)
+            {
+                busy(&connection.socket);
+            }
             host.finish(failed);
             true
         });
@@ -890,6 +913,7 @@ impl Host {
         let (stream, peer) = if let Some(pair) = pending {
             pair
         } else if serve {
+            crate::memory::ready();
             loop {
                 match listener.accept() {
                     Ok(connection) => break connection,
@@ -917,6 +941,14 @@ impl Host {
         self.admit(stream, peer, addr, delimiter, deadline, false)
     }
 
+    // Work is in: the usual budget, no more.
+    fn begin(&mut self) -> Instant {
+        let until = Instant::now() + TIMEOUT;
+        self.deadline = Some(until);
+        crate::memory::accepted(until);
+        until
+    }
+
     // A connection is in: apply the request deadline, refuse a remote peer on
     // a loopback listener and read the head.
     fn admit(
@@ -929,13 +961,7 @@ impl Host {
         replay: bool,
     ) -> Checked<Val> {
         let serve = self.serve;
-        let deadline = if serve {
-            let until = Instant::now() + TIMEOUT;
-            self.deadline = Some(until);
-            until
-        } else {
-            deadline
-        };
+        let deadline = if serve { self.begin() } else { deadline };
         if addr.ip().is_loopback() && !peer.ip().is_loopback() {
             return Err(DENIED);
         }
@@ -957,6 +983,7 @@ impl Host {
         self.stream = Some(Connection {
             socket: stream,
             remainder: Some(remainder),
+            http: matches!(&value, Val::Str(head) if http(head)),
             head: head.clone(),
             replay: head,
         });
@@ -982,12 +1009,13 @@ impl Host {
                 let listener = self.listener()?;
                 sockets.attach(listener, addr.ip().is_loopback())?;
             }
+            crate::memory::ready();
             return loop {
                 match self.sockets.next(Duration::from_millis(250)) {
                     Some(crate::sockets::Next::Socket(id, event)) => {
                         self.current = Some(id);
                         // An event is a request: the usual budget, no more.
-                        self.deadline = Some(Instant::now() + TIMEOUT);
+                        self.begin();
                         break Ok(event);
                     }
                     Some(crate::sockets::Next::Http(ready)) => break self.accepted(ready),
@@ -1001,7 +1029,7 @@ impl Host {
             if let Some((id, event)) = self.sockets.event() {
                 self.current = Some(id);
                 // An event is a request: the usual budget, no more.
-                self.deadline = Some(Instant::now() + TIMEOUT);
+                self.begin();
                 return Ok(event);
             }
             match listener.accept() {
@@ -1036,10 +1064,11 @@ impl Host {
             ..
         } = ready;
         stream.set_nonblocking(false).map_err(|_| "KS_IO")?;
-        self.deadline = Some(Instant::now() + TIMEOUT);
+        self.begin();
         self.stream = Some(Connection {
             socket: stream,
             remainder: Some(remainder),
+            http: true,
             head: Some(head.clone()),
             replay: Some(head.clone()),
         });

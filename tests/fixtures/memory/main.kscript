@@ -10,6 +10,13 @@ fn deep(n: int): int {
     if n == 0 { return 0 }
     return deep(n - 1) + mine.length
 }
+// Holds n times 100 KB for as long as the granted program sleeps.
+fn stay(n: int): int {
+    var kept: list = []
+    for i in 0..n { kept[i] = hold(wide(i)) }
+    let _ = run(["10"])
+    return kept.length
+}
 // Many small texts, of which only a few stay: their gaps are of no use to a
 // larger one.
 fn rows(n: int): list {
@@ -33,6 +40,7 @@ fn cached(n: int): string->keep() => "{n}{'k'->repeat(200000)}"
 fn answer(path: string, n: int): int {
     if path == "small" { return n }
     if path == "deep" { return deep(n) }
+    if path == "stay" { return stay(n) }
     if path == "slot" { return cached(n).length }
     if path == "file" { return run(["BLOB"])["output"].length }
     if path == "control" { return ("\u{1}"->repeat(1000000)->toJson() catch => "").length }
@@ -53,7 +61,7 @@ fn answer(path: string, n: int): int {
         if path == "hidden" { kept[i] = hold(wide(i)->hide()) }
         if path == "parsed" { kept[i] = hold(json->parseJson()) }
         if path == "nested" { kept[i] = hold(hold(hold(wide(i)))) }
-        if path == "recursion" { deep(250) }
+        if path == "recursion" { let _ = deep(250) }
     }
     return kept.length
 }
@@ -63,7 +71,7 @@ if event["kind"] == "http" {
     let head: string = event["head"]
     if head->contains("Upgrade: websocket") {
         let opened = socket({"op": "upgrade", "maxMessage": 1000000})
-        socket({"op": "send", "socket": opened["socket"], "text": 'a'->repeat(200000)})
+        let _ = socket({"op": "send", "socket": opened["socket"], "text": 'a'->repeat(200000)})
     } else {
         let parts = head->split(" ")[1]->split("/")
         let result = answer(parts[1], parts[2]->toInt())
