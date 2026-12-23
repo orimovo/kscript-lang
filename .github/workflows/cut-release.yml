@@ -106,3 +106,19 @@ jobs:
     with:
       candidate: ${{ needs.stage.outputs.sha }}
       branch: ${{ needs.stage.outputs.branch }}
+
+  # GitHub starts no workflow for a tag that a workflow made. This job alone may start one.
+  docs:
+    needs: [plan, release]
+    if: ${{ !contains(needs.plan.outputs.version, '-') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Build the documentation and site for the new tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: gh workflow run docs.yml --ref "v$VERSION"

@@ -118,7 +118,7 @@ Prototype structured tasks using `spawn`, `await`, parallel blocks and bounded c
 
 | OS | x64 | ARM64 | Special cases |
 | --- | --- | --- | --- |
-| Linux | Existing release target | Existing release target | Define libc baseline, test minimal containers and evaluate musl separately |
+| Linux | Existing release target | Existing release target | glibc 2.36, Debian 12's ([built](../tools/debian12.sh) and [tested](../tests/installer/debian12.sh) there). Linux x64 production is static musl |
 | Windows | Existing release target | New target | Paths, Unicode, process semantics, installer and signing |
 | macOS | Existing release target | Existing release target | Intel and Apple Silicon execution, app bundles, signing and notarisation |
 

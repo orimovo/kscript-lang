@@ -150,6 +150,8 @@ jobs:
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
       KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
       KSCRIPT_TEST_NO_OPT: '1'
+      # As release.yml: Linux programs must start on Debian 12.
+      BUILD: ${{ matrix.os == 'ubuntu-24.04' && 'bash tools/debian12.sh' || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -170,20 +172,27 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-bin: 'false'
-          key: package
+          key: package-debian-12
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       # After rust-cache: a partial cache restore empties target/.
       - name: Fetch the catalogue named by catalogue.json
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
-      - run: cargo build --locked --release --no-default-features
+      - run: ${{ env.BUILD }} cargo build --locked --release --no-default-features
       - name: Rehearse unsigned production preview
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/preview.py
+      - name: Build and package static production as a release does
+        if: runner.os == 'Linux'
+        run: |
+          target=x86_64-unknown-linux-musl
+          $BUILD cargo build --locked --release --no-default-features --bin kscript --target "$target"
+          $BUILD python3 -B tools/dist.py --bin-dir "target/$target/release" --output dist --production --target "$target"
       - name: Package production
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist --production
+        if: runner.os != 'Linux'
+        run: ${{ env.BUILD }} ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist --production
       - name: Keep the minimal CLI for the attack suite
         shell: bash
         run: mkdir -p target/minimal && cp target/release/kscript${{ runner.os == 'Windows' && '.exe' || '' }} target/minimal/
-      - run: cargo build --locked --release --features host,mcp,fmt,lsp,debug,ide,fast-build --bins
+      - run: ${{ env.BUILD }} cargo build --locked --release --features host,mcp,fmt,lsp,debug,ide,fast-build --bins
       - name: Check synthetic site migrations on VM and standalone
         if: runner.os == 'Linux'
         run: python3 -B tests/compatibility/migration.py --kscript target/release/kscript
@@ -212,9 +221,12 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Package developer tools
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist
+        run: ${{ env.BUILD }} ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist
       - name: Install prebuilt archives without build tools
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/installer/smoke.py --dist dist
+      - name: Install and run both archives on Debian 12
+        if: runner.os == 'Linux'
+        run: bash tests/installer/debian12.sh dist
       - name: Run the first application guide without build tools
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/installer/guide.py target/release/kscript${{ runner.os == 'Windows' && '.exe' || '' }}
       - name: Send hostile traffic to a built application
@@ -226,6 +238,35 @@ jobs:
           --targets ${{ runner.os == 'Linux' && 'build,static,vm' || 'build,vm' }}
       - name: Verify managed uninstall and user file preservation
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/installer/uninstall.py --dist dist
+
+  # No other job builds Linux ARM64 before a release does.
+  package-linux-arm64:
+    needs: platforms
+    if: contains(fromJSON(needs.platforms.outputs.os), 'windows-2022')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate || github.sha }}
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: 'false'
+          key: package-debian-12
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      # After rust-cache: a partial cache restore empties target/.
+      - name: Fetch the catalogue named by catalogue.json
+        run: python3 -B tools/catalogue.py fetch --output target
+      - name: Build and package both profiles
+        run: |
+          set -euo pipefail
+          bash tools/debian12.sh cargo build --locked --release --no-default-features --bin kscript
+          bash tools/debian12.sh python3 -B tools/dist.py --bin-dir target/release --output dist --production
+          bash tools/debian12.sh cargo build --locked --release --features host,mcp,fmt,lsp,debug,ide,fast-build --bins
+          bash tools/debian12.sh python3 -B tools/dist.py --bin-dir target/release --output dist
+      - name: Install and run both archives on Debian 12
+        run: bash tests/installer/debian12.sh dist
 
   # The Apple Silicon release binaries, built on Linux: optimised builds are the
   # Mac's slowest work. package-macos installs and runs them natively.
@@ -417,11 +458,11 @@ jobs:
 
   required:
     if: always()
-    needs: [platforms, quick, frontend, package, macos-binaries, package-macos, performance, soak, profile]
+    needs: [platforms, quick, frontend, package, package-linux-arm64, macos-binaries, package-macos, performance, soak, profile]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - run: test "$PLATFORMS" = success && test "$QUICK" = success && test "$FRONTEND" = success && test "$PACKAGE" = success && [[ "$MACOS_BINARIES/$PACKAGE_MACOS" =~ ^(success/success|skipped/skipped)$ ]] && test "$PERFORMANCE" = success && test "$SOAK" = success && test "$PROFILE" = success
+      - run: test "$PLATFORMS" = success && test "$QUICK" = success && test "$FRONTEND" = success && test "$PACKAGE" = success && [[ "$PACKAGE_LINUX_ARM64" =~ ^(success|skipped)$ ]] && [[ "$MACOS_BINARIES/$PACKAGE_MACOS" =~ ^(success/success|skipped/skipped)$ ]] && test "$PERFORMANCE" = success && test "$SOAK" = success && test "$PROFILE" = success
         env:
           PLATFORMS: ${{ needs.platforms.result }}
           PROFILE: ${{ needs.profile.result }}
@@ -429,14 +470,15 @@ jobs:
           PERFORMANCE: ${{ needs.performance.result }}
           FRONTEND: ${{ needs.frontend.result }}
           PACKAGE: ${{ needs.package.result }}
-          # Both are skipped when a pull request needs no macOS run.
+          # These are skipped when a pull request needs Linux x64 only.
+          PACKAGE_LINUX_ARM64: ${{ needs.package-linux-arm64.result }}
           MACOS_BINARIES: ${{ needs.macos-binaries.result }}
           PACKAGE_MACOS: ${{ needs.package-macos.result }}
           QUICK: ${{ needs.quick.result }}
 
   ci-ok:
     if: always()
-    needs: [platforms, quick, frontend, package, macos-binaries, package-macos, performance, soak, profile]
+    needs: [platforms, quick, frontend, package, package-linux-arm64, macos-binaries, package-macos, performance, soak, profile]
     permissions:
       actions: read
     runs-on: ubuntu-24.04
