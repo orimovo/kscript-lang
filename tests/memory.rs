@@ -297,7 +297,8 @@ mod service {
     }
 
     fn works(server: &Server, program: &Option<PathBuf>, path: &str) {
-        assert!(ask(server, path).contains("done "), "{path} {program:?}");
+        let reply = ask(server, path);
+        assert!(reply.contains("done "), "{path} {program:?} {reply}");
     }
 
     #[test]
@@ -314,6 +315,67 @@ mod service {
                 works(&server, &program, "deep/20");
             }
             assert!(server.0.try_wait().unwrap().is_none(), "{program:?}");
+        }
+    }
+
+    // Each needs more than its worker is sure of, and all of them together far
+    // more than there is.
+    #[test]
+    fn requests_wait_for_each_other_to_let_go() {
+        let site = site("queue");
+        for program in programs(&site) {
+            let server = serve(&site, &program, &["--workers", "4", "--memory", "64MB"]);
+            std::thread::scope(|scope| {
+                for _ in 0..8 {
+                    scope.spawn(|| {
+                        for _ in 0..10 {
+                            works(&server, &program, "deep/120");
+                        }
+                    });
+                }
+            });
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_wait_that_ends_is_answered_with_another_time() {
+        let site = site("later");
+        let sleep = fs::canonicalize("/bin/sleep").unwrap();
+        let sleep = sleep.to_str().unwrap();
+        let flags = ["--workers", "2", "--memory", "64MB", "--exec", sleep];
+        for program in programs(&site) {
+            let server = serve(&site, &program, &flags);
+            std::thread::scope(|scope| {
+                let first = scope.spawn(|| ask(&server, "stay/300"));
+                std::thread::sleep(Duration::from_millis(150));
+                let second = scope.spawn(|| ask(&server, "deep/200"));
+                let reply = second.join().unwrap();
+                assert!(reply.starts_with("HTTP/1.1 503 "), "{program:?} {reply}");
+                assert!(reply.contains("\r\nRetry-After: "), "{program:?}");
+                first.join().unwrap();
+            });
+            works(&server, &program, "deep/200");
+            // The other keeps what it has borrowed for longer than this can wait.
+            works(&server, &program, "late/350");
+            std::thread::scope(|scope| {
+                let first = scope.spawn(|| ask(&server, "late/350"));
+                std::thread::sleep(Duration::from_millis(200));
+                let second = scope.spawn(|| ask(&server, "stay/250"));
+                let reply = first.join().unwrap();
+                assert!(reply.starts_with("HTTP/1.1 503 "), "{program:?} {reply}");
+                second.join().unwrap();
+            });
+            // Each could work alone, and both would wait for the other.
+            std::thread::scope(|scope| {
+                let first = scope.spawn(|| works(&server, &program, "late/350"));
+                std::thread::sleep(Duration::from_millis(200));
+                let reply = ask(&server, "soon/350");
+                assert!(reply.starts_with("HTTP/1.1 503 "), "{program:?} {reply}");
+                first.join().unwrap();
+            });
+            // What never fits is not worth another try.
+            assert_eq!(ask(&server, "captures/9000"), "", "{program:?}");
         }
     }
 

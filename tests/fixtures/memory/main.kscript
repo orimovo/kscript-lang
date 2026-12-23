@@ -10,6 +10,18 @@ fn deep(n: int): int {
     if n == 0 { return 0 }
     return deep(n - 1) + mine.length
 }
+// The same in small pieces, which no allocator rounds up by much.
+fn pieces(n: int): list {
+    var kept: list = []
+    for i in 0..n * 10 { kept[i] = hold("{'a'->repeat(10000)}{i}") }
+    return kept
+}
+// For as long as the granted program sleeps.
+fn stay(n: int): int {
+    let kept = pieces(n)
+    let _ = run(["10"])
+    return kept.length
+}
 // Many small texts, of which only a few stay: their gaps are of no use to a
 // larger one.
 fn rows(n: int): list {
@@ -33,6 +45,12 @@ fn cached(n: int): string->keep() => "{n}{'k'->repeat(200000)}"
 fn answer(path: string, n: int): int {
     if path == "small" { return n }
     if path == "deep" { return deep(n) }
+    if path == "stay" { return stay(n) }
+    if path == "late" {
+        let _ = run(["1"])
+        return pieces(n).length
+    }
+    if path == "soon" { return pieces(n).length }
     if path == "slot" { return cached(n).length }
     if path == "file" { return run(["BLOB"])["output"].length }
     if path == "control" { return ("\u{1}"->repeat(1000000)->toJson() catch => "").length }

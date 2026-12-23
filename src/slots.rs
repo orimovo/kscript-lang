@@ -9,7 +9,7 @@ use crate::{
 };
 use std::{
     collections::BTreeMap,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -29,7 +29,7 @@ const MAX_AGE: i64 = 24 * 60 * 60 * 1000;
 
 struct Entry {
     until: Instant,
-    bytes: Vec<u8>,
+    bytes: Arc<Vec<u8>>,
 }
 
 #[derive(Default)]
@@ -94,12 +94,26 @@ impl Store {
         }
     }
 
-    fn get(&mut self, slot: &str, key: &str, now: Instant) -> Option<Val> {
-        let found = self.slots.get_mut(slot)?;
-        let entry = found.entries.get(key)?;
-        let value = (entry.until > now).then(|| decode(&entry.bytes)).flatten();
-        if value.is_none() {
+    fn find(&mut self, slot: &str, key: &str, now: Instant) -> Option<Arc<Vec<u8>>> {
+        let entry = self.slots.get(slot)?.entries.get(key)?;
+        if entry.until > now {
+            return Some(Arc::clone(&entry.bytes));
+        }
+        self.remove(slot, key);
+        None
+    }
+
+    fn remove(&mut self, slot: &str, key: &str) {
+        if let Some(found) = self.slots.get_mut(slot) {
             self.size -= found.remove(key);
+        }
+    }
+
+    #[cfg(test)]
+    fn get(&mut self, slot: &str, key: &str, now: Instant) -> Option<Val> {
+        let value = decode(&self.find(slot, key, now)?);
+        if value.is_none() {
+            self.remove(slot, key);
         }
         value
     }
@@ -140,7 +154,13 @@ impl Store {
         }
         found.size += size;
         self.size += size;
-        found.entries.insert(key.to_owned(), Entry { until, bytes });
+        found.entries.insert(
+            key.to_owned(),
+            Entry {
+                until,
+                bytes: Arc::new(bytes),
+            },
+        );
     }
 }
 
@@ -159,7 +179,17 @@ pub fn call(receiver: &Val, name: &str, args: &[Val]) -> Result<Val, String> {
             Ok(Val::Str(sha256::digest(&out).into()))
         }
         ("#slotGet", [Val::Str(key)]) => {
-            Ok(store().get(id, key, Instant::now()).unwrap_or(Val::Null))
+            let Some(bytes) = store().find(id, key, Instant::now()) else {
+                return Ok(Val::Null);
+            };
+            // Reading takes memory and can wait for it, so not while the
+            // store is locked for every other request.
+            let value = decode(&bytes);
+            crate::memory::aside(|| drop(bytes));
+            if value.is_none() {
+                store().remove(id, key);
+            }
+            Ok(value.unwrap_or(Val::Null))
         }
         ("#slotPut", [Val::Str(key), value, Val::Duration(age)]) => {
             let age = u64::try_from(*age)
@@ -174,11 +204,7 @@ pub fn call(receiver: &Val, name: &str, args: &[Val]) -> Result<Val, String> {
             }
             // `null` is what a miss reads as.
             if bytes.is_empty() || *value == Val::Null {
-                let mut store = store();
-                if let Some(found) = store.slots.get_mut(&**id) {
-                    let freed = crate::memory::aside(|| found.remove(key));
-                    store.size -= freed;
-                }
+                crate::memory::aside(|| store().remove(id, key));
             } else {
                 // Kept beside the runs, which come first on a small server.
                 let most = MAX_TOTAL.min(crate::memory::cache());

@@ -63,6 +63,9 @@ fn pool_of(budget: usize, workers: usize) -> Pool {
         promised: 0,
         lent: 0,
         slack: 0,
+        turns: Vec::new(),
+        turn: 0,
+        stuck: None,
     }
 }
 
@@ -73,7 +76,11 @@ fn every_part_comes_from_the_budget_and_they_never_exceed_it() {
             for beside in [0, 3 * MB as isize, budget as isize] {
                 let pool = pool_of(budget, workers);
                 let (share, free) = (pool.share(beside), pool.free(beside));
-                let all = share * workers as isize + free + (RESERVE * workers) as isize + beside;
+                let all = share * workers as isize
+                    + pool.lane(beside)
+                    + free
+                    + (RESERVE * workers) as isize
+                    + beside;
                 // Nothing is lent once the guaranteed parts take it all.
                 assert_eq!(all, budget as isize, "{budget} {workers} {beside}");
                 assert!(share >= SHARE as isize);
@@ -93,7 +100,7 @@ fn a_promise_is_kept_when_less_is_left() {
     pool.promised = pool.share(0);
     let promised = pool.promised;
     let later = 20 * MB as isize;
-    let all = promised + pool.share(later) + pool.free(later) + later;
+    let all = promised + pool.share(later) + pool.free(later) + pool.lane(later) + later;
     assert_eq!(all, 56 * MB as isize);
 }
 
@@ -131,6 +138,29 @@ fn a_container_keeps_a_part_for_what_is_not_counted() {
     assert_eq!(within(28 * MB), MIN);
     assert!(within(27 * MB) < MIN);
     assert_eq!(within(MB), 0);
+}
+
+#[test]
+fn the_youngest_that_borrowed_gives_way_when_all_would_wait() {
+    let mut pool = pool_of(64 * MB, 4);
+    pool.turns = (1..=4).map(|turn| (turn, State::Runs)).collect();
+    assert!(pool.wait(2, 5));
+    assert!(pool.wait(3, 5));
+    assert!(pool.wait(1, 0));
+    assert!(pool.wait(4, 0));
+    // Only when that lasts.
+    assert!(!pool.turns.iter().any(|other| other.1 == State::Leaves));
+    pool.stuck = Instant::now().checked_sub(STUCK);
+    assert!(pool.wait(4, 0));
+    // The fourth has nothing to give back.
+    assert_eq!(pool.turns[2], (3, State::Leaves));
+    assert!(!pool.wait(3, 5));
+    // While that one ends, nobody else has to.
+    assert!(pool.wait(1, 0));
+    assert_eq!(pool.turns[1], (2, State::Waits(5)));
+    pool.turns = vec![(1, State::Runs)];
+    pool.stuck = Instant::now().checked_sub(STUCK);
+    assert!(!pool.wait(1, 5));
 }
 
 #[test]
