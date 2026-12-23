@@ -419,3 +419,81 @@ echo mine({id: 2, name: "bob"}) catch Forbidden => "no""#;
     let vm = p.ok(&["run", "main.test.kscript", "--locked"]);
     assert_eq!(vm["output"], "mine ann\nfail Forbidden\nno");
 }
+
+// An inline body picks its reply hook by its result's type, as a named handler
+// does. `Response` is the block's own reply type.
+#[test]
+fn an_inline_body_replies_by_its_result_type_on_both_backends() {
+    let p = Project::new("inline");
+    let routes = ROUTES.replace(
+        "export fn handle(self: State, value: string): string => value",
+        "export interface Response { body: string }\nexport fn handle(self: State, value: Response): string => \"response \" + value.body\nexport fn handleText(self: State, value: string): string => \"text \" + value",
+    );
+    assert!(routes.contains("handleText"));
+    p.put("routes.kscript", &routes);
+    let app = |body: &str| {
+        format!(
+            r#"import './http.kscript' as http
+import './routes.kscript' as routes
+fn go(id: int): routes.Redirect => {{location: "/books/" + id->toString()}}
+fn serve(url: string, id: int): string {{
+    return routes(url, "", null, {{}}) {{
+        get("/go") {{ {body} }}
+        get("/response") {{ return {{body: "b"}} }}
+        get("/text") {{ return "t" }}
+        get("/fail") {{
+            if id > 0 => throw Broken "x"
+            return go(id)
+        }}
+    }}
+}}
+echo serve("/go", 7)
+echo serve("/go", 0)
+echo serve("/response", 7)
+echo serve("/text", 7)
+echo serve("/fail", 7)
+echo serve("/fail", 0)"#
+        )
+    };
+    p.put(
+        "main.test.kscript",
+        &app("if id == 0 { return go(1) }\n return go(id)"),
+    );
+    let expected = "303 /books/7\n303 /books/1\nresponse b\ntext t\nfail Broken\n303 /books/0";
+    p.ok(&["lock", "main.test.kscript"]);
+    let vm = p.ok(&["run", "main.test.kscript", "--locked"]);
+    assert_eq!(vm["output"], expected);
+    let exe = format!("inline{}", std::env::consts::EXE_SUFFIX);
+    let mode = if cfg!(feature = "fast-build") {
+        "--fast"
+    } else {
+        "--native"
+    };
+    p.ok(&[
+        "build",
+        "main.test.kscript",
+        "--out",
+        &exe,
+        mode,
+        "--locked",
+    ]);
+    let output = Command::new(p.0.join(&exe))
+        .current_dir(&p.0)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, format!("{expected}\n").as_bytes());
+    // One body has one kind of reply, whichever return comes first.
+    for (first, last) in [
+        ("go(1)", "{body: \"b\"}"),
+        ("{body: \"b\"}", "go(1)"),
+        ("go(1)", "\"t\""),
+        ("\"t\"", "go(1)"),
+    ] {
+        let body = format!("if id == 0 {{ return {first} }}\n return {last}");
+        p.put("main.test.kscript", &app(&body));
+        let (status, data) = p.run(&["check", "main.test.kscript"]);
+        assert_eq!(status, Some(3), "{body}: {data}");
+        assert_eq!(data["diagnostics"][0]["code"], "KS_TYPE", "{body}: {data}");
+    }
+}
