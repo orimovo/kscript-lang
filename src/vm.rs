@@ -199,6 +199,7 @@ impl Program {
         output: &mut String,
         #[cfg(feature = "debug")] observer: Option<&mut Observer<'_>>,
     ) -> Result<(), Fault> {
+        let _memory = crate::memory::enter(false);
         let mut here = Frame::default();
         let mut frames = Vec::new();
         let locals = vec![Val::Null; self.bodies[0].slots];
@@ -214,7 +215,7 @@ impl Program {
             observer,
         )
         .map_err(|code| Fault {
-            code,
+            code: crate::memory::cause(code),
             body: here.body,
             pc: here.pc.saturating_sub(1),
             callers: frames
@@ -229,6 +230,7 @@ impl Program {
     /// where the entry ends, and nothing it computed is kept.
     #[cfg(feature = "host")]
     pub(crate) fn run_entry(&self, body: usize, pc: usize, locals: Vec<Val>) {
+        let _memory = crate::memory::enter(true);
         let _ = self.execute_with(
             &mut Frame { body, pc, base: 0 },
             locals,
@@ -250,14 +252,17 @@ impl Program {
         }
         // Nor does an earlier caller's kept value.
         crate::slots::clear();
+        let _memory = crate::memory::enter(false);
         let mut output = String::new();
-        let value = self.execute(
-            &mut Frame::default(),
-            args,
-            &mut output,
-            #[cfg(feature = "debug")]
-            None,
-        )?;
+        let value = self
+            .execute(
+                &mut Frame::default(),
+                args,
+                &mut output,
+                #[cfg(feature = "debug")]
+                None,
+            )
+            .map_err(crate::memory::cause)?;
         if !output.is_empty() {
             return Err("KS_OUTPUT".into());
         }
@@ -299,6 +304,8 @@ impl Program {
         #[cfg(feature = "debug")] mut observer: Option<&mut Observer<'_>>,
     ) -> Result<Option<Val>, String> {
         use Op::*;
+        // Dropped after everything this run made.
+        let _memory = crate::memory::enter(false);
         let methods = runtime::MethodScope::default();
         // A joined entry counts its caller's captures against the same limit.
         #[cfg(feature = "parallel-exec")]
@@ -397,6 +404,8 @@ impl Program {
             if stack.len() > 65_536 {
                 return Err(LIMIT.into());
             }
+            // What the last operation took.
+            crate::memory::check()?;
             let op = *ops.get(f.pc).ok_or("KS_INSTRUCTION")?;
             #[cfg(feature = "debug")]
             if let Some(visit) = &mut observer

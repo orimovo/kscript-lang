@@ -59,7 +59,8 @@ impl State {
             self.next_check = Self::next_check(self.remaining);
         }
         if self.stack.len() + extra > 65_536 { return Err(LIMIT) }
-        Ok(())
+        // What the last operation took.
+        memory::check()
     }
 
     // Charge the values a capture copy checked, as the VM does.
@@ -102,8 +103,9 @@ impl State {
 type Execution = Result<String, (String, (usize, usize))>;
 
 fn execute(slots: usize) -> Execution {
+    let _memory = memory::enter(false);
     let mut state = State::new(vec![Val::Null; slots]);
-    f0(&mut state, 0).map_err(|code| (code, state.location))?;
+    f0(&mut state, 0).map_err(|code| (memory::cause(code), state.location))?;
     check_run().map_err(|code| (code.into(), state.location))?;
     Ok(state.output)
 }

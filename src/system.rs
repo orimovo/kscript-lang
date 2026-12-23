@@ -149,6 +149,7 @@ struct Host {
     public: bool,
     workers: Option<usize>,
     // Socket limits from the operator: seconds, seconds and a count.
+    memory: Option<String>,
     socket_idle: Option<u64>,
     socket_head: Option<u64>,
     socket_per_ip: Option<u64>,
@@ -273,7 +274,11 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
             host.listener = Some(Arc::default());
             host.workers.unwrap()
         });
-        for _ in 1..workers {
+        let fit = crate::memory::workers(workers);
+        if fit < workers {
+            let _ = writeln!(io::stderr(), "Worker unavailable: {}", crate::memory::CODE);
+        }
+        for _ in 1..fit {
             let host = HOST.with_borrow(|host| Host {
                 connect: host.connect,
                 exec: host.exec.clone(),
@@ -386,6 +391,7 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
                         .ok_or(DENIED)?,
                 );
             }
+            "--memory" if host.memory.is_none() => host.memory = Some(value.clone()),
             "--socket-idle" if host.socket_idle.is_none() => {
                 host.socket_idle = Some(budget(value, 3600)?);
             }
@@ -467,6 +473,10 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
     {
         return Err(DENIED.into());
     }
+    // A service that cannot fit says so now, not at some request.
+    if host.serve || host.memory.is_some() {
+        crate::memory::configure(host.memory.as_deref())?;
+    }
     HOST.set(host);
     Ok(())
 }
@@ -482,7 +492,7 @@ fn budget(value: &str, ceiling: u64) -> Checked<u64> {
 
 /// Run flags that change a budget. They need configuration even without host calls.
 pub fn budget_flag(flag: &str) -> bool {
-    matches!(flag, "--deadline" | "--steps")
+    matches!(flag, "--deadline" | "--steps" | "--memory")
 }
 
 fn unicast(ip: Ipv4Addr) -> bool {

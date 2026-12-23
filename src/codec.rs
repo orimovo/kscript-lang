@@ -414,7 +414,7 @@ impl Parser<'_> {
 
     fn value(&mut self, depth: usize) -> Option<Val> {
         self.nodes += 1;
-        if self.nodes > MAX_NODES {
+        if self.nodes > MAX_NODES || crate::memory::check().is_err() {
             return None;
         }
         self.space();

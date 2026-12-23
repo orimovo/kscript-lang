@@ -14,6 +14,7 @@ mod email;
 mod files;
 mod gc;
 mod host;
+mod memory;
 #[cfg(feature = "host")]
 mod packed;
 #[cfg(feature = "host")]
@@ -34,8 +35,12 @@ mod vm;
 
 mod image_codec;
 use image_codec::instructions;
+use kscript_meter as meter;
 use refinement::Rule;
 use vm::{Body, Op, Program};
+
+#[global_allocator]
+static HEAP: meter::Meter = meter::Meter;
 
 struct Input(&'static [u8]);
 impl Input {
@@ -155,7 +160,15 @@ pub fn start(bytes: &'static [u8]) {
     #[cfg(feature = "host")]
     let program = lent(bytes);
     #[cfg(not(feature = "host"))]
-    launch(|| program.run());
+    launch(|| {
+        memory::arguments().map_err(|code| vm::Fault {
+            code: code.into(),
+            body: 0,
+            pc: 0,
+            callers: Vec::new(),
+        })?;
+        program.run()
+    });
     #[cfg(feature = "host")]
     {
         if let Err(code) = system::configure(&std::env::args().skip(1).collect::<Vec<_>>()) {

@@ -283,7 +283,7 @@ impl<'a> Input<'a> {
         std::str::from_utf8(self.take(count)?).ok()
     }
     fn value(&mut self, depth: usize) -> Option<Val> {
-        if depth > MAX_DEPTH {
+        if depth > MAX_DEPTH || crate::memory::check().is_err() {
             return None;
         }
         Some(match self.take(1)?[0] {

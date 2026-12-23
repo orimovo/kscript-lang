@@ -165,6 +165,7 @@ version = "0.13.0"
 dependencies = [
  "ctrlc",
  "ed25519-dalek",
+ "kscript-meter",
  "rawzip",
  "serde_json",
  "sha2",
@@ -176,8 +177,13 @@ dependencies = [
 name = "kscript-image"
 version = "0.13.0"
 dependencies = [
+ "kscript-meter",
  "socket2",
 ]
+
+[[package]]
+name = "kscript-meter"
+version = "0.0.0"
 
 [[package]]
 name = "libc"

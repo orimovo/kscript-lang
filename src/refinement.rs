@@ -159,6 +159,7 @@ impl Rule {
         depth: usize,
         decode: bool,
     ) -> Result<Val, String> {
+        crate::memory::check()?;
         if input.is_private() {
             return Err("KS_PRIVATE".into());
         }
