@@ -1625,7 +1625,7 @@ fn owns(user: auth.User, book: Book): bool => book.owner == user.id
 | Shared | A model or provided value that a guard supplies is reused by later guards and the handler: one `bind`, one `provide` per request |
 | Guards | A guard takes the same kinds (`fn owns(user: User, book: Book)`), but never the body (`KS_ROUTE_PARAM`). Scalars are path only |
 | One body | A handler binds at most one body parameter. Fields the interface does not declare are dropped from a form body. A body type that shares a name with an imported provider's type is `KS_TYPE`: qualify the provider |
-| Results | The declared result picks the hook: an exact `handleX(self, value: T)` (such as `handleRedirect`), `handleText` for text, `handle` for the library's response type, else `handleJson(self, value: any)` for data. A hook must return the type `handle` returns, else `KS_SIGNATURE` |
+| Results | The declared result picks the hook: an exact `handleX(self, value: T)` (such as `handleRedirect`), `handleText` for text, `handle` for the library's response type, else `handleJson(self, value: any)` for data. A hook must return the type `handle` returns, else `KS_SIGNATURE`. An inline body such as `get("/login") { return routes.external(url) }` uses the same exact `handleX`, and every `return` in it must give one kind of result (`KS_TYPE`). ⚠️ It has no `handleJson`: a struct of your own must fit the response type, or fails with `KS_FIELD` when the route runs. Use a named handler for data |
 | Older handlers | A parameter whose type is the block library's own `Context` is `KS_RENAMED`. The diagnostic carries `fix`, and the editor offers it as a quick fix. A library that still exports `context` keeps the older shape |
 | Editor | In a handler's parameter list, completion offers the path names, `request` and the lowercase name of each imported provider's type |
 | Production | The resolver, providers, body binding and result hooks need a `host` build. The production CLI keeps F4 behaviour |
@@ -1992,6 +1992,14 @@ export view Shelf(books: list<Book>) {
 | `href`, `src`, `action` | As above: the value that opens the URL is checked, later parts are percent-encoded |
 | `disabled={done}` and other boolean attributes, unquoted | A `bool`. The attribute is left out when false |
 | `title={note}` and other allowlisted attributes, unquoted | Quoted and escaped, left out when null |
+| `style="--c:{color};--pad:{n}px"` | Each slot is one value of a property you wrote: an `int`, a `float` or a `string` that holds one colour (`#8A50FF`), word or number. Anything else fails when the view runs. Beside a slot, only `calc`, `clamp`, `max`, `min`, `var`, `rgb`, `rgba`, `hsl`, `hsla`, `rotate`, `scale`, `translate`, `translateX` and `translateY` may be called, with no quote, comment, escape or `url(` |
+| `viewBox="0 0 {w} {h}"`, `width`, `cx`, `transform="rotate({a})"`, `dur="{n}s"` and other svg numbers | An `int` or a `float`, else `KS_TYPE` |
+| `fill="{color}"`, `stroke`, `stop-color`, `flood-color`, `lighting-color`, `color` | One colour or word, as in `style` |
+| `fill="url(#ring-{id})"`, also in `clip-path`, `mask`, `filter`, `marker-*` | An id on the same page, percent-encoded |
+| `d`, `path`, `points` inside `<svg>` | Escaped |
+| `<script type="application/json">{data}</script>`, or `application/ld+json` | The value as JSON, with `<`, `>` and `&` written as JSON escapes. The slot is the whole body. `{data}` and `{data->toJson()}` are the same. Hidden and private fields stay out, and an [unexposed model](#exposed-models) or `any` is refused, as is `toJson` with an argument (`KS_VIEW`): build a struct to choose fields. A `string` is written as a JSON string, whatever it holds |
+
+Inside `<svg>`, text, `href`, `to`, `from`, `by`, `values`, `attributeName` and event attributes take no slot, and `<math>` takes none at all. These rows are for typed views only. A whole `style={x}` is refused: choose between two values with `{small ? 24 : 48}`, or between two elements with `<k:if>`.
 
 The library contract, besides the sealed type:
 
@@ -1999,7 +2007,8 @@ The library contract, besides the sealed type:
 | --- | --- |
 | `escapeValue(value: any): string` | Text, `title`, `textarea`, attributes |
 | `escapeUrl(value: any, attribute: string, next: string): string` | The value that opens a URL. `next` is the literal character after it. Refuses unsafe schemes, `//host`, and an empty or `/` value before a slash |
-| `escapePath(value: any): string` | Later URL parts, percent-encoded, never empty |
+| `escapePath(value: any): string` | Later URL parts and `url(#…)` ids, percent-encoded, never empty |
+| `escapeCss(value: any): string` | Text in `style` and colour attributes: `#` and letters or digits, or letters, digits, `-`, `.` and `%`. It throws for anything else. Without it such a slot is `KS_SIGNATURE`. Numbers do not need it |
 
 Errors are `KS_VIEW` unless a row says otherwise. Every tag, comment, block, `svg` and raw text element must be closed. Limits: 32 nested blocks, 1 KiB per expression, 4096 slots and directives, 1 MiB of source and of output. A routes or `handleHtml` handler may return `view.Html`. Views and sealed types are part of the language in every build. Component blocks still need a `host` build: they lower separately. [`tests/view_html.rs`](../tests/view_html.rs) covers both backends.
 
