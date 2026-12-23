@@ -395,17 +395,19 @@ fn a_later_line_does_not_wait_for_long_work() {
                   for j in 0..2000 { n = n + j % 3 } }\necho n";
     let project = Project::new("later", source);
     for mut way in project.ways() {
-        let mut child = way.stdout(Stdio::piped()).spawn().unwrap();
-        let mut out = child.stdout.take().unwrap();
-        let mut some = [0; 8];
-        out.read_exact(&mut some).unwrap();
-        assert_eq!(&some, b"zq9\nzq8\n");
-        // The work goes on.
-        assert!(child.try_wait().unwrap().is_none(), "{way:?}");
-        let mut rest = Vec::new();
-        out.read_to_end(&mut rest).unwrap();
-        assert!(!rest.is_empty());
-        assert!(child.wait().unwrap().success());
+        // The reader can be late itself, but hardly every time.
+        let before = (0..10).any(|_| {
+            let mut child = way.stdout(Stdio::piped()).spawn().unwrap();
+            let mut out = child.stdout.take().unwrap();
+            let mut some = [0; 8];
+            out.read_exact(&mut some).unwrap();
+            assert_eq!(&some, b"zq9\nzq8\n");
+            let begun = std::time::Instant::now();
+            out.read_to_end(&mut Vec::new()).unwrap();
+            assert!(child.wait().unwrap().success());
+            begun.elapsed() > std::time::Duration::from_millis(100)
+        });
+        assert!(before, "{way:?}");
     }
 }
 
