@@ -280,7 +280,9 @@ fn borrow(own: &mut Own) -> bool {
     // A run inside its own share is not the first to stop, and one that has
     // next to nothing never does.
     let most = match took {
-        _ if took <= SHARE as isize => isize::MAX / 2,
+        // Alone it is the only one that could: a long run loses count of a few
+        // hundred bytes for each program it starts.
+        _ if took <= SHARE as isize && pool.workers > 1 => isize::MAX / 2,
         _ if took <= own.share => pool.budget as isize - RESERVE as isize,
         _ => pool.room(0),
     };
