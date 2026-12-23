@@ -59,10 +59,11 @@ def order(counts, floor=FLOOR):
     return math.log2(second / max(first, 1))
 
 
-def verdict(value, known):
+def verdict(value, known, exact=platform.system() != "Darwin"):
     if value > LIMIT:
         return "known" if known else "FAIL"
-    if known and value < FIXED:
+    # Below the noise on macOS says nothing about a listed case.
+    if known and value < FIXED and exact:
         return "FIXED"
     return "known" if known else "pass"
 
@@ -110,21 +111,15 @@ def project(folder):
     (folder / "main.kscript").write_text(cases.source())
 
 
-def build(cli, folder, backends):
-    """The commands that run the application, and how long each took to build."""
+def build(cli, folder, backend):
+    """The command that runs the application, and how long it took to build."""
     grants = [part for name in NAMES for part in ("--read-env", name)]
-    execute([cli, "lock", "main.kscript"], cwd=folder)
-    commands, seconds = {}, {}
-    for backend in backends:
-        if backend == "vm":
-            commands[backend] = [cli, "run", folder / "main.kscript", *grants]
-            continue
-        start = time.monotonic()
-        execute([cli, "build", "main.kscript", "--out", backend, f"--{backend}", "--locked"],
-                cwd=folder)
-        seconds[backend] = round(time.monotonic() - start, 1)
-        commands[backend] = [folder / backend, *grants]
-    return commands, seconds
+    if backend == "vm":
+        return [cli, "run", folder / "main.kscript", *grants], None
+    start = time.monotonic()
+    execute([cli, "build", "main.kscript", "--out", backend, f"--{backend}", "--locked"],
+            cwd=folder)
+    return [folder / backend, *grants], round(time.monotonic() - start, 1)
 
 
 def settings(case, size, shown=False):
@@ -153,19 +148,27 @@ def load():
     return known
 
 
-def survey(cli, backends, compared, pattern, jobs):
+def base_size(case, known):
+    size = cases.SIZES.get(case) or compiling.SIZES.get(case)
+    # A listed list or map case is slow by definition. Half the size shows it just as well.
+    return size or (SIZE // 2 if known and case.startswith(("list.", "map.")) else SIZE)
+
+
+def survey(cli, backends, pattern, jobs):
     known = load()
     wanted = [name for name in cases.CASES if re.search(pattern, name)]
     sources = [name for name in compiling.CASES if re.search(pattern, name)]
-    rows, differ = [], []
     with tempfile.TemporaryDirectory(prefix="kscript-growth-") as scratch:
         scratch = Path(scratch).resolve()
         app = scratch / "app"
         project(app)
-        commands, seconds = build(cli, app, compared if wanted else ())
+        if wanted:
+            execute([cli, "lock", "main.kscript"], cwd=app)
+        # Filled first: the native build takes longest, and the others need not wait for it.
+        builds = {}
 
         def same(case):
-            found = {b: output(c, b, case, SHOWN) for b, c in commands.items()}
+            found = {b: output(done.result()[0], b, case, SHOWN) for b, done in builds.items()}
             return case if len(set(found.values())) > 1 else None
 
         def attempt(job):
@@ -177,20 +180,23 @@ def survey(cli, backends, compared, pattern, jobs):
                 return error
 
         def grow(backend, case):
-            base = compiling.SIZES.get(case) or cases.SIZES.get(case) or SIZE
+            base = base_size(case, backend in known.get(case, {}).get("order", ()))
             sizes = [base, base * 2, base * 4]
             if backend == "check":
                 files = [compiling.write(scratch, case, size) for size in sizes]
                 counts = [measured([cli, "check", file], scratch) for file in files]
             else:
-                counts = [measured(commands[backend], scratch, settings(case, size))
-                          for size in sizes]
+                command = builds[backend].result()[0]
+                counts = [measured(command, scratch, settings(case, size)) for size in sizes]
             return backend, case, sizes, counts, order(counts)
 
-        work = [(b, c) for b in backends for c in wanted] + [("check", c) for c in sources]
+        work = [("check", c) for c in sources] + [(b, c) for b in backends for c in wanted]
         with ThreadPoolExecutor(jobs) as pool:
-            differ = [case for case in pool.map(same, wanted) if case]
+            for backend in reversed(BACKENDS if wanted else ()):
+                builds[backend] = pool.submit(build, cli, app, backend)
             rows = list(pool.map(attempt, work))
+            differ = [case for case in pool.map(same, wanted) if case]
+            seconds = {b: done.result()[1] for b, done in builds.items() if done.result()[1]}
     broken = [str(row) for row in rows if isinstance(row, ValueError)]
     if broken:
         raise ValueError("\n".join(broken))
@@ -230,8 +236,7 @@ def main():
     if not set(backends) <= set(BACKENDS):
         raise ValueError(f"backends are {', '.join(BACKENDS)}")
     start = time.monotonic()
-    rows, differ, seconds, known = survey(args.kscript.resolve(), backends, BACKENDS, args.only,
-                                           args.jobs)
+    rows, differ, seconds, known = survey(args.kscript.resolve(), backends, args.only, args.jobs)
     text, failed = report(rows, differ, seconds, known, time.monotonic() - start)
     print(text)
     if os.getenv("GITHUB_STEP_SUMMARY"):
