@@ -173,7 +173,7 @@ impl Program {
         let stack = vec![Val::Null; at.height + 2 * entry + 1];
         let mut frames = Vec::new();
         frames.resize_with(at.depth, Frame::default);
-        let mut output = Output::held();
+        let mut output = crate::runtime::Output::held();
         self.execute_with(
             &mut frame,
             locals,
@@ -491,7 +491,7 @@ mod tests {
         let mut state = State::default();
         let mut frame = Frame::default();
         let locals = vec![Val::Null; program.bodies[0].slots];
-        let mut output = Output::held();
+        let mut output = crate::runtime::Output::held();
         let end = program.execute_with(
             &mut frame,
             locals,

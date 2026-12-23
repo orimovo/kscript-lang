@@ -241,7 +241,7 @@ mod tests {
         let mut stores = 0;
         program
             .run_to(
-                &mut Output::held(),
+                &mut crate::runtime::Output::held(),
                 Some(&mut |frame, _, _, _| {
                     if matches!(program.bodies[frame.body].ops[frame.pc], Op::Store(0)) {
                         stores += 1;

@@ -200,6 +200,7 @@ pub(crate) fn destination(next: &[Op]) -> Option<(usize, usize)> {
 }
 
 impl Program {
+    #[allow(dead_code)]
     pub fn run(&self) -> Result<String, Fault> {
         self.run_all().map(|(text, _)| text)
     }
