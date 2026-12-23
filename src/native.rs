@@ -327,7 +327,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 pub fn fail(&self, _: u64) {}
                 pub fn wait(&self, _: Duration) {}
                 pub fn upgrade(&self,_:&TcpStream,_:Vec<u8>,_:&str,_:&BTreeMap<String,Val>)->Result<Val,&'static str>{Err("KS_GRANT")}
-                pub fn command(&self,_:&str,_:&BTreeMap<String,Val>)->Result<Val,&'static str>{Err("KS_GRANT")}
+                pub fn command(&self,_:&str,_:&BTreeMap<String,Val>,_:std::time::Instant)->Result<Val,&'static str>{Err("KS_GRANT")}
             }"#
         };
         writeln!(source, "mod sockets {{\n{sockets}\n}}").unwrap();
