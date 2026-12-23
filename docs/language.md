@@ -2170,7 +2170,7 @@ With no file or folder the command searches the current folder. A search skips `
 | --- | --- |
 | Property value | Colours, words, numbers with units, lists, quoted font names, and `var`, `calc`, `clamp`, `min`, `max`, `rgb`, `rgba`, `hsl`, `hsla` and gradients |
 | Alone in a rule, `{$theme}` | Every `theme.a.b=value`, written as `--a-b: value;` |
-| After `.`, `#`, `-` or `_` in a selector, or in an `@keyframes` name | A name |
+| After `.`, `-` or `_` in a selector, such as `.p-{$n}` or `#top-{$n}`, or in an `@keyframes` name | A name. `#{$n}` is always Sass, never a slot |
 | In a property name after `--` | A name |
 | In an `@media` or `@container` prelude | `(min-width: Npx)` or `(max-width: Npx)`, joined with `and` |
 

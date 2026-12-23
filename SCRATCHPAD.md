@@ -372,7 +372,7 @@ Paired branches `feat/deploy-provider-powers` (here) and `feat/deploy-container-
 
 ### CSS-1 · `kscript css`, security review · Open
 
-23 December · Compiler maintainers, branch `feat/kscript-css`. New input parser and file writer: [css.rs](src/css.rs), [kscript-css.rs](src/bin/kscript-css.rs), [rules](docs/security.md#stylesheet-values), [tests](tests/stylesheets.rs). Author's tests ran on macOS only. No independent review yet.
+23 December · Compiler maintainers, branch `feat/kscript-css`. New input parser and file writer: [css.rs](src/css.rs), [kscript-css.rs](src/bin/kscript-css.rs), [rules](docs/security.md#stylesheet-values), [tests](tests/stylesheets.rs). Independent review of `cd242051`: no value breakout or path escape; four findings, each fixed with a regression in `tests/stylesheets.rs` (partial writes and a target inside a target, the dead `#` id slot, `{$a}l(` building `url(`, `(min-width:px)`).
 
 | Reviewer checks |
 | --- |

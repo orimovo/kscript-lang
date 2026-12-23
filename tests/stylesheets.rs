@@ -191,6 +191,8 @@ $x: {$gap};
             "a { color: {$x}(1); }",
             "a { color: ur{$x}({$x}); }",
             "a { color: ur{$x}(1); }",
+            "a { color: {$x}l(a.png); }",
+            "a { color: {$x}-b(1); }",
             "/* {$x} */ a { color: red; }",
             "@import {$x};",
             "@supports ({$x}: 1) { a { b: c } }",
@@ -208,6 +210,11 @@ $x: {$gap};
             "a { padding: {@rem(12)}; }",
         ] {
             project.refused(source, &vars);
+        }
+        let source = "a { b: {$x}#{''}l(a.png); }";
+        assert_eq!(project.sheet("a.ks.scss", source, &vars), None);
+        for value in ["(min-width:px)", "(max-width: px)"] {
+            project.refused("@media {$m} { a { b: c } }", &[&format!("m={value}")]);
         }
         for source in ["a { b: url(#{ {$x} }); }", "a { b: \"#{ {$x} }\"; }"] {
             assert_eq!(project.sheet("a.ks.scss", source, &vars), None);
@@ -278,6 +285,42 @@ $x: {$gap};
         let response = project.run(&[], 3);
         assert_eq!(response["diagnostics"][0]["line"], 1);
         assert_eq!(project.read("good.css"), "kept");
+    }
+
+    #[test]
+    fn a_target_cannot_be_the_folder_of_another() {
+        let project = Project::new();
+        project
+            .put("in/a.ks.css", "a { b: c }")
+            .put("in/a.css/b.ks.css", "a { b: c }");
+        project.run(&["in", "--out", "out"], 3);
+        assert!(!project.0.join("out").exists());
+        fs::create_dir(project.0.join("out")).unwrap();
+        project.run(&["in", "--out", "out"], 3);
+        assert_eq!(fs::read_dir(project.0.join("out")).unwrap().count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_write_leaves_every_target_as_it_was() {
+        use std::os::unix::fs::PermissionsExt;
+        let project = Project::new();
+        project
+            .put("in/a.ks.css", "a { b: c }")
+            .put("in/new/b.ks.css", "a { b: c }")
+            .put("in/shut/c.ks.css", "a { b: c }")
+            .put("out/a.css", "kept");
+        let shut = project.0.join("out/shut");
+        fs::create_dir(&shut).unwrap();
+        fs::set_permissions(&shut, fs::Permissions::from_mode(0o500)).unwrap();
+        // Permissions do not stop a privileged user.
+        if fs::write(shut.join("probe"), "").is_err() {
+            project.run(&["in", "--out", "out"], 3);
+            assert_eq!(project.read("out/a.css"), "kept");
+            // No temporary file and no new folder is left.
+            assert_eq!(fs::read_dir(project.0.join("out")).unwrap().count(), 2);
+        }
+        fs::set_permissions(&shut, fs::Permissions::from_mode(0o700)).unwrap();
     }
 
     #[test]

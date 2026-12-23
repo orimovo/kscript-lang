@@ -301,6 +301,17 @@ impl Compiler<'_> {
                                 continue;
                             }
                         }
+                        // A slot may not be part of a name, even with Sass after it.
+                        let mut word = from;
+                        // Sass and the strings inside it are blanked in the shape.
+                        while word > 0
+                            && (matches!(self.shape[word - 1], b'~' | b'"') || ident(s[word - 1]))
+                        {
+                            word -= 1;
+                        }
+                        if c == b'(' && slots.iter().any(|slot: &Slot| slot.end == word) {
+                            return Err(self.refuse(i, "A slot cannot name a function"));
+                        }
                         // A name built from a slot or from Sass is unknown.
                         let built = from > 0 && matches!(self.shape[from - 1], b'}' | b'~');
                         let outer = parens.last();
@@ -462,8 +473,8 @@ impl Compiler<'_> {
                     {
                         self.identifier(&slot, !matches!(before, b'-' | b'_'))?
                     }
-                    None if matches!(before, b'.' | b'#' | b'-' | b'_') => {
-                        self.identifier(&slot, matches!(before, b'.' | b'#'))?
+                    None if matches!(before, b'.' | b'-' | b'_') => {
+                        self.identifier(&slot, before == b'.')?
                     }
                     _ => {
                         return Err(self.refuse(
@@ -570,7 +581,9 @@ impl Compiler<'_> {
                 .and_then(|rest| rest.strip_suffix("px)"));
             size.is_some_and(|size| {
                 let size = size.strip_prefix(' ').unwrap_or(size);
-                !size.contains(['+', '-']) && number(size.as_bytes()) == size.len()
+                !size.is_empty()
+                    && !size.contains(['+', '-'])
+                    && number(size.as_bytes()) == size.len()
             })
         };
         if value.len() > VALUE_LIMIT || !value.split(" and ").all(one) {

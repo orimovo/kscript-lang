@@ -678,7 +678,7 @@ Sign-in is a library and provider feature. The compiler and the production CLI h
 | --- | --- |
 | Ending the declaration or the `<style>` element | No `;`, braces, `<`, backslash, `$`, comment mark or control character, and only printable ASCII |
 | Loading a resource | No `url(`; only the listed functions; no slot in a string, `url()` or an unlisted function; a quoted value is a font name of letters, digits, spaces and `-` |
-| A slot building a function name | A slot before `(` is refused, and a function named partly by a slot or Sass takes none |
+| A slot building a function name | A slot before `(` or earlier in the name before it is refused, and a function named partly by Sass takes none |
 | Writing elsewhere | Targets come from source paths under the output folder. Linked stylesheets, linked targets and linked folders under `--out` are refused. Each file is written beside its target and renamed over it |
 | Running another program | The CLI starts only the regular file `kscript-css` beside itself |
 

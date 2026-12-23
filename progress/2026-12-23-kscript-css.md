@@ -13,4 +13,4 @@ Differences from C#: `--var` is the only source of values; no expressions, helpe
 
 Checks: `cargo test --locked --all-features --test stylesheets` and `--test formatter`; `cargo test --locked --test stylesheets` without the feature.
 
-Open: independent security review (CSS-1 in the [scratch pad](../SCRATCHPAD.md)).
+Reviewed independently; four findings fixed (CSS-1 in the [scratch pad](../SCRATCHPAD.md)).

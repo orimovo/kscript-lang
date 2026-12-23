@@ -209,13 +209,7 @@ fn jobs(options: &Options) -> Result<Vec<Job>, Value> {
     // Some file systems treat names that differ in case as one file.
     let mut targets = BTreeMap::new();
     for job in &jobs {
-        let parent = job.target.parent().unwrap_or(Path::new(""));
-        let parent = fs::canonicalize(parent).unwrap_or_else(|_| parent.to_owned());
-        let key = parent
-            .join(job.target.file_name().unwrap_or_default())
-            .to_string_lossy()
-            .to_lowercase();
-        if let Some(other) = targets.insert(key, &job.source) {
+        if let Some(other) = targets.insert(identity(&job.target), &job.source) {
             return Err(error(
                 "KS_CSS",
                 format!(
@@ -227,7 +221,32 @@ fn jobs(options: &Options) -> Result<Vec<Job>, Value> {
             ));
         }
     }
+    // A target cannot also be the folder of another target.
+    for job in &jobs {
+        let target = identity(&job.target);
+        if target
+            .ancestors()
+            .skip(1)
+            .any(|folder| targets.contains_key(folder))
+        {
+            return Err(output_error(&job.target));
+        }
+    }
     Ok(jobs)
+}
+
+/// One spelling for a path that may not exist yet, ignoring case.
+fn identity(path: &Path) -> PathBuf {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    let known = path
+        .ancestors()
+        .skip(1)
+        .find_map(|folder| Some((folder, fs::canonicalize(folder).ok()?)));
+    let full = match known {
+        Some((folder, real)) => real.join(path.strip_prefix(folder).unwrap_or(&path)),
+        None => path,
+    };
+    full.to_string_lossy().to_lowercase().into()
 }
 
 fn compile(job: &Job, vars: &css::Vars) -> Result<String, Value> {
@@ -284,25 +303,64 @@ fn check_target(job: &Job) -> Result<(), Value> {
     Ok(())
 }
 
-/// Replace the target in one step, so that no half-written file is left and
-/// nothing is written through a link.
-fn write(job: &Job, css: &str) -> Result<(), Value> {
-    let refuse = |_| output_error(&job.target);
-    let parent = match job.target.parent() {
+fn folder(path: &Path) -> &Path {
+    match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
-    };
-    fs::create_dir_all(parent).map_err(refuse)?;
-    check_target(job)?;
-    let temp = parent.join(format!(".kscript-css-{}.tmp", std::process::id()));
-    let mut file = fs::File::create_new(&temp).map_err(refuse)?;
-    let done = file
-        .write_all(css.as_bytes())
-        .and_then(|()| fs::rename(&temp, &job.target));
-    if done.is_err() {
-        let _ = fs::remove_file(&temp);
     }
-    done.map_err(refuse)
+}
+
+/// Write the CSS to a new file beside its target.
+fn stage(
+    job: &Job,
+    css: &str,
+    temp: PathBuf,
+    made: &mut Vec<PathBuf>,
+    temps: &mut Vec<PathBuf>,
+) -> Result<(), Value> {
+    let refuse = |_| output_error(&job.target);
+    let missing: Vec<_> = folder(&job.target)
+        .ancestors()
+        .take_while(|p| !p.as_os_str().is_empty() && p.symlink_metadata().is_err())
+        .map(Path::to_owned)
+        .collect();
+    made.extend(missing.into_iter().rev());
+    fs::create_dir_all(folder(&job.target)).map_err(refuse)?;
+    check_target(job)?;
+    let mut file = fs::File::create_new(&temp).map_err(refuse)?;
+    temps.push(temp);
+    file.write_all(css.as_bytes()).map_err(refuse)
+}
+
+/// Write every file before replacing any target, so that a failure leaves the
+/// targets as they were. Each rename replaces its target in one step, so that
+/// nothing is written through a link.
+fn write(jobs: &[Job], built: &[String]) -> Result<(), Value> {
+    let (mut made, mut temps) = (Vec::new(), Vec::new());
+    let mut done = jobs
+        .iter()
+        .zip(built)
+        .enumerate()
+        .try_for_each(|(n, (job, css))| {
+            let name = format!(".kscript-css-{}-{n}.tmp", std::process::id());
+            let temp = folder(&job.target).join(name);
+            stage(job, css, temp, &mut made, &mut temps)
+        });
+    if done.is_ok() {
+        done = jobs.iter().zip(&temps).try_for_each(|(job, temp)| {
+            fs::rename(temp, &job.target).map_err(|_| output_error(&job.target))
+        });
+    }
+    if done.is_err() {
+        // Renamed files are gone already, and only empty folders are removed.
+        for temp in &temps {
+            let _ = fs::remove_file(temp);
+        }
+        for folder in made.iter().rev() {
+            let _ = fs::remove_dir(folder);
+        }
+    }
+    done
 }
 
 fn run(args: Vec<std::ffi::OsString>) -> Result<Vec<Value>, Value> {
@@ -324,12 +382,11 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<Vec<Value>, Value> {
         check_target(job)?;
         built.push(compile(job, &options.vars)?);
     }
-    let mut written = Vec::with_capacity(jobs.len());
-    for (job, css) in jobs.iter().zip(&built) {
-        write(job, css)?;
-        written.push(json!({"source":shown(&job.source),"target":shown(&job.target)}));
-    }
-    Ok(written)
+    write(&jobs, &built)?;
+    Ok(jobs
+        .iter()
+        .map(|job| json!({"source":shown(&job.source),"target":shown(&job.target)}))
+        .collect())
 }
 
 /// File names are not trusted on a terminal.
