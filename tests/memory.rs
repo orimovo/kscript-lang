@@ -91,7 +91,7 @@ const HOARDS: [(&str, &str); 7] = [
     ("hidden", "kept[i] = hold(wide(i)->hide())"),
     ("parsed", "kept[i] = hold(json->parseJson())"),
     ("nested", "kept[i] = hold(hold(hold(wide(i))))"),
-    ("recursion", "deep(250)"),
+    ("recursion", "let _ = deep(250)"),
 ];
 
 fn hoard(step: &str) -> String {

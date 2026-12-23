@@ -53,7 +53,7 @@ fn answer(path: string, n: int): int {
         if path == "hidden" { kept[i] = hold(wide(i)->hide()) }
         if path == "parsed" { kept[i] = hold(json->parseJson()) }
         if path == "nested" { kept[i] = hold(hold(hold(wide(i)))) }
-        if path == "recursion" { deep(250) }
+        if path == "recursion" { let _ = deep(250) }
     }
     return kept.length
 }
@@ -63,7 +63,7 @@ if event["kind"] == "http" {
     let head: string = event["head"]
     if head->contains("Upgrade: websocket") {
         let opened = socket({"op": "upgrade", "maxMessage": 1000000})
-        socket({"op": "send", "socket": opened["socket"], "text": 'a'->repeat(200000)})
+        let _ = socket({"op": "send", "socket": opened["socket"], "text": 'a'->repeat(200000)})
     } else {
         let parts = head->split(" ")[1]->split("/")
         let result = answer(parts[1], parts[2]->toInt())
