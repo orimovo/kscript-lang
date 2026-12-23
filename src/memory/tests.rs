@@ -198,3 +198,29 @@ fn stacks_take_a_small_part_of_a_small_budget() {
         assert_eq!(pool_of(budget * MB, workers).stack(), each * MB);
     }
 }
+
+#[test]
+fn the_youngest_that_waits_gives_its_worker_away() {
+    let mut pool = pool_of(64 * MB, 4);
+    pool.turns = [
+        State::Waits(0),
+        State::Waits(5),
+        State::Waits(0),
+        State::Runs,
+    ]
+    .into_iter()
+    .zip(1..)
+    .map(|(state, turn)| (turn, state))
+    .collect();
+    let given = |pool: &Pool| {
+        (1..=4)
+            .filter(|turn| pool.gives_way(*turn))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(given(&pool), [3]);
+    pool.turns.remove(2);
+    assert_eq!(given(&pool), [2]);
+    // The oldest is the next that could go on.
+    pool.turns.remove(1);
+    assert!(given(&pool).is_empty());
+}

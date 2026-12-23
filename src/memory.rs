@@ -8,7 +8,7 @@ use std::{
     marker::PhantomData,
     sync::{
         Condvar, Mutex, MutexGuard, OnceLock, PoisonError,
-        atomic::{AtomicIsize, Ordering},
+        atomic::{AtomicBool, AtomicIsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -107,6 +107,15 @@ enum State {
     Leaves,
 }
 
+/// Whether a request has waited for a worker for too long.
+static PRESSED: AtomicBool = AtomicBool::new(false);
+
+/// Says so, or that none does any more.
+#[allow(dead_code)]
+pub fn press(on: bool) {
+    PRESSED.store(on, Ordering::Relaxed);
+}
+
 /// A run has ended, so there is more to borrow.
 static FREED: Condvar = Condvar::new();
 
@@ -203,6 +212,18 @@ impl Pool {
         other.1 = State::Leaves;
         FREED.notify_all();
         other.0 != turn
+    }
+
+    /// Whether this is the one to give its worker to a request that waits for
+    /// one: the youngest that waits for memory. The oldest never has to.
+    fn gives_way(&self, turn: u64) -> bool {
+        let waits = |other: &&(u64, State)| matches!(other.1, State::Waits(_));
+        turn != self.turns[0].0
+            && self
+                .turns
+                .iter()
+                .rfind(waits)
+                .is_some_and(|last| last.0 == turn)
     }
 
     /// What only the oldest request may borrow, so it never waits for one that
@@ -424,7 +445,10 @@ fn borrow_or_wait(own: &mut Own) -> bool {
             return false;
         }
         let left = until.saturating_duration_since(Instant::now());
-        if left.is_zero() || !pool.wait(turn, own.lent) {
+        if left.is_zero()
+            || !pool.wait(turn, own.lent)
+            || PRESSED.load(Ordering::Relaxed) && pool.gives_way(turn)
+        {
             pool.mark(turn, State::Leaves);
             // With no other and next to nothing beside it, it is too large and
             // another try is no use.

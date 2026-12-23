@@ -869,6 +869,13 @@ impl Table {
         }
     }
 
+    /// Workers that only wait for memory are of more use to whoever waits long
+    /// for one.
+    fn press(&self) {
+        let waited = |ready: &Ready| self.now.saturating_sub(ready.since) > BEHIND;
+        crate::memory::press(self.ready.front().is_some_and(waited));
+    }
+
     /// Turns away whole requests that no worker took in time. The first is the
     /// oldest.
     fn expire(&mut self) {
@@ -883,6 +890,7 @@ impl Table {
             self.turn_away(&ready.stream, "503 Service Unavailable");
             self.release_ip(ready.ip);
         }
+        self.press();
     }
 
     fn short(&self) -> bool {
@@ -1393,6 +1401,7 @@ impl Table {
         self.excuse();
         self.expire();
         let ready = self.ready.pop_front()?;
+        self.press();
         let waited = self.now.saturating_sub(ready.since);
         self.load.waited = self.load.waited.max(waited);
         crate::memory::received(ready.head.capacity() + ready.remainder.capacity());

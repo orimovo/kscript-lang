@@ -345,4 +345,5 @@ Not reviewed: PostgreSQL, Linux and Windows, release builds of the CLI, the real
 | A pause, or a host at rest, changed how long a request may wait | Fixed: `a_pause_of_the_host_is_not_a_wait_for_a_worker`, `a_host_at_rest_does_not_stretch_a_wait` |
 | A worker that ended still counted as busy | Fixed: `a_worker_that_ends_is_not_busy` |
 | The stack of deep calls stayed with a small process | Fixed: `stacks_take_a_small_part_of_a_small_budget`, `calls_without_end_fail_only_their_request` |
+| Requests that waited for memory could keep every worker from small ones | Fixed: `a_wait_for_memory_does_not_keep_the_last_worker` |
 | Long output of a service | Open, with the part that streams `echo` |

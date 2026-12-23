@@ -381,6 +381,32 @@ mod service {
         }
     }
 
+    /// One request keeps its memory for five seconds, and another waits for it
+    /// with the last worker.
+    #[test]
+    #[cfg(unix)]
+    fn a_wait_for_memory_does_not_keep_the_last_worker() {
+        let site = site("worker");
+        let sleep = fs::canonicalize("/bin/sleep").unwrap();
+        let sleep = sleep.to_str().unwrap();
+        let flags = ["--workers", "2", "--memory", "64MB", "--exec", sleep];
+        for program in programs(&site) {
+            let server = serve(&site, &program, &flags);
+            std::thread::scope(|scope| {
+                scope.spawn(|| ask(&server, "stay/300"));
+                std::thread::sleep(Duration::from_millis(150));
+                let waits = scope.spawn(|| ask(&server, "deep/200"));
+                std::thread::sleep(Duration::from_millis(150));
+                let started = std::time::Instant::now();
+                works(&server, &program, "small/1");
+                assert!(started.elapsed() < Duration::from_secs(3), "{program:?}");
+                let reply = waits.join().unwrap();
+                assert!(reply.starts_with("HTTP/1.1 503 "), "{program:?} {reply}");
+                assert!(reply.contains("\r\nRetry-After: "), "{program:?}");
+            });
+        }
+    }
+
     #[test]
     #[cfg(unix)]
     fn a_wait_that_ends_is_answered_with_another_time() {
