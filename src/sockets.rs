@@ -746,6 +746,9 @@ impl Table {
                 }
                 Ok(n) => {
                     sock.out.drain(..n);
+                    if sock.out.is_empty() {
+                        sock.out = VecDeque::new();
+                    }
                     sock.progress = now;
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
@@ -917,6 +920,10 @@ impl Table {
                     used,
                 } => {
                     sock.input.drain(..used);
+                    // An idle socket keeps no room for the message it had.
+                    if sock.input.is_empty() {
+                        sock.input = Vec::new();
+                    }
                     sock.started = None;
                     sock.active = self.now;
                     active = true;

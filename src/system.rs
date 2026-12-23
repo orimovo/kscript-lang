@@ -8,7 +8,7 @@ use std::{
     io::{self, Read, Write},
     net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock},
+    sync::{Arc, Condvar, Mutex, OnceLock, mpsc},
     time::{Duration, Instant},
 };
 
@@ -131,6 +131,37 @@ pub(crate) fn give_back() {
     });
 }
 
+/// Workers start one after another, and none takes a request before all are
+/// there. What a program builds before it waits stays, so workers that start
+/// together, or beside a first request, would take that memory from each other.
+struct Start {
+    ready: Option<mpsc::Sender<()>>,
+    open: Arc<(Mutex<bool>, Condvar)>,
+}
+
+impl Start {
+    fn arrive(self) {
+        if let Some(ready) = &self.ready {
+            let _ = ready.send(());
+            let (open, changed) = &*self.open;
+            let mut open = open.lock().unwrap_or_else(|e| e.into_inner());
+            while !*open {
+                open = changed.wait(open).unwrap_or_else(|e| e.into_inner());
+            }
+        }
+    }
+}
+
+impl Drop for Start {
+    fn drop(&mut self) {
+        // The last one, whether it arrived or failed.
+        if self.ready.is_none() {
+            *self.open.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+            self.open.1.notify_all();
+        }
+    }
+}
+
 #[derive(Default)]
 struct Host {
     connect: Option<std::net::SocketAddr>,
@@ -144,6 +175,8 @@ struct Host {
     files: crate::files::Files,
     listen: Option<SocketAddrV4>,
     listener: Option<Arc<OnceLock<Checked<TcpListener>>>>,
+    // Until this worker first waits for a request.
+    start: Option<Start>,
     serve: bool,
     announce_http: bool,
     public: bool,
@@ -256,6 +289,15 @@ pub fn parallel() -> bool {
     HOST.with_borrow(|host| host.workers.unwrap_or(1) > 1)
 }
 
+// Any other failure at the start is every worker's, and the caller reports it.
+fn unavailable<T, E>(result: &Result<T, E>, error_code: fn(&E) -> &str) {
+    if let Err(error) = result
+        && error_code(error) == crate::memory::CODE
+    {
+        let _ = writeln!(io::stderr(), "Worker unavailable: {}", crate::memory::CODE);
+    }
+}
+
 // The calling thread counts towards the worker budget. Each extra thread
 // builds its own interpreter once. Only the listener crosses request boundaries.
 pub fn run<T, E, F: Fn() -> Result<T, E>>(
@@ -281,7 +323,14 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
         if fit < workers {
             let _ = writeln!(io::stderr(), "Worker unavailable: {}", crate::memory::CODE);
         }
+        let open = Arc::default();
+        let mut started = 1;
         for _ in 1..fit {
+            let (ready, arrived) = mpsc::channel();
+            let start = Some(Start {
+                ready: Some(ready),
+                open: Arc::clone(&open),
+            });
             let host = HOST.with_borrow(|host| Host {
                 connect: host.connect,
                 exec: host.exec.clone(),
@@ -292,6 +341,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
                 assets: host.assets.clone(),
                 listen: host.listen,
                 listener: host.listener.clone(),
+                start,
                 serve: true,
                 announce_http: host.announce_http,
                 public: host.public,
@@ -304,15 +354,34 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
             if std::thread::Builder::new()
                 .spawn_scoped(scope, move || {
                     HOST.set(host);
-                    let _ = worker(make_worker(), error_code);
+                    unavailable(&worker(make_worker(), error_code), error_code);
+                    // Tells the starting thread that it will not arrive.
+                    HOST.with_borrow_mut(|host| host.start = None);
                 })
                 .is_err()
             {
                 let _ = writeln!(io::stderr(), "Worker unavailable: KS_RESOURCE_LIMIT");
                 break;
             }
+            if arrived.recv().is_err() {
+                break;
+            }
+            started += 1;
         }
-        worker(execute, error_code)
+        crate::memory::started(started);
+        HOST.with_borrow_mut(|host| {
+            host.start = Some(Start {
+                ready: None,
+                open: Arc::clone(&open),
+            });
+        });
+        let result = worker(execute, error_code);
+        // It can end before it waits. The others go on.
+        HOST.with_borrow_mut(|host| host.start = None);
+        if started > 1 {
+            unavailable(&result, error_code);
+        }
+        result
     });
     crate::ahead::close();
     result
@@ -885,7 +954,11 @@ impl Host {
         let pending = self.pending.take();
         #[cfg(not(feature = "ide"))]
         let pending = None;
+        let start = self.start.take();
         let listener = self.listener()?;
+        if let Some(start) = start {
+            start.arrive();
+        }
         // Idle services sleep in accept. Do not charge idle time to a client.
         let (stream, peer) = if let Some(pair) = pending {
             pair
@@ -981,6 +1054,9 @@ impl Host {
             if !sockets.attached() {
                 let listener = self.listener()?;
                 sockets.attach(listener, addr.ip().is_loopback())?;
+            }
+            if let Some(start) = self.start.take() {
+                start.arrive();
             }
             return loop {
                 match self.sockets.next(Duration::from_millis(250)) {

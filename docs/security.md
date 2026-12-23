@@ -210,11 +210,11 @@ A process has one memory budget and stays inside it. The limits on single values
 | Between threads | A reply another thread fetched belongs to the run that takes it. What a run sends, or puts in a slot, stops being its own but still counts in the total | `tests/memory.rs` |
 | Kept slots | At most an eighth of the budget, and never more than 64 MB. They go before a run fails, so one greedy request can empty them for everyone | `memory::tests` |
 | Shares | From the budget come 4 MB for each worker and what the program itself holds. Half of the rest is divided between the workers, and that part is always there for them. They borrow from the other half. With one worker its request can use all of it | `memory::tests` |
-| Workers | A worker with less than 2 MB guaranteed is not started. The host says so once and serves with the others | `tests/memory.rs` |
+| Workers | Workers start one after another, and requests are taken once all are there. A worker with less than 2 MB guaranteed, or without room for what the program builds before it waits, is not started. The host says so and serves with the others | `tests/memory.rs` |
 | When | After every operation of a program, and inside those that build many values. One operation between two checks can take up to about 4 MB, which is what the 4 MB are for | measured |
 | Failure | `KS_MEMORY` at the operation that asked. No `catch` sees it. That run or request ends, its memory is free again and the others go on. A worker that finds no memory between two requests tries again until there is some | `tests/memory.rs` |
 | Same everywhere | `build --native`, `build --fast` and the VM. A built application takes `--memory` itself and finds its container's limit without the CLI | `tests/memory.rs` |
-| Not yet | ⚠️ Sockets have their own limits, up to 32 MB in each direction, whatever the budget. What the system buffers for a client that reads slowly is not counted at all | |
+| Not yet | ⚠️ WebSocket messages that are not complete, and those that wait for a worker or a slow reader, have their own limits of up to 32 MB in each direction, whatever the budget. What the system buffers for a slow reader is not counted at all. In a small container many such sockets can still end the process | |
 
 **Unsafe code.** Counting needs an allocator, and Rust's allocator interface is `unsafe`. It is in one crate of its own, [`meter`](../meter/src/lib.rs), which passes every call to the system allocator unchanged and never refuses one. The compiler, the runtime and the CLI still forbid unsafe code. A program built with `build` carries the same file as one module and denies unsafe code everywhere else. Changes to `meter` need an independent review.
 
