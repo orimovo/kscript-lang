@@ -186,8 +186,9 @@ struct Deferred {
 /// Which selection hook a handler's returns feed. Without a `handleText`
 /// hook every return is `Value`, checked against `handle`'s value type. With
 /// one, every return must agree: text (a `string` or a refinement of it)
-/// binds `handleText`, anything else binds `handle`. Mixing them in one
-/// handler is `KS_TYPE`, whichever comes first.
+/// binds `handleText`, a value of a named hook's own type binds that hook and
+/// anything else binds `handle`. Mixing them in one handler is `KS_TYPE`,
+/// whichever comes first.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Hook {
     Value,
@@ -207,6 +208,10 @@ pub(super) struct Handler {
     exits: Vec<usize>,
     // A route handler, whose returns are data for a client.
     data: bool,
+    // The block has a `handleText`.
+    text: bool,
+    // The block's `handleX(self, value: T)` hooks by the exact type `T`.
+    named: Vec<(String, usize)>,
 }
 
 /// What a refusal says. Also how a compiled guard is told from other code.
@@ -1284,7 +1289,13 @@ impl Compiler<'_, '_> {
             self.pop_scope();
             self.clear_from(first);
             self.live = first;
-            self.handler_hook(child.body.as_ref().unwrap(), value, open, true)?
+            // As for a named handler, a result of a hook's own type picks it.
+            #[cfg(feature = "host")]
+            let named = self.result_hooks(c)?.0;
+            #[cfg(not(feature = "host"))]
+            let named = vec![];
+            let body = child.body.as_ref().unwrap();
+            self.handler_hook(body, value, open, Some(named))?
         };
         self.at = member;
         if guard.is_some() {
@@ -2883,16 +2894,17 @@ impl Compiler<'_, '_> {
 
     pub(super) fn handler_body(&mut self, stmts: &[Stmt], result: String) -> Result<()> {
         // A block method answers its library, not a client.
-        self.handler_hook(stmts, result, false, false).map(|_| ())
+        self.handler_hook(stmts, result, false, None).map(|_| ())
     }
 
-    /// Compile a handler body and report which hook its returns feed.
+    /// Compile a handler body and report which hook its returns feed. `named`
+    /// holds the typed result hooks of a route handler.
     fn handler_hook(
         &mut self,
         stmts: &[Stmt],
         result: String,
-        open: bool,
-        data: bool,
+        text: bool,
+        named: Option<Vec<(String, usize)>>,
     ) -> Result<Hook> {
         if !result.is_empty() && !returns(stmts) {
             return Err(err(
@@ -2903,10 +2915,16 @@ impl Compiler<'_, '_> {
         }
         let outer = self.handler.replace(Box::new(Handler {
             result,
-            hook: if open { Hook::Open } else { Hook::Value },
+            hook: if named.is_some() {
+                Hook::Open
+            } else {
+                Hook::Value
+            },
             first_local: self.live,
             exits: vec![],
-            data,
+            data: named.is_some(),
+            text,
+            named: named.unwrap_or_default(),
         }));
         let loops = std::mem::take(&mut self.loops);
         let regions = std::mem::take(&mut self.regions);
@@ -2940,8 +2958,22 @@ impl Compiler<'_, '_> {
         if self.handler.as_ref().unwrap().data {
             self.returnable(&actual, &expected, span(value))?;
         }
-        let text = self.is_text(&actual);
+        let handler = self.handler.as_ref().unwrap();
+        let text = handler.text && self.is_text(&actual);
+        let named = handler.named.iter().find(|(ty, _)| *ty == actual);
+        let named = named.map(|&(_, id)| Hook::Named(id));
         let hook = &mut self.handler.as_mut().unwrap().hook;
+        if let Some(named) = named {
+            if *hook != Hook::Open && *hook != named {
+                return Err(err(
+                    "KS_TYPE",
+                    span(value),
+                    "Return one kind of result from every path",
+                ));
+            }
+            *hook = named;
+            return self.finish_exit(Exit::Return);
+        }
         match (*hook, text) {
             (Hook::Value, _) => self.cast(&actual, &expected, Some(value))?,
             (Hook::Open | Hook::Text, true) => *hook = Hook::Text,
@@ -2953,7 +2985,7 @@ impl Compiler<'_, '_> {
                 return Err(err(
                     "KS_TYPE",
                     span(value),
-                    "Return text or a typed value from every path, not both",
+                    "Return one kind of result from every path",
                 ));
             }
         }

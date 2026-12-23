@@ -311,13 +311,27 @@ Native standalone programs are built by `rustc` from emitted source, so the CLI 
 
 Not measured: HTTP requests per second. `hostReceive` runs only on Linux, so the [HTTP benchmark](../benchmarks/http/bench.py) cannot run on this host. Repeat it on Linux before treating request latency as unchanged. The VM `interpolate`, `mixed` and `types` cases exercise the same hot path.
 
+### Native release builds
+
+`kscript build app.kscript --out app --native --release` adds fat link-time optimization and one code generation unit. The [issues application](../benchmarks/application/issues.kscript) for `x86_64-unknown-linux-musl`, Rust 1.91.1, medians of five alternating clean builds on a 4-core GitHub runner (23 December):
+
+| Measure | `--native` | `--native --release` | Change |
+| --- | ---: | ---: | ---: |
+| File | 2,235,784 bytes | 1,810,056 bytes | −19.0% |
+| Build time | 22.56 s | 26.73 s | +18.5% |
+| Build CPU time | 34.79 s | 26.78 s | −23.0% |
+| Peak RAM, `rustc` | 659,536 KiB | 613,568 KiB | −7.0% |
+| Peak RAM, linker | 117,460 KiB | 84,328 KiB | −28.2% |
+
+`rustc` does the link-time optimization itself, so its peak is the one that matters. Instructions per request rise 1.2% to 1.9%, and server CPU time stays within the 10% investigation threshold. It makes files smaller, not requests faster.
+
 ### Unused library functions in applications
 
 An app that imports a library but calls one function:
 
 | Path | Unused exports shipped? |
 | --- | --- |
-| Native build (`rustc`) | No |
+| Native build (`rustc`) | No. Host modules only they use are left out [since 23 December](../src/native.rs) |
 | Fast image build (developer CLI) | No since the [prune pass](../src/prune.rs) |
 | `kscript run` (VM bytecode) | Loaded, not shipped |
 
@@ -328,7 +342,7 @@ An app that imports a library but calls one function:
 | No unused functions | 793,056 → 793,056 | 1,884,160 → 1,867,776 |
 | 400 unused, before → after | 1,039,296 → 793,056 | 2,179,072 → 1,867,776 |
 
-The pass keeps bodies reachable from the entry through calls, function values and method tables, with their argument layouts. It is compiled only into `fast-build`, so the production CLI is unchanged. Strings and rules of unused code stay.
+The pass keeps bodies reachable from the entry through calls, function values and method tables, with their argument layouts. Native builds use the same walk but keep every function's original number, so failures name the same place. The issues application for x64 musl went 2,235,784 → 2,208,648 bytes (−1.2%) and built 4.3% faster. Strings and rules of unused code stay.
 
 ### Embedded runtime sources
 
