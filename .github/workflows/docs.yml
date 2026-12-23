@@ -65,7 +65,13 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -B tools/site_releases.py --fetch --output target/releases
+        run: rm -rf target/releases && python3 -B tools/site_releases.py --fetch --output target/releases
+      # Not optional: an index without the native releases would leave editors on C#.
+      - name: The files editors read for each release
+        if: steps.library.outputs.present == 'true' && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: rm -rf target/release-files && python3 -B tools/site_versions.py --releases target/releases --output target/release-files
       - name: Test and build the static web root
         if: steps.library.outputs.present == 'true'
         run: |
@@ -75,9 +81,11 @@ jobs:
           rm -rf target/site
           args=()
           [ -d target/releases ] && args+=(--releases target/releases)
+          [ -d target/release-files ] && args+=(--release-files target/release-files)
           [ "${GITHUB_REF_TYPE}" = tag ] && args+=(--version "${GITHUB_REF_NAME#v}")
           [ -f target/previous.json ] && args+=(--versions-file target/previous.json)
           python3 -B tools/test_docs_site.py
+          python3 -B tools/test_site_versions.py
           python3 -B tools/docs_site.py "${args[@]}"
           NGINX_REQUIRED=1 python3 -B tools/test_site_nginx.py
       # Pull requests and merge groups stop here. They never upload.
