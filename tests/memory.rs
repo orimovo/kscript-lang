@@ -384,16 +384,14 @@ mod service {
         }
     }
 
+    const UPGRADE: &str = "GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\n\
+        Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\
+        Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\n\r\n";
+
     /// A WebSocket that has read what the application sends first.
     fn open(server: &Server) -> TcpStream {
         let mut client = connect(server);
-        client
-            .write_all(
-                b"GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\n\
-                  Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\
-                  Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\n\r\n",
-            )
-            .unwrap();
+        client.write_all(UPGRADE.as_bytes()).unwrap();
         let mut pushed = vec![0; 200_000];
         client.read_exact(&mut pushed).unwrap();
         client
@@ -466,6 +464,61 @@ mod service {
                     works(&server, &program, "deep/200");
                 }
             });
+        }
+    }
+
+    /// Everything the host keeps for clients at once, at the smallest budget:
+    /// large heads, bodies, messages, and replies and sockets nobody reads.
+    #[test]
+    fn small_requests_are_answered_beside_all_kinds_of_slow_clients() {
+        let site = site("mixed");
+        let begin = |client: &mut TcpStream, head: &str, size: usize| {
+            // It ends when the host has what it wants.
+            let limit = Some(Duration::from_millis(200));
+            client.set_write_timeout(limit).unwrap();
+            let _ = client.write_all(head.as_bytes());
+            let _ = client.write_all(&vec![b'x'; size]);
+        };
+        for program in programs(&site) {
+            let flags = ["--workers", "4", "--memory", "16MB"];
+            let mut server = serve(&site, &program, &flags);
+            let mut slow = Vec::new();
+            std::thread::scope(|scope| {
+                let clients: Vec<_> = (0..48)
+                    .map(|i| {
+                        let server = &server;
+                        scope.spawn(move || {
+                            let mut client = connect(server);
+                            let large = format!(
+                                "GET /small/1 HTTP/1.1\r\nA: {}\r\n\r\n",
+                                "a".repeat(60_000)
+                            );
+                            match i % 4 {
+                                0 => begin(&mut client, &large, 0),
+                                1 => begin(
+                                    &mut client,
+                                    "POST /small/1 HTTP/1.1\r\nContent-Length: 900001\r\n\r\n",
+                                    900_000,
+                                ),
+                                2 => begin(&mut client, "GET /page/1 HTTP/1.1\r\n\r\n", 0),
+                                _ => begin(&mut client, UPGRADE, 0),
+                            }
+                            client
+                        })
+                    })
+                    .collect();
+                slow.extend(clients.into_iter().map(|client| client.join().unwrap()));
+            });
+            for _ in 0..5 {
+                let started = std::time::Instant::now();
+                works(&server, &program, "small/1");
+                assert!(started.elapsed() < Duration::from_secs(10));
+            }
+            // A socket that reads gets all of what it is sent.
+            drop(open(&server));
+            drop(slow);
+            works(&server, &program, "deep/10");
+            assert!(server.0.try_wait().unwrap().is_none());
         }
     }
 

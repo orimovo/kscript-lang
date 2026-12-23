@@ -3,6 +3,7 @@ use crate::gc::Shared;
 use crate::values::{JOIN_BYTES, MAX_BYTES, Text, TextOutput, Val, copy_fragment, ordered};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -108,6 +109,18 @@ struct Logged {
     counted: Option<Instant>,
 }
 
+thread_local! {
+    /// When the request that this thread answers has to end.
+    static UNTIL: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// The request that this thread answers from here on waits no longer than this
+/// for whoever reads its output.
+#[allow(dead_code)]
+pub fn until(end: Instant) {
+    UNTIL.set(Some(end));
+}
+
 static LOG: Log = Log::new(false);
 static ERRORS: Log = Log::new(true);
 
@@ -169,6 +182,9 @@ impl Log {
         let full = |s: &mut Logged| !s.stalled && s.text.len() + size >= LOGGED;
         let from = Instant::now();
         let left = STALLED.saturating_sub(state.waited);
+        let left = UNTIL.get().map_or(left, |until| {
+            left.min(until.saturating_duration_since(from))
+        });
         let (mut state, late) = self
             .moved
             .wait_timeout_while(state, left, full)
@@ -235,6 +251,23 @@ pub fn served() {
     }
 }
 
+/// Whether the output of this service is stuck, so that nothing more goes out
+/// and a write would wait.
+#[allow(dead_code)]
+pub fn stuck() -> bool {
+    let state = LOG.lock();
+    state.on && (state.stalled || state.writing)
+}
+
+/// Whether a program of this process prints as it runs. What went wrong is then
+/// no part of its output.
+#[allow(dead_code)]
+pub fn prints() -> bool {
+    PRINTS.load(Ordering::Relaxed)
+}
+
+static PRINTS: AtomicBool = AtomicBool::new(false);
+
 /// A line for whoever runs the service. Nobody has to read it.
 #[allow(dead_code)]
 pub fn report(line: std::fmt::Arguments) {
@@ -247,8 +280,9 @@ pub fn report(line: std::fmt::Arguments) {
 pub struct Output {
     pub text: String,
     how: Printing,
-    /// When it was last written.
-    at: Instant,
+    /// When it was last written. The first line does not wait for others: a
+    /// long piece of work may follow it.
+    at: Option<Instant>,
     /// The bytes that are no longer in `text`.
     omitted: usize,
 }
@@ -258,15 +292,19 @@ impl Output {
         Output {
             text: String::new(),
             how: Printing::Held,
-            at: Instant::now(),
+            at: None,
             omitted: 0,
         }
     }
 
     /// As this process prints. Not for work done ahead, which may be undone.
     pub fn new() -> Self {
+        let how = *PRINTING.lock().unwrap_or_else(PoisonError::into_inner);
+        if how == Printing::Live {
+            PRINTS.store(true, Ordering::Relaxed);
+        }
         Output {
-            how: *PRINTING.lock().unwrap_or_else(PoisonError::into_inner),
+            how,
             ..Output::held()
         }
     }
@@ -279,7 +317,11 @@ impl Output {
         self.text.push_str(&text);
         self.text.push('\n');
         match self.how {
-            Printing::Live if self.text.len() >= PIECE || self.at.elapsed() >= PAUSE => self.send(),
+            Printing::Live
+                if self.text.len() >= PIECE || self.at.is_none_or(|at| at.elapsed() >= PAUSE) =>
+            {
+                self.send()
+            }
             // Not for each line, which would move all of it every time.
             Printing::Last if self.text.len() > 2 * MAX_BYTES => {
                 self.cut();
@@ -302,7 +344,7 @@ impl Output {
                 .and_then(|()| out.flush())
         };
         self.text.clear();
-        self.at = Instant::now();
+        self.at = Some(Instant::now());
         sent.map_err(|_| "KS_IO".into())
     }
 

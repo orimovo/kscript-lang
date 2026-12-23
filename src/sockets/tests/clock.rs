@@ -20,6 +20,23 @@ impl Transport for NoLink {
     fn close(&mut self) {}
 }
 
+/// The system takes a byte now and then, as from a client that reads that much.
+struct Trickle(u32);
+impl Transport for Trickle {
+    fn pull(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        Err(io::ErrorKind::WouldBlock.into())
+    }
+    fn push(&mut self, _: &[u8]) -> io::Result<usize> {
+        self.0 += 1;
+        if self.0.is_multiple_of(4) {
+            Ok(1)
+        } else {
+            Err(io::ErrorKind::WouldBlock.into())
+        }
+    }
+    fn close(&mut self) {}
+}
+
 fn try_register(host: &Host, pairs: &[(&'static str, Val)]) -> Checked<Val> {
     host.sockets.register(
         Box::new(NoLink),
@@ -437,6 +454,35 @@ fn a_socket_that_is_not_read_has_no_turn() {
         table.pick();
         assert_eq!(table.first, Some(clients[1].id));
     }
+}
+
+#[test]
+fn a_socket_that_reads_nothing_gives_way_to_one_that_does() {
+    let host = Host::new();
+    let idle = host.open(&[]).unwrap();
+    let mut reads = host.open(&[]).unwrap();
+    let send = |client: &super::client::Client| {
+        let socket = ("socket", Val::Int(client.id as i64));
+        let text = ("text", Val::Str("a".repeat(1000).into()));
+        host.sockets.act("send", &options(&[socket, text]))
+    };
+    {
+        // Its client takes next to nothing.
+        let mut table = host.sockets.lock();
+        table.limits.share = 1500;
+        table.sockets.get_mut(&idle.id).unwrap().stream = Box::new(Trickle(0));
+    }
+    assert_eq!(send(&idle), Ok(Val::Bool(true)));
+    pass(&host, Duration::from_millis(500));
+    // It has a second. Neither a pause of the host nor a client at rest counts.
+    assert_eq!(send(&reads), Err(LIMIT));
+    host.advance(seconds(5));
+    assert_eq!(send(&reads), Err(LIMIT));
+    pass(&host, SECOND);
+    assert_eq!(send(&reads), Ok(Val::Bool(true)));
+    assert_eq!(reads.expect_text().len(), 1000);
+    assert_eq!(host.events(), [format!("close:{LATER}")]);
+    assert_eq!(host.sockets.lock().out_total, 0);
 }
 
 #[test]

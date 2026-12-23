@@ -14,8 +14,8 @@ use std::{
 
 const FRAME: usize = 64 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(5);
-/// How long a worker keeps a reply that the host has no room for.
-const ROOM: Duration = Duration::from_secs(2);
+/// How long a worker keeps what the host has no room to send.
+pub(crate) const ROOM: Duration = Duration::from_secs(2);
 // The longest run deadline an operator can set.
 const MAX_RUN_SECONDS: u64 = 900;
 // A program cannot be given longer than the longest run.
@@ -1090,6 +1090,7 @@ impl Host {
     fn begin(&mut self) -> Instant {
         let until = Instant::now() + TIMEOUT;
         self.deadline = Some(until);
+        crate::runtime::until(until);
         crate::memory::accepted(until);
         until
     }
