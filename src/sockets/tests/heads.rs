@@ -275,6 +275,277 @@ fn a_whole_request_does_not_wait_for_unfinished_ones() {
     assert!(held.into_iter().any(|client| client.join().unwrap()));
 }
 
+/// The table of a host whose clock the test moves, and both ends of a
+/// connection that it has begun to read.
+fn by_hand(sockets: &Sockets) -> (TcpStream, TcpStream) {
+    let mut table = sockets.lock();
+    table.clock = Clock::manual();
+    table.delimiter = b"\r\n\r\n".to_vec();
+    pair()
+}
+
+fn pair() -> (TcpStream, TcpStream) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let client = connect(listener.local_addr().unwrap());
+    let host = listener.accept().unwrap().0;
+    host.set_nonblocking(true).unwrap();
+    (client, host)
+}
+
+const HERE: IpAddr = IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
+const THERE: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 1));
+
+/// Lets `by` pass as it does for a host that is not held up.
+fn pass(sockets: &Sockets, by: Duration) {
+    for _ in 0..by.as_millis().div_ceil(20) {
+        sockets.lock().clock.advance(Duration::from_millis(20));
+        sockets.lock().tick(true);
+    }
+}
+
+fn arrived(stream: &TcpStream) {
+    let mut one = [0];
+    stream.set_nonblocking(false).unwrap();
+    assert_eq!(stream.peek(&mut one).unwrap(), 1);
+    stream.set_nonblocking(true).unwrap();
+}
+
+fn waits(head: &str) -> Ready {
+    Ready {
+        stream: pair().1,
+        head: head.into(),
+        remainder: Vec::new(),
+        claim: None,
+        ip: HERE,
+    }
+}
+
+#[test]
+fn whole_requests_count_until_a_worker_has_them() {
+    let (sockets, address) = serve(64, 5);
+    sockets.lock().limits.share = 100_000;
+    let request = format!("GET / HTTP/1.1\r\nA: {}\r\n\r\n", "a".repeat(40_000));
+    let clients: Vec<_> = (0..10)
+        .map(|_| {
+            let mut client = connect(address);
+            let request = request.clone();
+            std::thread::spawn(move || client.write_all(request.as_bytes()).map(|()| client))
+        })
+        .collect();
+    std::thread::sleep(Duration::from_millis(500));
+    {
+        let table = sockets.lock();
+        assert!(table.received() >= table.ready.len() * request.len());
+        // One more can pass on the way in.
+        assert!(
+            (1..=4).contains(&table.ready.len()),
+            "{}",
+            table.ready.len()
+        );
+    }
+    // All of them have their turn.
+    for _ in 0..clients.len() {
+        let got = ready(&sockets, Duration::from_secs(3)).expect("a whole request");
+        assert_eq!(got.head.len(), request.len());
+    }
+    for client in clients {
+        client.join().unwrap().unwrap();
+    }
+}
+
+#[test]
+fn a_new_connection_waits_when_whole_ones_fill_the_room() {
+    let sockets = Sockets::default();
+    let (_client, host) = by_hand(&sockets);
+    let mut table = sockets.lock();
+    table.limits.share = 29;
+    table
+        .ready
+        .push_back(waits("GET / HTTP/1.1\r\nHost: abc\r\n\r\n"));
+    assert!(table.received() >= 29);
+    table.admit(host, THERE);
+    assert_eq!((table.heads.len(), table.parked.len()), (0, 1));
+    table.ready.clear();
+    table.tick(true);
+    assert_eq!((table.heads.len(), table.parked.len()), (1, 0));
+}
+
+#[test]
+fn the_last_place_is_given_once() {
+    let sockets = Sockets::default();
+    let (_client, host) = by_hand(&sockets);
+    let mut table = sockets.lock();
+    for _ in 1..MAX_HEADS {
+        // Some systems allow a process no more than 256 descriptors.
+        let Ok(stream) = host.try_clone() else {
+            return;
+        };
+        table.ready.push_back(Ready {
+            stream,
+            head: String::new(),
+            remainder: Vec::new(),
+            claim: None,
+            ip: HERE,
+        });
+    }
+    let now = table.now;
+    table
+        .parked
+        .push_back((host.try_clone().unwrap(), HERE, now));
+    assert!(!table.closed());
+    // The host fills it between a look and the next connection.
+    table.limits.per_ip = Some(MAX_HEADS);
+    table.unpark();
+    table.admit(host, THERE);
+    assert_eq!(table.heads.len() + table.ready.len(), MAX_HEADS);
+    assert_eq!(table.parked.len(), 1);
+}
+
+#[test]
+fn what_comes_after_the_deadline_is_too_late() {
+    let sockets = Sockets::default();
+    let (mut client, host) = by_hand(&sockets);
+    let look = host.try_clone().unwrap();
+    sockets.lock().admit(host, HERE);
+    let limit = sockets.lock().limits.head;
+    pass(&sockets, limit - Duration::from_millis(40));
+    assert_eq!(sockets.lock().heads.len(), 1);
+    // The next pass finds it, and is past the limit.
+    sockets.lock().clock.advance(Duration::from_millis(50));
+    client.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+    arrived(&look);
+    sockets.lock().tick(true);
+    let table = sockets.lock();
+    assert!(table.heads.is_empty() && table.ready.is_empty());
+    assert!(table.ips.is_empty());
+}
+
+#[test]
+fn a_body_that_always_has_more_ends_at_its_deadline() {
+    let sockets = Sockets::default();
+    let (mut client, host) = by_hand(&sockets);
+    let look = host.try_clone().unwrap();
+    client
+        .write_all(b"POST / HTTP/1.1\r\nContent-Length: 900000\r\n\r\n")
+        .unwrap();
+    arrived(&look);
+    sockets.lock().admit(host, HERE);
+    let begun = sockets.lock().now;
+    while !sockets.lock().heads.is_empty() {
+        assert!(sockets.lock().now - begun < DEFAULT_HEAD + Duration::from_secs(1));
+        client.write_all(&[b'a'; 100]).unwrap();
+        arrived(&look);
+        pass(&sockets, Duration::from_millis(20));
+    }
+    assert!(sockets.lock().ready.is_empty());
+}
+
+#[test]
+fn a_parked_connection_past_its_time_is_not_let_in() {
+    let sockets = Sockets::default();
+    let (_client, host) = by_hand(&sockets);
+    let mut table = sockets.lock();
+    table.parked.push_back((host, HERE, Duration::ZERO));
+    table
+        .clock
+        .advance(table.limits.head + Duration::from_millis(1));
+    table.tick(true);
+    assert!(table.parked.is_empty() && table.heads.is_empty());
+}
+
+#[test]
+fn a_pause_of_the_host_is_not_the_clients_time() {
+    let sockets = Sockets::default();
+    let (mut client, host) = by_hand(&sockets);
+    let look = host.try_clone().unwrap();
+    sockets.lock().admit(host, HERE);
+    client.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+    arrived(&look);
+    let mut table = sockets.lock();
+    table.clock.advance(table.limits.head * 2);
+    table.tick(true);
+    assert_eq!(table.ready.len(), 1);
+}
+
+#[test]
+fn a_head_has_a_strict_limit() {
+    for (over, whole) in [(0, 1), (1, 0)] {
+        let (sockets, address) = serve(16, 5);
+        let mut client = connect(address);
+        let start = b"GET / HTTP/1.1\r\nA: ";
+        let mut request = start.to_vec();
+        request.resize(MAX_HEAD_BYTES - 4 + over, b'a');
+        request.extend(b"\r\n\r\n");
+        client.write_all(&request).unwrap();
+        let got = ready(&sockets, Duration::from_millis(500));
+        assert_eq!(got.iter().count(), whole);
+    }
+}
+
+#[test]
+fn a_file_reply_keeps_room_for_its_next_part() {
+    let sockets = Sockets::default();
+    let (_client, host) = by_hand(&sockets);
+    let mut table = sockets.lock();
+    table.limits.share = CHUNK;
+    let file = std::fs::File::open(std::env::current_exe().unwrap()).unwrap();
+    let seen = crate::files::stamp(&file.metadata().unwrap());
+    table.replies.push(Reply {
+        stream: host,
+        ip: None,
+        bytes: Vec::new(),
+        sent: 0,
+        rest: Some(crate::files::Rest::new(file, seen)),
+        since: Duration::ZERO,
+        until: DEFAULT_HEAD,
+        progress: Duration::ZERO,
+        taken: 0,
+    });
+    assert!(!table.make_room(1));
+    // Nor while its file is being read.
+    table.replies.clear();
+    assert!(table.make_room(1));
+    table.reading = 1;
+    assert!(!table.make_room(1));
+}
+
+#[cfg(unix)]
+#[test]
+fn slow_storage_holds_up_no_other_client() {
+    let path = std::env::temp_dir().join(format!("ks-slow-{}", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let made = std::process::Command::new("mkfifo").arg(&path).status();
+    assert!(made.unwrap().success());
+    // It has nothing to read until the test writes.
+    let mut open = std::fs::File::options();
+    let mut pipe = open.read(true).write(true).open(&path).unwrap();
+    let mut seen = crate::files::stamp(&pipe.metadata().unwrap());
+    seen.0 = 3 * CHUNK as u64;
+    let (sockets, address) = serve(16, 5);
+    let (mut slow, got) = asked(&sockets, address);
+    let mut reply = unsent(got, b"head");
+    reply.rest = Some(crate::files::Rest::new(pipe.try_clone().unwrap(), seen));
+    assert!(sockets.reply(reply).is_none());
+    let mut head = [0; 4];
+    slow.read_exact(&mut head).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    let started = Instant::now();
+    for _ in 0..5 {
+        drop(asked(&sockets, address));
+    }
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert_eq!(sockets.lock().reading, 1);
+    pipe.write_all(&vec![b'x'; 2 * CHUNK]).unwrap();
+    slow.read_exact(&mut vec![0; 2 * CHUNK]).unwrap();
+    pipe.write_all(&vec![b'x'; CHUNK]).unwrap();
+    // The size changed, so the end is cut and the place is free again.
+    slow.read_to_end(&mut Vec::new()).unwrap();
+    std::fs::remove_file(path).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(sockets.lock().reading, 0);
+    assert!(sockets.lock().replies.is_empty());
+}
+
 #[test]
 fn a_client_does_not_pay_for_time_the_host_did_not_read() {
     let (sockets, address) = serve(16, 5);

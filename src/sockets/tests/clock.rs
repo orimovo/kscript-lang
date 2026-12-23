@@ -377,6 +377,68 @@ fn the_app_sends_to_a_client_by_handle_and_a_timer_event_can_answer() {
     assert_eq!(client.expect_text(), "tick");
 }
 
+/// Lets `by` pass as it does for a host that is not held up.
+fn pass(host: &Host, by: Duration) {
+    for _ in 0..by.as_millis().div_ceil(20) {
+        host.advance(Duration::from_millis(20));
+    }
+}
+
+/// The start of a message, or all of it, in one frame of 60,000 bytes.
+fn large(first: u8, there: usize) -> Vec<u8> {
+    let mut frame = vec![first, 0xfe];
+    frame.extend(60_000u16.to_be_bytes());
+    frame.extend([0; 4]);
+    frame.extend(vec![b'a'; there]);
+    frame
+}
+
+/// Two sockets with half a message each, and bytes of both that wait. The
+/// first one has its turn.
+fn two_unfinished(host: &Host) -> [super::client::Client; 2] {
+    let mut clients = [host.open(&[]).unwrap(), host.open(&[]).unwrap()];
+    for client in &mut clients {
+        client.send_raw(&large(0x01, 40_000));
+        for _ in 0..8 {
+            host.pump();
+        }
+    }
+    host.sockets.lock().limits.share = 50_000;
+    for client in &mut clients {
+        client.send_raw(&[b'a'; 1000]);
+    }
+    clients
+}
+
+#[test]
+fn a_pause_of_the_host_ends_no_turn() {
+    let host = Host::new();
+    let clients = two_unfinished(&host);
+    host.sockets.lock().first = Some(clients[0].id);
+    host.advance(seconds(5));
+    let table = host.sockets.lock();
+    assert_eq!(table.first, Some(clients[0].id));
+    assert!(!table.sockets[&clients[0].id].pace.passed);
+    assert_eq!(table.sockets.len(), 2);
+}
+
+#[test]
+fn a_socket_that_is_not_read_has_no_turn() {
+    for had in [false, true] {
+        let host = Host::new();
+        let clients = two_unfinished(&host);
+        let mut table = host.sockets.lock();
+        let busy = table.sockets.get_mut(&clients[0].id).unwrap();
+        for _ in 0..MAX_PENDING {
+            busy.pending.push_back(Event::Message(String::new()));
+        }
+        table.first = had.then_some(clients[0].id);
+        table.arrived = table.received();
+        table.pick();
+        assert_eq!(table.first, Some(clients[1].id));
+    }
+}
+
 #[test]
 fn an_unfinished_message_gives_way_when_there_is_no_room() {
     let host = Host::new();
@@ -393,7 +455,7 @@ fn an_unfinished_message_gives_way_when_there_is_no_room() {
     first.send_raw(&begin(60_000));
     host.pump();
     // Nobody else needs the room yet.
-    host.advance(seconds(3));
+    pass(&host, seconds(3));
     first.expect_quiet();
     let mut second = host.open(&[]).unwrap();
     second.send_raw(&begin(60_001));
