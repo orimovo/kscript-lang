@@ -141,6 +141,27 @@ impl Project {
                 .to_owned(),
         )
     }
+    /// What `main.test.kscript` prints, the same on the VM and standalone.
+    fn both(&self) -> String {
+        self.ok(&["lock", "main.test.kscript"]);
+        let vm = self.ok(&["run", "main.test.kscript", "--locked"]);
+        let output = vm["output"].as_str().unwrap().to_owned();
+        let exe = format!("app{}", std::env::consts::EXE_SUFFIX);
+        let mode = if cfg!(feature = "fast-build") {
+            "--fast"
+        } else {
+            "--native"
+        };
+        let build = ["build", "main.test.kscript", "--out", &exe, mode];
+        self.ok(&[&build[..], &["--locked"]].concat());
+        let native = Command::new(self.0.join(&exe))
+            .current_dir(&self.0)
+            .output()
+            .unwrap();
+        assert!(native.status.success(), "{native:?}");
+        assert_eq!(native.stdout, format!("{output}\n").as_bytes());
+        output
+    }
     fn refused(&self, params: &str, body: &str, code: &str, spanned: &str) {
         let source = format!("export view V({params}) {{\n```html\n{body}\n```\n}}");
         let (found, text) = self.diagnostic(&source);
@@ -932,4 +953,97 @@ fn a_loaded_file_needs_the_library_to_check_its_name() {
     p.put("view.kscript", &format!("{before}{after}"));
     let body = "<script src=\"/a/{x}.js\"></script>";
     p.refused("x: string", body, "KS_SIGNATURE", "x");
+}
+
+const LOCALS: &str = r##"import './view.kscript' as view
+
+struct Post {
+    title: string
+    fn heading(): string => "{this.title} · Site"
+}
+view Page(post: Post, tone: string? = null, tags: list<string>) {
+    let title: string = post->heading()
+    let shout = fn(text: string): string => text->upper()
+    let count = tags.length; let last = count - 1
+    ```html
+    <title>{title}</title><p title={tone}>{shout(title)} {count} {last}</p>
+    ```
+}
+fn row(post: Post): view.Html {
+    let title = post->heading()
+    return ```html
+    <li>{title}</li>
+    ```
+}
+fn plain(post: Post): string {
+    let title = post->heading()
+    return ```html
+    <li>{title}</li>
+    ```
+}
+fn loose(post: Post) {
+    let title = post->heading()
+    return ```html
+    <li>{title}</li>
+    ```
+}
+let post = Post(title: "<b>")
+echo Page(post, tags: ["a"])
+echo row(post)
+echo plain(post)
+echo loose(post)
+"##;
+
+#[test]
+fn let_lines_before_the_fence_are_locals_of_the_view() {
+    let p = Project::new("locals");
+    p.put("main.test.kscript", LOCALS);
+    let output = p.both();
+    let lines: Vec<&str> = output.lines().map(str::trim).collect();
+    let [page, typed, plain, loose] = lines[..] else {
+        panic!("{output}");
+    };
+    assert!(page.contains("<title>&lt;b&gt; · Site</title>"), "{page}");
+    assert!(page.contains("&lt;B&gt; · SITE 1 0</p>"), "{page}");
+    assert!(typed.contains("&lt;b&gt;"), "{typed}");
+    // Without `view.Html` such a function still returns the fence's text.
+    assert!(plain.contains("{title}") && loose == plain, "{output}");
+    let checked = p.ok(&["check", "main.test.kscript"]);
+    assert!(!checked.to_string().contains("KS_RETURN_TYPE"), "{checked}");
+}
+
+#[test]
+fn only_let_lines_come_before_the_fence() {
+    let p = Project::new("local-errors");
+    let fence = "```html\n<p>{x}</p>\n```";
+    for (body, code) in [
+        ("var x = 1\nFENCE", "KS_SYNTAX"),
+        ("echo n\nlet x = 1\nFENCE", "KS_SYNTAX"),
+        ("let x = 1\necho n\nFENCE", "KS_SYNTAX"),
+        ("FENCE\nlet x = 1", "KS_SYNTAX"),
+        ("let x = 1", "KS_VIEW"),
+        ("let x = n->upper()\nFENCE", "KS_METHOD"),
+        ("let x: string = n\nFENCE", "KS_TYPE"),
+        ("let x = missing\nFENCE", "KS_NAME"),
+        ("let x = 1\nlet x = 2\nFENCE", "KS_DUPLICATE"),
+        ("let n = 1\nlet x = 2\nFENCE", "KS_DUPLICATE"),
+        // A script body never seems to fill a local.
+        (
+            "let x = 1\n```html\n<script>var a = {x};</script>\n```",
+            "KS_VIEW",
+        ),
+    ] {
+        let source = format!(
+            "export view V(n: int) {{\n{}\n}}",
+            body.replace("FENCE", fence)
+        );
+        assert_eq!(p.diagnostic(&source).0, code, "{body}");
+    }
+    // A view kept as source has only its parameters.
+    p.put(
+        "view.kscript",
+        "export interface View { source: string, refs: list, values: map }\nexport fn declare(source: string, refs: list, values: map): View => {source: source, refs: refs, values: values}\n",
+    );
+    let source = format!("export view V(n: int) {{\nlet x = 1\n{fence}\n}}");
+    assert_eq!(p.diagnostic(&source).0, "KS_VIEW");
 }

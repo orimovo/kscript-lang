@@ -635,21 +635,31 @@ pub(crate) const ATTRIBUTES: [&str; 7] = [
 ];
 
 /// The label, body offset and body of a function whose whole body returns one
-/// labelled fence, such as `fn page() => ```html …```.
+/// labelled fence, such as `fn page() => ```html …```. A function that says it
+/// returns `view.Html` may have `let` lines first.
 pub(crate) fn returned_fence(f: &Function) -> Option<(&str, usize, &str)> {
-    let [
-        Stmt {
-            kind: S::Return(Some(value)),
-            ..
-        },
-    ] = &f.body[prefix_count(f)..]
-    else {
+    let (last, first) = f.body[prefix_count(f)..].split_last()?;
+    let S::Return(Some(value)) = &last.kind else {
         return None;
     };
+    if !first.is_empty()
+        && (f.result.as_deref() != Some("view.Html") || first.iter().any(|s| local(s).is_none()))
+    {
+        return None;
+    }
     match &value.kind {
         E::Fence {
             label, from, body, ..
         } if f.builder.is_none() && f.generic.is_none() => Some((label, *from, body)),
+        _ => None,
+    }
+}
+
+/// The name a `let` line declares.
+pub(crate) fn local(s: &Stmt) -> Option<&str> {
+    match &s.kind {
+        S::Bind { mode, name, .. } if mode == "let" => Some(name),
+        S::Lambda(name, _) => Some(name),
         _ => None,
     }
 }
@@ -3628,11 +3638,12 @@ impl<'a> Parser<'a> {
         })
     }
 
-    // Whether the block after the argument list opens with an html fence.
+    // Whether the block after the argument list opens with an html fence, or
+    // with the `let` lines before one.
     fn fenced_body(&self) -> bool {
         let end = self.after_args(0);
         let body = self.ahead(end + 1);
-        self.ahead(end) == "{" && (body.starts_with("```html") || is_markup(body))
+        self.ahead(end) == "{" && (body.starts_with("```html") || body == "let" || is_markup(body))
     }
 
     // `view Name(title: string?, count: int = 0)`. Plain types stay the
@@ -4639,141 +4650,158 @@ impl<'a> Parser<'a> {
                 return Err(self.attribute_error("Block fields take /// docs, not attributes"));
             }
             let markup = is_markup(self.text());
-            let mut child = if typed && (markup || self.text().starts_with("```")) {
-                // A fenced view (F14 B): `html` text the compiler checks. The
-                // child keeps the text and the byte offset where it starts.
-                // Markup written directly in a view block is the same text.
-                let token = self.peek();
-                let (from, body) = if markup {
-                    self.bump();
-                    (token.start, token.text.to_owned())
-                } else {
-                    let value = self.expr(0)?;
-                    let E::Fence {
-                        label, from, body, ..
-                    } = value.kind
-                    else {
-                        return Err(token.error("Expected an html view"));
-                    };
-                    if label != "html" {
-                        return Err(token.error("Expected an html view"));
+            let mut child =
+                if typed && children.is_empty() && self.text() == "let" && self.word_follows() {
+                    // The locals of a view, before its fence. `#let` cannot be
+                    // spelled either.
+                    let mut locals = vec![];
+                    loop {
+                        self.tokens[self.at].statement = true;
+                        locals.push(self.statement(false)?);
+                        let next = usize::from(self.text() == ";");
+                        if self.ahead(next) != "let" || next == 0 && !self.peek().newline {
+                            break;
+                        }
+                        self.at += next;
                     }
-                    (from, body)
-                };
-                // `#html` cannot be spelled, so no library hook can take its name.
-                let mut child = Child::new("#html".into(), start, self.end());
-                let source = |kind, text: &str| Expr {
-                    kind,
-                    start: from,
-                    end: from + text.len(),
-                };
-                child.args = vec![
-                    Arg {
-                        label: Some("offset".into()),
-                        start: from,
-                        end: from,
-                        value: source(E::Int(from as i64), ""),
-                    },
-                    Arg {
-                        label: Some("source".into()),
-                        start: from,
-                        end: from + body.len(),
-                        value: source(E::Str(body.clone()), &body),
-                    },
-                ];
-                child
-            } else if typed && (self.text() == "fn" || self.member_ahead()) {
-                let (action, computed) = (self.text() == "action", self.text() == "computed");
-                let method_start = self.tokens[self.at + 1].start;
-                let method = if action || computed {
-                    self.bump();
-                    self.function_from(false)?
-                } else {
-                    self.function()?
-                };
-                let mut child = Child::new(method.name.clone(), method_start, self.end());
-                child.method = Some(Box::new(method));
-                child.action = action;
-                child.computed = computed;
-                child
-            } else {
-                let mut child = Child::new(self.name()?, start, self.end());
-                if typed && self.take(":") {
-                    properties += 1;
-                    if properties > 256 {
-                        return Err(self.peek().error("Too many declaration members"));
-                    }
-                    let at = self.peek().start;
-                    child.property = Some((at, self.ty()?));
-                    // `Username(unique)`: flags a library's field type accepts.
-                    // `orm.HasMany<Post>(by: .author)`: options of a relation.
-                    if !self.peek().newline && self.text() == "(" {
-                        self.tokens[self.at].left = true;
+                    let mut child = Child::new("#let".into(), start, self.end());
+                    child.body = Some(locals);
+                    child
+                } else if typed && (markup || self.text().starts_with("```")) {
+                    // A fenced view (F14 B): `html` text the compiler checks. The
+                    // child keeps the text and the byte offset where it starts.
+                    // Markup written directly in a view block is the same text.
+                    let token = self.peek();
+                    let (from, body) = if markup {
                         self.bump();
-                        loop {
-                            let start = self.peek().start;
-                            let name = self.name()?;
-                            if child.modifiers.len() >= 8 {
-                                return Err(self.peek().error("Too many field flags"));
-                            }
-                            let mut args = vec![];
-                            if self.take(":") {
-                                let first = self.at;
-                                let value = self.expr(0)?;
-                                self.tokens[first].left = false;
-                                args.push(Arg {
-                                    label: None,
-                                    start: value.start,
-                                    end: value.end,
-                                    value,
+                        (token.start, token.text.to_owned())
+                    } else {
+                        let value = self.expr(0)?;
+                        let E::Fence {
+                            label, from, body, ..
+                        } = value.kind
+                        else {
+                            return Err(token.error("Expected an html view"));
+                        };
+                        if label != "html" {
+                            return Err(token.error("Expected an html view"));
+                        }
+                        (from, body)
+                    };
+                    // `#html` cannot be spelled, so no library hook can take its name.
+                    let mut child = Child::new("#html".into(), start, self.end());
+                    let source = |kind, text: &str| Expr {
+                        kind,
+                        start: from,
+                        end: from + text.len(),
+                    };
+                    child.args = vec![
+                        Arg {
+                            label: Some("offset".into()),
+                            start: from,
+                            end: from,
+                            value: source(E::Int(from as i64), ""),
+                        },
+                        Arg {
+                            label: Some("source".into()),
+                            start: from,
+                            end: from + body.len(),
+                            value: source(E::Str(body.clone()), &body),
+                        },
+                    ];
+                    child
+                } else if typed && (self.text() == "fn" || self.member_ahead()) {
+                    let (action, computed) = (self.text() == "action", self.text() == "computed");
+                    let method_start = self.tokens[self.at + 1].start;
+                    let method = if action || computed {
+                        self.bump();
+                        self.function_from(false)?
+                    } else {
+                        self.function()?
+                    };
+                    let mut child = Child::new(method.name.clone(), method_start, self.end());
+                    child.method = Some(Box::new(method));
+                    child.action = action;
+                    child.computed = computed;
+                    child
+                } else {
+                    let mut child = Child::new(self.name()?, start, self.end());
+                    if typed && self.take(":") {
+                        properties += 1;
+                        if properties > 256 {
+                            return Err(self.peek().error("Too many declaration members"));
+                        }
+                        let at = self.peek().start;
+                        child.property = Some((at, self.ty()?));
+                        // `Username(unique)`: flags a library's field type accepts.
+                        // `orm.HasMany<Post>(by: .author)`: options of a relation.
+                        if !self.peek().newline && self.text() == "(" {
+                            self.tokens[self.at].left = true;
+                            self.bump();
+                            loop {
+                                let start = self.peek().start;
+                                let name = self.name()?;
+                                if child.modifiers.len() >= 8 {
+                                    return Err(self.peek().error("Too many field flags"));
+                                }
+                                let mut args = vec![];
+                                if self.take(":") {
+                                    let first = self.at;
+                                    let value = self.expr(0)?;
+                                    self.tokens[first].left = false;
+                                    args.push(Arg {
+                                        label: None,
+                                        start: value.start,
+                                        end: value.end,
+                                        value,
+                                    });
+                                }
+                                child.modifiers.push(Modifier {
+                                    name,
+                                    args,
+                                    start,
+                                    end: self.end(),
                                 });
+                                if !self.take(",") {
+                                    break;
+                                }
                             }
+                            self.need(")")?;
+                        }
+                        // A typed field contract receives the default as data.
+                        if self.take("=") {
+                            let value = self.expr(0)?;
+                            child.args.push(Arg {
+                                label: Some("default".into()),
+                                start: value.start,
+                                end: value.end,
+                                value,
+                            });
+                        }
+                    } else {
+                        child.args = self.args(false)?;
+                        while self.text() == "->" {
+                            self.join();
+                            let start = self.peek().start;
                             child.modifiers.push(Modifier {
-                                name,
-                                args,
+                                name: self.name()?,
+                                args: self.args(false)?,
                                 start,
                                 end: self.end(),
                             });
-                            if !self.take(",") {
-                                break;
+                        }
+                        if self.inline_arrow()? {
+                            child.body = Some(self.returned_expression()?);
+                        } else if self.text() == "{" {
+                            if self.child_handlers() {
+                                child.children = Some(self.children(false)?);
+                            } else {
+                                child.body = Some(self.block()?);
                             }
                         }
-                        self.need(")")?;
                     }
-                    // A typed field contract receives the default as data.
-                    if self.take("=") {
-                        let value = self.expr(0)?;
-                        child.args.push(Arg {
-                            label: Some("default".into()),
-                            start: value.start,
-                            end: value.end,
-                            value,
-                        });
-                    }
-                } else {
-                    child.args = self.args(false)?;
-                    while self.text() == "->" {
-                        self.join();
-                        let start = self.peek().start;
-                        child.modifiers.push(Modifier {
-                            name: self.name()?,
-                            args: self.args(false)?,
-                            start,
-                            end: self.end(),
-                        });
-                    }
-                    if self.inline_arrow()? {
-                        child.body = Some(self.returned_expression()?);
-                    } else if self.text() == "{" {
-                        if self.child_handlers() {
-                            child.children = Some(self.children(false)?);
-                        } else {
-                            child.body = Some(self.block()?);
-                        }
-                    }
-                }
-                child
-            };
+                    child
+                };
             child.end = self.end();
             children.push(child);
             let separated = (typed && self.take(",")) || self.take(";");

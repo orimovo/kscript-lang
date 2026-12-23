@@ -858,13 +858,14 @@ impl<'a> Analysis<'a> {
                     let outside = std::mem::replace(&mut self.scopes, vec![params]);
                     self.parent = Some(id);
                     self.route_policies(id, f);
-                    self.returned_view(f, id);
                     for p in &f.params {
                         if let Some(default) = &p.default {
                             self.expr(default);
                         }
                     }
                     self.statements(&f.body, s.end);
+                    // Its slots see the `let` lines before the fence.
+                    self.returned_view(f, id);
                     self.parent = None;
                     self.builder = None;
                     self.scopes = outside;
@@ -1536,12 +1537,19 @@ impl<'a> Analysis<'a> {
         if text.is_empty() || self.source.get(base..base + text.len()) != Some(text) {
             return;
         }
-        let Names { slots, actions, .. } = names;
+        let Names {
+            mut slots, actions, ..
+        } = names;
         let mut scope = Scope::new();
         for &id in &slots {
             scope.insert(self.symbols[id].name.clone(), id);
         }
         self.scopes.push(scope);
+        for locals in children.iter().filter(|c| c.name == "#let") {
+            let body = locals.body.as_deref().unwrap_or_default();
+            self.statements(body, fence.start);
+            slots.extend(self.scope_ids(body));
+        }
         self.fence_code(base, text, &actions);
         self.scopes.pop();
         self.fences.push(Fence {
@@ -1550,6 +1558,12 @@ impl<'a> Analysis<'a> {
             actions,
             locals: std::mem::take(&mut self.locals),
         });
+    }
+
+    /// The symbols that `let` lines declared in the open scope.
+    fn scope_ids(&self, body: &[Stmt]) -> Vec<usize> {
+        let names = body.iter().filter_map(syntax::local);
+        names.filter_map(|name| self.lookup(name)).collect()
     }
 
     /// A function that returns an html fence, in a file that imports a view
@@ -1566,10 +1580,12 @@ impl<'a> Analysis<'a> {
         {
             return;
         }
+        let mut slots = self.symbols[id].parameters.clone();
+        slots.extend(self.scope_ids(&f.body));
         self.fence_code(base, text, &[]);
         self.fences.push(Fence {
             body: base..base + text.len(),
-            slots: self.symbols[id].parameters.clone(),
+            slots,
             actions: vec![],
             locals: std::mem::take(&mut self.locals),
         });
@@ -1882,6 +1898,10 @@ impl<'a> Analysis<'a> {
                 let component = names.is_some();
                 let names = names.unwrap_or_else(|| self.block_names(args, children, false));
                 for child in children {
+                    // Read with the fence, which sees them.
+                    if child.name == "#let" {
+                        continue;
+                    }
                     if component {
                         self.component_types(child);
                         self.scopes.push(self.component_scope(&names, child));

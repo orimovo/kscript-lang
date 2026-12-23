@@ -650,12 +650,16 @@ fn site_at<'a>(
                     }
                     &method.body
                 } else if !outer_scope
-                    && let Some(E::Scope(_, _, children)) = call
-                    && let Some(handler) = children
+                    && let Some(E::Scope(_, args, children)) = call
+                    && let Some((name, handler)) = children
                         .iter()
-                        .filter_map(|c| c.body.as_deref())
-                        .find(|body| contains(body))
+                        .filter_map(|c| Some((&*c.name, c.body.as_deref()?)))
+                        .find(|(_, body)| contains(body))
                 {
+                    // A view's `let` lines read its parameters.
+                    if name == "#let" {
+                        view_parameters(args, children, graph, &mut bindings);
+                    }
                     handler
                 } else if member.is_none() {
                     return call.map(|e| Site::Call(e, bindings));
@@ -768,6 +772,36 @@ fn written<'a>(binding: Binding<'a>) -> Option<(&'a str, usize)> {
         Binding::Typed(ty, _) => Some((ty, 0)),
         Binding::Of(ty, owner) => Some((ty, owner)),
         _ => None,
+    }
+}
+
+// `?` left the type of a parameter for a hidden child, see `view_params`.
+fn view_parameters<'a>(
+    args: &'a [syntax::Arg],
+    children: &'a [syntax::Child],
+    graph: Option<&'a [Module]>,
+    bindings: &mut Scope<'a>,
+) {
+    let optional = children.iter().find(|c| c.name == "#optional");
+    for arg in args {
+        let Some(name) = arg.label.as_deref() else {
+            continue;
+        };
+        let binding = match &arg.value.kind {
+            E::Name(ty) => {
+                let same = |a: &syntax::Arg| a.label.as_deref() == Some(name);
+                Binding::Typed(ty, optional.is_some_and(|c| c.args.iter().any(same)))
+            }
+            E::Property(base, ty, ..) => {
+                let owner = match (&base.kind, graph.and_then(|g| g.first())) {
+                    (E::Name(alias), Some(module)) => module.imports.get(alias),
+                    _ => None,
+                };
+                owner.map_or(Binding::Typed("any", false), |&at| Binding::Of(ty, at))
+            }
+            _ => Binding::Typed("any", false),
+        };
+        bindings.insert(name, binding);
     }
 }
 

@@ -218,6 +218,13 @@ fn markup_names_only_a_declared_action_on_a_button() {
         "    <k:layout Site(title: \"x\") />\n    <article",
     );
     assert_eq!(p.refused(&layout).0, "KS_VIEW");
+    // Its markup reads the fields and computed values, never a local.
+    let local = HEAD.replace(
+        "component IssueCard {",
+        "component IssueCard {\n    let a = 1",
+    );
+    assert_ne!(local, HEAD);
+    assert_eq!(p.refused(&local).0, "KS_VIEW");
     assert_eq!(
         p.refused(
             "import './view.kscript' as view\nview Page(close: string) {\n    ```html\n<button on={close}>x</button>\n    ```\n}\n"

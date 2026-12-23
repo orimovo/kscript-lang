@@ -3442,11 +3442,18 @@ fn lower_fence_function(
         f.result.get_or_insert_with(|| "string".into());
         return Some(Ok(None));
     }
-    let slots: Vec<&str> = f.params.iter().map(|p| p.name.as_str()).collect();
+    let locals = f.body.iter().filter_map(syntax::local);
+    let slots: Vec<&str> = f
+        .params
+        .iter()
+        .map(|p| p.name.as_str())
+        .chain(locals)
+        .collect();
     Some(
         crate::view_html::lower(body, from, &slots, None, "view", at).map(|(body, layout, _)| {
-            // The lowered markup replaces the fence, never a guard or add-on.
-            f.body.truncate(syntax::prefix_count(f));
+            // The lowered markup replaces the fence, never a guard, an add-on
+            // or a local.
+            f.body.pop();
             f.body.extend(body);
             f.result = Some("view.Html".into());
             layout
@@ -3574,13 +3581,15 @@ fn lower_view_declaration(
             (start, end),
         );
     };
-    if let Some(other) = children
-        .iter()
-        .find(|c| !matches!(c.name.as_str(), "#html" | "#optional" | "#default"))
-    {
+    if let Some(other) = children.iter().find(|c| match c.name.as_str() {
+        "#html" | "#optional" | "#default" => false,
+        // A view kept as source reads only its parameters.
+        "#let" => !typed,
+        _ => true,
+    }) {
         return reject(
             "KS_VIEW",
-            "A view holds only its html fence",
+            "A view holds only its html fence, and let lines before it",
             (other.start, other.end),
         );
     }
@@ -3592,7 +3601,16 @@ fn lower_view_declaration(
             _ => {}
         }
     }
-    let slots: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
+    let mut locals: Vec<Stmt> = children
+        .iter()
+        .filter(|c| c.name == "#let")
+        .find_map(|c| c.body.clone())
+        .unwrap_or_default();
+    let slots: Vec<&str> = params
+        .iter()
+        .map(|p| p.name.as_str())
+        .chain(locals.iter().filter_map(syntax::local))
+        .collect();
     let at = (start, end);
     let lowered = if typed {
         crate::view_html::lower(&source, offset, &slots, None, alias, at)
@@ -3601,13 +3619,14 @@ fn lower_view_declaration(
             .map(|body| (body, None, false))
     };
     Some(lowered.map(|(body, layout, _)| {
+        locals.extend(body);
         let function = syntax::Function {
             builder: None,
             name: name.to_string(),
             export,
             params,
             result: Some(format!("{alias}.{result}")),
-            body,
+            body: locals,
             generic: None,
         };
         (function, layout)
@@ -3637,10 +3656,11 @@ fn lower_view(
     let Some(at) = children.iter().position(|c| c.name == "#html") else {
         return Ok(());
     };
-    if let Some(second) = children.iter().skip(at + 1).find(|c| c.name == "#html") {
+    let mut others = children.iter().enumerate().filter(|(i, _)| *i != at);
+    if let Some((_, second)) = others.find(|(_, c)| matches!(&*c.name, "#html" | "#let")) {
         return Err(crate::views::Rejection {
             code: "KS_VIEW",
-            message: "A component has one html view".into(),
+            message: "A component has one html view, and computed values, not let lines".into(),
             span: (second.start, second.end),
         });
     }
