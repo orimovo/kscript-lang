@@ -1,0 +1,47 @@
+// A service whose requests choose what takes the memory, for tests/memory.rs
+// and tools/soak.py. Every value stays far inside its own limits.
+import "acme/lib" { receive, socket, reply, run, keep }
+
+fn hold(x: any) { return fn() => x }
+fn wide(n: int): string => "{'a'->repeat(100000)}{n}"
+// Holds n times 100 KB until it answers.
+fn deep(n: int): int {
+    let mine = wide(n)
+    if n == 0 { return 0 }
+    return deep(n - 1) + mine.length
+}
+fn cached(n: int): string->keep() => "{n}{'k'->repeat(200000)}"
+
+fn answer(path: string, n: int): int {
+    if path == "small" { return n }
+    if path == "deep" { return deep(n) }
+    if path == "slot" { return cached(n).length }
+    if path == "file" { return run(["BLOB"])["output"].length }
+    let json = "[{'1,'->repeat(9000)}1]"
+    var big: list = []
+    for i in 0..5000 { big[i] = i }
+    var kept: list = []
+    for i in 0..n {
+        if path == "lists" { kept[i] = hold(big->reverse()) }
+        if path == "bytes" { kept[i] = hold(wide(i)->toBytes()) }
+        if path == "captures" { kept[i] = hold(wide(i)) }
+        if path == "hidden" { kept[i] = hold(wide(i)->hide()) }
+        if path == "parsed" { kept[i] = hold(json->parseJson()) }
+        if path == "nested" { kept[i] = hold(hold(hold(wide(i)))) }
+        if path == "recursion" { deep(250) }
+    }
+    return kept.length
+}
+
+let event = receive()
+if event["kind"] == "http" {
+    let head: string = event["head"]
+    if head->contains("Upgrade: websocket") {
+        let opened = socket({"op": "upgrade", "maxMessage": 1000000})
+        socket({"op": "send", "socket": opened["socket"], "text": 'a'->repeat(200000)})
+    } else {
+        let parts = head->split(" ")[1]->split("/")
+        let result = answer(parts[1], parts[2]->toInt())
+        reply("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\ndone {result}")
+    }
+}

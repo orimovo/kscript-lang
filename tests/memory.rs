@@ -43,7 +43,7 @@ impl Project {
     /// The program as each kind of standalone build this CLI can make.
     fn builds(&self) -> Vec<PathBuf> {
         let kinds: &[&[&str]] = if cfg!(feature = "fast-build") {
-            &[&[], &["--fast"]]
+            &[&["--native"], &["--fast"]]
         } else {
             &[&[]]
         };
@@ -131,6 +131,9 @@ fn a_standalone_build_has_the_same_budget() {
         assert_eq!(code(&output), "KS_MEMORY", "{program:?}");
         let refused = start(&program, &["--memory", "1MB"]);
         assert_eq!(code(&refused), "KS_MEMORY_BUDGET", "{program:?}");
+        let late = start(&program, &["--gc-stats", "--memory", "24MB"]);
+        assert!(!late.status.success(), "{program:?}");
+        assert!(String::from_utf8_lossy(&late.stderr).contains("KS_MEMORY"));
         let refused = start(&program, &["--memory"]);
         assert_eq!(code(&refused), "KS_MEMORY_BUDGET", "{program:?}");
     }
@@ -224,42 +227,36 @@ mod service {
         }
     }
 
-    const LIBRARY: &str = "export fn next(): string => hostReceive(\"\\n\")
-export fn reply(text: string): bool => hostSend(text)
-";
-    // Each step of `deep` keeps 100 KB.
-    const MAIN: &str = "import \"acme/lib\" as lib
-fn deep(n: int): int {
-    let mine = \"{'a'->repeat(100000)}{n}\"
-    if n == 0 { return 0 }
-    return deep(n - 1) + mine.length
-}
-let request = lib.next()
-let size = request->trim()->toInt()
-lib.reply(\"done {deep(size)}\")
-";
-
+    /// The application in tests/fixtures/memory, which tools/soak.py runs too:
+    /// its requests choose what takes the memory.
     fn site(label: &str) -> Project {
-        let site = Project::new(label, MAIN);
+        let site = Project::new(label, "");
+        let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/memory");
         fs::create_dir(site.0.join("lib")).unwrap();
-        let write = |file: &str, text: &str| fs::write(site.0.join(file), text).unwrap();
-        write(
-            "kscript.json",
-            r#"{"schemaVersion":1,"dependencies":{"acme/lib":{"path":"lib","host":["listen"]}}}"#,
-        );
-        write(
-            "lib/kscript.json",
-            r#"{"schemaVersion":1,"name":"acme/lib","kind":"library","version":"1.0.0","exports":{".":"index.kscript"}}"#,
-        );
-        write("lib/index.kscript", LIBRARY);
+        for file in ["kscript.json", "lib/kscript.json", "lib/index.kscript"] {
+            fs::copy(from.join(file), site.0.join(file)).unwrap();
+        }
+        // A granted program starts in its own folder.
+        let blob = site.0.join("blob");
+        fs::write(&blob, "x".repeat(900_000)).unwrap();
+        let blob = blob.to_str().unwrap().replace('\\', "/");
+        let main = fs::read_to_string(from.join("main.kscript")).unwrap();
+        fs::write(site.0.join("main.kscript"), main.replace("BLOB", &blob)).unwrap();
         let locked = site.cli(&["lock", "main.kscript"]);
         assert!(locked.status.success(), "{locked:?}");
         site
     }
 
-    fn serve(site: &Project, program: Option<&Path>, flags: &[&str]) -> Server {
-        let cli = Path::new(env!("CARGO_BIN_EXE_kscript"));
-        let mut command = Command::new(program.unwrap_or(cli));
+    /// The application as it is deployed first, then in the VM.
+    fn programs(site: &Project) -> Vec<Option<PathBuf>> {
+        site.builds().into_iter().map(Some).chain([None]).collect()
+    }
+
+    fn serve(site: &Project, program: &Option<PathBuf>, flags: &[&str]) -> Server {
+        let mut command = match program {
+            Some(program) => Command::new(program),
+            None => Command::new(env!("CARGO_BIN_EXE_kscript")),
+        };
         if program.is_none() {
             command.args(["run", "main.kscript"]);
         }
@@ -282,34 +279,73 @@ lib.reply(\"done {deep(size)}\")
         Server(child, address)
     }
 
-    fn ask(server: &Server, size: usize) -> String {
-        let mut client = TcpStream::connect(&server.1).unwrap();
+    fn connect(server: &Server) -> TcpStream {
+        let client = TcpStream::connect(&server.1).unwrap();
         client
             .set_read_timeout(Some(Duration::from_secs(30)))
             .unwrap();
-        client.write_all(format!("{size}\n").as_bytes()).unwrap();
+        client
+    }
+
+    fn ask(server: &Server, path: &str) -> String {
+        let mut client = connect(server);
+        let head = format!("GET /{path} HTTP/1.1\r\nHost: x\r\n\r\n");
+        client.write_all(head.as_bytes()).unwrap();
         let mut reply = String::new();
         let _ = client.read_to_string(&mut reply);
         reply
     }
 
+    fn works(server: &Server, program: &Option<PathBuf>, path: &str) {
+        assert!(ask(server, path).contains("done "), "{path} {program:?}");
+    }
+
     #[test]
     fn only_the_request_that_takes_too_much_fails() {
         let site = site("serve");
-        let builds = site.builds();
-        for program in [None]
-            .into_iter()
-            .chain(builds.iter().map(|p| Some(p.as_path())))
-        {
-            let mut server = serve(&site, program, &["--workers", "2", "--memory", "32MB"]);
-            for _ in 0..3 {
+        for program in programs(&site) {
+            let mut server = serve(&site, &program, &["--workers", "2", "--memory", "40MB"]);
+            for (label, _) in HOARDS {
                 std::thread::scope(|scope| {
-                    let greedy = scope.spawn(|| ask(&server, 250));
-                    assert!(ask(&server, 20).starts_with("done "), "{program:?}");
-                    assert_eq!(greedy.join().unwrap(), "", "{program:?}");
+                    let greedy = scope.spawn(|| ask(&server, &format!("{label}/9000")));
+                    works(&server, &program, "deep/20");
+                    assert_eq!(greedy.join().unwrap(), "", "{label} {program:?}");
                 });
-                assert!(ask(&server, 20).starts_with("done "), "{program:?}");
+                works(&server, &program, "deep/20");
             }
+            assert!(server.0.try_wait().unwrap().is_none(), "{program:?}");
+        }
+    }
+
+    // Each of these moves far more than the budget through another thread,
+    // which makes or frees the bytes.
+    #[test]
+    #[cfg(unix)]
+    fn what_threads_hand_each_other_never_adds_up() {
+        let site = site("handover");
+        let flags = ["--workers", "2", "--memory", "24MB", "--exec", "/bin/cat"];
+        for program in programs(&site) {
+            let mut server = serve(&site, &program, &flags);
+            for i in 0..60 {
+                assert!(
+                    ask(&server, "file/0").contains("done 900000"),
+                    "{program:?}"
+                );
+                works(&server, &program, &format!("slot/{i}"));
+            }
+            for _ in 0..150 {
+                let mut client = connect(&server);
+                client
+                    .write_all(
+                        b"GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\n\
+                          Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\
+                          Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\n\r\n",
+                    )
+                    .unwrap();
+                let mut pushed = vec![0; 200_000];
+                client.read_exact(&mut pushed).unwrap();
+            }
+            works(&server, &program, "deep/20");
             assert!(server.0.try_wait().unwrap().is_none(), "{program:?}");
         }
     }
@@ -317,8 +353,10 @@ lib.reply(\"done {deep(size)}\")
     #[test]
     fn a_service_starts_with_the_workers_its_budget_has_room_for() {
         let site = site("workers");
-        let server = serve(&site, None, &["--workers", "32", "--memory", "24MB"]);
-        assert!(ask(&server, 5).starts_with("done "));
+        for program in programs(&site) {
+            let server = serve(&site, &program, &["--workers", "32", "--memory", "24MB"]);
+            works(&server, &program, "deep/5");
+        }
         let refused = site.cli(&[
             "run",
             "main.kscript",

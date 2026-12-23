@@ -55,27 +55,75 @@ fn the_lowest_limit_on_the_way_up_counts() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
-fn parts(budget: usize, workers: usize) -> (isize, isize) {
+fn pool_of(budget: usize, workers: usize) -> Pool {
     Pool {
         budget,
         workers,
         running: 0,
-        base: 0,
+        promised: 0,
         lent: 0,
-        shelf: 0,
     }
-    .parts()
 }
 
 #[test]
 fn every_part_comes_from_the_budget_and_they_never_exceed_it() {
     for budget in [MIN, 102 * MB, DEFAULT, 8192 * MB] {
         for workers in [1, 2, 4, 32] {
-            let (share, common) = parts(budget, workers);
-            let total = share as usize * workers + common as usize + RESERVE * workers;
-            assert!(total <= budget.max(RESERVE * workers), "{budget} {workers}");
+            for beside in [0, 3 * MB as isize, budget as isize] {
+                let pool = pool_of(budget, workers);
+                let (share, free) = (pool.share(beside), pool.free(beside));
+                let all = share * workers as isize + free + (RESERVE * workers) as isize + beside;
+                assert_eq!(all, budget as isize, "{budget} {workers} {beside}");
+                assert!(share >= 0);
+            }
         }
     }
-    assert!(parts(102 * MB, 4).0 as usize > 8 * MB);
-    assert_eq!(parts(MB, 1), (0, 0));
+    // Room for real work on a small server.
+    assert!(pool_of(102 * MB, 4).share(3 * MB as isize) > 8 * MB as isize);
+}
+
+// Shares are promised before a cache or another worker grows. What is lent
+// afterwards makes up for it.
+#[test]
+fn a_promise_is_kept_when_less_is_left() {
+    let mut pool = pool_of(64 * MB, 2);
+    pool.running = 1;
+    pool.promised = pool.share(0);
+    let promised = pool.promised;
+    let later = 20 * MB as isize;
+    let all = promised + pool.share(later) + pool.free(later) + later;
+    assert_eq!(all, 56 * MB as isize);
+}
+
+#[test]
+fn a_run_is_charged_for_what_it_holds_and_nothing_beside_it() {
+    let _run = enter(false).unwrap();
+    let took = || OWN.get().took();
+    let mut cache = Vec::<Vec<u8>>::with_capacity(1);
+    let before = took();
+    for _ in 0..100 {
+        // Kept, then replaced: neither is the run's.
+        let bytes = vec![1u8; 200_000];
+        sent(bytes.capacity());
+        aside(|| {
+            cache.clear();
+            cache.push(bytes);
+        });
+        assert_eq!(took(), before);
+    }
+    for _ in 0..100 {
+        let reply = std::thread::spawn(|| vec![1u8; 200_000]).join().unwrap();
+        received(reply.capacity());
+        drop(reply);
+    }
+    // Starting a thread leaves a few bytes of its own.
+    assert!((took() - before).abs() < 100_000);
+}
+
+#[test]
+fn a_container_keeps_a_part_for_what_is_not_counted() {
+    assert_eq!(within(1000 * MB), 800 * MB);
+    assert_eq!(within(28 * MB), MIN);
+    assert!(within(27 * MB) < MIN);
+    assert_eq!(within(MB), 0);
 }

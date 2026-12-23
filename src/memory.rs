@@ -2,7 +2,7 @@
 //! `meter` counts what every thread takes. This lends each running program a
 //! part of the budget and stops the one that asks for more than there is.
 //! Std alone, because standalone programs compile this file.
-use crate::meter::{grant, left};
+use crate::meter::{adopt, left};
 use std::{
     cell::Cell,
     marker::PhantomData,
@@ -34,6 +34,8 @@ const RESERVE: usize = 4 * MB;
 const SHARE: usize = MB;
 /// How much is borrowed at a time.
 const STEP: isize = 256 * 1024;
+/// How much a run takes before the total learns of it.
+const BATCH: usize = 64 * 1024;
 /// Taken from a failed run, so its next check fails too.
 const SPENT: isize = isize::MAX / 4;
 
@@ -41,53 +43,72 @@ struct Pool {
     /// Zero until it is looked up.
     budget: usize,
     workers: usize,
-    /// Runs with a guaranteed share.
+    /// Runs with a guaranteed share, and those shares.
     running: usize,
-    /// What the threads held when their last run began: the program, caches.
-    base: isize,
+    promised: isize,
     /// Borrowed from the common part.
     lent: isize,
-    /// Held between threads, also out of the common part.
-    shelf: isize,
 }
 
 static POOL: Mutex<Pool> = Mutex::new(Pool {
     budget: 0,
     workers: 1,
     running: 0,
-    base: 0,
+    promised: 0,
     lent: 0,
-    shelf: 0,
 });
 
 fn pool() -> MutexGuard<'static, Pool> {
     POOL.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// What the process holds beside its runs: programs, caches, buffers between
+/// threads.
+fn beside() -> isize {
+    let (held, runs) = crate::meter::held();
+    (held - runs).max(0)
+}
+
 impl Pool {
-    /// What each run is guaranteed, and what they all borrow from.
-    fn parts(&self) -> (isize, isize) {
-        let kept = self.base.max(0) as usize + RESERVE * self.workers;
-        let free = self.budget.saturating_sub(kept);
-        let common = if self.workers == 1 {
-            free / 4
-        } else {
-            free / 2
-        };
-        let share = (free - common) / self.workers;
-        (share as isize, common as isize)
+    /// What all runs together may take.
+    fn room(&self, beside: isize) -> isize {
+        self.budget as isize - (RESERVE * self.workers) as isize - beside
     }
 
-    fn free(&self) -> isize {
-        self.parts().1 - self.lent - self.shelf
+    /// What a run that begins now is guaranteed.
+    fn share(&self, beside: isize) -> isize {
+        let room = self.room(beside).max(0);
+        // They borrow from the rest.
+        let kept = if self.workers == 1 {
+            room / 4 * 3
+        } else {
+            room / 2
+        };
+        kept / self.workers as isize
+    }
+
+    /// What is free to borrow. Workers at rest keep their share.
+    fn free(&self, beside: isize) -> isize {
+        let resting = self.workers.saturating_sub(self.running) as isize;
+        self.room(beside) - self.promised - self.share(beside) * resting - self.lent
+    }
+
+    fn look_up(&mut self) {
+        if self.budget == 0 {
+            self.set(available());
+        }
+    }
+
+    fn set(&mut self, budget: usize) {
+        self.budget = budget;
+        crate::meter::ceiling(self.room(0));
     }
 }
 
-/// This thread's side. `lease - left()` is what it holds.
+/// This thread's run. `granted - left()` is what it took.
 #[derive(Clone, Copy)]
 struct Own {
-    lease: isize,
-    base: isize,
+    granted: isize,
     share: isize,
     lent: isize,
     entered: bool,
@@ -98,8 +119,7 @@ struct Own {
 thread_local! {
     static OWN: Cell<Own> = const {
         Cell::new(Own {
-            lease: 0,
-            base: 0,
+            granted: 0,
             share: 0,
             lent: 0,
             entered: false,
@@ -110,13 +130,13 @@ thread_local! {
 }
 
 impl Own {
-    fn held(&self) -> isize {
-        self.lease - left()
+    fn took(&self) -> isize {
+        self.granted - left()
     }
 
-    fn lease(&mut self, to: isize) {
-        grant(to - self.lease);
-        self.lease = to;
+    fn grant(&mut self, to: isize) {
+        crate::meter::grant(to - self.granted);
+        self.granted = to;
     }
 }
 
@@ -131,33 +151,37 @@ pub fn enter(helper: bool) -> Option<Run> {
     if own.entered {
         return None;
     }
-    let held = own.held();
     let mut pool = pool();
-    pool.base += held - own.base;
-    own.base = held;
-    own.entered = true;
     // More runs than workers, such as an editor's: the extra ones borrow.
     own.guaranteed = !helper && pool.running < pool.workers;
-    pool.running += usize::from(own.guaranteed);
     own.share = match (own.guaranteed, pool.budget) {
         (false, _) => 0,
         (true, 0) => FREE,
-        (true, _) => pool.parts().0,
+        (true, _) => pool.share(beside()),
     };
+    pool.running += usize::from(own.guaranteed);
+    pool.promised += own.share;
+    if pool.budget == 0 {
+        crate::meter::ceiling(crate::meter::held().0 + FREE);
+    }
     drop(pool);
-    own.lease(held + own.share);
+    own.entered = true;
+    own.granted = own.share;
     OWN.set(own);
+    crate::meter::begin(own.granted, BATCH);
     Some(Run(PhantomData))
 }
 
 impl Drop for Run {
     fn drop(&mut self) {
         let mut own = OWN.get();
+        crate::meter::tripped();
+        crate::meter::end(own.took());
         let mut pool = pool();
         pool.running -= usize::from(own.guaranteed);
+        pool.promised -= own.share;
         pool.lent -= own.lent;
         drop(pool);
-        own.lease(own.held());
         (own.lent, own.entered, own.failed) = (0, false, false);
         OWN.set(own);
     }
@@ -185,65 +209,106 @@ fn more() -> Result<(), &'static str> {
     if !own.entered {
         return Ok(());
     }
-    let borrowed = !own.failed && borrow(&mut own);
-    if !borrowed && !own.failed {
+    let full = crate::meter::tripped();
+    let enough = !own.failed && borrow(&mut own, full);
+    if !enough && !own.failed {
         own.failed = true;
-        own.lease(own.lease - SPENT);
+        own.grant(own.granted - SPENT);
     }
     OWN.set(own);
-    if borrowed { Ok(()) } else { Err(CODE) }
+    if enough { Ok(()) } else { Err(CODE) }
 }
 
-fn borrow(own: &mut Own) -> bool {
+fn borrow(own: &mut Own, full: bool) -> bool {
     let mut pool = pool();
-    if pool.budget == 0 {
-        pool.budget = available();
-        if own.guaranteed {
-            own.share = pool.parts().0;
-        }
+    let new = pool.budget == 0;
+    pool.look_up();
+    let mut others = beside();
+    if new && own.guaranteed {
+        pool.promised -= own.share;
+        pool.running -= 1;
+        own.share = pool.share(others);
+        pool.promised += own.share;
+        pool.running += 1;
     }
-    let over = own.held() - own.base - own.share - own.lent;
-    if over > 0 {
-        let free = pool.free();
-        if over > free {
+    let over = own.took() - own.share - own.lent;
+    let within = own.took() <= own.share;
+    // The total never lies, whoever a block was charged to. A run inside its
+    // own share is not the one to stop until nothing else is left.
+    let most = pool.budget as isize
+        - if within {
+            0
+        } else {
+            (RESERVE * pool.workers) as isize
+        };
+    let short = |pool: &Pool, others| {
+        full && crate::meter::held().0 > most || over > 0 && over > pool.free(others)
+    };
+    if short(&pool, others) {
+        // What is kept only to save time goes first.
+        aside(crate::slots::evict);
+        others = beside();
+        if short(&pool, others) {
             return false;
         }
-        let lent = (over + STEP).min(free);
+    }
+    if over > 0 {
+        let lent = (over + STEP).min(pool.free(others));
         pool.lent += lent;
         own.lent += lent;
     }
     drop(pool);
-    own.lease(own.base + own.share + own.lent);
+    own.grant(own.share + own.lent);
     true
 }
 
-/// Keeps room for `bytes` that one thread will make and another take. Without
-/// this, whoever takes them would hold them uncounted.
+/// Whether there is room for `bytes` more beside the runs, such as an answer
+/// one thread fetches for another.
 #[allow(dead_code)]
-pub fn reserve(bytes: usize) -> bool {
+pub fn fits(bytes: usize) -> bool {
     let mut pool = pool();
-    if pool.budget == 0 {
-        pool.budget = available();
-    }
-    let fits = bytes as isize <= pool.free();
-    if fits {
-        pool.shelf += bytes as isize;
-    }
-    fits
+    pool.look_up();
+    bytes as isize <= pool.free(beside())
 }
 
-/// This thread made `bytes` of what it reserved and no longer holds them.
+/// The most a cache may keep, so it never crowds out the runs.
 #[allow(dead_code)]
-pub fn put(reserved: usize, bytes: usize) {
-    pool().shelf += bytes as isize - reserved as isize;
-    grant(bytes as isize);
+pub fn cache() -> usize {
+    let mut pool = pool();
+    pool.look_up();
+    pool.budget / 8
 }
 
-/// This thread now holds `bytes` that were put.
+/// Changes what is kept beside the runs, such as a cache. Neither what this
+/// takes nor what it lets go of is this run's, or a run that replaces a kept
+/// value again and again would seem to hold less and less.
 #[allow(dead_code)]
-pub fn take(bytes: usize) {
-    pool().shelf -= bytes as isize;
-    grant(-(bytes as isize));
+pub fn aside<T>(change: impl FnOnce() -> T) -> T {
+    let before = left();
+    let result = change();
+    adopt(left() - before);
+    result
+}
+
+fn block(bytes: usize) -> isize {
+    bytes as isize
+        + if bytes > 0 {
+            crate::meter::HEADER as isize
+        } else {
+            0
+        }
+}
+
+/// Another thread made these `bytes` and this run holds them now.
+#[allow(dead_code)]
+pub fn received(bytes: usize) {
+    adopt(block(bytes));
+}
+
+/// This run made these `bytes` and another thread frees them.
+#[allow(dead_code)]
+pub fn sent(bytes: usize) {
+    adopt(-block(bytes));
 }
 
 /// Sets the budget from `--memory`, or from the container or machine.
@@ -253,7 +318,8 @@ pub fn configure(value: Option<&str>) -> Result<(), &'static str> {
         Some(text) => {
             let budget = size(text).ok_or(SETTING)?;
             // Above it the system would end the process instead.
-            if limit().or_else(physical).is_some_and(|most| budget > most) {
+            let most = limit().map(within).or_else(physical);
+            if most.is_some_and(|most| budget > most) {
                 return Err(SETTING);
             }
             budget
@@ -263,14 +329,15 @@ pub fn configure(value: Option<&str>) -> Result<(), &'static str> {
     if budget < MIN {
         return Err(SETTING);
     }
-    pool().budget = budget;
+    pool().set(budget);
     Ok(())
 }
 
 /// The one flag of a built program without host calls. It ignores the rest.
 #[allow(dead_code)]
 pub fn arguments() -> Result<(), &'static str> {
-    let mut args = std::env::args_os().skip(1);
+    let mut args = std::env::args_os().skip(1).peekable();
+    args.next_if(|flag| flag == "--gc-stats");
     if args.next().is_none_or(|flag| flag != "--memory") {
         return Ok(());
     }
@@ -283,13 +350,13 @@ pub fn arguments() -> Result<(), &'static str> {
 #[allow(dead_code)]
 pub fn workers(wanted: usize) -> usize {
     let mut pool = pool();
-    if pool.budget == 0 {
-        pool.budget = available();
-    }
-    let program = OWN.get().held().max(0) as usize;
+    pool.look_up();
+    let program = beside() as usize;
     // Half of what is free is guaranteed.
     let each = program + RESERVE + 2 * SHARE;
     pool.workers = wanted.min(pool.budget / each).max(1);
+    let budget = pool.budget;
+    pool.set(budget);
     pool.workers
 }
 
@@ -308,12 +375,18 @@ fn size(text: &str) -> Option<usize> {
 
 fn available() -> usize {
     match (limit(), physical()) {
-        // The rest is for the program file, stacks and the allocator.
-        (Some(limit), _) => limit / 5 * 4,
+        (Some(limit), _) => within(limit),
         (None, Some(all)) => DEFAULT.min(all / 2),
         // Every machine these systems run on has more than twice as much.
         (None, None) => DEFAULT,
     }
+}
+
+/// What of a container's limit is for the budget. A fifth, and at least 12 MB,
+/// is for the program file, stacks, programs it starts and what the allocator
+/// keeps.
+fn within(limit: usize) -> usize {
+    limit.saturating_sub((limit / 5).max(12 * MB))
 }
 
 /// The container's limit, if it is below the machine's memory.

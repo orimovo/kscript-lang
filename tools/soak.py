@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""Runs built applications in a small container and fails when their memory
+grows or runs out (docs/security.md, "Memory budget").
+
+    python3 -B tools/soak.py project DIR      write the application, to build
+    python3 -B tools/soak.py run APP          run that build as it is deployed
+
+The container has the built file and nothing else to run, and no --memory: the
+application finds its limit itself. Needs Docker and a build for Linux."""
+import argparse
+import base64
+import http.client
+import json
+import os
+import re
+import shutil
+import socket
+import statistics
+import struct
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+FIXTURE = ROOT / "tests/fixtures/memory"
+BLOB = "/etc/soak-blob"
+# Takes more than any budget. Each must fail alone.
+HOARDS = ["lists", "bytes", "captures", "hidden", "parsed", "nested", "recursion"]
+UPGRADE = ("GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+           "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: "
+           + base64.b64encode(bytes(16)).decode() + "\r\n\r\n").encode()
+
+
+def docker(*args, check=True):
+    done = subprocess.run(["docker", *args], capture_output=True, text=True)
+    if check and done.returncode:
+        raise SystemExit(f"docker {args[0]}: {done.stderr.strip()}")
+    return done.stdout.strip()
+
+
+def project(folder):
+    shutil.copytree(FIXTURE, folder, dirs_exist_ok=True)
+    main = folder / "main.kscript"
+    main.write_text(main.read_text().replace("BLOB", BLOB))
+    (folder / "blob").write_text("x" * 900_000)
+
+
+class Service:
+    def __init__(self, app, args):
+        blob = app.parent / "blob"
+        # Docker would make a folder of what is missing.
+        for file in (app, blob):
+            if not file.is_file():
+                raise SystemExit(f"not a file: {file}")
+        self.name = f"kscript-soak-{os.getpid()}"
+        self.memory = args.memory
+        try:
+            docker("run", "-d", "--name", self.name, "--memory", f"{args.memory}m",
+                   "--memory-swap", f"{args.memory}m", "--publish", "127.0.0.1::8080",
+                   "--volume", f"{app}:/app:ro", "--volume", f"{blob}:{BLOB}:ro", args.image,
+                   "/app", *args.program, "--serve", "--listen-public", "0.0.0.0:8080",
+                   "--workers", str(args.workers), "--exec", "/usr/bin/cat")
+            address = docker("port", self.name, "8080", check=False)
+            if not address:
+                raise SystemExit("the application stopped:\n" + self.log())
+            self.address = ("127.0.0.1", int(address.splitlines()[0].rsplit(":", 1)[1]))
+            for _ in range(50):
+                if self.ask("small/1", 2):
+                    return
+                time.sleep(0.2)
+            raise SystemExit("the application does not answer:\n" + self.log())
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self):
+        docker("rm", "-f", self.name, check=False)
+
+    def log(self):
+        done = subprocess.run(["docker", "logs", "--tail", "20", self.name],
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        return done.stdout
+
+    def ask(self, path, timeout=20):
+        """Whether the request was answered."""
+        client = http.client.HTTPConnection(*self.address, timeout=timeout)
+        try:
+            client.request("GET", "/" + path)
+            answer = client.getresponse()
+            return answer.status == 200 and answer.read().startswith(b"done")
+        except (OSError, http.client.HTTPException):
+            return False
+        finally:
+            client.close()
+
+    def push(self):
+        """A WebSocket that is sent 200 KB and answers with 100 KB."""
+        try:
+            with socket.create_connection(self.address, timeout=20) as client:
+                client.sendall(UPGRADE)
+                got = 0
+                while got < 200_000:
+                    part = client.recv(65536)
+                    if not part:
+                        return False
+                    got += len(part)
+                client.sendall(b"\x81\xff" + struct.pack(">Q", 100_000) + bytes(4) + b"x" * 100_000)
+                client.sendall(b"\x88\x82" + bytes(4) + b"\x03\xe8")
+                return True
+        except OSError:
+            return False
+
+    def resident(self):
+        status = docker("exec", self.name, "cat", "/proc/1/status", check=False)
+        found = re.search(r"VmRSS:\s+(\d+) kB", status)
+        return int(found[1]) / 1024 if found else None
+
+    def killed(self):
+        state = json.loads(docker("inspect", "--format", "{{json .State}}", self.name))
+        events = docker("exec", self.name, "cat", "/sys/fs/cgroup/memory.events", check=False)
+        kills = re.search(r"oom_kill (\d+)", events)
+        return not state["Running"] or state["OOMKilled"] or bool(kills and int(kills[1]))
+
+    def peak(self):
+        peak = docker("exec", self.name, "cat", "/sys/fs/cgroup/memory.peak", check=False)
+        return int(peak) / 2**20 if peak.isdigit() else None
+
+
+def rising(samples, limit):
+    """Whether memory at rest still grows after the first third of the rounds:
+    the later half of what remains lies more than a twentieth of the limit
+    above the earlier one."""
+    settled = samples[len(samples) // 3:]
+    half = len(settled) // 2
+    if half < 2:
+        return False
+    return statistics.median(settled[half:]) - statistics.median(settled[:half]) > limit / 20
+
+
+def together(jobs):
+    threads = [threading.Thread(target=job) for job in jobs]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+
+def soak(service, rounds):
+    lost, wrong, samples = {}, {}, []
+
+    def expect(kind, answered):
+        if not answered:
+            lost[kind] = lost.get(kind, 0) + 1
+
+    def plain(number):
+        for i in range(25):
+            expect("small", service.ask(f"small/{i}"))
+        expect("slot", service.ask(f"slot/{number % 8}"))
+        expect("file", service.ask("file/0"))
+        expect("push", service.push())
+
+    def greedy(kind):
+        if service.ask(f"{kind}/9000"):
+            wrong[kind] = wrong.get(kind, 0) + 1
+
+    for number in range(rounds):
+        jobs = [lambda n=number * 4 + i: plain(n) for i in range(4)]
+        # Four at once asked for 80 MB each when this killed the process.
+        jobs += [lambda i=i: greedy(HOARDS[(number + i) % len(HOARDS)]) for i in range(4)]
+        together(jobs)
+        time.sleep(0.1)
+        if service.killed():
+            break
+        samples.append(service.resident())
+    failures = []
+    if service.killed():
+        failures.append("out of memory")
+    elif rising(samples, service.memory):
+        failures.append("memory grows")
+    if lost:
+        failures.append("requests inside their part failed")
+    if wrong:
+        failures.append("requests past the budget were answered")
+    shown = [round(x, 1) for x in samples[:: max(1, len(samples) // 10)]]
+    return {"memory": service.memory, "rounds": len(samples), "restingMb": shown,
+            "peakMb": service.peak() and round(service.peak(), 1),
+            "lost": lost, "wrong": wrong, "failures": failures}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("project").add_argument("folder", type=Path)
+    run = commands.add_parser("run")
+    run.add_argument("app", type=Path)
+    run.add_argument("program", nargs="*", help="arguments before --serve, for the VM")
+    run.add_argument("--memory", type=int, default=128, help="the container's limit in MB")
+    run.add_argument("--workers", type=int, default=4)
+    run.add_argument("--rounds", type=int, default=30)
+    run.add_argument("--image", default="debian:bookworm-slim")
+    args = parser.parse_args()
+    if args.command == "project":
+        return project(args.folder)
+    service = Service(args.app.resolve(), args)
+    try:
+        result = soak(service, args.rounds)
+        print(json.dumps(result))
+        if result["failures"]:
+            print(service.log(), file=sys.stderr)
+            return 1
+    finally:
+        service.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

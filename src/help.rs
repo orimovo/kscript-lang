@@ -101,7 +101,7 @@ pub(crate) fn topic(name: &str) -> Result<&'static str> {
 
 Memory
   --memory SIZE        Stay inside this much, such as 64MB or 2GB. The default
-                       is 80% of the container's limit, or 512MB without one
+                       is what the container leaves, or 512MB without one
 
 "#,
             "Example\n  kscript run main.kscript --gc-stats"

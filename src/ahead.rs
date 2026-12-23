@@ -78,7 +78,7 @@ struct Block {
 impl Drop for Block {
     fn drop(&mut self) {
         let state = self.state.get_mut().unwrap_or_else(|e| e.into_inner());
-        crate::memory::take(state.held);
+        crate::memory::received(state.held);
     }
 }
 
@@ -226,6 +226,8 @@ fn start(
         Pool::release(helpers);
         return;
     }
+    // The helpers free these.
+    crate::memory::sent(room.used());
     let block = Arc::new(Block {
         state: Mutex::new(State {
             next: 1,
@@ -386,7 +388,7 @@ fn collect(
                 };
                 let bytes = size(&asked, &reply);
                 state.held = state.held.saturating_sub(bytes);
-                crate::memory::take(bytes);
+                crate::memory::received(bytes);
                 // The same entry with the same values asks the same thing.
                 // Nothing else may answer it.
                 if request(name, args).as_ref() == Some(&asked) {
@@ -419,7 +421,7 @@ fn help(
     if stopped() || state.reads.contains_key(&at) || state.held + MAX_BYTES > MAX_HELD {
         return Err(STOPPED);
     }
-    if !crate::memory::reserve(MAX_BYTES) {
+    if !crate::memory::fits(MAX_BYTES) {
         return Err(STOPPED);
     }
     state.held += MAX_BYTES;
@@ -432,11 +434,10 @@ fn help(
     let mut state = block.state();
     state.held -= MAX_BYTES;
     if stopped() {
-        crate::memory::put(MAX_BYTES, 0);
         state.reads.remove(&at);
     } else {
         let bytes = size(&asked, &reply);
-        crate::memory::put(MAX_BYTES, bytes);
+        crate::memory::sent(bytes);
         state.held += bytes;
         state.reads.insert(at, Read::Done(asked, reply.clone()));
     }
@@ -450,7 +451,6 @@ impl Drop for Claim<'_> {
     fn drop(&mut self) {
         let mut state = self.0.state();
         state.held -= MAX_BYTES;
-        crate::memory::put(MAX_BYTES, 0);
         state.reads.remove(&self.1);
         drop(state);
         self.0.changed.notify_all();

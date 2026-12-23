@@ -202,14 +202,17 @@ A process has one memory budget and stays inside it. The limits on single values
 
 | Question | Rule | Checked by |
 | --- | --- | --- |
-| Size | `--memory 64MB` or `2GB` on `run`, `serve` and built programs. Without it: 80% of the container's limit (cgroup v2, then v1, the lowest one up the tree). Without a container limit: 512 MB, and never more than half of the machine. On macOS and Windows the machine is not asked, so the default there is 512 MB | `memory::tests`, `tests/memory.rs` |
-| Refused | Below 16 MB, above the container or machine, or not a whole number of MB or GB: `KS_MEMORY_BUDGET` before anything runs. A service checks its default budget at the start too. A plain script looks it up only once it has taken 8 MB | `tests/memory.rs` |
-| What counts | Every heap block of every thread, with 16 bytes for its header: values, frames, captures, temporary text and helper threads. The other 20% is for the program file, stacks and what the allocator keeps | `meter/src/lib.rs` |
+| Size | `--memory 64MB` or `2GB` on `run`, `serve` and built programs. Without it: the container's limit (cgroup v2, then v1, the lowest one up the tree) less a fifth, and less at least 12 MB. Without a container limit: 512 MB, and never more than half of the machine. On macOS and Windows the machine is not asked, so the default there is 512 MB | `memory::tests`, `tests/memory.rs` |
+| Refused | Below 16 MB (a container of 28 MB), above what the container leaves or the machine has, or not a whole number of MB or GB: `KS_MEMORY_BUDGET` before anything runs. A service checks its default budget at the start too. A plain script looks it up only once it has taken 8 MB | `tests/memory.rs` |
+| What counts | Every heap block of every thread, with 16 bytes for its header: values, frames, captures, temporary text, caches and what threads hand each other. One exact total for the process, and beside it what each run holds. The rest of the container is for the program file, stacks, programs it starts and what the allocator keeps | `meter/src/lib.rs` |
+| Between threads | A reply another thread fetched belongs to the run that takes it. What a run sends, or puts in a slot, stops being its own but still counts in the total | `tests/memory.rs` |
+| Kept slots | At most an eighth of the budget, and never more than 64 MB. They go before a run fails | `memory::tests` |
 | Shares | From the budget come 4 MB for each worker and what the program itself holds. Half of the rest is divided between the workers, and that part is always there for them. They borrow from the other half. With one worker its request can use all of it | `memory::tests` |
 | Workers | A worker with less than 1 MB guaranteed is not started. The host says so once and serves with the others | `tests/memory.rs` |
-| When | After every operation of a program, and inside those that build many values. The largest measured operation takes 2.9 MB, which is what the 4 MB are for | measured |
-| Failure | `KS_MEMORY` at the operation that asked. No `catch` sees it. That run or request ends, its memory is free again and the others go on | `tests/memory.rs` |
-| Same everywhere | The VM, `build` and `build --fast` | `tests/memory.rs` |
+| When | After every operation of a program, and inside those that build many values. One operation between two checks can take up to about 4 MB, which is what the 4 MB are for | measured |
+| Failure | `KS_MEMORY` at the operation that asked. No `catch` sees it. That run or request ends, its memory is free again and the others go on. A worker that finds no memory between two requests waits, for five seconds at most | `tests/memory.rs` |
+| Same everywhere | `build --native`, `build --fast` and the VM. A built application takes `--memory` itself and finds its container's limit without the CLI | `tests/memory.rs` |
+| Not yet | Socket input that is still arriving counts in the total, but nothing slows it down: its own limits allow 32 MB | |
 
 **Unsafe code.** Counting needs an allocator, and Rust's allocator interface is `unsafe`. It is in one crate of its own, [`meter`](../meter/src/lib.rs), which passes every call to the system allocator unchanged and never refuses one. The compiler, the runtime and the CLI still forbid unsafe code. A program built with `build` carries the same file as one module and denies unsafe code everywhere else. Changes to `meter` need an independent review.
 

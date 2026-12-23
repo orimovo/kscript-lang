@@ -58,6 +58,8 @@ impl Slot {
 
 struct Store {
     size: usize,
+    /// The most it may keep, `MAX_TOTAL` or less where memory is small.
+    most: usize,
     swept: Option<Instant>,
     slots: BTreeMap<String, Slot>,
 }
@@ -74,10 +76,19 @@ pub fn clear() {
     *store() = Store::new();
 }
 
+/// Lets go of every kept value when memory is short: each is a miss next time.
+/// Not while this thread reads one, which then stops instead.
+pub fn evict() {
+    if let Ok(mut store) = STORE.try_lock() {
+        *store = Store::new();
+    }
+}
+
 impl Store {
     const fn new() -> Self {
         Store {
             size: 0,
+            most: MAX_TOTAL,
             swept: None,
             slots: BTreeMap::new(),
         }
@@ -103,7 +114,7 @@ impl Store {
         let Some(until) = now.checked_add(age).filter(|_| size <= MAX_SLOT) else {
             return;
         };
-        if self.size + size > MAX_TOTAL
+        if self.size + size > self.most
             && self
                 .swept
                 .is_none_or(|at| now.duration_since(at) >= Duration::from_secs(1))
@@ -114,7 +125,7 @@ impl Store {
             }
             self.slots.retain(|_, found| !found.entries.is_empty());
         }
-        if self.size + size > MAX_TOTAL {
+        if self.size + size > self.most {
             return;
         }
         let found = self.slots.entry(slot.to_owned()).or_default();
@@ -165,11 +176,17 @@ pub fn call(receiver: &Val, name: &str, args: &[Val]) -> Result<Val, String> {
             if bytes.is_empty() || *value == Val::Null {
                 let mut store = store();
                 if let Some(found) = store.slots.get_mut(&**id) {
-                    let freed = found.remove(key);
+                    let freed = crate::memory::aside(|| found.remove(key));
                     store.size -= freed;
                 }
             } else {
-                store().put(id, key, bytes, Duration::from_millis(age), Instant::now());
+                // Kept beside the runs, which come first on a small server.
+                let most = MAX_TOTAL.min(crate::memory::cache());
+                crate::memory::sent(bytes.capacity());
+                let age = Duration::from_millis(age);
+                let mut store = store();
+                store.most = most;
+                crate::memory::aside(|| store.put(id, key, bytes, age, Instant::now()));
             }
             Ok(Val::Null)
         }

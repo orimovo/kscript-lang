@@ -224,7 +224,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     } else {
         r#"pub fn call(_: &crate::values::Val, _: &str, _: &[crate::values::Val]) -> Result<crate::values::Val, String> {
                 Err("KS_METHOD".into())
-            }"#
+            }
+            pub fn evict() {}"#
     };
     writeln!(source, "pub mod slots {{\n{slots}\n}}").unwrap();
     #[cfg(not(feature = "host"))]
@@ -579,7 +580,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         source.push_str("}\n");
     }
     if reads_ahead(program) {
-        source.push_str("fn resume(body:usize,pc:usize,locals:Vec<Val>){ let mut state=State::new(locals); let s=&mut state; let _memory=memory::enter(true); let _=match body {");
+        source.push_str("fn resume(body:usize,pc:usize,locals:Vec<Val>){ let _memory=memory::enter(true); let mut state=State::new(locals); let s=&mut state; let _=match body {");
         for id in 0..program.bodies.len() {
             if !marked(program, id).is_empty() {
                 write!(source, "{id}=>e{id}(s,0,pc),").unwrap();

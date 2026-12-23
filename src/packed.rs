@@ -26,11 +26,22 @@ pub enum Packed {
 pub struct Room {
     nodes: usize,
     bytes: usize,
+    all: (usize, usize),
 }
 
 impl Room {
     pub fn new(nodes: usize, bytes: usize) -> Self {
-        Room { nodes, bytes }
+        Room {
+            nodes,
+            bytes,
+            all: (nodes, bytes),
+        }
+    }
+
+    /// About what the copies take.
+    #[allow(dead_code)] // Only a block's reads need it.
+    pub fn used(&self) -> usize {
+        (self.all.0 - self.nodes) * size_of::<Packed>() + self.all.1 - self.bytes
     }
 
     fn text(&mut self, text: &str) -> Option<String> {

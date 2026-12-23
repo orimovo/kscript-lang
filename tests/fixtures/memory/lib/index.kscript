@@ -1,0 +1,11 @@
+export fn receive(): map => hostSocket({"op": "next"})
+export fn socket(o: map): map => hostSocket(o)
+export fn reply(text: string): bool => hostSend(text)
+export fn run(args: list<string>): map => hostProcess(args)
+export modifier keep<T> on fn(..): T {
+    let kept = slot.get(call.key)
+    if kept != null { return kept }
+    let value = next()
+    slot.put(call.key, value, 1h)
+    return value
+}

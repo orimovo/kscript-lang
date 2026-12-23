@@ -131,6 +131,7 @@ fn collect(
     let count = if let Some(input) = input {
         use std::io::Write;
         let mut stdin = child.stdin.take().ok_or("KS_IO")?;
+        crate::memory::sent(input.capacity());
         let tx = sender.clone();
         let hold = Arc::clone(permit);
         thread::Builder::new()
@@ -157,6 +158,8 @@ fn collect(
                 mpsc::RecvTimeoutError::Timeout => "KS_TIMEOUT",
                 mpsc::RecvTimeoutError::Disconnected => "KS_IO",
             })??;
+        // A reading thread made it.
+        crate::memory::received(text.capacity());
         if index < 2 {
             output[index] = Val::Str(text.into());
         }

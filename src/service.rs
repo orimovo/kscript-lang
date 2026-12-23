@@ -169,11 +169,17 @@ impl Channel {
         !matches!(state, Some(Ok(None)))
     }
 
+    // The writing thread frees it.
+    fn send(&self, request: Vec<u8>) -> Checked<()> {
+        crate::memory::sent(request.capacity());
+        self.requests.send(request).map_err(|_| IO)
+    }
+
     fn exchange(&self, request: Vec<u8>, deadline: Instant) -> Checked<Reply> {
         if deadline <= Instant::now() {
             return Err(TIMEOUT);
         }
-        self.requests.send(request).map_err(|_| IO)?;
+        self.send(request)?;
         self.reply(deadline)
     }
 
@@ -186,6 +192,8 @@ impl Channel {
                 mpsc::RecvTimeoutError::Timeout => TIMEOUT,
                 mpsc::RecvTimeoutError::Disconnected => IO,
             })?;
+        // The reading thread made it.
+        crate::memory::received(reply.capacity());
         decode(&reply)
     }
 
@@ -211,9 +219,7 @@ impl Channel {
     /// such operation and says so.
     fn features(&mut self, deadline: Instant) -> Checked<()> {
         if self.stops.is_none() {
-            self.requests
-                .send(frame(&["features"], &[])?)
-                .map_err(|_| IO)?;
+            self.send(frame(&["features"], &[])?)?;
             self.stops = Some(lists(&self.answer(deadline)?, WITHIN));
         }
         Ok(())
@@ -229,7 +235,7 @@ impl Channel {
             if deadline <= Instant::now() {
                 return Err(lost(TIMEOUT));
             }
-            self.requests.send(request).map_err(|_| lost(IO))?;
+            self.send(request).map_err(lost)?;
             return self.answer(deadline).map_err(lost);
         }
         // Rounded up: the provider must not end a read the host still awaits.
@@ -242,7 +248,7 @@ impl Channel {
         if deadline <= Instant::now() {
             return Err((TIMEOUT, true));
         }
-        self.requests.send(request).map_err(|_| lost(IO))?;
+        self.send(request).map_err(lost)?;
         match self.answer(deadline) {
             Err(TIMEOUT) => Err((TIMEOUT, self.cancel(&id))),
             other => other.map_err(lost),
