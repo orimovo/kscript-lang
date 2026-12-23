@@ -4,6 +4,7 @@ grows or runs out (docs/security.md, "Memory budget").
 
     python3 -B tools/soak.py project DIR      write the application, to build
     python3 -B tools/soak.py run APP          run that build as it is deployed
+    python3 -B tools/soak.py check KSCRIPT    build it every way and run each
 
 The container has the built file and nothing else to run, and no --memory: the
 application finds its limit itself. Needs Docker and a build for Linux."""
@@ -19,6 +20,7 @@ import statistics
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -26,8 +28,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = ROOT / "tests/fixtures/memory"
 BLOB = "/etc/soak-blob"
+# ubuntu:24.04, for x86-64 and ARM. Another image is a change to review.
+IMAGE = "ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09"
 # Takes more than any budget. Each must fail alone.
 HOARDS = ["lists", "bytes", "captures", "hidden", "parsed", "nested", "recursion", "gaps"]
+# What a small request may take: a wait for a worker and then a run, five
+# seconds each, beside everything else. With nothing beside it, far less.
+BUSY, CALM = 10, 1
+PAUSES = 2
 UPGRADE = ("GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
            "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: "
            + base64.b64encode(bytes(16)).decode() + "\r\n\r\n").encode()
@@ -59,7 +67,9 @@ class Service:
         try:
             docker("run", "-d", "--name", self.name, "--memory", f"{args.memory}m",
                    "--memory-swap", f"{args.memory}m", "--publish", "127.0.0.1::8080",
-                   "--volume", f"{app}:/app:ro", "--volume", f"{blob}:{BLOB}:ro", args.image,
+                   "--volume", f"{app}:/app:ro", "--volume", f"{blob}:{BLOB}:ro",
+                   # The VM needs the source as well.
+                   *(["--volume", f"{app.parent}:/site:ro"] if args.program else []), args.image,
                    "/app", *args.program, "--serve", "--listen-public", "0.0.0.0:8080",
                    # Docker gives every client one address.
                    "--socket-per-ip", "128",
@@ -68,6 +78,12 @@ class Service:
             if not address:
                 raise SystemExit("the application stopped:\n" + self.log())
             self.address = ("127.0.0.1", int(address.splitlines()[0].rsplit(":", 1)[1]))
+            # What forwards the port reads on for a client that reads nothing.
+            # Only on Linux is there a way past it.
+            inside = docker("inspect", "--format",
+                            "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", self.name)
+            if sys.platform == "linux" and inside:
+                self.address = (inside, 8080)
             for _ in range(50):
                 if self.ask("small/1", 2):
                     return
@@ -169,16 +185,33 @@ def together(jobs):
         thread.join()
 
 
+def slow_after(rounds):
+    """Whether small requests are still slow once it is over. A shared runner can
+    stop the whole container for a second, which holds up a request or two now
+    and then. A service holds up more of them, or some in many rounds."""
+    late = [sum(took > CALM for took in times) for times in rounds]
+    return (any(count > PAUSES for count in late)
+            or sum(count > 0 for count in late) > max(1, len(late) // 4)
+            or any(took > BUSY for times in rounds for took in times))
+
+
 def soak(service, rounds):
     lost, wrong, samples = {}, {}, []
+    busy, calm = [], []
 
     def expect(kind, answered):
         if not answered:
             lost[kind] = lost.get(kind, 0) + 1
 
+    def small(i, times):
+        started = time.monotonic()
+        answered = service.ask(f"small/{i}")
+        times.append(time.monotonic() - started)
+        expect("small", answered)
+
     def plain(number):
         for i in range(25):
-            expect("small", service.ask(f"small/{i}"))
+            small(i, busy)
         expect("slot", service.ask(f"slot/{number % 8}"))
         expect("file", service.ask("file/0"))
         expect("push", service.push())
@@ -205,6 +238,11 @@ def soak(service, rounds):
             thread.join()
         # Whoever left with a message unfinished is noticed after a second.
         time.sleep(1.5)
+        # It is as quick as before.
+        after = []
+        for i in range(25):
+            small(i, after)
+        calm.append(after)
         # Many small blocks, on each worker in turn, well inside its part.
         for _ in range(4):
             expect("rows", service.ask(f"rows/{service.memory * 20 // 128}"))
@@ -223,10 +261,61 @@ def soak(service, rounds):
         failures.append("requests inside their part failed")
     if wrong:
         failures.append("requests past the budget were answered")
+    slowest = {"busy": round(max(busy), 2), "calm": round(max(map(max, calm), default=0), 2)}
+    if slowest["busy"] > BUSY:
+        failures.append("small requests waited too long")
+    if slow_after(calm):
+        failures.append("small requests are still slow afterwards")
     shown = [round(x, 1) for x in samples[:: max(1, len(samples) // 10)]]
     return {"memory": service.memory, "rounds": len(samples), "restingMb": shown,
             "peakMb": service.peak() and round(service.peak(), 1),
-            "lost": lost, "wrong": wrong, "failures": failures}
+            "slowestSmall": slowest, "lost": lost, "wrong": wrong, "failures": failures}
+
+
+# A container this small has no room for a mistake. The larger one has room for
+# memory that grows slowly, which shows after more rounds.
+CHECKS = [("native", 28, 12), ("fast", 28, 12), ("static", 28, 12), ("fast", 128, 24),
+          ("static", 128, 24), ("vm", 128, 12)]
+STATIC = "x86_64-unknown-linux-musl"
+
+
+def check(args):
+    kinds = {"native": ["--native"], "fast": ["--fast"], "static": ["--fast", "--target", STATIC]}
+    failed = False
+    with tempfile.TemporaryDirectory() as folder:
+        folder = Path(folder).resolve()
+        project(folder)
+        shutil.copy(args.kscript, folder / "vm")
+
+        def kscript(*command):
+            subprocess.run([folder / "vm", *command], cwd=folder, check=True)
+
+        kscript("lock", "main.kscript")
+        for kind, flags in kinds.items():
+            if kind in args.kinds:
+                kscript("build", "main.kscript", "--out", kind, *flags)
+        for kind, memory, rounds in CHECKS:
+            if kind not in args.kinds:
+                continue
+            program = ["run", "/site/main.kscript"] if kind == "vm" else []
+            print(f"{kind}, {memory} MB", flush=True)
+            failed |= start(argparse.Namespace(
+                app=folder / kind, program=program, memory=memory, workers=args.workers,
+                rounds=rounds, image=args.image))
+    return failed
+
+
+def start(args):
+    """Whether the application failed."""
+    service = Service(args.app.resolve(), args)
+    try:
+        result = soak(service, args.rounds)
+        print(json.dumps(result), flush=True)
+        if result["failures"]:
+            print(service.log(), file=sys.stderr)
+        return bool(result["failures"])
+    finally:
+        service.close()
 
 
 def main():
@@ -237,21 +326,18 @@ def main():
     run.add_argument("app", type=Path)
     run.add_argument("program", nargs="*", help="arguments before --serve, for the VM")
     run.add_argument("--memory", type=int, default=128, help="the container's limit in MB")
-    run.add_argument("--workers", type=int, default=4)
     run.add_argument("--rounds", type=int, default=30)
-    run.add_argument("--image", default="debian:bookworm-slim")
+    every = commands.add_parser("check")
+    every.add_argument("kscript", type=Path)
+    every.add_argument("--kinds", default="native,fast,static,vm", type=lambda s: s.split(","))
+    for command in (run, every):
+        command.add_argument("--workers", type=int, default=4)
+        # No older than the system that builds: the application may need its libc.
+        command.add_argument("--image", default=IMAGE)
     args = parser.parse_args()
     if args.command == "project":
         return project(args.folder)
-    service = Service(args.app.resolve(), args)
-    try:
-        result = soak(service, args.rounds)
-        print(json.dumps(result))
-        if result["failures"]:
-            print(service.log(), file=sys.stderr)
-            return 1
-    finally:
-        service.close()
+    return check(args) if args.command == "check" else start(args)
 
 
 if __name__ == "__main__":
