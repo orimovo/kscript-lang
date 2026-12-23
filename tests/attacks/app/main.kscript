@@ -1,0 +1,20 @@
+import "kscript/socket" as socket
+import "./site.kscript" as site
+
+const origin: string = "https://site.example.test"
+
+fn upgrade(request: socket.Upgrade) {
+    if request.path != "/echo" {
+        socket.refuse(404)
+        return
+    }
+    socket.accept(maxMessage: 1024, origins: [origin])
+}
+
+let event = socket.receive()
+if event.kind == "http" {
+    let request = socket.upgrade(event)
+    if request == null { site.serve() } else { upgrade(request) }
+} else if event.kind == "message" {
+    socket.send(event.socket, "echo:{event.data.length}")
+}
