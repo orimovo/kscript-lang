@@ -180,7 +180,14 @@ jobs:
       - run: ${{ env.BUILD }} cargo build --locked --release --no-default-features
       - name: Rehearse unsigned production preview
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/preview.py
+      - name: Build and package static production as a release does
+        if: runner.os == 'Linux'
+        run: |
+          target=x86_64-unknown-linux-musl
+          $BUILD cargo build --locked --release --no-default-features --bin kscript --target "$target"
+          $BUILD python3 -B tools/dist.py --bin-dir "target/$target/release" --output dist --production --target "$target"
       - name: Package production
+        if: runner.os != 'Linux'
         run: ${{ env.BUILD }} ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/dist.py --bin-dir target/release --output dist --production
       - name: Keep the minimal CLI for the attack suite
         shell: bash
