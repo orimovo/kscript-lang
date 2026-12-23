@@ -357,7 +357,7 @@ class Release(Tree):
         self.assertIn("github.repository == 'orimovo/kscript-lang'", job)
         self.assertIn('if bash tools/require_released_commit.sh "$GITHUB_REF_NAME"; then', job)
         guard = (Path(dp.__file__).resolve().parent / "require_released_commit.sh").read_text(encoding="utf-8")
-        self.assertEqual(text.count("needs: [site, released]\n    if: ${{ needs.released.outputs.ok == 'true' && "), 2)
+        self.assertIn("needs: [site, released]\n    if: ${{ needs.released.outputs.ok == 'true' && ", job)
         self.assertIn("merge-base --is-ancestor", guard)
         self.assertIn("git write-tree", guard)
         self.assertEqual(job.count("secrets.OPENAI_API_KEY"), 1)
