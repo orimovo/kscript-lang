@@ -173,7 +173,7 @@ Independent review of `src/command_env.rs` and `execute`. Static plus a scratch 
 | --- | --- | --- |
 | F1 a granted name can be sent anywhere the executable reaches | Medium, design | Plan must declare names in `values` (`declares`), `--plan` shows `passEnv`, docs say use a dedicated variable. Residual: the grant is per name, not per position |
 | F2 no list of needed names | Medium | `passEnv` in the plan output |
-| F3 a `file` secret survives a kill (`panic = "abort"`, signals) | Medium | Next run sweeps our `kscript-<pid>-<hex>` folders older than 10 minutes. Residual: up to 10 minutes on disk after a kill |
+| F3 a `file` secret survives a kill (`panic = "abort"`, signals) | Medium | Next run sweeps our `kscript-<pid>-<hex>` folders older than 20 minutes. Residual: up to 20 minutes on disk after a kill |
 | F4 unbounded expansion | Low | 1 MiB cap, unit test |
 | F5 values in argv visible via `ps` | Low | Documented: secrets go in `file` or `input` |
 | F6 file written before later checks | Low | Open, removed by Drop. Final newline documented |
@@ -319,6 +319,22 @@ Not reviewed: PostgreSQL, Linux and Windows, concurrent `link` calls, the real w
 | Checking many models with 32-part fields grows faster than their number: 21.7 s for 800, debug build | Open |
 
 Not reviewed: PostgreSQL, Linux and Windows, release builds of the CLI, the real web library, MCP and `describe` output.
+
+## 23 December · deploy plans with steps, `kscript/server` 0.3.0 and the site's deploy job (independent review done)
+
+Paired branches `feat/deploy-provider-powers` (here) and `feat/deploy-container-sites` (kscript-libraries). The reviewer ran the CLI, and the receiver with a fake Docker and some throwaway containers. No critical or high finding. It found no way past `--exec` or `--pass-env` and no Dockerfile, Compose or marker injection.
+
+| Finding | Severity | Resolution |
+| --- | --- | --- |
+| S1 a key without `--name` could use every version 2 policy | Medium | Refused. Test in `stack.py` |
+| S2 a branch can carry its own workflow and ask for the environment's secrets | Medium | **Owner**: [environment limits](site/README.md#package-and-host). Nothing in the repository can stop it |
+| S3 the workflow's push token went to the server | Medium | Not sent. The server has a read-only login of its own |
+| S4 to S6 recovery lost containers after a crash, stopped at the first error, or used the new settings | Medium | Moves are recorded before they happen, each is tried, a release keeps its settings. Tests in `stack.py` |
+| S7 an upload key can swap a folder below its own for a link that Docker later mounts | Medium | Documented: mount the upload folder itself, limit the key with `rrsync -munge`. **Open** as a check |
+| S8 a bad `files` entry or a NUL in a later step surfaced after earlier steps ran | Low | Checked first. `tests/deploy_steps.rs` |
+| S9 to S11, S14 `--rm` containers, tasks that outlive their time, an unapproved image in the history, credential helpers | Low | Fixed. Tests in `stack.py` for all but the helpers |
+| S12 the plan check of `kscript/run` is only a sanity check | Low | Said so in the code. The lock and `--exec` are the limit |
+| S13 `rrsync` doubles an absolute path | Low | `Upload(restricted: true)`. Checked with the real `rrsync` 3.5.0 |
 
 ### MEMORY-1 · Memory budget and connections, security review · Open
 
