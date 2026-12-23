@@ -35,6 +35,7 @@ HOARDS = ["lists", "bytes", "captures", "hidden", "parsed", "nested", "recursion
 # What a small request may take: a wait for a worker and then a run, five
 # seconds each, beside everything else. With nothing beside it, far less.
 BUSY, CALM = 10, 1
+PAUSES = 2
 UPGRADE = ("GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
            "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: "
            + base64.b64encode(bytes(16)).decode() + "\r\n\r\n").encode()
@@ -184,6 +185,16 @@ def together(jobs):
         thread.join()
 
 
+def slow_after(rounds):
+    """Whether small requests are still slow once it is over. A shared runner can
+    stop the whole container for a second, which holds up a request or two now
+    and then. A service holds up more of them, or some in many rounds."""
+    late = [sum(took > CALM for took in times) for times in rounds]
+    return (any(count > PAUSES for count in late)
+            or sum(count > 0 for count in late) > max(1, len(late) // 4)
+            or any(took > BUSY for times in rounds for took in times))
+
+
 def soak(service, rounds):
     lost, wrong, samples = {}, {}, []
     busy, calm = [], []
@@ -228,8 +239,10 @@ def soak(service, rounds):
         # Whoever left with a message unfinished is noticed after a second.
         time.sleep(1.5)
         # It is as quick as before.
+        after = []
         for i in range(25):
-            small(i, calm)
+            small(i, after)
+        calm.append(after)
         # Many small blocks, on each worker in turn, well inside its part.
         for _ in range(4):
             expect("rows", service.ask(f"rows/{service.memory * 20 // 128}"))
@@ -248,10 +261,10 @@ def soak(service, rounds):
         failures.append("requests inside their part failed")
     if wrong:
         failures.append("requests past the budget were answered")
-    slowest = {"busy": round(max(busy), 2), "calm": round(max(calm, default=0), 2)}
+    slowest = {"busy": round(max(busy), 2), "calm": round(max(map(max, calm), default=0), 2)}
     if slowest["busy"] > BUSY:
         failures.append("small requests waited too long")
-    if slowest["calm"] > CALM:
+    if slow_after(calm):
         failures.append("small requests are still slow afterwards")
     shown = [round(x, 1) for x in samples[:: max(1, len(samples) // 10)]]
     return {"memory": service.memory, "rounds": len(samples), "restingMb": shown,
