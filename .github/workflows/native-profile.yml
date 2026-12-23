@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ["build syscalls", "serve", "instructions", "allocations", "workers", "sizes"]
+        part: ["libc"]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:

@@ -170,3 +170,23 @@ if "workers" in PARTS:
                     with Server(W / "app-lto", workers, pin=pins[0]) as s:
                         r = s.load("html", clients, 200, 8000, pin=pins[1]); r.update(s.peak()); runs.append(r)
                 note(f"workers {label} w{workers} c{clients}", {k: round(st.median(x[k] for x in runs), 1) for k in ("rps", "p50Us", "p95Us", "p99Us", "serverCpuUs", "VmHWM", "RssAnon")} | {"errors": sum(x["errors"] for x in runs), "firstError": next((x["firstError"] for x in runs if x["firstError"]), "")})
+
+if "libc" in PARTS:
+    # The same source with musl's allocator and with glibc's.
+    n = os.cpu_count(); half = max(1, n // 2)
+    rustc(W / "whole.rs", W / "musl", []); rustc(W / "whole.rs", W / "glibc", [], musl=False)
+    note("libc bytes", {a: (W / a).stat().st_size for a in ("musl", "glibc")})
+    for label, pins in (("shared", (None, None)), ("split", (f"0-{half - 1}", f"{half}-{n - 1}"))):
+        for app in ("musl", "glibc"):
+            for w in (1, 2, 4, 8):
+                for c in (1, 4, 16, 64):
+                    r = []
+                    for _ in range(5):
+                        with Server(W / app, w, pin=pins[0]) as s: r.append(s.load("html", c, 200, 10000, pin=pins[1]) | s.peak())
+                    note(f"libc {label} {app} w{w} c{c}", {k: round(st.median(x[k] for x in r), 1) for k in ("rps", "p50Us", "p99Us", "serverCpuUs", "userTicks", "sysTicks", "VmHWM")} | {"errors": sum(x["errors"] for x in r)})
+    for app in ("musl", "glibc"):
+        for w in (1, 2, 4):
+            f = W / "s.out"
+            with Server(W / app, w, wrap=["strace", "-f", "-c", "-o", str(f)]) as s:
+                s.load("html", 8, 0, 2000); k = sp.check_output(["pgrep", "-P", str(s.p.pid)], text=True).split(); os.kill(int(k[0]), 15); s.p.wait(20)
+            note(f"libc syscalls {app} w{w}", {m[2]: int(m[1]) / 2000 for m in re.finditer(r"^\s*[\d.]+\s+[\d.]+\s+\d+\s+(\d+)\s+(?:\d+\s+)?(\w+)$", f.read_text(), re.M) if int(m[1]) > 200 and m[2] != "total"})
