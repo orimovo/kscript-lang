@@ -602,25 +602,26 @@ mod service {
         assert!(source.contains(route));
         fs::write(&main, source.replace(route, &endless)).unwrap();
         assert!(site.cli(&["lock", "main.kscript"]).status.success());
-        for program in programs(&site) {
-            let mut server = serve(&site, &program, &["--workers", "2"]);
+        let built = programs(&site);
+        for program in &built {
+            let mut server = serve(&site, program, &["--workers", "2"]);
             for _ in 0..6 {
                 let reply = ask(&server, "endless/1");
                 assert!(reply.starts_with("HTTP/1.1 500 "), "{program:?} {reply}");
             }
-            works(&server, &program, "small/1");
+            works(&server, program, "small/1");
             assert!(server.0.try_wait().unwrap().is_none());
         }
         // At the smallest budget what they leave behind is a small part of it.
         #[cfg(target_os = "linux")]
-        for program in programs(&site) {
-            let server = serve(&site, &program, &["--memory", "16MB"]);
-            works(&server, &program, "small/1");
+        for program in &built {
+            let server = serve(&site, program, &["--memory", "16MB"]);
+            works(&server, program, "small/1");
             let before = resident(&server);
             for _ in 0..4 {
                 ask(&server, "endless/1");
             }
-            works(&server, &program, "small/1");
+            works(&server, program, "small/1");
             let grown = resident(&server) - before;
             assert!(grown < 6 << 10, "{program:?} {grown} KiB");
         }
