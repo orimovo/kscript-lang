@@ -238,6 +238,9 @@ mod host {
     const LIBRARY: &str = "export fn unused(): int => 1
 export fn text(name: string): string => hostRead(name)
 export fn send(data: string): string => hostExchange(data, \"\")
+export fn start(args: list<string>): any => hostProcess(args)
+export fn ask(fields: list<string>): any => hostService(fields)
+export fn next(): any => hostSocket({ op: \"next\" })
 export fn work(n: int): int {
     var total = 0
     for i in 0..n { total += [i].length }
@@ -259,7 +262,7 @@ export fn both(): string {
                 ),
                 (
                     "kscript.json",
-                    r#"{"schemaVersion":1,"dependencies":{"acme/lib":{"path":"lib","host":["read","connect"]}}}"#,
+                    r#"{"schemaVersion":1,"dependencies":{"acme/lib":{"path":"lib","host":["read","connect","exec","service","listen"]}}}"#,
                 ),
                 (
                     "lib/kscript.json",
@@ -303,14 +306,19 @@ export fn both(): string {
     fn unused_host_calls_leave_flags_and_budgets_as_they_were() {
         let project = project("budgets", "echo lib.work(2000)\n");
         let source = project.rust();
-        for name in ["text", "send", "both", "unused"] {
+        for name in ["text", "send", "start", "ask", "next", "both", "unused"] {
             let body = format!("fn f{}(", project.number(name));
             assert!(!source.contains(&body), "{name}");
         }
+        let program = project.0.join(format!("app{EXE_SUFFIX}"));
+        let program = program.to_str().unwrap();
         for args in [
             &[][..],
             &["--read", "data"],
             &["--connect", "127.0.0.1:1"],
+            &["--exec", program],
+            &["--service", program],
+            &["--public", "data"],
             &["--deadline", "60", "--steps", "1000000"],
             &["--memory", "64MB"],
         ] {
@@ -321,6 +329,10 @@ export fn both(): string {
             (&["--deadline", "60", "--steps", "100"][..], "KS_STEP_LIMIT"),
             (&["--steps", "100"], "KS_GRANT"),
             (&["--unknown", "1"], "KS_GRANT"),
+            (&["--exec", "missing"], "KS_"),
+            (&["--service", "missing"], "KS_"),
+            (&["--connect", "nowhere"], "KS_"),
+            (&["--public", "missing"], "KS_"),
             (&["--read", "missing"], "KS_"),
             (&["--memory", "1KB"], "KS_"),
         ] {
