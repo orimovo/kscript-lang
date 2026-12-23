@@ -380,7 +380,7 @@ mod service {
             });
             // What never fits is not worth another try.
             let reply = ask(&server, "captures/9000");
-            assert!(reply.starts_with("HTTP/1.1 500 "), "{program:?}");
+            assert!(reply.starts_with("HTTP/1.1 500 "), "{program:?} {reply}");
         }
     }
 
