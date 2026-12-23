@@ -258,6 +258,11 @@ fn an_action_is_refused_outside_a_component_and_its_word_stays_free() {
             ("KS_SIGNATURE".into(), member.into()),
             "{library}"
         );
+        // Only a view starts with `let` lines.
+        let source = format!(
+            "import './{library}.kscript' as thing\nthing Book {{\n    let a = 1\n    fn {member}() => \"x\"\n}}\n"
+        );
+        assert_eq!(p.refused(&source).0, "KS_CALL", "{library}");
     }
     let field = "import './component.kscript' as component\ncomponent Log {\n    action: string\n    fn set(action: string) => {action: action}\n}\nlet s: Log = {action: \"a\"}\necho Log.set(s, \"b\").action\n";
     assert_eq!(p.output(field), "b");

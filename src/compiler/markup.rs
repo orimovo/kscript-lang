@@ -26,13 +26,13 @@ impl Compiler<'_, '_> {
             let owner = modules[self.module].imports.get(alias).copied();
             let page = owner.and_then(|owner| {
                 let id = *self.cx.names[owner].get("page")?;
+                self.check_access(owner, id, at).ok()?;
                 let function = self.cx.functions[id - 1].1;
                 let [page, head, body] = function.params.as_slice() else {
                     return None;
                 };
                 let html = [Some(&*head.ty), Some(&*body.ty), function.result.as_deref()];
-                html.iter()
-                    .all(|ty| *ty == Some("Html"))
+                (function.generic.is_none() && html.iter().all(|ty| *ty == Some("Html")))
                     .then_some((owner, &*page.ty))
             });
             let Some((owner, page)) = page else {

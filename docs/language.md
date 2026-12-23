@@ -2042,9 +2042,9 @@ view Site(title: string, theme: string?, content: view.Html) {
 | --- | --- |
 | The value | Any expression of the library's own `Page` type: `view.Page(…)`, `<k:page p>` or a call. A `map`, `any` or nullable value is `KS_TYPE`, and an unknown field is `KS_LABEL`. It is read before the page, so it sees `let` lines but no `<k:let>` of the page |
 | Position | Once, around everything. Not with `<k:layout>` in the same view, and not in a component |
-| `<head>` | Optional, first, without attributes. It holds only `link`, `meta`, `script`, `style`, `noscript` and `template`, with their usual slots, and `k:` tags. A `<k:let>` in it stays in it |
+| `<head>` | Optional, first, without attributes. It holds only `link`, `meta`, `script`, `style`, `noscript` and `template`, with the usual slots in their attributes, and `k:` tags. Text is `KS_VIEW`, a `{html}` slot and text in `<k:raw>` included: a browser would start the body there. A `<k:let>` in it stays in it |
 | `<body …>` | Optional, around everything after the head. Write it for its attributes, which keep their usual slots. Without it a plain `<body>` is written |
-| Written by hand in the page | `KS_VIEW` for a doctype, `html`, `title`, `base`, a charset, `viewport`, `description`, canonical or `hreflang` link, `og:type`, `og:title`, `og:description`, `og:url`, `og:image`, `og:locale`, `og:locale:alternate` or `twitter:card`, in `<k:raw>` too. An svg keeps its own `title`. Tags inside an `{html}` value are not seen |
+| Written by hand in the page | `KS_VIEW` for a doctype, `html`, `title`, `base`, a charset, `viewport`, `description`, canonical or `hreflang` link, `og:type`, `og:title`, `og:description`, `og:url`, `og:image`, `og:locale`, `og:locale:alternate` or `twitter:card`, in `<k:raw>` too. So that none hides, `rel`, `name`, `property` and `http-equiv` of a `link` or `meta` hold no `&`. An svg keeps its own `title`. Tags inside an `{html}` value are not seen |
 
 The compiler writes no tag itself: it calls `view.page(value, head, body)`. The [`kscript/view` guide](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-view/README.md#the-document-of-a-page) lists the fields and what each writes.
 

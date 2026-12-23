@@ -370,11 +370,18 @@ Paired branches `feat/deploy-provider-powers` (here) and `feat/deploy-container-
 | The stack of deep calls stayed with a small process | Fixed: `stacks_take_a_small_part_of_a_small_budget`, `calls_without_end_fail_only_their_request` |
 | Requests that waited for memory could keep every worker from small ones | Fixed: `a_wait_for_memory_does_not_keep_the_last_worker` |
 
-### PAGE-1 · `<k:page>` and `let` lines in views, security review · Open
+### PAGE-1 · `<k:page>` and `let` lines in views, security review · Done
 
-23 December · Compiler maintainers. An independent review is due before either is merged. Start with [the rules](docs/language.md#the-document-of-a-page) and [the guard](docs/security.md#html-from-view-declarations).
+23 December · Compiler maintainers. The independent review passed kscript-lang #293 and #294 and kscript-libraries #140, with three low findings, all fixed. See [the rules](docs/language.md#the-document-of-a-page) and [the guard](docs/security.md#html-from-view-declarations).
 
-| To review | Where |
+| Finding | State |
+| --- | --- |
+| Text, a slot or `<k:raw>` text in `<head>` made a browser start the body there | Fixed, with other end tags and `noscript` text: `a_page_is_the_whole_view_and_its_parts_come_once` |
+| A character reference hid a tag from the duplicate check | Fixed: the same test |
+| `page` was not checked for access or generics like the escapers | Fixed: `the_value_of_a_page_is_the_librarys_page` |
+| `let` first in another library's block had no test | Pinned: `an_action_is_refused_outside_a_component_and_its_word_stays_free` |
+
+| Reviewed | Where |
 | --- | --- |
 | The library joins the document as text in the module that owns `Html` | `page` in `kscript/view`, `tests/view_page.py` in kscript-libraries |
 | `head` and `body` cannot end early, repeat or sit in a branch | `document` in `src/views.rs`, `a_page_is_the_whole_view_and_its_parts_come_once` |

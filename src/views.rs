@@ -655,6 +655,7 @@ impl Scan<'_> {
 
     /// A slot in element text.
     fn unit(&mut self, at: usize) -> Result<usize, Bad> {
+        self.head_text(at, at + 1)?;
         // Markup built elsewhere could hold what a select refuses, so here a
         // slot is escaped and `Html` is a type error.
         let site = if self.select {
@@ -917,8 +918,10 @@ impl Scan<'_> {
         };
         let mut next = 0;
         while let Some(found) = masked[next..].find('<') {
+            body.head_text(next, next + found)?;
             next = body.element(next + found)?;
         }
+        body.head_text(next, masked.len())?;
         if body.foreign != self.foreign
             || body.select != self.select
             || body.submit != self.submit
@@ -1034,6 +1037,14 @@ impl Scan<'_> {
                 if source[at + 2..next - 1].contains(['"', '\'', '<']) {
                     return Err(self.reject("An end tag holds only its name", at, next));
                 }
+                // `</br>` would start the body too.
+                if self.page == Document::Head
+                    && !["script", "style", "noscript", "template"]
+                        .iter()
+                        .any(|name| closes(source, at, name))
+                {
+                    return Err(self.reject("This element does not belong in head", at, next));
+                }
                 for name in ["svg", "math"] {
                     if closes(source, at, name)
                         && self.foreign.last().is_some_and(|open| open == name)
@@ -1054,6 +1065,7 @@ impl Scan<'_> {
             return Ok(next);
         }
         if !rest[1..].starts_with(|c: char| c.is_ascii_alphabetic()) {
+            self.head_text(at, at + 1)?;
             return Ok(at + 1);
         }
         let outer = self.submit;
@@ -1127,6 +1139,16 @@ impl Scan<'_> {
     #[inline(never)]
     fn page_blank(&self, at: usize) -> bool {
         !self.raw && self.blocks.len() == 1 && self.source[self.page_from..at].trim().is_empty()
+    }
+
+    /// A browser starts the body at the first text in a `<head>`.
+    #[inline(never)]
+    fn head_text(&self, from: usize, to: usize) -> Result<(), Bad> {
+        let text = &self.source[from..to];
+        if self.page == Document::Head && !text.bytes().all(blank) {
+            return Err(self.reject("Text does not belong in head", from, to));
+        }
+        Ok(())
     }
 
     /// The parts of a `k:page` that a view may write once, and what the library
@@ -1204,6 +1226,7 @@ impl Scan<'_> {
     /// takes no slot.
     fn noscript(&mut self, mut at: usize, to: usize) -> Result<(), Bad> {
         while let Some(found) = self.source[at..to].find('<') {
+            self.head_text(at, at + found)?;
             at += found;
             let rest = &self.source[at..to];
             let next = if let Some(name) = rest.strip_prefix("</") {
@@ -1468,6 +1491,14 @@ impl Scan<'_> {
                     value.1 = at;
                 }
                 None => {}
+            }
+            // A browser would read a reference as the character it names.
+            if self.page != Document::Absent
+                && (name == "meta" && listed("name property http-equiv", &attribute)
+                    || name == "link" && attribute == "rel")
+                && source[value.0..value.1].contains('&')
+            {
+                return Err(self.reject("Write this value without &", from, at));
             }
             if self.page != Document::Absent && self.writes(&name, &attribute, value) {
                 return Err(self.reject("k:page writes this from its value", from, at));
@@ -1849,6 +1880,7 @@ impl Scan<'_> {
         let mut at = 0;
         while at < bytes.len() {
             if bytes[at] == b'\\' && bytes.get(at + 1) == Some(&b'{') {
+                self.head_text(at, at + 2)?;
                 at += 2;
             } else if opens(source, at) {
                 at = self.unit(at)?;
@@ -1858,10 +1890,7 @@ impl Scan<'_> {
                 at = self.markup(at)?;
             } else {
                 let c = source[at..].chars().next().unwrap_or(' ');
-                // A browser would start the body here.
-                if self.page == Document::Head && !c.is_ascii_whitespace() {
-                    return Err(self.reject("Text does not belong in head", at, at + c.len_utf8()));
-                }
+                self.head_text(at, at + c.len_utf8())?;
                 at += c.len_utf8();
             }
         }
