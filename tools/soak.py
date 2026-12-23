@@ -32,6 +32,9 @@ BLOB = "/etc/soak-blob"
 IMAGE = "ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09"
 # Takes more than any budget. Each must fail alone.
 HOARDS = ["lists", "bytes", "captures", "hidden", "parsed", "nested", "recursion", "gaps"]
+# What a small request may take: a wait for a worker and then a run, five
+# seconds each, beside everything else. With nothing beside it, far less.
+BUSY, CALM = 10, 1
 UPGRADE = ("GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
            "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: "
            + base64.b64encode(bytes(16)).decode() + "\r\n\r\n").encode()
@@ -74,6 +77,12 @@ class Service:
             if not address:
                 raise SystemExit("the application stopped:\n" + self.log())
             self.address = ("127.0.0.1", int(address.splitlines()[0].rsplit(":", 1)[1]))
+            # What forwards the port reads on for a client that reads nothing.
+            # Only on Linux is there a way past it.
+            inside = docker("inspect", "--format",
+                            "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", self.name)
+            if sys.platform == "linux" and inside:
+                self.address = (inside, 8080)
             for _ in range(50):
                 if self.ask("small/1", 2):
                     return
@@ -177,14 +186,21 @@ def together(jobs):
 
 def soak(service, rounds):
     lost, wrong, samples = {}, {}, []
+    busy, calm = [], []
 
     def expect(kind, answered):
         if not answered:
             lost[kind] = lost.get(kind, 0) + 1
 
+    def small(i, times):
+        started = time.monotonic()
+        answered = service.ask(f"small/{i}")
+        times.append(time.monotonic() - started)
+        expect("small", answered)
+
     def plain(number):
         for i in range(25):
-            expect("small", service.ask(f"small/{i}"))
+            small(i, busy)
         expect("slot", service.ask(f"slot/{number % 8}"))
         expect("file", service.ask("file/0"))
         expect("push", service.push())
@@ -211,6 +227,9 @@ def soak(service, rounds):
             thread.join()
         # Whoever left with a message unfinished is noticed after a second.
         time.sleep(1.5)
+        # It is as quick as before.
+        for i in range(25):
+            small(i, calm)
         # Many small blocks, on each worker in turn, well inside its part.
         for _ in range(4):
             expect("rows", service.ask(f"rows/{service.memory * 20 // 128}"))
@@ -229,10 +248,15 @@ def soak(service, rounds):
         failures.append("requests inside their part failed")
     if wrong:
         failures.append("requests past the budget were answered")
+    slowest = {"busy": round(max(busy), 2), "calm": round(max(calm, default=0), 2)}
+    if slowest["busy"] > BUSY:
+        failures.append("small requests waited too long")
+    if slowest["calm"] > CALM:
+        failures.append("small requests are still slow afterwards")
     shown = [round(x, 1) for x in samples[:: max(1, len(samples) // 10)]]
     return {"memory": service.memory, "rounds": len(samples), "restingMb": shown,
             "peakMb": service.peak() and round(service.peak(), 1),
-            "lost": lost, "wrong": wrong, "failures": failures}
+            "slowestSmall": slowest, "lost": lost, "wrong": wrong, "failures": failures}
 
 
 # A container this small has no room for a mistake. The larger one has room for
