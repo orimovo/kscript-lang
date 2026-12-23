@@ -44,6 +44,10 @@ impl Transport for Memory {
     fn close(&mut self) {
         self.0.lock().unwrap().server_closed = true;
     }
+
+    fn waiting(&self) -> bool {
+        !self.0.lock().unwrap().to_server.is_empty()
+    }
 }
 
 /// The host under test, with its own clock.

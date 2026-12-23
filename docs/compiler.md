@@ -69,7 +69,7 @@ flowchart LR
     G --> H["Last reference released at exit"]
 ```
 
-The compiler emits `Clear(start, end)` for dead local slots at block and loop exits, including `break` and `continue`. Calls release their frames on return. Program termination and checked failures drop the remaining stack and frames. The [scope tests](../tests/scope.rs) verify that outer aliases survive. Live top-level bindings may stay allocated until the script ends. The compiler does not yet compute the last use of each variable within a block.
+The compiler emits `Clear(start, end)` for dead local slots at block and loop exits, including `break` and `continue`. Calls release their frames on return. Program termination and checked failures drop the remaining stack and frames. The [scope tests](../tests/scope.rs) verify that outer aliases survive. Live top-level bindings may stay allocated until the script ends. The compiler does not yet compute the last use of each variable within a block. At most 256 calls nest. In a `--native` build they also end with `KS_RESOURCE_LIMIT` once they fill 8 MiB of a 16 MiB stack, which every thread that runs a program has.
 
 [Block methods](language.md#library-defined-contracts) compile to separate bodies. `Attach` stores a body reference and snapshots of the locals it reads on the completed map handle. `Invoke` checks the execution identity, selects the body by contract signature and restores its captured slots in a fresh frame. The VM and generated Rust share the same [runtime checks](../src/runtime.rs). Captures retain shared collection handles until the last callback reference drops. An execution permits 65,536 live methods and captured slots combined. Capture traversal has a depth limit of 64 and a work limit of 65,536 per attachment.
 
