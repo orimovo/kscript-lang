@@ -2,6 +2,9 @@
 use crate::gc::Shared;
 use crate::values::{JOIN_BYTES, MAX_BYTES, Text, TextOutput, Val, copy_fragment, ordered};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 pub const LIMIT: &str = "KS_RESOURCE_LIMIT";
 pub const STEPS: usize = 50_000_000;
@@ -55,14 +58,107 @@ pub fn optional_field(value: Val, key: &str) -> Result<Val, String> {
         _ => value.field(key),
     }
 }
-pub fn echo(out: &mut String, v: Val) -> Result<(), String> {
-    let text = v.masked_text()?;
-    if out.len() + text.len() + 1 > MAX_BYTES {
-        return Err(LIMIT.into());
+
+/// What happens to the text a program prints.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Printing {
+    /// Whoever runs the program takes it. More than `MAX_BYTES` is an error.
+    Held,
+    /// It goes to standard output while the program runs.
+    Live,
+    /// The last `MAX_BYTES` are kept, for a result that is one document.
+    #[allow(dead_code)]
+    Last,
+}
+
+static PRINTING: Mutex<Printing> = Mutex::new(Printing::Held);
+
+/// Decides for every run of this process, before the first.
+pub fn printing(how: Printing) {
+    *PRINTING.lock().unwrap_or_else(PoisonError::into_inner) = how;
+}
+
+/// How much is written at once, and for how long a line can wait for others.
+const PIECE: usize = 8 * 1024;
+const PAUSE: Duration = Duration::from_millis(50);
+
+pub struct Output {
+    pub text: String,
+    how: Printing,
+    /// When it was last written.
+    at: Instant,
+    /// The bytes that are no longer in `text`.
+    omitted: usize,
+}
+
+impl Output {
+    pub fn held() -> Self {
+        Output {
+            text: String::new(),
+            how: Printing::Held,
+            at: Instant::now(),
+            omitted: 0,
+        }
     }
-    out.push_str(&text);
-    out.push('\n');
-    Ok(())
+
+    /// As this process prints. Not for work done ahead, which may be undone.
+    pub fn new() -> Self {
+        Output {
+            how: *PRINTING.lock().unwrap_or_else(PoisonError::into_inner),
+            ..Output::held()
+        }
+    }
+
+    pub fn echo(&mut self, v: Val) -> Result<(), String> {
+        let text = v.masked_text()?;
+        if self.how == Printing::Held && self.text.len() + text.len() + 1 > MAX_BYTES {
+            return Err(LIMIT.into());
+        }
+        self.text.push_str(&text);
+        self.text.push('\n');
+        match self.how {
+            Printing::Live if self.text.len() >= PIECE || self.at.elapsed() >= PAUSE => self.send(),
+            // Not for each line, which would move all of it every time.
+            Printing::Last if self.text.len() > 2 * MAX_BYTES => {
+                self.cut();
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Writes what waits, before the program itself waits or ends.
+    pub fn send(&mut self) -> Result<(), String> {
+        if self.how != Printing::Live || self.text.is_empty() {
+            return Ok(());
+        }
+        let mut out = std::io::stdout().lock();
+        let sent = out.write_all(self.text.as_bytes());
+        let sent = sent.and_then(|()| out.flush());
+        self.text.clear();
+        self.at = Instant::now();
+        sent.map_err(|_| "KS_IO".into())
+    }
+
+    /// Keeps the last `MAX_BYTES`, from the start of a line if there is one.
+    fn cut(&mut self) {
+        let from = self.text.len().saturating_sub(MAX_BYTES);
+        if from > 0 {
+            let from = self.text.ceil_char_boundary(from);
+            let line = self.text[from..self.text.len() - 1].find('\n');
+            let from = line.map_or(from, |at| from + at + 1);
+            self.text.drain(..from);
+            self.omitted += from;
+        }
+    }
+
+    /// The text to hand over and how much of it is missing.
+    pub fn end(mut self) -> (String, usize) {
+        if self.how == Printing::Last {
+            self.cut();
+        }
+        (self.text, self.omitted)
+    }
 }
 pub fn list(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
     let v = Val::List(Shared::new(stack.split_off(stack.len() - n)));

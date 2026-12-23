@@ -108,13 +108,15 @@ fn state(remaining: usize) -> State {
     let mut locals = vec![Val::Null; 6];
     locals[0] = Val::Int(0);
     locals[1] = Val::Int(2000);
-    State { methods: Default::default(), thrown: None, rules: rules(), locals, stack: Vec::new(), output: String::new(),
+    State { methods: Default::default(), thrown: None, rules: rules(), locals, stack: Vec::new(), output: runtime::Output::held(),
             depth: 1, remaining, next_check: State::next_check(remaining), location: (0,0) }
 }
 
 #[test]
 fn probe() {
-    assert_eq!(execute(0).unwrap(), format!("{EXPECTED}\n"));
+    let mut whole = State::new(Vec::new());
+    f0(&mut whole, 0).unwrap();
+    assert_eq!(whole.output.text, format!("{EXPECTED}\n"));
     // combine uses two stores, nested calls and a named argument permutation.
     let mut s = state(12 + 22 * 2000 + 3);
     f3(&mut s, 0).unwrap();

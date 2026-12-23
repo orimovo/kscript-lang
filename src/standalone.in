@@ -7,7 +7,7 @@ struct State {
     rules: Vec<refinement::Rule>,
     locals: Vec<Val>,
     stack: Vec<Val>,
-    output: String,
+    output: runtime::Output,
     depth: usize,
     remaining: usize,
     // The deadline is polled once `remaining` has fallen to this, the next
@@ -24,7 +24,7 @@ impl State {
             methods: runtime::MethodScope::default(),
             thrown: None,
             rules: rules(), locals, stack: Vec::with_capacity(32),
-            output: String::new(), depth: 0, remaining: step_budget(), next_check: State::next_check(step_budget()), location: (0, 0)
+            output: runtime::Output::held(), depth: 0, remaining: step_budget(), next_check: State::next_check(step_budget()), location: (0, 0)
         }
     }
 
@@ -100,17 +100,22 @@ impl State {
     }
 }
 
-type Execution = Result<String, (String, (usize, usize))>;
+type Execution = Result<(), (String, (usize, usize))>;
 
 fn execute(slots: usize) -> Execution {
     let _memory = memory::enter(false);
     let mut state = State::new(vec![Val::Null; slots]);
-    f0(&mut state, 0).map_err(|code| (memory::cause(code), state.location))?;
-    check_run().map_err(|code| (code.into(), state.location))?;
-    Ok(state.output)
+    state.output = runtime::Output::new();
+    let result = f0(&mut state, 0).map_err(|code| (memory::cause(code), state.location));
+    // Also what it printed before it failed.
+    let sent = state.output.send().map_err(|code| (code, state.location));
+    result?;
+    sent?;
+    check_run().map_err(|code| (code.into(), state.location))
 }
 
 fn launch(slots: usize) {
+    runtime::printing(runtime::Printing::Live);
     let result = if std::env::args_os().nth(1).is_some_and(|arg| arg == "--gc-stats") {
         let (result, stats) = gc::measure(|| dispatch(slots));
         eprintln!(
@@ -121,11 +126,8 @@ fn launch(slots: usize) {
     } else {
         dispatch(slots)
     };
-    match result {
-        Ok(output) => print!("{output}"),
-        Err((code, (function, pc))) => {
-            eprintln!("{code} (function {function}, instruction {pc})");
-            std::process::exit(3)
-        }
+    if let Err((code, (function, pc))) = result {
+        eprintln!("{code} (function {function}, instruction {pc})");
+        std::process::exit(3)
     }
 }

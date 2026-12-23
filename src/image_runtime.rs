@@ -232,8 +232,14 @@ fn invalid() -> ! {
 pub fn print_scalars(bytes: &'static [u8]) {
     use values::{Text, Val};
     let mut input = Input(bytes);
+    let fault = |code, pc| vm::Fault {
+        code,
+        body: 0,
+        pc,
+        callers: Vec::new(),
+    };
     launch(|| {
-        let mut output = String::new();
+        let mut output = runtime::Output::new();
         let mut i = 0;
         while !input.0.is_empty() {
             let value = match input.take(1).unwrap()[0] {
@@ -245,19 +251,16 @@ pub fn print_scalars(bytes: &'static [u8]) {
                 5 => Val::Handle(Text::literal(input.text().unwrap())),
                 _ => invalid(),
             };
-            runtime::echo(&mut output, value).map_err(|code| vm::Fault {
-                code,
-                body: 0,
-                pc: 2 * i + 1,
-                callers: Vec::new(),
-            })?;
+            output.echo(value).map_err(|code| fault(code, 2 * i + 1))?;
             i += 1;
         }
-        Ok(output)
+        output.send().map_err(|code| fault(code, 2 * i))?;
+        Ok(String::new())
     })
 }
 
 fn launch(run: impl FnOnce() -> Result<String, vm::Fault>) {
+    runtime::printing(runtime::Printing::Live);
     // Match standalone.in, including collection telemetry on failed runs.
     let result = if std::env::args_os()
         .nth(1)
@@ -275,11 +278,8 @@ fn launch(run: impl FnOnce() -> Result<String, vm::Fault>) {
     } else {
         run()
     };
-    match result {
-        Ok(text) => print!("{text}"),
-        Err(e) => {
-            eprintln!("{} (function {}, instruction {})", e.code, e.body, e.pc);
-            std::process::exit(3)
-        }
+    if let Err(e) = result {
+        eprintln!("{} (function {}, instruction {})", e.code, e.body, e.pc);
+        std::process::exit(3)
     }
 }

@@ -879,6 +879,19 @@ for i in 0..=6 by 3 { echo i }
 
 A range counts up. A reversed range such as `3..0` is empty, in a loop and as a list. Count down with an explicit step: `by -1` visits 3, 2 and 1. The step is a nonzero integer literal, and the sign chooses the direction.
 
+### Output
+
+`echo` prints one line. The text goes out while the program runs, so there is no limit on how much a program prints.
+
+| Case | What happens |
+| --- | --- |
+| When | Lines are gathered and written at 8 KiB, with a line 50 ms after the last write, before any call to the host (a request, a process, a file) and at the end |
+| Failure | What was printed before it is there. The code goes to standard error, with exit code 3 |
+| Nobody reads any more (`app \| head -1`) | The program ends with `KS_IO` |
+| `--workers` | Every worker prints. A write holds whole lines |
+| JSON result (`kscript run`, `--json`) | One document, so `output` comes at the end. Past 1 MiB it is the last whole lines that fit, and `omittedBytes` counts what came before. Without `omittedBytes`, `output` is all of it. A failed run has only `diagnostics`, as before |
+| Tests, `kscript bench` and the debugger | They keep all output, at most 1 MiB (`KS_RESOURCE_LIMIT`) |
+
 ### Strings
 
 Double-quoted strings interpolate `{expression}`. Their escapes are `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`, `\uXXXX` (with surrogate pairs), `\u{X}` with one to six hexadecimal digits, and `\{` and `\}` for literal braces. Any other escape reports `KS_SYNTAX`. An interpolation that never closes, such as `"a {{ b"`, reports `KS_SYNTAX` at its opening brace. Single-quoted strings never interpolate and only escape `\'` and `\\`.
