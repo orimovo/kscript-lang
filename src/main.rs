@@ -433,8 +433,7 @@ fn command(
     };
     // A person or a script reads it as it comes. JSON is one document.
     let live = action == "run" && plain && extra.is_empty();
-    // A service has no result.
-    if live || action == "serve" {
+    if live {
         runtime::printing(runtime::Printing::Live);
     } else if action == "run" {
         runtime::printing(runtime::Printing::Last);
@@ -1199,6 +1198,14 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             terminal::result(&args, &value, human);
             return Ok(ExitCode::SUCCESS);
         }
+    }
+    // A service has no result to keep, but JSON is all there is with `--json`.
+    if args.first().is_some_and(|action| action == "serve") {
+        runtime::printing(if json_mode {
+            runtime::Printing::Last
+        } else {
+            runtime::Printing::Live
+        });
     }
     let data = command(
         &args,
