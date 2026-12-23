@@ -10,6 +10,6 @@
 | When every worker waits for memory, the youngest leaves after a second | `a_wait_for_memory_does_not_keep_the_last_worker` |
 | Deep calls take a sixteenth of the budget for all workers, 1 to 8 MiB each | `calls_without_end_fail_only_their_request` |
 
-After failing deep calls, one `--native` worker with 16 MB keeps 4.4 MiB resident (before 11.1). Measured on Linux arm64 with musl. In 128 MB, small requests beside greedy ones take at most 1.1 s (before 5.0).
+After failing deep calls, one `--native` worker with 16 MB keeps 4.4 MiB resident (before 11.1). Measured on Linux arm64 with glibc. In 128 MB, small requests beside greedy ones take at most 1.1 s (before 5.0).
 
 Run `cargo test --locked --features host,fast-build --bin kscript --test memory`.
