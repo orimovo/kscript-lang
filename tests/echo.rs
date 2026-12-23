@@ -394,8 +394,17 @@ fn a_failure_is_not_mixed_into_the_output() {
     assert_eq!(output.stdout, b"zq9\n");
     let report: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
     assert_eq!(report["diagnostics"][0]["code"], "KS_INDEX");
-    // One that never ran is a document of its own, as with `--json`.
-    for args in [&["main.kscript", "--json"][..], &["missing.kscript"]] {
+    // With nothing printed it is a document of its own, as with `--json`.
+    fs::write(
+        project.0.join("silent.kscript"),
+        "let items = [1]\necho items[0 + 5]",
+    )
+    .unwrap();
+    for args in [
+        &["main.kscript", "--json"][..],
+        &["silent.kscript"],
+        &["missing.kscript"],
+    ] {
         let output = project.cli(args);
         assert!(!output.status.success());
         assert!(serde_json::from_slice::<serde_json::Value>(&output.stdout).is_ok());

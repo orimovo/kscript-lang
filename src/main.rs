@@ -1267,8 +1267,8 @@ fn main() -> ExitCode {
                 // Whoever read the output may be gone, which can be the error.
                 let report = json!({"schemaVersion":1,"diagnostics":[error]});
                 let line = format!("{report}\n");
-                // A program that prints has standard output for itself.
-                let _ = if runtime::prints() {
+                // What a program printed is not cut short by a document.
+                let _ = if runtime::printed() {
                     std::io::Write::write_all(&mut std::io::stderr(), line.as_bytes())
                 } else {
                     std::io::Write::write_all(&mut std::io::stdout(), line.as_bytes())
