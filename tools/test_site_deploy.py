@@ -1,0 +1,91 @@
+"""The site's deployment: staging it, and what its workflow job may reach. Nothing is deployed."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+
+import site_deploy
+
+ROOT = site_deploy.ROOT
+
+
+def catalogue(folder, version):
+    path = folder / "catalogue.json"
+    files = {f"kscript-server/{name}": json.dumps({"version": version}) for name in site_deploy.PACKAGE}
+    path.write_text(json.dumps({"files": files}), encoding="utf-8")
+    return path
+
+
+class SiteDeploy(unittest.TestCase):
+    def test_staging_needs_a_built_site_and_a_server_package_that_can_deploy_it(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            pages, output = root / "pages", root / "out"
+            pages.mkdir()
+            with self.assertRaises(ValueError):
+                site_deploy.stage(ROOT, output, catalogue(root, "0.3.0"), pages)
+            (pages / "index.html").write_text("home", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                site_deploy.stage(ROOT, output, catalogue(root, "0.2.2"), pages)
+            self.assertFalse(output.exists())
+            site_deploy.stage(ROOT, output, catalogue(root, "0.3.0"), pages)
+            self.assertEqual({path.name for path in output.iterdir()},
+                             {*site_deploy.INPUTS, *site_deploy.PINNED, "libraries", "site"})
+
+    def test_the_environments_share_no_folder_container_or_repository(self):
+        text = (ROOT / "site/deploy/environments.kscript").read_text(encoding="utf-8")
+        for setting in ("name", "folder", "container"):
+            values = re.findall(rf'^    {setting}: "([^"]+)"', text, re.M)
+            self.assertEqual(len(values), 2, setting)
+            self.assertEqual(len(set(values)), 2, setting)
+        self.assertEqual(len(set(re.findall(r'pages\("([^"]+)"\)', text))), 2)
+        self.assertRegex(text, r'base: "[^"]+@sha256:[0-9a-f]{64}"')
+
+    def test_the_job_is_off_by_default_and_holds_its_secrets_in_one_step(self):
+        text = (ROOT / ".github/workflows/docs.yml").read_text(encoding="utf-8")
+        job = text[text.index("\n  deploy:"):]
+        condition = job[:job.index("runs-on:")]
+        self.assertIn("github.event_name == 'push'", condition)
+        self.assertEqual(condition.count("vars.DOCS_DEPLOY"), 3)
+        self.assertIn("environment:", job)
+        before, last = job.split("- name: Deploy\n")
+        self.assertNotIn("secrets.", before)
+        self.assertEqual(set(re.findall(r"secrets\.(\w+)", last)), {"DEPLOY_HOST", "DEPLOY_SSH_KEY", "DEPLOY_KNOWN_HOSTS"})
+        self.assertNotIn("secrets.DEPLOY", text[:text.index("\n  deploy:")])
+
+    def test_the_locked_plan_needs_exactly_the_grants_that_the_job_gives(self):
+        source, cli = os.environ.get("KSCRIPT_CATALOG"), os.environ.get("KSCRIPT_CLI")
+        if not source or not cli:
+            self.skipTest("Set KSCRIPT_CATALOG and KSCRIPT_CLI")
+        try:
+            site_deploy.package(source)
+        except ValueError:
+            self.skipTest("The pinned catalogue has no kscript/server that deploys the site yet")
+        job = (ROOT / ".github/workflows/docs.yml").read_text(encoding="utf-8").split("- name: Deploy\n")[1]
+        with TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            (root / "pages").mkdir()
+            (root / "pages/index.html").write_text("home", encoding="utf-8")
+            project = site_deploy.stage(ROOT, root / "out", source, root / "pages")
+            env = dict(os.environ, KSCRIPT_ENV="ci", KSCRIPT_HOME=str(root / "home"))
+            for name in ("kscript-lang-staging", "kscript-lang-site"):
+                self.assertIn(name, job)
+                done = subprocess.run([Path(cli).resolve(), "deploy", "--env", name, "--plan"], cwd=project, env=env,
+                                      capture_output=True, timeout=60)
+                self.assertEqual(done.returncode, 0, done.stdout)
+                plan = json.loads(done.stdout)["result"]
+                self.assertEqual(set(plan["passEnv"]), set(re.findall(r"--pass-env (\w+)", job)))
+                self.assertEqual({f"/usr/bin/{program}" for program in plan["exec"]}, set(re.findall(r"--exec (\S+)", job)))
+            # The lock is the review: another setting stops here.
+            text = (project / "environments.kscript").read_text(encoding="utf-8")
+            (project / "environments.kscript").write_text(text.replace("orimovo-edge", "another"), encoding="utf-8")
+            done = subprocess.run([Path(cli).resolve(), "deploy", "--env", name, "--exec", "/usr/bin/true"], cwd=project,
+                                  env=env, capture_output=True, timeout=60)
+            self.assertEqual(json.loads(done.stdout)["diagnostics"][0]["code"], "KS_LOCK_DRIFT")
+
+
+if __name__ == "__main__":
+    unittest.main()

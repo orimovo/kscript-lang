@@ -1,0 +1,41 @@
+{
+  "files": {
+    "environments.kscript": {
+      "imports": {
+        "environment": "libraries/kscript-server/src/index.kscript"
+      },
+      "manifest": {
+        "name": null,
+        "sha256": "cdd4b815d19af05081a7135c0d35d4e160f90f8d097ea78d6388fbb26543103b",
+        "version": null
+      },
+      "sha256": "490b90db19e736aeb3e5d78f1529f7521fe603166891312c0d2ea8a8cad2b7cf"
+    },
+    "libraries/kscript-server/src/index.kscript": {
+      "imports": {},
+      "manifest": {
+        "name": "kscript/server",
+        "sha256": "aa5e50ba349ca78942745b928f4519b3c9dfde398c8cbe10724a4f540126ef53",
+        "version": "0.3.0"
+      },
+      "sha256": "0eb43c1ec23f6b7f87cfdc014f5e306360a6547c0a882234928b79a9bf55d64d"
+    }
+  },
+  "registry": {
+    "command": "deploy",
+    "selector": null,
+    "targets": [
+      {
+        "file": "environments.kscript",
+        "name": "kscript-lang-site",
+        "provider": "kscript/server"
+      },
+      {
+        "file": "environments.kscript",
+        "name": "kscript-lang-staging",
+        "provider": "kscript/server"
+      }
+    ]
+  },
+  "schemaVersion": 1
+}

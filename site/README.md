@@ -35,7 +35,7 @@ The site and the developer CLI render the same chapters and reference with the s
 
 ## Translations
 
-A release tag also runs the `translate` job of the [documentation workflow](../.github/workflows/docs.yml). [docs_pieces.py](../tools/docs_pieces.py) lists the text of the built pages, [docs_translate.py](../tools/docs_translate.py) fills in what has no translation with a pinned small OpenAI model, and `docs_pieces.py apply` writes `docs/<lang>/` with English wherever a piece is missing. Translations are `locales/<lang>/<group>.json`, keyed by the SHA-256 of the language, kind and English text, so they are reused and never paid for twice. Commit reviewed translations to `site/locales` to seed or override them. Without `OPENAI_API_KEY` the pages stay English and the job lists what is missing. `apply` adds the original site's header language menu (`details.lang-menu`, styled by `docs-theme.css`, names and labels from the original `lib/i18n.kscript` and `locales/*.json`) to every page, with links relative to the page, and writes the English pages with the menu to the output root (`--english`). A language is offered, with a tree and a menu entry, only when at least half of its pieces are translated (`--min-coverage`); the rest are listed as not offered. The external [docs-menu.js](assets/docs-menu.js) (the CSP allows `script-src 'self'`, no inline script) closes the menu on an outside click or Escape and saves the choice in the shared `orimovo_lang` cookie, as the original `site.js` did. The trees are built and uploaded, not deployed.
+A release tag also runs the `translate` job of the [documentation workflow](../.github/workflows/docs.yml). [docs_pieces.py](../tools/docs_pieces.py) lists the text of the built pages, [docs_translate.py](../tools/docs_translate.py) fills in what has no translation with a pinned small OpenAI model, and `docs_pieces.py apply` writes `docs/<lang>/` with English wherever a piece is missing. Translations are `locales/<lang>/<group>.json`, keyed by the SHA-256 of the language, kind and English text, so they are reused and never paid for twice. Commit reviewed translations to `site/locales` to seed or override them. Without `OPENAI_API_KEY` the pages stay English and the job lists what is missing. `apply` adds the original site's header language menu (`details.lang-menu`, styled by `docs-theme.css`, names and labels from the original `lib/i18n.kscript` and `locales/*.json`) to every page, with links relative to the page, and writes the English pages with the menu to the output root (`--english`). A language is offered, with a tree and a menu entry, only when at least half of its pieces are translated (`--min-coverage`); the rest are listed as not offered. The external [docs-menu.js](assets/docs-menu.js) (the CSP allows `script-src 'self'`, no inline script) closes the menu on an outside click or Escape and saves the choice in the shared `orimovo_lang` cookie, as the original `site.js` did. A release tag's `deploy` job sends the trees with the site, if it is on.
 
 ## Compare with the old site
 
@@ -50,7 +50,23 @@ node tools/site_diff.mjs --old http://127.0.0.1:8803 --new http://127.0.0.1:8802
 
 ## Package and host
 
-The [documentation workflow](../.github/workflows/docs.yml) builds pull requests and merge groups without uploading. A push to main, and a release tag `vX.Y.Z`, uploads a `kscript-docs-<ref>` artifact holding the static web root. A tag also stages an independent copy under `docs/X.Y.Z/`. The artifact of the latest push supplies `docs/versions.json`, so the version picker lists every earlier release. The deploy job is off unless the repository variable `DOCS_DEPLOY` is `true`, and it has no target, credentials or host until a reviewed change adds them.
+The [documentation workflow](../.github/workflows/docs.yml) builds pull requests and merge groups without uploading. A push to main, and a release tag `vX.Y.Z`, uploads a `kscript-docs-<ref>` artifact holding the static web root. A tag also stages an independent copy under `docs/X.Y.Z/`. The artifact of the latest push supplies `docs/versions.json`, so the version picker lists every earlier release. The `deploy` job is off until the owner sets it up.
+
+| `DOCS_DEPLOY` | A push to main | A release tag |
+| --- | --- | --- |
+| unset | nothing | nothing |
+| `staging` | staging | nothing |
+| `true` | staging | production, with the translations of that release |
+
+[deploy/environments.kscript](deploy/environments.kscript) names the two targets, and [deploy/nginx.conf](deploy/nginx.conf) goes into the image with the pages. [site_deploy.py](../tools/site_deploy.py) stages both with the built site and `kscript/server` from the pinned catalogue. After a change to either, or a new `kscript/server`, run `python3 -B tools/site_deploy.py --refresh-lock` with `KSCRIPT_CLI` and `KSCRIPT_CATALOG` set, and review the lock.
+
+The server keeps `v` (release files) and `docs` (older versions) beside the deployment. nginx serves them read-only, and a deployment never writes them. The production target takes over from the C# site in the same folder: its two containers are stopped and kept under the name `NAME-before-kscript`, and start again if the first release fails.
+
+What the owner sets up once for each target:
+
+1. The receiver and a policy from [kscript/server](https://github.com/orimovo/kscript-libraries/blob/main/providers/kscript-server/README.md), and a key tied to that policy.
+2. A GitHub environment, `staging` or `production`, with the secrets `DEPLOY_HOST`, `DEPLOY_SSH_KEY` and `DEPLOY_KNOWN_HOSTS`. Give production a required reviewer.
+3. A route from the edge proxy to the container on port 8080.
 
 Before changing kscript.orimovo.co.uk, test on a staging host with the artifact mounted at the web root.
 

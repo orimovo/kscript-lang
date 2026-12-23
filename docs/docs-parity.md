@@ -167,7 +167,7 @@ Design records (`roadmap`, `docs-parity`) and sections headed Planned, Removed o
 | Pull request, merge group | The site, with its tests and link check. The drift tests run in `ci.yml` | Nothing |
 | Push to main | Latest site at `/docs/` | An artifact |
 | Release tag `vX.Y.Z` | Latest site plus a frozen `/docs/X.Y.Z/` and `versions.json` | An artifact |
-| `DOCS_DEPLOY` variable is `true` on a tag | — | ⛔ stub with no target, host or credentials |
+| `DOCS_DEPLOY` variable is `staging` or `true` | deploys on a push | ✅ job with a staging and a production target, [off until set up](../site/README.md#package-and-host). Never run against a server |
 
 Each release set uses that tag's CLI and pinned catalogue. The version picker reads `versions.json`, carried forward from the last pushed artifact. An archived copy lists only the versions that existed when it was built. The build is skipped, with a notice, while the pinned catalogue has no `kscript/docs`.
 
@@ -185,7 +185,7 @@ Each release set uses that tag's CLI and pinned catalogue. The version picker re
 | 8 | The website keeps its URLs | ✅ every `/docs/<chapter>/` is built. Test: `test_site_is_repeatable_and_keeps_every_chapter_url` |
 | 9 | Reference pages come only from code. Nothing generated is committed | ✅ |
 | 10 | Drift checks fail CI on a stale name, code block or signature | ✅ `tests/docs_drift.rs` |
-| 11 | `docs.yml` rebuilds on a release tag and on main, with one set per release | ✅ build and artifact. ⛔ deploy target is a disabled stub |
+| 11 | `docs.yml` rebuilds on a release tag and on main, with one set per release | ✅ build and artifact. deploy job present, off |
 
 ## Documented differences
 

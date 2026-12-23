@@ -210,6 +210,7 @@ Run kscript lib add kscript/docker before generating an environment.
 With kscript/run installed, a name like Staging generates a named environment.
 Hyphenated and reserved names keep the Docker block.
 Review the image digest and inspect kscript deploy --env staging --plan.
+Run it with --exec ABSOLUTE_FILE for each program and --pass-env NAME for each value.
 Generators never install dependencies or grant permissions."#
         }
         #[cfg(not(feature = "host"))]

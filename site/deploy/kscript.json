@@ -1,0 +1,18 @@
+{
+  "dependencies": {
+    "kscript/server": {
+      "labels": [
+        "dev",
+        "local",
+        "ci"
+      ],
+      "path": "libraries/kscript-server",
+      "pin": {
+        "manifestSha256": "aa5e50ba349ca78942745b928f4519b3c9dfde398c8cbe10724a4f540126ef53",
+        "sourceSha256": "0eb43c1ec23f6b7f87cfdc014f5e306360a6547c0a882234928b79a9bf55d64d",
+        "version": "0.3.0"
+      }
+    }
+  },
+  "schemaVersion": 1
+}

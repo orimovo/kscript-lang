@@ -8,8 +8,14 @@
 //! file and puts that file's path there, for a key that a program reads from
 //! disk. `host` and `folder` are `env` with a checked shape, for a value that a
 //! program parses itself: a DNS name or IPv4 address, and an absolute folder.
-//! A missing value stops the command before it starts. Values never
-//! reach plan output, errors or the child's environment.
+//! `part` is one path component or image tag. A missing value stops the command
+//! before it starts. Values never reach plan output, errors or the child's
+//! environment.
+//!
+//! Two markers name something the run itself makes, so they need no grant:
+//! `${temp:NAME}` is an empty private folder that the steps of one plan share
+//! and that is removed at the end, and `${digest:NAME}` is the SHA-256 digest an
+//! earlier step printed.
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -17,8 +23,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const MAX_VALUE: usize = 16 * 1024;
-const MAX_NAMES: usize = 16;
+pub(crate) const MAX_NAMES: usize = 16;
 const MAX_EXPANDED: usize = 1 << 20;
+/// Longer than one step can take: each step marks the folder as in use.
+const STALE_SECONDS: u64 = 1200;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(crate) enum Kind {
@@ -26,6 +34,26 @@ pub(crate) enum Kind {
     File,
     Host,
     Folder,
+    Part,
+    Temp,
+    Digest,
+}
+
+impl Kind {
+    const PREFIXES: [(&'static str, Kind); 7] = [
+        ("env:", Kind::Env),
+        ("file:", Kind::File),
+        ("host:", Kind::Host),
+        ("folder:", Kind::Folder),
+        ("part:", Kind::Part),
+        ("temp:", Kind::Temp),
+        ("digest:", Kind::Digest),
+    ];
+
+    /// Made by the run, not read from the caller's environment.
+    fn internal(self) -> bool {
+        matches!(self, Kind::Temp | Kind::Digest)
+    }
 }
 
 fn name_ok(name: &str) -> bool {
@@ -43,15 +71,10 @@ fn scan(text: &str) -> Option<Vec<(usize, usize, Kind, &str)>> {
     while let Some(i) = text[at..].find("${") {
         let start = at + i;
         let rest = &text[start + 2..];
-        let (kind, tail) = if let Some(t) = rest.strip_prefix("env:") {
-            (Kind::Env, t)
-        } else if let Some(t) = rest.strip_prefix("file:") {
-            (Kind::File, t)
-        } else if let Some(t) = rest.strip_prefix("host:") {
-            (Kind::Host, t)
-        } else if let Some(t) = rest.strip_prefix("folder:") {
-            (Kind::Folder, t)
-        } else {
+        let Some((kind, tail)) = Kind::PREFIXES
+            .iter()
+            .find_map(|(prefix, kind)| Some((*kind, rest.strip_prefix(prefix)?)))
+        else {
             at = start + 2;
             continue;
         };
@@ -67,10 +90,8 @@ fn scan(text: &str) -> Option<Vec<(usize, usize, Kind, &str)>> {
     Some(found)
 }
 
-/// The names a request refers to, or None when a marker is malformed or the
-/// request uses too many.
-pub(crate) fn names(request: &Value) -> Option<BTreeMap<String, BTreeSet<Kind>>> {
-    let mut out: BTreeMap<String, BTreeSet<Kind>> = BTreeMap::new();
+/// Every marker of one request, or None when one is malformed.
+fn markers(request: &Value) -> Option<Vec<(Kind, &str)>> {
     let mut texts: Vec<&str> = request["args"]
         .as_array()?
         .iter()
@@ -78,12 +99,61 @@ pub(crate) fn names(request: &Value) -> Option<BTreeMap<String, BTreeSet<Kind>>>
         .collect::<Option<_>>()?;
     texts.push(request["input"].as_str()?);
     texts.extend(required_templates(request)?);
+    let mut out = Vec::new();
     for text in texts {
-        for (_, _, kind, name) in scan(text)? {
+        out.extend(
+            scan(text)?
+                .into_iter()
+                .map(|(_, _, kind, name)| (kind, name)),
+        );
+    }
+    Some(out)
+}
+
+/// The caller's variables a request refers to, or None when a marker is
+/// malformed or the request uses too many.
+pub(crate) fn names(request: &Value) -> Option<BTreeMap<String, BTreeSet<Kind>>> {
+    let mut out: BTreeMap<String, BTreeSet<Kind>> = BTreeMap::new();
+    for (kind, name) in markers(request)? {
+        if !kind.internal() {
             out.entry(name.to_owned()).or_default().insert(kind);
         }
     }
     (out.len() <= MAX_NAMES).then_some(out)
+}
+
+/// The digest this step hands on, if any. `known` holds the earlier ones: a
+/// step can only use those, and a name is given once.
+pub(crate) fn digest_order(request: &Value, known: &mut BTreeSet<String>) -> bool {
+    let Some(used) = markers(request) else {
+        return false;
+    };
+    if used
+        .iter()
+        .any(|(kind, name)| *kind == Kind::Digest && !known.contains(*name))
+    {
+        return false;
+    }
+    match &request["digest"] {
+        Value::Null => true,
+        Value::String(name) => name_ok(name) && known.insert(name.clone()),
+        _ => false,
+    }
+}
+
+/// A program's whole output as a digest: `sha256:`, 64 lowercase hexadecimal
+/// digits and at most one line break. Nothing else is handed on.
+pub(crate) fn digest_of(output: &str) -> Option<&str> {
+    let text = output.strip_suffix('\n').unwrap_or(output);
+    let text = text.strip_suffix('\r').unwrap_or(text);
+    text.strip_prefix("sha256:")
+        .is_some_and(|hex| {
+            hex.len() == 64
+                && hex
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+        .then_some(text)
 }
 
 /// The plan's optional `files` list, or None when it is not a list of strings.
@@ -105,8 +175,8 @@ pub(crate) fn required_files(
         let mut path = String::new();
         let mut at = 0;
         for (start, stop, kind, name) in scan(template).ok_or("KS_GRANT")? {
-            // A private file has no place in a path to check.
-            if kind == Kind::File {
+            // A private file or folder has no place in a path to check.
+            if kind == Kind::File || kind.internal() {
                 return Err("KS_GRANT");
             }
             let value = lookup(name)
@@ -148,10 +218,12 @@ pub(crate) fn declares(request: &Value) -> bool {
         && set == used.keys().map(String::as_str).collect::<BTreeSet<_>>()
 }
 
-/// Private files holding `file:` values. Removed when dropped.
+/// Private files holding `file:` values, and `temp:` folders, for every step of
+/// one plan. Removed when dropped.
 pub(crate) struct Files {
     dir: Option<PathBuf>,
     paths: BTreeMap<String, PathBuf>,
+    temps: BTreeMap<String, PathBuf>,
 }
 
 impl Files {
@@ -159,19 +231,45 @@ impl Files {
         Self {
             dir: None,
             paths: BTreeMap::new(),
+            temps: BTreeMap::new(),
         }
+    }
+
+    fn folder(&mut self) -> Result<PathBuf, &'static str> {
+        if let Some(dir) = &self.dir {
+            return Ok(dir.clone());
+        }
+        let dir = private_dir()?;
+        self.dir = Some(dir.clone());
+        Ok(dir)
+    }
+
+    /// Marks the folder as in use, so another run's `sweep` leaves it.
+    pub(crate) fn touch(&self) {
+        if let Some(dir) = &self.dir {
+            let _ = fs::File::open(dir).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+        }
+    }
+
+    fn temp(&mut self, name: &str) -> Result<(), &'static str> {
+        if self.temps.contains_key(name) {
+            return Ok(());
+        }
+        // The hyphen keeps it apart from a `file:` value of the same name.
+        let path = self
+            .folder()?
+            .join(format!("temp-{}", name.to_ascii_lowercase()));
+        create_private(&path)?;
+        self.temps.insert(name.to_owned(), path);
+        Ok(())
     }
 
     fn write(&mut self, name: &str, value: &str) -> Result<(), &'static str> {
         use std::io::Write;
-        let dir = match &self.dir {
-            Some(dir) => dir.clone(),
-            None => {
-                let dir = private_dir()?;
-                self.dir = Some(dir.clone());
-                dir
-            }
-        };
+        if self.paths.contains_key(name) {
+            return Ok(());
+        }
+        let dir = self.folder()?;
         let path = dir.join(name.to_ascii_lowercase());
         let mut options = fs::OpenOptions::new();
         options.write(true).create_new(true);
@@ -198,7 +296,7 @@ impl Drop for Files {
 
 /// Removes private folders that an earlier kscript left behind when it was
 /// killed (a signal or an abort skips Drop). Only our own naming pattern, only
-/// folders older than ten minutes, and never through a link.
+/// folders no step has used for twenty minutes, and never through a link.
 fn sweep() {
     use std::time::{Duration, SystemTime};
     let Ok(entries) = fs::read_dir(std::env::temp_dir()) else {
@@ -222,7 +320,7 @@ fn sweep() {
             .modified()
             .ok()
             .and_then(|t| SystemTime::now().duration_since(t).ok())
-            .is_some_and(|age| age > Duration::from_secs(600));
+            .is_some_and(|age| age > Duration::from_secs(STALE_SECONDS));
         if ours && old && meta.is_dir() && !meta.file_type().is_symlink() {
             let _ = fs::remove_dir_all(entry.path());
         }
@@ -236,6 +334,11 @@ fn private_dir() -> Result<PathBuf, &'static str> {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     let dir = std::env::temp_dir().join(format!("kscript-{}-{nanos:x}", std::process::id()));
+    create_private(&dir)?;
+    Ok(dir)
+}
+
+fn create_private(dir: &Path) -> Result<(), &'static str> {
     let builder = fs::DirBuilder::new();
     #[cfg(unix)]
     let builder = {
@@ -243,8 +346,7 @@ fn private_dir() -> Result<PathBuf, &'static str> {
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
         builder
     };
-    builder.create(&dir).map_err(|_| "KS_IO")?;
-    Ok(dir)
+    builder.create(dir).map_err(|_| "KS_IO")
 }
 
 fn value_ok(value: &str, kind: Kind) -> bool {
@@ -259,6 +361,15 @@ fn value_ok(value: &str, kind: Kind) -> bool {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
         }
+        // A path component or an image tag: never "..", hidden or an option.
+        Kind::Part => {
+            value.len() <= 128
+                && value.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+        }
+        Kind::Temp | Kind::Digest => false,
         Kind::Folder => value.strip_prefix('/').is_some_and(|rest| {
             !value.chars().any(char::is_control)
                 && rest.split('/').all(|part| !matches!(part, "" | "." | ".."))
@@ -267,13 +378,17 @@ fn value_ok(value: &str, kind: Kind) -> bool {
     !value.is_empty() && value.len() <= MAX_VALUE && !value.contains('\0') && shaped
 }
 
-/// The expanded arguments and input. `lookup` returns a variable's value.
+/// The expanded arguments and input. `lookup` returns a variable's value,
+/// `files` holds what the steps of a plan share and `digests` what earlier steps
+/// printed.
 /// The error is a diagnostic code: KS_ENV_MISSING for an absent or empty
 /// value, KS_GRANT for anything else.
 pub(crate) fn expand(
     request: &Value,
     lookup: impl Fn(&str) -> Option<OsString>,
-) -> Result<(Vec<String>, String, Files), &'static str> {
+    files: &mut Files,
+    digests: &BTreeMap<String, String>,
+) -> Result<(Vec<String>, String), &'static str> {
     let used = names(request).ok_or("KS_GRANT")?;
     let mut values = BTreeMap::new();
     for name in used.keys() {
@@ -289,7 +404,11 @@ pub(crate) fn expand(
         }
         values.insert(name.clone(), value);
     }
-    let mut files = Files::none();
+    for (kind, name) in markers(request).ok_or("KS_GRANT")? {
+        if kind == Kind::Temp {
+            files.temp(name)?;
+        }
+    }
     for (name, kinds) in &used {
         if kinds.contains(&Kind::File) {
             files.write(name, &values[name])?;
@@ -301,8 +420,10 @@ pub(crate) fn expand(
         for (start, stop, kind, name) in scan(text).ok_or("KS_GRANT")? {
             out.push_str(&text[at..start]);
             let piece = match kind {
-                Kind::Env | Kind::Host | Kind::Folder => values[name].clone(),
+                Kind::Env | Kind::Host | Kind::Folder | Kind::Part => values[name].clone(),
                 Kind::File => files.paths[name].to_str().ok_or("KS_GRANT")?.to_owned(),
+                Kind::Temp => files.temps[name].to_str().ok_or("KS_GRANT")?.to_owned(),
+                Kind::Digest => digests.get(name).ok_or("KS_GRANT")?.clone(),
             };
             if json {
                 let quoted = serde_json::to_string(&piece).map_err(|_| "KS_GRANT")?;
@@ -332,17 +453,34 @@ pub(crate) fn expand(
         args.push(text);
     }
     let template = request["input"].as_str().ok_or("KS_GRANT")?;
+    // One value alone, such as a registry token: there is no text around it that
+    // it could change, so it is sent as it is.
+    if let [(0, stop, Kind::Env, name)] = scan(template).ok_or("KS_GRANT")?[..]
+        && stop == template.len()
+    {
+        return Ok((args, values[name].clone()));
+    }
     if !scan(template).ok_or("KS_GRANT")?.is_empty() {
         serde_json::from_str::<Value>(template).map_err(|_| "KS_GRANT")?;
     }
     let input = substitute(template, true)?;
-    Ok((args, input, files))
+    Ok((args, input))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn expand(
+        request: &Value,
+        lookup: impl Fn(&str) -> Option<OsString>,
+    ) -> Result<(Vec<String>, String, Files), &'static str> {
+        let mut files = Files::none();
+        let digests = BTreeMap::from([("BUILT".to_owned(), format!("sha256:{}", "a".repeat(64)))]);
+        super::expand(request, lookup, &mut files, &digests)
+            .map(|(args, input)| (args, input, files))
+    }
 
     fn lookup(name: &str) -> Option<OsString> {
         match name {
@@ -447,6 +585,14 @@ mod tests {
             ("folder", "/a/", false),
             ("folder", "/a\nb", false),
             ("folder", "C:\\site", false),
+            ("part", "0.65.3", true),
+            ("part", "3f9ab_c-1", true),
+            ("part", "..", false),
+            ("part", ".env", false),
+            ("part", "-rf", false),
+            ("part", "a/b", false),
+            ("part", "a b", false),
+            ("part", "a\n", false),
         ] {
             let request = json!({"args":[format!("x@${{{marker}:VALUE}}:/srv")],"input":""});
             let result = expand(&request, |_| Some(value.into()));
@@ -461,10 +607,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("ks-required-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir(&root).unwrap();
-        let _guard = Files {
-            dir: Some(root.clone()),
-            paths: BTreeMap::new(),
-        };
+        let mut _guard = Files::none();
+        _guard.dir = Some(root.clone());
         fs::write(root.join("index.html"), "x").unwrap();
         fs::write(root.join("empty"), "").unwrap();
         fs::create_dir(root.join("folder")).unwrap();
@@ -495,6 +639,78 @@ mod tests {
         // A name used only by a required file is still part of the grant.
         let request = json!({"args":[],"input":"","files":["${folder:ROOT}/a"],"values":[]});
         assert!(!declares(&request));
+    }
+
+    #[test]
+    fn a_value_alone_is_sent_as_it_is_and_only_from_env() {
+        let raw = |input: &str| expand(&json!({"args":[],"input":input}), lookup).map(|r| r.1);
+        assert_eq!(raw("${env:QUOTE}").unwrap(), "a\"b\\c");
+        for input in ["${env:QUOTE} ", "${env:QUOTE}${env:QUOTE}", "${file:QUOTE}"] {
+            assert_eq!(raw(input).err(), Some("KS_GRANT"), "{input}");
+        }
+        assert_eq!(raw("${env:MULTI}").err(), Some("KS_GRANT"));
+    }
+
+    #[test]
+    fn a_temporary_folder_is_private_shared_and_needs_no_grant() {
+        let request = json!({"args":["${temp:STATE}/a","${temp:STATE}"],"input":"","values":[]});
+        assert!(names(&request).unwrap().is_empty() && declares(&request));
+        let mut files = Files::none();
+        let none = BTreeMap::new();
+        let (args, _) = super::expand(&request, lookup, &mut files, &none).unwrap();
+        assert_eq!(args[0], format!("{}/a", args[1]));
+        fs::write(&args[0], "kept between steps").unwrap();
+        // The next step sees the same folder.
+        let (again, _) = super::expand(&request, lookup, &mut files, &none).unwrap();
+        assert_eq!(args, again);
+        assert!(Path::new(&args[0]).is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&args[1]).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
+        drop(files);
+        assert!(!Path::new(&args[1]).exists());
+    }
+
+    #[test]
+    fn only_a_whole_digest_is_handed_on_and_only_to_later_steps() {
+        let hex = "0123456789abcdef".repeat(4);
+        for (output, ok) in [
+            (format!("sha256:{hex}"), true),
+            (format!("sha256:{hex}\n"), true),
+            (format!("sha256:{hex}\r\n"), true),
+            (format!("sha256:{hex}\n\n"), false),
+            (format!(" sha256:{hex}"), false),
+            (format!("sha256:{hex}sha256:{hex}"), false),
+            (format!("sha256:{}", hex.to_uppercase()), false),
+            (hex.clone(), false),
+            (String::new(), false),
+        ] {
+            assert_eq!(digest_of(&output).is_some(), ok, "{output:?}");
+        }
+        let order = |steps: Value| {
+            let mut known = BTreeSet::new();
+            steps
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|step| digest_order(step, &mut known))
+        };
+        let gives = json!({"args":[],"input":"","digest":"BUILT"});
+        let uses = json!({"args":["x@${digest:BUILT}"],"input":""});
+        assert!(order(json!([gives, uses])));
+        assert!(!order(json!([uses, gives])));
+        assert!(!order(json!([gives, gives])));
+        assert!(!order(json!([{"args":[],"input":"","digest":"built"}])));
+        assert!(!order(json!([{"args":[],"input":"","digest":1}])));
+        // A step cannot use the digest it gives.
+        assert!(!order(
+            json!([{"args":["${digest:A}"],"input":"","digest":"A"}])
+        ));
+        let (args, _, _) = expand(&uses, lookup).unwrap();
+        assert_eq!(args[0], format!("x@sha256:{}", "a".repeat(64)));
     }
 
     #[test]

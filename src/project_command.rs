@@ -53,22 +53,35 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
         return Ok(Some(json!({"command":command,"locked":true})));
     }
     let (selector, target) = registry.select(opts.selector, option)?;
-    registry.verify(command, false, opts.executable.is_some())?;
+    registry.verify(command, false, !opts.executables.is_empty())?;
     let mut result = registry.evaluate(selector, target, true)?;
-    #[cfg(feature = "host")]
-    if let Some(names) = command_env::names(&result).filter(|n| !n.is_empty()) {
-        let mut all: BTreeSet<String> = names.into_keys().collect();
-        all.extend(
-            result["required"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|v| v.as_str().map(str::to_owned)),
-        );
-        result["passEnv"] = json!(all);
+    if !opts.executables.is_empty() {
+        return execute(&opts.executables, &opts.pass, &result).map(Some);
     }
-    if let Some(executable) = opts.executable {
-        return execute(executable, &opts.pass, &result).map(Some);
+    #[cfg(feature = "host")]
+    if let Some(steps) = steps(&result)
+        && let Some(names) = used_names(&steps)
+        && (!names.is_empty() || result.get("steps").is_some())
+    {
+        let programs: BTreeSet<_> = steps
+            .iter()
+            .filter_map(|step| step["program"].as_str().map(str::to_owned))
+            .collect();
+        let mut all = names;
+        for step in &steps {
+            all.extend(
+                step["required"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_str().map(str::to_owned)),
+            );
+        }
+        // What a review of a plan with steps has to grant, in one place.
+        if result.get("steps").is_some() {
+            result["exec"] = json!(programs);
+        }
+        result["passEnv"] = json!(all);
     }
     Ok(Some(result))
 }
@@ -77,7 +90,7 @@ struct Options<'a> {
     selector: Option<&'a str>,
     list: bool,
     write: bool,
-    executable: Option<&'a str>,
+    executables: BTreeSet<&'a str>,
     pass: BTreeSet<&'a str>,
 }
 
@@ -87,7 +100,7 @@ impl<'a> Options<'a> {
             error(
                 "KS_COMMAND_USAGE",
                 &format!(
-                    "Use --list, --lock, or {option} NAME with --plan or --exec ABSOLUTE_FILE [--pass-env KEY]"
+                    "Use --list, --lock, or {option} NAME with --plan or --exec ABSOLUTE_FILE [--exec ABSOLUTE_FILE] [--pass-env KEY]"
                 ),
             )
         };
@@ -99,20 +112,18 @@ impl<'a> Options<'a> {
                 list,
                 write,
                 selector: None,
-                executable: None,
+                executables: BTreeSet::new(),
                 pass: BTreeSet::new(),
             });
         }
         let mut selector = None;
         let mut plan = false;
-        let mut executable = None;
+        let mut executables = BTreeSet::new();
         let mut pass = BTreeSet::new();
         while let Some(flag) = args.next() {
             match flag {
                 "--plan" if !plan => plan = true,
-                "--exec" if executable.is_none() => {
-                    executable = Some(args.next().ok_or_else(usage)?)
-                }
+                "--exec" if executables.insert(args.next().ok_or_else(usage)?) => {}
                 "--pass-env" if pass.insert(args.next().ok_or_else(usage)?) => {}
                 s if selector.is_none() && s == option => {
                     selector = Some(args.next().ok_or_else(usage)?)
@@ -128,7 +139,7 @@ impl<'a> Options<'a> {
                 _ => return Err(usage()),
             }
         }
-        if (plan && executable.is_some()) || (executable.is_none() && !pass.is_empty()) {
+        if (plan && !executables.is_empty()) || (executables.is_empty() && !pass.is_empty()) {
             return Err(usage());
         }
         if selector.is_some_and(|s| s.len() > 128 || !identifier_part(s)) {
@@ -138,14 +149,14 @@ impl<'a> Options<'a> {
             selector,
             list,
             write,
-            executable,
+            executables,
             pass,
         })
     }
 }
 
 #[cfg(not(feature = "host"))]
-fn execute(_: &str, _: &BTreeSet<&str>, _: &Value) -> Result<Value> {
+fn execute(_: &BTreeSet<&str>, _: &BTreeSet<&str>, _: &Value) -> Result<Value> {
     Err(error(
         "KS_GRANT",
         "Command execution requires a host-enabled CLI",
@@ -153,7 +164,58 @@ fn execute(_: &str, _: &BTreeSet<&str>, _: &Value) -> Result<Value> {
 }
 
 #[cfg(feature = "host")]
-fn execute(executable: &str, pass: &BTreeSet<&str>, request: &Value) -> Result<Value> {
+const MAX_STEPS: usize = 16;
+#[cfg(feature = "host")]
+const STEP_SECONDS: u64 = 300;
+#[cfg(feature = "host")]
+const MAX_STEP_SECONDS: u64 = 900;
+
+/// The programs a plan runs, in order: its `steps`, or the plan itself. None
+/// when the list, or a step, is not in the closed shape. A CLI that predates
+/// `steps` finds no program in such a plan and refuses it.
+#[cfg(feature = "host")]
+fn steps(plan: &Value) -> Option<Vec<&Value>> {
+    let Some(steps) = plan.get("steps") else {
+        return Some(vec![plan]);
+    };
+    let steps = steps.as_array()?;
+    let known = |key: &String| {
+        matches!(
+            key.as_str(),
+            "program" | "args" | "input" | "required" | "values" | "files" | "timeout" | "digest"
+        )
+    };
+    (plan.as_object()?.keys().all(|key| key == "steps")
+        && (1..=MAX_STEPS).contains(&steps.len())
+        && steps
+            .iter()
+            .all(|step| step.as_object().is_some_and(|step| step.keys().all(known))))
+    .then(|| steps.iter().collect())
+}
+
+/// Every variable of the caller that the steps put into arguments and input.
+#[cfg(feature = "host")]
+fn used_names(steps: &[&Value]) -> Option<BTreeSet<String>> {
+    let mut all = BTreeSet::new();
+    for step in steps {
+        all.extend(command_env::names(step)?.into_keys());
+    }
+    (all.len() <= command_env::MAX_NAMES).then_some(all)
+}
+
+/// One checked step: nothing in it depends on what an earlier step does, apart
+/// from the digests.
+#[cfg(feature = "host")]
+struct Step<'a> {
+    request: &'a Value,
+    program: &'a str,
+    path: &'a Path,
+    variables: BTreeMap<&'a str, std::ffi::OsString>,
+    timeout: std::time::Duration,
+}
+
+#[cfg(feature = "host")]
+fn execute(executables: &BTreeSet<&str>, pass: &BTreeSet<&str>, plan: &Value) -> Result<Value> {
     use crate::process;
     use std::time::{Duration, Instant};
     let grant = || {
@@ -162,97 +224,207 @@ fn execute(executable: &str, pass: &BTreeSet<&str>, request: &Value) -> Result<V
             "Grant the exact executable and each required variable by name",
         )
     };
-    let path = process::grant(executable).map_err(|_| grant())?;
-    let program = request["program"]
-        .as_str()
-        .filter(|s| identifier_part(s))
-        .ok_or_else(grant)?;
-    if path.file_name().and_then(|s| s.to_str())
-        != Some(&format!("{program}{}", env::consts::EXE_SUFFIX))
-    {
-        return Err(grant());
+    let missing = || error("KS_ENV_MISSING", "A granted variable is missing or empty");
+    let mut programs = BTreeMap::new();
+    for executable in executables {
+        let path = process::grant(executable).map_err(|_| grant())?;
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.strip_suffix(env::consts::EXE_SUFFIX))
+            .ok_or_else(grant)?
+            .to_owned();
+        // Two files with one name leave open which one a step would start.
+        if programs.insert(name, path).is_some() {
+            return Err(grant());
+        }
     }
-    let required = request["required"].as_array().ok_or_else(grant)?;
-    let mut variables = BTreeMap::new();
-    let mut granted = BTreeSet::new();
-    for key in required {
-        let key = key
+    let requests = steps(plan).ok_or_else(|| {
+        error(
+            "KS_GRANT",
+            "The plan's steps are not in a form this CLI can check",
+        )
+    })?;
+    let used = used_names(&requests).ok_or_else(grant)?;
+    let staged = plan.get("steps").is_some();
+    // Everything is checked before the first program starts, so a missing grant
+    // or value for a later step leaves nothing half done.
+    let mut checked = Vec::new();
+    let mut started = BTreeSet::new();
+    let mut granted: BTreeSet<&str> = BTreeSet::new();
+    let mut digests = BTreeSet::new();
+    for request in requests {
+        let program = request["program"]
             .as_str()
-            .filter(|key| {
-                pass.contains(key)
-                    && !key.is_empty()
-                    && key
-                        .bytes()
-                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
-            })
+            .filter(|s| identifier_part(s))
             .ok_or_else(grant)?;
-        let value = env::var_os(key).filter(|v| !v.is_empty()).ok_or_else(|| {
-            error(
-                "KS_ENV_MISSING",
-                &format!("Missing required variable {key}"),
-            )
-        })?;
-        variables.insert(key, value);
-        granted.insert(key);
-    }
-    if variables.len() != required.len() {
-        return Err(grant());
+        let path = programs.get(program).ok_or_else(grant)?;
+        started.insert(program);
+        let required = request["required"].as_array().ok_or_else(grant)?;
+        let mut variables = BTreeMap::new();
+        for key in required {
+            let key = key
+                .as_str()
+                .filter(|key| {
+                    pass.contains(key)
+                        && !key.is_empty()
+                        && key
+                            .bytes()
+                            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+                })
+                .ok_or_else(grant)?;
+            let value = env::var_os(key).filter(|v| !v.is_empty()).ok_or_else(|| {
+                error(
+                    "KS_ENV_MISSING",
+                    &format!("Missing required variable {key}"),
+                )
+            })?;
+            variables.insert(key, value);
+            granted.insert(key);
+        }
+        if variables.len() != required.len() {
+            return Err(grant());
+        }
+        // The plan declares every name it uses, so a review of the plan shows
+        // the whole grant. A name is either a value in the plan or a child
+        // variable.
+        if !command_env::declares(request) {
+            return Err(error(
+                "KS_GRANT",
+                "The plan must list the named values it uses in values",
+            ));
+        }
+        if !command_env::digest_order(request, &mut digests) {
+            return Err(error(
+                "KS_GRANT",
+                "A step can use a digest only after the step that gives it",
+            ));
+        }
+        let timeout = match &request["timeout"] {
+            Value::Null => STEP_SECONDS,
+            value => value
+                .as_u64()
+                .filter(|s| (1..=MAX_STEP_SECONDS).contains(s))
+                .ok_or_else(|| {
+                    error(
+                        "KS_VALUE_LIMIT",
+                        "A step's timeout is 1 to 900 whole seconds",
+                    )
+                })?,
+        };
+        checked.push(Step {
+            request,
+            program,
+            path,
+            variables,
+            timeout: Duration::from_secs(timeout),
+        });
     }
     // Named values in the plan: each needs its own grant and is never put in
     // the child's environment.
-    let used = command_env::names(request).ok_or_else(grant)?;
-    // The plan declares every name it uses, so a review of the plan shows the
-    // whole grant. A name is either a value in the plan or a child variable.
-    if !command_env::declares(request) {
-        return Err(error(
-            "KS_GRANT",
-            "The plan must list the named values it uses in values",
-        ));
-    }
-    for name in used.keys() {
+    for name in &used {
         if granted.contains(name.as_str()) || !pass.contains(name.as_str()) {
             return Err(error(
                 "KS_GRANT",
                 &format!("Grant {name} with --pass-env, and not as both a variable and a value"),
             ));
         }
-        granted.insert(name.as_str());
     }
-    if &granted != pass {
+    granted.extend(used.iter().map(String::as_str));
+    if &granted != pass || started.len() != programs.len() {
         return Err(grant());
     }
-    let (args, input, _files) =
-        command_env::expand(request, |name| env::var_os(name)).map_err(|code| match code {
-            "KS_ENV_MISSING" => error(code, "A granted variable is missing or empty"),
-            _ => grant(),
-        })?;
-    // After expansion, which has validated every value.
-    command_env::required_files(request, |name| env::var_os(name)).map_err(|code| match code {
-        "KS_ENV_MISSING" => error(code, "A granted variable is missing or empty"),
-        "KS_IO" => error(
-            code,
-            "A file the plan requires is missing, empty or not a regular file",
-        ),
-        _ => grant(),
-    })?;
-    let args = stdio::from_json(json!(args)).map_err(|_| grant())?;
-    let result = process::invoke(
-        &path,
-        &args,
-        Instant::now() + Duration::from_secs(300),
-        Some(input),
-        variables,
-    )
-    .map_err(|code| error(code, "Command process failed"))?;
-    let result = stdio::to_json(&result).map_err(|code| error(&code, "Invalid command result"))?;
-    // Never echo process streams, which may contain credentials.
-    if result["code"] != 0 {
-        return Err(error(
-            "KS_COMMAND_EXIT",
-            &format!("{program} exited with status {}", result["code"]),
-        ));
+    let mut files = command_env::Files::none();
+    let mut known: BTreeMap<String, String> = digests
+        .into_iter()
+        .map(|name| (name, format!("sha256:{}", "0".repeat(64))))
+        .collect();
+    let expand = |step: &Step, files: &mut command_env::Files, known: &BTreeMap<_, _>| {
+        command_env::expand(step.request, |name| env::var_os(name), files, known)
+            .map_err(|code| match code {
+                "KS_ENV_MISSING" => missing(),
+                _ => grant(),
+            })
+            .and_then(|(args, input)| {
+                // The limits that starting it applies, known before an earlier
+                // step runs.
+                if args.len() > process::MAX_ARGS
+                    || args.iter().map(String::len).sum::<usize>() > process::MAX_ARG_BYTES
+                    || input.len() > crate::values::MAX_BYTES
+                {
+                    return Err(error(
+                        "KS_VALUE_LIMIT",
+                        "The command's arguments or input are too long",
+                    ));
+                }
+                Ok((args, input))
+            })
+    };
+    for step in &checked {
+        expand(step, &mut files, &known)?;
     }
-    Ok(json!({"program":program,"code":0}))
+    let mut report = Vec::new();
+    let total = checked.len();
+    for (index, step) in checked.into_iter().enumerate() {
+        let at = |text: String| {
+            if staged {
+                format!("Step {} of {total}: {text}", index + 1)
+            } else {
+                text
+            }
+        };
+        files.touch();
+        let (args, input) = expand(&step, &mut files, &known)?;
+        // Just before the program, as an earlier step can make the file.
+        command_env::required_files(step.request, |name| env::var_os(name)).map_err(|code| {
+            match code {
+                "KS_ENV_MISSING" => missing(),
+                "KS_IO" => error(
+                    code,
+                    &at("A file the plan requires is missing, empty or not a regular file".into()),
+                ),
+                _ => grant(),
+            }
+        })?;
+        let args = stdio::from_json(json!(args)).map_err(|_| grant())?;
+        let result = process::invoke(
+            step.path,
+            &args,
+            Instant::now() + step.timeout,
+            Some(input),
+            step.variables,
+        )
+        .map_err(|code| error(code, &at("Command process failed".into())))?;
+        let result =
+            stdio::to_json(&result).map_err(|code| error(&code, "Invalid command result"))?;
+        let program = step.program;
+        // Never echo process streams, which may contain credentials.
+        if result["code"] != 0 {
+            return Err(error(
+                "KS_COMMAND_EXIT",
+                &at(format!("{program} exited with status {}", result["code"])),
+            ));
+        }
+        if let Some(name) = step.request["digest"].as_str() {
+            let digest = result["output"]
+                .as_str()
+                .and_then(command_env::digest_of)
+                .ok_or_else(|| {
+                    error(
+                        "KS_COMMAND_EXIT",
+                        &at(format!(
+                            "{program} did not print exactly one SHA-256 digest"
+                        )),
+                    )
+                })?;
+            known.insert(name.to_owned(), digest.to_owned());
+        }
+        report.push(json!({"program":program,"code":0}));
+    }
+    if staged {
+        return Ok(json!({"code":0,"steps":report}));
+    }
+    Ok(report.swap_remove(0))
 }
 
 fn providers(app: &Package, omit: &Labels, command: &str) -> Result<BTreeMap<String, Value>> {

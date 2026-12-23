@@ -12,7 +12,8 @@ permissions:
 
 concurrency:
   group: docs-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A push can be deploying. The next one waits.
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   site:
@@ -78,6 +79,7 @@ jobs:
           [ "${GITHUB_REF_TYPE}" = tag ] && args+=(--version "${GITHUB_REF_NAME#v}")
           [ -f target/previous.json ] && args+=(--versions-file target/previous.json)
           python3 -B tools/test_docs_site.py
+          python3 -B tools/test_site_deploy.py
           python3 -B tools/docs_site.py "${args[@]}"
       # Pull requests and merge groups stop here. They never upload.
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -164,18 +166,68 @@ jobs:
           path: target/i18n/
           if-no-files-found: ignore
 
-  # Disabled unless the repository variable DOCS_DEPLOY is "true". It holds no
-  # credentials, host or secret. Add the destination, its protected
-  # environment and its credentials in a separate reviewed change.
+  # Disabled unless the repository variable DOCS_DEPLOY is "staging" (main goes
+  # to staging) or "true" (a release tag also goes to production). Its host, key
+  # and known hosts are secrets of the GitHub environment that it runs in, so
+  # that environment's own rules, such as a reviewer, come first. A missing
+  # secret stops the deployment before anything starts.
   deploy:
-    needs: site
-    if: ${{ vars.DOCS_DEPLOY == 'true' && github.event_name == 'push' && github.ref_type == 'tag' }}
+    needs: [site, translate]
+    # A main push has no translations. A failed one leaves the pages in English.
+    if: >-
+      ${{ !cancelled() && needs.site.result == 'success' && github.event_name == 'push'
+      && github.repository == 'orimovo/kscript-lang'
+      && ((github.ref == 'refs/heads/main' && (vars.DOCS_DEPLOY == 'staging' || vars.DOCS_DEPLOY == 'true'))
+      || (github.ref_type == 'tag' && vars.DOCS_DEPLOY == 'true')) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 30
+    environment: ${{ github.ref_type == 'tag' && 'production' || 'staging' }}
+    concurrency:
+      group: site-deploy-${{ github.ref_type }}
+      cancel-in-progress: false
     permissions:
       contents: read
+      packages: write
+    env:
+      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
     steps:
-      - name: Deployment target not configured
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Only a commit on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - run: python3 -B tools/catalogue.py fetch --output target
+      - run: cargo build --locked --features host,fast-build --bin kscript
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: kscript-docs-${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+          path: target/site
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: needs.translate.result == 'success'
+        continue-on-error: true
+        with:
+          name: kscript-docs-i18n-${{ github.ref_name }}
+          path: target/i18n
+      - name: Stage the pages with the reviewed deployment
         run: |
-          echo "::error::DOCS_DEPLOY is on, but this workflow has no deploy target yet."
-          exit 1
+          [ ! -d target/i18n/site ] || cp -R target/i18n/site/. target/site/
+          [ ! -d target/i18n/docs ] || cp -R target/i18n/docs/. target/site/docs/
+          python3 -B tools/site_deploy.py
+      - name: Deploy
+        working-directory: target/site-deploy
+        env:
+          KSCRIPT_ENV: ci
+          TARGET: ${{ github.ref_type == 'tag' && 'kscript-lang-site' || 'kscript-lang-staging' }}
+          DEPLOY_ROOT: ${{ github.workspace }}/target/site-deploy
+          DEPLOY_RELEASE: ${{ github.sha }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          ../debug/kscript deploy --env "$TARGET" --exec /usr/bin/docker --exec /usr/bin/ssh \
+            --pass-env DEPLOY_ROOT --pass-env DEPLOY_RELEASE --pass-env DEPLOY_HOST \
+            --pass-env DEPLOY_SSH_KEY --pass-env DEPLOY_KNOWN_HOSTS \
+            --pass-env GHCR_USER --pass-env GHCR_TOKEN
