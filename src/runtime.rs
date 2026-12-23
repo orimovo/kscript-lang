@@ -18,6 +18,17 @@ pub fn method(stack: &mut Vec<Val>, name: &str, count: usize) -> Result<Val, Str
     crate::domain::call(receiver, name, operands.as_slice())
 }
 
+/// `xs = xs->push(x)` replaces the variable the receiver came from. Let that
+/// variable go first when it holds the same object, so the method can change
+/// the object in place. Only for a method `updates` names, whose failure ends
+/// the program before anything reads the variable.
+pub fn release(stack: &[Val], count: usize, local: &mut Val) {
+    let receiver = stack.len().checked_sub(count + 1).map(|at| &stack[at]);
+    if receiver.is_some_and(|value| value.same_object(local)) {
+        *local = Val::Null;
+    }
+}
+
 pub fn boolean(v: &Val) -> Result<bool, String> {
     match v {
         Val::Bool(b) => Ok(*b),

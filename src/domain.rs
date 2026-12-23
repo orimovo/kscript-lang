@@ -361,6 +361,10 @@ pub fn call(receiver: Val, name: &str, args: &[Val]) -> ValueResult {
     if name.starts_with('#') {
         return receiver.internal(name, args);
     }
+    let mut receiver = receiver;
+    if receiver.update(name, args)? {
+        return Ok(receiver);
+    }
     let result = match receiver {
         Native(value) => value.invoke(name, args),
         value => value.method(name, args),

@@ -1,212 +1,23 @@
 {
-  "list.unique/0": {
-    "why": "Compares every item with every distinct item",
-    "order": {
-      "fast": 1.99,
-      "native": 1.99
-    }
-  },
-  "list.common/0": {
-    "why": "Compares every item with every distinct item",
-    "order": {
-      "fast": 2.0,
-      "native": 2.0
-    }
-  },
-  "list.common/1": {
-    "why": "Compares every item with every distinct item",
-    "order": {
-      "fast": 2.0,
-      "native": 2.0
-    }
-  },
-  "list.difference/1": {
-    "why": "Compares every item with every distinct item",
-    "order": {
-      "fast": 2.0,
-      "native": 2.0
-    }
-  },
-  "list.intersect/1": {
-    "why": "Compares every item with every distinct item",
-    "order": {
-      "fast": 2.0,
-      "native": 2.0
-    }
-  },
-  "list.union/1": {
-    "why": "Compares every item with every distinct item",
-    "order": {
-      "fast": 2.0,
-      "native": 2.0
-    }
-  },
-  "list.unique text": {
-    "why": "Compares every item with every distinct item",
-    "order": {
-      "fast": 1.78,
-      "native": 1.72
-    }
-  },
-  "list.map/1": {
-    "why": "Copies the whole collection for every item added or changed",
-    "order": {
-      "fast": 2.0,
-      "native": 2.0
-    }
-  },
-  "list.filter/1": {
-    "why": "Copies the whole collection for every item added or changed",
-    "order": {
-      "fast": 1.97,
-      "native": 1.98
-    }
-  },
-  "list.count/1": {
-    "why": "Copies the whole collection for every item added or changed",
-    "order": {
-      "fast": 1.97,
-      "native": 1.98
-    }
-  },
-  "list.sortBy/1": {
-    "why": "Copies the whole collection for every item added or changed",
-    "order": {
-      "fast": 2.0,
-      "native": 2.0
-    }
-  },
-  "list.sortBy/2": {
-    "why": "Copies the whole collection for every item added or changed",
-    "order": {
-      "fast": 1.98,
-      "native": 1.98
-    }
-  },
-  "list.map value": {
-    "why": "Copies the whole collection for every item added or changed",
-    "order": {
-      "fast": 2.0,
-      "native": 2.0
-    }
-  },
-  "list.push/0": {
-    "why": "Copies the whole collection for every item added or changed",
-    "order": {
-      "fast": 2.02,
-      "native": 2.01
-    }
-  },
-  "list.push/1": {
-    "why": "Copies the whole collection for every item added or changed",
-    "order": {
-      "fast": 2.0,
-      "native": 2.0
-    }
-  },
-  "list.push/2": {
-    "why": "Copies the whole collection for every item added or changed",
-    "order": {
-      "fast": 2.0,
-      "native": 2.0
-    }
-  },
-  "list.push bare": {
-    "why": "Copies the whole collection for every item added or changed",
-    "order": {
-      "fast": 2.01,
-      "native": 2.01
-    }
-  },
-  "list.push typed": {
-    "why": "Copies the whole collection for every item added or changed",
-    "order": {
-      "fast": 2.0,
-      "native": 2.0
-    }
-  },
-  "list.push rows": {
-    "why": "Copies the whole collection for every item added or changed",
-    "order": {
-      "fast": 2.0,
-      "native": 2.0
-    }
-  },
-  "list.push field": {
-    "why": "Copies the whole collection for every item added or changed",
-    "order": {
-      "fast": 2.01,
-      "native": 2.01
-    }
-  },
-  "list.push grouped": {
-    "why": "Copies the whole collection for every item added or changed",
-    "order": {
-      "fast": 2.0,
-      "native": 2.0
-    }
-  },
   "list.push function": {
-    "why": "Copies the whole collection for every item added or changed",
+    "why": "The caller still holds the list it passed, so the function adds to a copy",
     "order": {
       "fast": 2.0,
       "native": 2.0
-    }
-  },
-  "list.prepend/0": {
-    "why": "Copies the whole collection for every item added or changed",
-    "order": {
-      "fast": 2.02,
-      "native": 2.01
     }
   },
   "list.prepend/1": {
-    "why": "Copies the whole collection for every item added or changed",
+    "why": "Every item moves along to make room at the front",
     "order": {
-      "fast": 2.0,
-      "native": 2.0
+      "fast": 1.5,
+      "native": 1.5
     }
   },
   "list.prepend/2": {
-    "why": "Copies the whole collection for every item added or changed",
+    "why": "Every item moves along to make room at the front",
     "order": {
-      "fast": 2.0,
-      "native": 2.0
-    }
-  },
-  "list.insert/2": {
-    "why": "Copies the whole collection for every item added or changed",
-    "order": {
-      "fast": 2.0,
-      "native": 2.0
-    }
-  },
-  "list.pop/0": {
-    "why": "Copies the whole collection for every item added or changed",
-    "order": {
-      "fast": 2.01,
-      "native": 2.0
-    }
-  },
-  "list.pop dropped": {
-    "why": "Copies the whole collection for every item added or changed",
-    "order": {
-      "fast": 2.01,
-      "native": 2.01
-    }
-  },
-  "list.removeAt/1": {
-    "why": "Copies the whole collection for every item added or changed",
-    "order": {
-      "fast": 2.0,
-      "native": 2.0
-    }
-  },
-  "list.replaceAt/2": {
-    "why": "Copies the whole collection for every item added or changed",
-    "order": {
-      "fast": 2.01,
-      "native": 2.01
+      "fast": 1.43,
+      "native": 1.43
     }
   },
   "map.jsonAs/1": {
@@ -214,55 +25,6 @@
     "order": {
       "fast": 2.0,
       "native": 2.0
-    }
-  },
-  "map.set/2": {
-    "why": "Copies the whole collection for every item added or changed",
-    "order": {
-      "fast": 2.0,
-      "native": 2.0
-    }
-  },
-  "map.set bare": {
-    "why": "Copies the whole collection for every item added or changed",
-    "order": {
-      "fast": 2.01,
-      "native": 2.01
-    }
-  },
-  "map.set replace": {
-    "why": "Copies the whole collection for every item added or changed",
-    "order": {
-      "fast": 2.0,
-      "native": 2.0
-    }
-  },
-  "map.remove/1": {
-    "why": "Copies the whole collection for every item added or changed",
-    "order": {
-      "fast": 2.0,
-      "native": 2.0
-    }
-  },
-  "map.merge small": {
-    "why": "Copies the whole collection for every item added or changed",
-    "order": {
-      "fast": 1.99,
-      "native": 1.99
-    }
-  },
-  "string.startsWith/2": {
-    "why": "Folds the case of the whole text to compare its start",
-    "order": {
-      "fast": 1.72,
-      "native": 1.89
-    }
-  },
-  "string.endsWith/2": {
-    "why": "Folds the case of the whole text to compare its end",
-    "order": {
-      "fast": 1.72,
-      "native": 1.89
     }
   },
   "string.length": {
@@ -305,13 +67,6 @@
     "order": {
       "fast": 1.97,
       "native": 1.97
-    }
-  },
-  "language.pass typed": {
-    "why": "Checks every item each time a list enters a typed slot",
-    "order": {
-      "fast": 1.98,
-      "native": 1.98
     }
   },
   "check.constants": {
