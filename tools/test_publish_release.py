@@ -105,6 +105,8 @@ class PublishReleaseTests(unittest.TestCase):
                     suffix = f"{os_name}-{arch}-{profile}"
                     with zipfile.ZipFile(self.root / f"dist/kscript-{suffix}.zip", "w") as archive:
                         archive.writestr("kscript", "example")
+                        if profile == "dev":
+                            archive.writestr("kscript-ide.vsix", "extension")
                     ext = ".exe" if os_name == "windows" else ""
                     (self.root / f"dist/kscript-setup-{suffix}{ext}").write_text("setup")
 
@@ -163,6 +165,15 @@ class PublishReleaseTests(unittest.TestCase):
         calls = self.publish(manual=True)
         self.assertIn("ref=refs/tags/v1.9.8 -f sha=" + self.env["GITHUB_SHA"], calls)
         self.assertNotIn("pr create", calls)
+
+    def test_publishes_the_editor_extension_with_its_checksum(self):
+        self.assertIn("kscript-ide.vsix", self.publish().split("release create")[1].split("\n")[0])
+        self.assertIn("  kscript-ide.vsix\n", (self.root / "dist/SHA256SUMS").read_text())
+
+    def test_rejects_archives_with_different_extensions(self):
+        with zipfile.ZipFile(self.root / "dist/kscript-macos-arm64-dev.zip", "w") as archive:
+            archive.writestr("kscript-ide.vsix", "another")
+        self.assertNotIn("refs/tags", self.publish("extension"))
 
     def test_rejects_unrelated_candidate_edits(self):
         self.assertNotIn("refs/tags", self.publish("unrelated"))
