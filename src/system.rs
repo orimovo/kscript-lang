@@ -330,12 +330,17 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
     make_worker: impl Fn() -> F + Sync,
     error_code: fn(&E) -> &str,
 ) -> Result<T, E> {
+    let serve = HOST.with_borrow(|host| host.serve);
+    if serve {
+        crate::runtime::serving();
+    }
     if !parallel() {
-        if HOST.with_borrow(|host| host.serve) {
+        if serve {
             crate::memory::workers(1);
         }
         let result = worker(execute, error_code);
         crate::ahead::close();
+        crate::runtime::served();
         return result;
     }
     let result = std::thread::scope(|scope| {
@@ -410,6 +415,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
         result
     });
     crate::ahead::close();
+    crate::runtime::served();
     result
 }
 

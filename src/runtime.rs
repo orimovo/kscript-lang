@@ -3,7 +3,7 @@ use crate::gc::Shared;
 use crate::values::{JOIN_BYTES, MAX_BYTES, Text, TextOutput, Val, copy_fragment, ordered};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 pub const LIMIT: &str = "KS_RESOURCE_LIMIT";
@@ -82,6 +82,99 @@ pub fn printing(how: Printing) {
 const PIECE: usize = 8 * 1024;
 const PAUSE: Duration = Duration::from_millis(50);
 
+/// What a service printed and nobody took yet, and how long it waits for room.
+const LOGGED: usize = 256 * 1024;
+const STALLED: Duration = Duration::from_secs(1);
+
+/// The output of a service. One thread writes it, so a reader that is gone or
+/// stands still costs output and never a request.
+struct Log {
+    state: Mutex<Logged>,
+    moved: Condvar,
+}
+
+struct Logged {
+    on: bool,
+    text: String,
+    writing: bool,
+    /// Nobody reads: what comes is dropped until all before it is written.
+    stalled: bool,
+}
+
+static LOG: Log = Log {
+    state: Mutex::new(Logged {
+        on: false,
+        text: String::new(),
+        writing: false,
+        stalled: false,
+    }),
+    moved: Condvar::new(),
+};
+
+impl Log {
+    /// False when this process is no service.
+    fn take(&self, text: &str) -> bool {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if !state.on {
+            return false;
+        }
+        let full =
+            |s: &mut Logged| !s.stalled && !s.text.is_empty() && s.text.len() + text.len() > LOGGED;
+        let (mut state, late) = self
+            .moved
+            .wait_timeout_while(state, STALLED, full)
+            .unwrap_or_else(PoisonError::into_inner);
+        state.stalled |= late.timed_out();
+        if !state.stalled {
+            state.text.push_str(text);
+            self.moved.notify_all();
+        }
+        true
+    }
+
+    fn write(&self) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            state.writing = false;
+            if state.text.is_empty() {
+                state.stalled = false;
+                self.moved.notify_all();
+            }
+            state = self
+                .moved
+                .wait_while(state, |s| s.text.is_empty())
+                .unwrap_or_else(PoisonError::into_inner);
+            let text = std::mem::take(&mut state.text);
+            state.writing = true;
+            self.moved.notify_all();
+            drop(state);
+            let mut out = std::io::stdout().lock();
+            let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+            drop(out);
+            state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+/// From here on this process is a service.
+#[allow(dead_code)]
+pub fn serving() {
+    let mut state = LOG.state.lock().unwrap_or_else(PoisonError::into_inner);
+    state.on = state.on
+        || std::thread::Builder::new()
+            .name("kscript-output".into())
+            .spawn(|| LOG.write())
+            .is_ok();
+}
+
+/// Waits for what a service printed, before the process ends.
+#[allow(dead_code)]
+pub fn served() {
+    let state = LOG.state.lock().unwrap_or_else(PoisonError::into_inner);
+    let left = |s: &mut Logged| !s.stalled && (s.writing || !s.text.is_empty());
+    let _ = LOG.moved.wait_timeout_while(state, STALLED, left);
+}
+
 pub struct Output {
     pub text: String,
     how: Printing,
@@ -132,9 +225,13 @@ impl Output {
         if self.how != Printing::Live || self.text.is_empty() {
             return Ok(());
         }
-        let mut out = std::io::stdout().lock();
-        let sent = out.write_all(self.text.as_bytes());
-        let sent = sent.and_then(|()| out.flush());
+        let sent = if LOG.take(&self.text) {
+            Ok(())
+        } else {
+            let mut out = std::io::stdout().lock();
+            out.write_all(self.text.as_bytes())
+                .and_then(|()| out.flush())
+        };
         self.text.clear();
         self.at = Instant::now();
         sent.map_err(|_| "KS_IO".into())
@@ -146,7 +243,8 @@ impl Output {
         if from > 0 {
             let from = self.text.ceil_char_boundary(from);
             // It can be the start of a line already.
-            let line = self.text[from - 1..self.text.len() - 1].find('\n');
+            let rest = &self.text.as_bytes()[from - 1..self.text.len() - 1];
+            let line = rest.iter().position(|byte| *byte == b'\n');
             let from = line.map_or(from, |at| from + at);
             self.text.drain(..from);
             self.omitted += from;

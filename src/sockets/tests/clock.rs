@@ -404,3 +404,28 @@ fn an_unfinished_message_gives_way_when_there_is_no_room() {
     second.expect_quiet();
     idle.expect_quiet();
 }
+
+#[test]
+fn a_whole_message_does_not_wait_for_an_unfinished_one() {
+    let host = Host::new();
+    host.sockets.lock().limits.share = 50_000;
+    let mut held = host.open(&[]).unwrap();
+    let mut whole = host.open(&[]).unwrap();
+    let frame = |first: u8| {
+        let mut frame = vec![first, 0xfe];
+        frame.extend(60_000u16.to_be_bytes());
+        frame.extend([0; 4]);
+        frame.extend(vec![b'a'; 60_000]);
+        frame
+    };
+    held.send_raw(&frame(0x01));
+    host.pump();
+    // No time passes, and the other one has no more than its share.
+    whole.send_raw(&frame(0x81));
+    for _ in 0..8 {
+        host.pump();
+    }
+    assert_eq!(host.events().len(), 1);
+    held.expect_quiet();
+    whole.expect_quiet();
+}

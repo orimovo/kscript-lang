@@ -66,15 +66,21 @@ const DEFAULT_PER_IP: usize = 16;
 const MAX_HEADS: usize = 256;
 // Connections past their address's limit, which wait for one of its own to
 // end. An address has at most four times its limit here.
-const MAX_PARKED: usize = 256;
+const MAX_PARKED: usize = 128;
 // Replies the host sends for the workers.
-const MAX_REPLIES: usize = 256;
+const MAX_REPLIES: usize = 128;
 // When there is no room for more, whoever is further behind than this gives
 // way: a request that is not all here, or a reply taken slower than MIN_RATE.
 const BEHIND: Duration = Duration::from_secs(1);
+// How long the host may leave a client's bytes unread at no cost to it.
+const HELD: Duration = Duration::from_secs(30);
 const CHUNK: usize = 64 * 1024;
 const MAX_HEAD_BYTES: usize = 64 * 1024;
-const MAX_REFUSED: usize = 64;
+const MAX_REFUSED: usize = 32;
+// Many systems let a process have 1024 descriptors. A reply can hold a file
+// too, and the program needs some of its own.
+const _: () =
+    assert!(MAX_HEADS + MAX_PARKED + 2 * MAX_REPLIES + MAX_SOCKETS + MAX_REFUSED <= 1024 - 96);
 const REFUSED_FOR: Duration = Duration::from_secs(2);
 // Timers: a floor so a timer cannot become a busy loop, a ceiling for sanity,
 // and a few per socket.
@@ -168,6 +174,10 @@ pub trait Transport: Send {
     fn pull(&mut self, buf: &mut [u8]) -> io::Result<usize>;
     fn push(&mut self, buf: &[u8]) -> io::Result<usize>;
     fn close(&mut self);
+    /// Whether bytes are here that nobody read yet.
+    fn waiting(&self) -> bool {
+        false
+    }
 }
 
 impl Transport for TcpStream {
@@ -179,6 +189,9 @@ impl Transport for TcpStream {
     }
     fn close(&mut self) {
         let _ = self.shutdown(std::net::Shutdown::Both);
+    }
+    fn waiting(&self) -> bool {
+        self.peek(&mut [0]).is_ok_and(|n| n > 0)
     }
 }
 
@@ -219,6 +232,9 @@ struct Head {
     stream: TcpStream,
     ip: IpAddr,
     since: Time,
+    pace: Pace,
+    /// The one that is read when there is no room for the others.
+    first: bool,
     bytes: Vec<u8>,
     /// The head once it is complete. `bytes` is then its body.
     head: Option<String>,
@@ -272,17 +288,57 @@ struct Reply {
     taken: u64,
 }
 
-/// How far a client is behind the slowest rate that keeps a place when there
-/// is no room for more.
-fn behind(now: Time, since: Time, bytes: u64) -> Duration {
-    let due = Duration::from_secs_f64(bytes as f64 / crate::files::MIN_RATE as f64);
-    now.saturating_sub(since).saturating_sub(due)
+/// The time that `bytes` may take at the slowest rate that keeps a place when
+/// there is no room for more.
+fn worth(bytes: u64) -> Duration {
+    Duration::from_secs_f64(bytes as f64 / crate::files::MIN_RATE as f64)
+}
+
+/// Whether a client keeps up with what it sends. Only its own time counts, and
+/// bytes that came early buy it none.
+#[derive(Clone, Copy)]
+struct Pace {
+    due: Time,
+    looked: Time,
+    held: Duration,
+}
+
+impl Pace {
+    fn new(now: Time) -> Self {
+        Pace {
+            due: now,
+            looked: now,
+            held: Duration::ZERO,
+        }
+    }
+
+    fn got(&mut self, bytes: usize, now: Time) {
+        self.due = (self.due + worth(bytes as u64)).min(now);
+    }
+
+    /// The time since the last look when it is the host's: `held` says that it
+    /// leaves bytes unread. Nobody waits for ever that way.
+    fn look(&mut self, now: Time, held: bool) -> Duration {
+        let gone = now.saturating_sub(self.looked);
+        self.looked = now;
+        if !held || self.held > HELD {
+            return Duration::ZERO;
+        }
+        self.held += gone;
+        self.due += gone;
+        gone
+    }
+
+    fn behind(&self, now: Time) -> Duration {
+        now.saturating_sub(self.due)
+    }
 }
 
 impl Reply {
     fn behind(&self, now: Time) -> Duration {
         // The system takes the first part without the client reading any.
-        behind(now, self.since, self.taken).max(now.saturating_sub(self.progress))
+        let late = now.saturating_sub(self.since + worth(self.taken));
+        late.max(now.saturating_sub(self.progress))
     }
 }
 
@@ -317,6 +373,8 @@ struct Table {
     ips: BTreeMap<IpAddr, usize>,
     // Bytes received that no worker has yet, as of this pass.
     arrived: usize,
+    // The socket that is read when there is no room for the others.
+    first: Option<u64>,
     // Refused connections, read until the peer is done or time runs out.
     refused: Vec<(TcpStream, Time)>,
     // Alternates between plain requests and socket events.
@@ -362,6 +420,8 @@ struct Sock {
     started: Option<Time>,
     // The first part of a message in several frames.
     begun: Option<Time>,
+    // Of the message that is not whole yet.
+    pace: Pace,
     // The last complete frame from the peer, and how long silence is allowed.
     active: Time,
     idle: Duration,
@@ -488,6 +548,15 @@ fn tag(text: &str) -> bool {
 }
 
 impl Sock {
+    fn kept(&self) -> usize {
+        self.input.len() + self.fragments.len()
+    }
+
+    /// Since when a message is not whole.
+    fn unfinished(&self) -> Option<Time> {
+        self.begun.or(self.started)
+    }
+
     fn queue(&mut self, bytes: Vec<u8>, total: &mut usize, now: Time) {
         if self.out.is_empty() {
             self.progress = now;
@@ -587,15 +656,52 @@ impl Table {
         let heads: usize = self.heads.iter().map(|h| h.bytes.len()).sum();
         let ready: usize = self.ready.iter().map(|r| r.remainder.len()).sum();
         let sockets = self.sockets.values();
-        let partial: usize = sockets.map(|s| s.input.len() + s.fragments.len()).sum();
+        let partial: usize = sockets.map(Sock::kept).sum();
         heads + ready + partial + self.queued
+    }
+
+    fn short(&self) -> bool {
+        self.arrived >= self.limits.share
     }
 
     /// Whether to stop reading a connection that already sent `size`. Each gets
     /// a little whatever the others sent, so a few large bodies or frames
-    /// cannot shut out small ones.
-    fn crowded(&self, size: usize) -> bool {
-        self.arrived >= self.limits.share && size >= (self.limits.share / 512).min(16 * 1024)
+    /// cannot shut out small ones. The `first` goes on until it is whole, so
+    /// large ones follow each other, unless workers are that far behind.
+    fn crowded(&self, size: usize, first: bool) -> bool {
+        let most = if first {
+            2 * (self.limits.share + MAX_MESSAGE)
+        } else {
+            self.limits.share
+        };
+        self.arrived >= most && size >= (self.limits.share / 512).min(16 * 1024)
+    }
+
+    /// Picks the first of the requests and of the sockets: the oldest that has
+    /// more to read.
+    fn pick(&mut self) {
+        let unfinished = |s: &Sock| s.state == State::Open && s.unfinished().is_some();
+        if !self.short() {
+            self.first = None;
+            self.heads.iter_mut().for_each(|head| head.first = false);
+            return;
+        }
+        if !self.heads.iter().any(|head| head.first) {
+            let heads = (0..self.heads.len()).filter(|i| {
+                let head = &self.heads[*i];
+                self.crowded(head.bytes.len(), false) && head.stream.waiting()
+            });
+            if let Some(i) = heads.min_by_key(|i| self.heads[*i].since) {
+                self.heads[i].first = true;
+            }
+        }
+        let first = self.first.and_then(|id| self.sockets.get(&id));
+        if !first.is_some_and(unfinished) {
+            let sockets = self.sockets.iter().filter(|(_, s)| {
+                unfinished(s) && self.crowded(s.kept(), false) && s.stream.waiting()
+            });
+            self.first = sockets.min_by_key(|(_, s)| s.unfinished()).map(|(i, _)| *i);
+        }
     }
 
     fn http(&self) -> bool {
@@ -676,6 +782,8 @@ impl Table {
             stream,
             ip,
             since: self.now,
+            pace: Pace::new(self.now),
+            first: false,
             bytes: Vec::new(),
             head: None,
             body: 0,
@@ -694,14 +802,13 @@ impl Table {
     /// behind leaves. Nobody reads that socket any more, so not even its end
     /// would be seen.
     fn shed_message(&mut self) {
-        if self.arrived < self.limits.share {
+        if !self.short() {
             return;
         }
         let now = self.now;
         let late = |s: &Sock| {
-            let kept = s.input.len() + s.fragments.len();
-            let since = s.begun.or(s.started).filter(|_| s.state == State::Open)?;
-            Some(behind(now, since, kept as u64)).filter(|late| *late > BEHIND)
+            s.unfinished().filter(|_| s.state == State::Open)?;
+            Some(s.pace.behind(now)).filter(|late| *late > BEHIND)
         };
         let sockets = self.sockets.iter();
         let last = sockets.filter_map(|(id, s)| Some((late(s)?, *id))).max();
@@ -718,13 +825,15 @@ impl Table {
     /// The same for a request body, and for the oldest unfinished request when
     /// no other has a place.
     fn shed(&mut self) {
-        let short = self.arrived >= self.limits.share;
         let now = self.now;
         let late = |head: &Head| {
-            let kept = if self.full() { 0 } else { head.bytes.len() };
-            behind(now, head.since, kept as u64)
+            if self.full() {
+                now.saturating_sub(head.since)
+            } else {
+                head.pace.behind(now)
+            }
         };
-        if (short || self.full())
+        if (self.short() || self.full())
             && let Some(i) = (0..self.heads.len()).max_by_key(|i| late(&self.heads[*i]))
             && late(&self.heads[i]) > BEHIND
         {
@@ -764,6 +873,8 @@ impl Table {
         let mut active = false;
         // Whether it is complete or done with.
         let mut verdict: Option<bool> = None;
+        let held = self.crowded(head.bytes.len(), head.first) && head.stream.waiting();
+        head.since += head.pace.look(self.now, held);
         for _ in 0..4 {
             let mut buf = [0u8; 8192];
             let (limit, left) = match head.head {
@@ -774,8 +885,7 @@ impl Table {
                 verdict = Some(true);
                 break;
             }
-            let read = if self.crowded(head.bytes.len()) {
-                // The client waits, and its time goes on.
+            let read = if self.crowded(head.bytes.len(), head.first) {
                 Err(io::ErrorKind::WouldBlock.into())
             } else {
                 let size = left.min(buf.len());
@@ -787,6 +897,7 @@ impl Table {
                 Ok(n) => {
                     active = true;
                     self.arrived += n;
+                    head.pace.got(n, self.now);
                     let old = head.bytes.len();
                     head.bytes.extend_from_slice(&buf[..n]);
                     if head.head.is_none() && !self.end_head(&mut head, old) {
@@ -848,6 +959,7 @@ impl Table {
         }
         head.head = Some(text);
         head.since = self.now;
+        head.pace = Pace::new(self.now);
         true
     }
 
@@ -928,6 +1040,7 @@ impl Table {
         self.unpark();
         self.shed();
         self.shed_message();
+        self.pick();
         let mut active = self.read_heads();
         active |= self.write_replies();
         self.drain_refused();
@@ -1008,11 +1121,24 @@ impl Table {
     }
 
     fn service(&mut self, id: u64, now: Time) -> bool {
+        let first = self.first == Some(id);
+        let kept = self.sockets.get(&id).map_or(0, Sock::kept);
+        let crowded = self.crowded(kept, first);
+        let queued = self.queued >= self.limits.share;
         let Some(sock) = self.sockets.get_mut(&id) else {
             return false;
         };
         if sock.state == State::Dead {
             return false;
+        }
+        // Not reading it is not the peer's silence.
+        if sock.unfinished().is_some() {
+            let held =
+                (crowded || sock.pending.len() >= MAX_PENDING || queued) && sock.stream.waiting();
+            let gone = sock.pace.look(now, held);
+            sock.active += gone;
+            sock.started = sock.started.map(|since| since + gone);
+            sock.begun = sock.begun.map(|since| since + gone);
         }
         // Write first, so a close frame leaves before the socket is dropped.
         let before = sock.out.len();
@@ -1118,8 +1244,7 @@ impl Table {
         let mut probe = [0u8; 128];
         let mut wide: Vec<u8> = Vec::new();
         for _ in 0..16 {
-            let kept = |s: &Sock| s.input.len() + s.fragments.len();
-            let crowded = self.crowded(self.sockets.get(&id).map_or(0, kept));
+            let crowded = self.crowded(self.sockets.get(&id).map_or(0, Sock::kept), first);
             let Some(sock) = self.sockets.get_mut(&id) else {
                 break;
             };
@@ -1148,6 +1273,7 @@ impl Table {
                 }
                 Ok(n) => {
                     sock.input.extend_from_slice(&buf[..n]);
+                    sock.pace.got(n, now);
                     self.arrived += n;
                     active = true;
                     if wide.is_empty() && n == probe.len() {
@@ -1186,6 +1312,9 @@ impl Table {
                     if sock.input.is_empty() {
                         sock.started = None;
                     } else if sock.started.is_none() {
+                        if sock.begun.is_none() {
+                            sock.pace = Pace::new(self.now);
+                        }
                         sock.started = Some(self.now);
                     }
                     break;
@@ -1286,6 +1415,9 @@ impl Table {
                 }
                 sock.fragments.extend_from_slice(&payload);
                 sock.fragmenting = !fin;
+                if !fin && sock.begun.is_none() {
+                    sock.pace = Pace::new(self.now);
+                }
                 sock.begun = if fin {
                     None
                 } else {
@@ -1885,6 +2017,7 @@ impl Sockets {
             progress: table.now,
             started: None,
             begun: None,
+            pace: Pace::new(table.now),
             active: table.now,
             idle,
             timers: BTreeMap::new(),

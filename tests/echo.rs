@@ -182,13 +182,84 @@ fn a_line_arrives_before_the_program_waits() {
     }
 }
 
-#[cfg(feature = "host")]
+/// The cut falls inside a character of several bytes.
 #[test]
-fn a_service_prints_while_it_serves() {
-    use std::io::{BufRead, BufReader, Write};
+fn a_cut_keeps_whole_characters() {
+    for count in [15, 30, 90] {
+        let source = format!("for i in 0..{count} {{ echo 'é'->repeat(40000 + i) }}");
+        let project = Project::new(&format!("wide{count}"), &source);
+        let printed: usize = (0..count).map(|i| 2 * (40_000 + i) + 1).sum();
+        for way in project.ways() {
+            assert_eq!({ way }.output().unwrap().stdout.len(), printed);
+        }
+        let output = project.cli(&["run", "main.kscript"]);
+        assert!(output.status.success());
+        let answer: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let kept = answer["result"]["output"].as_str().unwrap();
+        let omitted = answer["result"]["omittedBytes"].as_u64().unwrap() as usize;
+        assert!(kept.len() <= 1 << 20 && kept.len() > (1 << 20) - 90_000);
+        assert_eq!(omitted + kept.len() + 1, printed);
+        assert!(kept.lines().all(|line| line.len() >= 80_000));
+    }
+}
+
+#[cfg(feature = "host")]
+struct Service {
+    child: std::process::Child,
+    address: String,
+}
+
+#[cfg(feature = "host")]
+impl Drop for Service {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[cfg(feature = "host")]
+impl Service {
+    fn start(mut command: Command) -> Self {
+        use std::io::{BufRead, BufReader};
+        let mut child = command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut log = BufReader::new(child.stderr.take().unwrap()).lines();
+        let address = log.by_ref().map_while(Result::ok);
+        let address = address
+            .filter_map(|line| {
+                let at = line.find("127.0.0.1:")?;
+                let port = &line[at + 10..];
+                let end = port.find(|c: char| !c.is_ascii_digit());
+                Some(format!("127.0.0.1:{}", &port[..end.unwrap_or(port.len())]))
+            })
+            .next()
+            .unwrap();
+        // The rest of the log is read too.
+        std::thread::spawn(move || log.for_each(drop));
+        Service { child, address }
+    }
+
+    fn answers(&self) -> bool {
+        use std::io::Write;
+        let mut client = std::net::TcpStream::connect(&self.address).unwrap();
+        client.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+        let mut reply = Vec::new();
+        let _ = client.read_to_end(&mut reply);
+        reply.starts_with(b"HTTP/1.1 200")
+    }
+}
+
+/// A service that runs `source` for each request before it answers.
+#[cfg(feature = "host")]
+fn service(label: &str, source: &str) -> Project {
     let project = Project::new(
-        "serve",
-        "import \"acme/lib\" { receive, reply }\nlet _ = receive()\necho 'zq9'\nlet sent = reply(\"HTTP/1.1 200 OK\\r\\nConnection: close\\r\\n\\r\\n\")",
+        label,
+        &format!(
+            "import \"acme/lib\" {{ receive, reply }}\nlet _ = receive()\n{source}\nlet sent = reply(\"HTTP/1.1 200 OK\\r\\nConnection: close\\r\\n\\r\\n\")"
+        ),
     );
     let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/memory");
     fs::create_dir(project.0.join("lib")).unwrap();
@@ -196,31 +267,71 @@ fn a_service_prints_while_it_serves() {
         fs::copy(from.join(file), project.0.join(file)).unwrap();
     }
     assert!(project.cli(&["lock", "main.kscript"]).status.success());
-    let mut child = cli()
+    project
+}
+
+/// `kscript serve`, then each kind of standalone build.
+#[cfg(feature = "host")]
+fn services(project: &Project) -> Vec<Command> {
+    let mut serve = cli();
+    serve
         .current_dir(&project.0)
-        .args(["serve", "main.kscript", "--listen", "127.0.0.1:0"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut log = BufReader::new(child.stderr.take().unwrap()).lines();
-    let address = log.by_ref().map_while(Result::ok);
-    let address = address
-        .filter_map(|line| {
-            let at = line.find("127.0.0.1:")?;
-            let port = &line[at + 10..];
-            let end = port.find(|c: char| !c.is_ascii_digit());
-            Some(format!("127.0.0.1:{}", &port[..end.unwrap_or(port.len())]))
-        })
-        .next()
-        .unwrap();
-    let mut client = std::net::TcpStream::connect(address).unwrap();
-    client.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
-    let mut line = String::new();
-    let mut out = BufReader::new(child.stdout.take().unwrap());
-    let read = out.read_line(&mut line);
-    let _ = child.kill();
-    child.wait().unwrap();
-    read.unwrap();
-    assert_eq!(line, "zq9\n");
+        .args(["serve", "main.kscript", "--listen", "127.0.0.1:0"]);
+    let builds = project.ways().into_iter().skip(1).map(|mut way| {
+        way.args(["--listen", "127.0.0.1:0", "--serve"]);
+        way
+    });
+    std::iter::once(serve).chain(builds).collect()
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn a_service_prints_while_it_serves() {
+    // More than one text holds, in characters of several bytes.
+    let source = "echo 'zq9'\nfor i in 0..30 { echo 'é'->repeat(40000) }";
+    for way in services(&service("serve", source)) {
+        let mut service = Service::start(way);
+        let mut out = service.child.stdout.take().unwrap();
+        let reader = std::thread::spawn(move || {
+            let mut printed = vec![0; 2 * (4 + 30 * 80_001)];
+            out.read_exact(&mut printed).map(|()| printed)
+        });
+        assert!(service.answers() && service.answers());
+        let printed = reader.join().unwrap().unwrap();
+        assert!(printed.starts_with("zq9\né".as_bytes()));
+        assert!(String::from_utf8(printed).is_ok());
+    }
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn a_service_keeps_the_end_of_long_output_for_json() {
+    for count in [15, 30] {
+        let source = format!("for i in 0..{count} {{ echo 'é'->repeat(40000) }}");
+        let project = service(&format!("last{count}"), &source);
+        let mut way = services(&project).remove(0);
+        way.arg("--json");
+        let service = Service::start(way);
+        assert!((0..3).all(|_| service.answers()));
+    }
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn a_service_goes_on_when_nobody_reads_what_it_prints() {
+    let source = "for i in 0..10 { echo 'x'->repeat(80000) }";
+    let open = service("open", source);
+    let closed = service("closed-service", source);
+    let ways = services(&open).into_iter().map(|way| (way, false));
+    let ways = ways.chain(services(&closed).into_iter().map(|way| (way, true)));
+    for (way, gone) in ways {
+        let mut service = Service::start(way);
+        // Open and full, or closed.
+        let unread = service.child.stdout.take().filter(|_| !gone);
+        let started = std::time::Instant::now();
+        assert!((0..20).all(|_| service.answers()));
+        assert!(started.elapsed() < std::time::Duration::from_secs(4));
+        drop(unread);
+        assert!(service.answers());
+    }
 }
