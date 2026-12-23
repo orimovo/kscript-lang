@@ -331,16 +331,24 @@ if not http.respond(request, request.status, request.body) => throw Response "Se
     thread::sleep(Duration::from_millis(5250));
     let mut stalled = Vec::new();
     for server in &services {
-        for (input, code) in [
-            (&b"incomplete"[..], "KS_STREAM"),
-            (b"GET / HTTP/1.1\r\nHost: \xff\r\n\r\n", "KS_UTF8"),
-            (b"GET /fail HTTP/1.1\r\nHost: local\r\n\r\n", "KS_THROW"),
+        // The host answers what is no request. The handler does not see it.
+        for (input, status) in [
+            (&b"incomplete"[..], ""),
+            (b"GET / HTTP/1.1\r\nHost: \xff\r\n\r\n", "HTTP/1.1 400 "),
+            (
+                b"GET /fail HTTP/1.1\r\nHost: local\r\n\r\n",
+                "HTTP/1.1 500 ",
+            ),
         ] {
             let mut client = server.connect();
             client.write_all(input).unwrap();
             client.shutdown(Shutdown::Write).unwrap();
-            assert_eq!(server.log_line(), format!("Request failed: {code}"));
+            let mut reply = String::new();
+            client.read_to_string(&mut reply).unwrap();
+            assert!(reply.starts_with(status), "{reply}");
+            assert_eq!(reply.is_empty(), status.is_empty(), "{reply}");
         }
+        assert_eq!(server.log_line(), "Request failed: KS_THROW");
         server.assert_response("bad\r\n\r\n", 400, "400 Bad Request");
         let mut socket = server.connect();
         socket
@@ -348,10 +356,15 @@ if not http.respond(request, request.status, request.body) => throw Response "Se
             .unwrap();
         stalled.push(socket);
     }
+    // The host waits for the body, so no handler sees the request.
+    for mut socket in stalled {
+        let mut reply = String::new();
+        socket.read_to_string(&mut reply).unwrap();
+        assert!(reply.starts_with("HTTP/1.1 408 "), "{reply}");
+    }
     // Exhaust either the step budget or the wall-clock deadline, whichever
     // comes first on this machine. The next request must still complete.
     for server in &services {
-        assert_eq!(server.log_line(), "Request failed: KS_TIMEOUT");
         server
             .connect()
             .write_all(b"GET /spin HTTP/1.1\r\nHost: local\r\n\r\n")

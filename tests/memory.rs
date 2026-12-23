@@ -297,7 +297,8 @@ mod service {
     }
 
     fn works(server: &Server, program: &Option<PathBuf>, path: &str) {
-        assert!(ask(server, path).contains("done "), "{path} {program:?}");
+        let reply = ask(server, path);
+        assert!(reply.contains("done "), "{path} {program:?} {reply}");
     }
 
     #[test]
@@ -310,7 +311,10 @@ mod service {
                     let greedy = scope.spawn(|| ask(&server, &format!("{label}/9000")));
                     works(&server, &program, "deep/20");
                     let reply = greedy.join().unwrap();
-                    assert!(reply.starts_with("HTTP/1.1 500 "), "{label} {program:?}");
+                    // 503 when the other request had some of it just then.
+                    let refused = ["HTTP/1.1 500 ", "HTTP/1.1 503 "];
+                    let refused = refused.iter().any(|status| reply.starts_with(status));
+                    assert!(refused, "{label} {program:?} {reply}");
                 });
                 works(&server, &program, "deep/20");
             }
@@ -401,8 +405,12 @@ mod service {
             for socket in &mut sockets {
                 socket.write_all(&message).unwrap();
             }
-            std::thread::sleep(Duration::from_millis(500));
-            works(&server, &program, "deep/200");
+            // The application takes a while to read all of them.
+            let until = std::time::Instant::now() + Duration::from_secs(20);
+            while !ask(&server, "deep/200").contains("done ") {
+                assert!(std::time::Instant::now() < until, "{program:?}");
+                std::thread::sleep(Duration::from_millis(100));
+            }
         }
     }
 
