@@ -60,7 +60,7 @@ Before changing kscript.orimovo.co.uk, test on a staging host with the artifact 
 
 ## Translating the site's pages
 
-The home, download, releases, benchmarks and 404 pages are translated by the same release step as the docs (`tools/docs_pieces.py pieces|apply --site target/site`). Pieces are keyed like the docs' (group `site-<page>`), stored in `site/locales/<lang>/`, and written to `target/i18n/site/<lang>/` with the language menu and `/<lang>/` links.
+The home, download, releases, benchmarks and 404 pages are translated by the same release step as the docs (`tools/docs_pieces.py pieces|apply --site target/site`). Pieces are keyed like the docs' (group `site-<page>`), stored in `site/locales/<lang>/`, and written to `target/i18n/site/<lang>/` with the language menu, `/<lang>/` links and `hreflang` links for the offered languages.
 
 | Where the words come from | How |
 | --- | --- |
