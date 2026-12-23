@@ -5,12 +5,12 @@ ARCH = platform.machine()
 MUSL = f"{ARCH}-unknown-linux-musl"
 ROUTES = {"html": "/issues?state=open", "template": "/issues-template?state=open", "json": "/api/issues?state=open"}
 LTO = ["-C", "lto=fat", "-C", "codegen-units=1"]
-VARIANTS = {"base": ("whole", []), "lto": ("whole", LTO), "pruned": ("pruned", []), "pruned-lto": ("pruned", LTO)}
+VARIANTS = {v: (v, []) for v in ("base", "rules", "html", "both")}
 OUT = {}
 def note(k, v): OUT[k] = v; print(k, json.dumps(v), flush=True); (W / "results.json").write_text(json.dumps(OUT, indent=1))
 
 WRAP = W / "linker.sh"
-WRAP.write_text('#!/bin/sh\nexec /usr/bin/time -a -o "$LINK_LOG" -f "%e %U %S %M" rust-lld "$@"\n'); WRAP.chmod(0o755)
+WRAP.write_text('#!/bin/sh\na=$1; b=$2; shift 2\nexec /usr/bin/time -a -o "$LINK_LOG" -f "%e %U %S %M" rust-lld "$a" "$b" $FIRST_OBJ "$@"\n'); WRAP.chmod(0o755)
 def rustc(src, out, flags, musl=True, strip=True, log=None):
     sysroot = sp.check_output(["rustc", "--print", "sysroot"], text=True).strip()
     host = sp.check_output(["rustc", "-vV"], text=True).split("host: ")[1].split()[0]
@@ -62,7 +62,7 @@ if "build" in PARTS:
 if "serve" in PARTS:
     # The three routes one at a time, one client, every order of the variants.
     rows = {}
-    names = ["base", "lto", "pruned", "pruned-lto"]
+    names = list(VARIANTS)
     orders = [names[i:] + names[:i] for i in range(4)]; orders += [o[::-1] for o in orders]
     for order in orders:
         for v in order:
@@ -103,7 +103,7 @@ def parse(path):
 
 def symbols():
     # Keep each generated function out of line so its cost has a name.
-    for src in ("whole", "pruned"):
+    for src in ("base", "both"):
         text = (W / f"{src}.rs").read_text()
         (W / f"{src}-named.rs").write_text(re.sub(r"^fn (f\d+\()", r"#[inline(never)] fn \1", text, flags=re.M))
 
@@ -112,7 +112,6 @@ if "instructions" in PARTS:
     for v in VARIANTS:
         src, flags = VARIANTS[v]
         rustc(W / f"{src}.rs", W / f"exact-{v}", flags, strip=False)
-    rustc(W / "whole-named.rs", W / "named", [], strip=False)
     def grind(app, route, n):
         f = W / "cg.out"; f.unlink(missing_ok=True)
         with Server(app, wrap=["valgrind", "--tool=callgrind", f"--callgrind-out-file={f}", "-q"]) as s:
@@ -122,15 +121,14 @@ if "instructions" in PARTS:
         for route in ROUTES:
             a, b = grind(W / f"exact-{v}", route, 50), grind(W / f"exact-{v}", route, 250)
             note(f"instructions {v} {route}", (b[0] - a[0]) / 200)
-    for route in ROUTES:
-        a, b = grind(W / "named", route, 50), grind(W / "named", route, 250)
-        for i, kind in ((1, "inclusive"), (2, "self"), (3, "own"), (4, "calls")):
+    for v in ("base", "both"):
+        rustc(W / f"{v}-named.rs", W / "named", [], strip=False)
+        a, b = grind(W / "named", "template", 50), grind(W / "named", "template", 250)
+        for i, kind in ((1, "inclusive"), (4, "calls")):
             per = {k: (n - a[i].get(k, 0)) / 200 for k, n in b[i].items()}
-            note(f"{kind} {route}", dict(sorted(((k, n) for k, n in per.items() if n >= (150 if i < 4 else .5)), key=lambda x: -x[1])[:90]))
+            note(f"{kind} {v} template", dict(sorted(((k, n) for k, n in per.items() if n >= (150 if i < 4 else .5)), key=lambda x: -x[1])[:60]))
 
 if "allocations" in PARTS:
-    symbols()
-    rustc(W / "whole-named.rs", W / "gnu", [], musl=False, strip=False)
     def dhat(route, n):
         f = W / "dhat.json"; f.unlink(missing_ok=True)
         with Server(W / "gnu", wrap=["valgrind", "--tool=dhat", f"--dhat-out-file={f}", "--num-callers=60", "-q"]) as s:
@@ -143,11 +141,11 @@ if "allocations" in PARTS:
             for key in {("own", chain[0] if chain else "host"), ("site", (chain[0] if chain else "host") + " " + leaf), *(("incl", c) for c in chain), ("total", "")}:
                 q = sites.setdefault(key, [0, 0]); q[0] += p["tbk"]; q[1] += p["tb"]
         return sites
-    for route in ROUTES:
-        a, b = dhat(route, 50), dhat(route, 250)
-        per = {k: [(v[i] - a.get(k, [0, 0])[i]) / 200 for i in (0, 1)] for k, v in b.items()}
-        for kind in ("total", "incl", "own", "site"):
-            note(f"allocations {kind} {route}", {k[1]: v for k, v in sorted(per.items(), key=lambda x: -x[1][0]) if k[0] == kind and v[0] >= .5} if kind != "site" else dict(list({k[1]: v for k, v in sorted(per.items(), key=lambda x: -x[1][0]) if k[0] == kind and v[0] >= .5}.items())[:50]))
+    for v in VARIANTS:
+        rustc(W / f"{v}.rs", W / "gnu", [], musl=False, strip=False)
+        for route in ROUTES:
+            a, b = dhat(route, 50), dhat(route, 250)
+            note(f"allocations {v} {route}", {k[1]: [(n[i] - a.get(k, [0, 0])[i]) / 200 for i in (0, 1)] for k, n in b.items() if k[0] == "total"})
 
 if "syscalls" in PARTS:
     for route in ROUTES:
@@ -171,22 +169,32 @@ if "workers" in PARTS:
                         r = s.load("html", clients, 200, 8000, pin=pins[1]); r.update(s.peak()); runs.append(r)
                 note(f"workers {label} w{workers} c{clients}", {k: round(st.median(x[k] for x in runs), 1) for k in ("rps", "p50Us", "p95Us", "p99Us", "serverCpuUs", "VmHWM", "RssAnon")} | {"errors": sum(x["errors"] for x in runs), "firstError": next((x["firstError"] for x in runs if x["firstError"]), "")})
 
-if "libc" in PARTS:
-    # The same source with musl's allocator and with glibc's.
-    n = os.cpu_count(); half = max(1, n // 2)
-    rustc(W / "whole.rs", W / "musl", []); rustc(W / "whole.rs", W / "glibc", [], musl=False)
-    note("libc bytes", {a: (W / a).stat().st_size for a in ("musl", "glibc")})
-    for label, pins in (("shared", (None, None)), ("split", (f"0-{half - 1}", f"{half}-{n - 1}"))):
-        for app in ("musl", "glibc"):
-            for w in (1, 2, 4, 8):
-                for c in (1, 4, 16, 64):
-                    r = []
-                    for _ in range(5):
-                        with Server(W / app, w, pin=pins[0]) as s: r.append(s.load("html", c, 200, 10000, pin=pins[1]) | s.peak())
-                    note(f"libc {label} {app} w{w} c{c}", {k: round(st.median(x[k] for x in r), 1) for k in ("rps", "p50Us", "p99Us", "serverCpuUs", "userTicks", "sysTicks", "VmHWM")} | {"errors": sum(x["errors"] for x in r)})
-    for app in ("musl", "glibc"):
-        for w in (1, 2, 4):
-            f = W / "s.out"
-            with Server(W / app, w, wrap=["strace", "-f", "-c", "-o", str(f)]) as s:
-                s.load("html", 8, 0, 2000); k = sp.check_output(["pgrep", "-P", str(s.p.pid)], text=True).split(); os.kill(int(k[0]), 15); s.p.wait(20)
-            note(f"libc syscalls {app} w{w}", {m[2]: int(m[1]) / 2000 for m in re.finditer(r"^\s*[\d.]+\s+[\d.]+\s+\d+\s+(\d+)\s+(?:\d+\s+)?(\w+)$", f.read_text(), re.M) if int(m[1]) > 200 and m[2] != "total"})
+if "allocators" in PARTS:
+    # The same source with each allocator. An object given before the C library's
+    # own replaces malloc for the whole program, so the source stays unchanged.
+    n = os.cpu_count(); apps = {}
+    def add(label, src="both", obj=None, **kw):
+        os.environ["FIRST_OBJ"] = str(obj or ""); out = W / f"alloc-{label}"
+        apps[label] = out; note(f"alloc build {label}", dict(rustc(W / f"{src}.rs", out, kw.pop("flags", []), **kw), bytes=out.stat().st_size))
+        os.environ["FIRST_OBJ"] = ""
+    add("musl"); add("glibc", musl=False)
+    add("glibc-static", musl=False, flags=["-C", "target-feature=+crt-static"])
+    add("musl-cache", src="cached"); add("musl-cache32", src="cached32")
+    for lib in ("mimalloc", "jemalloc"):
+        if (W / f"{lib}.o").exists(): add(lib, obj=W / f"{lib}.o")
+    for app in list(apps):
+        try:
+            with Server(apps[app], 4) as s:
+                r = s.load("html", 4, 0, 200); assert r["errors"] == 0, (app, r)
+                note(f"alloc idle {app}", s.peak())
+        except (RuntimeError, AssertionError, sp.SubprocessError) as e:
+            note(f"alloc broken {app}", str(e)[:300]); del apps[app]
+    rows = {}; names = list(apps)
+    for turn in range(5):
+        for app in names[turn % len(names):] + names[:turn % len(names)]:
+            for w, c in ((1, 1), (1, 16), (2, 16), (4, 16), (4, 64)):
+                for route in ("html", "template"):
+                    with Server(apps[app], w) as s:
+                        r = s.load(route, c, 200, 8000); rows.setdefault((app, w, c, route), []).append(r | s.peak())
+    for (app, w, c, route), r in rows.items():
+        note(f"alloc {route} {app} w{w} c{c}", {k: round(st.median(x[k] for x in r), 1) for k in ("rps", "p50Us", "p99Us", "serverCpuUs", "VmHWM", "RssAnon")} | {"rpsMin": min(x["rps"] for x in r), "rpsMax": max(x["rps"] for x in r), "errors": sum(x["errors"] for x in r)})

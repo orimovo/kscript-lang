@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ["libc"]
+        part: ["instructions", "allocations", "serve", "allocators"]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -39,27 +39,25 @@ jobs:
         if: matrix.part != 'sizes'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends valgrind strace time
+          sudo apt-get install -y --no-install-recommends valgrind strace time musl-tools autoconf
           python3 -B tools/catalogue.py fetch --output target
       - name: Measure
         if: matrix.part != 'sizes'
         env:
           KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
         run: |
-          git worktree add -q ../main 5e75fec
+          git worktree add -q ../main 0971b8a
+          git worktree add -q ../new origin/feat/native-rules-once
           (cd ../main && cargo build --locked --release --features docs)
-          cargo build --locked --release --features docs
+          (cd ../new && cargo build --locked --release --features docs)
           work=$RUNNER_TEMP/work; mkdir -p "$work" out
+          here=$GITHUB_WORKSPACE/benchmarks/native
           cp benchmarks/native/* "$work"
           ../main/target/release/kscript make app "$RUNNER_TEMP/trial" --web
           cp benchmarks/application/issues.kscript "$RUNNER_TEMP/trial"
-          cd "$RUNNER_TEMP/trial"
-          kscript=$GITHUB_WORKSPACE/target/release/kscript
-          "$kscript" lock issues.kscript
-          emit() { "$1" emit-rust issues.kscript | python3 -c "import json,sys;print(json.load(sys.stdin)['result']['source'],end='')"; }
-          emit "$GITHUB_WORKSPACE/../main/target/release/kscript" >"$work/whole.rs"
-          emit "$kscript" >"$work/pruned.rs"
-          python3 -B "$work/rig.py" "$work" ${{ matrix.part == 'serve' && 'build serve' || matrix.part == 'workers' && 'build workers' || matrix.part }}
+          sh "$here/emit.sh" "$PWD/../main/target/release/kscript" "$PWD/../new/target/release/kscript" "$RUNNER_TEMP/trial" "$work" "$here"
+          if [ '${{ matrix.part }}' = allocators ]; then sh "$here/allocators.sh" "$work"; fi
+          python3 -B "$work/rig.py" "$work" ${{ matrix.part == 'serve' && 'build serve' || matrix.part }}
           cp "$work/results.json" "$GITHUB_WORKSPACE/out/"
       - name: Name the artifact
         id: name
