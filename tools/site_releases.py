@@ -124,6 +124,15 @@ def fetch(repository):
     return [release for page in json.loads(done.stdout) for release in page]
 
 
+def fetch_earlier():
+    """The C# version's releases, or none: that repository may go away, and the site must still build."""
+    try:
+        return fetch(EARLIER)
+    except (SystemExit, OSError, ValueError, subprocess.SubprocessError):
+        print("Could not list the earlier releases, so the site leaves them out.", file=sys.stderr)
+        return []
+
+
 def load(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
@@ -138,7 +147,7 @@ def main():
     if bool(args.input) == args.fetch or (args.fetch and args.earlier_input):
         sys.exit("Give either --input or --fetch")
     releases = fetch(REPO) if args.fetch else load(args.input)
-    earlier = fetch(EARLIER) if args.fetch else load(args.earlier_input) if args.earlier_input else []
+    earlier = fetch_earlier() if args.fetch else load(args.earlier_input) if args.earlier_input else []
     print(json.dumps({"releases": convert(releases, args.output, earlier)}))
 
 

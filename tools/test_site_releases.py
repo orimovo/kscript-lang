@@ -5,6 +5,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest import mock
 
 TOOL = Path(__file__).resolve().parent / "site_releases.py"
 sys.path.insert(0, str(TOOL.parent))
@@ -60,6 +61,11 @@ class Convert(unittest.TestCase):
         self.assertEqual([entry["version"] for entry in history], ["0.2.0", "0.71.0"])
         self.assertEqual(history[1]["files"][0]["url"],
                          f"https://github.com/{site_releases.EARLIER}/releases/download/v0.71.0/SHA256SUMS")
+
+    def test_the_site_builds_on_when_the_earlier_releases_cannot_be_listed(self):
+        for failure in (SystemExit("gone"), subprocess.TimeoutExpired("gh", 1), FileNotFoundError()):
+            with mock.patch.object(site_releases, "fetch", side_effect=failure), mock.patch("sys.stderr"):
+                self.assertEqual(site_releases.fetch_earlier(), [])
 
     def test_the_command_needs_one_source(self):
         done = subprocess.run([sys.executable, "-B", str(TOOL), "--output", "x"], capture_output=True, text=True)
