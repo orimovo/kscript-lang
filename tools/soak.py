@@ -4,6 +4,7 @@ grows or runs out (docs/security.md, "Memory budget").
 
     python3 -B tools/soak.py project DIR      write the application, to build
     python3 -B tools/soak.py run APP          run that build as it is deployed
+    python3 -B tools/soak.py check KSCRIPT    build it every way and run each
 
 The container has the built file and nothing else to run, and no --memory: the
 application finds its limit itself. Needs Docker and a build for Linux."""
@@ -19,6 +20,7 @@ import statistics
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -59,7 +61,9 @@ class Service:
         try:
             docker("run", "-d", "--name", self.name, "--memory", f"{args.memory}m",
                    "--memory-swap", f"{args.memory}m", "--publish", "127.0.0.1::8080",
-                   "--volume", f"{app}:/app:ro", "--volume", f"{blob}:{BLOB}:ro", args.image,
+                   "--volume", f"{app}:/app:ro", "--volume", f"{blob}:{BLOB}:ro",
+                   # The VM needs the source as well.
+                   *(["--volume", f"{app.parent}:/site:ro"] if args.program else []), args.image,
                    "/app", *args.program, "--serve", "--listen-public", "0.0.0.0:8080",
                    # Docker gives every client one address.
                    "--socket-per-ip", "128",
@@ -229,6 +233,52 @@ def soak(service, rounds):
             "lost": lost, "wrong": wrong, "failures": failures}
 
 
+# A container this small has no room for a mistake. The larger one has room for
+# memory that grows slowly, which shows after more rounds.
+CHECKS = [("native", 28, 12), ("fast", 28, 12), ("static", 28, 12), ("fast", 128, 24),
+          ("static", 128, 24), ("vm", 128, 12)]
+STATIC = "x86_64-unknown-linux-musl"
+
+
+def check(args):
+    kinds = {"native": ["--native"], "fast": ["--fast"], "static": ["--fast", "--target", STATIC]}
+    failed = False
+    with tempfile.TemporaryDirectory() as folder:
+        folder = Path(folder).resolve()
+        project(folder)
+        shutil.copy(args.kscript, folder / "vm")
+
+        def kscript(*command):
+            subprocess.run([folder / "vm", *command], cwd=folder, check=True)
+
+        kscript("lock", "main.kscript")
+        for kind, flags in kinds.items():
+            if kind in args.kinds:
+                kscript("build", "main.kscript", "--out", kind, *flags)
+        for kind, memory, rounds in CHECKS:
+            if kind not in args.kinds:
+                continue
+            program = ["run", "/site/main.kscript"] if kind == "vm" else []
+            print(f"{kind}, {memory} MB", flush=True)
+            failed |= start(argparse.Namespace(
+                app=folder / kind, program=program, memory=memory, workers=args.workers,
+                rounds=rounds, image=args.image))
+    return failed
+
+
+def start(args):
+    """Whether the application failed."""
+    service = Service(args.app.resolve(), args)
+    try:
+        result = soak(service, args.rounds)
+        print(json.dumps(result), flush=True)
+        if result["failures"]:
+            print(service.log(), file=sys.stderr)
+        return bool(result["failures"])
+    finally:
+        service.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -237,21 +287,18 @@ def main():
     run.add_argument("app", type=Path)
     run.add_argument("program", nargs="*", help="arguments before --serve, for the VM")
     run.add_argument("--memory", type=int, default=128, help="the container's limit in MB")
-    run.add_argument("--workers", type=int, default=4)
     run.add_argument("--rounds", type=int, default=30)
-    run.add_argument("--image", default="debian:bookworm-slim")
+    every = commands.add_parser("check")
+    every.add_argument("kscript", type=Path)
+    every.add_argument("--kinds", default="native,fast,static,vm", type=lambda s: s.split(","))
+    for command in (run, every):
+        command.add_argument("--workers", type=int, default=4)
+        # No older than the system that builds: the application may need its libc.
+        command.add_argument("--image", default="ubuntu:24.04")
     args = parser.parse_args()
     if args.command == "project":
         return project(args.folder)
-    service = Service(args.app.resolve(), args)
-    try:
-        result = soak(service, args.rounds)
-        print(json.dumps(result))
-        if result["failures"]:
-            print(service.log(), file=sys.stderr)
-            return 1
-    finally:
-        service.close()
+    return check(args) if args.command == "check" else start(args)
 
 
 if __name__ == "__main__":
