@@ -166,6 +166,10 @@ class NativeRendering(unittest.TestCase):
         self.assertIn(b"releases/download/v1.2.3/kscript-setup-linux-x64-dev", built["/download/"])
         self.assertIn(b'href="/releases/#v1.2.3"', built["/download/"])
 
+    def test_the_installers_are_the_repository_files(self):
+        for name in ("install.sh", "install.ps1"):
+            self.assertEqual(self.files["/" + name], (site.ROOT / name).read_bytes(), name)
+
     def test_snapshot_is_independent_of_the_latest_docs(self):
         files = site.build(version="1.2.3", versions=["1.1.0"])
         snapshot = "/docs/1.2.3/"
@@ -178,6 +182,7 @@ class NativeRendering(unittest.TestCase):
         self.assertEqual([v["version"] for v in versions], ["latest", "1.2.3", "1.1.0"])
         self.assertEqual(files["/docs/versions.json"], files[snapshot + "versions.json"])
         self.assertFalse(any(url.startswith("/v/") for url in files))
+        self.assertFalse(any(url.startswith(snapshot + "install.") for url in files))
 
     def test_the_picker_keeps_the_releases_of_every_previous_list(self):
         with TemporaryDirectory() as folder:

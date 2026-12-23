@@ -20,7 +20,8 @@ NGINX = shutil.which("nginx")
 SITE = ("index.html", "404.html", "download/index.html", "releases/index.html", "fr/index.html", "fr/404.html",
         "fr/download/index.html", "docs/index.html", "docs/versions.json", "docs/install/index.html",
         "docs/language/index.html", "docs/guide/index.html", "docs/reference/index.html", "docs/0.13.0/index.html", "v/index.json",
-        "v/0.14.0/SHA256SUMS", "v/0.14.0/languages/package.json", "v/latest/SHA256SUMS")
+        "v/0.14.0/SHA256SUMS", "v/0.14.0/languages/package.json", "v/latest/SHA256SUMS",
+        "install.sh", "install.ps1")
 # The C# folders stay on the server. Nothing may send a reader to them.
 RELEASES = ("v/index.json", "v/latest/SHA256SUMS", "v/latest/kscript-osx-arm64.tar.gz", "v/0.71.0/SHA256SUMS",
             "v/0.71.0/kscript-osx-arm64.tar.gz", "v/0.71.0/kscript-vscode.vsix", "v/0.70.0/kscript-vscode.vsix", "docs/0.12.0/index.html",
@@ -100,6 +101,14 @@ class Serve(unittest.TestCase):
         _, headers, _ = self.get("/")
         self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
         self.assertEqual(headers.get("X-Frame-Options"), "SAMEORIGIN")
+
+    def test_installers_are_plain_text(self):
+        for name in ("install.sh", "install.ps1"):
+            self.assert_serves("/" + name, "html:" + name)
+            headers = self.get("/" + name)[1]
+            self.assertEqual(headers.get("Content-Type"), "text/plain; charset=utf-8", name)
+            self.assertEqual(headers.get("Cache-Control"), "no-cache", name)
+            self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff", name)
 
     def test_pages_and_folders(self):
         self.assert_serves("/", "html:index.html")
