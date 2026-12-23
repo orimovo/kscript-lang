@@ -319,3 +319,14 @@ Not reviewed: PostgreSQL, Linux and Windows, concurrent `link` calls, the real w
 | Checking many models with 32-part fields grows faster than their number: 21.7 s for 800, debug build | Open |
 
 Not reviewed: PostgreSQL, Linux and Windows, release builds of the CLI, the real web library, MCP and `describe` output.
+
+### MEMORY-1 · Memory budget and connections, security review · Open
+
+23 December · Compiler maintainers · PRs #267 to #269. An independent reviewer ran probes against a service on macOS.
+
+| Finding | State |
+| --- | --- |
+| Requests and messages that are not whole yet could delay whole ones when the room for received data is used up | Fixed: `a_whole_request_does_not_wait_for_unfinished_ones`, `a_client_does_not_pay_for_time_the_host_did_not_read`, `a_whole_message_does_not_wait_for_an_unfinished_one`, and `unfinished_bodies_leave_room_for_whole_ones` in `tests/attacks` |
+| The totals for connections could pass 1024 descriptors | Fixed, checked when it compiles |
+| Socket buffer sizes used numbers that some Linux processors give another meaning | Fixed: set only on x86, x86-64, 32 and 64-bit ARM and 64-bit RISC-V |
+| Long output of a service | Open, with the part that streams `echo` |

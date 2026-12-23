@@ -498,6 +498,30 @@ def a_slow_client_holds_no_worker(site):
     assert reply.status == 200 and len(reply.body) == BIG
 
 
+@case(flags=("--memory", "32MB", "--workers", "2"))
+def unfinished_bodies_leave_room_for_whole_ones(site):
+    size = 1 << 20
+    body = b"[" + b"1," * 100_000 + b"1]"
+    alone = site.post("/count", body).status
+    held = []
+    for _ in range(3):
+        for _ in range(8):
+            stream = site.connect()
+            stream.settimeout(1)
+            try:
+                stream.sendall(f"POST /count HTTP/1.1\r\nHost: {HOST}\r\nContent-Length: {size}\r\n\r\n".encode())
+                stream.sendall(b"1" * (size - 1))
+            except OSError:
+                pass  # Not read any further, or turned away.
+            held.append(stream)
+        started = time.monotonic()
+        assert site.post("/count", body).status == alone
+        assert time.monotonic() - started < 3
+        assert site.serving() < 1
+    for stream in held:
+        stream.close()
+
+
 @case("plain", "main", flags=("--memory", "64MB", "--workers", "4"), posix=True)
 def the_process_stays_within_its_memory_budget(site):
     peak, done = [0], threading.Event()
