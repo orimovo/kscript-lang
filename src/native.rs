@@ -451,6 +451,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         );
     }
     for (id, body) in program.bodies.iter().enumerate() {
+        let begin = source.len();
         let mut blocks = BTreeSet::from([0]);
         for (i, op) in body.ops.iter().enumerate() {
             match *op {
@@ -578,7 +579,9 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 instruction(&mut source, program, op, operands);
                 pc += 1;
             }
-            if source.len() > 16 * 1024 * 1024 {
+            // What a function takes of the stack grows with its size. It is
+            // called with half of the stack left, far more than this can take.
+            if source.len() > 16 * 1024 * 1024 || source.len() - begin > 8 * 1024 * 1024 {
                 return Err(crate::diagnostic(
                     "KS_NATIVE_LIMIT",
                     "Generated program too large",

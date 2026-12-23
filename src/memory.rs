@@ -237,6 +237,14 @@ impl Pool {
         self.budget > 0 && self.workers > 1 && self.room(beside) < self.promised
     }
 
+    fn stack(&self) -> usize {
+        let most = crate::runtime::STACK / 2;
+        match self.budget {
+            0 => most,
+            budget => (budget / 16 / self.workers).clamp(MB, most),
+        }
+    }
+
     fn look_up(&mut self) {
         if self.budget == 0 {
             self.set(available());
@@ -641,6 +649,13 @@ pub fn workers(wanted: usize) -> usize {
     // Reading threads come and go beside the workers and share their pools.
     crate::meter::pools(pool.workers);
     pool.workers
+}
+
+/// How much of its stack a run may use. What it used stays with the process, so
+/// all of them together get a sixteenth of the budget where that is enough.
+#[allow(dead_code)]
+pub fn stack() -> usize {
+    pool().stack()
 }
 
 /// How many of them are there. The others' shares go to these.

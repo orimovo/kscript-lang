@@ -185,3 +185,16 @@ fn memory_the_allocator_keeps_leaves_less_to_borrow() {
     // What is guaranteed stays.
     assert_eq!(pool.share(0), share);
 }
+
+#[test]
+fn stacks_take_a_small_part_of_a_small_budget() {
+    for (budget, workers, each) in [
+        (16, 1, 1),
+        (64, 4, 1),
+        (128, 2, 4),
+        (512, 4, 8),
+        (4096, 1, 8),
+    ] {
+        assert_eq!(pool_of(budget * MB, workers).stack(), each * MB);
+    }
+}
