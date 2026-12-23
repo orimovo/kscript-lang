@@ -2,7 +2,7 @@ import tempfile
 from pathlib import Path
 import unittest
 
-from check import check_catalogue_pins, check_doc, check_feature_tests, check_rust_cache, check_suggestions, check_test_modules
+from check import check_catalogue_pins, check_doc, check_feature_tests, check_rust_cache, check_suggestions, check_test_modules, check_test_filters
 
 
 class MarkdownChecks(unittest.TestCase):
@@ -59,7 +59,8 @@ class FeatureTestChecks(unittest.TestCase):
             offline = step + "--test catalogue\n"
             workflow.write_text(offline + step + "--bins --tests\n", encoding="utf-8")
             check_feature_tests(workflow)
-            for broken in ("--test catalogue --test make", "--bins --tests --test make", "--tests"):
+            for broken in ("--test catalogue --test make", "--bins --tests --test make", "--tests",
+                           "--bins --tests -E 'test(/^cli::/)'", "--bins --tests cli::"):
                 workflow.write_text(offline + step + broken + "\n", encoding="utf-8")
                 with self.subTest(broken), self.assertRaises(ValueError):
                     check_feature_tests(workflow)
@@ -78,9 +79,28 @@ class TestModuleChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_test_modules(tests, manifest)
             (tests / "second.rs").unlink()
+            (tests / "main.rs").write_text("#[cfg(any())]\nmod first;\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                check_test_modules(tests, manifest)
+            (tests / "main.rs").write_text("mod first;\n", encoding="utf-8")
             manifest.write_text("", encoding="utf-8")
             with self.assertRaises(ValueError):
                 check_test_modules(tests, manifest)
+
+
+class TestFilterChecks(unittest.TestCase):
+    def test_filtered_modules_must_exist(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "first.rs").write_text("", encoding="utf-8")
+            workflow = root / "ci.yml"
+            for good in ("--test it -- first::\n", "-E 'test(/^first::/)'\n", "-E 'test(/^(first)::/)'\n"):
+                workflow.write_text(good, encoding="utf-8")
+                check_test_filters(root, root)
+            for broken in ("--test it -- first:: gone::\n", "-E 'test(/^(first|gone)::/)'\n"):
+                workflow.write_text(broken, encoding="utf-8")
+                with self.subTest(broken), self.assertRaises(ValueError):
+                    check_test_filters(root, root)
 
 
 class RustCacheChecks(unittest.TestCase):

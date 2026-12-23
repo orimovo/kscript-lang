@@ -89,8 +89,9 @@ def check_feature_tests(workflow):
     A list leaves new feature-gated test files out, and they then never run.
     """
     runs = re.findall(r"cargo nextest run[^\n]*--features [\w,-]*\bhost\b[^\n]*", workflow.read_text(encoding="utf-8"))
-    if not any({"--bins", "--tests"} <= set(run.split()) and "--test" not in run.split() for run in runs):
-        raise ValueError(f"{workflow.name} must run --bins --tests with the host features, without --test")
+    # Nothing may follow: a filter would leave tests out of the one binary.
+    if not any(re.search(r"--features \S+ --bins --tests\s*$", run) and "--test" not in run.split() for run in runs):
+        raise ValueError(f"{workflow.name} must end a run with the host features and --bins --tests, unfiltered")
 
 
 def check_test_modules(tests, manifest):
@@ -102,11 +103,28 @@ def check_test_modules(tests, manifest):
     if not re.search(r"(?m)^autotests = false$", manifest.read_text(encoding="utf-8")):
         raise ValueError("Cargo.toml must keep autotests = false")
     main = (tests / "main.rs").read_text(encoding="utf-8")
+    if re.search(r"(?m)^\s*#", main):
+        raise ValueError("tests/main.rs must not gate a module; put cfg inside the test file")
     declared = set(re.findall(r"(?m)^mod (\w+);$", main))
     found = {path.stem for path in tests.glob("*.rs")} - {"main"}
     found |= {path.parent.name for path in tests.glob("*/mod.rs")}
     if found != declared:
         raise ValueError(f"tests/main.rs must declare every test file: {sorted(found ^ declared)}")
+
+
+def check_test_filters(workflows, tests):
+    """Every module a workflow filters for exists.
+
+    A filter that matches nothing passes as long as another one matches.
+    """
+    for path in sorted(workflows.glob("*.yml")):
+        text = path.read_text(encoding="utf-8")
+        names = re.findall(r"(?<=\s)(\w+)::(?=\s|$)", text)
+        for group in re.findall(r"test\(/\^\(?([\w|]+)\)?::/\)", text):
+            names += group.split("|")
+        missing = sorted(name for name in set(names) if not (tests / f"{name}.rs").is_file())
+        if missing:
+            raise ValueError(f"{path.name} filters for missing test modules: {missing}")
 
 
 def check_rust_cache(workflows):
@@ -152,6 +170,7 @@ def main():
     check_feature_tests(ROOT / ".github/workflows/ci.yml")
     check_rust_cache(ROOT / ".github/workflows")
     check_test_modules(ROOT / "tests", ROOT / "Cargo.toml")
+    check_test_filters(ROOT / ".github/workflows", ROOT / "tests")
     check_suggestions((ROOT / "SUGGESTIONS.md").read_text(encoding="utf-8"))
     index = (ROOT / "README.md").read_text(encoding="utf-8")
     chapters = sorted((ROOT / "docs").rglob("*.md"))
