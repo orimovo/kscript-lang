@@ -167,9 +167,9 @@ fn a_client_that_reads_nothing_gives_way_when_there_is_no_room() {
     sockets.lock().limits.share = 6 << 20;
     let (_first, got) = asked(&sockets, address);
     let body = vec![b'x'; 4 << 20];
+    let started = Instant::now();
     assert!(sockets.reply(unsent(got, &body)).is_none());
     let (_second, got) = asked(&sockets, address);
-    let started = Instant::now();
     let mut back = sockets.reply(unsent(got, &body));
     assert!(back.is_some());
     while let Some(unsent) = back {
