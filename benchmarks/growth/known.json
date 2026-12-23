@@ -9,8 +9,15 @@
   "list.prepend/1": {
     "why": "Every item moves along to make room at the front",
     "order": {
-      "fast": 2.0,
-      "native": 2.0
+      "fast": 1.5,
+      "native": 1.5
+    }
+  },
+  "list.prepend/2": {
+    "why": "Every item moves along to make room at the front",
+    "order": {
+      "fast": 1.43,
+      "native": 1.43
     }
   },
   "map.jsonAs/1": {
