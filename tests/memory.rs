@@ -397,6 +397,12 @@ mod service {
     #[test]
     fn an_idle_socket_keeps_nothing_of_its_last_message() {
         let site = site("idle");
+        // An answer says that a worker took the message, so the socket is idle.
+        let main = site.0.join("main.kscript");
+        let source = fs::read_to_string(&main).unwrap();
+        let answer = "\nif event[\"kind\"] == \"message\" {\n    let _ = socket({\"op\": \"send\", \"socket\": event[\"socket\"], \"text\": \"ok\"})\n}\n";
+        fs::write(&main, source + answer).unwrap();
+        assert!(site.cli(&["lock", "main.kscript"]).status.success());
         for program in programs(&site) {
             let flags = ["--memory", "48MB", "--socket-per-ip", "64"];
             let server = serve(&site, &program, &flags);
@@ -408,7 +414,15 @@ mod service {
             for socket in &mut sockets {
                 socket.write_all(&message).unwrap();
             }
-            std::thread::sleep(Duration::from_millis(500));
+            for socket in &mut sockets {
+                // The end of what was sent first comes before it.
+                let mut seen = Vec::new();
+                while !seen.ends_with(b"\x81\x02ok") {
+                    let mut byte = [0];
+                    socket.read_exact(&mut byte).unwrap();
+                    seen.extend(byte);
+                }
+            }
             works(&server, &program, "deep/200");
         }
     }
