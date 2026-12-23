@@ -10,10 +10,15 @@ fn deep(n: int): int {
     if n == 0 { return 0 }
     return deep(n - 1) + mine.length
 }
-// Holds n times 100 KB for as long as the granted program sleeps.
-fn stay(n: int): int {
+// The same in small pieces, which no allocator rounds up by much.
+fn pieces(n: int): list {
     var kept: list = []
-    for i in 0..n { kept[i] = hold(wide(i)) }
+    for i in 0..n * 10 { kept[i] = hold("{'a'->repeat(10000)}{i}") }
+    return kept
+}
+// For as long as the granted program sleeps.
+fn stay(n: int): int {
+    let kept = pieces(n)
     let _ = run(["10"])
     return kept.length
 }
@@ -43,10 +48,9 @@ fn answer(path: string, n: int): int {
     if path == "stay" { return stay(n) }
     if path == "late" {
         let _ = run(["1"])
-        var kept: list = []
-        for i in 0..n { kept[i] = hold(wide(i)) }
-        return kept.length
+        return pieces(n).length
     }
+    if path == "soon" { return pieces(n).length }
     if path == "slot" { return cached(n).length }
     if path == "file" { return run(["BLOB"])["output"].length }
     if path == "control" { return ("\u{1}"->repeat(1000000)->toJson() catch => "").length }
