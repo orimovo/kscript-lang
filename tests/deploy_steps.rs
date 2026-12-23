@@ -358,3 +358,24 @@ fn a_plan_outside_the_closed_shape_starts_nothing() {
         assert!(p.log().is_empty(), "{name}");
     }
 }
+
+#[test]
+fn a_fault_in_a_later_step_starts_none() {
+    for (index, step) in [
+        r#"args: ["run"], files: ["relative/file"]"#,
+        r#"args: ["run"], files: ['${temp:STATE}/file']"#,
+        r#"args: ["a\u{0}b"], files: []"#,
+        r#"args: ["run"], files: ["/a\u{0}b"]"#,
+    ]
+    .iter()
+    .enumerate()
+    {
+        let plan = format!(
+            r#"{{steps: [{{program: "builder", args: ["run"], input: "", required: []}},
+                {{program: "builder", {step}, input: "", required: []}}]}}"#
+        );
+        let p = Project::new(&format!("fault{index}"), &plan);
+        assert_eq!(p.deploy(&["builder"], &[], &[]), "KS_GRANT", "{step}");
+        assert!(p.log().is_empty(), "{step}");
+    }
+}

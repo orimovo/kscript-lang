@@ -357,11 +357,20 @@ fn execute(executables: &BTreeSet<&str>, pass: &BTreeSet<&str>, plan: &Value) ->
                         "The command's arguments or input are too long",
                     ));
                 }
+                if args.iter().any(|arg| arg.contains('\0')) {
+                    return Err(grant());
+                }
                 Ok((args, input))
             })
     };
     for step in &checked {
         expand(step, &mut files, &known)?;
+        command_env::required_paths(step.request, |name| env::var_os(name)).map_err(|code| {
+            match code {
+                "KS_ENV_MISSING" => missing(),
+                _ => grant(),
+            }
+        })?;
     }
     let mut report = Vec::new();
     let total = checked.len();

@@ -171,6 +171,21 @@ pub(crate) fn required_files(
     request: &Value,
     lookup: impl Fn(&str) -> Option<OsString>,
 ) -> Result<(), &'static str> {
+    for path in required_paths(request, lookup)? {
+        let meta = fs::symlink_metadata(&path).map_err(|_| "KS_IO")?;
+        if !meta.is_file() || meta.len() == 0 {
+            return Err("KS_IO");
+        }
+    }
+    Ok(())
+}
+
+/// The same paths without a look at the disk, as an earlier step can make them.
+pub(crate) fn required_paths(
+    request: &Value,
+    lookup: impl Fn(&str) -> Option<OsString>,
+) -> Result<Vec<String>, &'static str> {
+    let mut paths = Vec::new();
     for template in required_templates(request).ok_or("KS_GRANT")? {
         let mut path = String::new();
         let mut at = 0;
@@ -192,15 +207,12 @@ pub(crate) fn required_files(
             at = stop;
         }
         path.push_str(&template[at..]);
-        if !Path::new(&path).is_absolute() {
+        if !Path::new(&path).is_absolute() || path.contains('\0') {
             return Err("KS_GRANT");
         }
-        let meta = fs::symlink_metadata(&path).map_err(|_| "KS_IO")?;
-        if !meta.is_file() || meta.len() == 0 {
-            return Err("KS_IO");
-        }
+        paths.push(path);
     }
-    Ok(())
+    Ok(paths)
 }
 
 /// True when the plan's `values` list names exactly the names it uses, once.

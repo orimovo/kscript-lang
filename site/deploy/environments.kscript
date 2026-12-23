@@ -1,5 +1,6 @@
 // Where the site goes. Run it through tools/site_deploy.py, which stages the built pages.
 // The host, key and registry login come from variables. Nothing secret is written here.
+// The server reads the registry with a login of its own: the one here can also push.
 import "kscript/server" as environment
 
 // Each environment has a repository of its own: a deployment removes older images from it.
@@ -15,7 +16,7 @@ environment {
     name: "kscript-lang-staging",
     folder: "/opt/kscript-lang-staging",
     access: environment.Access(),
-    registry: environment.Registry(pull: true),
+    registry: environment.Registry(),
     build: pages("ghcr.io/orimovo/kscript-lang-site-staging"),
     container: "kscript-lang-staging",
     networks: ["orimovo-edge"],
@@ -31,7 +32,7 @@ environment {
     name: "kscript-lang-site",
     folder: "/opt/kscript-site",
     access: environment.Access(),
-    registry: environment.Registry(pull: true),
+    registry: environment.Registry(),
     build: pages("ghcr.io/orimovo/kscript-lang-site"),
     container: "kscript-site",
     networks: ["orimovo-edge"],

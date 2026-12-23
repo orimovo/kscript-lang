@@ -65,8 +65,9 @@ The server keeps `v` (release files) and `docs` (older versions) beside the depl
 What the owner sets up once for each target:
 
 1. The receiver and a policy from [kscript/server](https://github.com/orimovo/kscript-libraries/blob/main/providers/kscript-server/README.md), and a key tied to that policy.
-2. A GitHub environment, `staging` or `production`, with the secrets `DEPLOY_HOST`, `DEPLOY_SSH_KEY` and `DEPLOY_KNOWN_HOSTS`. Give production a required reviewer.
-3. A route from the edge proxy to the container on port 8080.
+2. A read-only registry login on the server, in `/etc/kscript/docker`. The workflow's own token can push, so it is never sent there.
+3. A GitHub environment, `staging` or `production`, with the secrets `DEPLOY_HOST`, `DEPLOY_SSH_KEY` and `DEPLOY_KNOWN_HOSTS`. ⚠️ Limit `staging` to the branch `main`. Limit `production` to tags `v*`, with a required reviewer and a ruleset on who may create such a tag. Without these limits anyone who can push a branch can write a workflow that reads the secrets.
+4. A route from the edge proxy to the container on port 8080.
 
 Before changing kscript.orimovo.co.uk, test on a staging host with the artifact mounted at the web root.
 
