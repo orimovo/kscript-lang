@@ -100,7 +100,7 @@ Define cancellation at the host interface. Preserve cancellation before work sta
 | Question | Result |
 | --- | --- |
 | Problem | The developer fast image encoded every body of every imported module. 400 unused functions add 256,512 bytes |
-| Native builds | Unaffected: `rustc` removes them (equal SHA-256) |
+| Native builds | `rustc` removes the functions. Since 23 December the emitter also leaves out host modules only they use: issues app −27,136 bytes on x64 musl |
 | Change | [prune.rs](src/prune.rs) keeps the bodies and argument layouts reachable from the entry before the image is emitted |
 | Result | 400 unused functions: image 1,039,296 → 793,056 bytes, median peak RSS 2,179,072 → 1,867,776 (macOS arm64) |
 | Limits | Unused strings and rules stay. `kscript run` is unchanged. The issues app was not re-measured |

@@ -1,19 +1,19 @@
-//! Drop the bodies an executable can never enter, before it is emitted.
+//! Leave out the bodies an executable can never enter, before it is emitted.
 
-use crate::vm::{Body, Op, Program};
+#[cfg(any(test, feature = "fast-build"))]
+use crate::vm::Body;
+use crate::vm::{Op, Program};
 
 impl Program {
-    /// Keep the bodies reachable from the entry, and the argument layouts they
-    /// use, in their original order. Every operand that names a body or a
-    /// layout must be listed here: a new one left out is a miscompile.
-    pub(crate) fn prune(&mut self) {
-        let mut ids = vec![usize::MAX; self.bodies.len()];
+    /// Which bodies the entry can reach. Every operand that names a body must
+    /// be listed here: a new one left out is a miscompile.
+    pub(crate) fn reachable(&self) -> Vec<bool> {
+        let mut found = vec![false; self.bodies.len()];
         let mut pending = vec![0];
         while let Some(body) = pending.pop() {
-            if ids[body] == 0 {
+            if std::mem::replace(&mut found[body], true) {
                 continue;
             }
-            ids[body] = 0;
             for op in &self.bodies[body].ops {
                 match *op {
                     Op::Call(id, _) | Op::Invoke(id, _, _) | Op::Closure(id, _, _) => {
@@ -26,7 +26,17 @@ impl Program {
                 }
             }
         }
-        for (new, id) in ids.iter_mut().filter(|id| **id == 0).enumerate() {
+        found
+    }
+
+    /// Keep the reachable bodies and the argument layouts they use, in their
+    /// original order. Every operand that names a layout must be listed here.
+    #[cfg(any(test, feature = "fast-build"))]
+    pub(crate) fn prune(&mut self) {
+        let mut ids = vec![usize::MAX; self.bodies.len()];
+        let kept = self.reachable();
+        let kept = ids.iter_mut().zip(kept).filter(|(_, kept)| *kept);
+        for (new, (id, _)) in kept.enumerate() {
             *id = new;
         }
         let mut layouts = vec![usize::MAX; self.slots.len()];
