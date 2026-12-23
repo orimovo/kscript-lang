@@ -493,6 +493,15 @@ pub enum Markup {
     Url(String, String),
     /// A later URL slot.
     Path,
+    /// A number in an attribute.
+    Number,
+    /// One number, colour or word of a CSS value.
+    Css,
+    /// A value about to be written as JSON for the page. Checked like a route
+    /// handler's result.
+    Data,
+    /// JSON text the compiler still has to escape.
+    Json,
     /// A form's hidden fields, which only `Html` can hold.
     Fields,
     /// A posted component input. The node's name is the declared type, not a

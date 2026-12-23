@@ -244,6 +244,8 @@ Verify with `python3 -B tools/check.py` and the Rust checks in [status](docs/sta
 
 ## Recent changes
 
+**23 December · `.webmanifest` through `serveFile` (unreleased, `host` builds).** The compiler reviews the `kscript/http` 0.3.0-rc.4 source, which adds `application/manifest+json` to the closed file type list. Earlier reviewed sources stay valid. Release the compiler before the library catalogue. Check: `cargo test --features host --bin kscript http_adapter` and, in kscript-libraries, `python3 -B tests/static_files.py KSCRIPT`.
+
 **21 December · plan step 27, cross-field struct rules (unreleased, every profile; compiler change, input validation).** `rule health == "" or sitePort > 0` in a `struct` runs at every check and joins `errors` without input values ([rules](docs/language.md#cross-field-rules)). No opcode change; images carry one new rule list. ⚠️ `rule` followed by anything but `:` or `?` in a struct body now starts a rule. A struct with rules is also checked when a typed literal or its constructor builds it. Each failure lists the rule's `fields`, and `describe` lists `crossFieldRules` (rules reading a `hidden` field are omitted). Left: completion, `money` and duration fields. Check: `cargo test --locked --test cross_field`.
 
 **18 December · default installs failed with 0.6.0 (fix).** `install.sh` and `install.ps1` took the libraries from GitHub's `latest` release, which stayed at `catalog/15.1` because later releases are prereleases, so `--verify-libraries` failed with `KS_CATALOG_INCOMPATIBLE`. They now install the catalogue pinned at release (`cut_release.py` copies `catalogue.json`) and check its SHA-256. `--libraries-tag` still overrides. Checked on macOS: `tests/installer/smoke.py`, `test_cut_release.py`. Windows runs on CI.

@@ -27,7 +27,7 @@ The design uses the original KScript site's artwork, compiled styles, fonts and 
 
 ## Releases and downloads
 
-The releases and download pages show what GitHub lists for the repository. [site_releases.py](../tools/site_releases.py) turns the release list (`--fetch` uses the `gh` CLI, `--input` a saved file) into plain files: `releases.txt`, `files-X.Y.Z.txt` and `notes-X.Y.Z.md`. It checks each tag, file name and note, and builds download links itself from the tag and name. `tools/docs_site.py --releases DIR` hands the folder to `main.kscript`, which renders the notes with `kscript/markdown` (at most 8,000 characters each). Without `--releases` both pages still build and say that no release is listed. The documentation workflow fetches the list on every build.
+The releases and download pages show what GitHub lists for the repository. [site_releases.py](../tools/site_releases.py) turns the release list (`--fetch` uses the `gh` CLI, `--input` a saved file) into plain files: `releases.txt`, `files-X.Y.Z.txt` and `notes-X.Y.Z.md`. It checks each tag, file name and note, and builds download links itself from the tag and name. `tools/docs_site.py --releases DIR` hands the folder to `main.kscript`, which renders the notes with `kscript/markdown` (at most 8,000 characters each). The build also writes `/v/index.json` (`latest` and `versions`, oldest first) and the `latest` field of `/docs/versions.json` from the native releases. Without `--releases` both pages still build and say that no release is listed. The documentation workflow fetches the list on every build.
 
 ## Relation to `kscript docs`
 
@@ -51,6 +51,8 @@ node tools/site_diff.mjs --old http://127.0.0.1:8803 --new http://127.0.0.1:8802
 ## Package and host
 
 The [documentation workflow](../.github/workflows/docs.yml) builds pull requests and merge groups without uploading. A push to main, and a release tag `vX.Y.Z`, uploads a `kscript-docs-<ref>` artifact holding the static web root. A tag also stages an independent copy under `docs/X.Y.Z/`. The artifact of the latest push supplies `docs/versions.json`, so the version picker lists every earlier release. The deploy job is off unless the repository variable `DOCS_DEPLOY` is `true`, and it has no target, credentials or host until a reviewed change adds them.
+
+[nginx/nginx.conf](nginx/nginx.conf) serves it, as `/etc/nginx/conf.d/default.conf`: the web root at `/usr/share/nginx/html`, the server's `v/` and `docs/` folders at `/srv/files`. It keeps the original site's addresses: `/latest`, `/healthz`, the language redirects, and the C# docs addresses, which go to the native page on the same subject. [test_site_nginx.py](../tools/test_site_nginx.py) runs them under a real nginx; the documentation workflow requires it.
 
 Before changing kscript.orimovo.co.uk, test on a staging host with the artifact mounted at the web root.
 

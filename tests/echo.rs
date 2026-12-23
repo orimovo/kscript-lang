@@ -370,7 +370,9 @@ fn workers_that_print_together_keep_their_memory_and_their_lines() {
 /// A line that says what comes next is there while that runs.
 #[test]
 fn the_first_line_does_not_wait_for_long_work() {
-    let source = "echo 'zq9'\nvar n = 0\nfor i in 0..5000000 { n = n + i % 7 }\necho n";
+    // Few steps, and long even when compiled.
+    let source = "echo 'zq9'\nvar n = 0\nlet text = 'ab'->repeat(400000)\n\
+                  for i in 0..400 { n = n + text->replace('a', 'c').length }\necho n";
     let project = Project::new("first", source);
     for mut way in project.ways() {
         // The reader can be late itself, but hardly every time.

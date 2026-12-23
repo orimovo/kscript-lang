@@ -507,8 +507,13 @@ fn a_file_reply_keeps_room_for_its_next_part() {
     // Nor while its file is being read.
     table.replies.clear();
     assert!(table.make_room(1));
-    table.reading = 1;
+    // With all the memory it has, which can be more than one part.
+    table.reading = Some(CHUNK);
     assert!(!table.make_room(1));
+    table.limits.share = 3 * CHUNK;
+    assert!(table.make_room(CHUNK));
+    table.reading = Some(3 * CHUNK);
+    assert!(!table.make_room(CHUNK));
 }
 
 #[test]
@@ -562,7 +567,7 @@ fn waiting_and_running_are_counted_apart() {
     assert!(load.waited > QUEUED && load.waited < QUEUED + Duration::from_secs(1));
     drop(got);
     assert!(sockets.lock().ips.is_empty());
-    sockets.lock().rests();
+    drop(RUNS.take());
     let mut table = sockets.lock();
     let now = table.now;
     let report = table.load.report(now).unwrap();
@@ -641,7 +646,7 @@ fn slow_storage_holds_up_no_other_client() {
         drop(asked(&sockets, address));
     }
     assert!(started.elapsed() < Duration::from_secs(1));
-    assert_eq!(sockets.lock().reading, 1);
+    assert_eq!(sockets.lock().reading, Some(CHUNK));
     pipe.write_all(&vec![b'x'; 2 * CHUNK]).unwrap();
     slow.read_exact(&mut vec![0; 2 * CHUNK]).unwrap();
     pipe.write_all(&vec![b'x'; CHUNK]).unwrap();
@@ -649,7 +654,7 @@ fn slow_storage_holds_up_no_other_client() {
     slow.read_to_end(&mut Vec::new()).unwrap();
     std::fs::remove_file(path).unwrap();
     std::thread::sleep(Duration::from_millis(100));
-    assert_eq!(sockets.lock().reading, 0);
+    assert_eq!(sockets.lock().reading, None);
     assert!(sockets.lock().replies.is_empty());
 }
 
@@ -702,4 +707,115 @@ fn the_only_worker_does_not_wait_for_memory() {
         });
     });
     crate::memory::SHORT.set(false);
+}
+
+/// Three replies that wait for their file, each with a place of its client.
+fn three_due(sockets: &Sockets) -> Vec<TcpStream> {
+    let mut clients = Vec::new();
+    let mut table = sockets.lock();
+    table.limits.share = 3 * CHUNK;
+    let path = std::env::current_exe().unwrap();
+    for i in 0..3 {
+        let (client, host) = pair();
+        clients.push(client);
+        let file = std::fs::File::open(&path).unwrap();
+        let seen = crate::files::stamp(&file.metadata().unwrap());
+        *table.ips.entry(HERE).or_default() += 1;
+        let now = table.now;
+        table.due.push_back(Reply {
+            stream: host,
+            ip: Some(HERE),
+            bytes: Vec::new(),
+            sent: 0,
+            rest: Some(crate::files::Rest::new(file, seen)),
+            since: now,
+            until: now + Duration::from_secs(10 + i),
+            progress: now,
+            taken: 0,
+        });
+    }
+    clients
+}
+
+#[test]
+fn a_reply_that_waits_for_storage_gives_way_and_ends_in_time() {
+    let sockets = Sockets::default();
+    let (_client, _host) = by_hand(&sockets);
+    let _clients = three_due(&sockets);
+    assert!(!sockets.lock().make_room(CHUNK));
+    pass(&sockets, BEHIND + Duration::from_millis(100));
+    // One is enough for the room that is needed.
+    assert!(sockets.lock().make_room(CHUNK));
+    assert_eq!(sockets.lock().due.len(), 2);
+    assert_eq!(sockets.lock().ips[&HERE], 2);
+    // Nobody needs the room of the others. They have their time.
+    pass(&sockets, Duration::from_secs(8));
+    assert_eq!(sockets.lock().due.len(), 2);
+    pass(&sockets, Duration::from_secs(4));
+    assert!(sockets.lock().due.is_empty());
+    assert!(sockets.lock().ips.is_empty());
+}
+
+#[test]
+fn a_reply_whose_file_nobody_reads_gives_its_place_back() {
+    let sockets = Sockets::default();
+    let (_client, _host) = by_hand(&sockets);
+    let _clients = three_due(&sockets);
+    let mut table = sockets.lock();
+    table.replies = std::mem::take(&mut table.due).into();
+    // The thread is gone.
+    table.files = Some(std::sync::mpsc::channel().0);
+    table.write_replies();
+    assert!(table.replies.is_empty() && table.due.is_empty());
+    assert!(table.ips.is_empty());
+}
+
+#[test]
+fn a_pause_of_the_host_is_not_a_wait_for_a_worker() {
+    let sockets = Sockets::default();
+    let (mut client, host) = by_hand(&sockets);
+    client.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+    arrived(&host);
+    sockets.lock().admit(host, HERE);
+    // The worker is the first to look again.
+    sockets.lock().clock.advance(QUEUED * 2);
+    assert!(ready(&sockets, Duration::ZERO).is_some());
+}
+
+#[test]
+fn a_host_at_rest_does_not_stretch_a_wait() {
+    let sockets = Sockets::default();
+    let (mut client, host) = by_hand(&sockets);
+    client.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+    arrived(&host);
+    sockets.lock().admit(host, HERE);
+    // Sleeps take a little longer than asked.
+    let step = POLL_EMPTY + Duration::from_millis(20);
+    let mut took = Duration::ZERO;
+    while !sockets.lock().ready.is_empty() {
+        sockets.lock().clock.advance(step);
+        sockets.lock().tick(false);
+        took += step;
+    }
+    assert!(took < QUEUED + step * 2, "{took:?}");
+}
+
+#[test]
+fn a_worker_that_ends_is_not_busy() {
+    let (sockets, address) = serve(16, 5);
+    let mut client = connect(address);
+    client.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+    std::thread::scope(|scope| {
+        let worker = scope.spawn(|| {
+            assert!(ready(&sockets, Duration::from_secs(2)).is_some());
+            assert_eq!(sockets.lock().load.active, 1);
+        });
+        worker.join().unwrap();
+    });
+    // The end of a scope does not wait for what the thread still had.
+    let started = Instant::now();
+    while sockets.lock().load.active > 0 {
+        assert!(started.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
