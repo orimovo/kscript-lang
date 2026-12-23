@@ -106,6 +106,11 @@ fn a_json_result_keeps_the_end_and_counts_the_rest() {
     assert_eq!(omitted + kept.len() + 1, LINES * LINE);
     assert!(kept.lines().all(|line| line.len() == LINE - 1));
     assert!(kept.ends_with('x'));
+    // The cut falls on the start of a line.
+    let even = "let line = 'x'->repeat(1023)\nfor i in 0..1100 { echo line }";
+    let even = result(&Project::new("even", even));
+    assert_eq!(even["output"].as_str().unwrap().len(), (1 << 20) - 1);
+    assert_eq!(even["omittedBytes"], (1100 << 10) - (1 << 20));
     let short = result(&Project::new("short", "echo 1\necho 2"));
     assert_eq!(short, serde_json::json!({"output": "1\n2"}));
 }
@@ -175,4 +180,47 @@ fn a_line_arrives_before_the_program_waits() {
         assert_eq!(lines.next().unwrap().unwrap(), "end");
         assert!(child.wait().unwrap().success(), "{way:?}");
     }
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn a_service_prints_while_it_serves() {
+    use std::io::{BufRead, BufReader, Write};
+    let project = Project::new(
+        "serve",
+        "import \"acme/lib\" { receive, reply }\nlet _ = receive()\necho 'zq9'\nlet sent = reply(\"HTTP/1.1 200 OK\\r\\nConnection: close\\r\\n\\r\\n\")",
+    );
+    let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/memory");
+    fs::create_dir(project.0.join("lib")).unwrap();
+    for file in ["kscript.json", "lib/kscript.json", "lib/index.kscript"] {
+        fs::copy(from.join(file), project.0.join(file)).unwrap();
+    }
+    assert!(project.cli(&["lock", "main.kscript"]).status.success());
+    let mut child = cli()
+        .current_dir(&project.0)
+        .args(["serve", "main.kscript", "--listen", "127.0.0.1:0"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut log = BufReader::new(child.stderr.take().unwrap()).lines();
+    let address = log.by_ref().map_while(Result::ok);
+    let address = address
+        .filter_map(|line| {
+            let at = line.find("127.0.0.1:")?;
+            let port = &line[at + 10..];
+            let end = port.find(|c: char| !c.is_ascii_digit());
+            Some(format!("127.0.0.1:{}", &port[..end.unwrap_or(port.len())]))
+        })
+        .next()
+        .unwrap();
+    let mut client = std::net::TcpStream::connect(address).unwrap();
+    client.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+    let mut line = String::new();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let read = out.read_line(&mut line);
+    let _ = child.kill();
+    child.wait().unwrap();
+    read.unwrap();
+    assert_eq!(line, "zq9\n");
 }
