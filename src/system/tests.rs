@@ -111,7 +111,7 @@ fn failed_configuration_revokes_all_grants() {
 }
 
 #[test]
-fn startup_failure_returns_once_per_worker_without_retrying() {
+fn a_failed_start_stops_the_others_and_is_not_retried() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let calls = AtomicUsize::new(0);
     flags(&["--serve", "--listen", "127.0.0.1:0", "--workers", "3"]).unwrap();
@@ -127,7 +127,8 @@ fn startup_failure_returns_once_per_worker_without_retrying() {
         Err::<(), _>("KS_ASSERT")
     };
     assert_eq!(run(execute, || execute, |code| code), Err("KS_ASSERT"));
-    assert_eq!(calls.load(Ordering::Relaxed), 3);
+    // The first worker, then the caller that reports it.
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
     configure(&[]).unwrap();
 }
 

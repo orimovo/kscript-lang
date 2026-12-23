@@ -360,6 +360,68 @@ mod service {
         }
     }
 
+    /// A WebSocket that has read what the application sends first.
+    fn open(server: &Server) -> TcpStream {
+        let mut client = connect(server);
+        client
+            .write_all(
+                b"GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\n\
+                  Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\
+                  Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\n\r\n",
+            )
+            .unwrap();
+        let mut pushed = vec![0; 200_000];
+        client.read_exact(&mut pushed).unwrap();
+        client
+    }
+
+    #[test]
+    fn an_idle_socket_keeps_nothing_of_its_last_message() {
+        let site = site("idle");
+        for program in programs(&site) {
+            let flags = ["--memory", "48MB", "--socket-per-ip", "64"];
+            let server = serve(&site, &program, &flags);
+            let mut message = vec![0x81, 0xff];
+            message.extend(900_000u64.to_be_bytes());
+            message.extend([0; 4]);
+            message.resize(message.len() + 900_000, b'a');
+            let mut sockets: Vec<TcpStream> = (0..40).map(|_| open(&server)).collect();
+            for socket in &mut sockets {
+                socket.write_all(&message).unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(500));
+            works(&server, &program, "deep/200");
+        }
+    }
+
+    #[test]
+    fn workers_do_not_take_memory_from_each_other_as_they_start() {
+        let site = site("heavy");
+        let main = site.0.join("main.kscript");
+        let source = fs::read_to_string(&main).unwrap().replace(
+            "let event = receive()",
+            "var built: list = []
+for i in 0..80 { built[i] = hold(wide(i)) }
+let event = receive()",
+        );
+        fs::write(&main, source).unwrap();
+        assert!(site.cli(&["lock", "main.kscript"]).status.success());
+        for program in programs(&site) {
+            for memory in ["36MB", "48MB", "64MB"] {
+                for _ in 0..3 {
+                    let flags = ["--workers", "4", "--memory", memory];
+                    let mut server = serve(&site, &program, &flags);
+                    std::thread::scope(|scope| {
+                        for _ in 0..8 {
+                            scope.spawn(|| works(&server, &program, "small/1"));
+                        }
+                    });
+                    assert!(server.0.try_wait().unwrap().is_none(), "{program:?}");
+                }
+            }
+        }
+    }
+
     // Each of these moves far more than the budget through another thread,
     // which makes or frees the bytes.
     #[test]
@@ -380,16 +442,7 @@ mod service {
                 works(&server, &program, &format!("slot/{i}"));
             }
             for _ in 0..150 {
-                let mut client = connect(&server);
-                client
-                    .write_all(
-                        b"GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\n\
-                          Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\
-                          Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\n\r\n",
-                    )
-                    .unwrap();
-                let mut pushed = vec![0; 200_000];
-                client.read_exact(&mut pushed).unwrap();
+                open(&server);
             }
             works(&server, &program, "deep/20");
             assert!(server.0.try_wait().unwrap().is_none(), "{program:?}");

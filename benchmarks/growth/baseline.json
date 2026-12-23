@@ -1,0 +1,28 @@
+{
+  "starter fast": {
+    "startup": 924940,
+    "peakKiB": 3772,
+    "request health": 205299,
+    "request page": 439837
+  },
+  "starter native": {
+    "startup": 527381,
+    "peakKiB": 4028,
+    "request health": 211503,
+    "request page": 426397
+  },
+  "issues fast": {
+    "startup": 951958,
+    "peakKiB": 3860,
+    "request html": 339959,
+    "request template": 1013297,
+    "request json": 275565
+  },
+  "issues native": {
+    "startup": 522158,
+    "peakKiB": 4068,
+    "request html": 343967,
+    "request template": 951030,
+    "request json": 285087
+  }
+}
