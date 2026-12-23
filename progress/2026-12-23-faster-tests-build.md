@@ -25,6 +25,18 @@ Apple Silicon, 15 cores, Rust 1.91.1, all features, `CARGO_PROFILE_DEV_DEBUG=0`.
 - Test lists match by module and name: 1622 all features, 936 default, 341 parallel-exec, 9 formatter.
 - The seven embedded templates were byte-identical to the serial build (debug, macOS).
 
+## CI
+
+Frontend step time, mean of the successful shards. Before: `main` at `2c87ce2f`. After: this change's first PR run. One run each.
+
+| Runner | Whole job | Default tests | Catalogue tests | All-features tests |
+|---|---|---|---|---|
+| ubuntu-24.04 | 280s to 217s | 99s to 86s | 66s to 38s | 69s to 53s |
+| windows-2022 | 413s to 273s | 174s to 117s | 67s to 42s | 103s to 66s |
+| macos-15 | 350s to 236s | 144s to 106s | 56s to 39s | 98s to 67s |
+
+Release build jobs did not clearly change.
+
 ## Tried and left out
 
 | Option | Result |
