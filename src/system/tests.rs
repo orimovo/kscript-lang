@@ -386,6 +386,8 @@ fn a_reply_after_the_deadline_is_not_begun() {
     assert!(reply.starts_with(b"HTTP/1.1 500"));
 }
 
+// Windows takes one send of any size, however full its buffers are.
+#[cfg(not(windows))]
 #[test]
 fn a_reply_without_room_leaves_its_worker_soon() {
     // The client takes it after a moment, or never.
