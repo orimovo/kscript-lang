@@ -65,6 +65,8 @@ struct Pool {
     /// Requests under way, the oldest first.
     turns: Vec<(u64, State)>,
     turn: u64,
+    /// Since when all of them wait.
+    stuck: Option<Instant>,
 }
 
 /// What the system buffers for this container's connections.
@@ -115,6 +117,7 @@ static POOL: Mutex<Pool> = Mutex::new(Pool {
     slack: 0,
     turns: Vec::new(),
     turn: 0,
+    stuck: None,
 });
 
 fn pool() -> MutexGuard<'static, Pool> {
@@ -182,6 +185,11 @@ impl Pool {
             .iter()
             .all(|other| matches!(other.1, State::Waits(_)))
         {
+            self.stuck = None;
+            return true;
+        }
+        // The allocator can be slow to give back what a run left.
+        if self.stuck.get_or_insert_with(Instant::now).elapsed() < STUCK {
             return true;
         }
         let oldest = self.turns[0].0;
@@ -329,6 +337,13 @@ impl Drop for Run {
         pool.lent -= own.lent;
         if let Some((turn, _)) = own.turn {
             pool.turns.retain(|other| other.0 != turn);
+            // The others have not looked yet whether that is enough for them.
+            for other in &mut pool.turns {
+                if other.1 != State::Leaves {
+                    other.1 = State::Runs;
+                }
+            }
+            pool.stuck = None;
         }
         if (own.failed || own.granted > SHARE as isize) && pool.budget > 0 {
             // The next run may be on another thread, which cannot use what
@@ -400,12 +415,13 @@ fn borrow_or_wait(own: &mut Own) -> bool {
         }
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() || !pool.wait(turn, own.lent) {
+            pool.mark(turn, State::Leaves);
             WAITED.set(true);
             return false;
         }
         // What is kept beside the runs changes without a notice.
         pool = FREED
-            .wait_timeout(pool, left.min(Duration::from_millis(100)))
+            .wait_timeout(pool, left.min(STUCK))
             .unwrap_or_else(PoisonError::into_inner)
             .0;
     }
@@ -474,6 +490,10 @@ fn borrow(pool: &mut Pool, own: &mut Own) -> bool {
     true
 }
 
+/// For how long all requests wait before one gives way. Each looks at least this
+/// often whether it can go on.
+const STUCK: Duration = Duration::from_millis(100);
+
 /// Of a request's time, what is left for its answer once it has waited.
 const ANSWER: Duration = Duration::from_millis(500);
 
@@ -512,7 +532,7 @@ pub fn full() -> bool {
         pool.short(beside())
     };
     short() && {
-        crate::slots::evict();
+        aside(crate::slots::evict);
         short()
     }
 }
