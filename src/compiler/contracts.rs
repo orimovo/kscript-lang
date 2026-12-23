@@ -82,6 +82,14 @@ impl Context<'_> {
                     "{name} needs the same parameter names, in order, all required"
                 )));
             }
+            // A bare call through the contract would drop the value silently.
+            if sig.result.is_none()
+                && (function.result.is_some() || updates::gives_value(&function.body))
+            {
+                return Err(missing(&format!(
+                    "{name} returns a value, and the contract declares none. Declare its result type there"
+                )));
+            }
             let params: Vec<String> = own.iter().map(|p| self.resolve(module, &p.ty)).collect();
             let result = self.resolve(module, function.result.as_deref().unwrap_or("any"));
             let compatible = params == wanted_params
@@ -258,7 +266,11 @@ impl Compiler<'_, '_> {
         let key = self.key(name);
         self.emit(Op::Field(key, false));
         let at = self.at;
-        self.apply_typed(&kind, &plain, at, at)
+        let result = self.apply_typed(&kind, &plain, at, at)?;
+        if sig.result.is_none() {
+            self.returned = (self.body.ops.len(), updates::Back::Nothing);
+        }
+        Ok(result)
     }
 }
 

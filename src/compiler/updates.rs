@@ -46,7 +46,7 @@ pub(super) fn short(name: &str) -> &str {
 }
 
 /// Whether running `body` can return a value.
-fn gives_value(body: &[Stmt]) -> bool {
+pub(super) fn gives_value(body: &[Stmt]) -> bool {
     body.iter().any(|s| match &s.kind {
         S::Return(value) => value.is_some(),
         S::If(branches, last) => {
@@ -243,20 +243,63 @@ impl Compiler<'_, '_> {
         }
     }
 
-    /// Whether a declared result type can hold a value of the receiver's type:
-    /// `any`, the nullable type, a type or contract it stands for, or another
-    /// instance of its generic.
-    fn wider(&self, receiver: &str, result: &str) -> bool {
-        let result = result.trim_end_matches('?');
-        let receiver = receiver.trim_end_matches('?');
+    /// Whether a declared result may be a changed receiver under another type:
+    /// any result that the written assignment could store or that could store
+    /// the receiver.
+    fn related(&self, receiver: &str, result: &str) -> bool {
+        // `->hide()` and `->reveal()` give the same value.
+        let plain = |t: &str| {
+            t.trim_end_matches('?')
+                .trim_start_matches("hidden ")
+                .to_owned()
+        };
+        let (receiver, result) = (plain(receiver), plain(result));
         if result == "any" || result.split('|').any(|part| part == receiver) {
             return true;
         }
-        let (Some(from), Some(to)) = (rule_id(receiver), rule_id(result)) else {
+        if self.gives(&receiver, &result, false) != Gives::Other {
+            return true;
+        }
+        let (from, to) = (self.cx.underlying(&receiver), self.cx.underlying(&result));
+        let record = |t: &str| matches!(t, "map" | "tagged");
+        // A refinement and its base, or two refinements of one base.
+        if from == to && !record(&from) && *from != *UNION {
+            return true;
+        }
+        // An assignment also takes an int for a float, and text for an email.
+        if from == "float" && to == "int" || text_native(&from) && to == "string" {
+            return true;
+        }
+        let (a, b) = (rule_id(&receiver), rule_id(&result));
+        if record(&from) && record(&to) {
+            let (Some(a), Some(b)) = (a, b) else {
+                return true;
+            };
+            if self.fits(b, a) {
+                return true;
+            }
+        }
+        let (Some(a), Some(b)) = (a, b) else {
             return false;
         };
+        self.stands(a, b) || self.stands(b, a)
+    }
+
+    /// Whether the record `from` has every field that `to` requires.
+    fn fits(&self, from: usize, to: usize) -> bool {
+        let rules = &self.cx.program.rules;
+        let (from, to) = (&rules[from], &rules[to]);
+        to.fields.keys().all(|name| {
+            name.starts_with('#') || to.optional.contains(name) || from.fields.contains_key(name)
+        })
+    }
+
+    /// Whether a value of `from` can stand for `to`: a type it composes, a
+    /// contract it meets, a union that holds it or an instance of its generic.
+    fn stands(&self, from: usize, to: usize) -> bool {
+        let rules = &self.cx.program.rules;
         let holds = |to: usize| {
-            let name = |id: usize| self.cx.program.rules[id].name.split('<').next();
+            let name = |id: usize| rules[id].name.split('<').next();
             from == to
                 || self
                     .cx
@@ -264,11 +307,11 @@ impl Compiler<'_, '_> {
                     .is_ok_and(|all| all.contains(&to))
                 || self.cx.contract(&format!("#{to}")).is_some()
                     && self.cx.satisfies(self.module, from, to, self.at).is_ok()
-                || self.cx.program.rules[to].name.contains('<')
+                || rules[to].name.contains('<')
                     && name(from) == name(to)
                     && self.cx.owner_of(from) == self.cx.owner_of(to)
         };
-        holds(to) || self.cx.program.rules[to].base == UNION && self.cx.union_members(to).any(holds)
+        holds(to) || rules[to].base == UNION && self.cx.union_members(to).any(holds)
     }
 
     /// `rows[key()]->push(x)`: compile the keys once, first, so that compiling
@@ -624,9 +667,8 @@ impl Compiler<'_, '_> {
         }
         let reshapes = builtin && RESHAPES.contains(&name);
         let gives = match self.gives(&receiver, kind, reshapes) {
-            Gives::Other
-                if !builtin && (self.wider(&receiver, kind) || self.wider(kind, &receiver)) =>
-            {
+            // A built-in that may give anything, such as `get`, changes nothing.
+            Gives::Other if !(builtin && kind == "any") && self.related(&receiver, kind) => {
                 Gives::Wider
             }
             gives => gives,

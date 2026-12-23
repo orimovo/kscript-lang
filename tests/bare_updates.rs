@@ -388,6 +388,89 @@ fn a_changed_value_under_another_type_is_not_dropped() {
     }
 }
 
+/// Each of these is dropped although `x = x->change()` stores it.
+#[test]
+fn a_result_the_receiver_could_store_is_not_dropped() {
+    let library = "export interface Rec { ok: bool }
+export interface Wide { ok: bool }
+export fn deny(self: Wide): Rec => {ok: false}
+export type Few with [int] { max: 10 }
+export type Code with [string] { max: 5 }
+export fn cap(self: int): Few => 10
+export fn loose(self: Few): int => 1
+export fn code(self: string): Code => 'a'
+export fn grow(self: list<int>): list<int>? => [1, 2]
+export fn record(self: map): Rec => {ok: false}
+export fn count(self: Rec): int => 1
+";
+    for (start, call) in [
+        ("var x: lib.Wide = {ok: true}", "deny()"),
+        ("var x: int = 50", "cap()"),
+        ("var x = 'abc'", "code()"),
+        ("var x: list<int> = [1]", "grow()"),
+        ("var x: map = {ok: true}", "record()"),
+        ("var x = 'abc'", "hide()"),
+        ("var x = 2.5", "round()"),
+        ("var x: email = 'A@b.co'", "lower()"),
+        ("var x: hidden string = 'abc'", "reveal()"),
+    ] {
+        let run = |line: String, code: Option<&str>| {
+            let script = Script::new(&format!(
+                "import './lib.kscript' as lib\n{start}\n{line}\necho 'ok'"
+            ));
+            script.file("lib.kscript", library);
+            match code {
+                Some(code) => assert_eq!(script.fails("check").0["code"], code, "{start} {call}"),
+                None => script.passes(),
+            }
+        };
+        run(format!("x->{call}"), Some("KS_UNUSED_RESULT"));
+        run(format!("let _ = x->{call}"), None);
+    }
+    let script = Script::new(
+        "import './lib.kscript' as lib\nlet x: lib.Rec = {ok: true}\nx->count()\n// The base type is stored, and checked again.\nvar n: lib.Few = 5\nn->loose()\nassert(n == 1)\necho 'ok'",
+    );
+    script.file("lib.kscript", library);
+    script.passes();
+}
+
+#[test]
+fn a_contract_method_without_a_result_may_be_called_alone() {
+    let log = "interface Log { fn log(n: int) }\n";
+    passes(&format!(
+        r#"{log}struct Sink {{
+  name: string
+  fn log(n: int) {{ assert(n > 0) }}
+}}
+fn direct(l: Log) {{ l->log(2) }}
+fn bound<T: Log>(l: T) {{ l->log(3) }}
+let l: Log = Sink(name: 'a')
+l->log(1)
+direct(l)
+bound(Sink(name: 'b'))
+"#
+    ));
+    // The value would be dropped through the contract, so it must declare one.
+    for method in [
+        "fn log(n: int): int => n",
+        "fn log(n: int): Sink => Sink(name: 'b')",
+        "fn log(n: int) => n",
+        "fn log(n: int) {\n    if n > 1 { return n }\n  }",
+    ] {
+        fails(
+            &format!(
+                "{log}struct Sink {{\n  name: string\n  {method}\n}}\nlet l: Log = Sink(name: 'a')"
+            ),
+            "KS_CONTRACT",
+        );
+    }
+    // Declared, it follows the rule for any method.
+    fails(
+        "interface Chain { fn next(): Chain }\nstruct Link {\n  n: int\n  fn next(): Chain => Link(n: 2)\n}\nlet c: Chain = Link(n: 1)\nc->next()",
+        "KS_IMMUTABLE",
+    );
+}
+
 #[test]
 fn nested_updates_compile_once() {
     // Each call used to compile its keys twice, so 20 levels took 20 seconds.

@@ -638,7 +638,7 @@ echo page.open  // false
 | Gives a list of other items: `map`, `pluck`, `chunk`, `window`, `zip`, `split`, `flatten` | `KS_UNUSED_RESULT` |
 | On an untyped value, such as parsed JSON or a field of a map literal | `KS_UNUSED_RESULT`. Assign the result, or declare the type |
 | Calls your own method that returns a value and declares no result type | `KS_UNUSED_RESULT` |
-| Calls your own method, which may give back a changed value under another type: `any`, the nullable type, a type, contract or union that one of the two can stand for, or another instance of its generic | `KS_UNUSED_RESULT` |
+| May give back a changed value under another type: `any` from your own method, the nullable type, a refinement of the type, a record with the fields the receiver needs, a type, contract or union that one of the two can stand for, or another instance of its generic. This includes `->hide()`, `->round()` on a `float` and `->lower()` on an `email` | `KS_UNUSED_RESULT` |
 | Gives any other type, or nothing | Unchanged. The result is dropped |
 | Names a method that is both built in and declared by the type | `KS_METHOD_AMBIGUOUS` |
 | A plain function that gives back its first argument's type, as in `sorted(xs)` | `KS_UNUSED_RESULT`. A function never changes its argument. Write `xs = sorted(xs)`, or `let _ = check(xs)` to run it for its failures |
@@ -1312,7 +1312,7 @@ echo show(Fake())
 | Rule | Detail |
 | --- | --- |
 | Declaring | Only `fn name(a: T): R` lines, no bodies, fields, defaults, `with` or `requires`. A contract has no constructor. `struct` with a bodyless method is `KS_SYNTAX`. `kscript migrate` leaves it as `interface` |
-| Meeting | Where a struct value reaches a slot typed as the contract (argument, `let`, field, result, assignment): every contract method must be visible on the struct, composed ones included, with the same parameter names in order, the same parameter types, all required, and an assignable result (`R`, or `R?` in the contract). Anything else is `KS_CONTRACT` at the use, with `related` pointing at the contract line and `requirement` naming the method |
+| Meeting | Where a struct value reaches a slot typed as the contract (argument, `let`, field, result, assignment): every contract method must be visible on the struct, composed ones included, with the same parameter names in order, the same parameter types, all required, and an assignable result (`R`, or `R?` in the contract). Anything else is `KS_CONTRACT` at the use, with `related` pointing at the contract line and `requirement` naming the method. ⚠️ A contract method with no result type is met only by a method that returns no value, so `item->log(1)` can stand alone on a line |
 | Held value | A dispatch table of function values that call the struct's own methods, the same checked calls as a direct call. The table has only the contract's methods: `->other()` is `KS_METHOD`, there is no field access and no `toJson`. The struct is not exposed or serialized |
 | Not accepted | A map, `any`, `null` for a non-null slot, or a nullable struct (`KS_TYPE`, `KS_FIELD` or `KS_NULLABLE`). A list of a contract is `KS_CONTRACT` for now |
 | Bounds | `fn name<T: Contract>(item: T)` binds the same way. A result of `T` is the contract |

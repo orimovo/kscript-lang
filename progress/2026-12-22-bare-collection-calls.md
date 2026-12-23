@@ -14,6 +14,8 @@
 
 Needs kscript-libraries with the results of `pop` and validators in use: graph, latex, routes, style, migration, caddy, kubernetes and nginx fail to compile in `catalog/371.1`.
 
-A result that may hold the changed value under another type (a composed type, a contract, a union, `T?`, `any`) is refused too. An independent review found that gap and an exponential compile of nested keys. Both have regressions.
+A result that may hold the changed value under another type (a refinement, a record of the same shape, a composed type, a contract, a union, `T?`, `any`) is refused too. An independent review found that gap and an exponential compile of nested keys. Both have regressions.
+
+⚠️ A contract method with no result type is met only by a method that returns no value (`KS_CONTRACT`). A bare call through the contract would drop that value.
 
 Gaps: a bare call of your own method on `rows[0]` is refused rather than stored. A function value such as `fn() => xs->push(1)` returns the new list and changes nothing. A plain function whose result is `any`, may be null or is not declared, or one held in an untyped map, is not checked. A missing method on an untyped value is named when run, without a suggestion.
