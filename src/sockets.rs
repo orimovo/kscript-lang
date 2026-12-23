@@ -13,6 +13,7 @@ use std::{
     sync::{
         Arc, Condvar, Mutex, MutexGuard,
         atomic::{AtomicU64, Ordering},
+        mpsc::{Receiver, Sender},
     },
     thread,
     time::{Duration, Instant},
@@ -74,6 +75,9 @@ const MAX_REPLIES: usize = 128;
 const BEHIND: Duration = Duration::from_secs(1);
 // The one whose turn it is gives it up when it is this far behind.
 const TURN: Duration = Duration::from_millis(100);
+// The most one pass counts against a client. The rest is a pause of the host,
+// such as a suspended process or a machine with too much to do.
+const PASS: Duration = Duration::from_millis(50);
 // How long the host may leave a client's bytes unread at no cost to it.
 const HELD: Duration = Duration::from_secs(30);
 const CHUNK: usize = 64 * 1024;
@@ -339,6 +343,12 @@ impl Pace {
         over
     }
 
+    /// The host did nothing for `pause`.
+    fn excuse(&mut self, pause: Duration, now: Time) {
+        self.due = (self.due + pause).min(now);
+        self.looked = (self.looked + pause).min(now);
+    }
+
     fn got(&mut self, bytes: usize, now: Time) {
         self.due = (self.due + worth(bytes as u64)).min(now);
     }
@@ -362,6 +372,41 @@ impl Pace {
 }
 
 impl Reply {
+    /// Whether some of its file is not read yet.
+    fn more(&self) -> bool {
+        self.rest.as_ref().is_some_and(|rest| rest.left() > 0)
+    }
+
+    /// The memory it has or is about to have.
+    fn kept(&self) -> usize {
+        let next = if self.more() { CHUNK } else { 0 };
+        self.bytes.capacity().max(next)
+    }
+
+    /// False once all of it is out or no more can be. A file that changed ends
+    /// the reply short of its declared length.
+    fn refill(&mut self) -> bool {
+        for _ in 0..16 {
+            let next = self.rest.as_mut().map(|rest| rest.next(&mut self.bytes));
+            self.sent = 0;
+            if !matches!(next, Some(Ok(true))) {
+                let _ = crate::system::end(&self.stream);
+                return false;
+            }
+            match crate::system::push(&self.stream, &self.bytes) {
+                Ok(sent) => {
+                    self.sent = sent;
+                    self.taken += sent as u64;
+                }
+                Err(_) => return false,
+            }
+            if self.sent < self.bytes.len() {
+                break;
+            }
+        }
+        true
+    }
+
     fn behind(&self, now: Time) -> Duration {
         // The system takes the first part without the client reading any.
         let late = now.saturating_sub(self.since + worth(self.taken));
@@ -386,6 +431,8 @@ struct Table {
     reactor: bool,
     clock: Clock,
     now: Time,
+    /// When the last pass was.
+    passed: Time,
     limits: Limits,
     listener: Option<TcpListener>,
     loopback: bool,
@@ -395,6 +442,9 @@ struct Table {
     ready: VecDeque<Ready>,
     parked: VecDeque<(TcpStream, IpAddr, Time)>,
     replies: Vec<Reply>,
+    /// Those that wait for the next part of their file, and who reads it.
+    reading: usize,
+    files: Option<Sender<Reply>>,
     // Connections per peer address until their reply is sent. Sockets have
     // a count of their own, so they never keep a plain request out.
     ips: BTreeMap<IpAddr, usize>,
@@ -680,11 +730,42 @@ impl Table {
 
     /// Bytes of requests and messages that are here but not with a worker.
     fn received(&self) -> usize {
-        let heads: usize = self.heads.iter().map(|h| h.bytes.len()).sum();
-        let ready: usize = self.ready.iter().map(|r| r.remainder.len()).sum();
+        let head = |h: &Head| h.bytes.capacity() + h.head.as_ref().map_or(0, String::capacity);
+        let heads: usize = self.heads.iter().map(head).sum();
         let sockets = self.sockets.values();
         let partial: usize = sockets.map(Sock::kept).sum();
-        heads + ready + partial + self.queued
+        heads + self.waiting() + partial + self.queued
+    }
+
+    /// Bytes of whole requests that no worker has yet.
+    fn waiting(&self) -> usize {
+        let ready = self.ready.iter();
+        ready
+            .map(|r| r.head.capacity() + r.remainder.capacity())
+            .sum()
+    }
+
+    /// Whether a new connection stays where it is for now.
+    fn closed(&self) -> bool {
+        self.full() || self.waiting() >= self.limits.share
+    }
+
+    /// A pause of the host is nobody's fault. Each pass counts for a little, so
+    /// a slow host still gets rid of slow clients.
+    fn excuse(&mut self) {
+        let now = self.now;
+        let pause = now.saturating_sub(self.passed).saturating_sub(PASS);
+        self.passed = now;
+        if pause.is_zero() {
+            return;
+        }
+        for head in &mut self.heads {
+            head.since = (head.since + pause).min(now);
+            head.pace.excuse(pause, now);
+        }
+        for sock in self.sockets.values_mut() {
+            sock.pace.excuse(pause, now);
+        }
     }
 
     fn short(&self) -> bool {
@@ -723,16 +804,21 @@ impl Table {
     /// and one that then stalls makes way for the next.
     fn pick(&mut self) {
         let now = self.now;
-        let unfinished = |s: &Sock| s.state == State::Open && s.unfinished().is_some();
+        // One with too many messages that wait is not read anyway.
+        let unfinished = |s: &Sock| {
+            s.state == State::Open && s.unfinished().is_some() && s.pending.len() < MAX_PENDING
+        };
         if !self.short() {
             self.first = None;
             self.heads.iter_mut().for_each(|head| head.first = false);
             return;
         }
+        // Workers have enough to do while whole requests alone fill the share.
+        let enough = self.waiting() >= self.limits.share;
         for head in &mut self.heads {
-            head.first = head.first && !head.pace.over(now);
+            head.first = head.first && !enough && !head.pace.over(now);
         }
-        if !self.heads.iter().any(|head| head.first) {
+        if !enough && !self.heads.iter().any(|head| head.first) {
             let heads = (0..self.heads.len()).filter(|i| {
                 let head = &self.heads[*i];
                 self.crowded(head.bytes.len(), false) && head.stream.waiting()
@@ -814,13 +900,14 @@ impl Table {
     }
 
     /// A new connection, without ever waiting for it to speak. Past its
-    /// address's limit it waits for another of that address to end.
+    /// address's limit it waits for another of that address to end. The last
+    /// place may be gone since the caller looked.
     fn admit(&mut self, stream: TcpStream, ip: IpAddr) {
         if (self.loopback && !ip.is_loopback()) || stream.set_nonblocking(true).is_err() {
             return;
         }
         let limit = self.per_ip();
-        if self.ips.get(&ip).copied().unwrap_or(0) < limit {
+        if !self.closed() && self.ips.get(&ip).copied().unwrap_or(0) < limit {
             return self.start_head(stream, ip);
         }
         let waiting = self.parked.iter().filter(|(_, other, _)| *other == ip);
@@ -901,10 +988,10 @@ impl Table {
     fn unpark(&mut self) {
         let limit = self.per_ip();
         for (stream, ip, since) in std::mem::take(&mut self.parked) {
-            if !self.full() && self.ips.get(&ip).copied().unwrap_or(0) < limit {
-                self.start_head(stream, ip);
-            } else if self.now.saturating_sub(since) > self.limits.head {
+            if self.now.saturating_sub(since) > self.limits.head {
                 self.turn_away(&stream, "503 Service Unavailable");
+            } else if !self.closed() && self.ips.get(&ip).copied().unwrap_or(0) < limit {
+                self.start_head(stream, ip);
             } else {
                 self.parked.push_back((stream, ip, since));
             }
@@ -930,13 +1017,19 @@ impl Table {
         let mut verdict: Option<bool> = None;
         let held = self.crowded(head.bytes.len(), head.first) && head.stream.waiting();
         head.since += head.pace.look(self.now, held);
+        // Whatever came by now came too late.
+        let limit = match head.head {
+            None => self.limits.head,
+            Some(_) => DEFAULT_HEAD,
+        };
+        if self.now.saturating_sub(head.since) > limit {
+            self.turn_away(&head.stream, "408 Request Timeout");
+            self.release_ip(head.ip);
+            return (true, None);
+        }
         for _ in 0..4 {
             let mut buf = [0u8; 8192];
             let left = head.left();
-            let limit = match head.head {
-                None => self.limits.head,
-                Some(_) => DEFAULT_HEAD,
-            };
             if left == 0 {
                 verdict = Some(true);
                 break;
@@ -955,18 +1048,16 @@ impl Table {
                     self.arrived += n;
                     head.pace.got(n, self.now);
                     let old = head.bytes.len();
+                    // Twice as much each time would be memory for nothing.
+                    if head.bytes.capacity() - old < n {
+                        head.bytes.reserve_exact(n.max(left.min(old / 4)));
+                    }
                     head.bytes.extend_from_slice(&buf[..n]);
                     if head.head.is_none() && !self.end_head(&mut head, old) {
                         verdict = Some(false);
                     }
                 }
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    if self.now.saturating_sub(head.since) > limit {
-                        self.turn_away(&head.stream, "408 Request Timeout");
-                        verdict = Some(false);
-                    }
-                    break;
-                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(_) => verdict = Some(false),
             }
@@ -998,14 +1089,15 @@ impl Table {
         let found = head.bytes[from..]
             .windows(size)
             .position(|w| w == self.delimiter);
-        let Some(i) = found else {
-            if head.bytes.len() <= MAX_HEAD_BYTES {
-                return true;
-            }
+        let end = found.map(|i| from + i + size);
+        if end.is_none() && head.bytes.len() <= MAX_HEAD_BYTES {
+            return true;
+        }
+        let Some(end) = end.filter(|end| *end <= MAX_HEAD_BYTES) else {
             self.turn_away(&head.stream, "431 Request Header Fields Too Large");
             return false;
         };
-        let rest = head.bytes.split_off(from + i + size);
+        let rest = head.bytes.split_off(end);
         let Ok(text) = String::from_utf8(std::mem::replace(&mut head.bytes, rest)) else {
             self.turn_away(&head.stream, "400 Bad Request");
             return false;
@@ -1023,22 +1115,24 @@ impl Table {
     fn write_replies(&mut self) -> bool {
         let mut active = false;
         let now = self.now;
-        for mut reply in std::mem::take(&mut self.replies) {
+        'replies: for mut reply in std::mem::take(&mut self.replies) {
             let mut ended = now > reply.until;
             for _ in 0..16 {
                 if ended {
                     break;
                 }
                 if reply.sent == reply.bytes.len() {
-                    match reply.rest.as_mut().map(|rest| rest.next(&mut reply.bytes)) {
-                        Some(Ok(true)) => reply.sent = 0,
-                        // Everything is out, or the file changed: the reply
-                        // then ends short of its declared length.
-                        _ => {
-                            let _ = crate::system::end(&reply.stream);
-                            ended = true;
-                        }
+                    // Storage can be slow, and nobody else waits for it.
+                    if reply.more()
+                        && let Some(files) = &self.files
+                    {
+                        self.reading += 1;
+                        reply.progress = now;
+                        let _ = files.send(reply);
+                        continue 'replies;
                     }
+                    let _ = crate::system::end(&reply.stream);
+                    ended = true;
                     continue;
                 }
                 let end = reply.bytes.len().min(reply.sent + CHUNK);
@@ -1071,8 +1165,9 @@ impl Table {
     /// Room for `size` more bytes to send.
     fn make_room(&mut self, size: usize) -> bool {
         loop {
-            let kept: usize = self.replies.iter().map(|r| r.bytes.len()).sum();
-            if self.replies.len() < MAX_REPLIES && kept + size <= self.limits.share {
+            let kept: usize = self.replies.iter().map(Reply::kept).sum();
+            let kept = kept + self.reading * CHUNK;
+            if self.replies.len() + self.reading < MAX_REPLIES && kept + size <= self.limits.share {
                 return true;
             }
             let now = self.now;
@@ -1092,6 +1187,7 @@ impl Table {
     /// quiet: new connections are still picked up at once.
     fn tick(&mut self, scan: bool) -> bool {
         self.refresh();
+        self.excuse();
         self.arrived = self.received();
         self.unpark();
         self.shed();
@@ -1854,7 +1950,10 @@ impl Sockets {
     pub fn reply(&self, unsent: Unsent) -> Option<Unsent> {
         let mut table = self.lock();
         let next = if unsent.rest.is_some() { CHUNK } else { 0 };
-        if self.start(&mut table).is_err() || !table.make_room(unsent.bytes.len().max(next)) {
+        if self.start(&mut table).is_err()
+            || next > 0 && self.start_files(&mut table).is_err()
+            || !table.make_room(unsent.bytes.capacity().max(next))
+        {
             drop(table);
             return Some(unsent);
         }
@@ -1889,6 +1988,12 @@ impl Sockets {
         None
     }
 
+    /// What a test lets the host keep.
+    #[cfg(test)]
+    pub fn keep(&self, share: usize) {
+        self.lock().limits.share = share;
+    }
+
     pub fn attached(&self) -> bool {
         self.lock().listener.is_some()
     }
@@ -1920,6 +2025,20 @@ impl Sockets {
             .spawn(move || reactor(inner))
             .map_err(|_| "KS_RESOURCE_LIMIT")?;
         table.reactor = true;
+        Ok(())
+    }
+
+    /// A thread of its own reads files, once there is one to send.
+    fn start_files(&self, table: &mut Table) -> Checked<()> {
+        if table.files.is_none() {
+            let (files, due) = std::sync::mpsc::channel::<Reply>();
+            let inner = Arc::downgrade(&self.0);
+            thread::Builder::new()
+                .name("kscript-files".into())
+                .spawn(move || read_files(&due, &inner))
+                .map_err(|_| "KS_RESOURCE_LIMIT")?;
+            table.files = Some(files);
+        }
         Ok(())
     }
 
@@ -2293,6 +2412,30 @@ fn body(head: &str) -> usize {
 }
 
 /// Waits in the system for new connections, so an idle service does nothing.
+/// Reads the next part of each file and sends what its client takes at once,
+/// about a megabyte a turn. The host has the reply again after that.
+fn read_files(due: &Receiver<Reply>, inner: &std::sync::Weak<Inner>) {
+    for mut reply in due {
+        let goes_on = reply.refill();
+        let Some(inner) = inner.upgrade() else {
+            return;
+        };
+        let mut table = inner.table.lock().unwrap_or_else(|e| e.into_inner());
+        table.refresh();
+        table.reading -= 1;
+        if goes_on {
+            // Its client did not wait for nothing.
+            reply.since += table.now.saturating_sub(reply.progress);
+            reply.progress = table.now;
+            table.replies.push(reply);
+        } else if let Some(ip) = reply.ip {
+            table.release_ip(ip);
+        }
+        drop(table);
+        inner.wake.notify_all();
+    }
+}
+
 fn accept(listener: TcpListener, inner: std::sync::Weak<Inner>) {
     loop {
         let accepted = listener.accept();
@@ -2306,7 +2449,7 @@ fn accept(listener: TcpListener, inner: std::sync::Weak<Inner>) {
                 let ready = table.ready.len();
                 table.admit(stream, peer.ip());
                 let done = table.ready.len() > ready;
-                let mut full = table.full();
+                let mut full = table.closed();
                 drop(table);
                 if done {
                     inner.ready.notify_one();
@@ -2316,7 +2459,11 @@ fn accept(listener: TcpListener, inner: std::sync::Weak<Inner>) {
                 // The next one stays in the system's queue.
                 while full {
                     thread::sleep(POLL_MAX);
-                    full = inner.table.lock().unwrap_or_else(|e| e.into_inner()).full();
+                    full = inner
+                        .table
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .closed();
                 }
             }
             // Out of descriptors, for example. Others may end meanwhile.

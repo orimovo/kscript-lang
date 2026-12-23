@@ -14,6 +14,8 @@ use std::{
 
 const FRAME: usize = 64 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a worker keeps a reply that the host has no room for.
+const ROOM: Duration = Duration::from_secs(2);
 // The longest run deadline an operator can set.
 const MAX_RUN_SECONDS: u64 = 900;
 // A program cannot be given longer than the longest run.
@@ -806,6 +808,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             let Some((body, seen)) = host.files.unchanged(root, file, sha256, deadline) else {
                 return Ok(Val::Bool(false));
             };
+            check(deadline)?;
             let stream = host.stream.take().ok_or("KS_STREAM")?;
             let rest = crate::files::Rest::new(body, seen);
             host.deliver(stream, head, Some(rest), deadline)?;
@@ -813,6 +816,8 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         }
         ("hostSend", [Val::Str(text)]) => {
             host.listen.ok_or(DENIED)?;
+            // What came before can have used up the time. Its client hears so.
+            check(deadline)?;
             let stream = host.stream.take().ok_or("KS_STREAM")?;
             let bytes = payload(text)?;
             host.deliver(stream, bytes, None, deadline)?;
@@ -924,7 +929,7 @@ pub(crate) fn resolve(root: &Option<PathBuf>, name: &str, deadline: Instant) -> 
 }
 
 /// Sends what the client takes right now.
-fn push(mut stream: &TcpStream, bytes: &[u8]) -> Checked<usize> {
+pub(crate) fn push(mut stream: &TcpStream, bytes: &[u8]) -> Checked<usize> {
     let mut sent = 0;
     while sent < bytes.len() {
         match stream.write(&bytes[sent..bytes.len().min(sent + FRAME)]) {
@@ -993,7 +998,9 @@ impl Host {
             left.drain(..sent);
         }
         cork(&stream, false);
-        // Without room it stays here until those furthest behind give way.
+        // Without room it stays here until those furthest behind give way. When
+        // all keep up this one is cut, so its worker serves others again.
+        let deadline = deadline.min(Instant::now() + ROOM);
         let mut unsent = crate::sockets::Unsent {
             stream,
             claim,
@@ -1006,6 +1013,10 @@ impl Host {
             std::thread::sleep(Duration::from_millis(5));
             let sent = push(&unsent.stream, &unsent.bytes)?;
             unsent.bytes.drain(..sent);
+            // Its client took it all meanwhile.
+            if unsent.bytes.is_empty() && unsent.rest.is_none() {
+                return end(&unsent.stream);
+            }
         }
         Ok(())
     }

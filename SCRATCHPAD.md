@@ -334,3 +334,8 @@ Not reviewed: PostgreSQL, Linux and Windows, release builds of the CLI, the real
 | Long output with characters of several bytes could end a run or a service that prints JSON | Fixed: `a_cut_keeps_whole_characters`, `a_service_keeps_the_end_of_long_output_for_json` |
 | A service waited for whoever reads its output | Fixed: `a_service_goes_on_when_nobody_reads_what_it_prints` |
 | A service still waits for whoever reads its log on standard error | Open |
+| What waits for a worker or for its file was not all counted | Fixed: `whole_requests_count_until_a_worker_has_them`, `a_file_reply_keeps_room_for_its_next_part` |
+| Deadlines could give way to work that was ready | Fixed: `what_comes_after_the_deadline_is_too_late`, `a_parked_connection_past_its_time_is_not_let_in`, `a_reply_after_the_deadline_is_not_begun` |
+| A pause of the host counted against its clients | Fixed: `a_pause_of_the_host_ends_no_turn` |
+| Replies without room and slow storage held up others | Fixed: `a_reply_without_room_leaves_its_worker_soon`, `slow_storage_holds_up_no_other_client` |
+| Two limits could be passed by one | Fixed: `the_last_place_is_given_once`, `a_head_has_a_strict_limit` |
