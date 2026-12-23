@@ -5,6 +5,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest import mock
 
 TOOL = Path(__file__).resolve().parent / "site_releases.py"
 sys.path.insert(0, str(TOOL.parent))
@@ -60,6 +61,19 @@ class Convert(unittest.TestCase):
         self.assertEqual([entry["version"] for entry in history], ["0.2.0", "0.71.0"])
         self.assertEqual(history[1]["files"][0]["url"],
                          f"https://github.com/{site_releases.EARLIER}/releases/download/v0.71.0/SHA256SUMS")
+
+    def answers(self, missing):
+        def run(command, **_):
+            gone = f"repos/{missing}/releases" in command[2]
+            return subprocess.CompletedProcess(command, int(gone), "" if gone else json.dumps([[release("v0.2.0")]]), "Not Found" if gone else "")
+        return mock.patch.object(site_releases.subprocess, "run", run)
+
+    def test_the_csharp_repository_may_be_gone_but_not_this_one(self):
+        with self.answers(site_releases.EARLIER):
+            releases, earlier = site_releases.fetch_all()
+        self.assertEqual(([r["tag_name"] for r in releases], earlier), (["v0.2.0"], []))
+        with self.answers(site_releases.REPO), self.assertRaises(site_releases.ListError):
+            site_releases.fetch_all()
 
     def test_the_command_needs_one_source(self):
         done = subprocess.run([sys.executable, "-B", str(TOOL), "--output", "x"], capture_output=True, text=True)

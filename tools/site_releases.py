@@ -10,7 +10,8 @@ the tag and the name, never taken from the API. DIR gets releases.txt (version|d
 pre-release), files-X.Y.Z.txt (label|name|size) and notes-X.Y.Z.md. The C# version's releases are
 kept apart, as earlier.txt, files-cs-X.Y.Z.txt and notes-cs-X.Y.Z.md, so they never decide which
 release is the latest. releases.json lists both, newest first, and is served at /assets/releases.json.
-Without releases the pages say so.
+Without releases the pages say so. The C# list is optional: when that repository is private or gone,
+its part of the pages is left out.
 """
 import argparse
 import json
@@ -116,12 +117,26 @@ def convert(releases, output, earlier=()):
     return count
 
 
+class ListError(Exception):
+    """GitHub did not list a repository's releases."""
+
+
 def fetch(repository):
     done = subprocess.run(["gh", "api", f"repos/{repository}/releases?per_page=100", "--paginate", "--slurp"],
                           capture_output=True, text=True, timeout=120)
     if done.returncode:
-        sys.exit("Could not list the releases: " + done.stderr.strip().splitlines()[-1][:200] if done.stderr.strip() else "Could not list the releases")
+        raise ListError(f"Could not list the releases of {repository}: " + (done.stderr.strip().splitlines() or ["no reason given"])[-1][:200])
     return [release for page in json.loads(done.stdout) for release in page]
+
+
+def fetch_all():
+    """The releases, which are needed, and the C# version's, which are not."""
+    releases = fetch(REPO)
+    try:
+        return releases, fetch(EARLIER)
+    except ListError as error:
+        print(f"{error}. The site leaves them out", file=sys.stderr)
+        return releases, []
 
 
 def load(path):
@@ -137,8 +152,13 @@ def main():
     args = parser.parse_args()
     if bool(args.input) == args.fetch or (args.fetch and args.earlier_input):
         sys.exit("Give either --input or --fetch")
-    releases = fetch(REPO) if args.fetch else load(args.input)
-    earlier = fetch(EARLIER) if args.fetch else load(args.earlier_input) if args.earlier_input else []
+    if args.fetch:
+        try:
+            releases, earlier = fetch_all()
+        except ListError as error:
+            sys.exit(str(error))
+    else:
+        releases, earlier = load(args.input), load(args.earlier_input) if args.earlier_input else []
     print(json.dumps({"releases": convert(releases, args.output, earlier)}))
 
 
