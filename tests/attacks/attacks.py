@@ -471,8 +471,7 @@ def a_proxy_address_can_be_given_more_connections(site):
         stream.close()
 
 
-@case("plain", "main", flags=("--memory", "64MB", "--workers", "4"), posix=True,
-      known="needs the process memory budget (kscript-lang#259)")
+@case("plain", "main", flags=("--memory", "64MB", "--workers", "4"), posix=True)
 def the_process_stays_within_its_memory_budget(site):
     peak, done = [0], threading.Event()
 
