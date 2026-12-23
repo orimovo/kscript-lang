@@ -311,6 +311,20 @@ Native standalone programs are built by `rustc` from emitted source, so the CLI 
 
 Not measured: HTTP requests per second. `hostReceive` runs only on Linux, so the [HTTP benchmark](../benchmarks/http/bench.py) cannot run on this host. Repeat it on Linux before treating request latency as unchanged. The VM `interpolate`, `mixed` and `types` cases exercise the same hot path.
 
+### Native release builds
+
+`kscript build app.kscript --out app --native --release` adds fat link-time optimization and one code generation unit. The [issues application](../benchmarks/application/issues.kscript) for `x86_64-unknown-linux-musl`, Rust 1.91.1, medians of five alternating clean builds on a 4-core GitHub runner (23 December):
+
+| Measure | `--native` | `--native --release` | Change |
+| --- | ---: | ---: | ---: |
+| File | 2,235,784 bytes | 1,810,056 bytes | −19.0% |
+| Build time | 22.56 s | 26.73 s | +18.5% |
+| Build CPU time | 34.79 s | 26.78 s | −23.0% |
+| Peak RAM, `rustc` | 659,536 KiB | 613,568 KiB | −7.0% |
+| Peak RAM, linker | 117,460 KiB | 84,328 KiB | −28.2% |
+
+`rustc` does the link-time optimization itself, so its peak is the one that matters. Instructions per request rise 1.2% to 1.9%, and server CPU time stays within the 10% investigation threshold. It makes files smaller, not requests faster.
+
 ### Unused library functions in applications
 
 An app that imports a library but calls one function:
