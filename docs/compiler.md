@@ -69,7 +69,7 @@ flowchart LR
     G --> H["Last reference released at exit"]
 ```
 
-The compiler emits `Clear(start, end)` for dead local slots at block and loop exits, including `break` and `continue`. Calls release their frames on return. Program termination and checked failures drop the remaining stack and frames. The [scope tests](../tests/scope.rs) verify that outer aliases survive. Live top-level bindings may stay allocated until the script ends. The compiler does not yet compute the last use of each variable within a block.
+The compiler emits `Clear(start, end)` for dead local slots at block and loop exits, including `break` and `continue`. Calls release their frames on return. Program termination and checked failures drop the remaining stack and frames. The [scope tests](../tests/scope.rs) verify that outer aliases survive. Live top-level bindings may stay allocated until the script ends. The compiler does not yet compute the last use of each variable within a block. At most 256 calls nest. In a `--native` build they also end with `KS_RESOURCE_LIMIT` once they fill 8 MiB of a 16 MiB stack, which every thread that runs a program has.
 
 [Block methods](language.md#library-defined-contracts) compile to separate bodies. `Attach` stores a body reference and snapshots of the locals it reads on the completed map handle. `Invoke` checks the execution identity, selects the body by contract signature and restores its captured slots in a fresh frame. The VM and generated Rust share the same [runtime checks](../src/runtime.rs). Captures retain shared collection handles until the last callback reference drops. An execution permits 65,536 live methods and captured slots combined. Capture traversal has a depth limit of 64 and a work limit of 65,536 per attachment.
 
@@ -163,6 +163,8 @@ The [regressions](../tests/fast_build.rs) build with an empty PATH and check the
 ## Native build sessions
 
 `kscript build app.kscript --out app --native` selects the separate optimizing Rust backend. On Linux x64 append `--target x86_64-unknown-linux-musl` for a static executable with the installed Rust target and bundled `rust-lld`. The production CLI and source builds without the `fast-build` feature default to this backend.
+
+Append `--release` after `--native` for the executable you ship: `kscript build app.kscript --out app --native --release`. It adds link-time optimization over the whole program and one code generation unit, for a smaller file and a [longer build](performance.md#native-release-builds). Checks, panics, target and stripping stay the same. Sessions and `--fast` refuse it with `KS_USAGE`.
 
 For native builds in an editor or watcher, start one `kscript build app.kscript --session --native` process and send a JSON object per line on standard input. Each line requests a fresh output path. Wait for its one-line JSON result before updating sources for the next build. Close input to end the session.
 

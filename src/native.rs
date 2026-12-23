@@ -618,7 +618,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     }
     writeln!(
         source,
-        "fn main() {{ {setup} launch({}); }}",
+        // The first thread has whatever stack the system gives it.
+        "fn main() {{ let run=std::thread::Builder::new().stack_size(runtime::STACK).spawn(||{{ {setup} launch({}); }}); match run.map(std::thread::JoinHandle::join) {{ Ok(Ok(()))=>(), Ok(Err(_))=>std::process::exit(101), Err(_)=>{{ eprintln!(\"{{}}\", runtime::LIMIT); std::process::exit(3) }} }} }}",
         program.bodies[0].slots
     )
     .unwrap();

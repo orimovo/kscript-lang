@@ -5,6 +5,9 @@
 use super::*;
 use crate::syntax::Param;
 
+/// Result hooks by the exact type each one takes.
+type TypedHooks = Vec<(String, usize)>;
+
 impl Compiler<'_, '_> {
     /// The module that declares `ty` and exports `provide(request): ty?`.
     /// The type is matched by declaration, never by its spelling, so a local
@@ -35,6 +38,15 @@ impl Compiler<'_, '_> {
         value: &str,
         text: bool,
     ) -> Result<Option<usize>> {
+        let (named, json) = self.result_hooks(c)?;
+        if let Some(&(_, id)) = named.iter().find(|(ty, _)| ty == actual) {
+            return Ok(Some(id));
+        }
+        Ok(json.filter(|_| !text && actual != value))
+    }
+
+    /// Each `handleX(self, value: T)` with its type, and `handleJson`.
+    pub(super) fn result_hooks(&self, c: &Contract) -> Result<(TypedHooks, Option<usize>)> {
         let hit = self.cx.names[c.owner].get("handle").copied();
         let mut names: Vec<&str> = self.cx.names[c.owner]
             .keys()
@@ -47,7 +59,7 @@ impl Compiler<'_, '_> {
             })
             .collect();
         names.sort_unstable();
-        let mut json = None;
+        let (mut named, mut json) = (vec![], None);
         for name in names {
             let id = self.cx.names[c.owner][name];
             let f = self.cx.functions[id - 1].1;
@@ -63,11 +75,11 @@ impl Compiler<'_, '_> {
             }
             if name == "handleJson" {
                 json = Some(id);
-            } else if self.cx.resolve(c.owner, &f.params[1].ty) == actual {
-                return Ok(Some(id));
+            } else {
+                named.push((self.cx.resolve(c.owner, &f.params[1].ty), id));
             }
         }
-        Ok(json.filter(|_| !text && actual != value))
+        Ok((named, json))
     }
 
     /// Whether a parameter is supplied by kind rather than named in the path.
