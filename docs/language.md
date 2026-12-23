@@ -885,8 +885,8 @@ A range counts up. A reversed range such as `3..0` is empty, in a loop and as a 
 
 | Case | What happens |
 | --- | --- |
-| When | Lines are gathered and written at 8 KiB, with a line 50 ms after the last write, before any call to the host (a request, a process, a file) and at the end |
-| Failure | What was printed before it is there. The code goes to standard error, with exit code 3 |
+| When | The first line goes out at once. Others are gathered and written at 8 KiB, with a line 50 ms after the last write, before any call to the host (a request, a process, a file) and at the end |
+| Failure | What was printed before it is there. The code goes to standard error, with exit code 3. For `kscript FILE` without a terminal that is the JSON document with `diagnostics` |
 | Nobody reads any more (`app \| head -1`) | `KS_IO`, which ends the program unless it catches it. A service goes on. At most 256 KiB waits for its reader, and requests wait a second for one that is too slow. Then output is dropped until the reader has caught up. Only what it reads, at 4 MiB a second, earns more time. The same holds for its log on standard error |
 | `--workers` | Every worker prints. A write holds whole lines |
 | `kscript serve` | Standard output, as above. Not with `--json` |

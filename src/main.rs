@@ -1216,7 +1216,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     )?;
     if let Value::String(output) = &data {
         // With nothing to add it does not wait for whoever reads the rest.
-        if !output.is_empty() {
+        if !output.is_empty() && !runtime::stuck() {
             print!("{output}");
         }
         return Ok(ExitCode::SUCCESS);
@@ -1266,8 +1266,13 @@ fn main() -> ExitCode {
             } else {
                 // Whoever read the output may be gone, which can be the error.
                 let report = json!({"schemaVersion":1,"diagnostics":[error]});
-                let _ =
-                    std::io::Write::write_fmt(&mut std::io::stdout(), format_args!("{report}\n"));
+                let line = format!("{report}\n");
+                // A program that prints has standard output for itself.
+                let _ = if runtime::prints() {
+                    std::io::Write::write_all(&mut std::io::stderr(), line.as_bytes())
+                } else {
+                    std::io::Write::write_all(&mut std::io::stdout(), line.as_bytes())
+                };
             }
             ExitCode::from(status)
         }

@@ -339,6 +339,69 @@ fn a_slow_reader_holds_up_no_request() {
     }
 }
 
+/// Workers share what waits for the reader. None of it is any request's memory.
+#[cfg(feature = "host")]
+#[test]
+fn workers_that_print_together_keep_their_memory_and_their_lines() {
+    let source = "let line = 'x'->repeat(80000)\nfor i in 0..120 { echo line }";
+    for mut way in services(&service("together", source)) {
+        way.args(["--memory", "40MB", "--workers", "4"]);
+        let mut service = Service::start(way);
+        let mut out = service.child.stdout.take().unwrap();
+        let reader = std::thread::spawn(move || {
+            let mut printed = vec![0; 8 * 120 * 80_001];
+            out.read_exact(&mut printed).map(|()| printed)
+        });
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| assert!(service.answers() && service.answers()));
+            }
+        });
+        let printed = reader.join().unwrap().unwrap();
+        let lines = printed.split(|byte| *byte == b'\n');
+        assert!(
+            lines
+                .filter(|line| !line.is_empty())
+                .all(|line| line.len() == 80_000)
+        );
+    }
+}
+
+/// A line that says what comes next is there while that runs.
+#[test]
+fn the_first_line_does_not_wait_for_long_work() {
+    let source = "echo 'zq9'\nvar n = 0\nfor i in 0..5000000 { n = n + i % 7 }\necho n";
+    let project = Project::new("first", source);
+    for mut way in project.ways() {
+        // The reader can be late itself, but hardly every time.
+        let alone = (0..10).any(|_| {
+            let mut child = way.stdout(Stdio::piped()).spawn().unwrap();
+            let mut some = [0; 100];
+            let size = child.stdout.as_mut().unwrap().read(&mut some).unwrap();
+            assert!(child.wait_with_output().unwrap().status.success());
+            &some[..size] == b"zq9\n"
+        });
+        assert!(alone, "{way:?}");
+    }
+}
+
+/// What went wrong is no part of what a program prints.
+#[test]
+fn a_failure_is_not_mixed_into_the_output() {
+    let project = Project::new("apart", "let items = [1]\necho 'zq9'\necho items[0 + 5]");
+    let output = project.cli(&["main.kscript"]);
+    assert_eq!(output.status.code(), Some(3));
+    assert_eq!(output.stdout, b"zq9\n");
+    let report: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(report["diagnostics"][0]["code"], "KS_INDEX");
+    // One that never ran is a document of its own, as with `--json`.
+    for args in [&["main.kscript", "--json"][..], &["missing.kscript"]] {
+        let output = project.cli(args);
+        assert!(!output.status.success());
+        assert!(serde_json::from_slice::<serde_json::Value>(&output.stdout).is_ok());
+    }
+}
+
 /// The writer frees it, so a run that prints on and on keeps its room.
 #[cfg(feature = "host")]
 #[test]

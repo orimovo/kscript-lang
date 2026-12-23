@@ -1090,6 +1090,7 @@ impl Host {
     fn begin(&mut self) -> Instant {
         let until = Instant::now() + TIMEOUT;
         self.deadline = Some(until);
+        crate::runtime::until(until);
         crate::memory::accepted(until);
         until
     }

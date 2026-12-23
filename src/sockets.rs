@@ -2010,14 +2010,13 @@ impl Sockets {
         let now = table.now;
         if let Some(load) = table.load.report(now) {
             drop(table);
-            let _ = writeln!(
-                io::stderr(),
+            crate::runtime::report(format_args!(
                 "Requests turned away: {}, longest wait {} ms, longest run {} ms, busy workers {}",
                 load.late,
                 load.waited.as_millis(),
                 load.ran.as_millis(),
                 load.busy
-            );
+            ));
             table = self.lock();
         }
         loop {
