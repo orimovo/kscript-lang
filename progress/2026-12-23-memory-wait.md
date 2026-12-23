@@ -4,7 +4,7 @@ Unreleased, every profile; runtime change, second part of the [memory budget](20
 
 | Case, built application and VM | Result |
 | --- | --- |
-| Eight clients at once, each request holds 17 MB, `--memory 64MB --workers 4` | All 80 requests answered. With the first part alone, later ones failed |
+| Eight clients at once, each request holds 17 MB, `--memory 64MB --workers 4` | All 80 requests answered. With the first part alone 34 of 80 failed |
 | A request that waits until its time is over | 503 with `Retry-After` |
 | A request larger than the budget | Fails at once, no wait |
 
