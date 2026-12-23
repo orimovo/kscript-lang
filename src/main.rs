@@ -650,7 +650,7 @@ fn build_session(
             return Err(usage());
         } else if host_call(&modules[0]) {
             let source = frontend::parse(&modules[0].source)?.lower()?.rust_source();
-            backend::build(&source, target, musl).map_err(error)?;
+            backend::build(&source, target, musl, false).map_err(error)?;
             false
         } else {
             #[allow(unused_mut)]
@@ -958,6 +958,16 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     {
         let locked = options.last().is_some_and(|s| s == "--locked");
         let (flags, musl) = build_target(&options[..options.len() - usize::from(locked)]);
+        // Only the final executable of a one-shot native build.
+        let (flags, release) = match flags {
+            [base @ .., last]
+                if last == "--release"
+                    && matches!(base, [flag, _, mode] if flag == "--out" && mode == "--native") =>
+            {
+                (base, true)
+            }
+            _ => (flags, false),
+        };
         let (flags, fast) = match flags {
             [base @ .., mode]
                 if matches!(mode.as_str(), "--native" | "--fast")
@@ -998,7 +1008,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
                     native::emit(&program)?
                 }
             };
-            backend::build(&code, Path::new(out), musl)
+            backend::build(&code, Path::new(out), musl, release)
                 .map_err(|message| diagnostic("KS_BUILD", &message))?;
             terminal::result(&args, &json!({"executable":out}), human);
             return Ok(ExitCode::SUCCESS);
