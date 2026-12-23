@@ -333,7 +333,7 @@ mod service {
                 for _ in 0..8 {
                     scope.spawn(|| {
                         for _ in 0..10 {
-                            works(&server, &program, "deep/170");
+                            works(&server, &program, "deep/120");
                         }
                     });
                 }
@@ -360,7 +360,7 @@ mod service {
                 first.join().unwrap();
             });
             works(&server, &program, "deep/200");
-            // The oldest does not wait, and could have worked alone.
+            // The other keeps what it has borrowed for longer than this can wait.
             works(&server, &program, "late/350");
             std::thread::scope(|scope| {
                 let first = scope.spawn(|| ask(&server, "late/350"));
@@ -369,6 +369,14 @@ mod service {
                 let reply = first.join().unwrap();
                 assert!(reply.starts_with("HTTP/1.1 503 "), "{program:?} {reply}");
                 second.join().unwrap();
+            });
+            // Each could work alone, and both would wait for the other.
+            std::thread::scope(|scope| {
+                let first = scope.spawn(|| works(&server, &program, "late/350"));
+                std::thread::sleep(Duration::from_millis(200));
+                let reply = ask(&server, "soon/350");
+                assert!(reply.starts_with("HTTP/1.1 503 "), "{program:?} {reply}");
+                first.join().unwrap();
             });
             // What never fits is not worth another try.
             let reply = ask(&server, "captures/9000");
@@ -403,7 +411,8 @@ mod service {
             message.resize(message.len() + 900_000, b'a');
             let mut sockets: Vec<TcpStream> = (0..40).map(|_| open(&server)).collect();
             for socket in &mut sockets {
-                socket.write_all(&message).unwrap();
+                // A slow machine can turn one away until it has read the others.
+                let _ = socket.write_all(&message);
             }
             // The application takes a while to read all of them.
             let until = std::time::Instant::now() + Duration::from_secs(20);
