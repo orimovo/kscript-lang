@@ -18,6 +18,16 @@ for row in versions {
     notes = notes->set(version, io.readText("notes-" + version + ".md"))
 }
 
+// The C# version's releases are listed apart, so they never decide the latest release.
+let earlier = releases.rows(io.readText("earlier.txt"))
+var earlierFiles = {}
+var earlierNotes = {}
+for row in earlier {
+    let version = row->before("|")
+    earlierFiles = earlierFiles->set(version, io.readText("files-cs-" + version + ".txt"))
+    earlierNotes = earlierNotes->set(version, io.readText("notes-cs-" + version + ".md"))
+}
+
 if not io.writeText("download.html", download.render(versions)) => throw FileWrite "Could not write download/index.html"
-if not io.writeText("releases.html", releases.render(versions, files, notes)) => throw FileWrite "Could not write releases.html"
+if not io.writeText("releases.html", releases.render(versions, files, notes, earlier, earlierFiles, earlierNotes)) => throw FileWrite "Could not write releases.html"
 if not io.writeText("benchmarks.html", benchmarks.render()) => throw FileWrite "Could not write benchmarks/index.html"

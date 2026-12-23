@@ -34,3 +34,5 @@ body > main#main { overflow-x: clip }
   background-position: calc(100% - 13px) 50%, calc(100% - 8px) 50%; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat;
 }
 .top select.versions option { color: var(--fg); background: var(--bg); }
+
+.rel-earlier { margin-top: 72px; }
