@@ -4,7 +4,9 @@ The samples are the highlighted fragments in site/_components. This strips the
 highlighting, writes each one to a file and runs `kscript check` on it. Set
 KSCRIPT to the compiler to use, or build target/debug/kscript first. The test
 skips when no compiler is available. Samples that import a library need the
-installed catalogue, which CI provides.
+installed catalogue, which CI provides. Samples that import the desktop library
+also need a compiler built with `--features host`, and are skipped without it.
+A KS_RENAMED failure usually means the kscript-libraries checkout is out of date.
 """
 import html
 import json
@@ -20,6 +22,8 @@ ROOT = Path(__file__).resolve().parents[1]
 COMPONENTS = ROOT / "site/_components"
 SOURCE = re.compile(r"let source = ```html\n(.*?)\n```\n\s*return window\.render\(\"([^\"]+)\", source", re.S)
 FRAGMENT = re.compile(r"<pre><code>(.*?)</code></pre>", re.S)
+# What a compiler built without `--features host` says about a service library.
+NO_HOST = "Unknown function hostService"
 IMPORTS = {"html.": 'import "kscript/html" as html\n', "desktop.": 'import "kscript/desktop" as desktop\n'}
 
 
@@ -89,6 +93,8 @@ class HomeSamples(unittest.TestCase):
                     source.write_text(code, encoding="utf-8")
                     run = subprocess.run([str(cli), "check", str(source), "--json"], cwd=folder, capture_output=True, timeout=60)
                     reply = json.loads(run.stdout)
+                    if any(d.get("message") == NO_HOST for d in reply.get("diagnostics", [])):
+                        self.skipTest("compiler built without --features host")
                     self.assertEqual(run.returncode, 0, [d.get("code") for d in reply.get("diagnostics", [])])
 
     def test_the_hero_sample_prints_the_output_shown_beside_it(self):
