@@ -1,0 +1,37 @@
+import "kscript/view" as view
+
+view Page(title: string, content: view.Html) {
+    ```html
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>{title}</title></head>
+<body><main>{content}</main></body>
+</html>
+    ```
+}
+
+export view Home(name: string) {
+    ```html
+<k:layout Page(title: "Home") />
+<h1>Hello {name}</h1>
+    ```
+}
+
+// One value in each context a page can put it.
+export view Echo(text: string) {
+    ```html
+<k:layout Page(title: text) />
+<p id="text">{text}</p>
+<p title="{text}">attribute</p>
+<a href="/search?q={text}">query</a>
+<input name="again" value="{text}">
+    ```
+}
+
+// A whole URL from a request. The library decides which ones a page may hold.
+export view Link(target: string) {
+    ```html
+<k:layout Page(title: "Link") />
+<a href="{target}">link</a>
+    ```
+}
