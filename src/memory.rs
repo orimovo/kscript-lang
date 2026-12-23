@@ -67,6 +67,9 @@ struct Pool {
     turn: u64,
     /// Since when all of them wait.
     stuck: Option<Instant>,
+    /// Whether one of them is to give its worker to a request that waits for
+    /// one.
+    pressed: bool,
 }
 
 /// What the system buffers for this container's connections, if it has a limit.
@@ -103,8 +106,23 @@ enum State {
     Runs,
     /// For memory, with this much borrowed already.
     Waits(isize),
+    /// It waited, and has not looked yet whether what was freed is enough.
+    Woken,
     /// It has to end, so that the oldest can go on.
     Leaves,
+}
+
+/// A request has waited for a worker for too long, or none does any more. One
+/// that waits for memory then gives up its worker, if that is what holds them.
+/// Whether it is.
+#[allow(dead_code)]
+pub fn press(on: bool) -> bool {
+    let mut pool = pool();
+    pool.pressed = on && pool.held();
+    if pool.pressed {
+        FREED.notify_all();
+    }
+    pool.pressed
 }
 
 /// A run has ended, so there is more to borrow.
@@ -120,6 +138,7 @@ static POOL: Mutex<Pool> = Mutex::new(Pool {
     turns: Vec::new(),
     turn: 0,
     stuck: None,
+    pressed: false,
 });
 
 fn pool() -> MutexGuard<'static, Pool> {
@@ -205,6 +224,41 @@ impl Pool {
         other.0 != turn
     }
 
+    /// Whether all workers but one wait for memory. More than one at work ends
+    /// soon enough by itself, and so does one that already gives way.
+    fn held(&self) -> bool {
+        let waits = |other: &&(u64, State)| matches!(other.1, State::Waits(_) | State::Woken);
+        let waiting = self.turns.iter().filter(waits).count();
+        waiting > 0 && self.workers <= waiting + 1
+    }
+
+    /// Whether this is the one to give its worker to a request that waits for
+    /// one: the youngest that waits for memory. The oldest never has to, and
+    /// one is enough.
+    fn gives_way(&mut self, turn: u64) -> bool {
+        let gives = self.pressed
+            && self.held()
+            && turn != self.turns[0].0
+            && self
+                .turns
+                .iter()
+                .rfind(|other| matches!(other.1, State::Waits(_) | State::Woken))
+                .is_some_and(|last| last.0 == turn);
+        self.pressed &= !gives;
+        gives
+    }
+
+    /// There is more to borrow. Those that wait have not looked yet whether it
+    /// is enough for them.
+    fn wake(&mut self) {
+        for other in &mut self.turns {
+            if matches!(other.1, State::Waits(_)) {
+                other.1 = State::Woken;
+            }
+        }
+        self.stuck = None;
+    }
+
     /// What only the oldest request may borrow, so it never waits for one that
     /// waits for it. A single worker has nobody to keep it from.
     fn lane(&self, beside: isize) -> isize {
@@ -235,6 +289,14 @@ impl Pool {
     /// nobody to wait for.
     fn short(&self, beside: isize) -> bool {
         self.budget > 0 && self.workers > 1 && self.room(beside) < self.promised
+    }
+
+    fn stack(&self) -> usize {
+        let most = crate::runtime::STACK / 2;
+        match self.budget {
+            0 => most,
+            budget => (budget / 16 / self.workers).clamp(MB, most),
+        }
     }
 
     fn look_up(&mut self) {
@@ -339,13 +401,7 @@ impl Drop for Run {
         pool.lent -= own.lent;
         if let Some((turn, _)) = own.turn {
             pool.turns.retain(|other| other.0 != turn);
-            // The others have not looked yet whether that is enough for them.
-            for other in &mut pool.turns {
-                if other.1 != State::Leaves {
-                    other.1 = State::Runs;
-                }
-            }
-            pool.stuck = None;
+            pool.wake();
         }
         if (own.failed || own.granted > SHARE as isize) && pool.budget > 0 {
             // The next run may be on another thread, which cannot use what
@@ -416,7 +472,7 @@ fn borrow_or_wait(own: &mut Own) -> bool {
             return false;
         }
         let left = until.saturating_duration_since(Instant::now());
-        if left.is_zero() || !pool.wait(turn, own.lent) {
+        if left.is_zero() || !pool.wait(turn, own.lent) || pool.gives_way(turn) {
             pool.mark(turn, State::Leaves);
             // With no other and next to nothing beside it, it is too large and
             // another try is no use.
@@ -641,6 +697,13 @@ pub fn workers(wanted: usize) -> usize {
     // Reading threads come and go beside the workers and share their pools.
     crate::meter::pools(pool.workers);
     pool.workers
+}
+
+/// How much of its stack a run may use. What it used stays with the process, so
+/// all of them together get a sixteenth of the budget where that is enough.
+#[allow(dead_code)]
+pub fn stack() -> usize {
+    pool().stack()
 }
 
 /// How many of them are there. The others' shares go to these.

@@ -418,6 +418,8 @@ fn a_reply_without_room_leaves_its_worker_soon() {
         let sent = invoke("hostSend", &[&"x".repeat(MAX_BYTES)]);
         let took = started.elapsed();
         assert_eq!(sent.is_ok(), reads);
+        // The run had time left.
+        assert!(reads || sent.is_err_and(|code| code == LIMIT));
         assert!(
             took < if reads {
                 ROOM

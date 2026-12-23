@@ -995,7 +995,7 @@ impl Host {
         cork(&stream, false);
         // Without room it stays here until those furthest behind give way. When
         // all keep up this one is cut, so its worker serves others again.
-        let deadline = deadline.min(Instant::now() + ROOM);
+        let until = Instant::now() + ROOM;
         let mut unsent = crate::sockets::Unsent {
             stream,
             claim,
@@ -1005,6 +1005,9 @@ impl Host {
         while let Some(back) = self.sockets.reply(unsent) {
             unsent = back;
             check(deadline)?;
+            if Instant::now() >= until {
+                return Err(LIMIT);
+            }
             std::thread::sleep(Duration::from_millis(5));
             let sent = push(&unsent.stream, &unsent.bytes)?;
             unsent.bytes.drain(..sent);
@@ -1272,7 +1275,7 @@ impl Host {
                 }
                 Ok(result)
             }
-            other => self.sockets.command(other, request),
+            other => self.sockets.command(other, request, deadline),
         }
     }
 

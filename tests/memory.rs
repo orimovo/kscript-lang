@@ -232,6 +232,22 @@ fn calls_without_end_are_an_error() {
     }
 }
 
+/// One function has half of the stack for itself, however it is called.
+#[test]
+fn a_function_too_large_for_its_stack_is_not_built() {
+    let body = "    sum = sum + '{n}7'->replace('a', 'b')->trim().length\n";
+    for (count, fits) in [(1000, true), (8300, false)] {
+        let lines = body.repeat(count);
+        let source = format!(
+            "fn big(n: int): int {{\n    var sum = 0\n{lines}    return sum\n}}\necho big(1)\n"
+        );
+        let project = Project::new(&format!("large{count}"), &source);
+        let output = project.cli(&["emit-rust", "main.kscript"]);
+        assert_eq!(output.status.success(), fits);
+        assert!(fits || code(&output) == "KS_NATIVE_LIMIT");
+    }
+}
+
 #[cfg(feature = "host")]
 mod service {
     use super::*;
@@ -362,6 +378,68 @@ mod service {
                     });
                 }
             });
+        }
+    }
+
+    /// One request keeps its memory for five seconds, and another waits for it
+    /// with the last worker.
+    #[test]
+    #[cfg(unix)]
+    fn a_wait_for_memory_does_not_keep_the_last_worker() {
+        let site = site("worker");
+        let sleep = fs::canonicalize("/bin/sleep").unwrap();
+        let sleep = sleep.to_str().unwrap();
+        let flags = ["--workers", "2", "--memory", "64MB", "--exec", sleep];
+        for program in programs(&site) {
+            let server = serve(&site, &program, &flags);
+            std::thread::scope(|scope| {
+                scope.spawn(|| ask(&server, "stay/300"));
+                std::thread::sleep(Duration::from_millis(150));
+                let waits = scope.spawn(|| ask(&server, "deep/200"));
+                std::thread::sleep(Duration::from_millis(150));
+                let started = std::time::Instant::now();
+                works(&server, &program, "small/1");
+                assert!(started.elapsed() < Duration::from_secs(3), "{program:?}");
+                let reply = waits.join().unwrap();
+                assert!(reply.starts_with("HTTP/1.1 503 "), "{program:?} {reply}");
+                assert!(reply.contains("\r\nRetry-After: "), "{program:?}");
+            });
+        }
+    }
+
+    /// One gives its worker away. The others go on waiting.
+    #[test]
+    #[cfg(unix)]
+    fn one_wait_for_memory_is_enough_to_free_a_worker() {
+        let site = site("enough");
+        let sleep = fs::canonicalize("/bin/sleep").unwrap();
+        let sleep = sleep.to_str().unwrap();
+        let flags = ["--workers", "4", "--memory", "128MB", "--exec", sleep];
+        for program in programs(&site) {
+            let server = serve(&site, &program, &flags);
+            let begun = std::time::Instant::now();
+            let ended = std::thread::scope(|scope| {
+                scope.spawn(|| ask(&server, "stay/400"));
+                std::thread::sleep(Duration::from_millis(150));
+                let waits: Vec<_> = (0..3)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            assert!(ask(&server, "deep/400").starts_with("HTTP/1.1 503 "));
+                            begun.elapsed()
+                        })
+                    })
+                    .collect();
+                std::thread::sleep(Duration::from_millis(150));
+                works(&server, &program, "small/1");
+                let waits = waits.into_iter().map(|wait| wait.join().unwrap());
+                waits.collect::<Vec<_>>()
+            });
+            let early = |time: &&Duration| **time < Duration::from_secs(3);
+            assert_eq!(
+                ended.iter().filter(early).count(),
+                1,
+                "{program:?} {ended:?}"
+            );
         }
     }
 
@@ -560,15 +638,38 @@ mod service {
         assert!(source.contains(route));
         fs::write(&main, source.replace(route, &endless)).unwrap();
         assert!(site.cli(&["lock", "main.kscript"]).status.success());
-        for program in programs(&site) {
-            let mut server = serve(&site, &program, &["--workers", "2"]);
+        let built = programs(&site);
+        for program in &built {
+            let mut server = serve(&site, program, &["--workers", "2"]);
             for _ in 0..6 {
                 let reply = ask(&server, "endless/1");
                 assert!(reply.starts_with("HTTP/1.1 500 "), "{program:?} {reply}");
             }
-            works(&server, &program, "small/1");
+            works(&server, program, "small/1");
             assert!(server.0.try_wait().unwrap().is_none());
         }
+        // At the smallest budget what they leave behind is a small part of it.
+        #[cfg(target_os = "linux")]
+        for program in &built {
+            let server = serve(&site, program, &["--memory", "16MB"]);
+            works(&server, program, "small/1");
+            let before = resident(&server);
+            for _ in 0..4 {
+                ask(&server, "endless/1");
+            }
+            works(&server, program, "small/1");
+            let grown = resident(&server) - before;
+            assert!(grown < 6 << 10, "{program:?} {grown} KiB");
+        }
+    }
+
+    /// In KiB.
+    #[cfg(target_os = "linux")]
+    fn resident(server: &Server) -> usize {
+        let status = fs::read_to_string(format!("/proc/{}/status", server.0.id())).unwrap();
+        let line = status.lines().find(|line| line.starts_with("VmRSS:"));
+        let size = line.unwrap().split_whitespace().nth(1).unwrap();
+        size.parse().unwrap()
     }
 
     #[test]
