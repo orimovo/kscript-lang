@@ -149,10 +149,14 @@ def home_pages(root, files, releases=None):
         output.mkdir()
         (source / ".keep").write_bytes(b"")
         (source / "releases.txt").write_bytes(b"")
+        (source / "earlier.txt").write_bytes(b"")
         if releases:
             for item in sorted(Path(releases).iterdir()):
-                if item.is_file() and not item.is_symlink() and re.fullmatch(r"(releases|files-[0-9.]+|notes-[0-9.]+)\.(txt|md)", item.name):
+                if item.is_file() and not item.is_symlink() and re.fullmatch(r"(releases|earlier|files-(cs-)?[0-9.]+|notes-(cs-)?[0-9.]+)\.(txt|md)", item.name):
                     (source / item.name).write_bytes(item.read_bytes())
+            history = Path(releases) / "releases.json"
+            if history.is_file() and not history.is_symlink():
+                files["/assets/releases.json"] = history.read_bytes()
         result = subprocess.run(
             [cli, "run", "main.kscript", "--read", "input", "--write", "output", "--locked"],
             cwd=project, capture_output=True, text=True, timeout=90,
