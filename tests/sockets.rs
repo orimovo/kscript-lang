@@ -442,8 +442,8 @@ fn hostile(address: SocketAddr) {
     assert_eq!(open(address, "/echo", "").err(), Some(503));
     held[0].write_all(&frame(true, 1, b"still")).unwrap();
     assert_eq!(text(&mut held[0]), "echo:5");
-    // A plain request is refused the same way while the address is full.
-    assert!(get(address, "/plain").starts_with("HTTP/1.1 503"));
+    // They do not keep a plain request out.
+    assert!(get(address, "/plain").ends_with("plain"));
 
     // The idle limit takes silent sockets back (the host's limit is 2 s here).
     let started = Instant::now();

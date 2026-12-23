@@ -9,7 +9,10 @@
 //! | --- | --- |
 //! | A slot sits in text, `title`/`textarea`, a quoted allowlisted attribute, a URL attribute, or is a whole unquoted boolean or allowlisted attribute (`on=` for a method) | The library knows how to escape there |
 //! | No slot after `<`, `</`, `<!` or a part of `</textarea` | A value or a branch could finish a tag |
-//! | No slot or integration point inside `svg` or `math` | Browsers parse them by other rules |
+//! | No text slot or integration point inside `svg` or `math` | Browsers parse them by other rules |
+//! | In a typed view, svg attributes take only the slots of [`NUMBERS`], [`PAINTS`], [`REFERENCES`], [`SHAPES`] and the plain allowlist | None of them can hold a URL, a script or an animated attribute's value |
+//! | A `style` that holds a slot is a list of declarations made of [`styled`] characters and [`FUNCTIONS`] | One inert token can then never open a URL, a string or another declaration |
+//! | A JSON `script` holds one slot and nothing else | The compiler writes the whole body |
 //! | No `<` in a raw text, `title` or `textarea` body inside `svg`, `math` or `select` | A browser may read it as markup there |
 //! | No `plaintext`, no `template` in `select`, only complete plain tags in `noscript` | Parsers disagree about where they end |
 //! | `k:` tags only in element text | Each branch is checked once |
@@ -102,6 +105,12 @@ pub(crate) enum Site {
     Path(String),
     /// The value of `on=` or `on:submit=`.
     Handler,
+    /// An `int` or a `float`. This and the next two are in typed views only.
+    Number,
+    /// One number, colour or word in a CSS value.
+    Css,
+    /// The whole body of a JSON script.
+    Json,
 }
 
 /// One checked `{…}` reference of a view kept as source.
@@ -173,6 +182,27 @@ struct Block {
     otherwise: bool,
     cases: usize,
     at: Range,
+}
+
+/// Attributes that take numbers, in a typed view. Written for svg, and safe on
+/// any element: the compiler accepts only an `int` or a `float`.
+const NUMBERS: &str = "x y x1 y1 x2 y2 cx cy r rx ry fx fy width height viewbox transform offset opacity fill-opacity stroke-opacity stop-opacity stroke-width stroke-dasharray stroke-dashoffset pathlength dur begin";
+/// Attributes that hold one colour or `url(#id)`.
+const PAINTS: &str = "fill stroke stop-color flood-color lighting-color color";
+/// Attributes that hold `url(#id)`.
+const REFERENCES: &str = "clip-path mask filter marker-start marker-mid marker-end";
+/// Path data inside an svg. A browser ignores what it cannot read as a shape.
+const SHAPES: &str = "d path points";
+/// The functions beside a slot in `style`. None of them reads a URL.
+const FUNCTIONS: &str =
+    "calc clamp max min var rgb rgba hsl hsla rotate scale translate translatex translatey";
+/// Scripts a browser keeps as data and never runs.
+const DATA: &str = "application/json application/ld+json";
+
+/// Literal characters beside a slot in `style`: no quote, escape, character
+/// reference, brace, `@` or `<`.
+fn styled(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || blank(b) || b"-_.,%#+*/!".contains(&b)
 }
 
 /// Attributes that are true by being present.
@@ -297,6 +327,8 @@ struct Scan<'a> {
     bound: Vec<Range>,
     named: Vec<Range>,
     sent: Sent,
+    /// Whether the first `type` of the tag being read is one of [`DATA`].
+    data: Option<bool>,
     blocks: Vec<Block>,
 }
 
@@ -500,7 +532,14 @@ impl Scan<'_> {
         if partial(&self.source[..at]) {
             return Err(self.reject("A slot cannot follow <", at, end));
         }
-        if !self.foreign.is_empty() {
+        // An attribute is read the same way in svg. What svg follows as a URL
+        // is still refused.
+        let attribute = match &context {
+            Site::Attribute(_) | Site::Number | Site::Css => true,
+            Site::Path(name) => !listed("href src action", name),
+            _ => false,
+        };
+        if !(self.foreign.is_empty() || attribute && self.vector()) {
             return Err(self.reject("A slot cannot appear inside svg or math", at, end));
         }
         if !self.typed {
@@ -509,6 +548,11 @@ impl Scan<'_> {
         self.flush(at);
         self.push(Piece::Slot((at + 1, close), context), at, end)?;
         Ok(end)
+    }
+
+    /// Inside `svg` alone, in a typed view.
+    fn vector(&self) -> bool {
+        self.typed && !self.foreign.is_empty() && self.foreign.iter().all(|name| name == "svg")
     }
 
     /// A slot in element text.
@@ -740,6 +784,7 @@ impl Scan<'_> {
             bound: vec![],
             named: vec![],
             sent: Sent::default(),
+            data: None,
             blocks: vec![],
         };
         let mut next = 0;
@@ -916,6 +961,11 @@ impl Scan<'_> {
             "plaintext" => Err(self.reject("A view holds no plaintext element", at, next)),
             // Raw text to a browser (`noscript` when scripting is on).
             _ if listed("script style xmp iframe noembed noframes noscript", &name) => {
+                if name == "script"
+                    && let Some(end) = self.json(next)?
+                {
+                    return Ok(end);
+                }
                 let end = self.raw(next, &name)?;
                 self.foreign_body(next, end)?;
                 if name == "noscript" {
@@ -981,6 +1031,23 @@ impl Scan<'_> {
             ));
         }
         Ok(())
+    }
+
+    /// The body of a JSON script that opens with a slot, which is all of it.
+    /// `None` is a body to copy as written.
+    fn json(&mut self, from: usize) -> Result<Option<usize>, Bad> {
+        let source = self.source;
+        let space = |at: usize| at + source[at..].bytes().take_while(|b| blank(*b)).count();
+        let at = space(from);
+        let data = self.typed && !self.raw && self.data == Some(true);
+        if !data || !self.foreign.is_empty() || self.select || !opens(source, at) {
+            return Ok(None);
+        }
+        let end = space(self.slot(at, Site::Json)?);
+        if !closes(source, end, "script") {
+            return Err(self.reject("A JSON script holds one slot and nothing else", at, end));
+        }
+        Ok(Some(end))
     }
 
     /// A body copied as written, up to `</name`.
@@ -1055,6 +1122,7 @@ impl Scan<'_> {
             return Err(self.reject("A form holds no other form", start, at));
         }
         self.sent = Sent::default();
+        self.data = None;
         loop {
             while at < bytes.len() && (blank(bytes[at]) || bytes[at] == b'/') {
                 at += 1;
@@ -1108,6 +1176,10 @@ impl Scan<'_> {
                 if attribute == "name" {
                     self.sent.name = self.sent.name.or(Some((value.1, value.1)));
                 }
+                // An empty `type` is a script that runs.
+                if attribute == "type" {
+                    self.data.get_or_insert(false);
+                }
                 continue;
             }
             at += 1;
@@ -1124,6 +1196,13 @@ impl Scan<'_> {
                     while at < bytes.len() && bytes[at] != quote {
                         if bytes[at] == b'\\' && bytes.get(at + 1) == Some(&b'{') {
                             at += 2;
+                        } else if self.typed && attribute == "style" && opens(source, at) {
+                            at = self.style(value.0, quote)?;
+                        } else if self.typed
+                            && opens(source, at)
+                            && (listed(PAINTS, &attribute) || listed(REFERENCES, &attribute))
+                        {
+                            at = self.paint(&attribute, value.0, at, quote)?;
                         } else if opens(source, at) {
                             let context = self.quoted(&name, &attribute, value.0, at, quote)?;
                             at = self.slot(at, context)?;
@@ -1170,7 +1249,11 @@ impl Scan<'_> {
                     }
                     self.sent.name = Some(value);
                 }
-                "type" => self.sent.kind = self.sent.kind.or(Some(value)),
+                "type" => {
+                    self.sent.kind = self.sent.kind.or(Some(value));
+                    self.data
+                        .get_or_insert(listed(DATA, &source[value.0..value.1]));
+                }
                 _ => {}
             }
         }
@@ -1206,7 +1289,7 @@ impl Scan<'_> {
         if !self.typed {
             return self.slot(at, Site::Handler);
         }
-        if !self.foreign.is_empty() {
+        if !(self.foreign.is_empty() || self.vector() && allowed(attribute)) {
             return Err(self.reject("A slot cannot appear inside svg or math", at, end));
         }
         if control {
@@ -1261,6 +1344,116 @@ impl Scan<'_> {
         Ok(end)
     }
 
+    /// A quoted `style` that starts at `from` and holds a slot: declarations
+    /// whose names are literal. Returns the index of the closing quote.
+    ///
+    /// The library lets a slot be one token of letters, digits, `#`, `.`, `%`
+    /// and `-`, so what is left to check is the text around it: a slot is in a
+    /// value, starts its token (after a sign at most) and never names a function.
+    fn style(&mut self, from: usize, quote: u8) -> Result<usize, Bad> {
+        let source = self.source;
+        let bytes = source.as_bytes();
+        let part = |b: &u8| b.is_ascii_alphanumeric() || b"-_.%".contains(b);
+        let (mut at, mut start, mut value, mut depth) = (from, from, false, 0usize);
+        while at < bytes.len() && bytes[at] != quote {
+            let ok = match bytes[at] {
+                b'{' if opens(source, at) => {
+                    // A sign belongs to a number, never to a longer name.
+                    let sign = usize::from(bytes[at - 1] == b'-' && at > from + 1);
+                    let before = bytes[at - 1 - sign];
+                    let bang = source[start..at].trim_end().ends_with('!');
+                    let end = self.close(at)? + 1;
+                    let tail = bytes[end..].iter().take_while(|b| part(b)).count();
+                    let after = bytes.get(end + tail);
+                    if !value
+                        || bang
+                        || !(blank(before) || b":,(+*/".contains(&before))
+                        || matches!(after, Some(b'(' | b'{'))
+                    {
+                        return Err(self.reject(
+                            "A slot in style is one whole value, or a number and its unit",
+                            at,
+                            end,
+                        ));
+                    }
+                    at = self.slot(at, Site::Css)?;
+                    continue;
+                }
+                b';' => {
+                    (start, value) = (at + 1, false);
+                    depth == 0
+                }
+                b':' => {
+                    let name = source[start..at].trim();
+                    let named = name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b));
+                    let first = !value;
+                    value = true;
+                    first && named && !name.is_empty()
+                }
+                b'(' => {
+                    depth += 1;
+                    let head = &source[start..at];
+                    let cut = head.rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '-'));
+                    let name = &head[cut.map_or(0, |n| n + 1)..];
+                    value && (name.is_empty() || listed(FUNCTIONS, &name.to_ascii_lowercase()))
+                }
+                b')' => {
+                    depth = depth.wrapping_sub(1);
+                    depth != usize::MAX
+                }
+                b'/' => bytes.get(at + 1) != Some(&b'*'),
+                b => styled(b),
+            };
+            if !ok {
+                let end = at + source[at..].chars().next().map_or(1, char::len_utf8);
+                return Err(self.reject("A style with a slot cannot hold this", at, end));
+            }
+            at += 1;
+        }
+        if depth != 0 {
+            return Err(self.reject("A bracket in this style is not closed", from, at));
+        }
+        Ok(at)
+    }
+
+    /// `fill="{color}"` or `fill="url(#{id})"`, with its first slot at `at` in
+    /// the value that starts at `from`. Returns the index of the closing quote.
+    fn paint(&mut self, attribute: &str, from: usize, at: usize, quote: u8) -> Result<usize, Bad> {
+        let source = self.source;
+        let bytes = source.as_bytes();
+        let mut next = from;
+        if at == from && listed(PAINTS, attribute) {
+            next = self.slot(at, Site::Css)?;
+        } else if source[from..].starts_with("url(#") {
+            next += 5;
+            while next < bytes.len() && bytes[next] != b')' {
+                if opens(source, next) {
+                    next = self.slot(next, Site::Path(attribute.to_owned()))?;
+                } else if bytes[next].is_ascii_alphanumeric() || b"-_".contains(&bytes[next]) {
+                    next += 1;
+                } else {
+                    break;
+                }
+            }
+            next = if bytes.get(next) == Some(&b')') {
+                next + 1
+            } else {
+                from
+            };
+        }
+        if next == from || bytes.get(next) != Some(&quote) {
+            let end = self.close(at)? + 1;
+            return Err(self.reject(
+                "Expected one slot, or url(#id) with slots in the id",
+                at,
+                end,
+            ));
+        }
+        Ok(next)
+    }
+
     /// The context of a slot at `at` in the quoted value starting at `value`.
     fn quoted(
         &self,
@@ -1271,6 +1464,12 @@ impl Scan<'_> {
         quote: u8,
     ) -> Result<Site, Bad> {
         if allowed(attribute) {
+            return Ok(Site::Attribute(attribute.to_owned()));
+        }
+        if self.typed && listed(NUMBERS, attribute) {
+            return Ok(Site::Number);
+        }
+        if self.vector() && listed(SHAPES, attribute) {
             return Ok(Site::Attribute(attribute.to_owned()));
         }
         let source = self.source;
@@ -1397,6 +1596,7 @@ fn scan(
         bound: vec![],
         named: vec![],
         sent: Sent::default(),
+        data: None,
         blocks: vec![],
     };
     if source.len() > MAX_SOURCE {
