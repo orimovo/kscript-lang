@@ -19,10 +19,10 @@ NGINX = shutil.which("nginx")
 
 SITE = ("index.html", "404.html", "download/index.html", "releases/index.html", "fr/index.html", "fr/404.html",
         "fr/download/index.html", "docs/index.html", "docs/versions.json", "docs/install/index.html",
-        "docs/language/index.html", "docs/guide/index.html", "docs/0.13.0/index.html")
-RELEASES = ("v/index.json", "v/latest/SHA256SUMS", "v/0.71.0/SHA256SUMS", "docs/0.71.0/guide.html",
-            "docs/0.71.0/guide/web.html", "docs/0.71.0/guide/http/views.html", "docs/0.71.0/fr/guide/web.html",
-            "docs/0.71.0/reference/methods/int.html")
+        "docs/language/index.html", "docs/guide/index.html", "docs/reference/index.html", "docs/0.13.0/index.html", "v/index.json")
+# The C# folders stay on the server. Nothing may send a reader to them.
+RELEASES = ("v/index.json", "v/latest/SHA256SUMS", "v/0.71.0/SHA256SUMS", "docs/0.12.0/index.html",
+            "docs/0.12.0/guide/index.html", "docs/0.71.0/guide/web.html")
 
 
 class Required(unittest.TestCase):
@@ -34,7 +34,7 @@ class Required(unittest.TestCase):
         built = ROOT / "target/site"
         if not built.is_dir():
             self.skipTest("the site is not built")
-        targets = re.findall(r'"~\^/docs/[^"]+"\s+(/docs/\S+/);', (CONF / "nginx.conf").read_text())
+        targets = set(re.findall(r'"~\^/docs/[^"]+"\s+(/docs/\S*);', (CONF / "nginx.conf").read_text()))
         self.assertTrue(targets)
         for target in targets:
             self.assertTrue((built / target[1:] / "index.html").is_file(), target)
@@ -56,8 +56,7 @@ class Serve(unittest.TestCase):
             probe.bind(("127.0.0.1", 0))
             cls.port = probe.getsockname()[1]
         site = (CONF / "nginx.conf").read_text()
-        for old, new in (("/usr/share/nginx/html", str(base / "html")), ("/srv/kscript", str(base / "srv")),
-                         ("/etc/nginx/security-headers.conf", str(CONF / "security-headers.conf")),
+        for old, new in (("/usr/share/nginx/html", str(base / "html")), ("/srv/files", str(base / "srv")),
                          ("listen 8080;", f"listen 127.0.0.1:{cls.port};")):
             site = site.replace(old, new)
         (base / "site.conf").write_text(site)
@@ -107,33 +106,36 @@ class Serve(unittest.TestCase):
         self.assert_moves("/docs", "/docs/", 301)
         self.assert_serves("/nothing", "html:404.html", 404)
 
-    def test_old_docs_addresses(self):
-        self.assert_moves("/docs/guide/web", "/docs/0.71.0/guide/web")
-        self.assert_moves("/docs/guide/http/views", "/docs/0.71.0/guide/http/views")
-        self.assert_moves("/docs/reference/methods/int", "/docs/0.71.0/reference/methods/int")
-        self.assert_moves("/docs/fr/guide/web", "/docs/0.71.0/fr/guide/web")
-        self.assert_moves("/docs/guide/install/updating", "/docs/install/")
-        self.assert_moves("/docs/web/", "/docs/guide/web")
-        self.assert_moves("/docs/latest/guide/web", "/docs/guide/web")
-        self.assert_moves("/docs/0.60.0/fr/0.59.0/guide/web", "/docs/0.59.0/fr/guide/web")
+    def test_old_docs_addresses_go_to_native_pages(self):
+        for path, target in (("/docs/guide/web", "/docs/lib/web/"), ("/docs/guide/web/routing", "/docs/lib/web/"),
+                             ("/docs/guide/http/views.html", "/docs/lib/http/"), ("/docs/guide/install/updating", "/docs/install/"),
+                             ("/docs/guide/unknown", "/docs/guide/"), ("/docs/reference/methods/int", "/docs/reference/types/"),
+                             ("/docs/reference/ai", "/docs/lib/ai/"), ("/docs/reference/core", "/docs/reference/"),
+                             ("/docs/cli/make", "/docs/reference/cli/"), ("/docs/web/", "/docs/guide/web"),
+                             ("/docs/latest/guide/web", "/docs/guide/web"), ("/docs/fr/guide/web", "/docs/guide/web"),
+                             ("/docs/0.71.0/guide/web", "/docs/guide/web"), ("/docs/0.65.3/fr/guide/web", "/docs/fr/guide/web")):
+            self.assert_moves(path, target)
+        self.assert_moves("/docs/0.71.0", "/docs", 302)
         self.assert_serves("/docs/guide/", "html:docs/guide/index.html")
         self.assert_serves("/docs/language/", "html:docs/language/index.html")
-        self.assert_serves("/docs/guide/unknown", "html:404.html", 404)
+        self.assert_serves("/docs/nothing", "html:404.html", 404)
 
-    def test_release_docs(self):
+    def test_earlier_native_release_docs(self):
         self.assert_serves("/docs/0.13.0/", "html:docs/0.13.0/index.html")
-        self.assert_serves("/docs/0.71.0/guide/web", "srv:docs/0.71.0/guide/web.html")
-        self.assert_serves("/docs/0.71.0/guide", "srv:docs/0.71.0/guide.html")
-        self.assert_moves("/docs/0.71.0", "/docs/0.71.0/", 301)
-        self.assert_serves("/docs/0.71.0/unknown", "html:404.html", 404)
+        self.assert_serves("/docs/0.12.0/", "srv:docs/0.12.0/index.html")
+        self.assert_moves("/docs/0.12.0", "/docs/0.12.0/", 301)
+        self.assert_serves("/docs/0.12.0/unknown", "html:404.html", 404)
 
     def test_release_files(self):
         self.assert_moves("/latest", "/v/latest/")
-        for path in ("/v/index.json", "/v/0.71.0/SHA256SUMS", "/v/latest/SHA256SUMS"):
+        self.assert_serves("/v/index.json", "html:v/index.json")
+        for path in ("/v/index.json", "/v/0.71.0/SHA256SUMS", "/v/latest/SHA256SUMS", "/docs/versions.json"):
             status, headers, _ = self.get(path)
             self.assertEqual((status, headers.get("Access-Control-Allow-Origin")), (200, "*"), path)
         self.assertIn("immutable", self.get("/v/0.71.0/SHA256SUMS")[1]["Cache-Control"])
         self.assertEqual(self.get("/v/latest/SHA256SUMS")[1]["Cache-Control"], "no-cache")
+        status, headers, _ = self.get("/v/9.9.9/SHA256SUMS")
+        self.assertEqual((status, headers["Cache-Control"]), (404, "no-cache"))
 
     def test_languages(self):
         self.assert_moves("/?lang=fr", "/fr/?lang=fr")
