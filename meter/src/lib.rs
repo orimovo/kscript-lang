@@ -179,6 +179,26 @@ pub fn pools(count: usize) {
     let _ = count;
 }
 
+/// Sets how much the system buffers in each direction for a socket, and for
+/// every connection it accepts later. It keeps up to twice this, and up to
+/// several megabytes for a slow client when nobody says.
+#[cfg(target_os = "linux")]
+pub fn buffers(socket: i32, bytes: usize) {
+    const SOL_SOCKET: i32 = 1;
+    const SO_SNDBUF: i32 = 7;
+    const SO_RCVBUF: i32 = 8;
+    unsafe extern "C" {
+        fn setsockopt(socket: i32, level: i32, name: i32, value: *const i32, size: u32) -> i32;
+    }
+    let value = i32::try_from(bytes).unwrap_or(i32::MAX);
+    for name in [SO_SNDBUF, SO_RCVBUF] {
+        // SAFETY: `value` is a live integer of the size given, which the call
+        // only reads. A descriptor that is no socket is an error, and a missed
+        // setting only leaves the default.
+        unsafe { setsockopt(socket, SOL_SOCKET, name, &value, size_of::<i32>() as u32) };
+    }
+}
+
 pub struct Meter;
 
 impl Meter {

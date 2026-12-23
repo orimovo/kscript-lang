@@ -309,7 +309,8 @@ mod service {
                 std::thread::scope(|scope| {
                     let greedy = scope.spawn(|| ask(&server, &format!("{label}/9000")));
                     works(&server, &program, "deep/20");
-                    assert_eq!(greedy.join().unwrap(), "", "{label} {program:?}");
+                    let reply = greedy.join().unwrap();
+                    assert!(reply.starts_with("HTTP/1.1 500 "), "{label} {program:?}");
                 });
                 works(&server, &program, "deep/20");
             }
@@ -356,7 +357,8 @@ mod service {
             });
             works(&server, &program, "deep/200");
             // What never fits is not worth another try.
-            assert_eq!(ask(&server, "captures/9000"), "", "{program:?}");
+            let reply = ask(&server, "captures/9000");
+            assert!(reply.starts_with("HTTP/1.1 500 "), "{program:?}");
         }
     }
 

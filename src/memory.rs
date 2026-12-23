@@ -6,7 +6,10 @@ use crate::meter::{adopt, left, unspent};
 use std::{
     cell::Cell,
     marker::PhantomData,
-    sync::{Condvar, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Condvar, Mutex, MutexGuard, OnceLock, PoisonError,
+        atomic::{AtomicIsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -64,6 +67,31 @@ struct Pool {
     turn: u64,
 }
 
+/// What the system buffers for this container's connections.
+static BUFFERS: AtomicIsize = AtomicIsize::new(0);
+
+/// Looks at that. A service with open connections does so now and then: they
+/// take it without any run asking.
+#[allow(dead_code)]
+pub fn outside() {
+    static FILE: OnceLock<Option<String>> = OnceLock::new();
+    let file = FILE.get_or_init(|| {
+        let groups = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+        // Version 1 has no such figure.
+        let (root, path, _) = groups
+            .lines()
+            .filter_map(group)
+            .find(|g| g.2 == VERSION_2)?;
+        Some(format!("{root}{}/memory.stat", inside(path)))
+    });
+    let read = || {
+        let text = std::fs::read_to_string(file.as_ref()?).ok()?;
+        let line = text.lines().find_map(|l| l.strip_prefix("sock "))?;
+        line.trim().parse().ok()
+    };
+    BUFFERS.store(read().unwrap_or(0), Ordering::Relaxed);
+}
+
 /// A run has ended, so there is more to borrow.
 static FREED: Condvar = Condvar::new();
 
@@ -103,7 +131,8 @@ fn resident() -> Option<isize> {
 impl Pool {
     fn look(&mut self) {
         let held = crate::meter::held().0;
-        self.slack = resident().map_or(0, |all| (all - held - SPARE).max(0));
+        self.slack = resident().map_or(0, |all| (all - held - SPARE).max(0))
+            + BUFFERS.load(Ordering::Relaxed);
     }
 
     /// What all runs together may take.
@@ -451,9 +480,10 @@ pub fn fits(bytes: usize) -> bool {
     bytes as isize <= pool.free(beside())
 }
 
-/// The most a cache may keep, so it never crowds out the runs.
+/// The most one thing beside the runs may keep, such as a cache or what has
+/// arrived and waits, so it never crowds them out.
 #[allow(dead_code)]
-pub fn cache() -> usize {
+pub fn part() -> usize {
     let mut pool = pool();
     pool.look_up();
     pool.budget / 8
@@ -594,13 +624,24 @@ fn limit() -> Option<usize> {
     (physical().is_none_or(|all| lowest < all)).then_some(lowest)
 }
 
+const VERSION_2: &str = "memory.max";
+
+/// A container often sees a path outside its own view.
+fn inside(path: &str) -> &str {
+    if path.split('/').any(|part| part == "..") {
+        ""
+    } else {
+        path.trim_end_matches('/')
+    }
+}
+
 /// Where one line of `/proc/self/cgroup` keeps a memory limit: version 2,
 /// then version 1.
 fn group(line: &str) -> Option<(&'static str, &str, &'static str)> {
     let mut parts = line.splitn(3, ':').skip(1);
     let (kinds, path) = (parts.next()?, parts.next()?);
     if kinds.is_empty() {
-        return Some(("/sys/fs/cgroup", path, "memory.max"));
+        return Some(("/sys/fs/cgroup", path, VERSION_2));
     }
     kinds.split(',').any(|kind| kind == "memory").then_some((
         "/sys/fs/cgroup/memory",
@@ -612,11 +653,7 @@ fn group(line: &str) -> Option<(&'static str, &str, &'static str)> {
 /// Each group is also held to the limits of those above it. A container often
 /// sees only its own, at the root.
 fn lowest(root: &str, path: &str, file: &str) -> Option<usize> {
-    let mut path = if path.split('/').any(|part| part == "..") {
-        ""
-    } else {
-        path.trim_end_matches('/')
-    };
+    let mut path = inside(path);
     let mut lowest: Option<usize> = None;
     loop {
         let found = std::fs::read_to_string(format!("{root}{path}/{file}"))

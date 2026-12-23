@@ -187,6 +187,8 @@ struct Connection {
     head: Option<String>,
     // An HTTP request, so the host can answer it where the program could not.
     http: bool,
+    // Its place among its address's connections, held until the reply is out.
+    claim: Option<crate::sockets::Claim>,
 }
 
 fn http(head: &str) -> bool {
@@ -194,14 +196,19 @@ fn http(head: &str) -> bool {
     line.ends_with(" HTTP/1.1") || line.ends_with(" HTTP/1.0")
 }
 
-/// Says that there was no memory for this request in time, and that another
-/// try is worth it. The program has sent nothing yet.
-fn busy(stream: &TcpStream) {
+/// Answers a request whose program ended before it did. Without memory in time
+/// another try is worth it.
+fn failed(stream: &TcpStream, short: bool) {
     let until = Instant::now() + Duration::from_secs(1);
-    let reply = b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 5\r\n\
-        Content-Length: 0\r\nConnection: close\r\n\r\n";
+    let reply: &[u8] = if short {
+        b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 5\r\n\
+            Content-Length: 0\r\nConnection: close\r\n\r\n"
+    } else {
+        b"HTTP/1.1 500 Internal Server Error\r\n\
+            Content-Length: 0\r\nConnection: close\r\n\r\n"
+    };
     if send(TimedSocket(stream, until), reply, until).is_ok() {
-        let _ = finish_reply(stream, until);
+        let _ = end(stream);
     }
 }
 
@@ -355,10 +362,9 @@ fn worker<T, E>(
                 return false;
             }
             let stream = host.stream.take();
-            if crate::memory::waited()
-                && let Some(connection) = stream.filter(|c| c.http)
-            {
-                busy(&connection.socket);
+            let short = crate::memory::waited();
+            if failed && let Some(connection) = stream.filter(|c| c.http) {
+                self::failed(&connection.socket, short);
             }
             host.finish(failed);
             true
@@ -725,38 +731,15 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                 return Ok(Val::Bool(false));
             };
             let stream = host.stream.take().ok_or("KS_STREAM")?;
-            let started = Instant::now();
-            crate::files::stream(&stream.socket, head, body, seen)?;
-            // Sending is not charged to the script, and grants it nothing more.
-            host.deadline = host.deadline.map(|d| d + started.elapsed());
-            finish_reply(&stream.socket, Instant::now() + TIMEOUT)?;
+            let rest = crate::files::Rest::new(body, seen);
+            host.deliver(stream, head, Some(rest), deadline)?;
             Ok(Val::Bool(true))
         }
         ("hostSend", [Val::Str(text)]) => {
             host.listen.ok_or(DENIED)?;
             let stream = host.stream.take().ok_or("KS_STREAM")?;
             let bytes = payload(text)?;
-            // Every reply closes this connection. Linux can join the tail
-            // of a single-frame reply and the FIN in one TCP segment. Larger
-            // responses keep the original streaming and back-pressure path.
-            #[cfg(all(target_os = "linux", feature = "host"))]
-            let corked = bytes.len() <= FRAME
-                && socket2::SockRef::from(&stream.socket)
-                    .set_tcp_cork(true)
-                    .is_ok();
-            send(TimedSocket(&stream.socket, deadline), bytes, deadline)?;
-            #[cfg(all(target_os = "linux", feature = "host"))]
-            if corked {
-                // A plain close with unread input can reset the connection
-                // before the queued bytes leave. Flush with a write shutdown.
-                stream
-                    .socket
-                    .shutdown(std::net::Shutdown::Write)
-                    .map_err(|_| "KS_IO")?;
-                check(deadline)?;
-            }
-            #[cfg(not(target_os = "linux"))]
-            finish_reply(&stream.socket, deadline)?;
+            host.deliver(stream, bytes, None, deadline)?;
             Ok(Val::Bool(true))
         }
         _ => Err("KS_TYPE"),
@@ -864,7 +847,93 @@ pub(crate) fn resolve(root: &Option<PathBuf>, name: &str, deadline: Instant) -> 
     Ok(path)
 }
 
+/// Sends what the client takes right now.
+fn push(mut stream: &TcpStream, bytes: &[u8]) -> Checked<usize> {
+    let mut sent = 0;
+    while sent < bytes.len() {
+        match stream.write(&bytes[sent..bytes.len().min(sent + FRAME)]) {
+            Ok(0) => return Err("KS_IO"),
+            Ok(n) => sent += n,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => return Err("KS_IO"),
+        }
+    }
+    Ok(sent)
+}
+
+// Linux can join the tail of a reply and the FIN in one TCP segment.
+#[cfg(all(target_os = "linux", feature = "host"))]
+fn cork(stream: &TcpStream, on: bool) {
+    let _ = socket2::SockRef::from(stream).set_tcp_cork(on);
+}
+
+#[cfg(not(all(target_os = "linux", feature = "host")))]
+fn cork(_: &TcpStream, _: bool) {}
+
 impl Host {
+    /// Sends a reply and closes the connection. In a service this worker only
+    /// sends what the client takes at once: the host does the rest, so a client
+    /// that reads slowly holds nobody up.
+    fn deliver(
+        &mut self,
+        connection: Connection,
+        bytes: &[u8],
+        mut rest: Option<crate::files::Rest>,
+        deadline: Instant,
+    ) -> Checked<()> {
+        let Connection {
+            socket: stream,
+            claim,
+            ..
+        } = connection;
+        if !self.sockets.attached() {
+            send(TimedSocket(&stream, deadline), bytes, deadline)?;
+            if let Some(rest) = &mut rest {
+                let last = Instant::now() + crate::files::allowance(rest.left());
+                let mut chunk = Vec::new();
+                while rest.next(&mut chunk)? {
+                    let until = last.min(Instant::now() + crate::files::STALL);
+                    send(TimedSocket(&stream, until), &chunk, until)?;
+                }
+            }
+            return end(&stream);
+        }
+        stream.set_nonblocking(true).map_err(|_| "KS_IO")?;
+        cork(&stream, true);
+        let mut left = bytes[push(&stream, bytes)?..].to_vec();
+        // A large file is the host's after its first megabyte.
+        for _ in 0..16 {
+            if !left.is_empty() {
+                break;
+            }
+            let Some(file) = &mut rest else {
+                return end(&stream);
+            };
+            if !file.next(&mut left)? {
+                return end(&stream);
+            }
+            let sent = push(&stream, &left)?;
+            left.drain(..sent);
+        }
+        cork(&stream, false);
+        // Without room it stays here until those furthest behind give way.
+        let mut unsent = crate::sockets::Unsent {
+            stream,
+            claim,
+            bytes: left,
+            rest,
+        };
+        while let Some(back) = self.sockets.reply(unsent) {
+            unsent = back;
+            check(deadline)?;
+            std::thread::sleep(Duration::from_millis(5));
+            let sent = push(&unsent.stream, &unsent.bytes)?;
+            unsent.bytes.drain(..sent);
+        }
+        Ok(())
+    }
+
     fn listener(&mut self) -> Checked<&TcpListener> {
         let addr = self.listen.ok_or(DENIED)?;
         let serve = self.serve;
@@ -908,31 +977,19 @@ impl Host {
         let pending = self.pending.take();
         #[cfg(not(feature = "ide"))]
         let pending = None;
+        let sockets = self.sockets.clone();
         let listener = self.listener()?;
-        // Idle services sleep in accept. Do not charge idle time to a client.
+        // Do not charge idle time to a client.
         let (stream, peer) = if let Some(pair) = pending {
             pair
         } else if serve {
+            sockets.attach(listener, addr.ip().is_loopback(), delimiter)?;
             crate::memory::ready();
             loop {
-                match listener.accept() {
-                    Ok(connection) => break connection,
-                    Err(e)
-                        if matches!(
-                            e.kind(),
-                            io::ErrorKind::Interrupted
-                                | io::ErrorKind::ConnectionAborted
-                                | io::ErrorKind::ConnectionReset
-                        ) =>
-                    {
-                        continue;
-                    }
-                    // A worker that waits for socket events shares this
-                    // listener and keeps it nonblocking.
-                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                        std::thread::sleep(Duration::from_millis(2));
-                    }
-                    Err(_) => return Err("KS_IO"),
+                if let Some(crate::sockets::Next::Http(ready)) =
+                    sockets.next(Duration::from_millis(250), false)
+                {
+                    return self.accepted(ready, false);
                 }
             }
         } else {
@@ -984,6 +1041,7 @@ impl Host {
             socket: stream,
             remainder: Some(remainder),
             http: matches!(&value, Val::Str(head) if http(head)),
+            claim: None,
             head: head.clone(),
             replay: head,
         });
@@ -1001,24 +1059,24 @@ impl Host {
         self.release();
         let serve = self.serve;
         if serve {
-            // The host thread accepts and reads request heads, so this worker
-            // waits on nothing but its own queue: a connection that stalls
-            // before its head is complete costs no worker time.
+            // The host accepts and reads requests, so this worker waits on
+            // nothing but its own queue: a connection that stalls before its
+            // request is complete costs no worker time.
             let sockets = self.sockets.clone();
             if !sockets.attached() {
                 let listener = self.listener()?;
-                sockets.attach(listener, addr.ip().is_loopback())?;
+                sockets.attach(listener, addr.ip().is_loopback(), "\r\n\r\n")?;
             }
             crate::memory::ready();
             return loop {
-                match self.sockets.next(Duration::from_millis(250)) {
+                match self.sockets.next(Duration::from_millis(250), true) {
                     Some(crate::sockets::Next::Socket(id, event)) => {
                         self.current = Some(id);
                         // An event is a request: the usual budget, no more.
                         self.begin();
                         break Ok(event);
                     }
-                    Some(crate::sockets::Next::Http(ready)) => break self.accepted(ready),
+                    Some(crate::sockets::Next::Http(ready)) => break self.accepted(ready, true),
                     None => {}
                 }
             };
@@ -1055,24 +1113,33 @@ impl Host {
         }
     }
 
-    // A connection whose head the host thread has already read.
-    fn accepted(&mut self, ready: crate::sockets::Ready) -> Checked<Val> {
+    // A connection whose request the host has already read. `next` gives the
+    // head again to the library that asks for it.
+    fn accepted(&mut self, ready: crate::sockets::Ready, next: bool) -> Checked<Val> {
         let crate::sockets::Ready {
             stream,
             head,
             remainder,
+            claim,
             ..
         } = ready;
         stream.set_nonblocking(false).map_err(|_| "KS_IO")?;
         self.begin();
+        let again = next.then(|| head.clone());
         self.stream = Some(Connection {
             socket: stream,
             remainder: Some(remainder),
-            http: true,
-            head: Some(head.clone()),
-            replay: Some(head.clone()),
+            http: http(&head),
+            head: again.clone(),
+            replay: again,
+            claim,
         });
-        Ok(crate::sockets::http(Val::Str(head.into())))
+        let head = Val::Str(head.into());
+        Ok(if next {
+            crate::sockets::http(head)
+        } else {
+            head
+        })
     }
 
     // The request ended. One that upgraded a socket and then failed leaves
@@ -1131,6 +1198,10 @@ impl Host {
         let size = usize::try_from(size).map_err(|_| LIMIT)?;
         if size > MAX_BYTES {
             return Err(LIMIT);
+        }
+        // The host has read the body, unless its length was not clear.
+        if pending.len() == size {
+            return Ok(String::from_utf8(pending).map_or(Val::Null, |text| Val::Str(text.into())));
         }
         let mut input = pending
             .as_slice()
@@ -1270,20 +1341,19 @@ pub(crate) fn read_string(
 // A close with unread input can reset the connection on macOS and discard
 // a queued reply. Half-close first, then discard only bytes already available.
 // Never wait for a peer to close or let a sender occupy a worker indefinitely.
-fn finish_reply(mut stream: &TcpStream, deadline: Instant) -> Checked<()> {
+pub(crate) fn end(mut stream: &TcpStream) -> Checked<()> {
     stream
         .shutdown(std::net::Shutdown::Write)
         .map_err(|_| "KS_IO")?;
     stream.set_nonblocking(true).map_err(|_| "KS_IO")?;
     let mut scratch = [0u8; 4096];
     for _ in 0..FRAME / scratch.len() {
-        check(deadline)?;
         match stream.read(&mut scratch) {
             Ok(0) | Err(_) => break,
             Ok(_) => {}
         }
     }
-    check(deadline)
+    Ok(())
 }
 
 fn payload(text: &str) -> Checked<&[u8]> {

@@ -8,7 +8,7 @@ fn serve(per_ip: u64, head: u64) -> (Sockets, std::net::SocketAddr) {
     let address = listener.local_addr().unwrap();
     let sockets = Sockets::default();
     sockets.configure(None, Some(head), Some(per_ip));
-    sockets.attach(&listener, true).unwrap();
+    sockets.attach(&listener, true, "\r\n\r\n").unwrap();
     (sockets, address)
 }
 
@@ -21,7 +21,7 @@ fn connect(address: std::net::SocketAddr) -> TcpStream {
 }
 
 fn ready(sockets: &Sockets, wait: Duration) -> Option<Ready> {
-    match sockets.next(wait) {
+    match sockets.next(wait, true) {
         Some(Next::Http(ready)) => Some(ready),
         _ => None,
     }
@@ -64,20 +64,122 @@ fn a_stalled_head_does_not_hold_up_a_complete_one() {
 }
 
 #[test]
-fn one_address_cannot_hold_every_pending_connection() {
-    let (sockets, address) = serve(3, 5);
+fn one_address_waits_for_its_own_connections_to_end() {
+    let (sockets, address) = serve(3, 1);
     let held: Vec<TcpStream> = (0..3).map(|_| connect(address)).collect();
-    // Give the host thread time to take them.
     std::thread::sleep(Duration::from_millis(100));
+    // The fourth is not refused: it is read once another ends.
     let mut fourth = connect(address);
-    let mut reply = String::new();
-    fourth.read_to_string(&mut reply).unwrap();
-    assert!(reply.starts_with("HTTP/1.1 503"));
+    fourth.write_all(b"GET /4 HTTP/1.1\r\n\r\n").unwrap();
+    assert!(ready(&sockets, Duration::from_millis(200)).is_none());
     drop(held);
-    // Closed connections free their places.
-    std::thread::sleep(Duration::from_millis(100));
-    assert!(sockets.lock().heads.is_empty());
+    let got = ready(&sockets, Duration::from_secs(2)).unwrap();
+    assert!(got.head.starts_with("GET /4"));
+    drop(got);
     assert!(sockets.lock().ips.is_empty());
+}
+
+#[test]
+fn a_full_address_is_answered_after_a_while() {
+    let (sockets, address) = serve(1, 1);
+    let mut first = connect(address);
+    first.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+    let got = ready(&sockets, Duration::from_secs(2)).unwrap();
+    // One waits until its time is up. Beyond four, nobody waits.
+    let mut waiting: Vec<TcpStream> = (0..5).map(|_| connect(address)).collect();
+    let started = Instant::now();
+    for stream in waiting.iter_mut().rev() {
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).unwrap();
+        assert!(reply.starts_with("HTTP/1.1 503"), "{reply}");
+        assert!(reply.contains("\r\nRetry-After: "));
+        if started.elapsed() < Duration::from_millis(500) {
+            continue;
+        }
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+    drop(got);
+    assert!(sockets.lock().parked.is_empty());
+}
+
+#[test]
+fn a_body_is_read_before_a_worker_is_taken() {
+    let (sockets, address) = serve(16, 5);
+    let mut slow = connect(address);
+    slow.write_all(b"POST / HTTP/1.1\r\nContent-Length: 6\r\n\r\nabc")
+        .unwrap();
+    assert!(ready(&sockets, Duration::from_millis(200)).is_none());
+    slow.write_all(b"def").unwrap();
+    let got = ready(&sockets, Duration::from_secs(2)).unwrap();
+    assert_eq!(got.remainder, b"abcdef");
+    // What is not clear, or waits for an answer, is the program's to judge.
+    for head in [
+        "Content-Length: 6\r\nContent-Length: 6",
+        "Content-Length: +6",
+        "Content-Length: 99999999",
+        "Transfer-Encoding: chunked",
+        "Expect: 100-continue\r\nContent-Length: 6",
+    ] {
+        let mut stream = connect(address);
+        write!(stream, "POST / HTTP/1.1\r\n{head}\r\n\r\n").unwrap();
+        let got = ready(&sockets, Duration::from_secs(2)).expect(head);
+        assert_eq!(got.remainder, b"");
+    }
+}
+
+/// A connection the client reads nothing of, ready to be answered.
+fn asked(sockets: &Sockets, address: std::net::SocketAddr) -> (TcpStream, Ready) {
+    let mut client = connect(address);
+    client.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+    let got = ready(sockets, Duration::from_secs(2)).unwrap();
+    got.stream.set_nonblocking(true).unwrap();
+    (client, got)
+}
+
+fn unsent(got: Ready, body: &[u8]) -> Unsent {
+    Unsent {
+        stream: got.stream,
+        claim: got.claim,
+        bytes: body.to_vec(),
+        rest: None,
+    }
+}
+
+#[test]
+fn a_reply_is_sent_without_a_worker_and_keeps_its_place_until_then() {
+    let (sockets, address) = serve(16, 5);
+    let (mut client, got) = asked(&sockets, address);
+    let body = vec![b'x'; 4 << 20];
+    assert!(sockets.reply(unsent(got, &body)).is_none());
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(sockets.lock().ips.len(), 1);
+    let mut read = Vec::new();
+    client.read_to_end(&mut read).unwrap();
+    assert!(read == body);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(sockets.lock().ips.is_empty());
+    assert!(sockets.lock().replies.is_empty());
+}
+
+#[test]
+fn a_client_that_reads_nothing_gives_way_when_there_is_no_room() {
+    let (sockets, address) = serve(16, 5);
+    sockets.lock().limits.share = 6 << 20;
+    let (_first, got) = asked(&sockets, address);
+    let body = vec![b'x'; 4 << 20];
+    assert!(sockets.reply(unsent(got, &body)).is_none());
+    let (_second, got) = asked(&sockets, address);
+    let started = Instant::now();
+    let mut back = sockets.reply(unsent(got, &body));
+    assert!(back.is_some());
+    while let Some(unsent) = back {
+        assert!(started.elapsed() < Duration::from_secs(3));
+        std::thread::sleep(Duration::from_millis(20));
+        back = sockets.reply(unsent);
+    }
+    assert!(started.elapsed() > Duration::from_millis(500));
+    assert_eq!(sockets.lock().replies.len(), 1);
+    assert_eq!(sockets.lock().ips.values().sum::<usize>(), 1);
 }
 
 #[test]
@@ -105,20 +207,15 @@ fn bad_or_oversize_heads_are_dropped() {
 }
 
 #[test]
-fn a_connection_that_was_handed_to_a_worker_stops_counting_as_pending() {
+fn a_connection_keeps_its_place_while_a_worker_has_it() {
     let (sockets, address) = serve(1, 5);
     let mut first = connect(address);
     first.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
     let got = ready(&sockets, Duration::from_secs(2)).unwrap();
-    assert!(sockets.lock().ips.is_empty());
-    // The worker holds it, so the same address may open another.
     let mut second = connect(address);
     second.write_all(b"GET /b HTTP/1.1\r\n\r\n").unwrap();
-    assert!(
-        ready(&sockets, Duration::from_secs(2))
-            .unwrap()
-            .head
-            .contains("/b")
-    );
+    assert!(ready(&sockets, Duration::from_millis(200)).is_none());
     drop(got);
+    let got = ready(&sockets, Duration::from_secs(2)).unwrap();
+    assert!(got.head.contains("/b"));
 }

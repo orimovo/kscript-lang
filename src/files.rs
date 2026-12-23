@@ -7,14 +7,13 @@
 use crate::{
     gc::Shared,
     sha256,
-    system::{TimedSocket, metadata, resolve, send},
+    system::{metadata, resolve},
     values::Val,
 };
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
     io::Read,
-    net::TcpStream,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -24,9 +23,9 @@ const MAX_NAME: usize = 255;
 const MAX_DEPTH: usize = 8;
 const CHUNK: usize = 64 * 1024;
 // A client may stall this long on each frame. Overall it gets one second per
-// MIN_RATE bytes more, never past CEILING: the transfer holds its worker.
-const STALL: Duration = Duration::from_secs(5);
-const MIN_RATE: u64 = 128 * 1024;
+// MIN_RATE bytes more, never past CEILING: the transfer holds its place.
+pub(crate) const STALL: Duration = Duration::from_secs(5);
+pub(crate) const MIN_RATE: u64 = 128 * 1024;
 const CEILING: Duration = Duration::from_secs(30);
 type Checked<T> = Result<T, &'static str>;
 
@@ -125,33 +124,46 @@ impl Files {
     }
 }
 
-// The longest a transfer of this size may hold its worker.
-fn allowance(size: u64) -> Duration {
+// The longest a transfer of this size may take.
+pub(crate) fn allowance(size: u64) -> Duration {
     CEILING.min(STALL + Duration::from_secs(size / MIN_RATE))
 }
 
-/// Writes the head and the file that was stamped. A rewrite seen before the
-/// last frame ends the reply short of its declared length.
-pub fn stream(socket: &TcpStream, head: &[u8], mut file: fs::File, seen: Stamp) -> Checked<()> {
-    let size = seen.0;
-    let limit = Instant::now() + allowance(size);
-    let frame = |bytes: &[u8]| {
-        let until = limit.min(Instant::now() + STALL);
-        send(TimedSocket(socket, until), bytes, until)
-    };
-    frame(head)?;
-    let mut buffer = vec![0; CHUNK];
-    let mut left = size;
-    while left > 0 {
-        let want = left.min(CHUNK as u64) as usize;
-        file.read_exact(&mut buffer[..want]).map_err(|_| "KS_IO")?;
-        left -= want as u64;
-        if left == 0 && stamp(&file.metadata().map_err(|_| "KS_IO")?) != seen {
+/// The part of a file that is not read yet. A rewrite seen before the last
+/// chunk ends the reply short of its declared length.
+pub(crate) struct Rest {
+    file: fs::File,
+    seen: Stamp,
+    left: u64,
+}
+
+impl Rest {
+    pub fn new(file: fs::File, seen: Stamp) -> Self {
+        Rest {
+            file,
+            seen,
+            left: seen.0,
+        }
+    }
+
+    pub fn left(&self) -> u64 {
+        self.left
+    }
+
+    /// Puts the next chunk in `buffer`. False once there is none.
+    pub fn next(&mut self, buffer: &mut Vec<u8>) -> Checked<bool> {
+        if self.left == 0 {
+            return Ok(false);
+        }
+        let want = self.left.min(CHUNK as u64) as usize;
+        buffer.resize(want, 0);
+        self.file.read_exact(buffer).map_err(|_| "KS_IO")?;
+        self.left -= want as u64;
+        if self.left == 0 && stamp(&self.file.metadata().map_err(|_| "KS_IO")?) != self.seen {
             return Err("KS_IO");
         }
-        frame(&buffer[..want])?;
+        Ok(true)
     }
-    Ok(())
 }
 
 fn digest(input: &mut impl Read, size: u64, deadline: Instant) -> Checked<String> {

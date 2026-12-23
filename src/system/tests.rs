@@ -370,7 +370,7 @@ fn finishing_a_reply_does_not_wait_for_the_peer_to_close() {
     server.set_read_timeout(Some(TIMEOUT)).unwrap();
     client.write_all(b"extra").unwrap();
     server.write_all(b"ok").unwrap();
-    finish_reply(&server, Instant::now() + TIMEOUT).unwrap();
+    end(&server).unwrap();
     let mut reply = Vec::new();
     client.read_to_end(&mut reply).unwrap();
     assert_eq!(reply, b"ok");

@@ -207,7 +207,7 @@ pub fn call(receiver: &Val, name: &str, args: &[Val]) -> Result<Val, String> {
                 crate::memory::aside(|| store().remove(id, key));
             } else {
                 // Kept beside the runs, which come first on a small server.
-                let most = MAX_TOTAL.min(crate::memory::cache());
+                let most = MAX_TOTAL.min(crate::memory::part());
                 crate::memory::sent(bytes.capacity());
                 let age = Duration::from_millis(age);
                 let mut store = store();
