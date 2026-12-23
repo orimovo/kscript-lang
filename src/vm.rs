@@ -410,7 +410,6 @@ impl Program {
         // as steps, so creating values in a loop stays within the budget.
         // Charges and fused operations can step over any one value, so poll
         // once the count has passed a threshold.
-        #[cfg(any(feature = "host", feature = "parallel-exec"))]
         let mut next_check = remaining.saturating_sub(1) / 1024 * 1024;
         macro_rules! charge {
             ($cost:expr) => {{
@@ -424,10 +423,10 @@ impl Program {
         }
         while remaining > 0 {
             remaining -= 1;
-            #[cfg(any(feature = "host", feature = "parallel-exec"))]
             if remaining <= next_check {
                 #[cfg(feature = "host")]
                 crate::system::check_deadline()?;
+                output.late()?;
                 #[cfg(feature = "parallel-exec")]
                 if state.cancelled() {
                     return Err("KS_CANCELLED".into());

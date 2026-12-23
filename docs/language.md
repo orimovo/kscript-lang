@@ -881,11 +881,11 @@ A range counts up. A reversed range such as `3..0` is empty, in a loop and as a 
 
 ### Output
 
-`echo` prints one line. The text goes out while the program runs, so there is no limit on how much a program prints.
+`echo` prints one line. The text goes out while the program runs, so there is no limit on how much a program prints. [What that means for a service](security.md#memory-budget).
 
 | Case | What happens |
 | --- | --- |
-| When | The first line goes out at once. Others are gathered and written at 8 KiB, with a line 50 ms after the last write, before any call to the host (a request, a process, a file) and at the end |
+| When | The first line goes out at once. Others are gathered and written at 8 KiB, after 50 ms even while the program computes (checked every 1,024 steps), before any call to the host (a request, a process, a file) and at the end |
 | Failure | What was printed before it is there. The code goes to standard error, with exit code 3. For `kscript FILE` without a terminal that is the JSON document with `diagnostics`. When nothing was printed, that document is the output |
 | Nobody reads any more (`app \| head -1`) | `KS_IO`, which ends the program unless it catches it. A service goes on. At most 256 KiB waits for its reader, and requests wait a second for one that is too slow. Then output is dropped until the reader has caught up. Only what it reads, at 4 MiB a second, earns more time. The same holds for its log on standard error |
 | `--workers` | Every worker prints. A write holds whole lines |

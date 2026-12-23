@@ -527,6 +527,8 @@ struct Table {
     parked: VecDeque<(TcpStream, IpAddr, Time)>,
     replies: Vec<Reply>,
     load: Load,
+    /// When a worker was last asked for, from those that wait for memory.
+    asked: Option<Time>,
     /// Of replies, and of what sockets have to send.
     pressed: [Pressure; 2],
     /// Those that wait for the next part of their file, the memory of the one
@@ -871,9 +873,19 @@ impl Table {
 
     /// Workers that only wait for memory are of more use to whoever waits long
     /// for one.
-    fn press(&self) {
+    fn press(&mut self) {
         let waited = |ready: &Ready| self.now.saturating_sub(ready.since) > BEHIND;
-        crate::memory::press(self.ready.front().is_some_and(waited));
+        if !self.ready.front().is_some_and(waited) {
+            if self.asked.take().is_some() {
+                crate::memory::press(false);
+            }
+        } else if self
+            .asked
+            .is_none_or(|at| self.now.saturating_sub(at) > BEHIND)
+        {
+            // The worker that this frees needs a moment to take it.
+            self.asked = crate::memory::press(true).then_some(self.now);
+        }
     }
 
     /// Turns away whole requests that no worker took in time. The first is the

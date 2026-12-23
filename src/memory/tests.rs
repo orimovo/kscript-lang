@@ -66,6 +66,7 @@ fn pool_of(budget: usize, workers: usize) -> Pool {
         turns: Vec::new(),
         turn: 0,
         stuck: None,
+        pressed: false,
     }
 }
 
@@ -199,28 +200,38 @@ fn stacks_take_a_small_part_of_a_small_budget() {
     }
 }
 
+/// Those that give way when another request waits for a worker.
+fn given(pool: &mut Pool) -> Vec<u64> {
+    pool.pressed = true;
+    (1..=4).filter(|turn| pool.gives_way(*turn)).collect()
+}
+
 #[test]
 fn the_youngest_that_waits_gives_its_worker_away() {
     let mut pool = pool_of(64 * MB, 4);
-    pool.turns = [
-        State::Waits(0),
-        State::Waits(5),
-        State::Waits(0),
-        State::Runs,
-    ]
-    .into_iter()
-    .zip(1..)
-    .map(|(state, turn)| (turn, state))
-    .collect();
-    let given = |pool: &Pool| {
-        (1..=4)
-            .filter(|turn| pool.gives_way(*turn))
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(given(&pool), [3]);
-    pool.turns.remove(2);
-    assert_eq!(given(&pool), [2]);
-    // The oldest is the next that could go on.
-    pool.turns.remove(1);
-    assert!(given(&pool).is_empty());
+    pool.turns = (1..=4).map(|turn| (turn, State::Waits(0))).collect();
+    // One has ended. Whoever looks first is not the youngest for that.
+    pool.turns.remove(0);
+    pool.wake();
+    assert!(pool.wait(3, 0));
+    assert_eq!(given(&mut pool), [4]);
+    // One is enough: nobody is asked again, and not while that one ends.
+    assert!(!pool.pressed);
+    pool.mark(4, State::Leaves);
+    assert!(given(&mut pool).is_empty());
+}
+
+#[test]
+fn a_worker_is_only_asked_for_when_waits_for_memory_hold_them() {
+    let mut pool = pool_of(64 * MB, 4);
+    pool.turns = (1..=4).map(|turn| (turn, State::Waits(0))).collect();
+    pool.mark(1, State::Runs);
+    assert_eq!(given(&mut pool), [4]);
+    // Two at work end by themselves.
+    pool.mark(2, State::Runs);
+    assert!(given(&mut pool).is_empty());
+    // The oldest never has to.
+    let mut pool = pool_of(64 * MB, 2);
+    pool.turns = vec![(1, State::Waits(0)), (2, State::Runs)];
+    assert!(given(&mut pool).is_empty());
 }
