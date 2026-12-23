@@ -31,8 +31,13 @@ pub struct Shared<T, M = ()> {
 #[derive(Debug)]
 struct Object<T> {
     value: T,
-    // Rendered size, kept by index assignment. Zero means unknown.
-    size: Cell<usize>,
+    // Rendered size and how deep the contents nest, at most. Zero means
+    // unknown. A write states the new size or forgets it.
+    size: Cell<u32>,
+    height: Cell<u8>,
+    // The element type a list was checked as, and how many of its first items
+    // hold it. Any write forgets it unless it says what still holds.
+    checked: Cell<(u32, u32)>,
     // Runtime provenance: `TAGGED` on a map a tagged enum's construction or
     // explicit decode produced, or the type of a struct with private fields.
     // Any write clears it. An add-on's `slot` keeps `TAGGED` and `MEMBER`.
@@ -57,6 +62,8 @@ impl<T: Clone> Clone for Object<T> {
         Self {
             value: self.value.clone(),
             size: self.size.clone(),
+            height: self.height.clone(),
+            checked: self.checked.clone(),
             mark: self.mark.clone(),
             written: self.written.clone(),
         }
@@ -69,6 +76,8 @@ impl<T, M: Default> Shared<T, M> {
             value: Rc::new(Object {
                 value,
                 size: Cell::new(0),
+                height: Cell::new(0),
+                checked: Cell::new((0, 0)),
                 mark: Cell::new(0),
                 written: None,
             }),
@@ -94,12 +103,21 @@ impl<T: Clone, M> Shared<T, M> {
         Rc::strong_count(&self.value) > 1
     }
 
-    /// The contents, copied first when another handle also holds them.
+    /// The contents, copied first when another handle also holds them. All
+    /// that was known about them is forgotten.
     pub fn make_mut(&mut self) -> &mut T {
         let object = Rc::make_mut(&mut self.value);
         object.mark.set(0);
+        object.size.set(0);
+        object.checked.set((0, 0));
         object.written = None;
         &mut object.value
+    }
+
+    /// The contents, for the rest of a write `make_mut` began. The caller has
+    /// stated what is known of the result.
+    pub fn contents(&mut self) -> &mut T {
+        &mut Rc::make_mut(&mut self.value).value
     }
 
     /// This map with the provenance mark set, copied first when shared.
@@ -152,8 +170,38 @@ impl<T: Clone, M> Shared<T, M> {
         Rc::ptr_eq(&self.value, &other.value)
     }
 
-    pub fn size(&self) -> &Cell<usize> {
-        &self.value.size
+    /// The rendered size and nesting, once measured: `(0, 0)` until then.
+    pub fn measured(&self) -> (usize, usize) {
+        let object = &self.value;
+        (object.size.get() as usize, object.height.get().into())
+    }
+
+    /// Record what a measurement found, or what a write made of it.
+    pub fn set_measured(&self, size: usize, height: usize) {
+        // Nothing larger than either fits is ever kept.
+        let known = u32::try_from(size).ok().zip(u8::try_from(height).ok());
+        let (size, height) = known.unwrap_or_default();
+        self.value.size.set(size);
+        self.value.height.set(height);
+    }
+
+    /// How many leading items are known to hold this element type.
+    pub fn checked(&self, kind: u32) -> usize {
+        match self.value.checked.get() {
+            (known, count) if known == kind => count as usize,
+            _ => 0,
+        }
+    }
+
+    pub fn set_checked(&self, kind: u32, count: usize) {
+        let count = u32::try_from(count).unwrap_or_default();
+        self.value.checked.set((kind, count));
+    }
+
+    /// The element type and count, to carry over a write that keeps them.
+    pub fn checked_items(&self) -> (u32, usize) {
+        let (kind, count) = self.value.checked.get();
+        (kind, count as usize)
     }
 }
 

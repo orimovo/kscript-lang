@@ -683,6 +683,8 @@ pub(crate) struct Renderer<'a, T> {
     pub(crate) out: &'a mut T,
     pub(crate) remaining: usize,
     pub(crate) overflowed: bool,
+    /// The deepest level reached, counted from the outermost value.
+    pub(crate) deepest: usize,
 }
 
 impl<T: TextOutput> Write for Renderer<'_, T> {
@@ -851,11 +853,17 @@ impl Val {
                 return Err("KS_TYPE".into());
             };
             // Casting an element to its own type returns it unchanged, so a
-            // list that already conforms needs no copy. Lists are immutable.
-            if !inner.contains(['?', '|', '['])
-                && (inner == "any" || items.iter().all(|v| v.ty() == inner))
-            {
+            // list that already conforms needs no copy. Items checked for an
+            // earlier cast are not looked at again.
+            if inner == "any" {
                 return Ok(List(items));
+            }
+            if let Some(kind) = TYPES.iter().position(|t| *t == inner) {
+                let kind = kind as u32 + 1;
+                if items[items.checked(kind)..].iter().all(|v| v.ty() == inner) {
+                    items.set_checked(kind, items.len());
+                    return Ok(List(items));
+                }
             }
             let checked = items
                 .iter()
@@ -939,7 +947,36 @@ impl Val {
     }
 
     pub(crate) fn check_text_limits(&self) -> Result<(), String> {
-        self.append(&mut Discard, LIMIT, Secrets::Count)
+        self.measure(0).map(drop)
+    }
+
+    /// Bytes this value renders to inside `depth` others, and how many levels
+    /// it nests. Refuses one too deep or too large to hold. A list or map
+    /// keeps the answer until it is written to.
+    pub(crate) fn measure(&self, depth: usize) -> Result<(usize, usize), String> {
+        let mut target = Renderer {
+            secrets: Secrets::Count,
+            out: &mut Discard,
+            remaining: MAX_BYTES,
+            overflowed: false,
+            deepest: depth,
+        };
+        self.render(&mut target, depth)?;
+        let (size, height) = (MAX_BYTES - target.remaining, target.deepest - depth);
+        match self {
+            List(xs) => xs.set_measured(size, height),
+            Map(xs) => xs.set_measured(size, height),
+            _ => {}
+        }
+        Ok((size, height))
+    }
+
+    pub(crate) fn measured(&self) -> (usize, usize) {
+        match self {
+            List(xs) => xs.measured(),
+            Map(xs) => xs.measured(),
+            _ => (0, 0),
+        }
     }
 
     pub(crate) fn append_text(
@@ -961,6 +998,7 @@ impl Val {
             out,
             remaining: MAX_BYTES,
             overflowed: false,
+            deepest: 0,
         };
         self.render(&mut target, 0)?;
         if target.overflowed {
@@ -976,6 +1014,15 @@ impl Val {
     ) -> Result<(), String> {
         if depth > 64 {
             return Err(LIMIT.into());
+        }
+        out.deepest = out.deepest.max(depth);
+        if out.secrets == Secrets::Count
+            && let (size @ 1.., height) = self.measured()
+            && depth + height <= 64
+        {
+            out.deepest = out.deepest.max(depth + height);
+            out.remaining = out.remaining.checked_sub(size).ok_or(LIMIT)?;
+            return Ok(());
         }
         match self {
             Str(s) | Uuid(s) | Handle(s) | Email(s) | Path(s) => out.push(s),
@@ -1522,6 +1569,165 @@ impl Val {
             _ => Err("KS_ARGUMENT".into()),
         }
     }
+}
+
+/// Methods that give a changed list or map. Their failures always end the
+/// program, so what they replace can be let go before they run.
+pub(crate) fn updates(name: &str) -> bool {
+    matches!(
+        name,
+        "push" | "prepend" | "insert" | "pop" | "removeAt" | "replaceAt" | "take"
+            | "set" | "merge" | "remove"
+    )
+}
+
+impl Val {
+    pub(crate) fn unshared(&self) -> bool {
+        match self {
+            List(xs) => !xs.is_shared(),
+            Map(xs) => !xs.is_shared(),
+            _ => false,
+        }
+    }
+
+    /// Both are the same list or map, not only equal ones.
+    pub(crate) fn same_object(&self, other: &Self) -> bool {
+        match (self, other) {
+            (List(a), List(b)) => a.same(b),
+            (Map(a), Map(b)) => a.same(b),
+            _ => false,
+        }
+    }
+
+    /// Run a changing method on a list or map that nothing else holds without
+    /// copying it. False leaves the call to the general method, unchanged.
+    pub(crate) fn update(&mut self, name: &str, args: &[Self]) -> Result<bool, String> {
+        if !self.unshared() || !updates(name) {
+            return Ok(false);
+        }
+        let known = self.measure(0)?;
+        match self {
+            List(xs) => update_list(xs, known, name, args),
+            Map(xs) => update_map(xs, known, name, args),
+            _ => Ok(false),
+        }
+    }
+}
+
+// A list renders to the sum of its items plus 2 for each, a map to the sum of
+// its keys and values plus 4 for each. Either renders to 2 when empty.
+fn rendered(sum: usize) -> Result<usize, String> {
+    if sum > MAX_BYTES {
+        return Err(LIMIT.into());
+    }
+    Ok(sum.max(2))
+}
+
+fn at_index(index: i64, len: usize) -> Option<usize> {
+    let at = if index < 0 { index + len as i64 } else { index };
+    usize::try_from(at).ok().filter(|at| *at < len)
+}
+
+fn update_list(
+    xs: &mut Shared<Vec<Val>>,
+    (size, mut height): (usize, usize),
+    name: &str,
+    args: &[Val],
+) -> Result<bool, String> {
+    let len = xs.len();
+    // Which items go, from where, and what takes their place.
+    let (at, gone, added) = match (name, args) {
+        ("push", [] | [_] | [_, _]) => (len, 0, args),
+        ("prepend", [] | [_] | [_, _]) => (0, 0, args),
+        ("insert", [Int(i), _]) => (cut(*i, len), 0, &args[1..]),
+        ("pop", []) => (len.saturating_sub(1), len.min(1), args),
+        ("removeAt", [Int(i)]) => match at_index(*i, len) {
+            Some(at) => (at, 1, &args[1..]),
+            None => (len, 0, &args[1..]),
+        },
+        ("replaceAt", [Int(i), _]) => (at_index(*i, len).ok_or("KS_ARGUMENT")?, 1, &args[1..]),
+        ("take", [Int(n)]) if *n >= 0 => (cut(*n, len), len - cut(*n, len), &args[1..]),
+        _ => return Ok(false),
+    };
+    if len - gone + added.len() > MAX_ITEMS {
+        return Err(LIMIT.into());
+    }
+    let mut sum = if len == 0 { 0 } else { size };
+    for item in added {
+        let (size, levels) = item.measure(1)?;
+        sum += size + 2;
+        height = height.max(levels + 1);
+    }
+    for item in &xs[at..at + gone] {
+        sum -= item.measure(1)?.0 + 2;
+    }
+    let size = rendered(sum)?;
+    let (kind, checked) = xs.checked_items();
+    xs.make_mut()
+        .splice(at..at + gone, added.iter().cloned())
+        .for_each(drop);
+    xs.set_measured(size, height);
+    xs.set_checked(kind, checked.min(at));
+    Ok(true)
+}
+
+fn update_map(
+    xs: &mut Shared<BTreeMap<String, Val>, crate::runtime::Methods>,
+    (size, mut height): (usize, usize),
+    name: &str,
+    args: &[Val],
+) -> Result<bool, String> {
+    if !matches!(
+        (name, args),
+        ("set", [Str(_), _]) | ("merge", [Map(_)]) | ("remove", [Str(_)])
+    ) {
+        return Ok(false);
+    }
+    // As in a copy, no attached method survives.
+    xs.metadata = Default::default();
+    let items = xs.make_mut();
+    let mut sum = if items.is_empty() { 0 } else { size };
+    let mut set = |key: &str, value: &Val| -> Result<(), String> {
+        let mut value = value.clone();
+        let full = items.len() == MAX_ITEMS;
+        let old = items.get_mut(key);
+        // Replacing a hidden entry keeps it hidden.
+        if matches!(old, Some(Hidden(_))) {
+            value = value.hide();
+        }
+        let (size, levels) = value.measure(1)?;
+        height = height.max(levels + 1);
+        sum += size;
+        match old {
+            Some(old) => {
+                sum -= old.measure(1)?.0;
+                *old = value;
+            }
+            None if full => return Err(LIMIT.into()),
+            None => {
+                sum += key.len() + 4;
+                items.insert(key.to_string(), value);
+            }
+        }
+        Ok(())
+    };
+    match args {
+        [Str(key), value] => set(key, value)?,
+        [Map(other)] => {
+            for (key, value) in other.iter() {
+                set(key, value)?;
+            }
+        }
+        [Str(key)] => {
+            if let Some(old) = items.remove(key.as_str()) {
+                sum -= key.len() + 4 + old.measure(1)?.0;
+            }
+        }
+        _ => unreachable!(),
+    }
+    let size = rendered(sum)?;
+    xs.set_measured(size, height);
+    Ok(true)
 }
 
 // Method results use the same caps as literals, ranges and interpolation.

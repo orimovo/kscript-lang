@@ -145,11 +145,42 @@ impl Rule {
         if depth >= 48 {
             return Err("KS_RESOURCE_LIMIT".into());
         }
-        let checked = items
+        // An outermost list keeps how many items it was checked for, so adding
+        // to a checked list checks what was added. Checking a value twice
+        // changes nothing. Deeper lists have less nesting left, and data from
+        // outside is always read in full.
+        let kind = rule_id(item)
+            .filter(|_| depth == 0 && !decode)
+            .and_then(|id| u32::try_from(id).ok()?.checked_mul(2)?.checked_add(64))
+            .map(|kind| kind + u32::from(item.ends_with('?')));
+        let known = kind.map_or(0, |kind| items.checked(kind));
+        let check = |v: &Val| Self::kind(item, v.clone(), rules, depth + 1, decode);
+        let checked = items[known..]
             .iter()
-            .map(|v| Self::kind(item, v.clone(), rules, depth + 1, decode))
+            .map(check)
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(Val::List(Shared::new(checked)))
+        let mut items = items;
+        if known == 0 {
+            items = Shared::new(checked);
+        } else if known < items.len() {
+            // The size follows from what changed, or is measured again later.
+            let mut known_size = Some(items.measured()).filter(|(size, _)| *size != 0);
+            for (old, new) in items[known..].iter().zip(&checked) {
+                known_size = known_size.and_then(|(size, height)| {
+                    let (gone, (added, levels)) = (old.measure(1).ok()?.0, new.measure(1).ok()?);
+                    Some((size - gone + added, height.max(levels + 1)))
+                });
+            }
+            let (size, height) = known_size
+                .filter(|(size, _)| *size <= crate::values::MAX_BYTES)
+                .unwrap_or_default();
+            items.make_mut().splice(known.., checked).for_each(drop);
+            items.set_measured(size, height);
+        }
+        if let Some(kind) = kind {
+            items.set_checked(kind, items.len());
+        }
+        Ok(Val::List(items))
     }
 
     fn validate(
