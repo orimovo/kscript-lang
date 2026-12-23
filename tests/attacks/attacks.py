@@ -515,8 +515,9 @@ def unfinished_bodies_leave_room_for_whole_ones(site):
                 pass  # Not read any further, or turned away.
             held.append(stream)
         started = time.monotonic()
-        assert site.post("/count", body).status == alone
-        assert time.monotonic() - started < 3
+        status = site.post("/count", body).status
+        took = time.monotonic() - started
+        assert status == alone and took < 3, (status, alone, took)
         assert site.serving() < 1
     for stream in held:
         stream.close()

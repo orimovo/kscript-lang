@@ -250,13 +250,17 @@ fn post(address: std::net::SocketAddr, size: usize, short: usize) -> TcpStream {
 fn a_whole_request_does_not_wait_for_unfinished_ones() {
     let (sockets, address) = serve(16, 5);
     sockets.lock().limits.share = 200_000;
-    let mut held: Vec<_> = (0..4).map(|_| post(address, 100_000, 1)).collect();
-    std::thread::sleep(Duration::from_millis(200));
+    // The room is full before the last ones begin, so those are read in turn.
+    let hold = |_| {
+        std::thread::sleep(Duration::from_millis(30));
+        post(address, 100_000, 1)
+    };
+    let mut held: Vec<_> = (0..6).map(hold).collect();
     let started = Instant::now();
     let _whole = post(address, 150_000, 0);
     let got = ready(&sockets, Duration::from_secs(3)).unwrap();
     assert_eq!(got.remainder.len(), 150_000);
-    assert!(started.elapsed() < Duration::from_millis(900));
+    assert!(started.elapsed() < Duration::from_millis(600));
     drop(got);
     // What they sent before buys no time: some leave long before the deadline.
     let mut reply = String::new();
