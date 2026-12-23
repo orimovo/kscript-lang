@@ -208,6 +208,30 @@ fn a_budget_that_cannot_work_is_refused_before_anything_runs() {
     assert_eq!(echoed(&project.run("16MB")), "zq9marker");
 }
 
+/// Each call keeps sixty lists.
+fn endless() -> String {
+    let lists: String = (0..60)
+        .map(|i| format!("    let v{i} = [n, {i}]->map(fn(x) => x + n)\n"))
+        .collect();
+    let kept: String = (0..60)
+        .map(|i| format!("    sum = sum + v{i}[0]\n"))
+        .collect();
+    format!(
+        "fn endless(n: int): int {{\n{lists}    var sum = endless(n + 1)\n{kept}    return sum\n}}\n"
+    )
+}
+
+#[test]
+fn calls_without_end_are_an_error() {
+    let source = format!("{}echo endless(0)\n", endless());
+    let project = Project::new("endless", &source);
+    let mut runs = vec![project.cli(&["run", "main.kscript"])];
+    runs.extend(project.builds().iter().map(|build| start(build, &[])));
+    for output in runs {
+        assert_eq!(code(&output), "KS_RESOURCE_LIMIT");
+    }
+}
+
 #[cfg(feature = "host")]
 mod service {
     use super::*;
@@ -518,6 +542,31 @@ mod service {
             drop(open(&server));
             drop(slow);
             works(&server, &program, "deep/10");
+            assert!(server.0.try_wait().unwrap().is_none());
+        }
+    }
+
+    /// A function with many values takes a large part of the stack each time it
+    /// calls itself. That ends the request, on every worker.
+    #[test]
+    fn calls_without_end_fail_only_their_request() {
+        let site = site("calls");
+        let main = site.0.join("main.kscript");
+        let source = fs::read_to_string(&main).unwrap();
+        let route = "fn answer(path: string, n: int): int {\n";
+        let endless = endless();
+        let endless =
+            format!("{endless}{route}    if path == \"endless\" {{ return endless(n) }}\n");
+        assert!(source.contains(route));
+        fs::write(&main, source.replace(route, &endless)).unwrap();
+        assert!(site.cli(&["lock", "main.kscript"]).status.success());
+        for program in programs(&site) {
+            let mut server = serve(&site, &program, &["--workers", "2"]);
+            for _ in 0..6 {
+                let reply = ask(&server, "endless/1");
+                assert!(reply.starts_with("HTTP/1.1 500 "), "{program:?} {reply}");
+            }
+            works(&server, &program, "small/1");
             assert!(server.0.try_wait().unwrap().is_none());
         }
     }
