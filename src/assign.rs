@@ -120,6 +120,12 @@ impl Val {
                 None => {}
             }
         }
+        // Replacing a hidden entry keeps it hidden, as `set` does. That adds a
+        // level, so it comes before measuring.
+        let value = match removed {
+            Some(Hidden(_)) => value.hide(),
+            _ => value,
+        };
         let (added, levels) = value.charged(keys.len(), cost)?;
         let removed = match removed {
             Some(v) => v.charged(keys.len(), cost)?.0,
@@ -150,7 +156,7 @@ impl Val {
                     if last {
                         let value = value.take().ok_or("KS_STACK")?;
                         match items.get_mut(n) {
-                            Some(slot) => *slot = covered(slot, value),
+                            Some(slot) => *slot = value,
                             None => items.push(value),
                         }
                         break;
@@ -166,10 +172,6 @@ impl Val {
                     let items = xs.contents();
                     if last {
                         let value = value.take().ok_or("KS_STACK")?;
-                        let value = match items.get(&**k) {
-                            Some(old) => covered(old, value),
-                            None => value,
-                        };
                         items.insert(k.to_string(), value);
                         break;
                     }
@@ -181,13 +183,5 @@ impl Val {
             size = 0;
         }
         Ok(())
-    }
-}
-
-// Replacing a hidden entry keeps it hidden, as `set` does.
-fn covered(old: &Val, value: Val) -> Val {
-    match old {
-        Hidden(_) => value.hide(),
-        _ => value,
     }
 }

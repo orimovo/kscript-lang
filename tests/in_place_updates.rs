@@ -197,6 +197,9 @@ fn a_size_that_is_kept_still_stops_at_the_limit() {
         "var m = {a: []}\nvar xs = [big, big]\nfor i in 1..9 { m.a = xs\nxs = xs->push(1)\nm = m->set(\"k{i}\", xs) }",
         "var xs = []\nfor i in 1..80 { xs = [xs]->push(1) }",
         "var xs = []\nfor i in 1..80 { xs = xs->push(xs) }",
+        // A hidden entry adds a level to whatever replaces it.
+        "var a: any = [1->hide()]\nfor i in 0..40 {\na[0] = a\na = a->push(1)\n}",
+        "var m: any = {k: 1->hide()}\nfor i in 0..40 {\nm.k = m\nm = m->set('n', 1)\n}",
     ]
     .iter()
     .enumerate()
