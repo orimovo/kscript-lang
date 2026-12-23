@@ -294,25 +294,25 @@
     }
   },
   "check.constants": {
-    "why": "Unexamined",
+    "why": "Slow only at sizes far beyond real source. The cause is not traced yet",
     "order": {
       "check": 1.73
     }
   },
   "check.enum": {
-    "why": "Unexamined",
+    "why": "Slow only at sizes far beyond real source. The cause is not traced yet",
     "order": {
       "check": 1.39
     }
   },
   "check.match": {
-    "why": "Unexamined",
+    "why": "Slow only at sizes far beyond real source. The cause is not traced yet",
     "order": {
       "check": 1.74
     }
   },
   "check.closures": {
-    "why": "Unexamined",
+    "why": "Slow only at sizes far beyond real source. The cause is not traced yet",
     "order": {
       "check": 1.78
     }
