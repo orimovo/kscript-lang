@@ -12,6 +12,8 @@ import sys
 from tempfile import TemporaryDirectory
 from urllib.parse import unquote, urljoin, urlsplit
 
+import site_versions
+
 ROOT = Path(__file__).resolve().parents[1]
 # Site files the documentation links to. They are copied beside each docs tree
 # so an archived version keeps the styles and fonts it was released with.
@@ -212,7 +214,7 @@ def validate(files):
                 raise ValueError(f"{url}: broken link {target}")
 
 
-def build(root=ROOT, version=None, versions=(), releases=None):
+def build(root=ROOT, version=None, versions=(), releases=None, release_files=None):
     if version and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         raise ValueError("Expected a numeric X.Y.Z version")
     files = {}
@@ -220,10 +222,8 @@ def build(root=ROOT, version=None, versions=(), releases=None):
     render(files, root, versions=known, releases=releases)
     if version:
         render(files, root, version, known, releases=releases)
-    # The release index editors read. Native releases only, oldest first.
-    listed = published(releases)
-    if listed:
-        files["/v/index.json"] = json.dumps({"latest": listed[0], "versions": listed[::-1]}, separators=(",", ":")).encode()
+    if release_files:
+        files.update(site_versions.pages(release_files))
     validate(files)
     return files
 
@@ -266,6 +266,7 @@ if __name__ == "__main__":
     parser.add_argument("--version", help="Also stage a release snapshot at /docs/X.Y.Z/")
     parser.add_argument("--versions-file", help="The previous /docs/versions.json, to keep earlier releases in the picker")
     parser.add_argument("--releases", type=Path, help="The folder tools/site_releases.py wrote, for the releases and download pages")
+    parser.add_argument("--release-files", type=Path, help="The folder tools/site_versions.py wrote, for the files editors read under /v/")
     parser.add_argument("--refresh-lock", action="store_true", help="Update the reviewed site graph before building")
     args = parser.parse_args()
     try:
@@ -275,6 +276,6 @@ if __name__ == "__main__":
         if args.versions_file:
             earlier = [item["version"] for item in json.loads(Path(args.versions_file).read_text())["versions"]
                        if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", item["version"])]
-        write(build(version=args.version, versions=earlier, releases=args.releases), ROOT / "target")
+        write(build(version=args.version, versions=earlier, releases=args.releases, release_files=args.release_files), ROOT / "target")
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         sys.exit(str(error))

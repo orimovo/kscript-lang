@@ -27,7 +27,20 @@ The design uses the original KScript site's artwork, compiled styles, fonts and 
 
 ## Releases and downloads
 
-The releases and download pages show what GitHub lists for the repository. [site_releases.py](../tools/site_releases.py) turns the release list (`--fetch` uses the `gh` CLI, `--input` a saved file) into plain files: `releases.txt`, `files-X.Y.Z.txt` and `notes-X.Y.Z.md`. It checks each tag, file name and note, and builds download links itself from the tag and name. `tools/docs_site.py --releases DIR` hands the folder to `main.kscript`, which renders the notes with `kscript/markdown` (at most 8,000 characters each). The build also writes `/v/index.json` (`latest` and `versions`, oldest first) and the `latest` field of `/docs/versions.json` from the native releases. Without `--releases` both pages still build and say that no release is listed. The documentation workflow fetches the list on every build.
+The releases and download pages show what GitHub lists for the repository. [site_releases.py](../tools/site_releases.py) turns the release list (`--fetch` uses the `gh` CLI, `--input` a saved file) into plain files: `releases.txt`, `files-X.Y.Z.txt` and `notes-X.Y.Z.md`. It checks each tag, file name and note, and builds download links itself from the tag and name. `tools/docs_site.py --releases DIR` hands the folder to `main.kscript`, which renders the notes with `kscript/markdown` (at most 8,000 characters each). The build also writes the `latest` field of `/docs/versions.json` from the native releases. Without `--releases` both pages still build and say that no release is listed. The documentation workflow fetches the list on every build.
+
+### Files for editors
+
+FlowIDE installs KScript from `/v/`. [site_versions.py](../tools/site_versions.py) downloads `SHA256SUMS` and `kscript-ide.vsix` of each release that has the extension, checks one against the other and fails the build on a mismatch. A release needs all six developer archives.
+
+| Address | Answer |
+| --- | --- |
+| `/v/index.json` | `latest` is the newest native version. `versions` also lists the C# ones, so a FlowIDE from before native stays on C#. A newer FlowIDE leaves out versions above `latest` |
+| `/v/X.Y.Z/`, `/v/latest/` | `SHA256SUMS`, `kscript-ide.vsix` (also as `kscript-vscode.vsix`) and `languages/` |
+| `/v/X.Y.Z/kscript-OS-CPU-dev.zip` and the other programs | Redirect to the GitHub release. `/v/latest/` has no programs |
+| `/v/` for C# | The server's own files, unchanged |
+
+To take back a bad release, delete `kscript-ide.vsix` from its GitHub release and build again: the site drops the version and `latest` moves back. While no native release has the extension, the server's own index answers.
 
 ## Relation to `kscript docs`
 

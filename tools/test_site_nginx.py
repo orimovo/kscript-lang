@@ -19,9 +19,11 @@ NGINX = shutil.which("nginx")
 
 SITE = ("index.html", "404.html", "download/index.html", "releases/index.html", "fr/index.html", "fr/404.html",
         "fr/download/index.html", "docs/index.html", "docs/versions.json", "docs/install/index.html",
-        "docs/language/index.html", "docs/guide/index.html", "docs/reference/index.html", "docs/0.13.0/index.html", "v/index.json")
+        "docs/language/index.html", "docs/guide/index.html", "docs/reference/index.html", "docs/0.13.0/index.html", "v/index.json",
+        "v/0.14.0/SHA256SUMS", "v/0.14.0/languages/package.json", "v/latest/SHA256SUMS")
 # The C# folders stay on the server. Nothing may send a reader to them.
-RELEASES = ("v/index.json", "v/latest/SHA256SUMS", "v/0.71.0/SHA256SUMS", "docs/0.12.0/index.html",
+RELEASES = ("v/index.json", "v/latest/SHA256SUMS", "v/latest/kscript-osx-arm64.tar.gz", "v/0.71.0/SHA256SUMS",
+            "v/0.71.0/kscript-osx-arm64.tar.gz", "docs/0.12.0/index.html",
             "docs/0.12.0/guide/index.html", "docs/0.71.0/guide/web.html")
 
 
@@ -136,6 +138,23 @@ class Serve(unittest.TestCase):
         self.assertEqual(self.get("/v/latest/SHA256SUMS")[1]["Cache-Control"], "no-cache")
         status, headers, _ = self.get("/v/9.9.9/SHA256SUMS")
         self.assertEqual((status, headers["Cache-Control"]), (404, "no-cache"))
+
+    def test_native_release_files_and_programs(self):
+        self.assert_serves("/v/0.14.0/SHA256SUMS", "html:v/0.14.0/SHA256SUMS")
+        self.assert_serves("/v/0.14.0/languages/package.json", "html:v/0.14.0/languages/package.json")
+        self.assert_moves("/v/0.14.0", "/v/0.14.0/", 301)
+        self.assertEqual(self.get("/v/0.14.0/")[0], 200)
+        release = "https://github.com/orimovo/kscript-lang/releases/download/v0.14.0/"
+        for name in ("kscript-macos-arm64-dev.zip", "kscript-setup-linux-x64-prod", "kscript-setup-windows-x64-dev.exe"):
+            self.assert_moves("/v/0.14.0/" + name, release + name)
+        # Only a version the site has, and only a release file's name.
+        for path in ("/v/9.9.9/kscript-macos-arm64-dev.zip", "/v/0.14.0/other.zip", "/v/0.14.0/../9.9.9/kscript-macos-arm64-dev.zip"):
+            self.assertEqual(self.get(path)[0], 404, path)
+
+    def test_csharp_files_stay_and_never_mix_with_a_native_latest(self):
+        self.assert_serves("/v/0.71.0/kscript-osx-arm64.tar.gz", "srv:v/0.71.0/kscript-osx-arm64.tar.gz")
+        self.assert_serves("/v/latest/SHA256SUMS", "html:v/latest/SHA256SUMS")
+        self.assertEqual(self.get("/v/latest/kscript-osx-arm64.tar.gz")[0], 404)
 
     def test_languages(self):
         self.assert_moves("/?lang=fr", "/fr/?lang=fr")

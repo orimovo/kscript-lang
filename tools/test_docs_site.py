@@ -177,9 +177,8 @@ class NativeRendering(unittest.TestCase):
                 (data / f"files-{v}.txt").write_text("", encoding="utf-8")
                 (data / f"notes-{v}.md").write_text("A thing\n", encoding="utf-8")
             built = site.build(releases=data)
-        self.assertEqual(json.loads(built["/v/index.json"]), {"latest": "0.13.0", "versions": ["0.2.0", "0.13.0"]})
         self.assertEqual(json.loads(built["/docs/versions.json"])["latest"], "0.13.0")
-        self.assertNotIn("/v/index.json", self.files)
+        self.assertNotIn("/v/index.json", built)
 
 
 if __name__ == "__main__":
