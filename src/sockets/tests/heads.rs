@@ -317,6 +317,7 @@ fn waits(head: &str) -> Ready {
         remainder: Vec::new(),
         claim: None,
         ip: HERE,
+        since: Duration::ZERO,
     }
 }
 
@@ -386,6 +387,7 @@ fn the_last_place_is_given_once() {
             remainder: Vec::new(),
             claim: None,
             ip: HERE,
+            since: Duration::ZERO,
         });
     }
     let now = table.now;
@@ -506,6 +508,111 @@ fn a_file_reply_keeps_room_for_its_next_part() {
     table.replies.clear();
     assert!(table.make_room(1));
     table.reading = 1;
+    assert!(!table.make_room(1));
+}
+
+#[test]
+fn a_whole_request_waits_for_a_worker_only_so_long() {
+    let sockets = Sockets::default();
+    let (mut client, host) = by_hand(&sockets);
+    client.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+    arrived(&host);
+    // Every worker is busy: none asks for it.
+    sockets.lock().admit(host, HERE);
+    pass(&sockets, QUEUED - Duration::from_millis(100));
+    assert_eq!(sockets.lock().ready.len(), 1);
+    assert_eq!(sockets.lock().ips[&HERE], 1);
+    pass(&sockets, Duration::from_millis(200));
+    {
+        let table = sockets.lock();
+        assert!(table.ready.is_empty() && table.ips.is_empty());
+        assert_eq!(table.received(), 0);
+    }
+    let mut reply = String::new();
+    client.read_to_string(&mut reply).unwrap();
+    assert!(reply.starts_with("HTTP/1.1 503"));
+    assert!(reply.contains("\r\nRetry-After: "));
+    // Its place is given back once.
+    pass(&sockets, Duration::from_secs(3));
+    assert!(sockets.lock().ips.is_empty());
+}
+
+#[test]
+fn waiting_and_running_are_counted_apart() {
+    let sockets = Sockets::default();
+    let mut clients = Vec::new();
+    let (first, host) = by_hand(&sockets);
+    clients.push((first, host));
+    clients.push(pair());
+    for (client, host) in &mut clients {
+        client.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+        arrived(host);
+        let copy = host.try_clone().unwrap();
+        sockets.lock().admit(copy, HERE);
+    }
+    // The first waits two seconds, and then keeps its worker for longer than
+    // the second may wait.
+    pass(&sockets, Duration::from_secs(2));
+    let got = ready(&sockets, Duration::ZERO).unwrap();
+    assert_eq!(sockets.lock().load.active, 1);
+    pass(&sockets, QUEUED + Duration::from_secs(1));
+    let load = sockets.lock().load;
+    assert_eq!((load.late, load.busy, load.active), (1, 1, 1));
+    assert_eq!(load.ran, Duration::ZERO);
+    assert!(load.waited > QUEUED && load.waited < QUEUED + Duration::from_secs(1));
+    drop(got);
+    assert!(sockets.lock().ips.is_empty());
+    sockets.lock().rests();
+    let mut table = sockets.lock();
+    let now = table.now;
+    let report = table.load.report(now).unwrap();
+    assert_eq!(report.ran, QUEUED + Duration::from_secs(1));
+    assert_eq!(report.waited, load.waited);
+    // Not again until there is something new, and not for each.
+    assert_eq!(table.load.report(now), None);
+    table.load.late = 1;
+    assert_eq!(table.load.report(now), None);
+    assert!(table.load.report(now + QUEUED).is_some());
+}
+
+#[test]
+fn many_unread_replies_cost_a_worker_little() {
+    let sockets = Sockets::default();
+    let (_client, host) = by_hand(&sockets);
+    let mut table = sockets.lock();
+    table.limits.share = 10_000;
+    let step = Duration::from_millis(5);
+    let begun = table.now;
+    // As the worker does it, one after the other.
+    for _ in 0..20 {
+        while !table.make_room(10_000) {
+            table.clock.advance(step);
+            table.refresh();
+        }
+        let now = table.now;
+        table.replies.push(Reply {
+            stream: host.try_clone().unwrap(),
+            ip: None,
+            bytes: vec![0; 10_000],
+            sent: 0,
+            rest: None,
+            since: now,
+            until: now + DEFAULT_HEAD,
+            progress: now,
+            taken: 0,
+        });
+    }
+    // The first shortage has the usual second.
+    assert!(table.now - begun < BEHIND * 4);
+    assert!(table.now - begun > BEHIND);
+    table.clock.advance(BEHIND * 2);
+    table.refresh();
+    // Later on it is a new one.
+    let now = table.now;
+    (table.replies[0].since, table.replies[0].progress) = (now, now);
+    assert!(!table.make_room(1));
+    table.clock.advance(TURN * 2);
+    table.refresh();
     assert!(!table.make_room(1));
 }
 

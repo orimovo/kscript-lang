@@ -67,6 +67,23 @@ In this repository only [the invoice starter](../src/starters/api/invoice.kscrip
 5. Review `kscript.lock` and development lock changes separately. Prevent new grants, changed providers or new network access from being accepted automatically. Rebuild offline with the reviewed selection, rerun the [full application](plan-integration.md), then compare public payloads and database state.
 6. For database changes add compatible columns and outbox tables first, backfill and verify counts before switching writes. Drain or version old jobs and preserve deduplication keys. Rehearse downgrade with pending messages. Postpone destructive cleanup until the rollback window closes.
 
+## Website switch-over checks
+
+Run these on staging before `kscript.orimovo.co.uk` moves from the C# site to the native one. A failed check holds the switch. The [site workflow](../.github/workflows/docs.yml) has no deployment target yet, so add the staging one first.
+
+| Area | Passes when |
+| --- | --- |
+| Old downloads | Every published `/v/<version>/` file, its `SHA256SUMS`, `/v/latest/` and `/v/index.json` answer with the same bytes as on the C# site |
+| Release history | `/releases` lists the releases from both repositories. Today the native builder reads only `kscript-lang` releases |
+| Versioned docs | Each `/docs/<version>/` and `/docs/versions.json` still answer |
+| Links | Internal links and the addresses the C# site served resolve, directly or by redirect. A missing page returns 404 |
+| Translations | Every published language renders, and the language cookie redirects as before |
+| Interactive features | Everything that runs in the browser works, checked in a real browser |
+| Load | A mixed load on the home, releases, downloads and benchmarks pages answers every request, and the pages still answer afterwards |
+| Rollback | The previous C# deployment can be restored, and has been restored once on staging |
+
+The load check reads real pages and their content. A health route alone can answer while every page fails.
+
 ## Ready for 1.0
 
 Publish a normative grammar, typing and evaluation rules, effect and failure semantics, platform exceptions and a conformance corpus. Version source compatibility, public library APIs, tool JSON, host ABI and executable image formats separately. Define the supported reader/writer pairs and the deprecation window before removing any alias. Require release notes with before/after examples, automated fixes where safe and an explicit list of manual decisions.
