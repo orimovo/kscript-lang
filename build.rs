@@ -106,7 +106,12 @@ const DISCARD: &str = "SECTIONS { /DISCARD/ : { \
 
 fn discard_unwind_tables(out: &std::path::Path) {
     let is = |name: &str, value: &str| env::var(name).is_ok_and(|v| v == value);
-    if is("CARGO_CFG_TARGET_ENV", "musl") && is("PROFILE", "release") {
+    // A glibc build with debug information is for a profiler, which reads them.
+    let unread = is("CARGO_CFG_TARGET_ENV", "musl")
+        || is("CARGO_CFG_TARGET_ENV", "gnu")
+            && is("CARGO_CFG_TARGET_OS", "linux")
+            && is("DEBUG", "false");
+    if unread && is("PROFILE", "release") {
         let script = out.join("discard-unwind.ld");
         std::fs::write(&script, DISCARD).unwrap();
         println!("cargo:rustc-link-arg-bins=-T{}", script.display());
