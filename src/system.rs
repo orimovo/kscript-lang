@@ -483,7 +483,7 @@ fn configure_host(flags: &[String], serve_command: bool, caps: Option<Caps>) -> 
         // The deadline also proves that nothing here can listen.
         let until = host
             .until
-            .filter(|_| crate::caps::valid(&caps))
+            .filter(|_| crate::caps::valid(caps))
             .ok_or(DENIED)?;
         // A step can take long on values this large, so do not wait for one.
         watch(until + OVERRUN)?;

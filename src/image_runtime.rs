@@ -136,9 +136,9 @@ impl Input {
             })
         })?;
         #[cfg(feature = "host")]
-        let caps = match [self.usize()?, self.usize()?, self.usize()?] {
-            [0, 0, 0] => None,
-            caps => Some(caps),
+        let caps = match self.usize()? {
+            0 => None,
+            memory => Some(memory),
         };
         // A mapping flag needs a string base and normalised rule values.
         let mapped = rules.iter().all(|r: &Rule| {

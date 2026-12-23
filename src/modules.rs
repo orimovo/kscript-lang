@@ -269,22 +269,14 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
     digest(source) == expected
 }
 
-// One entry of the root manifest's `workers` object. Memory is always stated,
-// and one of the caps it pays for.
+// One entry of the root manifest's `workers` object: a memory budget, which
+// every other limit of the worker follows from.
 #[cfg(feature = "host")]
 fn caps(limits: &Value) -> Option<crate::caps::Caps> {
-    let fields = limits.as_object().filter(|f| f.len() > 1)?;
-    let mut caps = [crate::values::MAX_ITEMS, crate::values::MAX_BYTES, 0];
-    for (key, value) in fields {
-        let (at, unit) = match key.as_str() {
-            "items" => (0, 1),
-            "textMiB" => (1, 1 << 20),
-            "memoryMiB" => (2, 1 << 20),
-            _ => return None,
-        };
-        caps[at] = usize::try_from(value.as_u64()?).ok()?.checked_mul(unit)?;
-    }
-    crate::caps::valid(&caps).then_some(caps)
+    let fields = limits.as_object().filter(|f| f.len() == 1)?;
+    let size = usize::try_from(fields.get("memoryMiB")?.as_u64()?).ok()?;
+    let memory = size.checked_mul(1 << 20)?;
+    crate::caps::valid(memory).then_some(memory)
 }
 
 /// The raised caps of a program, if the application's own manifest names its

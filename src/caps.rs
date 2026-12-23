@@ -4,11 +4,14 @@
 use crate::values::{MAX_BYTES, MAX_ITEMS};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-/// Items and bytes of one value, then bytes held by all of them.
-pub type Caps = [usize; 3];
+/// The one budget: bytes that all values of a worker may hold together.
+pub type Caps = usize;
 /// No manifest, image or build can ask for more.
-const MOST: Caps = [1 << 23, 64 << 20, 2 << 30];
-const LEAST: Caps = [MAX_ITEMS, MAX_BYTES, 64 << 20];
+const MOST: Caps = 2 << 30;
+const LEAST: Caps = 64 << 20;
+/// What one value may take of any budget.
+const MOST_ITEMS: usize = 1 << 23;
+const MOST_TEXT: usize = 64 << 20;
 const FULL: &str = "KS_MEMORY_LIMIT";
 
 static ITEMS: AtomicUsize = AtomicUsize::new(MAX_ITEMS);
@@ -17,14 +20,16 @@ static BYTES: AtomicUsize = AtomicUsize::new(MAX_BYTES);
 static MEMORY: AtomicUsize = AtomicUsize::new(0);
 static HELD: AtomicUsize = AtomicUsize::new(0);
 
-pub fn valid(caps: &Caps) -> bool {
-    (0..3).all(|i| (LEAST[i]..=MOST[i]).contains(&caps[i]))
+pub fn valid(memory: Caps) -> bool {
+    (LEAST..=MOST).contains(&memory)
 }
 
-pub fn set(caps: Option<Caps>) {
-    let [items, bytes, memory] = caps.unwrap_or([MAX_ITEMS, MAX_BYTES, 0]);
-    ITEMS.store(items, Relaxed);
-    BYTES.store(bytes, Relaxed);
+/// The size of one value follows from the budget. A list slot takes under 32
+/// bytes, and a text leaves room for the copies an operation makes of it.
+pub fn set(memory: Option<Caps>) {
+    let memory = memory.unwrap_or(0);
+    ITEMS.store((memory / 32).clamp(MAX_ITEMS, MOST_ITEMS), Relaxed);
+    BYTES.store((memory / 4).clamp(MAX_BYTES, MOST_TEXT), Relaxed);
     MEMORY.store(memory, Relaxed);
 }
 

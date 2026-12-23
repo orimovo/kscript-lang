@@ -96,7 +96,7 @@ fn echoed(output: &Output) -> String {
 }
 
 fn limits() -> Value {
-    json!({"items": 50_000, "textMiB": 2, "memoryMiB": 64})
+    json!({"memoryMiB": 64})
 }
 
 const ITEMS: &str = "var items: list = []
@@ -139,51 +139,43 @@ fn importing_a_workers_file_raises_nothing() {
 }
 
 #[test]
-fn a_value_one_past_its_limit_is_refused() {
-    let at = |n: usize| format!("let items = 0..{n}\necho items.length\n");
-    let project = Project::new("edge", &at(50_000), limits());
-    assert_eq!(echoed(&project.solve()), "50000");
-    project.write("solve.kscript", &at(50_001));
-    assert_eq!(code(&project.run(&CLOCK)), "KS_VALUE_LIMIT");
+fn the_size_of_one_value_follows_from_the_budget() {
+    let list = |n: usize| format!("echo (0..{n}).length\n");
     let text = |n: usize| format!("echo 'x'->repeat({n}).length\n");
-    project.write("solve.kscript", &text(2 << 20));
-    assert_eq!(echoed(&project.run(&CLOCK)), (2 << 20).to_string());
-    project.write("solve.kscript", &text((2 << 20) + 1));
-    assert_eq!(code(&project.run(&CLOCK)), "KS_VALUE_LIMIT");
+    let project = Project::new("edge", "", Value::Null);
+    // The largest budget meets the compiled ceilings of one value.
+    for (memory, items, bytes) in [(64, 1 << 21, 16 << 20), (2048, 1 << 23, 64 << 20)] {
+        project.limit(json!({"memoryMiB": memory}));
+        for (source, most) in [(&list as &dyn Fn(usize) -> String, items), (&text, bytes)] {
+            project.write("solve.kscript", &source(most));
+            assert_eq!(echoed(&project.solve()), most.to_string());
+            project.write("solve.kscript", &source(most + 1));
+            assert_eq!(code(&project.run(&CLOCK)), "KS_VALUE_LIMIT");
+        }
+    }
 }
 
 #[test]
 fn a_limit_outside_the_compiled_range_is_refused() {
     let project = Project::new("range", "echo 1\n", Value::Null);
-    let most = json!({"items": 8_388_608, "textMiB": 64, "memoryMiB": 2048});
-    let least = json!({"items": 10_000, "textMiB": 1, "memoryMiB": 64});
-    for good in [
-        most,
-        least,
-        json!({"items": 20_000, "memoryMiB": 64}),
-        json!({"textMiB": 2, "memoryMiB": 64}),
-    ] {
-        project.limit(good);
+    for good in [64, 2048] {
+        project.limit(json!({"memoryMiB": good}));
         assert_eq!(echoed(&project.solve()), "1");
     }
     for bad in [
-        json!({"items": 8_388_609, "memoryMiB": 64}),
-        json!({"items": 9_999, "memoryMiB": 64}),
-        json!({"textMiB": 65, "memoryMiB": 64}),
-        json!({"textMiB": 0, "memoryMiB": 64}),
-        json!({"items": 20_000, "memoryMiB": 2049}),
-        json!({"items": 20_000, "memoryMiB": 63}),
-        // Memory is always stated, and never alone.
+        json!({"memoryMiB": 63}),
+        json!({"memoryMiB": 2049}),
+        json!({"memoryMiB": 0}),
+        json!({"memoryMiB": -1}),
+        json!({"memoryMiB": 64.5}),
+        json!({"memoryMiB": "64"}),
+        json!({"memoryMiB": 18_446_744_073_709_551_615u64}),
+        // The budget is the only setting.
+        json!({"memoryMiB": 64, "items": 20_000}),
+        json!({"memoryMiB": 64, "textMiB": 2}),
         json!({"items": 20_000}),
-        json!({"textMiB": 2}),
-        json!({"memoryMiB": 64}),
-        json!({"items": "20000", "memoryMiB": 64}),
-        json!({"items": 20_000.5, "memoryMiB": 64}),
-        json!({"items": -1, "memoryMiB": 64}),
-        json!({"items": 18_446_744_073_709_551_615u64, "memoryMiB": 64}),
-        json!({"textMiB": 18_446_744_073_709_551_615u64, "memoryMiB": 64}),
-        json!({"items": 20_000, "memoryMiB": 64, "steps": 9}),
         json!({}),
+        json!(64),
         json!(true),
     ] {
         project.limit(bad.clone());
@@ -250,19 +242,17 @@ fn raising_a_limit_needs_a_reviewed_lock() {
     let project = Project::new("lock", "echo 1\n", limits());
     assert_eq!(code(&project.run(&CLOCK)), "KS_LOCK_MISSING");
     assert_eq!(echoed(&project.solve()), "1");
-    let mut wider = limits();
-    wider["items"] = json!(60_000);
-    project.limit(wider);
+    project.limit(json!({"memoryMiB": 128}));
     let output = project.run(&CLOCK);
     assert_eq!(code(&output), "KS_LOCK_DRIFT");
     assert_eq!(
         answer(&output)["diagnostics"][0]["grant"],
-        json!(["workers.solve.kscript.items:60000"])
+        json!(["workers.solve.kscript.memoryMiB:128"])
     );
     // Lowering one needs no review, except under --locked.
-    let mut narrower = limits();
-    narrower["items"] = json!(20_000);
-    project.limit(narrower);
+    project.limit(json!({"memoryMiB": 128}));
+    project.lock();
+    project.limit(limits());
     let output = project.run(&["--deadline", "300", "--locked"]);
     assert_eq!(code(&output), "KS_LOCK_DRIFT");
     assert_eq!(echoed(&project.run(&CLOCK)), "1");
@@ -282,7 +272,7 @@ const HOARDS: [(&str, &str); 7] = [
 
 #[test]
 fn memory_is_bounded_whatever_holds_it() {
-    let limits = json!({"items": 8_388_608, "textMiB": 64, "memoryMiB": 64});
+    let limits = limits();
     for (label, step) in HOARDS {
         let source = format!(
             "fn hold(x: any) {{ return fn() => x }}
@@ -296,7 +286,7 @@ let wide = 'a'->repeat(100000)\nlet big = 0..100000\nvar kept: list = []\nfor i 
 // One step builds millions of values, so no check comes between them.
 #[test]
 fn one_operation_cannot_pass_the_memory_bound() {
-    let limits = json!({"items": 8_388_608, "memoryMiB": 128});
+    let limits = json!({"memoryMiB": 128});
     let source = "let rows = (0..2000000)->chunk(1)\necho rows.length\n";
     let project = Project::new("operation", source, limits);
     let output = project.solve();
@@ -315,14 +305,14 @@ for i in 0..400000 {
 }
 echo kept.length + rows.length
 ";
-    let limits = json!({"items": 20_000, "memoryMiB": 64});
+    let limits = limits();
     let project = Project::new("reuse", source, limits);
     assert_eq!(echoed(&project.solve()), "11");
 }
 
 #[test]
 fn step_and_time_budgets_still_apply() {
-    let limits = json!({"items": 400_000, "memoryMiB": 256});
+    let limits = json!({"memoryMiB": 256});
     let project = Project::new("budgets", ITEMS, limits);
     project.lock();
     let output = project.run(&["--deadline", "300", "--steps", "1000"]);

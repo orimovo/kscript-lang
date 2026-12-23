@@ -145,9 +145,7 @@ impl Encoder {
         // Read back only by the host runtime, which alone can raise a cap.
         #[cfg(feature = "host")]
         if hosted(program) {
-            for cap in program.caps.unwrap_or_default() {
-                self.usize(cap)?;
-            }
+            self.usize(program.caps.unwrap_or(0))?;
         }
         (self.0.len() <= LIMIT).then_some(self.0)
     }
