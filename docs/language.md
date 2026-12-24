@@ -277,7 +277,7 @@ This prints `Unit: KS_REFINEMENT health, sitePort`.
 | Rule | Behaviour |
 | --- | --- |
 | Expression | The struct's own fields (composed ones too), `int`, `float`, `string`, `bool` and `null` literals, `== != < <= > >=`, `in [..]` and `not in [..]` with a field on the left and literals in the list, `and`, `or`, `not` and parentheses. A call is `KS_SYNTAX` |
-| Fields | `int`, `float`, `string`, `handle`, `bool` and string enums, optional or `hidden`. Others are `KS_TYPE`. A `private` field is `KS_PRIVATE`: the result would tell another file about it |
+| Fields | `int`, `float`, `string`, `handle`, `bool`, `date`, `datetime`, `duration` and string enums, optional or `hidden`. Others are `KS_TYPE`. A `private` field is `KS_PRIVATE`: the result would tell another file about it |
 | Where it runs | Wherever the struct is checked, constructors, literals and a record [given to a model library](#query-fields) included |
 | Order | After the field rules of the fields it reads. A rule reading a failed field is skipped, the others still run |
 | `null` | `== null` and `!= null` work. Ordering a `null` is unknown, and an unknown rule fails |

@@ -27,8 +27,18 @@ impl Program {
     }
 
     pub fn file(self, name: &str, source: &str) -> Self {
-        fs::write(self.0.join(name), source).unwrap();
+        let path = self.0.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source).unwrap();
         self
+    }
+
+    /// What a command in the folder of the project answers.
+    #[allow(dead_code)]
+    pub fn run(&self, args: &[&str]) -> Value {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kscript"));
+        let output = command.current_dir(&self.0).args(args).output().unwrap();
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"))
     }
 
     pub fn invoke(&self, command: &str, args: &[&str], status: i32) -> Value {

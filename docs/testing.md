@@ -135,6 +135,27 @@ fn testMorning() {
 }
 ```
 
+## Fix the time and the numbers
+
+```kscript test
+fn testReminder() {
+    datetime.fix("2027-02-01T09:00:00Z")
+    let due: date = "2027-01-31"
+    assert(due->isPast())
+
+    datetime.advance(15h)
+    assert(date.today() == "2027-02-02")
+}
+```
+
+| Call | Does |
+| --- | --- |
+| `datetime.fix(at)` | Holds the clock at that moment, for `datetime.now()`, `date.today()` and `uuid.v7()` |
+| `datetime.advance(1h)` | Moves it on |
+| `random.fix("case 1")` of [kscript/random](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-random) | The numbers and IDs repeat for the same text |
+
+They end with the case, also when it fails, and reach the program that [a request](#call-your-app) of the test asks. Outside a `.test.kscript` file they are `KS_TEST_ONLY`. The time of a log line, deadlines and request limits keep the real clock.
+
 ## Test the examples in your docs
 
 An `@example` block above a declaration runs as a test. The file is imported for you under its own name. If the file is `double.kscript`:

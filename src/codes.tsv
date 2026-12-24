@@ -45,6 +45,7 @@ KS_CSS	Stylesheet was not compiled	A .ks.css or .ks.scss file must be well forme
 KS_CSS_UNAVAILABLE	Stylesheet compiler not installed	kscript css needs the separate kscript-css executable built with the css feature.	Install the CLI together with kscript-css and the css feature.
 KS_CURRENCY	Invalid or mismatched currency	Money values must use a known currency code and can be combined only with the same currency.	Use a supported currency code and convert both operands to the same currency first.
 KS_CYCLE	Default needs itself	Making this default runs the function or struct that it is a default of, without a value for it, so it would never end.	Give that call a value, or make the field nullable with null as its default.
+KS_DATE	Invalid date or time	A date is a real day of the years 1 to 9999, and a datetime also needs its offset from UTC.	Write a date such as 2027-01-31, and a datetime such as 2027-01-31T09:00:00Z or 2027-01-31T09:00:00+01:00.
 KS_DEBUG_ENVIRONMENT	Debugging requires a dev or local environment	The debug adapter is only served in the dev or local environment, never in production.	Run kscript debug --env dev.
 KS_DEBUG_HOST	Debug session cannot run host operations	The debug adapter refuses programs that use file, network or other host operations so launch arguments never grant access.	Debug a program that avoids host operations, or run it with kscript run instead of the debugger.
 KS_DEBUG_IO	Debug server input or output failed	The debug adapter talks to the editor over stdin and stdout, and that stream broke.	Restart the debug session from the editor.
@@ -208,6 +209,7 @@ KS_UNREACHABLE	Match arm can never run	An arm or rule match line whose values ea
 KS_UNSUPPORTED	Unsupported operation	Only operations the runtime implements can be executed.	Use only copy to the destination grant without overwrite.
 KS_UNUSED_RESULT	Result is dropped	This call changes nothing by itself. It gives back a new value, and nothing keeps it.	Assign the result, or call the method on a var in a statement of its own.
 KS_UPDATE	Update failed	The update command works only on a managed installation and must verify and install the release.	Reinstall with the official installer, then rerun kscript update.
+KS_URL	Invalid web address	A url needs http, https, ws, wss or ftp, a host, and no name or password. It has at most 8192 characters, and its host only ASCII letters, digits, dashes and dots.	Write the whole address, such as https://example.com/books. Write a host with other letters in its xn-- form.
 KS_USAGE	Invalid command usage	The command was called with arguments it does not accept.	Run kscript help or kscript help COMMAND for usage.
 KS_UTF8	Data is not valid UTF-8	Text reads and process output must be valid UTF-8.	Read binary data as bytes, or fix the source to emit UTF-8.
 KS_UUID	Invalid UUID	A UUID must be 32 hex digits, or the 36-character 8-4-4-4-12 form with dashes.	Pass a valid UUID such as 123e4567-e89b-12d3-a456-426614174000.

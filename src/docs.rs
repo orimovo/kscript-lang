@@ -270,7 +270,8 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                         "hostExchange" | "hostRedisRead" => "connect",
                         "hostService" | "hostServiceRead" | "hostServiceBytes" => "service",
                         "hostProcess" => "exec",
-                        "hostClock" => "clock",
+                        "hostClock" | "hostNow" | "hostUuidSorted" => "clock",
+                        "hostUuid" | "hostEntropy" | "hostRandom" => "random",
                         "hostEnv" => "env",
                         _ => "listen",
                     });

@@ -38,7 +38,11 @@ impl Compiler<'_, '_> {
     pub(super) fn finish_exit(&mut self, exit: Exit) -> Result<()> {
         if self.held && (exit == Exit::Return || self.loops.is_empty()) {
             return Err(err(
-                if exit == Exit::Return { "KS_RETURN" } else { "KS_LOOP" },
+                if exit == Exit::Return {
+                    "KS_RETURN"
+                } else {
+                    "KS_LOOP"
+                },
                 self.at,
                 "Only a match that is its own statement, or the whole value of one, can be left",
             ));

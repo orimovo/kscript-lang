@@ -11,8 +11,8 @@ pub(crate) struct Grants {
     env: BTreeSet<String>,
 }
 
-const NAMES: [&str; 9] = [
-    "read", "write", "connect", "listen", "exec", "service", "clock", "edit", "ask",
+const NAMES: [&str; 10] = [
+    "read", "write", "connect", "listen", "exec", "service", "clock", "edit", "ask", "random",
 ];
 const MAX_ENV: usize = 16;
 
@@ -62,6 +62,14 @@ impl Grants {
 
     pub(crate) fn asks(&self) -> bool {
         self.has("ask")
+    }
+
+    pub(crate) fn tells_time(&self) -> bool {
+        self.has("clock")
+    }
+
+    pub(crate) fn draws(&self) -> bool {
+        self.has("random")
     }
 
     pub(crate) fn reads(&self) -> bool {
@@ -114,7 +122,8 @@ impl Grants {
             // `RIGHTS` asks more of who calls the last two.
             "hostService" | "hostServiceRead" | "hostServiceBytes" | "hostServiceSave"
             | "hostServiceReplace" => &["service"],
-            "hostClock" => &["clock"],
+            "hostClock" | "hostNow" | "hostUuidSorted" => &["clock"],
+            "hostUuid" | "hostEntropy" | "hostRandom" | "hostFixRandom" => &["random"],
             _ => &[],
         }
     }

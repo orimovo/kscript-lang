@@ -340,9 +340,7 @@ fn enclosing_call<'a>(e: &'a Expr, at: usize) -> Option<&'a E> {
         E::Call(target, args) | E::Method(target, _, args, _) => visit(target)
             .or_else(|| args.iter().find_map(arg))
             .or(Some(&e.kind)),
-        E::List(items) | E::Interpolate(items) | E::Several(items) => {
-            items.iter().find_map(visit)
-        }
+        E::List(items) | E::Interpolate(items) | E::Several(items) => items.iter().find_map(visit),
         E::Map(items, _) => items.iter().find_map(|(_, item)| visit(item)),
         E::Throw(Some(item)) | E::Unary(_, item) | E::Property(item, ..) | E::Parallel(item) => {
             visit(item)
@@ -2615,6 +2613,11 @@ fn complete_in(
             }
             target => target,
         };
+        if target.is_none() && *op == "." {
+            for name in compiler::moments::type_calls(receiver) {
+                offer(name, parens);
+            }
+        }
         match target {
             // A behaviour contract exposes only its own methods.
             Some(Site::Kind(_, Some(rule))) if *op == "->" && !rule.contract.is_empty() => {

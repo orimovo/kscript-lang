@@ -1,8 +1,10 @@
 // Checked, pure domain values. Neither backend resolves names or opens sockets.
 use crate::{
+    dates::{self, Moment},
     gc::Shared,
     values::{MAX_BYTES, Text, Val},
     version::Version,
+    web_address,
 };
 use std::{
     cmp::Ordering,
@@ -11,7 +13,9 @@ use std::{
     rc::Rc,
 };
 
-pub const TYPES: &[&str] = &["ip", "cidr", "mac", "port", "semver", "hex", "slug"];
+pub const TYPES: &[&str] = &[
+    "ip", "cidr", "mac", "port", "semver", "hex", "slug", "date", "datetime", "url",
+];
 pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("ip", "in", 1, "bool"),
     ("cidr", "contains", 1, "bool"),
@@ -19,6 +23,16 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("semver", "bump", 1, "semver"),
     ("semver", "compare", 1, "int"),
     ("semver", "satisfies", 1, "bool"),
+    ("date", "isPast", 0, "bool"),
+    ("date", "isToday", 0, "bool"),
+    ("date", "isFuture", 0, "bool"),
+    ("datetime", "isPast", 0, "bool"),
+    ("datetime", "isToday", 0, "bool"),
+    ("datetime", "isFuture", 0, "bool"),
+    ("datetime", "withOffset", 1, "datetime"),
+    ("url", "with", 1, "url"),
+    ("url", "without", 1, "url"),
+    ("url", "join", 1, "url"),
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -30,6 +44,10 @@ pub enum Domain {
     Semver(Rc<Version>),
     Hex(Rc<str>),
     Slug(Rc<str>),
+    /// Days since 1970-01-01.
+    Date(i32),
+    Datetime(Moment),
+    Url(Rc<web_address::Url>),
 }
 
 use Domain::*;
@@ -103,6 +121,9 @@ impl fmt::Display for Domain {
             Port(port) => write!(out, "{port}"),
             Hex(text) | Slug(text) => out.write_str(text),
             Semver(version) => out.write_str(&version.text),
+            Date(day) => dates::write_date(*day, out),
+            Datetime(at) => dates::write_moment(*at, out),
+            Url(url) => out.write_str(url.text()),
         }
     }
 }
@@ -165,6 +186,9 @@ impl Domain {
                 Ok(Slug(s.into()))
             }
             "semver" => Ok(Semver(Rc::new(Version::parse(s)?))),
+            "date" => Ok(Date(dates::parse_date(s)?)),
+            "datetime" => Ok(Datetime(dates::parse_moment(s)?)),
+            "url" => Ok(Url(Rc::new(web_address::Url::parse(s)?))),
             _ => Err("KS_TYPE"),
         }
     }
@@ -186,6 +210,9 @@ impl Domain {
             Hex(_) => "hex",
             Slug(_) => "slug",
             Semver(_) => "semver",
+            Date(_) => "date",
+            Datetime(_) => "datetime",
+            Url(_) => "url",
         }
     }
 
@@ -205,6 +232,10 @@ impl Domain {
             (Mac(a), Mac(b)) => a.cmp(b),
             (Hex(a), Hex(b)) | (Slug(a), Slug(b)) => a.cmp(b),
             (Semver(a), Semver(b)) => a.compare(b),
+            (Date(a), Date(b)) => a.cmp(b),
+            // The same moment, whatever clock it is shown on.
+            (Datetime(a), Datetime(b)) => a.ms.cmp(&b.ms),
+            (Url(a), Url(b)) => a.text().cmp(b.text()),
             _ => return None,
         })
     }
@@ -236,6 +267,8 @@ impl Domain {
             (Semver(v), "major") => Int(v.parts[0]),
             (Semver(v), "minor") => Int(v.parts[1]),
             (Semver(v), "patch") => Int(v.parts[2]),
+            (Date(_) | Datetime(_), _) => return dates::field(self, name),
+            (Url(url), _) => return url.field(name),
             (Semver(v), "prerelease") => Str(v.pre.as_str().into()),
             _ => return Err("KS_FIELD".into()),
         })
@@ -306,6 +339,8 @@ impl Domain {
                 Native(Semver(Rc::new(next)))
             }
             (Semver(v), "satisfies", [Str(range)]) => Bool(v.satisfies(range)?),
+            (value @ (Date(_) | Datetime(_)), ..) => return dates::method(&value, name, args),
+            (Url(url), ..) => return web_address::method(&url, name, args),
             _ => return Err("KS_METHOD".into()),
         })
     }
@@ -357,6 +392,9 @@ pub fn call(receiver: Val, name: &str, args: &[Val]) -> ValueResult {
     // Compiler-owned helpers for loops and callbacks. Source cannot spell them.
     if name.starts_with("#slot") {
         return crate::slots::call(&receiver, name, args);
+    }
+    if let ("#isPast" | "#isToday" | "#isFuture", [now]) = (name, args) {
+        return dates::against(&receiver, name, now);
     }
     if name.starts_with('#') {
         return receiver.internal(name, args);

@@ -169,9 +169,87 @@ echo id.version == 4
 echo id->toString()
 ```
 
-The result is `3f2a8c1e-9b7d-4c2a-8e1f-0a9b8c7d6e5f`. Typed text accepts the compact and dashed forms, optionally prefixed with `urn:uuid:`. Braces may wrap the dashed form. Versions 1–8 require the standard variant. Nil and max report 0 and 15. The catalogue exposes `.version`, `->upper()`, `->startsWith()`, `->endsWith()`, `->includes()`, `->split()` and `->toString()`. Generation, unquoted UUIDs and timestamps remain deferred.
+The result is `3f2a8c1e-9b7d-4c2a-8e1f-0a9b8c7d6e5f`. Typed text accepts the compact and dashed forms, optionally prefixed with `urn:uuid:`. Braces may wrap the dashed form. Versions 1–8 require the standard variant. Nil and max report 0 and 15. The catalogue exposes `.version`, `->upper()`, `->startsWith()`, `->endsWith()`, `->includes()`, `->split()` and `->toString()`. Unquoted UUIDs remain deferred.
+
+### New IDs
+
+```kscript
+let first = uuid.new()      // at random, version 4
+let second = uuid.v7()      // starts with the time, version 7
+let third = uuid.v7()
+echo first == uuid.new()    // false
+echo third > second         // true
+```
+
+Take `uuid.v7()` for the key of a table: new rows go to the end of the index. Each is greater than the one before it, also inside one millisecond. A [test](testing.md#fix-the-time-and-the-numbers) can make both repeat.
 
 One migration edge needs review. The pinned C# parser accepts an extra hyphen in place of a digit in `3F2-8C1E-9B7D-4C2A-8E1F-0A9B8C7D6E5F`. The new parser rejects it with `KS_UUID` to enforce the documented number of hex digits. Request a valid source identifier before migrating that value. The [tests](../tests/native_types.rs) exercise formatting, validation, diagnostics, completion and both backends.
+
+## Dates and times
+
+```kscript
+let due: date = "2027-01-31"
+let start: date = "2026-12-24"
+
+echo due - start               // 5w3d
+echo start + 7d                // 2026-12-31
+echo due > start               // true
+echo "{due.year}, {due.month}, {due.day}"  // 2027, 1, 31
+
+let at: datetime = "2026-12-24T09:12:03+01:00"
+echo at + 1h30m                // 2026-12-24T10:42:03+01:00
+echo at == "2026-12-24T08:12:03Z"  // true
+echo at.date                   // 2026-12-24
+echo at->withOffset(-5h)       // 2026-12-24T03:12:03-05:00
+
+struct Booking {
+    from: date
+    until: date
+    rule until >= from
+}
+echo Booking(from: start, until: due)->toJson()  // {"from":"2026-12-24","until":"2027-01-31"}
+```
+
+| | `date` | `datetime` |
+| --- | --- | --- |
+| Is | A day | A moment, with the offset of the place it was written in |
+| Text | `2026-12-24` | `2026-12-24T09:12:03+01:00`, or `Z`. Milliseconds are written only when there are some |
+| Now | `date.today()` | `datetime.now()`, with the offset of the machine |
+| Members | `year`, `month`, `day` | Those, and `hour`, `minute`, `second`, `millisecond`, `offset`, `date` |
+| `==`, `<` | Compare days | Compare moments, whatever the offset |
+| `+` and `-` | Whole days: `+ 7d`. Other durations are `KS_OPERATOR` | Any duration |
+| Two of them | `due - start` is a duration | The same |
+| Questions | `->isPast()`, `->isToday()`, `->isFuture()` | The same |
+
+A field, a parameter, a form and JSON take the text and check it. These are `KS_DATE`: 31 February, month 13, a datetime without an offset, a second 60, a year outside 0001 to 9999. A `date` and a `datetime` do not compare: use `at.date`.
+
+Your own files read the clock without a right. A [package needs one](security.md#clock-and-environment). Months, patterns, holidays and cron are in [kscript/calendar](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-calendar), other places in [kscript/timezone](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-timezone).
+
+## Web addresses
+
+```kscript
+let page: url = "HTTPS://Example.com:443/books?sort=title#top"
+
+echo page                              // https://example.com/books?sort=title#top
+echo page.host                         // example.com
+echo page.query.sort                   // title
+echo page->with(query: {page: 2})      // https://example.com/books?sort=title&page=2#top
+echo page->with(query: {sort: null})   // https://example.com/books#top
+echo page->without(query, fragment)    // https://example.com/books
+echo page->join("../about")            // https://example.com/about
+```
+
+| | |
+| --- | --- |
+| Schemes | `http`, `https`, `ws`, `wss`, `ftp` |
+| Written in one way | Scheme and host in small letters, no usual port, `..` worked out, `/` for an empty path |
+| Members | `scheme`, `host`, `port`, `path`, `query`, `fragment`, `origin`. `query` is a map, where a name that comes twice has a list |
+| `with(path:, query:, fragment:)` | Changes what you name. In `query`, `null` drops a name and a list writes it more than once |
+| `join(link)` | What a link on that page points to. It stays on the same origin unless you give a whole address |
+| `KS_URL` | A name or password in the address, a space, no host, another scheme, `//other.example` in `join`, over 8 KiB, a host such as `127.1` that only looks like a name |
+| A host with other letters | Write its `xn--` form |
+
+The error does not repeat the address, because it can hold a password. A `url` gives no right to connect.
 
 ## One declaration for every consumer
 
@@ -198,16 +276,15 @@ Every type in this table is implemented. `kscript describe` lists it under `type
 
 [Hidden fields](language.md#hidden-fields) already mask and omit a field such as `password: hidden string`. A built-in `password` type is a follow-up.
 
-None of these exists yet. A binding such as `let d: date = "2026-01-01"` fails with `KS_TYPE`. Keep them out of examples until `kscript describe` reports them. The [language tests](../tests/language.rs) check both rules.
+None of these exists yet. A binding such as `let c: country = "GB"` fails with `KS_TYPE`. Keep them out of examples until `kscript describe` reports them. The [language tests](../tests/language.rs) check both rules.
 
 | Type | Required cases |
 | --- | --- |
 | `regex` | Flags and bounded execution |
 | `password` | Explicit reveal only, redacted logging, debugger previews, traces, serialisation and validation errors |
-| `url`, `domain` | Canonical round trips, equality and hashing |
+| `domain` | Canonical round trips, equality and hashing |
 | `slashPath`, `mime`, `base64` | Platform separators, encoding failures and representation stability |
 | `decimal` | Rounding and overflow |
-| `date`, `datetime` | Time boundaries and normalisation |
 | `color`, `country` | Normalisation and packed representation |
 
 The following extended validator remains a design example.

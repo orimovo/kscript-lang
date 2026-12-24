@@ -11,6 +11,9 @@ enum Kind {
     Text,
     Bool,
     Null,
+    Date,
+    Datetime,
+    Duration,
 }
 
 fn numeric(kind: Kind) -> bool {
@@ -392,10 +395,13 @@ impl Context<'_> {
             "float" => Ok(Kind::Float),
             "string" | "handle" => Ok(Kind::Text),
             "bool" => Ok(Kind::Bool),
+            "date" => Ok(Kind::Date),
+            "datetime" => Ok(Kind::Datetime),
+            "duration" => Ok(Kind::Duration),
             _ => Err(err(
                 "KS_TYPE",
                 at,
-                "A rule reads int, float, string, handle, bool and string enum fields",
+                "A rule reads int, float, string, handle, bool, date, datetime, duration and string enum fields",
             )),
         }
     }

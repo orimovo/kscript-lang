@@ -175,6 +175,8 @@ fn main() {
             "src/problems.rs",
             "src/title.rs",
             "src/currencies.rs",
+            "src/dates.rs",
+            "src/web_address.rs",
             "src/runtime.rs",
             "src/codec.rs",
             "src/assign.rs",

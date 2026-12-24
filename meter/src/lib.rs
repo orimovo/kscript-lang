@@ -356,4 +356,5 @@ mod tests;
 
 // Last, because a generated program carries the text above and adds this file
 // only when it needs it.
+pub mod system;
 pub mod terminal;

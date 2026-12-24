@@ -255,9 +255,9 @@ fn imported_signature_diagnostics_use_the_declaration_file() {
         ("export fn value(x: bogus) => 1", "KS_TYPE", "x"),
         ("export fn value(x: int, x: int) => 1", "KS_DUPLICATE", "x"),
         (
-            "export fn value(x: int = 1 + 1) => x",
+            "export fn value(size: int, y: int = size) => 1",
             "KS_DEFAULT",
-            "1 + 1",
+            "size",
         ),
         (
             "export fn value(): bogus => 1",
@@ -935,9 +935,7 @@ fn types_in_documentation_examples_exist() {
         .iter()
         .map(|t| t.as_str().unwrap())
         .collect();
-    let planned = [
-        "decimal", "date", "datetime", "url", "password", "regex", "color",
-    ];
+    let planned = ["decimal", "domain", "password", "regex", "color"];
     for name in planned {
         assert!(
             !known.contains(&name),

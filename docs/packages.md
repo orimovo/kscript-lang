@@ -140,7 +140,7 @@ A `kscript/` package never takes that list. What it may do through a reviewed ad
 | `"write": true` | [Keep files](security.md#files-from-outside) that a visitor or another server sent, below `--write` |
 | `"edit": true` | The same over a file that is there, below `--edit` |
 
-The same list delegates the [clock and named environment variables](security.md#clock-and-environment), as in `"host":["clock","env:API_KEY"]`. Adding a name needs `kscript lock` again. Run with `--read-env API_KEY`.
+The same list delegates the [clock, random values and named environment variables](security.md#clock-and-environment), as in `"host":["clock","random","env:API_KEY"]`. Adding a name needs `kscript lock` again. Run with `--read-env API_KEY`.
 
 Import it in `main.kscript`.
 

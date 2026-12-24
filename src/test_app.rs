@@ -176,9 +176,13 @@ impl App {
     fn start(root: PathBuf, grants: Vec<String>, locked: bool) -> std::io::Result<Self> {
         let (ask, asked) = channel();
         let (told, ended) = channel();
+        let fixed = crate::fixed::share();
         let thread = thread::Builder::new()
             .stack_size(crate::runtime::STACK)
-            .spawn(move || serve(&root, &grants, locked, &asked, &told))?;
+            .spawn(move || {
+                crate::fixed::follow(fixed);
+                serve(&root, &grants, locked, &asked, &told);
+            })?;
         Ok(Self {
             ask: Some(ask),
             ended,

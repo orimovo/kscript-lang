@@ -75,7 +75,10 @@ fn main_takes_one_too() {
         "fn main(count: int = [1, 2].length, name: string = \"a\" + \"b\") { echo \"{count} {name}\" }",
     );
     program.prints("2 ab");
-    assert_eq!(program.invoke("run", &["--count", "5"], 0)["output"], "5 ab");
+    assert_eq!(
+        program.invoke("run", &["--count", "5"], 0)["output"],
+        "5 ab"
+    );
 }
 
 #[test]
@@ -91,10 +94,22 @@ echo read('{}'->parseJson())->toJson()"#,
 #[test]
 fn what_a_default_cannot_do_is_refused_where_it_is_written() {
     let refused = [
-        ("fn area(w: int, h: int = w + 1): int => w", "KS_DEFAULT", "w"),
+        (
+            "fn area(w: int, h: int = w + 1): int => w",
+            "KS_DEFAULT",
+            "w",
+        ),
         ("fn area(w: int, h: int = w): int => w", "KS_DEFAULT", "w"),
-        ("struct S { a: int, b: int = [a].length }", "KS_DEFAULT", "a"),
-        ("fn f(a: int = throw \"no\"): int => a", "KS_DEFAULT", "throw \"no\""),
+        (
+            "struct S { a: int, b: int = [a].length }",
+            "KS_DEFAULT",
+            "a",
+        ),
+        (
+            "fn f(a: int = throw \"no\"): int => a",
+            "KS_DEFAULT",
+            "throw \"no\"",
+        ),
         ("fn f(a: int = [\"x\"]): int => a", "KS_TYPE", "[\"x\"]"),
         ("fn f(a: list<int> = [\"x\"]): int => 1", "KS_TYPE", "\"x\""),
         ("struct Node { next: Node = Node() }", "KS_CYCLE", "Node()"),
@@ -112,7 +127,11 @@ fn what_a_default_cannot_do_is_refused_where_it_is_written() {
         assert_eq!(found["code"], code, "{source}\n{found}");
         let _ = offending;
     }
-    rejects("fn area(w: int, h: int = w + 1): int => 1", "KS_DEFAULT", "w");
+    rejects(
+        "fn area(w: int, h: int = w + 1): int => 1",
+        "KS_DEFAULT",
+        "w",
+    );
     rejects("struct S { n: S = S() }\necho 1", "KS_CYCLE", "S()");
 }
 

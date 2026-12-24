@@ -20,10 +20,13 @@ mod codec;
 #[cfg(feature = "host")]
 mod connect;
 mod currencies;
+mod dates;
 #[cfg(feature = "host")]
 mod disk;
 mod domain;
 mod email;
+#[cfg(feature = "host")]
+mod entropy;
 #[cfg(feature = "host")]
 mod files;
 mod form;
@@ -50,7 +53,10 @@ mod title;
 mod values;
 mod version;
 mod vm;
+mod web_address;
 mod words;
+#[cfg(feature = "host")]
+mod zone;
 
 mod image_codec;
 use image_codec::instructions;

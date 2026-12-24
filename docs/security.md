@@ -322,14 +322,26 @@ For a new non-`kscript/` package, the application can [delegate specific operati
 | `connect` | `hostExchange`, `hostRedisRead` | One approved network endpoint. `hostRedisRead` sends listed commands only |
 | `exec` | `hostProcess` | One absolute executable |
 | `service` | `hostService`, `hostServiceRead`, `hostServiceBytes`, and `hostServiceSave` and `hostServiceReplace` with `write` and `edit` | Every operation enabled on the chosen provider. `hostServiceRead` sends listed reads only |
-| `clock` | `hostClock` | None. The delegation is the whole grant |
+| `clock` | `hostClock`, `datetime.now()`, `date.today()`, `uuid.v7()` | None. The delegation is the whole grant |
+| `random` | `hostEntropy`, `hostRandom`, `uuid.new()`, and the calls of `kscript/random` | None. The delegation is the whole grant |
 | `env:NAME` | `hostEnv("NAME")` | `--read-env NAME` for each variable |
 
 Each entry with delegated operations can also measure UTF-8 length through `hostByteLength`, look at the terminal through `hostTerminal` and print a line on standard error through `hostPrintError`. Treat delegated packages as trusted with their entire runtime resource. Different packages granted the same operation share the same resource. Avoid granting an interpreter or general command runner. Isolate providers with different privileges. The separate `"service": true` wrapper grant continues to authorise calls through the reviewed service library only. `"write": true` and `"edit": true` are the same for [keeping files](#files-from-outside): they open what a reviewed adapter does and no raw operation.
 
 #### Clock and environment
 
+| Who reads the time or a random value | Needs |
+| --- | --- |
+| A file of the application | Nothing |
+| A package, in its own code | `"clock"` or `"random"` in its `host` list. Without it `KS_GRANT` at the call |
+| A package, in a default such as `at: datetime = datetime.now()` | Whoever leaves the argument out reads it, so the application needs nothing and another package its own right |
+| A program inside another one, with no host | `KS_HOST` |
+
 `hostClock()` returns Unix time in milliseconds as an `int`. It reads the system clock, which can jump.
+
+`hostEntropy(count)` returns 1 to 1,024 random bytes, and `hostRandom(from, to)` a number where each is as likely as the others. Both come from the system: `/dev/urandom`, or the system call on Windows. Where the system gives none the call is `KS_IO`. Nothing stands in for it.
+
+`datetime.now()` carries the offset of the machine. On macOS and Linux it comes from `TZ` or `/etc/localtime`, read once and at most 64 KiB. The program never learns the name of the place. Without either it is UTC.
 
 `hostEnv("NAME")` returns `string?`. It is `null` when the variable is unset. The name must be a literal, so `check` rejects a name the package was not delegated (`KS_GRANT`). One `env:NAME` entry covers one name. Names are 1 to 64 uppercase letters, digits or underscores, starting with a letter, at most 16 per dependency. There is no wildcard or listing. Reviewed adapters get neither operation implicitly.
 

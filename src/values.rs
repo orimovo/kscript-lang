@@ -8,7 +8,7 @@ use std::rc::Rc;
 pub const TYPES: &[&str] = &[
     "int", "float", "bool", "null", "string", "list", "map", "money", "duration", "handle",
     "email", "uuid", "filePath", "ip", "cidr", "mac", "port", "hex", "slug", "semver", "function",
-    "bytes",
+    "bytes", "date", "datetime", "url",
 ];
 
 pub const FIELDS: &[(&str, &str, &str)] = &[
@@ -29,6 +29,25 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
     ("semver", "minor", "int"),
     ("semver", "patch", "int"),
     ("semver", "prerelease", "string"),
+    ("date", "year", "int"),
+    ("date", "month", "int"),
+    ("date", "day", "int"),
+    ("datetime", "year", "int"),
+    ("datetime", "month", "int"),
+    ("datetime", "day", "int"),
+    ("datetime", "hour", "int"),
+    ("datetime", "minute", "int"),
+    ("datetime", "second", "int"),
+    ("datetime", "millisecond", "int"),
+    ("datetime", "offset", "duration"),
+    ("datetime", "date", "date"),
+    ("url", "scheme", "string"),
+    ("url", "host", "string"),
+    ("url", "port", "int"),
+    ("url", "path", "string"),
+    ("url", "query", "map"),
+    ("url", "fragment", "string"),
+    ("url", "origin", "string"),
     ("money", "currency", "string"),
     ("money", "amount", "float"),
     ("duration", "ms", "int"),
@@ -1283,6 +1302,9 @@ impl Val {
                 return Ok(Str(s.into()));
             }
             _ => {}
+        }
+        if let Some(done) = crate::dates::arithmetic(&self, op, &right) {
+            return done;
         }
         match (self, op, right) {
             (Native(Domain::Ip(ip)), "+", Int(n)) | (Int(n), "+", Native(Domain::Ip(ip))) => {

@@ -216,7 +216,7 @@ impl Module {
             Some("kscript/service") => self.service_access,
             Some("kscript/http" | "kscript/socket") => self.listen_access,
             // Only its questions need a right: see `RIGHTS`.
-            Some("kscript/terminal") => true,
+            Some("kscript/terminal" | "kscript/random") => true,
             _ => false,
         }
     }

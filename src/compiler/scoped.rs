@@ -3472,6 +3472,18 @@ impl Context<'_> {
         Ok(())
     }
 
+    /// Refuses a package that reads the clock or the random source itself.
+    pub(super) fn check_value(&self, module: usize, operation: &str, at: Span) -> Result<()> {
+        let right = RIGHTS.iter().find(|right| right.calls.contains(&operation));
+        let caller = &self.modules[module];
+        match right {
+            Some(right) if !self.application(module) && !(right.held)(caller) => {
+                Err(right.refused(caller, at))
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Every body, with its module and spans, in the order of its number.
     fn bodies<'a>(
         &'a self,
@@ -3512,6 +3524,7 @@ impl Context<'_> {
         let mut needed = Needed::default();
         let bodies = self.bodies(sources);
         let mut live = None;
+        self.check_test_values(&bodies)?;
         for (right, needing) in RIGHTS.iter().zip(&mut needed) {
             let calls = |name: &str| right.calls.contains(&name);
             if !self.program.strings.iter().any(|name| calls(name)) {
@@ -3549,6 +3562,28 @@ impl Context<'_> {
             }
         }
         Ok(needed)
+    }
+
+    /// Refuses `random.fix(..)` outside a test, whatever leads to it.
+    fn check_test_values(&self, bodies: &[(usize, &Body, &Vec<Span>)]) -> Result<()> {
+        let fixes =
+            |op: &Op| matches!(*op, Op::Host(k) if &*self.program.strings[k] == "hostFixRandom");
+        let fixing: HashSet<usize> = (0..bodies.len())
+            .filter(|&id| bodies[id].1.ops.iter().any(fixes))
+            .collect();
+        for &(module, body, spans) in bodies {
+            let caller = &self.modules[module];
+            if fixing.is_empty() || crate::modules::is_test_source(&caller.path) {
+                continue;
+            }
+            for (op, &at) in body.ops.iter().zip(spans) {
+                if reached(op).is_some_and(|id| fixing.contains(&id)) {
+                    let message = "Only a test may fix the random values";
+                    return Err(in_module(caller, err("KS_TEST_ONLY", at, message)));
+                }
+            }
+        }
+        Ok(())
     }
 
     // A library can invoke any implementation of a signature that flows
@@ -3650,7 +3685,7 @@ struct Right {
 }
 
 #[cfg(feature = "host")]
-const RIGHTS: [Right; 4] = [
+const RIGHTS: [Right; 6] = [
     // A question in somebody else's name could be for a password.
     Right {
         name: "ask",
@@ -3678,6 +3713,19 @@ const RIGHTS: [Right; 4] = [
         calls: &["hostServiceReplace"],
         held: |module| module.may_edit(),
         refused: "Only the application may replace a file. Its manifest can allow a package to edit",
+    },
+    // A package that knows the time could wait with what it does.
+    Right {
+        name: "clock",
+        calls: &["hostNow", "hostUuidSorted"],
+        held: |module| module.grants.tells_time(),
+        refused: "Only the application may read the clock. Its manifest can allow a package to",
+    },
+    Right {
+        name: "random",
+        calls: &["hostUuid", "hostEntropy", "hostRandom"],
+        held: |module| module.grants.draws(),
+        refused: "Only the application may read random values. Its manifest can allow a package to",
     },
 ];
 

@@ -123,6 +123,8 @@ fn standalone_runtime_sources_match_the_stripped_files() {
         include_str!("problems.rs"),
         include_str!("title.rs"),
         include_str!("currencies.rs"),
+        include_str!("dates.rs"),
+        include_str!("web_address.rs"),
         include_str!("runtime.rs"),
         include_str!("codec.rs"),
         include_str!("assign.rs"),
@@ -136,7 +138,7 @@ fn standalone_runtime_sources_match_the_stripped_files() {
     ]) {
         assert_eq!(*packed, crate::pack_codec::strip(file));
     }
-    assert_eq!(packed.len(), 21);
+    assert_eq!(packed.len(), 23);
 }
 
 /// The operations of service.rs.
@@ -180,6 +182,39 @@ fn calls(program: &Program, name: &str) -> bool {
     ops.any(|op| matches!(*op, Op::Host(k) if program.strings[k].as_ref() == name))
 }
 
+/// Whether the program has a value of one of these types: only a cast, a rule
+/// or a literal makes one.
+fn names_type(program: &Program, names: &[&str]) -> bool {
+    let named = |ty: &str| {
+        ty.split('|').any(|part| {
+            let part = part.trim_start_matches("hidden ");
+            names.contains(&part.trim_end_matches(['?', '[', ']']))
+        })
+    };
+    let rule = |rule: &crate::refinement::Rule| {
+        named(rule.base) || rule.fields.values().any(|ty| named(ty))
+    };
+    program.strings.iter().any(|text| named(text)) || program.rules.iter().any(rule)
+}
+
+/// Whether it reads the moment that it is.
+fn calls_now(program: &Program) -> bool {
+    program
+        .strings
+        .iter()
+        .any(|text| text.as_ref() == "hostNow")
+}
+
+/// The operations of entropy.rs.
+#[cfg(feature = "host")]
+const ENTROPY: [&str; 5] = [
+    "hostNow",
+    "hostUuid",
+    "hostUuidSorted",
+    "hostEntropy",
+    "hostRandom",
+];
+
 fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String> {
     let mut source = String::from(
         "#![deny(unsafe_code)]\n#![allow(unused_imports,unused_variables,unused_mut,dead_code)]\n",
@@ -197,6 +232,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         problems,
         title,
         currencies,
+        dates,
+        web_address,
         runtime,
         codec_source,
         assign,
@@ -207,7 +244,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         meter,
         cycle,
         standalone,
-    ] = <[&str; 21]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
+    ] = <[&str; 23]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
         .expect("the packed runtime sources");
     // A function nothing calls is not written out. The others keep their
     // numbers, which a failure prints.
@@ -236,6 +273,38 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         ("problems", problems),
         ("title", title),
         ("currencies", currencies),
+        (
+            "dates",
+            if names_type(program, &["date", "datetime"]) || calls_now(program) {
+                dates
+            } else {
+                r#"use crate::{domain::Domain, values::Val};
+                #[derive(Clone, Copy, Debug, PartialEq)] pub struct Moment { pub ms: i64, pub offset: i16 }
+                pub fn parse_date(_: &str) -> Result<i32, &'static str> { Err("KS_TYPE") }
+                pub fn parse_moment(_: &str) -> Result<Moment, &'static str> { Err("KS_TYPE") }
+                pub fn write_date(_: i32, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { Ok(()) }
+                pub fn write_moment(_: Moment, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { Ok(()) }
+                pub fn field(_: &Domain, _: &str) -> Result<Val, String> { Err("KS_FIELD".into()) }
+                pub fn method(_: &Domain, _: &str, _: &[Val]) -> Result<Val, String> { Err("KS_METHOD".into()) }
+                pub fn against(_: &Val, _: &str, _: &Val) -> Result<Val, String> { Err("KS_METHOD".into()) }
+                pub fn arithmetic(_: &Val, _: &str, _: &Val) -> Option<Result<Val, String>> { None }"#
+            },
+        ),
+        (
+            "web_address",
+            if names_type(program, &["url"]) {
+                web_address
+            } else {
+                r#"use crate::values::Val;
+                #[derive(Clone, Debug, PartialEq)] pub struct Url;
+                impl Url {
+                    pub fn parse(_: &str) -> Result<Self, &'static str> { Err("KS_TYPE") }
+                    pub fn text(&self) -> &str { "" }
+                    pub fn field(&self, _: &str) -> Result<Val, String> { Err("KS_FIELD".into()) }
+                }
+                pub fn method(_: &Url, _: &str, _: &[Val]) -> Result<Val, String> { Err("KS_METHOD".into()) }"#
+            },
+        ),
         ("values", runtime_source(values)),
         ("runtime", runtime),
         ("words", words),
@@ -250,12 +319,21 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         .iter()
         .any(|name| calls(program, name));
     #[cfg(feature = "host")]
-    let terminal = format!(
-        "{meter}\npub mod terminal {{\n{}\n}}",
-        include_str!("../meter/src/terminal.rs")
-    );
+    let draws = reached()
+        .flat_map(|(_, b)| &b.ops)
+        .any(|op| matches!(*op, Op::Host(k) if ENTROPY.contains(&program.strings[k].as_ref())));
     #[cfg(feature = "host")]
-    let meter = if asks { &terminal } else { meter };
+    let meter = {
+        let mut all = meter.to_owned();
+        let terminal = include_str!("../meter/src/terminal.rs");
+        let system = include_str!("../meter/src/system.rs");
+        for (used, name, code) in [(asks, "terminal", terminal), (draws, "system", system)] {
+            if used {
+                write!(all, "\npub mod {name} {{\n{code}\n}}").unwrap();
+            }
+        }
+        all
+    };
     writeln!(
         source,
         "#[allow(unsafe_code)]\nmod meter {{\n{}\n}}\n#[global_allocator]\nstatic HEAP: meter::Meter = meter::Meter;",
@@ -434,6 +512,19 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub fn screen(_:bool)->crate::values::Val{crate::values::Val::Null}"#
         };
         writeln!(source, "mod asking {{\n{asking}\n}}").unwrap();
+        let entropy = if draws {
+            let zone = runtime_source(include_str!("zone.rs"));
+            writeln!(source, "mod zone {{\n{zone}\n}}").unwrap();
+            runtime_source(include_str!("entropy.rs"))
+        } else {
+            r#"use std::time::{SystemTime, UNIX_EPOCH};
+            pub fn ms()->Result<i64,&'static str>{
+                let since=SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_|"KS_IO")?;
+                i64::try_from(since.as_millis()).map_err(|_|"KS_IO")
+            }
+            pub fn call(_:&str,_:&[crate::values::Val])->Result<crate::values::Val,&'static str>{Err("KS_TYPE")}"#
+        };
+        writeln!(source, "mod entropy {{\n{entropy}\n}}").unwrap();
         let sockets = if uses("hostSocket") || uses("hostReceive") {
             runtime_source(include_str!("sockets.rs"))
         } else {

@@ -43,6 +43,7 @@ mod iteration;
 mod literals;
 mod mappings;
 mod matches;
+pub(crate) mod moments;
 pub(crate) use literals::near_miss;
 mod markup;
 mod nullability;
@@ -3273,9 +3274,9 @@ impl Compiler<'_, '_> {
                 S::Bind { value, .. } | S::Echo(value) | S::Return(Some(value)) => {
                     updates::node(value)
                 }
-                S::Assign { path, op, value, .. } if path.is_empty() && op == "=" => {
-                    updates::node(value)
-                }
+                S::Assign {
+                    path, op, value, ..
+                } if path.is_empty() && op == "=" => updates::node(value),
                 _ => 0,
             };
             #[cfg(feature = "debug")]
@@ -3531,6 +3532,14 @@ impl Compiler<'_, '_> {
         };
         self.emit(instruction);
         let t = match (left, op, right) {
+            ("date", "==" | "!=" | "===" | "!==" | "<" | ">" | "<=" | ">=", "datetime")
+            | ("datetime", "==" | "!=" | "===" | "!==" | "<" | ">" | "<=" | ">=", "date") => {
+                return Err(err(
+                    "KS_OPERATOR",
+                    self.at,
+                    "A date has no time. Compare it with the .date of a datetime",
+                ));
+            }
             (_, "==" | "!=" | "===" | "!==" | "<" | ">" | "<=" | ">=" | "in", _) => "bool",
             ("any", _, _) | (_, _, "any") => "any",
             ("int", ".." | "..=", "int") => "list",
@@ -3550,6 +3559,9 @@ impl Compiler<'_, '_> {
             ("float" | "int", "+" | "-" | "*" | "/" | "%" | "**", "float" | "int") => "float",
             ("ip", "+" | "-", "int") | ("int", "+", "ip") => "ip",
             ("ip", "-", "ip") => "int",
+            ("date" | "datetime", "+" | "-", "duration") => left,
+            ("duration", "+", "date" | "datetime") => right,
+            ("date", "-", "date") | ("datetime", "-", "datetime") => "duration",
             ("money", "+" | "-", "money") => "money",
             ("duration", "+" | "-" | "%", "duration") => "duration",
             ("money", "/", "money") | ("duration", "/", "duration") => "float",
@@ -4277,7 +4289,9 @@ impl Compiler<'_, '_> {
         let kind = match &e.kind {
             E::Match(..) => return self.matched(e, false),
             // Only an arm of a `match` holds one.
-            E::Block(body) => return Ok(self.block_value(body, span(e), false)?.unwrap_or_default()),
+            E::Block(body) => {
+                return Ok(self.block_value(body, span(e), false)?.unwrap_or_default());
+            }
             E::Several(_) => unreachable!("only a pattern has alternatives"),
             E::Throw(value) => {
                 if let Some(value) = value {
@@ -4763,6 +4777,9 @@ impl Compiler<'_, '_> {
                 {
                     return Ok(kind);
                 }
+                if let Some(kind) = self.typed_method(&base, name, args)? {
+                    return Ok(kind);
+                }
                 if matches!(name.as_str(), "get" | "set")
                     && let Some(key) = args.first()
                     && let E::Str(field) = &key.value.kind
@@ -4812,6 +4829,9 @@ impl Compiler<'_, '_> {
                     && self.record_model(id).is_none()
                 {
                     return self.form_call(id, args, e);
+                }
+                if let Some(kind) = self.type_call(target, args)? {
+                    return Ok(kind);
                 }
                 return self.call(target, args);
             }
@@ -4927,6 +4947,10 @@ impl Compiler<'_, '_> {
                     "hostReceiveBytes" => (1, "string?"),
                     "hostByteLength" => (1, "int"),
                     "hostClock" => (0, "int"),
+                    "hostEntropy" => (1, "bytes"),
+                    "hostRandom" => (2, "int"),
+                    // Only a test may call what calls it: see `check_test_values`.
+                    "hostFixRandom" => (1, "null"),
                     "hostEnv" => (1, "string?"),
                     "hostExchange" => (2, "string"),
                     "hostRedisRead" => (1, "string"),

@@ -61,4 +61,12 @@ impl Context<'_> {
 
 /// What a default may ask the host for.
 #[cfg(feature = "host")]
-const DEFAULT_CALLS: [&str; 3] = ["hostClock", "hostEntropy", "hostByteLength"];
+const DEFAULT_CALLS: [&str; 7] = [
+    "hostClock",
+    "hostNow",
+    "hostUuid",
+    "hostUuidSorted",
+    "hostEntropy",
+    "hostRandom",
+    "hostByteLength",
+];

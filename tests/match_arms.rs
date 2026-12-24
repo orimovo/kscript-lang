@@ -158,8 +158,10 @@ fn what_an_arm_learns_ends_with_it() {
     let error = Program::new(&source("any => echo n")).invoke("check", &[], 3);
     assert_eq!(error["code"], "KS_NULLABLE");
     // Every arm leaves, so nothing has to follow.
-    Program::new("fn f(n: int): int { match n { 1 => return 1, any => { return 2 } } }\necho f(1) + f(5)")
-        .prints("3");
+    Program::new(
+        "fn f(n: int): int { match n { 1 => return 1, any => { return 2 } } }\necho f(1) + f(5)",
+    )
+    .prints("3");
 }
 
 #[test]
@@ -171,10 +173,26 @@ fn mistakes_are_found_where_they_are() {
     rejects(&arm("1..=5 => 1\n4 => 3"), "KS_UNREACHABLE", "4");
     rejects(&arm("7..2 => 1"), "KS_UNREACHABLE", "7..2");
     rejects(&arm("1..\"5\" => 1"), "KS_TYPE", "\"5\"");
-    rejects("let n = 'a'\necho match n { 1..5 => 1, any => 2 }", "KS_TYPE", "1..5");
-    rejects("fn f(n: int): int => 1 + match n { 1 => { return 5 } any => 2 }\necho f(1)", "KS_RETURN", "return 5");
-    rejects("for n in 0..2 { echo 1 + match n { 1 => { break } any => 2 } }", "KS_LOOP", "break");
-    rejects("let n = 1\nlet x = match n { 1 => echo 2, any => 2 }", "KS_SYNTAX", "echo");
+    rejects(
+        "let n = 'a'\necho match n { 1..5 => 1, any => 2 }",
+        "KS_TYPE",
+        "1..5",
+    );
+    rejects(
+        "fn f(n: int): int => 1 + match n { 1 => { return 5 } any => 2 }\necho f(1)",
+        "KS_RETURN",
+        "return 5",
+    );
+    rejects(
+        "for n in 0..2 { echo 1 + match n { 1 => { break } any => 2 } }",
+        "KS_LOOP",
+        "break",
+    );
+    rejects(
+        "let n = 1\nlet x = match n { 1 => echo 2, any => 2 }",
+        "KS_SYNTAX",
+        "echo",
+    );
     rejects(
         "enum E { A(n: int), B(n: int) }\nfn f(e: E): int => match e { E.A(n), E.B(_) => 1 }",
         "KS_ARGUMENT",
@@ -184,7 +202,10 @@ fn mistakes_are_found_where_they_are() {
 
 #[test]
 fn the_documented_arms_run() {
-    documented("language.md", "#### Several values, ranges and blocks in an arm");
+    documented(
+        "language.md",
+        "#### Several values, ranges and blocks in an arm",
+    );
 }
 
 #[test]
@@ -193,4 +214,15 @@ fn completion_knows_the_names_of_a_block() {
     let caret = source.find("->tit").unwrap() + 5;
     let found = Program::new(source).invoke("complete", &[&caret.to_string()], 0);
     assert_eq!(found["items"], serde_json::json!(["title()"]));
+}
+
+#[test]
+fn an_arm_updates_a_variable_as_its_own_line_does() {
+    Program::new("var xs = [1]\nmatch 1 { 1 => xs->push(2), any => xs->push(3) }\necho xs")
+        .prints("[1, 2]");
+    rejects(
+        "let xs = [1]\nmatch 1 { 1 => xs->push(2), any => null }",
+        "KS_IMMUTABLE",
+        "xs->push(2)",
+    );
 }

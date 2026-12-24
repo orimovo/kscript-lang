@@ -21,6 +21,7 @@ mod compiler;
 #[cfg(feature = "host")]
 mod connect;
 mod currencies;
+mod dates;
 #[cfg(feature = "debug")]
 mod debug;
 #[cfg(feature = "host")]
@@ -37,9 +38,13 @@ mod email;
 #[cfg(any(feature = "mcp", feature = "lsp"))]
 mod embedded;
 #[cfg(feature = "host")]
+mod entropy;
+#[cfg(feature = "host")]
 mod entry;
 #[cfg(feature = "host")]
 mod files;
+#[cfg(all(feature = "testing", feature = "host"))]
+mod fixed;
 mod form;
 mod frontend;
 mod gc;
@@ -51,6 +56,8 @@ mod host;
 mod image;
 #[cfg(feature = "fast-build")]
 mod image_codec;
+#[cfg(feature = "host")]
+mod zone;
 // Plan step 11 prototype. No build can read or write one yet.
 #[cfg(test)]
 mod ir;
@@ -104,6 +111,7 @@ mod version;
 mod view_html;
 mod views;
 mod vm;
+mod web_address;
 #[cfg(feature = "host")]
 mod web_starter;
 mod words;

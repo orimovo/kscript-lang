@@ -848,7 +848,11 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
         | "hostPrintError" => 1,
         "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => 2,
-        "hostClock" | "hostTerminal" => 0,
+        "hostClock" | "hostTerminal" | "hostNow" | "hostUuid" | "hostUuidSorted" => 0,
+        "hostEntropy" => 1,
+        "hostRandom" => 2,
+        #[cfg(feature = "testing")]
+        "hostFixClock" | "hostMoveClock" | "hostFixRandom" => 1,
         #[cfg(feature = "testing")]
         crate::test_app::CALL => 1,
         _ => return Err(DENIED.into()),
@@ -880,6 +884,11 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             "hostReceive"
                 | "hostByteLength"
                 | "hostClock"
+                | "hostNow"
+                | "hostUuid"
+                | "hostUuidSorted"
+                | "hostEntropy"
+                | "hostRandom"
                 | "hostEnv"
                 | "hostTerminal"
                 | "hostPrintError"
@@ -951,12 +960,12 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             })
         }
         ("hostProcess", _) => Err("KS_TYPE"),
-        ("hostClock", []) => SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .ok()
-            .and_then(|d| i64::try_from(d.as_millis()).ok())
-            .map(Val::Int)
-            .ok_or("KS_IO"),
+        ("hostClock", []) => crate::entropy::ms().map(Val::Int),
+        (
+            "hostNow" | "hostUuid" | "hostUuidSorted" | "hostEntropy" | "hostRandom"
+            | "hostFixClock" | "hostMoveClock" | "hostFixRandom",
+            args,
+        ) => crate::entropy::call(name, args),
         // Read at the call, never at build time. Errors carry codes only.
         ("hostEnv", [Val::Str(name)]) => {
             if !host.env.iter().any(|n| n.as_str() == &**name) {
