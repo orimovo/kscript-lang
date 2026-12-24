@@ -162,7 +162,7 @@ Neither list command creates a directory, modifies a lock or executes a command.
 
 | Command | What it does |
 | --- | --- |
-| `kscript lib add PACKAGE` | Installs the package and every shared package it declares, all or nothing. A package you already have is never changed: it is listed as kept. Prints what still needs your permission and grants nothing |
+| `kscript lib add PACKAGE` | Installs the package and every shared package it declares, all or nothing. A package you already have is never changed: it is listed as kept. A copy whose folder is gone comes back as `kscript.json` pins it. Prints what still needs your permission and grants nothing |
 | `kscript lib remove PACKAGE...` | Removes the declaration, the pin and the folder. A folder that was changed is left and named. Refused with `KS_PACKAGE_CONFLICT` while another installed library needs the package. Prints the grants that went with it and the packages nothing needs any more |
 | `kscript lib why PACKAGE` | Version, grants, the libraries that need it and the [bundles](#decision-one-import-for-several-libraries) that offer it |
 
@@ -588,6 +588,7 @@ export import "kscript/routes" as routes
 | `kscript.lock` | The bundle's file with an `exports` map (member to identity), and for each naming file one edge per member, written as `web.html` |
 | A changed member or bundle | `KS_LOCK_DRIFT`, as for every library |
 | A member named for the first time | The lock refreshes by itself. `--locked` refuses |
+| [A second program](#a-second-program-beside-the-main-one) | It may name the members the main lock lists. Another one is `KS_LOCK_DRIFT` |
 
 `kscript tree FILE --why` shows such an edge with `via` and the bundle. The editor shows the true identity on hover and in completion.
 

@@ -1272,7 +1272,7 @@ fn the_formatter_keeps_a_bundle() {
     let tidy = "/// Escapes text.\nexport import \"acme/html\" as html\nexport import \"acme/view\" as view\n";
     p.main(&tidy.replace(" as ", "   as  "));
     let reply = p.ok(&["fmt", MAIN, "--env", "dev"]);
-    assert_eq!(reply["formatted"], tidy.trim_end(), "{reply}");
+    assert_eq!(reply["formatted"], tidy, "{reply}");
 }
 
 #[cfg(feature = "host")]
