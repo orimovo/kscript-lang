@@ -263,6 +263,9 @@ impl Catalogue {
             }
             let id = format!("kscript/{name}");
             let (raw, entry) = self.package(&id)?;
+            if name == "redis" && !connects(entry) {
+                continue; // From 0.2.0 it asks kscript/service and has no host right of its own.
+            }
             let manifest: Value = serde_json::from_str(raw).map_err(|_| invalid())?;
             let mut hashes = json!({});
             let parts = crate::modules::part_names(&manifest)?;
@@ -289,6 +292,12 @@ impl Catalogue {
     }
 }
 
+/// Whether a source names a host call that needs `connect`.
+#[cfg(all(feature = "ide", feature = "host"))]
+fn connects(source: &str) -> bool {
+    source.contains("hostExchange") || source.contains("hostRedisRead")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -298,6 +307,15 @@ mod tests {
     // A throwaway test key. Never a release key.
     const SEED: [u8; 32] = [7; 32];
     const CATALOGUE: &[u8] = br#"{"schemaVersion":1,"files":{}}"#;
+
+    #[cfg(all(feature = "ide", feature = "host"))]
+    #[test]
+    fn a_redis_library_needs_a_review_only_for_host_calls_of_its_own() {
+        assert!(!connects("import \"kscript/service\" as service\n"));
+        for call in ["hostExchange(a, b)", "hostRedisRead([a])"] {
+            assert!(connects(&format!("export fn f(): string => {call}\n")));
+        }
+    }
 
     fn key_hex(key: &SigningKey) -> String {
         key.verifying_key()

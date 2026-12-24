@@ -21,4 +21,9 @@ Tried with programs of its own: 12 crashes of Redis with `appendfsync always` an
 | `valkey://` and `valkeys://` were refused | `an_address_says_where_and_who` |
 | The systemd unit had no `RestartSec`: systemd gives up on it after five quick ends | Documentation only |
 
+| Found and fixed here | Test |
+| --- | --- |
+| `kscript --verify-libraries` refused every catalogue with the new `kscript/redis`, so the installer and `tools/dist.py` would have too. It has no host call left, so it needs no review | `a_redis_library_needs_a_review_only_for_host_calls_of_its_own` |
+| `tests/connect.rs` expected `kscript/redis` to use `--connect`, and failed on the new package | The same test, which now passes with the pinned and the new catalogue |
+
 A `shared.put` that failed once while the work was built is the documented `limit`: one write pushes out at most about 8,000 values, in a file as in Redis, and a later try succeeds.
