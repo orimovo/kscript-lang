@@ -289,6 +289,15 @@ pub fn check_deadline() -> Checked<()> {
     Ok(())
 }
 
+/// A person started this command and can stop it, so one call may take as long
+/// as the whole run.
+pub(crate) fn attended() {
+    HOST.with_borrow_mut(|host| {
+        let longest = Instant::now() + Duration::from_secs(MAX_RUN_SECONDS);
+        host.deadline = Some(host.until.unwrap_or(longest));
+    });
+}
+
 /// The earliest deadline of this thread, for the threads it joins.
 #[cfg(feature = "parallel-exec")]
 pub(crate) fn deadline() -> Option<Instant> {

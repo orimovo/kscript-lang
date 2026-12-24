@@ -20,13 +20,13 @@ export fn found(): string => models()->map(fn(item: map): string => word(item))-
 export fn sizes(): list<any> => models()->map(fn(item: map): any => item.block.size)
 export fn command(words: list<string>): map {
     if words->first() == "make" {
-        return {text: "made", files: [{path: "data/steps/0009_new.kscript", text: "echo 1\n"}]}
+        return {text: "made", files: [{path: "steps/0009_new.kscript", text: "echo 1\n"}]}
     }
     if words->first() == "outside" {
-        return {text: "made", files: [{path: "../x.kscript", text: "echo 1\n"}]}
+        return {text: "made", files: [{path: "steps/../../x.kscript", text: "echo 1\n"}]}
     }
     if words->first() == "twice" {
-        return {text: "made", files: [{path: "main.kscript", text: "echo 1\n"}]}
+        return {text: "made", files: [{path: "steps/0001_one.kscript", text: "echo 1\n"}]}
     }
     if words->first() == "fail" {
         return {text: "no", exitCode: 4}
@@ -215,7 +215,14 @@ fn a_command_writes_new_files_of_the_project_only() {
     assert_eq!(p.code(&["deck", "outside"]), "KS_COMMAND_RESULT");
     assert!(!p.0.parent().unwrap().join("x.kscript").exists());
     assert_ne!(p.code(&["deck", "twice"]), "");
-    assert_eq!(fs::read_to_string(p.0.join("main.kscript")).unwrap(), MAIN);
+    let first = fs::read_to_string(p.0.join("data/steps/0001_one.kscript")).unwrap();
+    assert_ne!(first, "echo 1\n");
+    let manifest = fs::read_to_string(p.0.join("kscript.json")).unwrap();
+    let moved = manifest.replacen('{', r#"{"paths":{"steps":"other"},"#, 1);
+    p.put("kscript.json", &moved);
+    fs::create_dir(p.0.join("other")).unwrap();
+    p.output(&["deck", "make"]);
+    assert!(p.0.join("other/0009_new.kscript").exists());
 }
 
 #[test]
@@ -247,4 +254,24 @@ fn the_lock_does_not_list_what_a_library_found() {
         }
     }
     assert!(locks > 0);
+}
+
+#[test]
+fn help_lists_the_command_and_asks_the_library() {
+    let p = Project::new("help");
+    p.put("main.kscript", MAIN);
+    let help = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&p.0)
+            .env_remove("KSCRIPT_ENV")
+            .args(args)
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert!(help(&["help"]).contains("acme/deck"));
+    let (code, asked) = p.run(&["help", "deck"]);
+    assert_eq!((code, &asked), (Some(0), &p.run(&["deck", "--help"]).1));
+    assert!(!help(&["help", "build"]).contains("acme/deck"));
+    assert_eq!(p.run(&["help", "nothing"]).0, Some(2));
 }

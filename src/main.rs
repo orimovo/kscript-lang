@@ -970,6 +970,15 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     }
     #[cfg(feature = "host")]
     entry::expand(&mut args)?;
+    // The library knows what its command takes.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if let [help, name] = args.as_slice()
+        && help == "help"
+        && modules::commands::valid(name)
+        && modules::commands::programs().iter().any(|(command, _)| command == name)
+    {
+        args = vec![name.clone(), "--help".to_owned()];
+    }
     if help::show(&args, json_mode)? {
         return Ok(ExitCode::SUCCESS);
     }

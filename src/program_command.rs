@@ -18,7 +18,7 @@ const OPTIONS: [&str; 7] = [
 const FILES: usize = 64;
 
 pub fn run(command: &str, args: &[String], human: bool) -> Result<Option<ExitCode>> {
-    let Some((library, function)) = modules::commands::program(command)? else {
+    let Some(program) = modules::commands::program(command)? else {
         return Ok(None);
     };
     let root = env::current_dir()
@@ -28,11 +28,12 @@ pub fn run(command: &str, args: &[String], human: bool) -> Result<Option<ExitCod
     let (options, words) = split(args)?;
     // The command has the packages of the program, checked by the same lock.
     modules::lock_auto(&modules::load(&entry, true)?, false)?;
-    let graph = modules::load_call(&entry, &library, &function, &words)?;
+    let graph = modules::load_call(&entry, &program.library, &program.function, &words)?;
     let mut compiled = compiler::compile(&graph)?;
     compiled.program.arm_reads();
     compiled.program.lend();
     system::configure(&options).map_err(|code| failure(&code))?;
+    system::attended();
     runtime::printing(runtime::Printing::Held);
     let text = system::run(
         || compiled.program.run_all().map(|(text, _)| text),
@@ -43,7 +44,7 @@ pub fn run(command: &str, args: &[String], human: bool) -> Result<Option<ExitCod
     .map_err(|fault| compiled.report(fault))?;
     let bad = || diagnostic("KS_COMMAND_RESULT", "The library returned no valid result");
     let answer: Value = serde_json::from_str(&text).map_err(|_| bad())?;
-    let written = files(&root, &answer["files"]).ok_or_else(bad)??;
+    let written = files(&root, &program.folders, &answer["files"]).ok_or_else(bad)??;
     let status = match &answer["exitCode"] {
         Value::Null => runtime::exit_code(),
         code => code
@@ -86,9 +87,13 @@ fn split(args: &[String]) -> Result<(Vec<String>, Vec<String>)> {
     Ok((options, words))
 }
 
-/// Writes the new source files the command made, all of them or none. It
-/// cannot change a file that is there.
-fn files(root: &Path, files: &Value) -> Option<Result<Vec<String>>> {
+/// Writes the new source files the command made, all of them or none. They go
+/// to the folders of the library, and cannot change a file that is there.
+fn files(
+    root: &Path,
+    folders: &BTreeMap<String, String>,
+    files: &Value,
+) -> Option<Result<Vec<String>>> {
     let list = match files {
         Value::Null => return Some(Ok(vec![])),
         list => list.as_array().filter(|list| list.len() <= FILES)?,
@@ -97,10 +102,13 @@ fn files(root: &Path, files: &Value) -> Option<Result<Vec<String>>> {
     for file in list {
         let path = file["path"].as_str()?;
         let text = file["text"].as_str()?;
-        if !modules::local_path(path) || !path.ends_with(".kscript") {
+        let (folder, name) = path.split_once('/')?;
+        let dir = folders.get(folder)?;
+        if !modules::local_path(name) || name.contains('/') || !name.ends_with(".kscript") {
             return None;
         }
-        if sources.insert(path.to_owned(), text.to_owned()).is_some() {
+        let path = format!("{dir}/{name}");
+        if sources.insert(path, text.to_owned()).is_some() {
             return None;
         }
     }

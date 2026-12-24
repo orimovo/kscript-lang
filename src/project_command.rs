@@ -86,9 +86,44 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
     Ok(Some(result))
 }
 
-/// The library and the function of a command that runs as a program.
+/// The commands that the libraries of this project run as programs, with their
+/// library. For a listing, so a project that cannot be read has none.
 #[cfg(feature = "host")]
-pub(crate) fn program(command: &str) -> Result<Option<(String, String)>> {
+pub(crate) fn programs() -> Vec<(String, String)> {
+    let names = || -> Result<Vec<_>> {
+        let root = &env::current_dir().map_err(|_| denied())?;
+        let app = Package::load(root.to_owned(), None, PathBuf::new())?;
+        let mut budget = MAX_BYTES;
+        let mut found = vec![];
+        for (library, dep) in &app.dependencies {
+            let Some(path) = &dep.path else {
+                continue;
+            };
+            let manifest = resolve_path(&app, root, path, true)?.join(MANIFEST);
+            let data: Value = serde_json::from_str(&read(&manifest, &mut budget)?)
+                .map_err(|_| manifest_error())?;
+            for (name, spec) in data["commands"].as_object().into_iter().flatten() {
+                if spec["program"].is_string() && valid(name) {
+                    found.push((name.clone(), library.clone()));
+                }
+            }
+        }
+        Ok(found)
+    };
+    names().unwrap_or_default()
+}
+
+/// A command that a library runs as a program.
+#[cfg(feature = "host")]
+pub(crate) struct Program {
+    pub(crate) library: String,
+    pub(crate) function: String,
+    /// Where the project keeps each folder of the library, by its name.
+    pub(crate) folders: BTreeMap<String, String>,
+}
+
+#[cfg(feature = "host")]
+pub(crate) fn program(command: &str) -> Result<Option<Program>> {
     let root = &env::current_dir().map_err(|_| denied())?;
     if !has_manifest(root)? {
         return Ok(None);
@@ -113,7 +148,20 @@ pub(crate) fn program(command: &str) -> Result<Option<(String, String)>> {
         others.extend(found.keys().map(|id| json!({"package":id})));
         return Err(tools_registry::conflict(&others));
     }
-    Ok(Some(program))
+    let (library, function) = program;
+    let path = app.dependencies[&library].path.as_deref();
+    let root = resolve_path(&app, root, path.ok_or_else(manifest_error)?, true)?;
+    let package = Package::load(root, Some(&library), PathBuf::new())?;
+    let folders = package.folders.iter().map(|folder| {
+        let name = folder_name(folder);
+        let dir = app.paths.get(name).unwrap_or(folder);
+        (name.to_owned(), dir.clone())
+    });
+    Ok(Some(Program {
+        folders: folders.collect(),
+        library,
+        function,
+    }))
 }
 
 struct Options<'a> {
