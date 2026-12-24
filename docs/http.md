@@ -57,7 +57,7 @@ The verbs are `get`, `head`, `post`, `put`, `patch`, `delete`, `options`, `any` 
 | --- | --- | --- |
 | A name in the path, such as `id` | The path segment | 404 |
 | A scalar with a default or `?` | The query string | 422 |
-| A struct | A JSON object or URL-encoded form body | 422, or 400 for broken JSON |
+| A struct | A JSON object, or a URL-encoded form [read by the declared types](web.md#forms) | 422, or 400 for broken JSON |
 | `http.Request` | The raw request | |
 | `auth.User` or `oidc.Account` | The signed-in person | 401 |
 
@@ -102,6 +102,8 @@ For a redirect to another site, use `routes.external("https://...")`. List that 
 ## Errors
 
 `throw NotFound "..."` answers 404, `Forbidden` 403 and `Validation` 422. Any other error answers 500 with an empty body. The message is never sent to the client.
+
+`web.refuse("title", "That title is taken")` ends a handler with 422 and names the field. The client gets your words in the JSON, or the person gets [the form back](web.md#show-a-refused-form-again).
 
 ## Guards and groups
 

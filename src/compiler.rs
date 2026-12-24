@@ -3873,7 +3873,7 @@ impl Compiler<'_, '_> {
     }
     /// `T.fromForm(fields)`: a struct read from the text of a form, by the
     /// rules of a typed handler. A failure is a catchable `Type`.
-    fn from_form(&mut self, id: usize, args: &[Arg], call: &Expr) -> Result<String> {
+    fn form_call(&mut self, id: usize, args: &[Arg], call: &Expr) -> Result<String> {
         let [arg] = args else {
             return Err(err(
                 "KS_ARGUMENT",
@@ -5047,7 +5047,7 @@ impl Compiler<'_, '_> {
                     && let Some(id) = self.cx.form_type(self.module, v)?
                     && self.record_model(id).is_none()
                 {
-                    return self.from_form(id, args, e);
+                    return self.form_call(id, args, e);
                 }
                 return self.call(target, args);
             }

@@ -19,6 +19,20 @@ Observation and reproduction command
 Evidence, remaining checks and next owner
 ```
 
+### TYPED-FORMS-1 · Forms read by their types and pages for refused forms · Review owed
+
+24 December · Compiler maintainers · `feat/typed-forms` in both repositories. Files: `src/form.rs`, `src/runtime.rs` (`boundary`, `parse_op`), `src/compiler/scoped/refused.rs`, `src/compiler/scoped/inject.rs` (`body`).
+
+| Change to review | Rule it must keep |
+| --- | --- |
+| `showable` in a failure | Never a `hidden`, `private` or nested field, for unions too. It replaces a list of that name in a thrown failure |
+| `->refused(page)` calls the application | Only after the guards passed, at most once, with no body. A page that fails answers through `fail` |
+| A thrown `Validation` with `errors` becomes a 422 or the page | A `Type` failure in a handler stays a bare 500. Only an entry with an empty `code` shows its own words |
+| The library keeps the decoded texts of a form until the type is checked | They never reach a reply, a log or an error |
+| `boundary` in `src/runtime.rs` | `feat/model-records` and `feat/binary-data` change the same function. The later one rebases |
+
+Reproduce with `cargo test --locked --features host,lsp --test it -- typed_forms:: handler_injection:: component_`. Not reviewed by a second person yet.
+
 ### LOCKS-1 · Second program and failed add · Reviewed, other platforms owed
 
 24 December · Compiler maintainers · `fix/everyday-bugs`. Files: `src/modules.rs` (`lock_covers`, `rights`), `src/commands.rs` (`Made`), `src/main.rs` (`managed_site`).

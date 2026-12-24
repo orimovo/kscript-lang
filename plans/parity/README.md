@@ -21,7 +21,7 @@ A way round does not close a row (decided 24 December). When a library cannot do
 | [Text and lists](text-collections.md) | 109 | 73 | 27 | 9 | 0 | 7 |
 | [Graphs and maths](graphs-math.md) | 70 | 32 | 26 | 12 | 0 | 6 |
 | [Terminal, files and network](terminal-io-net.md) | 76 | 17 | 49 | 10 | 0 | 19 |
-| [Web server and pages](http-web.md) | 134 | 50 | 71 | 13 | 0 | 25 |
+| [Web server and pages](http-web.md) | 134 | 52 | 69 | 13 | 0 | 23 |
 | [Components and styles](components-style.md) | 86 | 37 | 27 | 21 | 1 | 5 |
 | [Sign-in](auth.md) | 85 | 39 | 32 | 14 | 0 | 18 |
 | [Databases and search](data-search.md) | 131 | 48 | 76 | 7 | 0 | 19 |
@@ -32,7 +32,7 @@ A way round does not close a row (decided 24 December). When a library cannot do
 | [Tests, debugging and errors](devtools.md) | 150 | 47 | 68 | 34 | 1 | 23 |
 | [Commands and projects](cli-projects.md) | 198 | 63 | 98 | 36 | 1 | 45 |
 | [Found at the end](critic.md) | 23 | 9 | 6 | 8 | 0 | 3 |
-| **Total** | **1627** | **627** | **754** | **238** | **8** | **265** |
+| **Total** | **1627** | **629** | **752** | **238** | **8** | **263** |
 
 Rows for dates, numbers and money, desktop windows, component looks and defaults in typed literals already include what merged on 24 December, after 0.16.0.
 

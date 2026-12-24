@@ -386,9 +386,9 @@ fn reading_a_form_is_refused_where_it_cannot_work() {
         "KS_PRIVATE",
         "models.Own",
     );
-    let lines = p.lines(&format!(
-        "import './models.kscript' as models {{ Book }}\necho models.Book.fromForm({{pages: \"4\"}}).pages + Book.fromForm({{pages: \"5\"}}).pages"
-    ));
+    let lines = p.lines(
+        "import './models.kscript' as models { Book }\necho models.Book.fromForm({pages: \"4\"}).pages + Book.fromForm({pages: \"5\"}).pages"
+    );
     assert_eq!(lines, ["9"]);
 }
 
