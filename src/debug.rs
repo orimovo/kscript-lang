@@ -6,6 +6,7 @@ mod points;
 mod view;
 mod wire;
 
+use crate::json::json;
 use crate::{
     codes,
     compiler::{self, DebugInfo, Debugging, inspect::Wants},
@@ -17,7 +18,7 @@ use crate::{
 };
 use ask::{Asker, Place, mistake, said};
 use points::Points;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, HashMap},

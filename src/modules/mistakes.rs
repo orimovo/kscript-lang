@@ -7,14 +7,13 @@
 use super::{error, named::Walk, sort_values};
 use crate::{
     Result,
+    json::json,
+    maps::{BTreeMap, BTreeSet},
     naming::{self, Item},
     syntax::{self, Child, E, Expr, Function, S, Stmt, Word},
 };
-use serde_json::{Value, json};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::Path,
-};
+use serde_json::Value;
+use std::path::Path;
 
 /// What one file and one run list. The rest is only counted.
 const FILE: usize = 50;

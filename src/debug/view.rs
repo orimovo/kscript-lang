@@ -5,7 +5,8 @@ use crate::{
     values::Val,
     vm::{Frame, Live},
 };
-use serde_json::{Value, json};
+use crate::json::json;
+use serde_json::Value;
 
 pub(super) struct Pause<'a> {
     // Suspended callers point at the instruction after Call.

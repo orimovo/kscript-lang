@@ -1,15 +1,18 @@
 // Shared by the VM and generated programs. As with the copy prototype, roots
 // must be trusted and stationary. Path checks cannot prevent concurrent swaps.
-use crate::values::{MAX_BYTES, Val};
+use crate::{
+    gc::Shared,
+    values::{MAX_BYTES, Val},
+};
 use std::{
     cell::RefCell,
     collections::BTreeMap,
     fs,
-    io::{self, Read, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, OnceLock, mpsc},
-    time::{Duration, Instant},
+    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, mpsc},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const FRAME: usize = 64 * 1024;
@@ -23,7 +26,8 @@ const MAX_PROCESS_MS: u64 = MAX_RUN_SECONDS * 1000;
 // The largest step budget an operator can set.
 const MAX_RUN_STEPS: u64 = 4_000_000_000;
 const DENIED: &str = "KS_GRANT";
-// A helper thread was told to stop. No program sees this.
+// A helper thread was told to stop, or this run ends here and another begins
+// once all of its request is in. No program sees this.
 const STOPPED: &str = "KS_CANCELLED";
 const LIMIT: &str = "KS_VALUE_LIMIT";
 const MISSING: &str = "KS_FILE_MISSING";
@@ -35,22 +39,31 @@ pub(crate) const FRAMES: (&str, &str) = ("KSCRIPT_STDIN", "frames");
 /// The reads outside this process that a `parallel` block may start early.
 /// Each is a listed read of the compiler, and the only host operations a
 /// helper thread can call besides measuring text.
-pub(crate) const AHEAD: [&str; 3] = ["hostRead", "hostServiceRead", "hostRedisRead"];
+pub(crate) const AHEAD: [&str; 4] = [
+    "hostRead",
+    "hostReadBytes",
+    "hostServiceRead",
+    "hostRedisRead",
+];
 
 /// What such a read returns, in a form that can cross threads.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Reply {
     Text(String),
-    /// A provider's error code, empty for none, and its values.
-    Provider(String, Vec<String>),
+    Bytes(Vec<u8>),
+    /// A provider's error code, empty for none, its values, and the bytes
+    /// behind them.
+    Provider(String, Vec<String>, Option<Vec<u8>>),
 }
 
 impl Reply {
     pub(crate) fn size(&self) -> usize {
         match self {
             Reply::Text(text) => text.len(),
-            Reply::Provider(code, values) => {
-                code.len() + values.iter().map(String::len).sum::<usize>()
+            Reply::Bytes(bytes) => bytes.len(),
+            Reply::Provider(code, values, data) => {
+                let text = values.iter().map(String::len).sum::<usize>();
+                code.len() + text + data.as_ref().map_or(0, Vec::len)
             }
         }
     }
@@ -58,13 +71,18 @@ impl Reply {
     pub(crate) fn value(self) -> Val {
         match self {
             Reply::Text(text) => Val::Str(text.into()),
-            Reply::Provider(code, values) => {
+            Reply::Bytes(bytes) => Val::Bytes(bytes.into()),
+            Reply::Provider(code, values, data) => {
                 let values = values.into_iter().map(|v| Val::Str(v.into())).collect();
-                Val::Map(crate::gc::Shared::new(BTreeMap::from([
+                let mut fields = BTreeMap::from([
                     ("ok".into(), Val::Bool(code.is_empty())),
                     ("code".into(), Val::Str(code.into())),
-                    ("values".into(), Val::List(crate::gc::Shared::new(values))),
-                ])))
+                    ("values".into(), Val::List(Shared::new(values))),
+                ]);
+                if let Some(data) = data {
+                    fields.insert("data".into(), Val::Bytes(data.into()));
+                }
+                Val::Map(Shared::new(fields))
             }
         }
     }
@@ -237,6 +255,8 @@ struct Connection {
     http: bool,
     // Its place among its address's connections, held until the reply is out.
     claim: Option<crate::sockets::Claim>,
+    // The client sends a body that nobody has read.
+    unread: bool,
 }
 
 fn http(head: &str) -> bool {
@@ -262,6 +282,8 @@ fn failed(stream: &TcpStream, short: bool) {
 
 thread_local! {
     static HOST: RefCell<Host> = RefCell::default();
+    // What the request in hand brought, for as long as it runs.
+    static BODY: RefCell<Option<crate::bodies::Body>> = const { RefCell::new(None) };
 }
 
 #[cfg(feature = "ide")]
@@ -458,10 +480,15 @@ fn worker<T, E>(
             let short = crate::memory::waited();
             if failed && let Some(connection) = stream.filter(|c| c.http) {
                 self::failed(&connection.socket, short);
+                // A client that still sends its body would not see the reply.
+                if connection.unread {
+                    host.sockets.linger(connection.socket);
+                }
             }
             host.finish(failed);
             true
         });
+
         // Between requests the process can be out of memory for a moment. A
         // program that starts is worth another try, one that never did is not.
         let short = served
@@ -482,6 +509,7 @@ fn worker<T, E>(
         let told = told || HOST.with_borrow(|host| host.private);
         if let Err(error) = result
             && !told
+            && error_code(&error) != STOPPED
         {
             crate::runtime::report(format_args!("Request failed: {}", error_code(&error)));
         }
@@ -837,12 +865,72 @@ fn process_deadline(limit: i64, outer: Option<Instant>) -> Checked<(Instant, boo
 }
 
 impl Host {
+    /// Lets the provider fetch an answer of any size and writes it to a file,
+    /// which has its name only once all of it is there. The provider never
+    /// learns the name. An answer without a file, such as a 404, is no error.
+    fn fetch(&mut self, args: &Val, file: &str, limit: i64, replace: bool) -> Checked<Val> {
+        // Only a reply without a file ends the writing with this.
+        const NO_FILE: &str = "";
+        let provider = self.provider.as_deref().ok_or(DENIED)?;
+        let outer = self.deadline.into_iter().chain(self.until).min();
+        let (deadline, own) = process_deadline(limit, outer)?;
+        let mut hash = crate::sha256::Parts::new();
+        let mut reply = None;
+        let service = &mut self.service;
+        let write = |file: &fs::File| {
+            let mut keep = |part: &[u8]| {
+                hash.add(part);
+                send(file, part, deadline)
+            };
+            let (answer, all) = service.fetch(provider, args, deadline, &mut keep)?;
+            reply = Some(answer);
+            if all { Ok(()) } else { Err(NO_FILE) }
+        };
+        let done = if replace {
+            let root = Some(&self.edit).filter(|root| root.is_some());
+            crate::disk::replace_by(root.ok_or("KS_EDIT")?, file, deadline, write).map(drop)
+        } else {
+            whole(&self.write, file, deadline, write)
+        };
+        let (code, mut values) = match (done, reply) {
+            (Ok(()) | Err(NO_FILE), Some(Reply::Provider(code, values, _))) => (code, values),
+            // What the disk or the network does is not the program's mistake.
+            (Err("KS_EXISTS"), _) => ("exists".into(), vec![]),
+            (Err("KS_SERVICE"), _) => ("unavailable".into(), vec![]),
+            (Err("KS_IO"), _) => ("disk".into(), vec![]),
+            (Err("KS_TIMEOUT"), _) if own => ("timeout".into(), vec![]),
+            (Err(code), _) => return Err(code),
+            _ => return Err("KS_SERVICE"),
+        };
+        // In the place of the text of an ordinary answer.
+        if code.is_empty() {
+            if values.len() < 2 {
+                return Err("KS_SERVICE");
+            }
+            let (size, sha256) = if done.is_ok() {
+                hash.end()
+            } else {
+                (0, String::new())
+            };
+            values.splice(1..2, [size.to_string(), sha256]);
+        }
+        Ok(Reply::Provider(code, values, None).value())
+    }
+
     /// The operations in `AHEAD`, on the caller and on a helper alike.
     fn read(&mut self, name: &str, args: &[Val], deadline: Instant) -> Checked<Reply> {
         match (name, args) {
             ("hostRead", [Val::Str(file)]) => {
                 let file = open_text(&self.read, file, deadline)?;
                 read_string(file, None, deadline).map(|(text, _)| Reply::Text(text))
+            }
+            ("hostReadBytes", [Val::Str(file), Val::Int(from), length]) => {
+                let length = match length {
+                    Val::Null => None,
+                    Val::Int(length) => Some(*length),
+                    _ => return Err("KS_TYPE"),
+                };
+                read_part(&self.read, file, *from, length, deadline).map(Reply::Bytes)
             }
             ("hostRedisRead", [args]) => {
                 crate::connect::read(self.connect.ok_or(DENIED)?, args, deadline).map(Reply::Text)
@@ -861,9 +949,13 @@ impl Host {
 pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     let count = match name {
         "hostService" | "hostServiceRead" | "hostRedisRead" | "hostRead" | "hostReceive"
-        | "hostReceiveBytes" | "hostByteLength" | "hostSend" | "hostFileInfo" | "hostSocket" => 1,
-        "hostSendFile" => 3,
-        "hostExchange" | "hostWrite" | "hostProcess" => 2,
+        | "hostReceiveBytes" | "hostByteLength" | "hostFileInfo" | "hostSocket" => 1,
+        "hostSendFile" | "hostReadBytes" | "hostBodyBytes" | "hostServiceSave"
+        | "hostServiceReplace" => 3,
+        "hostSendRange" => 6,
+        "hostReceiveRaw" | "hostBodyParts" => 1,
+        "hostExchange" | "hostWrite" | "hostProcess" | "hostSend" | "hostBodyAccept"
+        | "hostBodySave" | "hostServiceBytes" => 2,
         "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
         | "hostPrintError" => 1,
         "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => 2,
@@ -946,6 +1038,19 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                 deadline,
             )
             .map(Reply::value),
+        ("hostServiceBytes", [args, Val::Bytes(data)]) => host
+            .service
+            .call_bytes(
+                host.provider.as_deref().ok_or(DENIED)?,
+                args,
+                data,
+                deadline,
+            )
+            .map(Reply::value),
+        (
+            "hostServiceSave" | "hostServiceReplace",
+            [args, Val::Str(file), Val::Duration(limit)],
+        ) => host.fetch(args, file, *limit, name == "hostServiceReplace"),
         ("hostProcess", [args, Val::Duration(limit)]) => {
             let path = host.exec.as_deref().ok_or(DENIED)?;
             // The program's own limit, inside any request or run deadline.
@@ -957,8 +1062,8 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             })
         }
         ("hostProcess", _) => Err("KS_TYPE"),
-        ("hostClock", []) => std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        ("hostClock", []) => SystemTime::now()
+            .duration_since(UNIX_EPOCH)
             .ok()
             .and_then(|d| i64::try_from(d.as_millis()).ok())
             .map(Val::Int)
@@ -983,9 +1088,9 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                     .map_err(|_| "KS_UTF8"),
             }
         }
-        ("hostWrite", [Val::Str(file), Val::Str(text)]) => {
+        ("hostWrite", [Val::Str(file), data]) => {
             let path = resolve(&host.write, file, deadline)?;
-            let bytes = payload(text)?;
+            let bytes = contents(data)?;
             let file = fs::File::create_new(&path).map_err(|e| match e.kind() {
                 io::ErrorKind::AlreadyExists => "KS_EXISTS",
                 _ => "KS_IO",
@@ -1004,6 +1109,45 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         ("hostSocket", [Val::Map(request)]) => host.socket(request, deadline),
         ("hostReceive", [Val::Str(delimiter)]) => host.receive(delimiter, deadline),
         ("hostReceiveBytes", [Val::Int(size)]) => host.receive_bytes(*size, deadline),
+        ("hostReceiveRaw", [Val::Int(size)]) => host.receive_raw(*size, deadline),
+        ("hostBodyAccept", [Val::Int(size), Val::Str(boundary)]) => {
+            host.accept_body(*size, boundary, deadline)
+        }
+        ("hostBodyParts", [Val::Str(boundary)]) => {
+            let part = |part: &crate::bodies::Part| {
+                Val::Map(Shared::new(BTreeMap::from([
+                    ("head".into(), Val::Str(part.head.as_str().into())),
+                    ("size".into(), Val::Int(part.size as i64)),
+                    ("text".into(), Val::Bool(part.text)),
+                ])))
+            };
+            BODY.with_borrow_mut(|body| {
+                let Some(body) = body else {
+                    return Ok(Val::Bool(false));
+                };
+                Ok(body.parts(boundary)?.map_or(Val::Null, |parts| {
+                    Val::List(Shared::new(parts.iter().map(part).collect()))
+                }))
+            })
+        }
+        ("hostBodyBytes", [Val::Int(part), Val::Int(from), Val::Int(length)]) => BODY
+            .with_borrow_mut(|body| {
+                let body = body.as_mut().ok_or("KS_STREAM")?;
+                body.bytes(*part, *from, *length, deadline).map(Val::Bytes)
+            }),
+        ("hostBodySave", [Val::Int(part), Val::Str(file)]) => {
+            BODY.with_borrow_mut(|body| {
+                let body = body.as_mut().ok_or("KS_STREAM")?;
+                let saved = whole(&host.write, file, deadline, |file| {
+                    body.copy(*part, file, deadline)
+                });
+                // Which names are taken is up to other visitors.
+                match saved {
+                    Err("KS_EXISTS") => Ok(Val::Bool(false)),
+                    saved => saved.map(|()| Val::Bool(true)),
+                }
+            })
+        }
         ("hostByteLength", [Val::Str(text)]) => Ok(Val::Int(text.len() as i64)),
         ("hostFileInfo", [Val::Str(file)]) => {
             let root = host.assets.as_deref().ok_or(DENIED)?;
@@ -1020,15 +1164,43 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             check(deadline)?;
             let stream = host.stream.take().ok_or("KS_STREAM")?;
             let rest = crate::files::Rest::new(body, seen);
-            host.deliver(stream, head, Some(rest), deadline)?;
+            host.deliver(stream, [head, b""], Some(rest), deadline)?;
             Ok(Val::Bool(true))
         }
-        ("hostSend", [Val::Str(text)]) => {
+        (
+            "hostSendRange",
+            [
+                Val::Str(head),
+                Val::Str(file),
+                Val::Int(from),
+                Val::Int(length),
+                Val::Int(size),
+                Val::Int(changed),
+            ],
+        ) => {
+            host.listen.ok_or(DENIED)?;
+            if host.read.is_none() {
+                return Err(DENIED);
+            }
+            let head = payload(head)?;
+            let part = (*from, *length);
+            // As above when it is no longer the file that was looked at.
+            let Some(rest) =
+                crate::files::part(&host.read, file, part, (*size, *changed), deadline)
+            else {
+                return Ok(Val::Bool(false));
+            };
+            check(deadline)?;
+            let stream = host.stream.take().ok_or("KS_STREAM")?;
+            host.deliver(stream, [head, b""], Some(rest), deadline)?;
+            Ok(Val::Bool(true))
+        }
+        ("hostSend", [Val::Str(head), body]) => {
             host.listen.ok_or(DENIED)?;
             // What came before can have used up the time. Its client hears so.
             check(deadline)?;
             let stream = host.stream.take().ok_or("KS_STREAM")?;
-            let bytes = payload(text)?;
+            let bytes = [payload(head)?, contents(body)?];
             host.deliver(stream, bytes, None, deadline)?;
             Ok(Val::Bool(true))
         }
@@ -1075,15 +1247,73 @@ pub(crate) fn open_text(
     name: &str,
     deadline: Instant,
 ) -> Checked<fs::File> {
-    let path = resolve(root, name, deadline)?;
-    let meta = metadata(&path)?;
-    if !regular(&meta) {
-        return Err(DENIED);
-    }
+    let (path, meta) = existing(root, name, deadline)?;
     if meta.len() > MAX_BYTES as u64 {
         return Err(LIMIT);
     }
     open(&path, fs::OpenOptions::new().read(true), &meta)
+}
+
+/// When a file last changed, in milliseconds since 1970 as `hostClock` counts.
+/// Some disks keep none.
+pub(crate) fn changed(meta: &fs::Metadata) -> i64 {
+    let ms = |time: Duration| i64::try_from(time.as_millis());
+    meta.modified()
+        .map_or(0, |at| match at.duration_since(UNIX_EPOCH) {
+            Ok(after) => ms(after).unwrap_or(i64::MAX),
+            Err(before) => ms(before.duration()).map_or(i64::MIN, |ms| -ms),
+        })
+}
+
+pub(crate) fn existing(
+    root: &Option<PathBuf>,
+    name: &str,
+    deadline: Instant,
+) -> Checked<(PathBuf, fs::Metadata)> {
+    let path = resolve(root, name, deadline)?;
+    let meta = metadata(&path)?;
+    regular(&meta).then_some((path, meta)).ok_or(DENIED)
+}
+
+/// Part of a file as it is, up to its end. Without a length all that is left,
+/// which must fit one value.
+fn read_part(
+    root: &Option<PathBuf>,
+    name: &str,
+    from: i64,
+    length: Option<i64>,
+    deadline: Instant,
+) -> Checked<Vec<u8>> {
+    let from = u64::try_from(from).map_err(|_| LIMIT)?;
+    let length = length.map(u64::try_from).transpose().map_err(|_| LIMIT)?;
+    let (path, meta) = existing(root, name, deadline)?;
+    let left = meta.len().saturating_sub(from);
+    if length.unwrap_or(left) > MAX_BYTES as u64 {
+        return Err(LIMIT);
+    }
+    let mut file = open(&path, fs::OpenOptions::new().read(true), &meta)?;
+    let size = length.map_or(left, |length| length.min(left)) as usize;
+    if size == 0 {
+        return Ok(Vec::new());
+    }
+    file.seek(SeekFrom::Start(from)).map_err(|_| "KS_IO")?;
+    fill(file, size, deadline)
+}
+
+/// `size` bytes, or fewer when the input ends before.
+pub(crate) fn fill(mut input: impl Read, size: usize, deadline: Instant) -> Checked<Vec<u8>> {
+    let mut bytes = vec![0; size];
+    let mut offset = 0;
+    while offset < size {
+        let end = size.min(offset + FRAME);
+        let count = retry(deadline, || input.read(&mut bytes[offset..end]))?;
+        if count == 0 {
+            bytes.truncate(offset);
+            break;
+        }
+        offset += count;
+    }
+    Ok(bytes)
 }
 
 /// Opens the file that was checked, not one that took its place since.
@@ -1116,10 +1346,18 @@ pub(crate) fn regular(meta: &fs::Metadata) -> bool {
 /// What is at a path itself, never where a link leads. `KS_FILE_MISSING` when
 /// the name is free.
 pub(crate) fn metadata(path: &Path) -> Checked<fs::Metadata> {
-    let meta = path.symlink_metadata().map_err(|e| match e.kind() {
-        io::ErrorKind::NotFound => MISSING,
-        _ => DENIED,
-    })?;
+    let look = || {
+        path.symlink_metadata().map_err(|e| match e.kind() {
+            io::ErrorKind::NotFound => MISSING,
+            _ => DENIED,
+        })
+    };
+    let mut meta = look()?;
+    // It can have two because it gets its name right now.
+    if meta.is_file() && !regular(&meta) {
+        drop(naming());
+        meta = look()?;
+    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -1191,10 +1429,86 @@ pub(crate) fn resolve(root: &Option<PathBuf>, name: &str, deadline: Instant) -> 
     Ok(path)
 }
 
+/// Held while a finished file has the host's name for it and its own.
+fn naming() -> MutexGuard<'static, ()> {
+    static NAMING: Mutex<()> = Mutex::new(());
+    NAMING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A name of the host's own for a file that is not finished.
+pub(crate) fn temporary() -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let unique = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |at| at.as_nanos());
+    format!(".kscript-{}-{now}-{unique}.tmp", std::process::id())
+}
+
+/// Creates a file that has its name only once all of it is there, and never
+/// takes the name of another.
+pub(crate) fn whole<T>(
+    root: &Option<PathBuf>,
+    name: &str,
+    deadline: Instant,
+    write: impl FnOnce(&fs::File) -> Checked<T>,
+) -> Checked<T> {
+    let path = resolve(root, name, deadline)?;
+    match fs::symlink_metadata(&path) {
+        Ok(_) => return Err("KS_EXISTS"),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(_) => return Err("KS_IO"),
+    }
+    let beside = path.with_file_name(temporary());
+    let file = fs::File::create_new(&beside).map_err(|_| "KS_IO")?;
+    let mut _named = None;
+    let done = write(&file).and_then(|value| {
+        // Without this a power cut can keep the name and lose the contents.
+        file.sync_all().map_err(|_| "KS_IO")?;
+        check(deadline)?;
+        drop(file);
+        _named = Some(naming());
+        place(&beside, &path).map(|()| value)
+    });
+    match fs::remove_file(&beside) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err("KS_CLEANUP"),
+        _ => done,
+    }
+}
+
+/// Gives a finished file its name, unless something has that name. `from` may
+/// stay behind.
+fn place(from: &Path, to: &Path) -> Checked<()> {
+    let taken = |e: &io::Error| e.kind() == io::ErrorKind::AlreadyExists;
+    match fs::hard_link(from, to) {
+        Ok(()) => return Ok(()),
+        Err(e) if taken(&e) => return Err("KS_EXISTS"),
+        // Some disks give a file one name only. Hold the name first there.
+        Err(_) => {}
+    }
+    fs::File::create_new(to).map_err(|e| if taken(&e) { "KS_EXISTS" } else { "KS_IO" })?;
+    fs::rename(from, to).map_err(|_| {
+        let _ = fs::remove_file(to);
+        "KS_IO"
+    })
+}
+
+/// The name of a file that the host has not finished. No program reaches one,
+/// whatever disk tells capitals apart.
+pub(crate) fn unfinished(part: &str) -> bool {
+    let is =
+        |found: Option<&str>, name| found.is_some_and(|found| found.eq_ignore_ascii_case(name));
+    is(part.get(..9), ".kscript-") && is(part.get(part.len().saturating_sub(4)..), ".tmp")
+}
+
 /// Use one relative path grammar across platforms. Exclude Windows drive
 /// names, alternate streams, device files and dot/space aliases.
 pub(crate) fn plain(part: &str) -> bool {
-    if part.is_empty() || part.ends_with(['.', ' ']) || part.contains(['/', '\\', ':', '\0']) {
+    if part.is_empty()
+        || part.ends_with(['.', ' '])
+        || part.contains(['/', '\\', ':', '\0'])
+        || unfinished(part)
+    {
         return false;
     }
     let base = part
@@ -1243,19 +1557,22 @@ impl Host {
     fn deliver(
         &mut self,
         connection: Connection,
-        bytes: &[u8],
+        parts: [&[u8]; 2],
         mut rest: Option<crate::files::Rest>,
         deadline: Instant,
     ) -> Checked<()> {
         let Connection {
             socket: stream,
             claim,
+            unread,
             ..
         } = connection;
         if !self.sockets.attached() {
-            send(TimedSocket(&stream, deadline), bytes, deadline)?;
+            for bytes in parts {
+                send(TimedSocket(&stream, deadline), bytes, deadline)?;
+            }
             if let Some(rest) = &mut rest {
-                let last = Instant::now() + crate::files::allowance(rest.left());
+                let last = Instant::now() + rest.allowance(0);
                 let mut chunk = Vec::new();
                 while rest.next(&mut chunk)? {
                     let until = last.min(Instant::now() + crate::files::STALL);
@@ -1266,17 +1583,35 @@ impl Host {
         }
         stream.set_nonblocking(true).map_err(|_| "KS_IO")?;
         cork(&stream, true);
-        let mut left = bytes[push(&stream, bytes)?..].to_vec();
+        let mut left = Vec::new();
+        for bytes in parts {
+            // After what the client did not take there is no use in trying.
+            let sent = if left.is_empty() {
+                push(&stream, bytes)?
+            } else {
+                0
+            };
+            left.extend_from_slice(&bytes[sent..]);
+        }
+        let sockets = self.sockets.clone();
+        let done = |stream: TcpStream| {
+            end(&stream)?;
+            // This place among the replies is free while the rest goes by.
+            if unread {
+                sockets.linger(stream);
+            }
+            Ok(())
+        };
         // A large file is the host's after its first megabyte.
         for _ in 0..16 {
             if !left.is_empty() {
                 break;
             }
             let Some(file) = &mut rest else {
-                return end(&stream);
+                return done(stream);
             };
             if !file.next(&mut left)? {
-                return end(&stream);
+                return done(stream);
             }
             let sent = push(&stream, &left)?;
             left.drain(..sent);
@@ -1302,7 +1637,7 @@ impl Host {
             unsent.bytes.drain(..sent);
             // Its client took it all meanwhile.
             if unsent.bytes.is_empty() && unsent.rest.is_none() {
-                return end(&unsent.stream);
+                return done(unsent.stream);
             }
         }
         Ok(())
@@ -1422,6 +1757,7 @@ impl Host {
             claim: None,
             head: head.clone(),
             replay: head,
+            unread: false,
         });
         Ok(value)
     }
@@ -1506,18 +1842,23 @@ impl Host {
             head,
             remainder,
             claim,
+            unread,
+            body,
             ..
         } = ready;
         stream.set_nonblocking(false).map_err(|_| "KS_IO")?;
         self.begin();
+        BODY.set(body.map(Into::into));
         let again = next.then(|| head.clone());
         self.stream = Some(Connection {
             socket: stream,
             remainder: Some(remainder),
             http: http(&head),
-            head: again.clone(),
+            // The request begins again with it once its body is in.
+            head: again.clone().or_else(|| unread.then(|| head.clone())),
             replay: again,
             claim,
+            unread,
         });
         let head = Val::Str(head.into());
         Ok(if next {
@@ -1540,6 +1881,7 @@ impl Host {
 
     fn release(&mut self) {
         self.upgraded = None;
+        BODY.take();
         if let Some(id) = self.current.take() {
             self.sockets.release(id);
         }
@@ -1577,6 +1919,23 @@ impl Host {
     }
 
     fn receive_bytes(&mut self, size: i64, deadline: Instant) -> Checked<Val> {
+        // Leave a reply socket for a protocol error on malformed text.
+        let bytes = self.receive_body(size, deadline)?;
+        let text = bytes.and_then(|bytes| String::from_utf8(bytes).ok());
+        Ok(text.map_or(Val::Null, |text| Val::Str(text.into())))
+    }
+
+    fn receive_raw(&mut self, size: i64, deadline: Instant) -> Checked<Val> {
+        let Some(bytes) = self.receive_body(size, deadline)? else {
+            return Ok(Val::Null);
+        };
+        let bytes: std::rc::Rc<[u8]> = bytes.into();
+        BODY.set(Some(bytes.clone().into()));
+        Ok(Val::Bytes(bytes))
+    }
+
+    /// Nothing when the client sent less than it announced.
+    fn receive_body(&mut self, size: i64, deadline: Instant) -> Checked<Option<Vec<u8>>> {
         self.listen.ok_or(DENIED)?;
         let stream = self.stream.as_mut().ok_or("KS_STREAM")?;
         let pending = stream.remainder.take().ok_or("KS_STREAM")?;
@@ -1585,23 +1944,75 @@ impl Host {
             return Err(LIMIT);
         }
         // The host has read the body, unless its length was not clear.
-        if pending.len() == size {
-            return Ok(String::from_utf8(pending).map_or(Val::Null, |text| Val::Str(text.into())));
+        let bytes = if pending.len() == size {
+            pending
+        } else {
+            let input = pending
+                .as_slice()
+                .chain(TimedSocket(&stream.socket, deadline));
+            fill(input, size, deadline)?
+        };
+        Ok((bytes.len() == size).then_some(bytes))
+    }
+
+    /// Has a body that no value could hold read into a file. True once it is
+    /// there, false without a folder for it and null without a place among
+    /// those that wait. Under `--serve` the run ends here: another one begins
+    /// when all of it is in, so no worker waits for a client.
+    fn accept_body(&mut self, size: i64, boundary: &str, deadline: Instant) -> Checked<Val> {
+        self.listen.ok_or(DENIED)?;
+        if BODY.with_borrow(|body| body.as_ref().is_some_and(crate::bodies::Body::waited)) {
+            return Ok(Val::Bool(true));
         }
-        let mut input = pending
-            .as_slice()
-            .chain(TimedSocket(&stream.socket, deadline));
-        let mut bytes = vec![0; size];
-        let mut offset = 0;
-        while offset < size {
-            let n = retry(deadline, || input.read(&mut bytes[offset..]))?;
-            if n == 0 {
-                return Ok(Val::Null);
-            }
-            offset += n;
+        let size = u64::try_from(size)
+            .ok()
+            .filter(|size| *size <= crate::bodies::LARGEST)
+            .ok_or(LIMIT)?;
+        let Some(folder) = &self.write else {
+            crate::runtime::report(format_args!(
+                "A posted file waits below --write DIR, which this run does not have"
+            ));
+            return Ok(Val::Bool(false));
+        };
+        let file = crate::bodies::nameless(folder)?;
+        let mut connection = self.stream.take().ok_or("KS_STREAM")?;
+        let Some(begun) = connection.remainder.take() else {
+            self.stream = Some(connection);
+            return Err("KS_STREAM");
+        };
+        let incoming = crate::bodies::Incoming {
+            file,
+            size,
+            boundary: boundary.to_owned(),
+            begun,
+        };
+        if !self.sockets.attached() {
+            let body = incoming.wait(&connection.socket, deadline)?;
+            connection.unread = false;
+            connection.remainder = Some(Vec::new());
+            self.stream = Some(connection);
+            BODY.set(Some(body.into()));
+            return Ok(Val::Bool(true));
         }
-        // Leave a reply socket for a protocol error on malformed text.
-        Ok(String::from_utf8(bytes).map_or(Val::Null, |text| Val::Str(text.into())))
+        let upload = crate::sockets::Upload {
+            stream: connection.socket,
+            head: connection.head.take().ok_or("KS_STREAM")?,
+            claim: connection.claim.take(),
+            incoming,
+        };
+        let Some(back) = self.sockets.receive(upload)? else {
+            return Err(STOPPED);
+        };
+        self.stream = Some(Connection {
+            socket: back.stream,
+            remainder: Some(back.incoming.begun),
+            replay: None,
+            head: Some(back.head),
+            http: true,
+            claim: back.claim,
+            unread: true,
+        });
+        Ok(Val::Null)
     }
 }
 
@@ -1750,6 +2161,16 @@ fn payload(text: &str) -> Checked<&[u8]> {
         return Err(LIMIT);
     }
     Ok(text.as_bytes())
+}
+
+/// Text or bytes that leave as they are.
+pub(crate) fn contents(data: &Val) -> Checked<&[u8]> {
+    match data {
+        Val::Str(text) => payload(text),
+        Val::Bytes(bytes) if bytes.len() > MAX_BYTES => Err(LIMIT),
+        Val::Bytes(bytes) => Ok(bytes),
+        _ => Err("KS_TYPE"),
+    }
 }
 
 pub(crate) fn send(mut output: impl Write, mut bytes: &[u8], deadline: Instant) -> Checked<()> {

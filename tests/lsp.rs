@@ -3298,6 +3298,42 @@ echo plain";
         p.finish();
     }
 
+    #[cfg(feature = "host")]
+    #[test]
+    fn a_route_segment_links_to_the_page_of_a_refused_form() {
+        use crate::typed_forms::{HTTP, ROUTES, VIEW};
+        let source = "import './routes.kscript' as routes\nimport './view.kscript' as view\nstruct New { pages: int }\nview Shown(id: int) {\n    ```html\n<p>{id}</p>\n    ```\n}\nfn store(input: New, id: int): string => \"{id}\"\nfn page(form: routes.Form, id: int): view.Html => Shown(id)\nlet book = New.fromForm({pages: \"4\"})\necho routes('/books/7') {\n    post(/books/:id<int>, store)->refused(page)\n}\n";
+        let parts = [
+            ("routes.kscript", ROUTES),
+            ("http.kscript", HTTP),
+            ("view.kscript", VIEW),
+        ];
+        let Some(mut p) = Project::open("refused", source, &parts) else {
+            return;
+        };
+        let found = p.ask("textDocument/definition", "refused(page)", 0, 9);
+        assert_eq!(found["range"], word(source, "page(form", 0, 4));
+        let found = p.ask("textDocument/definition", "refused(page)", 0, 2);
+        assert_eq!(found["uri"], p.uri("routes.kscript"));
+        assert_eq!(
+            p.renamed("page(form", 0, 0, "again"),
+            Some(
+                source
+                    .replace("page(", "again(")
+                    .replace("(page)", "(again)")
+            )
+        );
+        // The page reads the segment, so a rename reaches its parameter too.
+        let renamed = p.renamed(":id<", 0, 1, "key").unwrap();
+        assert!(renamed.contains("form: routes.Form, key: int): view.Html => Shown(key)"));
+        // A struct is one name, also where it reads a form.
+        assert_eq!(
+            p.renamed("New {", 0, 0, "Added"),
+            Some(source.replace("New", "Added"))
+        );
+        p.finish();
+    }
+
     #[test]
     fn route_segments_link_to_handler_and_guard_parameters() {
         // The astral name makes UTF-16 and byte offsets differ on the line.
@@ -3362,6 +3398,20 @@ echo plain";
                 Some(source.replace(old, new)),
                 "{old}"
             );
+        }
+        p.finish();
+    }
+
+    #[test]
+    fn an_ask_line_navigates() {
+        let orm = "export type Id with [int] { min: 1 }\nexport interface FieldType { name: string, nullable: bool, refinement: string?, default: any }\nexport interface Model { name: string }\nexport fn block(name: string): Model => {name: name}\nexport fn field(self: Model, name: string, type: FieldType): Model => self\nexport fn askFree(self: Model, column: Self.Field?, values: list, except: any): bool => true\n";
+        let source = "import './orm.kscript' as orm\norm User { id: orm.Id, mail: string }\nstruct Signup {\n    address: string\n    ask address free in User.mail\n}\necho \"done\"\n";
+        let Some(mut p) = Project::open("ask", source, &[("orm.kscript", orm)]) else {
+            return;
+        };
+        for (needle, len) in [("address", 7), ("User", 4), ("mail", 4)] {
+            let found = p.ask("textDocument/definition", needle, 1, 1);
+            assert_eq!(found["range"], word(source, needle, 0, len), "{found}");
         }
         p.finish();
     }

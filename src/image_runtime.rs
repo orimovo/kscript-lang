@@ -7,6 +7,8 @@ mod ahead;
 #[cfg(feature = "host")]
 mod asking;
 mod assign;
+#[cfg(feature = "host")]
+mod bodies;
 /// An image holds no comparison to report: `image.rs` writes a plain one.
 mod checked {
     use crate::values::Val;
@@ -23,6 +25,7 @@ mod domain;
 mod email;
 #[cfg(feature = "host")]
 mod files;
+mod form;
 mod gc;
 mod host;
 mod memory;

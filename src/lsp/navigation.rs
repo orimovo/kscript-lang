@@ -4,8 +4,9 @@ use super::{
     analysis::{Analysis, Span, Symbol},
     features::{local_file, script_path},
 };
+use crate::json::json;
 use crate::values::MAX_BYTES;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 impl Analysis<'_> {
@@ -125,6 +126,7 @@ impl Server {
                 || project_only && !self.workspace.files.contains_key(other)
                 || !(doc.text.contains(&symbol.name)
                     || matches!(symbol.name.as_str(), "block" | "field") && doc.text.contains('{')
+                    || symbol.name == "handleRefused" && doc.text.contains("refused")
                     || ["optional", "required", "modify", "guard"]
                         .iter()
                         .any(|prefix| {

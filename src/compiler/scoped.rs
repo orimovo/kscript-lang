@@ -6,7 +6,11 @@ use crate::syntax::{Child, FIELD_TYPE};
 /// The `FieldType` member that says whether a field has a default.
 const HAS_DEFAULT: &str = "hasDefault";
 #[cfg(feature = "host")]
+mod asks;
+#[cfg(feature = "host")]
 mod inject;
+#[cfg(feature = "host")]
+mod refused;
 
 pub(crate) fn scope_member(name: &str, prefix: &str) -> Option<String> {
     let suffix = name.strip_prefix(prefix)?;
@@ -17,7 +21,7 @@ pub(crate) fn scope_member(name: &str, prefix: &str) -> Option<String> {
         .then(|| format!("{}{}", first.to_ascii_lowercase(), chars.as_str()))
 }
 
-fn hook_name(prefix: &str, name: &str, at: Span) -> Result<String> {
+pub(super) fn hook_name(prefix: &str, name: &str, at: Span) -> Result<String> {
     // Invert scope_member exactly. Never bind both Use and use to modifyUse.
     let mut chars = name.chars();
     let Some(first) = chars.next().filter(char::is_ascii_lowercase) else {
@@ -49,6 +53,8 @@ pub(crate) fn scope_child(block: &Function, child: &Function) -> bool {
                 | "fail"
                 | "param"
                 | "reject"
+                | "expectFiles"
+                | "takeFiles"
         )
         && ![
             "leave", "modify", "guard", "optional", "required", "matches",
@@ -71,6 +77,18 @@ pub(crate) fn receiver_hook(block: &Function, child: &Function) -> bool {
                 && p.group.is_none()
                 && p.default.is_none()
         })
+}
+
+/// `->refused(page)` of a leaf calls this hook. No library writes a modifier.
+pub(crate) const PAGE_HOOK: &str = "handleRefused";
+pub(crate) const PAGE_MODIFIER: &str = "refused";
+
+/// Whether this block shows a refused form with a page of the application.
+pub(crate) fn page_hook(block: &Function, hook: &Function) -> bool {
+    cfg!(feature = "host")
+        && hook.name == PAGE_HOOK
+        && hook.params.len() == 3
+        && receiver_hook(block, hook)
 }
 
 pub(crate) fn scope_fields(args: &[Arg], brace: usize) -> Result<Vec<Child>> {
@@ -124,6 +142,15 @@ struct Contract<'a> {
     // The handler's own `->can` policies, asked before a rejection that
     // would otherwise tell a refused caller about the body or a record.
     deferred: Option<Deferred>,
+    // The hook that reads the leaf's form with files, called for its typed
+    // body, and the jumps of a form it refuses.
+    #[cfg(feature = "host")]
+    take: Option<usize>,
+    #[cfg(feature = "host")]
+    refused: Vec<usize>,
+    // The slots that got the raw request before that.
+    #[cfg(feature = "host")]
+    requests: Vec<usize>,
     // One past the highest shared slot, cleared where the exits land.
     top: usize,
     // The literal path of each enclosing group, `None` when not literal.
@@ -137,6 +164,18 @@ struct Contract<'a> {
     // The record the block declares through its name, which a method hook's
     // `Self` parameter stands for.
     record: Option<String>,
+    // `->refused(page)` of the current leaf.
+    #[cfg(feature = "host")]
+    page: Option<refused::Page>,
+    // `asks: check` of the enclosing groups, outermost first.
+    #[cfg(feature = "host")]
+    budgets: Vec<asks::Budget>,
+    // The one of the current leaf, and the records its handler holds that a
+    // question about their model leaves out.
+    #[cfg(feature = "host")]
+    budget: Option<asks::Budget>,
+    #[cfg(feature = "host")]
+    edited: Vec<asks::Edited>,
 }
 
 #[derive(Clone, Copy)]
@@ -342,10 +381,24 @@ impl Compiler<'_, '_> {
             typed: vec![],
             unchecked: vec![],
             deferred: None,
+            #[cfg(feature = "host")]
+            take: None,
+            #[cfg(feature = "host")]
+            refused: vec![],
+            #[cfg(feature = "host")]
+            requests: vec![],
             top: 0,
             paths: vec![],
             keyed: None,
             leaf: None,
+            #[cfg(feature = "host")]
+            page: None,
+            #[cfg(feature = "host")]
+            budgets: vec![],
+            #[cfg(feature = "host")]
+            budget: None,
+            #[cfg(feature = "host")]
+            edited: vec![],
             record: args
                 .first()
                 .and_then(|arg| arg.implicit_name())
@@ -996,10 +1049,22 @@ impl Compiler<'_, '_> {
         }
         self.at = (child.start, child.end);
         let member = (child.start, child.start + child.name.len());
-        if let Some(expanded) = self.expand_children(c, child, member)? {
-            for each in &expanded {
+        if let Some(mut expanded) = self.expand_children(c, child, member)? {
+            #[cfg(feature = "host")]
+            let budgets = c.budgets.len();
+            // One budget for the actions that ask, as for a group.
+            #[cfg(feature = "host")]
+            if let Some((budget, _)) = self.named_budget(c, child)? {
+                c.budgets.push(budget);
+                for each in &mut expanded {
+                    each.modifiers.retain(|m| !self.is_budget(c, &m.name));
+                }
+            }
+            for each in &mut expanded {
                 self.block_child(c, each)?;
             }
+            #[cfg(feature = "host")]
+            c.budgets.truncate(budgets);
             return Ok(());
         }
         let id = self.scoped_export(c.owner, &child.name, member)?;
@@ -1030,6 +1095,8 @@ impl Compiler<'_, '_> {
         // for every leaf inside. A later label naming one of that hook's
         // options, such as `failure:`, belongs to it. The group never sees them.
         let mut lazy: Vec<(usize, Arg, Vec<Arg>)> = vec![];
+        #[cfg(feature = "host")]
+        let budgets = c.budgets.len();
         let filtered: Vec<Arg>;
         let mut args = child.args.as_slice();
         if group {
@@ -1069,6 +1136,15 @@ impl Compiler<'_, '_> {
                         "Combine the guards into one function",
                     ));
                 }
+                #[cfg(feature = "host")]
+                if self.is_budget(c, label) {
+                    if c.budgets.len() > budgets {
+                        let at = (arg.start, arg.end);
+                        return Err(err("KS_DUPLICATE", at, "A group has one budget"));
+                    }
+                    c.budgets.push(self.budget(&arg.value)?);
+                    continue;
+                }
                 let hook = hook_name("guard", label, (arg.start, arg.end))
                     .ok()
                     .filter(|name| self.exported(c.owner, name));
@@ -1098,6 +1174,19 @@ impl Compiler<'_, '_> {
         {
             args = rest;
             reference = Some(&last.value);
+        }
+        // The route says how much its handler takes before it is chosen. A
+        // form of that size is read once nobody can refuse the request any more.
+        #[cfg(feature = "host")]
+        let files = match reference {
+            Some(target) => self.expected_files(c, target)?,
+            None => None,
+        };
+        #[cfg(feature = "host")]
+        if let Some((expect, _, bytes)) = files {
+            self.emit(Op::Int(bytes));
+            let layout = self.layout(vec![0, 1]);
+            self.emit(Op::Call(expect, layout));
         }
         self.bind_call(c.owner, id, args, Some((&c.state, c.alias)))?;
         // `:name*` takes the rest of the path, so only a leaf may end in one.
@@ -1156,6 +1245,8 @@ impl Compiler<'_, '_> {
             }
             c.guards.truncate(depth);
             c.guard_modules.truncate(depth);
+            #[cfg(feature = "host")]
+            c.budgets.truncate(budgets);
             c.paths.pop();
             c.typed.truncate(outer);
             self.at = member;
@@ -1212,7 +1303,22 @@ impl Compiler<'_, '_> {
                 .collect::<Option<Vec<_>>>()
                 .map(|p| p.concat())
         });
-        for (name, record) in self.guard_models(&checks, &modules, lead) {
+        #[cfg_attr(not(feature = "host"), allow(unused_mut))]
+        let mut binding = (checks.clone(), modules.clone());
+        #[cfg(feature = "host")]
+        if selection {
+            c.page = self.refused_page(c, child, reference)?;
+            if let Some(page) = &mut c.page {
+                binding.0.push(self.reserve_page(page)?);
+                binding.1.push(self.module);
+            }
+            c.budget = self.leaf_budget(c, child, reference)?;
+            if let Some((check, module)) = &c.budget {
+                binding.0.push(check.clone());
+                binding.1.push(*module);
+            }
+        }
+        for (name, record) in self.guard_models(&binding.0, &binding.1, lead) {
             let slot = self.slot()?;
             c.shared.push((name, record, slot));
         }
@@ -1246,6 +1352,10 @@ impl Compiler<'_, '_> {
                     ));
                 }
                 self.lazy_guard(c, hook, &check.value, rest)?;
+                continue;
+            }
+            #[cfg(feature = "host")]
+            if c.page.is_some() && self.shows_again(c, m) || self.is_budget(c, &m.name) {
                 continue;
             }
             let id =
@@ -1297,6 +1407,11 @@ impl Compiler<'_, '_> {
             ));
         }
         let s = c.selection.unwrap();
+        #[cfg(feature = "host")]
+        {
+            c.take = files.map(|(_, take, _)| take);
+            c.requests.clear();
+        }
         self.emit(Op::Store(s.slot));
         self.emit(Op::Load(s.slot));
         self.emit(Op::Call(s.test, s.one));
@@ -1356,10 +1471,18 @@ impl Compiler<'_, '_> {
             if first < self.body.slots {
                 self.emit(Op::Clear(first, self.body.slots));
             }
+            #[cfg(feature = "host")]
+            self.thrown_validation(c, s);
             self.emit(Op::Call(fail, s.two));
             c.exits.push(self.emit(Op::Jump(0)));
         }
+        #[cfg(feature = "host")]
+        self.page_tail(c, s)?;
         self.patch(next);
+        #[cfg(feature = "host")]
+        for refused in std::mem::take(&mut c.refused) {
+            self.patch(refused);
+        }
         self.clear_from(base);
         self.live = base;
         c.shared.clear();
@@ -1368,6 +1491,11 @@ impl Compiler<'_, '_> {
         c.keyed = None;
         c.leaf = None;
         self.emit(Op::Load(s.slot));
+        // What this route takes says nothing about the next one.
+        #[cfg(feature = "host")]
+        if let Some(take) = c.take.take() {
+            self.emit(Op::Call(take, s.one));
+        }
         Ok(())
     }
 
@@ -1873,6 +2001,10 @@ impl Compiler<'_, '_> {
     }
 
     fn is_guard(&self, c: &Contract, name: &str) -> bool {
+        #[cfg(feature = "host")]
+        if self.is_budget(c, name) {
+            return false;
+        }
         hook_name("guard", name, self.at).is_ok_and(|hook| self.exported(c.owner, &hook))
     }
 
@@ -1909,14 +2041,6 @@ impl Compiler<'_, '_> {
     ) -> Result<()> {
         self.cx.guard_hooks.insert(hook);
         let test = self.fixed_hook(c, "matches", 1)?;
-        // F22: a library without `context` hands a guard only its own
-        // parameters, which the compiler supplies by kind.
-        let lead = self.ctx_skip(c);
-        let context = if lead == 1 {
-            Some(self.fixed_hook(c, "context", 1)?)
-        } else {
-            None
-        };
         if self.cx.functions[test - 1].1.result.as_deref() != Some("bool") {
             return Err(err("KS_SIGNATURE", self.at, "Expected matches(self): bool"));
         }
@@ -1928,32 +2052,76 @@ impl Compiler<'_, '_> {
         self.emit(Op::Load(state));
         self.emit(Op::Call(test, one));
         let skip = self.emit(Op::BranchFalse(0));
+        let site = Site {
+            hook: "pathParam",
+            slot: state,
+            loaded: false,
+            guarded: false,
+            one,
+            two: self.layout(vec![0, 1]),
+            hit: self.fixed_hook(c, "handle", 2)?,
+        };
+        self.decision(c, check, site, first)?;
         let at = span(check);
-        let name = |n: &str| Arg {
+        let allowed = self.declare("#allowed", "bool".into(), false)?;
+        self.emit(Op::Store(allowed));
+        self.emit(Op::Load(state));
+        let mut args = vec![Arg {
             label: None,
             start: at.0,
             end: at.1,
             value: Expr {
-                kind: E::Name(n.into()),
+                kind: E::Name("#allowed".into()),
                 start: at.0,
                 end: at.1,
             },
+        }];
+        args.extend(rest.iter().cloned());
+        self.bind_call(c.owner, hook, &args, Some((&c.state, c.alias)))?;
+        self.emit(Op::Store(state));
+        self.patch(skip);
+        self.emit(Op::Load(state));
+        self.pop_scope();
+        self.clear_from(first);
+        self.live = first;
+        Ok(())
+    }
+
+    /// Call a guard of the application and leave its `bool`.
+    fn decision(&mut self, c: &mut Contract, check: &Expr, s: Site, first: usize) -> Result<()> {
+        // F22: a library without `context` hands a guard only its own
+        // parameters, which the compiler supplies by kind.
+        let lead = self.ctx_skip(c);
+        let context = if lead == 1 {
+            Some(self.fixed_hook(c, "context", 1)?)
+        } else {
+            None
         };
+        let at = span(check);
         self.at = at;
         // F16: a declared guard can take typed parameters after the context,
         // filled like a handler's. Missing or invalid input rejects before
         // the guard runs, so `->can(canEdit)` sees a bound `book: Book`.
         let mut args = vec![];
         if let Some(context) = context {
-            self.emit(Op::Load(state));
-            self.emit(Op::Call(context, one));
+            self.emit(Op::Load(s.slot));
+            self.emit(Op::Call(context, s.one));
             let ty = self.cx.resolve(
                 c.owner,
                 self.cx.functions[context - 1].1.result.as_deref().unwrap(),
             );
             let ctx = self.declare("#context", ty, false)?;
             self.emit(Op::Store(ctx));
-            args.push(name("#context"));
+            args.push(Arg {
+                label: None,
+                start: at.0,
+                end: at.1,
+                value: Expr {
+                    kind: E::Name("#context".into()),
+                    start: at.0,
+                    end: at.1,
+                },
+            });
         }
         // A guard reads path segments only, through `pathParam`. A query
         // value could otherwise authorise a record the handler never touches.
@@ -1970,16 +2138,7 @@ impl Compiler<'_, '_> {
             }
             let guard = self.cx.functions[id - 1].1;
             let params = &guard.params[lead..];
-            let site = Site {
-                hook: "pathParam",
-                slot: state,
-                loaded: false,
-                guarded: false,
-                one,
-                two: self.layout(vec![0, 1]),
-                hit: self.fixed_hook(c, "handle", 2)?,
-            };
-            self.handler_params(c, check, owner, params, &mut args, site, first)?;
+            self.handler_params(c, check, owner, params, &mut args, s, first)?;
             self.at = at;
         }
         let actual = self.call(check, &args).map_err(|e| {
@@ -1993,20 +2152,7 @@ impl Compiler<'_, '_> {
                 e
             }
         })?;
-        self.cast(&actual, "bool", None)?;
-        let allowed = self.declare("#allowed", "bool".into(), false)?;
-        self.emit(Op::Store(allowed));
-        self.emit(Op::Load(state));
-        let mut args = vec![name("#allowed")];
-        args.extend(rest.iter().cloned());
-        self.bind_call(c.owner, hook, &args, Some((&c.state, c.alias)))?;
-        self.emit(Op::Store(state));
-        self.patch(skip);
-        self.emit(Op::Load(state));
-        self.pop_scope();
-        self.clear_from(first);
-        self.live = first;
-        Ok(())
+        self.cast(&actual, "bool", None)
     }
 
     /// `->can(policy)`: call the declared policy with the guarded function's
@@ -2292,10 +2438,19 @@ impl Compiler<'_, '_> {
                     "pathParam"
                 }
             };
+            #[cfg(feature = "host")]
+            let rest = &self.ask_last(c, owner, rest, hook == "pathParam")?[..];
             let filling = Site { hook, ..site };
             // What a policy reads, and who is asking, come first. Every later
             // rejection asks the policy before it answers.
-            let (early, late): (Vec<_>, Vec<_>) = rest.iter().cloned().partition(|p| {
+            #[cfg_attr(not(feature = "host"), allow(unused_mut))]
+            let mut rest = rest.to_vec();
+            // Nor does a form come before the parameters that can refuse it.
+            #[cfg(feature = "host")]
+            if c.take.is_some() {
+                rest.sort_by_key(|p| self.bodied(c, owner, p));
+            }
+            let (early, late): (Vec<_>, Vec<_>) = rest.into_iter().partition(|p| {
                 deferred.is_none()
                     || policy_params.contains(&p.name)
                     || self.injected(c, owner, p) && !self.bodied(c, owner, p)
@@ -3272,51 +3427,66 @@ impl Context<'_> {
             .collect()
     }
 
-    /// The bodies that can ask the person who runs the program. Any package may
-    /// use the reviewed `kscript/terminal` to print. A question in somebody
-    /// else's name could be for a password, so that needs the `ask` right.
-    pub(super) fn check_asking(&self, sources: &[(String, Vec<Span>)]) -> Result<HashSet<usize>> {
-        let question = |name: &str| matches!(name, "hostAsk" | "hostAskHidden");
-        let mut asking = HashSet::new();
-        if !self.program.strings.iter().any(|name| question(name)) {
-            return Ok(asking);
-        }
-        let bodies = self.bodies(sources);
-        let asks = |op: &Op| matches!(*op, Op::Host(k) if question(&self.program.strings[k]));
-        let reached = |op: &Op| match *op {
-            Op::Call(id, _)
-            | Op::Closure(id, _, _)
-            | Op::Attach(_, id, _)
-            | Op::Invoke(id, _, _) => Some(id),
-            _ => None,
-        };
-        loop {
-            let known = asking.len();
-            for (id, &(_, body, _)) in bodies.iter().enumerate() {
-                if body
-                    .ops
-                    .iter()
-                    .any(|op| asks(op) || reached(op).is_some_and(|id| asking.contains(&id)))
-                {
-                    asking.insert(id);
+    /// The bodies that the application can run: its own, and all they lead to.
+    fn live(&self, bodies: &[(usize, &Body, &Vec<Span>)]) -> HashSet<usize> {
+        let own = |id: &usize| self.application(bodies[*id].0);
+        let mut live: HashSet<usize> = (0..bodies.len()).filter(own).collect();
+        let mut pending: Vec<usize> = live.iter().copied().collect();
+        while let Some(id) = pending.pop() {
+            let calls = bodies[id].1.ops.iter().filter_map(reached);
+            for next in calls.chain(self.next.get(&id).map(|next| next.id)) {
+                if next < bodies.len() && live.insert(next) {
+                    pending.push(next);
                 }
             }
-            if asking.len() == known {
-                break;
-            }
         }
-        for &(module, body, spans) in &bodies {
-            let caller = &self.modules[module];
-            if self.application(module) || caller.grants.asks() || caller.host_adapter() {
+        live
+    }
+
+    /// For each right in `RIGHTS`, the bodies that need it. Any package may use
+    /// a reviewed adapter it was given, except for these calls of it. What a
+    /// package has and this application never runs asks for nothing.
+    pub(super) fn check_rights(&self, sources: &[(String, Vec<Span>)]) -> Result<Needed> {
+        let mut needed = Needed::default();
+        let bodies = self.bodies(sources);
+        let mut live = None;
+        for (right, needing) in RIGHTS.iter().zip(&mut needed) {
+            let calls = |name: &str| right.calls.contains(&name);
+            if !self.program.strings.iter().any(|name| calls(name)) {
                 continue;
             }
-            for (op, &at) in body.ops.iter().zip(spans) {
-                if reached(op).is_some_and(|id| asking.contains(&id)) {
-                    return Err(in_module(caller, may_not_ask(caller, at)));
+            let itself = |op: &Op| matches!(*op, Op::Host(k) if calls(&self.program.strings[k]));
+            loop {
+                let known = needing.len();
+                for (id, &(_, body, _)) in bodies.iter().enumerate() {
+                    if body
+                        .ops
+                        .iter()
+                        .any(|op| itself(op) || reached(op).is_some_and(|id| needing.contains(&id)))
+                    {
+                        needing.insert(id);
+                    }
+                }
+                if needing.len() == known {
+                    break;
+                }
+            }
+            for (id, &(module, body, spans)) in bodies.iter().enumerate() {
+                let caller = &self.modules[module];
+                if self.application(module) || (right.held)(caller) || caller.host_adapter() {
+                    continue;
+                }
+                if !live.get_or_insert_with(|| self.live(&bodies)).contains(&id) {
+                    continue;
+                }
+                for (op, &at) in body.ops.iter().zip(spans) {
+                    if reached(op).is_some_and(|id| needing.contains(&id)) {
+                        return Err(in_module(caller, right.refused(caller, at)));
+                    }
                 }
             }
         }
-        Ok(asking)
+        Ok(needed)
     }
 
     // A library can invoke any implementation of a signature that flows
@@ -3325,14 +3495,14 @@ impl Context<'_> {
     pub(super) fn check_deferred_grants(
         &self,
         sources: &[(String, Vec<Span>)],
-        asking: &HashSet<usize>,
+        needed: &Needed,
     ) -> Result<()> {
         if self.deferred.is_empty() {
             return Ok(());
         }
         let bodies = self.bodies(sources);
         let mut implementations: HashMap<usize, Vec<usize>> = HashMap::new();
-        let mut invocations = BTreeMap::new();
+        let mut invocations = maps::BTreeMap::new();
         for &(module, body, spans) in &bodies {
             for (&op, &at) in body.ops.iter().zip(spans) {
                 match op {
@@ -3371,8 +3541,10 @@ impl Context<'_> {
                 self.check_grants(caller, owner, at)
                     .map_err(|e| in_module(&self.modules[caller], e))?;
                 let invoker = &self.modules[caller];
-                if asking.contains(&id) && !invoker.grants.asks() {
-                    return Err(in_module(invoker, may_not_ask(invoker, at)));
+                for (right, needing) in RIGHTS.iter().zip(needed) {
+                    if needing.contains(&id) && !(right.held)(invoker) {
+                        return Err(in_module(invoker, right.refused(invoker, at)));
+                    }
                 }
                 // Non-root libraries have already checked their callees
                 // against their own grants. The application has no such
@@ -3406,15 +3578,90 @@ impl Context<'_> {
     }
 }
 
+/// Calls of a reviewed adapter that need a right of their own.
 #[cfg(feature = "host")]
-fn may_not_ask(caller: &Module, at: Span) -> Value {
-    let mut refusal = err(
-        "KS_GRANT",
-        at,
-        "Only the application may ask the person who runs it. Its manifest can allow a package to",
-    );
-    caller.wants(&mut refusal, vec!["ask".into()], &[]);
-    refusal
+struct Right {
+    name: &'static str,
+    calls: &'static [&'static str],
+    held: fn(&Module) -> bool,
+    refused: &'static str,
+}
+
+#[cfg(feature = "host")]
+const RIGHTS: [Right; 4] = [
+    // A question in somebody else's name could be for a password.
+    Right {
+        name: "ask",
+        calls: &["hostAsk", "hostAskHidden"],
+        held: |module| module.grants.asks(),
+        refused: "Only the application may ask the person who runs it. Its manifest can allow a package to",
+    },
+    // Whoever may answer requests could send a visitor any file that the
+    // program reads, so choosing one is not part of that.
+    Right {
+        name: "read",
+        calls: &["hostStat"],
+        held: |module| module.grants.reads(),
+        refused: "Only the application may choose a file. Its manifest can allow a package to read",
+    },
+    // Nor is keeping what a visitor or another server sent.
+    Right {
+        name: "write",
+        calls: &["hostBodySave", "hostServiceSave"],
+        held: |module| module.may_write(),
+        refused: "Only the application may save a file. Its manifest can allow a package to write",
+    },
+    Right {
+        name: "edit",
+        calls: &["hostServiceReplace"],
+        held: |module| module.may_edit(),
+        refused: "Only the application may replace a file. Its manifest can allow a package to edit",
+    },
+];
+
+/// The bodies that need each of `RIGHTS`.
+#[cfg(feature = "host")]
+pub(super) type Needed = [HashSet<usize>; RIGHTS.len()];
+
+#[cfg(feature = "host")]
+impl Right {
+    fn refused(&self, caller: &Module, at: Span) -> Value {
+        let mut refusal = err("KS_GRANT", at, self.refused);
+        match self.name {
+            // The declaration has a field for these, which gives nothing else.
+            "write" | "edit" => caller.wants(&mut refusal, vec![], &[(self.name, true)]),
+            name => caller.wants(&mut refusal, vec![name.into()], &[]),
+        }
+        refusal
+    }
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn a_refused_right_says_what_to_add_to_the_manifest() {
+    let module = crate::modules::memory_source("", false).unwrap();
+    for right in &RIGHTS {
+        let refusal = right.refused(&module, Span::default());
+        assert_eq!(refusal["needs"], json!([right.name]));
+        // Saving through an adapter must not suggest the raw file operations.
+        let allow = match right.name {
+            "write" => json!({"write": true}),
+            "edit" => json!({"edit": true}),
+            name => json!({"host": [name]}),
+        };
+        assert_eq!(refusal["allow"], allow);
+    }
+}
+
+/// The function that this operation can run.
+#[cfg(feature = "host")]
+fn reached(op: &Op) -> Option<usize> {
+    match *op {
+        Op::Call(id, _) | Op::Closure(id, _, _) | Op::Attach(_, id, _) | Op::Invoke(id, _, _) => {
+            Some(id)
+        }
+        _ => None,
+    }
 }
 
 /// The first argument when it is an unlabelled literal path, `Some("")` for

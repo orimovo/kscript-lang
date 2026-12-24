@@ -7,6 +7,8 @@ use super::{
 };
 use crate::{
     Result, compiler, doc, frontend,
+    json::json,
+    maps::{BTreeMap, BTreeSet},
     modules::{
         self, Module,
         buffers::{self, Reads},
@@ -14,9 +16,8 @@ use crate::{
     },
     values::MAX_BYTES,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
-    collections::{BTreeMap, BTreeSet},
     io,
     path::{Path, PathBuf},
 };

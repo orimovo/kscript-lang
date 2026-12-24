@@ -4,12 +4,13 @@ use super::{
     analysis::{Analysis, Span, Symbol},
     offset,
 };
+use crate::json::json;
 use crate::{
     compiler, domain, frontend,
     syntax::{self, S},
     values::{FIELDS, MAX_BYTES, TYPES},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 fn entry(name: &str, signature: &str, description: &str) -> Value {

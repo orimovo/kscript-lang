@@ -82,7 +82,7 @@ flowchart LR
 
 The checker rejects the first program at the literal. The second passes static analysis and fails during the conversion at runtime. Neither diagnostic needs to print the input.
 
-```kscript fragment
+```kscript error
 let address: email = "bad"
 echo address.domain
 ```
@@ -151,18 +151,19 @@ Decided 24 December (user): `--write` never touches a file that is there, and `-
 
 | Flag | Permits below the folder | Host operations |
 | --- | --- | --- |
-| `--read DIR` | Text files up to 1 MiB, and whether something is there, its size and time, and what a folder holds | `hostRead`, `hostStat`, `hostList` |
-| `--write DIR` | New files and folders. With `--read`, copies of files up to 64 MiB | `hostWrite`, `hostCreateFolder`, `hostCopy` |
-| `--edit DIR` | The same as `--write`, and replacing, extending, moving and deleting | `hostReplace`, `hostAppend`, `hostMove`, `hostDelete` |
+| `--read DIR` | Text files up to 1 MiB, other files in parts of up to 1 MiB, and whether something is there, its size and time, and what a folder holds. A file of any size [as an answer](#files-from-outside) | `hostRead`, `hostReadBytes`, `hostStat`, `hostList`, `hostSendRange` |
+| `--write DIR` | New files and folders. With `--read`, copies of files up to 64 MiB. What a visitor or another server sent, [as a new file](#files-from-outside) | `hostWrite`, `hostCreateFolder`, `hostCopy`, `hostBodyAccept`, `hostBodySave`, `hostServiceSave` |
+| `--edit DIR` | The same as `--write`, and replacing, extending, moving and deleting | `hostReplace`, `hostAppend`, `hostMove`, `hostDelete`, `hostServiceReplace` |
 
 | Rule | Detail |
 | --- | --- |
-| Names | One relative grammar for every operation and for both ends of a move or copy. No `..`, absolute path, drive, stream, device name or trailing dot. The whole name is checked before the disk, so a name outside the folder gives `KS_GRANT` whether or not something is there |
+| Names | One relative grammar for every operation and for both ends of a move or copy. No `..`, absolute path, drive, stream, device name or trailing dot, and no name of the host's own unfinished files (`.kscript-*.tmp`), which a listing leaves out too. The whole name is checked before the disk, so a name outside the folder gives `KS_GRANT` whether or not something is there |
 | Links | Symbolic links, junctions, special files and, on Unix, files with a second name are never read, followed, changed, moved or deleted: `KS_GRANT`. A listing leaves them out and counts them |
 | Nothing there | `KS_FILE_MISSING`, only for a name inside a granted folder |
 | Granted folders | Neither they nor a folder that holds one can be moved or deleted |
 | One folder | `--write` beside `--edit` must name the same folder. The program of `--exec` or `--service` may not be inside it, because replacing that program would grant any other. `--public` may not overlap it |
 | Replacing | The text goes to a new file beside the old one, to the disk, and then takes the name in one step. A crash can leave a `.kscript-*.tmp` file behind, never half a file. The new file keeps the permissions, not the owner or extended attributes. A file you may not write is refused |
+| Creating | Also in one step: the name appears when all of the file is there, and never takes the place of another. Reading a name while it is written gives `KS_FILE_MISSING`, not half a file. ⚠️ A disk that gives a file one name only, such as exFAT, shows it empty for a moment |
 | Appending | Not one step: a full disk can keep the first part |
 | Moving | Never over something that is there |
 | Deleting | A folder that holds something needs `all`, else `KS_NOT_EMPTY`. All of it is looked at first (at most 100,000 names, 64 folders deep), so a link inside refuses the call before anything is gone |
@@ -177,6 +178,45 @@ Decided 24 December (user): `--write` never touches a file that is there, and `-
 - The five seconds of a host call end between calls to the system, not inside one. A deletion that has started runs to its end, and one that fails can leave a part.
 
 Tests: [files](../tests/edit_files.rs), [host rules](../src/disk/tests.rs).
+
+#### Files from outside
+
+Bytes that a visitor or another server sends, and files that a program sends back. The host moves them, so none is ever a value over 1 MiB.
+
+| Who may | Rule |
+| --- | --- |
+| Choose a file to send | The application, through `file(name)` of `kscript/http`, or a package with `"host": ["read"]`. `listen` alone is not enough, because it could send a visitor any file below `--read` |
+| Keep an upload or a download | The application, or a package with the right to write: `"host": ["write"]`, or `"write": true` beside the delegation of the adapter. To replace a file it needs `edit` in the same way |
+| When this is checked | When you build or lock, for every call the application can reach. A package that can download, in a program that never asks it to, needs nothing |
+| Make a file up | Nobody. `http.File` and `http.Upload` have private fields that only `kscript/http` sets, and it names the parts of a form by number. A number the host did not find is `KS_VALUE_LIMIT` |
+
+| A form with files | Rule |
+| --- | --- |
+| Up to 1 MiB | Read into memory like any body, inside the [budget](#memory-budget) |
+| Larger | Only for a route whose type names files, up to what their `rule size` lines allow, never over 1 GiB. It waits below `--write` in a file that has no name (Unix) or that nobody else can open (Windows). The system removes it when the request ends or the process does, whatever happens |
+| Who may send one | Whoever the guards of the route let in, then the other parameters of the handler, such as `user: auth.User`, then its own `->can`. They run before the body is read, and again when it is there, because the program then begins again |
+| At the same time | 8, each from its first byte until its request ends. One more answers 503. ⚠️ So the folder needs room for eight of the largest form |
+| From one address | 4, so one slow visitor does not keep others out. Not on a loopback listener or with `--socket-per-ip`: behind a proxy all visitors have one address |
+| Slow | Ends after 5 s without a byte, or below 16 KiB a second in all. No worker waits meanwhile |
+| Not a form as RFC 7578 writes it | 400. At most 256 parts, 8 KiB of head each and 64 KiB of heads in all |
+| What a file is | Told by its first bytes, never by what the browser says. Web pages, SVG and scripts become `text/plain` |
+
+| A file as an answer | Rule |
+| --- | --- |
+| Which | One below `--read` with the size and time it had when it was chosen, else 503. Links are refused as everywhere |
+| Shown in the browser | Only pictures, PDF, sound, video and plain text. Anything else is a download. Every file has `nosniff`, `default-src 'none'` and, as a download, `sandbox` |
+| Slow | The host sends it, so no worker waits. The client keeps up 128 KiB a second or is cut off. There is no longest time, since a large file takes long |
+
+| A download | Rule |
+| --- | --- |
+| Order | The flag and the name are checked before anybody is asked. The file has its name once all of it is there and on disk |
+| Anything that goes wrong | Nothing stays behind: another status than 2xx, too large, too short, silent for 5 s, or a provider that stops |
+| Size and time | At most 4 GiB and 15 minutes, and never past the deadline of the request or the run |
+| What came | The program gets the size and the SHA-256 of what is on disk |
+
+⚠️ Not covered: a kept file is as harmful as before. Its type says how it begins, a picture can also be a valid zip, and an office file can hold macros. Nothing scans it. Do not run what visitors send, and send it back from a handler and not from `--public`. A disk that is full fails the upload (500) or the download (`disk`). `->save(name)` copies the file within the five seconds of its request, so a form near 1 GiB needs a disk that writes that fast.
+
+Tests: [bodies](../src/bodies.rs), [host rules](../src/system/tests.rs), [provider frames](../src/service.rs), [delegations](../tests/package_authority.rs) and, in kscript-libraries, `file_answers.py`, `file_uploads.py` and `client_files.py`.
 
 #### Rights for a test run
 
@@ -274,18 +314,18 @@ For a new non-`kscript/` package, the application can [delegate specific operati
 
 | Application delegation | Operations available to that package entry | Additional runtime limit |
 | --- | --- | --- |
-| `read` | `hostRead`, `hostStat`, `hostList` | `--read DIR` |
+| `read` | `hostRead`, `hostReadBytes`, `hostStat`, `hostList` | `--read DIR` |
 | `write` | `hostWrite`, `hostCreateFolder`, and `hostCopy` together with `read` | `--write DIR` or `--edit DIR` |
 | `edit` | `hostReplace`, `hostAppend`, `hostMove`, `hostDelete` | `--edit DIR` |
 | `ask` | `hostAsk`, `hostAskHidden`, and the questions of `kscript/terminal` | [Who may ask](#asking-a-person) |
 | `listen` | `hostReceive`, `hostReceiveBytes`, `hostSend`, `hostSocket` | Explicit listener or the local default from `serve` |
 | `connect` | `hostExchange`, `hostRedisRead` | One approved network endpoint. `hostRedisRead` sends listed commands only |
 | `exec` | `hostProcess` | One absolute executable |
-| `service` | `hostService`, `hostServiceRead` | Every operation enabled on the chosen provider. `hostServiceRead` sends listed reads only |
+| `service` | `hostService`, `hostServiceRead`, `hostServiceBytes`, and `hostServiceSave` and `hostServiceReplace` with `write` and `edit` | Every operation enabled on the chosen provider. `hostServiceRead` sends listed reads only |
 | `clock` | `hostClock` | None. The delegation is the whole grant |
 | `env:NAME` | `hostEnv("NAME")` | `--read-env NAME` for each variable |
 
-Each entry with delegated operations can also measure UTF-8 length through `hostByteLength`, look at the terminal through `hostTerminal` and print a line on standard error through `hostPrintError`. Treat delegated packages as trusted with their entire runtime resource. Different packages granted the same operation share the same resource. Avoid granting an interpreter or general command runner. Isolate providers with different privileges. The separate `"service": true` wrapper grant continues to authorise calls through the reviewed service library only.
+Each entry with delegated operations can also measure UTF-8 length through `hostByteLength`, look at the terminal through `hostTerminal` and print a line on standard error through `hostPrintError`. Treat delegated packages as trusted with their entire runtime resource. Different packages granted the same operation share the same resource. Avoid granting an interpreter or general command runner. Isolate providers with different privileges. The separate `"service": true` wrapper grant continues to authorise calls through the reviewed service library only. `"write": true` and `"edit": true` are the same for [keeping files](#files-from-outside): they open what a reviewed adapter does and no raw operation.
 
 #### Clock and environment
 
@@ -303,7 +343,7 @@ Run `kscript serve` in a generated full-stack or API project. It serves plain HT
 
 **Budgets for trusted workers.** The operator can bound a whole run with `kscript run worker.kscript --deadline SECONDS`, or with the same flag on a built program that has host calls. The value is 1 to 900. `--steps N` replaces the 50,000,000-step budget with up to 4,000,000,000. It needs `--deadline`, and each worker process has one budget for all the jobs it runs. The run fails with `KS_TIMEOUT` when it expires, and each host call still gets at most five seconds, except a [process with a longer `timeout:`](#process-time-limit), which the deadline still ends. Only the command line can set a budget: source, packages, libraries, `kscript.json` and the build cannot. `--serve`, `--workers` and listeners refuse it, so request handling keeps its five-second deadline. The clock is read between instructions, so one long built-in operation can overrun it. A run that finishes late still fails. A deployment command that you review, such as a container command, is your command line: check it for budget flags. A built program without host calls reads only a leading `--memory SIZE` and ignores its other arguments. See the [budget regressions](../tests/budgets.rs).
 
-Use `--listen 127.0.0.1:PORT` behind a reverse proxy. The separate `--listen-public IPV4:PORT` grant permits binding one explicit unicast address, or `0.0.0.0` for every IPv4 interface, including any added later. It serves plain HTTP, so use `0.0.0.0` only where the network limits who can connect, such as a container with no published port. It also accepts `NAME:PORT`, such as a Docker network alias: the name is resolved once at startup and must point at exactly one unicast IPv4 address of this machine, otherwise the server does not start. A name that resolves on two local networks is refused, so use an alias that exists on one. A handler receives a UTF-8 HTTP/1.1 request with bounded headers and a length-delimited body. A connection closes after its response. With `--serve`, idle time waiting for clients does not consume the five-second request deadline. Each connection gets fresh VM state and limits. One worker is the default. With `--serve --workers N`, 1 to 32 workers share one listener. Each worker has its own state, the same explicit grants and a separate per-request budget. With multiple workers, file, network and process effects require an accepted connection. All workers share one [memory budget](#memory-budget) and can exercise the same grants at once. Limit worker count, terminate TLS and throttle clients at the proxy. Grant only a directory containing intended public data.
+Use `--listen 127.0.0.1:PORT` behind a reverse proxy. The separate `--listen-public IPV4:PORT` grant permits binding one explicit unicast address, or `0.0.0.0` for every IPv4 interface, including any added later. It serves plain HTTP, so use `0.0.0.0` only where the network limits who can connect, such as a container with no published port. It also accepts `NAME:PORT`, such as a Docker network alias: the name is resolved once at startup and must point at exactly one unicast IPv4 address of this machine, otherwise the server does not start. A name that resolves on two local networks is refused, so use an alias that exists on one. A handler receives an HTTP/1.1 request with bounded UTF-8 headers and a length-delimited body. A connection closes after its response. With `--serve`, idle time waiting for clients does not consume the five-second request deadline. Each connection gets fresh VM state and limits. One worker is the default. With `--serve --workers N`, 1 to 32 workers share one listener. Each worker has its own state, the same explicit grants and a separate per-request budget. With multiple workers, file, network and process effects require an accepted connection. All workers share one [memory budget](#memory-budget) and can exercise the same grants at once. Limit worker count, terminate TLS and throttle clients at the proxy. Grant only a directory containing intended public data.
 
 ### Memory budget
 
@@ -437,6 +477,27 @@ A struct's `rule` lines compile to a term list that the check evaluates over tha
 
 A `rule match` is the same term list with three more terms, evaluated line by line and still one pass. A test with a literal the field can never hold is refused at build time, since the `refuse` behind it would never run. It fails closed: no line applying, an unknown test result or forged terms all fail the check. A failure names fields only. `describe` omits it when a line tests a `hidden` field, but may list a hidden field as required. The build's coverage check stops at a fixed number of steps (`KS_LIMIT`), since source is untrusted. Regression: [`tests/rule_match.rs`](../tests/rule_match.rs).
 
+## Forms that ask the database
+
+An [`ask` line](language.md#ask-a-model-about-a-field) lets a request start a query before the handler runs, often before any sign-in.
+
+| Threat | Rule |
+| --- | --- |
+| Someone lists the emails that are taken | A route that asks does not compile without a budget. It is asked before the first question, and a request over it gets 429 without any query |
+| ⚠️ One guest with many addresses | The compiler cannot see it. A budget should count each address and then everyone, as the [example](http.md#ask-the-database-about-a-form) does: `take` for the address first, so that one without tries takes none from the others |
+| A path that does not fit its declared types | Refused before the first question, also for a segment that only the budget reads or nothing reads |
+| A library that hands over a hidden value | `KS_HIDDEN` for that field. A question that cannot be asked is never a pass |
+| A flood of queries | At most 8 lines for a struct, one query each, at most 100 values in a list. Only for a field that passed its own rules, so broken input costs none |
+| A reply that says more than taken or missing | `errors` has the word, the path and the declared type, never a value. A hidden or private field cannot be asked about, on either side. The library makes the same query for a taken and a free value |
+| A form that names the record to leave out | `free` leaves out the key of the record the handler holds, from a literal path segment or a provider. A record from the query is refused at build |
+| ⚠️ A route without a guard on that record | Whoever may send the form learns whether the value belongs to the record in the path. Put `->use` or `->can` on it, as for the change itself |
+| A database that is down, slow or not granted | A failure of the server. It never passes and never says "taken" |
+| A caller the policy refuses | Asks nothing, and spends no try |
+| A library that gets more access | The application calls the model. `kscript/routes` learns only that the budget said no |
+| Two requests at once | Both may find a value free. The unique index decides when the record is saved |
+
+The budget sees what a guard sees. `X-Real-IP` is only true behind a proxy that sets it, so count by something the client cannot choose. Regression: [`tests/asks.rs`](../tests/asks.rs), and `tests/form_asks.py` of kscript-libraries over HTTP.
+
 ## Private fields are set by their own file
 
 `balance: private set int` is read anywhere and written only by the file that declares it. `secret: private string` is neither read nor written elsewhere and is never written to JSON ([rules](language.md#private-fields)).
@@ -465,6 +526,24 @@ Regression: [`tests/private_fields.rs`](../tests/private_fields.rs) and [`tests/
 [`json Name for Type`](language.md#json-mappings) renames keys and chooses what happens to unknown ones. `parseJson(Name)` builds a new map of declared fields and hands it to the struct's ordinary data check, so it adds no way to build a value: a supplied private field is still `KS_PRIVATE`, and failures carry keys, types and codes, never values. Like a typed request body it decodes nested tagged enums. `toJson(Name)` writes declared fields only and leaves `hidden` and `private` ones out; it is refused for a struct whose own `toJson` could leave more out. Regression: [`tests/json_mapping.rs`](../tests/json_mapping.rs).
 
 `...field` keeps unknown keys inside one `map` field, never beside the declared fields, so none of them can set a field. A declared field's name or key is never kept, and `toJson(Name)` applies the same filter again, so a map filled by code cannot replace or pose as a declared, `hidden` or `private` field. Kept values are unchecked data: check them before use. A `#tag` among them is data like any other and does not make a tagged enum. `strict` failures carry the unknown key itself (cut at 128 characters, 64 entries), never its value, so treat `path` as untrusted text. Both are bounded by the ordinary `parseJson` limits.
+
+## Forms read by their type
+
+[`T.fromForm`](language.md#read-a-form), a typed handler and a component action read the text of a form by the declared types. Everything in the form is untrusted.
+
+| Threat | Rule |
+| --- | --- |
+| A field nobody declared, such as `role=admin` | Dropped. A `private` field that is sent is `KS_PRIVATE` |
+| Text that reads as another number or truth value | Only canonical decimals and six words for a tick box. JSON, queries and plain bindings convert nothing |
+| A secret that comes back in the page | `err.showable` lists the fields that may be shown. It is made from the declaration, after the failure, and holds no `hidden`, `private` or nested field, and no list of a hidden type. It overrides a list of the same name in a thrown failure |
+| A value in an error | `errors` has the path, the code and the declared type. A name that was not declared is not repeated |
+| A page that acts for someone else | A page of `->refused` runs after the guards, takes no body and is called once. The library decides whether to call it, and answers for it |
+| A post from another site | It reaches the page as it reaches a handler, before any check in the handler. The page shows its text escaped and nothing of an account, unless it checks the session proof itself |
+| Words in a thrown `Validation` | They are the application's. The library shows `message` only from an entry with an empty `code`, and at most 64 entries |
+
+⚠️ The map that a form library decodes holds passwords as plain text until the type is checked. Libraries drop it once the form is refused. An application must not log it.
+
+Tests: `typed_forms::`. Reviewed independently on 24 December. The [progress note](../progress/2026-12-24-typed-forms.md#independent-review) says what was run.
 
 ## Derived fields and nested structs
 
@@ -682,7 +761,7 @@ The [process adapter](https://github.com/orimovo/kscript-libraries/blob/main/lib
 
 A program started by `p.run` is stopped after five seconds. Set `timeout:` to change that, from `1ms` to `15m`.
 
-```kscript fragment
+```kscript
 import "kscript/process" as p
 
 let built = p.run(args: ["build"], timeout: 2m)
@@ -726,7 +805,7 @@ flowchart LR
   Config -->|yes| DB[Session database]
 ```
 
-A service grant covers **every enabled operation** in the provider. Enable only the operations the application needs. Every trusted wrapper can use those operations. The provider runs with the OS privileges of the invoking account. Keep its executable, private configuration and data outside application write grants and untrusted directories. Never point the grant at a program supplied by a project you have not reviewed. The process starts with no arguments and none of your variables, only `KSCRIPT_STDIN=frames`. It receives length-prefixed UTF-8 fields on a dedicated pipe, up to 8,192 fields and 1 MiB per frame. The host starts at most one provider per active worker, up to 32 per process. A program that a provider leaves behind on its pipe counts until it ends. Size the pool for its database connections and password hashing memory.
+A service grant covers **every enabled operation** in the provider. Enable only the operations the application needs. Every trusted wrapper can use those operations. The provider runs with the OS privileges of the invoking account. Keep its executable, private configuration and data outside application write grants and untrusted directories. Never point the grant at a program supplied by a project you have not reviewed. The process starts with no arguments and none of your variables, only `KSCRIPT_STDIN=frames`. It receives length-prefixed UTF-8 fields on a dedicated pipe, up to 8,192 fields and 1 MiB per frame. The last field may be bytes, marked in its length, and then the frame may have 64 KiB more. The host asks a provider for its `features` first and sends bytes, or asks for an answer in parts, only if it lists `bytes` and `stream`. The host starts at most one provider per active worker, up to 32 per process. A program that a provider leaves behind on its pipe counts until it ends. Size the pool for its database connections and password hashing memory.
 
 A protocol failure or timeout discards the channel without replaying a request. A write may already have committed. Check its outcome before retrying. Use a supervisor or container to bound OS resources and to clean up descendants. Service permissions are independent of file, network and process grants. The provider has its own policy for external resources.
 
@@ -738,8 +817,8 @@ A [`parallel` entry](language.md#parallel-blocks) may read through the host and 
 
 | Boundary | Rule |
 | --- | --- |
-| Host operations in an entry | A fixed list in the [compiler](../src/compiler/parallel.rs): `hostRead`, `hostByteLength`, `hostServiceRead`, `hostRedisRead`. Any other, including one added later, is `KS_PARALLEL`, also when a called function reaches it. A function value is refused whatever it holds |
-| Provider operations | A fixed list in the [host](../src/service.rs), matched exactly: `sql.query`, and `http.request` with `GET` or `HEAD`. Anything else is `KS_READ_ONLY` before the provider starts or receives a byte |
+| Host operations in an entry | A fixed list in the [compiler](../src/compiler/parallel.rs): `hostRead`, `hostReadBytes`, `hostByteLength`, `hostServiceRead`, `hostRedisRead`. Any other, including one added later, is `KS_PARALLEL`, also when a called function reaches it. A function value is refused whatever it holds |
+| Provider operations | A fixed list in the [host](../src/service.rs), matched exactly: `sql.query`, and `http.request` or `http.requestBytes` with `GET` or `HEAD`. Anything else is `KS_READ_ONLY` before the provider starts or receives a byte |
 | The mark | `hostServiceRead` puts the field `read` before the operation and refuses a script that sends it. A provider that does not know the mark refuses the frame. ⚠️ The mark asks for a read, it proves nothing: `hostService` can send the same fields, so the provider must check the operation behind the mark itself |
 | ⚠️ SQL text | The host does not parse it. A `SELECT` can write through a function, so the provider must run a marked query where the database itself refuses writes, such as a read-only transaction |
 | ⚠️ HTTP | `GET` is a read by convention. A remote service that changes state on `GET` still does |
@@ -756,7 +835,7 @@ A block with two or more entries that can read outside the process starts those 
 | Boundary | Rule |
 | --- | --- |
 | Once | Each read is claimed by one thread and never sent again, also after a failure. A finished read answers only the same operation with the same arguments |
-| Grants | A helper holds the caller's read folder, Redis address and provider path until it has stopped work on the block. It can call `hostRead`, `hostServiceRead`, `hostRedisRead` and `hostByteLength`. Anything else is `KS_GRANT`, even if the compiler were to admit it |
+| Grants | A helper holds the caller's read folder, Redis address and provider path until it has stopped work on the block. It can call `hostRead`, `hostReadBytes`, `hostServiceRead`, `hostRedisRead` and `hostByteLength`. Anything else is `KS_GRANT`, even if the compiler were to admit it |
 | Threads | Three helpers for the process, shared by all workers. With none free, the caller reads in order |
 | Work | The first 16 entries. In each, a helper spends at most 100,000 steps and never more than the caller had left when the block began |
 | Memory | Values copied to the helpers of a block: 10,000 and 256 KiB. More is read in order. Replies waiting for their caller: 16 MiB for each block |
@@ -815,7 +894,7 @@ Built in plan step 22 (unreleased, `host` builds only; the production CLI has no
 | Limits | 256 sockets per host, and per peer address as many as connections (below; 503 past either). App message size up to 1 MiB (default 64 KiB). At most 8 messages for each socket wait for a worker, then the host stops reading it. Unsent bytes: 2 MiB per socket, then `send` fails with `KS_VALUE_LIMIT`. All sockets together stay inside their part of the [memory budget](#memory-budget): `send` waits up to 2 s while clients that take too little are closed with 1013. An idle socket keeps no buffer | `sockets::tests` |
 | Timeouts | A peer that does not read for 10 s loses its socket (1008). A frame that starts and does not finish in 30 s closes 1002. A close not answered in 2 s drops the connection, and a closing socket is dropped after 30 s whatever is still unsent. Each event is one request with the usual 5 s deadline. | `sockets::tests`, `tests/attacks` |
 | Idle | A socket that sends no complete frame (data, ping, pong or close) for 300 s is closed with 1008. Bytes of an unfinished frame do not count. An app may shorten this for its own sockets (`idle` in milliseconds, 100 to the host limit), never lengthen it. The operator sets the host limit with `--socket-idle SECONDS` (1 to 3600) | `sockets::tests::clock`, `tests/sockets.rs` |
-| Requests | The host accepts connections and reads each request before a worker is taken, for plain HTTP programs too: the head within 5 s (`--socket-head` can only shorten this), under 64 KiB and UTF-8, then a body of the declared length within 5 s more. Otherwise 408, 431 or 400, and nothing in the log, since the program has not seen it. A length that is missing, repeated or malformed, a body over 1 MiB, `Transfer-Encoding`, `Expect` and `Upgrade` go to the program with what has arrived, and it judges them | `sockets::tests::heads`, `tests/attacks` |
+| Requests | The host accepts connections and reads each request before a worker is taken, for plain HTTP programs too: the head within 5 s (`--socket-head` can only shorten this), under 64 KiB and UTF-8, then a body of the declared length within 5 s more. Otherwise 408, 431 or 400, and nothing in the log, since the program has not seen it. A length that is missing, repeated or malformed, a body over 1 MiB, `Transfer-Encoding`, `Expect` and `Upgrade` go to the program with what has arrived, and it judges them. A program that takes a [form with files](#files-from-outside) leaves its worker until the form is there, and then begins again | `sockets::tests::heads`, `tests/attacks` |
 | Replies | The worker sends what the client takes at once and goes on. The host sends the rest and gives a client 5 s without progress, and in all 5 s and one more for each 128 KiB, at most 30 s | `sockets::tests::heads`, `tests/attacks` |
 | Failure before a reply | 500 without a body, for HTTP requests. The code is in the log only | `tests/attacks`, `tests/memory.rs` |
 | Per address | On `--listen-public` 16 connections per peer address, counted until the reply is out, and 16 sockets beside them. Four times as many wait up to 5 s for one of those to end, then or past that 503 with `Retry-After`. On a loopback listener every client has the address of the proxy and nobody else can connect, so there the limit is the total of 256. `--socket-per-ip N` (1 to 256) sets it for both. The limit is not a rate limit, and a proxy should set its own for each client | `sockets::tests::heads`, `tests/attacks` |

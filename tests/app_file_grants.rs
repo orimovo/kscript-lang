@@ -238,7 +238,16 @@ fn application_files_gain_no_raw_host_operations() {
 #[test]
 fn application_files_cannot_reach_the_public_file_calls() {
     let p = Project::new("public");
-    for call in ["hostFileInfo('a.css')", "hostSendFile('h', 'a.css', 's')"] {
+    for call in [
+        "hostFileInfo('a.css')",
+        "hostSendFile('h', 'a.css', 's')",
+        "hostSendRange('h', 'a.css', 0, 1, 1, 0)",
+        "hostReceiveRaw(1)",
+        "hostBodyAccept(1, 'x')",
+        "hostBodyParts('x')",
+        "hostBodyBytes(0, 0, 1)",
+        "hostBodySave(0, 'x')",
+    ] {
         p.put(
             "app/lib/a.kscript",
             &format!("export fn name(): any => {call}\n"),

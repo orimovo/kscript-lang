@@ -575,6 +575,10 @@ pub fn choice(value: Val, expected: &str) -> Result<Val, String> {
 /// answers as null, so the reject hook runs. A wrong shape or type stays
 /// fatal, because that is a defect in the library.
 pub fn parse_op(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Result<Val, String> {
+    // The inputs of a component action: their check follows.
+    if let Some(ty) = ty.strip_prefix('&') {
+        return Ok(crate::form::inputs(value, ty, rules));
+    }
     if let (Val::Map(_), Some(id)) = (&value, crate::refinement::rule_id(ty)) {
         return match rules[id].check(value, false, false, rules) {
             Err(code)
@@ -825,6 +829,18 @@ pub fn boundary(
     if let Some(table) = ty.strip_prefix('=') {
         return read(value, table, rules);
     }
+    // A leading `&` reads a form: see `form`.
+    if let Some(ty) = ty.strip_prefix('&') {
+        return filled(value, ty, rules);
+    }
+    // `?` plans the `ask` lines of a body and `!` adds their answers: see
+    // `form`. Neither fails.
+    if let Some(spec) = ty.strip_prefix('?') {
+        return crate::form::planned(value, spec, rules).map(Ok);
+    }
+    if let Some(spec) = ty.strip_prefix('!') {
+        return crate::form::answered(value, spec, rules).map(Ok);
+    }
     // A leading `~` marks decoded request text: each field of the interface
     // is converted from text to its declared scalar type first (F22).
     // A leading `%` is an explicit decode (`Enum.decode`). `~` also decodes,
@@ -834,33 +850,9 @@ pub fn boundary(
         (_, Some(t)) => (t, false, true),
         _ => (ty, false, false),
     };
-    // A union body is converted as the struct its literal field names.
-    let shape = match (&value, crate::refinement::rule_id(ty)) {
-        (Val::Map(fields), Some(id)) if text && rules[id].base == "union" => rules[id]
-            .member(fields, 0, rules)
-            .ok()
-            .and_then(crate::refinement::rule_id),
-        (_, id) => id,
-    };
-    let value = match (&value, shape) {
-        (Val::Map(fields), Some(id)) if text => {
-            // Undeclared fields are dropped, so a spread never carries `role=admin`.
-            let converted = |(k, v): (&String, &Val)| {
-                let parsed = rules[id].fields.get(k).filter(|_| matches!(v, Val::Str(_)));
-                let parsed = parsed.map(|t| parse(v.clone(), t.trim_end_matches('?'), rules));
-                (
-                    k.clone(),
-                    parsed
-                        .filter(|p| *p != Val::Null)
-                        .unwrap_or_else(|| v.clone()),
-                )
-            };
-            let declared = fields
-                .iter()
-                .filter(|(k, _)| rules[id].fields.contains_key(*k));
-            Val::Map(Shared::new(ordered(declared.map(converted))))
-        }
-        _ => value,
+    let value = match text {
+        true => texts(value, ty, rules),
+        false => value,
     };
     let nullable = ty.ends_with('?');
     let checked = if nullable && value == Val::Null {
@@ -876,6 +868,65 @@ pub fn boundary(
             Ok(Err(type_failure(&code, &failures)))
         }
     }
+}
+
+/// Each field of a decoded request that is text, as its declared scalar type.
+pub fn texts(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
+    // A union body is converted as the struct its literal field names.
+    let shape = match (&value, crate::refinement::rule_id(ty)) {
+        (Val::Map(fields), Some(id)) if rules[id].base == "union" => rules[id]
+            .member(fields, 0, rules)
+            .ok()
+            .and_then(crate::refinement::rule_id),
+        (_, id) => id,
+    };
+    let (Val::Map(fields), Some(id)) = (&value, shape) else {
+        return value;
+    };
+    // Undeclared fields are dropped, so a spread never carries `role=admin`.
+    let converted = |(k, v): (&String, &Val)| {
+        let parsed = rules[id].fields.get(k).filter(|_| matches!(v, Val::Str(_)));
+        let parsed = parsed.map(|t| parse(v.clone(), t.trim_end_matches('?'), rules));
+        (
+            k.clone(),
+            parsed
+                .filter(|p| *p != Val::Null)
+                .unwrap_or_else(|| v.clone()),
+        )
+    };
+    let declared = fields
+        .iter()
+        .filter(|(k, _)| rules[id].fields.contains_key(*k));
+    Val::Map(Shared::new(ordered(declared.map(converted))))
+}
+
+/// The fields of a form as `ty`. A failure also names the fields that a page
+/// may show again.
+fn filled(
+    value: Val,
+    ty: &str,
+    rules: &[crate::refinement::Rule],
+) -> Result<Result<Val, Val>, String> {
+    let read = crate::form::read(value, ty, rules);
+    let code = match cast_in(read.clone(), ty, rules, true) {
+        Ok(value) => return Ok(Ok(value)),
+        Err(code) if code.ends_with("LIMIT") => return Err(code),
+        Err(code) => code,
+    };
+    let mut failures = crate::refinement::locate(read.clone(), ty, rules, true);
+    crate::form::unfilled(&mut failures, &read);
+    let code = match code == "KS_PRIVATE" {
+        true => &code,
+        false => &failures[0].code,
+    };
+    let mut failure = type_failure(code, &failures);
+    if let Val::Map(fields) = &mut failure {
+        let names = crate::form::showable(ty, rules);
+        let names = names.iter().map(|name| Val::Str(name.as_str().into()));
+        let names = Val::List(Shared::new(names.collect()));
+        fields.make_mut().insert("showable".into(), names);
+    }
+    Ok(Err(failure))
 }
 
 fn mapping<'a>(
@@ -975,7 +1026,7 @@ fn failure_record(failure: &crate::refinement::Failure) -> BTreeMap<String, Val>
 }
 
 /// A `Type` failure. `code`, `path` and `expected` name the first field.
-fn type_failure(code: &str, failures: &[crate::refinement::Failure]) -> Val {
+pub fn type_failure(code: &str, failures: &[crate::refinement::Failure]) -> Val {
     let all = failures
         .iter()
         .map(|f| Val::Map(Shared::new(failure_record(f))));
@@ -989,7 +1040,7 @@ fn type_failure(code: &str, failures: &[crate::refinement::Failure]) -> Val {
 }
 
 /// `failure` listing `more` fields after its own, up to the usual bound.
-fn with_failures(failure: Val, more: &[crate::refinement::Failure]) -> Val {
+pub fn with_failures(failure: Val, more: &[crate::refinement::Failure]) -> Val {
     let Val::Map(fields) = &failure else {
         return failure;
     };

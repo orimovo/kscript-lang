@@ -2,8 +2,10 @@
 //! folders. A client URI names a file only inside one of them, and unsaved
 //! imports never become filesystem paths.
 use super::{Document, Server};
+use crate::json::json;
 use crate::{
     compiler,
+    maps::{BTreeMap, BTreeSet},
     modules::{
         self, Module,
         buffers::{self, Reads},
@@ -12,9 +14,8 @@ use crate::{
     syntax::{self, S, Stmt},
     values::MAX_BYTES,
 };
-use serde_json::json;
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     fmt::Write,
     fs,
     io::Read,

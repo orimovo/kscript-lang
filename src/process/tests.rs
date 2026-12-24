@@ -64,7 +64,7 @@ fn printed(path: &Path) -> Checked<String> {
 fn answered(path: &Path) -> Checked<String> {
     let fields = Val::List(Shared::new(vec![Val::Str("x\n".into())]));
     match Service::default().call(path, &fields, false, within(30))? {
-        Reply::Provider(code, _) => Ok(code),
+        Reply::Provider(code, ..) => Ok(code),
         _ => panic!(),
     }
 }

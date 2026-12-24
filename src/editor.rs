@@ -1,17 +1,17 @@
+use crate::json::json;
 #[cfg(feature = "lsp")]
 use crate::modules::Member;
 use crate::{
     compiler::{self, Extension},
+    maps::{BTreeMap, HashMap},
     modules::{self, Module},
     syntax::{self, E, Expr, Refinement, S, Stmt},
     values::FIELDS,
 };
-use serde_json::{Value, json};
-use std::{
-    collections::{BTreeMap, HashMap},
-    path::Path,
-};
+use serde_json::Value;
+use std::path::Path;
 
+mod asks;
 #[cfg(feature = "lsp")]
 mod bundles;
 #[cfg(feature = "lsp")]
@@ -42,6 +42,43 @@ fn rule_keys<'a>(tokens: &[&'a str]) -> Option<(&'a str, Vec<&'a str>)> {
     Some((base, tokens[open + 1..].to_vec()))
 }
 
+/// The name of the struct whose body holds the token `at`.
+fn struct_around<'a>(tokens: &[&'a str], at: usize) -> Option<&'a str> {
+    let mut depth = 0usize;
+    let brace = tokens[..at].iter().rposition(|t| {
+        match *t {
+            "}" => depth += 1,
+            "{" if depth == 0 => return true,
+            "{" => depth -= 1,
+            _ => {}
+        }
+        false
+    })?;
+    let head = tokens[..brace].iter().rposition(|t| *t == "struct")?;
+    if tokens[head..brace].iter().any(|t| matches!(*t, "{" | "}")) {
+        return None;
+    }
+    tokens.get(head + 1).copied()
+}
+
+/// The struct `name` and every struct it composes.
+fn composed<'a>(
+    name: &str,
+    find: &impl Fn(&str) -> Option<&'a Refinement>,
+) -> Option<Vec<&'a Refinement>> {
+    let mut structs = vec![find(name)?];
+    let mut next = 0;
+    while let Some(&current) = structs.get(next).filter(|_| next < 32) {
+        next += 1;
+        for part in current.with.iter().filter_map(|name| find(name)) {
+            if !structs.iter().any(|d| std::ptr::eq(*d, part)) {
+                structs.push(part);
+            }
+        }
+    }
+    Some(structs)
+}
+
 /// The words that fit after `rule` in a struct body, or anywhere inside a
 /// `rule match`. `None` when the caret is elsewhere.
 fn struct_rule(
@@ -59,37 +96,14 @@ fn struct_rule(
     {
         return None;
     }
-    // The struct around the rule.
-    let mut depth = 0usize;
-    let brace = tokens[..at].iter().rposition(|t| {
-        match *t {
-            "}" => depth += 1,
-            "{" if depth == 0 => return true,
-            "{" => depth -= 1,
-            _ => {}
-        }
-        false
-    })?;
-    let head = tokens[..brace].iter().rposition(|t| *t == "struct")?;
-    if tokens[head..brace].iter().any(|t| matches!(*t, "{" | "}")) {
-        return None;
-    }
+    let around = struct_around(tokens, at)?;
     // Tokens borrow from the source, so an address gives an offset. Only what
     // is before the rule is read.
     let cut = (tokens[at].as_ptr() as usize).checked_sub(s.as_ptr() as usize)?;
     let tree = recover(s.get(..cut)?, &tokens[..at], "")?;
     let graph = project(&tree);
     let find = |name: &str| declaration(&tree, graph.as_deref(), 0, name);
-    let mut structs = vec![find(tokens.get(head + 1)?)?];
-    let mut next = 0;
-    while let Some(&current) = structs.get(next).filter(|_| next < 32) {
-        next += 1;
-        for part in current.with.iter().filter_map(|name| find(name)) {
-            if !structs.iter().any(|d| std::ptr::eq(*d, part)) {
-                structs.push(part);
-            }
-        }
-    }
+    let structs = composed(around, &find)?;
     let plain = |ty: &str| {
         let ty = ty.strip_prefix("private set ").unwrap_or(ty);
         let ty = ty.strip_prefix("hidden ").unwrap_or(ty);
@@ -1395,7 +1409,7 @@ fn shared_fields<'a>(
         });
     }
     let mut names: Vec<_> = shared.unwrap_or_default().iter().map(|f| f.0).collect();
-    names.sort_unstable();
+    crate::maps::sort(&mut names);
     names.dedup();
     names
 }
@@ -1508,12 +1522,28 @@ fn guard_params<'a>(
     mut hooks: impl Iterator<Item = &'a syntax::Function>,
     name: &str,
 ) -> Option<Vec<syntax::Param>> {
-    let hook = hooks.find(|f| compiler::scope_member(&f.name, "guard").as_deref() == Some(name))?;
+    let page = name == compiler::PAGE_MODIFIER;
+    let hook = hooks.find(|f| {
+        compiler::scope_member(&f.name, "guard").as_deref() == Some(name)
+            || page && f.name == "handleRefused"
+    })?;
     let mut params = hook.params.get(1..)?.to_vec();
+    if page {
+        params.truncate(1);
+    }
     let check = params.first_mut()?;
-    check.name = "check".into();
+    check.name = if page { "page" } else { "check" }.into();
     check.ty = "function".into();
     Some(params)
+}
+
+/// Whether to offer `ty.fromForm(fields)`. A component reads its own inputs.
+fn reads_form(decls: &[Stmt], graph: Option<&[Module]>, ty: &str) -> bool {
+    declaration(decls, graph, 0, ty).is_some_and(|d| {
+        matches!(d.base.as_str(), "interface" | syntax::UNION) && d.params.is_empty() && !d.error
+    }) && !component_members(decls, graph, ty)
+        .iter()
+        .any(|(name, _)| *name == "view")
 }
 
 fn deferred_name(name: &str) -> Option<String> {
@@ -1725,6 +1755,7 @@ fn contract_site(
         functions(library, true).filter(|f| {
             compiler::scope_hook(init, f)
                 || compiler::receiver_hook(init, f) && deferred_name(&f.name).is_some()
+                || compiler::page_hook(init, f)
         })
     };
     let declaration_block =
@@ -1780,6 +1811,10 @@ fn contract_site(
                             .filter_map(|hook| {
                                 compiler::scope_member(&hook.name, "modify")
                                     .or_else(|| compiler::scope_member(&hook.name, "guard"))
+                                    .or_else(|| {
+                                        let page = compiler::page_hook(init, hook);
+                                        page.then(|| compiler::PAGE_MODIFIER.to_owned())
+                                    })
                             })
                             .map(|name| format!("{name}{parens}")),
                     );
@@ -2097,7 +2132,8 @@ fn complete_in(
             }
         }
     };
-    if let Some(names) = struct_rule(s, &tokens, &project) {
+    let asked = asks::words(s, start, &tokens, &project);
+    if let Some(names) = asked.or_else(|| struct_rule(s, &tokens, &project)) {
         for name in names {
             offer(&name, "");
         }
@@ -2471,6 +2507,9 @@ fn complete_in(
                             offer(name, if call { parens } else { "" });
                         }
                     }
+                    if !types && reads_form(&tree, graph.as_deref(), &ty) {
+                        offer("fromForm", parens);
+                    }
                     return Ok(json!({"items":items,"start":start,"end":end}));
                 };
                 Some(Site::Fields(d))
@@ -2694,6 +2733,9 @@ fn complete_in(
                     if d.members.iter().any(|(_, record)| record.contains('#')) {
                         offer("decode", "")
                     }
+                }
+                if !annotation && reads_form(&tree, graph.as_deref(), receiver) {
+                    offer("fromForm", parens)
                 }
             }
             _ => {}

@@ -9,7 +9,8 @@ use crate::{
     values::Val,
     vm::{Moment, Op},
 };
-use serde_json::{Value, json};
+use crate::json::json;
+use serde_json::Value;
 use std::{collections::HashMap, rc::Rc};
 
 /// How many instructions one answer may take.

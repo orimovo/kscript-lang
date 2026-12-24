@@ -1,9 +1,11 @@
 //! LSP transport and compiler access. A URI is an opaque key. It names a file
 //! only inside a folder that was granted when the server started.
+use crate::json::json;
+use crate::maps::{BTreeMap, BTreeSet};
 use crate::{compiler, editor, embedded::Handler, frontend, modules, stdio, values::MAX_BYTES};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::HashMap,
     io::{self, BufRead, ErrorKind::InvalidData, Read, Write},
     sync::mpsc::{Receiver, sync_channel},
 };

@@ -4,7 +4,8 @@ use crate::{
     compiler::inspect::Wants,
     vm::{Live, Op, Program},
 };
-use serde_json::{Value, json};
+use crate::json::json;
+use serde_json::Value;
 use std::{collections::HashMap, path::Path};
 
 /// Breakpoints of one file.

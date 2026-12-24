@@ -56,7 +56,7 @@ impl Compiler<'_, '_> {
         let shown = self.cx.spell_kind(t);
         if named().any(|m| m.1 == name) {
             let mut counts: Vec<_> = named().filter(|m| m.1 == name).map(|m| m.2).collect();
-            counts.sort();
+            maps::sort(&mut counts);
             let text = format!("Wrong argument count for {name} on {shown}");
             let mut error = err("KS_METHOD", place, &text);
             error["method"] = json!(name);

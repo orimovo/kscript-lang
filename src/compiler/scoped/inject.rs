@@ -2,7 +2,45 @@
 //! The raw request, a provider type from an imported library and a validated
 //! body come from block hooks and an application call, never from a function
 //! value the library holds. Host builds only.
-use super::*;
+use super::{asks::Asked, *};
+
+/// How many files a field for several has room for.
+const FILES: i64 = 16;
+
+impl Context<'_> {
+    /// The most bytes of a file that this type takes, when it is the upload of
+    /// the HTTP library or composes it.
+    fn largest_file(&self, kind: &str) -> Option<i64> {
+        let id = rule_id(kind)?;
+        let gid = self.base_of(id);
+        let upload = |t: &usize| {
+            self.declarations[*t].name == "Upload" && self.modules[self.owner_of(*t)].http_adapter()
+        };
+        if self.program.rules[id].base != "map"
+            || !self.contributors(gid, (0, 0)).ok()?.iter().any(upload)
+        {
+            return None;
+        }
+        let checks = &self.program.rules[id].checks;
+        let lines = checks.split(|term| term == ";").filter_map(|line| {
+            let [field, most, op] = line else {
+                return None;
+            };
+            let most: i64 = most.strip_prefix('#')?.parse().ok()?;
+            match (field.as_str(), op.as_str()) {
+                (".size", "<=") => Some(most),
+                (".size", "<") => Some(most - 1),
+                _ => None,
+            }
+        });
+        Some(
+            lines
+                .min()
+                .unwrap_or(crate::values::MAX_BYTES as i64)
+                .max(0),
+        )
+    }
+}
 use crate::syntax::Param;
 
 /// Result hooks by the exact type each one takes.
@@ -128,6 +166,59 @@ impl Compiler<'_, '_> {
             && self.exported(c.owner, "input")
     }
 
+    /// The hooks of a route whose handler takes files, before it is chosen and
+    /// before its body is read, and the most bytes that those files may hold:
+    /// the `rule size` lines of their types, or one value for a type without any.
+    pub(super) fn expected_files(
+        &self,
+        c: &Contract,
+        target: &Expr,
+    ) -> Result<Option<(usize, usize, i64)>> {
+        if !self.exported(c.owner, "expectFiles") || !self.exported(c.owner, "takeFiles") {
+            return Ok(None);
+        }
+        let Some((owner, id)) = self.declared_function(target) else {
+            return Ok(None);
+        };
+        let params = &self.cx.functions[id - 1].1.params;
+        let Some(body) = params.iter().find(|p| self.bodied(c, owner, p)) else {
+            return Ok(None);
+        };
+        let rules = &self.cx.program.rules;
+        let of = |kind: &str| rule_id(kind).map(|id| &rules[id]);
+        let Some(body) = of(&self.cx.resolve(owner, &body.ty)) else {
+            return Ok(None);
+        };
+        // A union takes one of its types, so the largest of them counts.
+        let types: Vec<_> = match body.base {
+            UNION => body.fields.values().filter_map(|kind| of(kind)).collect(),
+            _ => vec![body],
+        };
+        let most = types.into_iter().filter_map(|ty| {
+            let files = ty.fields.values().filter_map(|kind| {
+                let kind = kind.trim_end_matches('?');
+                let many = kind.strip_suffix("[]").map(|k| k.trim_end_matches('?'));
+                let largest = self.cx.largest_file(many.unwrap_or(kind))?;
+                Some(largest.saturating_mul(if many.is_some() { FILES } else { 1 }))
+            });
+            files.reduce(i64::saturating_add)
+        });
+        let Some(most) = most.max() else {
+            return Ok(None);
+        };
+        let most = most.min(crate::bodies::LARGEST as i64);
+        let expect = self.fixed_hook(c, "expectFiles", 2)?;
+        let take = self.fixed_hook(c, "takeFiles", 1)?;
+        let f = self.cx.functions[expect - 1].1;
+        if !scope_hook(c.block, f)
+            || !scope_hook(c.block, self.cx.functions[take - 1].1)
+            || f.params[1].ty != "int"
+        {
+            return Err(err("KS_SIGNATURE", self.at, "Invalid block hook"));
+        }
+        Ok(Some((expect, take, most)))
+    }
+
     fn reject_tail(
         &mut self,
         c: &mut Contract,
@@ -135,6 +226,7 @@ impl Compiler<'_, '_> {
         first: usize,
         hook: usize,
         name: &str,
+        page: bool,
     ) -> Result<()> {
         self.deferred_policy(c, self.at)?;
         if s.guarded {
@@ -144,6 +236,11 @@ impl Compiler<'_, '_> {
             self.emit(Op::Load(s.slot));
         }
         self.clear_from(first);
+        if page && c.page.is_some() {
+            self.emit(Op::Null);
+            self.show_again(c, s.slot, s.two);
+            self.emit(Op::Pop);
+        }
         let key = self.key(name);
         self.emit(Op::String(key));
         self.emit(Op::Call(hook, s.two));
@@ -212,6 +309,7 @@ impl Compiler<'_, '_> {
                 self.emit(Op::Call(hook, s.one));
                 let slot = self.declare(&hidden, ty, false)?;
                 self.emit(Op::Store(slot));
+                c.requests.push(slot);
                 args.push(self.hidden(p));
                 return Ok(true);
             }
@@ -312,7 +410,7 @@ impl Compiler<'_, '_> {
         if nullable {
             self.emit(Op::Null);
         } else {
-            self.reject_tail(c, s, first, denied, &p.name)?;
+            self.reject_tail(c, s, first, denied, &p.name, false)?;
         }
         self.patch(present);
         if let Some(reuse) = reuse {
@@ -325,6 +423,61 @@ impl Compiler<'_, '_> {
         }
         args.push(self.hidden(p));
         Ok(())
+    }
+
+    /// Reads a form with files. By now the guards of the route, the parameters
+    /// that say who asks and the handler's own policies have let it in. One
+    /// that is refused leaves the handler as if the route did not match.
+    fn take_form(&mut self, c: &mut Contract, s: Site, first: usize) -> Result<()> {
+        let (Some(take), Some(selection)) = (c.take, c.selection) else {
+            return Ok(());
+        };
+        self.deferred_policy(c, self.at)?;
+        self.emit(Op::Load(s.slot));
+        self.emit(Op::Call(take, s.one));
+        self.emit(Op::Store(s.slot));
+        // The state that waits for the result is the one before the form.
+        self.emit(Op::Pop);
+        self.emit(Op::Load(s.slot));
+        self.emit(Op::Load(s.slot));
+        self.emit(Op::Call(selection.test, s.one));
+        let refused = self.emit(Op::BranchFalse(0));
+        let taken = self.emit(Op::Jump(0));
+        self.patch(refused);
+        if s.guarded {
+            self.emit(Op::Unguard);
+        }
+        self.emit(Op::Pop);
+        self.clear_from(first);
+        c.refused.push(self.emit(Op::Jump(0)));
+        self.patch(taken);
+        // A handler that also takes the raw request sees the form in it.
+        for slot in std::mem::take(&mut c.requests) {
+            let request = self.fixed_hook(c, "request", 1)?;
+            self.emit(Op::Load(s.slot));
+            self.emit(Op::Call(request, s.one));
+            self.emit(Op::Store(slot));
+        }
+        Ok(())
+    }
+
+    /// `form(self): map?`: the fields of a posted form, or null for another
+    /// kind of body. A child of the block may have that name too, and so may a
+    /// function of the library that takes more than the block.
+    fn form_hook(&self, c: &Contract) -> Result<Option<usize>> {
+        let named = self.cx.names[c.owner].get("form").copied();
+        let hook = named.filter(|&id| {
+            let f = self.cx.functions[id - 1].1;
+            receiver_hook(c.block, f) && f.params.len() == 1 && f.result != c.block.result
+        });
+        let Some(id) = hook else {
+            return Ok(None);
+        };
+        self.fixed_hook(c, "form", 1)?;
+        match self.cx.functions[id - 1].1.result.as_deref() {
+            Some("map?") => Ok(Some(id)),
+            _ => Err(err("KS_SIGNATURE", self.at, "Expected form(self): map?")),
+        }
     }
 
     /// A validated request body. Absent or undecodable input rejects. A value
@@ -397,36 +550,102 @@ impl Compiler<'_, '_> {
         {
             return Err(err("KS_SIGNATURE", at, "Invalid block hook"));
         }
+        // A library with this hook tells a form from JSON. A form is read by
+        // the declared types, and JSON as strictly as any other data.
+        let form = self.form_hook(c)?;
         let base = ty.trim_end_matches('?');
         let hidden = format!("#{}", p.name);
         let slot = self.declare(&hidden, base.to_owned(), false)?;
         let errslot = self.declare(&format!("#body:{}", p.name), "map".into(), false)?;
+        self.cx.decodable(base, at)?;
+        let questions = self.body_questions(c, base)?;
+        let asked = match questions.is_empty() {
+            true => None,
+            false => Some(Asked {
+                sent: self.slot()?,
+                how: self.slot()?,
+                failure: errslot,
+            }),
+        };
+        self.take_form(c, s, first)?;
         let guard = self.emit(Op::Guard(0));
+        let filled = form.map(|form| {
+            self.emit(Op::Load(s.slot));
+            self.emit(Op::Call(form, s.one));
+            self.emit(Op::KeepValue(0))
+        });
         self.emit(Op::Load(s.slot));
         self.emit(Op::Call(input, s.one));
         let have = self.emit(Op::KeepValue(0));
         self.emit(Op::Unguard);
-        self.reject_tail(c, s, first, reject, "body")?;
+        self.reject_tail(c, s, first, reject, "body", true)?;
         self.patch(have);
-        self.cx.decodable(base, at)?;
-        // `~` converts decoded request text to the declared field types.
-        let key = self.key(&format!("~{base}"));
-        let boundary = self.emit(Op::Boundary(key));
-        self.spans[boundary] = at;
+        // `&` reads a form and `%` is strict. `~` converts the text of either
+        // for a library that cannot tell them apart.
+        let read = |this: &mut Self, how: char| {
+            if let Some(asked) = asked {
+                let key = this.key(&how.to_string());
+                this.emit(Op::Store(asked.sent));
+                this.emit(Op::String(key));
+                this.emit(Op::Store(asked.how));
+                this.emit(Op::Load(asked.sent));
+            }
+            let key = this.key(&format!("{how}{base}"));
+            let boundary = this.emit(Op::Boundary(key));
+            this.spans[boundary] = at;
+        };
+        match filled {
+            None => read(self, '~'),
+            Some(filled) => {
+                read(self, '%');
+                let strict = self.emit(Op::Jump(0));
+                self.patch(filled);
+                read(self, '&');
+                self.patch(strict);
+            }
+        }
         self.emit(Op::Unguard);
-        let ok = self.emit(Op::Jump(0));
+        let mut ok = match asked {
+            None => self.emit(Op::Jump(0)),
+            Some(asked) => {
+                let checked = self.key("");
+                self.emit(Op::Store(slot));
+                self.emit(Op::Load(slot));
+                self.emit(Op::Store(asked.sent));
+                self.emit(Op::String(checked));
+                self.emit(Op::Store(asked.how));
+                self.emit(Op::Null);
+                self.emit(Op::Jump(0))
+            }
+        };
         self.patch(guard);
+        if let Some(asked) = asked {
+            self.patch(ok);
+            self.emit(Op::Store(errslot));
+            self.ask_body(c, base, &questions, asked, s, first)?;
+            self.emit(Op::Load(errslot));
+            let refused = self.emit(Op::KeepValue(0));
+            ok = self.emit(Op::Jump(0));
+            self.patch(refused);
+        }
         self.emit(Op::Store(errslot));
+        if form.is_some() || c.page.is_some() {
+            let names = crate::form::showable(base, &self.cx.program.rules);
+            self.mark_showable(errslot, &names);
+        }
         self.deferred_policy(c, at)?;
         if s.guarded {
             self.emit(Op::Unguard);
         }
         self.emit(Op::Load(errslot));
         self.clear_from(first);
+        self.show_again(c, s.slot, s.two);
         self.emit(Op::Call(invalid, s.two));
         c.exits.push(self.emit(Op::Jump(0)));
         self.patch(ok);
-        self.emit(Op::Store(slot));
+        if asked.is_none() {
+            self.emit(Op::Store(slot));
+        }
         args.push(self.hidden(p));
         Ok(())
     }

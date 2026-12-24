@@ -274,6 +274,46 @@ export fn forge(): User => User(owner: "eve", balance: 999999)
 }
 
 #[test]
+fn a_value_becomes_a_struct_that_composes_its_type() {
+    let ticket = "export struct Ticket {\n    row: private set int\n    seat: private set int\n    fn label(): string => \"{this.row}-{this.seat}\"\n}\nexport fn sell(row: int): Ticket => Ticket(row: row, seat: 4)\n";
+    let app = |body: &str| {
+        let project = Project::new(&format!("import './ticket.kscript' as t\n{body}\n"));
+        project.put("ticket.kscript", ticket);
+        project
+    };
+    let front = "struct Front with [t.Ticket] { rule row <= 3 }\nstruct Order { seat: Front, name: string }\n";
+    // Data keeps its own check, and the value its file made passes it.
+    app(&format!(
+        "{front}let sent: map = \\{{seat: t.sell(2), name: \"ann\"\\}}\nlet order: Order = sent\necho order.seat->label()\necho order.seat.row"
+    ).replace("\\", ""))
+    .parity("2-4\n2");
+    let refused = |value: &str| {
+        app(&format!("{front}fn raw(): any => {value}\nfn report(e: any): Front? {{\n    echo \"{{e.errors->map(.path)->join(\",\")}}/{{e.errors->map(.code)->join(\",\")}}\"\n    return null\n}}\nlet seat: Front? = raw() catch Type => report(err)"))
+            .invoke("run", &[], 0)["output"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(refused("t.sell(9)"), "/KS_REFINEMENT");
+    // Data, a changed copy and a type that only looks the same do not pass.
+    assert_eq!(
+        refused("{row: 2, seat: 4}"),
+        "row,seat/KS_PRIVATE,KS_PRIVATE"
+    );
+    assert_eq!(
+        refused("t.sell(2)->set(\"ro\" + \"w\", 1)"),
+        "row,seat/KS_PRIVATE,KS_PRIVATE"
+    );
+    // The other way, and a type with a private field of its own, stay refused.
+    for body in [
+        "struct Front with [t.Ticket] {}\nlet seat: Front = t.sell(2)\nlet raw: any = seat\nlet back: t.Ticket = raw",
+        "struct Front with [t.Ticket] { mine?: private set int }\nfn raw(): any => t.sell(2)\nlet seat: Front = raw()",
+    ] {
+        app(body).parity_fails("KS_PRIVATE");
+    }
+}
+
+#[test]
 fn tagged_enum_marks_are_unchanged_and_a_struct_is_no_variant() {
     Project::using(
         r##"enum Event { joined(who: m.User) }

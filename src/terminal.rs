@@ -1,6 +1,7 @@
 // Keep the CLI protocol stable for pipes and --json. Human output is confined
 // to interactive use. Project-controlled text cannot inject terminal controls.
-use serde_json::{Value, json};
+use crate::json::json;
+use serde_json::Value;
 use std::io::IsTerminal;
 
 pub fn interactive(args: &[String]) -> bool {

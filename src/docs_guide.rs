@@ -5,7 +5,8 @@
 //! the CLI. `tests/docs_drift.rs` fails when a table or a chapter falls
 //! behind the code.
 use crate::Result;
-use serde_json::{Value, json};
+use crate::json::json;
+use serde_json::Value;
 
 pub(crate) struct Chapter {
     pub slug: &'static str,

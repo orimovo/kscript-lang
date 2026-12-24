@@ -142,6 +142,23 @@ echo 'abc'->indexOf('x', not last)";
         assert_eq!(project.compare(expected, 0), result);
     }
 
+    /// `ask` starts a line of a struct and is still a field's name.
+    #[test]
+    fn an_ask_line_keeps_its_own_line() {
+        let project = Project::new();
+        let source =
+            "struct S { a: string, ask: string, ask a  free in m . User.email; rule a!=ask }";
+        let expected = "struct S {
+    a: string,
+    ask: string,
+    ask a free in m.User.email
+    rule a != ask
+}";
+        let result = project.compare(source, 0);
+        assert_eq!(result["result"]["formatted"], expected);
+        assert_eq!(project.compare(expected, 0), result);
+    }
+
     // The file on disk ends with a line break, and so does the result.
     #[test]
     fn line_breaks_blank_lines_and_the_last_line_stay_as_written() {

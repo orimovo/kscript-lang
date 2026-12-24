@@ -495,6 +495,52 @@ A new option of KScript must be added to `TAKES` or `PLAIN` in `src/words.rs`: `
 | A folder on the path that is swapped between check and call | Reading. Not prevented, and [the rules](docs/security.md#changing-files) say so |
 
 Open: the Windows calls in `meter/src/terminal.rs` have never run. The Linux ones have only been built.
+### BYTES-1 · Bytes, forms with files, downloads, security review · Reviewed
+
+24 December · Compiler maintainers, `feat/binary-data` in both repositories. New input parser, new files below `--write` and two new delegations. [Rules](docs/security.md#files-from-outside), [progress](progress/2026-12-24-binary-data.md).
+
+| Found by an independent review | Fixed, with the test |
+| --- | --- |
+| A form over 1 MiB was read before `user: auth.User` or the handler's own `->can` could refuse it, so anybody could fill the disk with eight of them | `large` in `file_uploads.py` |
+| Eight forms at a time counted only those still on their way. Whole ones that waited for a worker or had one lay on the disk beside them | `a_large_body_keeps_its_place_until_its_request_ends` |
+| One slow visitor could keep all eight places | `one_address_has_half_of_the_places_for_large_bodies` |
+| The files of a `list<Photo>` did not count, so a form with several over 1 MiB answered 413 | `large` in `file_uploads.py` |
+| 1 MiB of part heads full of `\"` took a worker 0.35 s. Now 0.015 s | `what_is_not_a_whole_form_has_no_parts` |
+| A file was refused with `KS_GRANT` in the moment it got its name | `a_file_that_gets_its_name_is_not_refused` |
+| A `rule size` near the largest `int` failed each large form with 500 | `large` in `file_uploads.py` |
+| A request that failed while its form was still coming reset the connection, so its 500 was lost | `main` in `file_uploads.py` |
+
+| Checked | How |
+| --- | --- |
+| Clear and unclear lengths, chunks, folded and repeated fields, a second request behind the first, hostile file names | Run, macOS |
+| A package with `listen` alone that chooses, makes, alters or saves a file: directly, through a closure, a function value, `any`, JSON, a struct of its own, a guard or a provider of a parameter | Run: all refused |
+| Bytes in `echo`, a text, JSON, an error, a loop and a cast | Run: a type error each |
+| Eight forms of 120 MB at once and one of 1 GiB, saved | Run, macOS: peak memory 11,888 KB, 1,760 KB over the start |
+| Downloads, `--fast` programs, Windows, a kill between the two names of a new file | Reading and the tests of both repositories |
+
+| What it covered | Files |
+| --- | --- |
+| The form reader: boundaries across reads, heads, names, part and size limits, what is dropped | `src/bodies.rs` |
+| The waiting file: no name on Unix, nobody else can open it on Windows, gone after a crash, eight at a time | `src/bodies.rs` |
+| Guards run before a large body is read, and the second run cannot take another way in | `src/system.rs`, `accept` in `kscript/http` |
+| `"write": true` and `"edit": true`: only for calls the application can reach, in the lock, no raw operation opened | `src/modules.rs`, `src/compiler/scoped.rs` |
+| A download: name checked first, nothing left after a failure, no provider bytes after the end, stop of a run | `src/service.rs` |
+| Early 413 and closing slow senders: how long a connection may stay | `src/system.rs` |
+| `file(name)`: a change or a link between choosing and sending | `src/system.rs`, `src/disk.rs` |
+
+Checked by the author with tests on macOS and in CI, and a form and three shown files in Chromium. Not run: Firefox, Safari, sound and video.
+
+### ECHO-1 · Unstable test `echo::a_service_goes_on_when_nobody_reads_its_log` · Open
+
+24 December · Found on `feat/binary-data`, not caused by it. One of its five requests got no `500` within 3 seconds on a GitHub Linux runner.
+
+| Seen | Run |
+| --- | --- |
+| Failed, with this branch | Branch tests 51617092001 at `430e7dc0`. The full run 51617090412 of the same commit passed |
+| Failed, on a branch without this code | Branch tests 51605384846, `feat/project-tests` |
+| Passed | 13 of 13 runs alone on macOS |
+
+Next: a compiler maintainer finds out whether the machine was busy or a request can really wait that long.
 
 ### TESTS-1 · Project tests, shared lock and rights for a test run, security review · Closed
 
@@ -543,6 +589,29 @@ Accepted: `kscript/test-app` is known by its name, not by a reviewed digest, bec
 Four of the last 66 merged PRs reached main outside the queue, merged by hand with admin rights: #298, #299 and #300 before their CI run ended (their `ci-ok` then reported cancelled), and #305 behind main. Reproduce: compare `gh api repos/orimovo/kscript-lang/pulls/N --jq .merged_by.login,.merged_at` with `gh api repos/orimovo/kscript-lang/commits/HEAD_SHA/check-runs?check_name=ci-ok`.
 
 Next owner: the repository owner decides whether agents may merge with `--admin`. The 62 merges by Mergify match the tree that was tested.
+
+### ASKS-1 · Forms that ask the database, security review · Reviewed
+
+24 December · Compiler maintainers, branch `feat/typed-forms`. Guests start queries before any sign-in. [Rules](docs/language.md#ask-a-model-about-a-field), [guard](docs/security.md#forms-that-ask-the-database), [progress](progress/2026-12-24-typed-forms.md#forms-that-ask-the-database).
+
+| Trace | Where, and the test |
+| --- | --- |
+| A route that asks without a budget does not compile, and a budget is a declared function | `body_questions` and `budget` in `src/compiler/scoped/asks.rs`, `asks::a_route_that_asks_names_one_budget` |
+| Order: guards, body, policy, budget, questions. A caller who is refused asks nothing | `ask_body` there, `asks::a_store_that_is_down_fails_the_request_and_a_refused_caller_asks_nothing` |
+| A field is asked only when no entry names it and it passes its own rules again, read as the whole body was | `planned` in `src/form.rs`, `asks::an_absent_field_a_list_and_a_field_of_a_broken_rule` |
+| `free` leaves out the record of the handler, never one the body or the query names | `ask_last` in `src/compiler/scoped/asks.rs`, `asks::the_record_being_edited_is_left_out` |
+| A question that throws leaves through `fail` | The same test for the store, and `tests/form_asks.py` of kscript-libraries over HTTP |
+| The model is called from the application, with the grants of its library | `ask_model` there. The routes package has no service grant in `tests/form_asks.py` |
+
+Reviewed on 24 December by someone who wrote none of it. [What was tried](progress/2026-12-24-typed-forms.md#independent-review-of-the-ask-lines).
+
+| Found | Severity | Test |
+| --- | --- | --- |
+| A hidden value from a block library skipped its question, and the handler ran. No library does this today | Low | `asks::a_hidden_value_is_refused_and_not_passed_over` |
+| A typed path segment that no parameter reads was checked after the questions, or never when only the budget reads it and nothing was asked | Low | `asks::a_path_that_does_not_fit_asks_nothing` |
+| The documented budget counted one address. 120 addresses made 240 reads | Medium | `/news` in `tests/form_asks.py` of kscript-libraries |
+
+Accepted: a client that writes `X-Real-IP` itself, because no proxy sets it, has as many tries as it wants up to the limit for everyone. The compiler cannot know which header is true.
 
 ### BUNDLE-1 · One import for several libraries, security review · Reviewed
 
