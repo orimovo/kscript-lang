@@ -196,7 +196,7 @@ Bytes that a visitor or another server sends, and files that a program sends bac
 | Larger | Only for a route whose type names files, up to what their `rule size` lines allow, never over 1 GiB. It waits below `--write` in a file that has no name (Unix) or that nobody else can open (Windows). The system removes it when the request ends or the process does, whatever happens |
 | Who may send one | Whoever the guards of the route let in, then the other parameters of the handler, such as `user: auth.User`, then its own `->can`. They run before the body is read, and again when it is there, because the program then begins again |
 | At the same time | 8, each from its first byte until its request ends. One more answers 503. ⚠️ So the folder needs room for eight of the largest form |
-| From one address | 4, so one slow visitor does not keep others out. Not on a loopback listener or with `--socket-per-ip`: behind a proxy all visitors have one address |
+| From one address | 4, so one slow visitor does not keep others out. Not on a loopback listener or with `--socket-per-ip`: behind a proxy all visitors have one address, unless `--trust-proxy` names it |
 | Slow | Ends after 5 s without a byte, or below 16 KiB a second in all. No worker waits meanwhile |
 | Not a form as RFC 7578 writes it | 400. At most 256 parts, 8 KiB of head each and 64 KiB of heads in all |
 | What a file is | Told by its first bytes, never by what the browser says. Web pages, SVG and scripts become `text/plain` |
@@ -432,6 +432,14 @@ The HTTP adapter sends strict headers, same-origin redirects and no cross-site c
 
 `sessionSameSite` is the one entry that tightens. Sign-in cookies from `kscript/auth` and `kscript/oidc` are `SameSite=Lax` by default, and `["Strict"]` holds both to `Strict`. It takes one value, `Lax` or `Strict`, and needs `kscript/http` 0.3.0-rc.3 or later. With an older adapter the application is refused as `KS_MANIFEST`. Removing the entry loosens the cookies without the `kscript lock` review that a new entry needs, though `--locked` still reports the changed manifest. The OIDC sign-in state cookie stays `Lax`.
 
+| Key | Rule |
+| --- | --- |
+| `headers` | On every answer. The names that the server writes, `Access-Control-*`, `Set-Cookie` and `Location` are `KS_MANIFEST`. A 500 keeps the strict policies |
+| `corsOrigins` | Exact origins, `https` or this computer. `"*"` never goes with `corsCredentials`. An origin of this computer counts only while developing |
+| `bodyLimit`, `uploadLimit` | They only lower what a request may bring. Nothing raises the 1 MiB of one value |
+
+`headers`, `corsOrigins`, `bodyLimit` and `uploadLimit` need `kscript/http` 0.3.0-rc.7 or later. An older one would ignore them, so the application is refused as `KS_MANIFEST`.
+
 Each entry is an exact value. A dependency manifest with `http` is `KS_MANIFEST`. A new or widened entry stops with `KS_LOCK_DRIFT` until `kscript lock`, and the values are fixed into a standalone build. A build without the `host` feature, such as the production `kscript`, refuses a manifest with `http` as `KS_MANIFEST`. A library can select a declared value, so declare only values that are safe for every response. A library delegated raw `listen` writes its own responses and is not bound by these entries.
 
 ### HTTPS and certificate failures
@@ -449,6 +457,20 @@ flowchart LR
     G -->|No| F
     G -->|Yes| H[Send request to API]
 ```
+
+**Who asks.** The peer of the connection, unless the operator names a proxy with [`--trust-proxy`](http.md#behind-a-proxy).
+
+| Rule | |
+| --- | --- |
+| Without the flag | `X-Forwarded-*`, `Forwarded` and `X-Real-IP` count for nothing. Anybody can write them |
+| Address | Read from the right of `X-Forwarded-For`, past the proxies that you named, to the first other one. What a visitor writes in front is never used |
+| Secret | Compared in constant time, taken out of the request and never logged. It has 16 characters or more and comes from a variable, so no process list shows it |
+| Refused at the start | Every address (`0.0.0.0/0`), a name, a network that does not start with its first address |
+| Limits | The [limits for each address](#server-sockets) then count visitors, also on loopback |
+
+**Other sites.** A browser says with `Sec-Fetch-Site` and `Origin` where a request comes from. A change from another site is 403 before a guard runs, unless `corsOrigins` lists it or its group says `anySite: true`. This is beside the proof in a form, not instead of it: an old browser sends neither header.
+
+**Developing.** The reason of a failed answer goes to your terminal only, and only when all of these hold: `kscript serve`, no production environment, a listener and a visitor of this computer, a `Host` of this computer, no proxy, and a terminal or `--dev`. A built program never does it.
 
 **Serving a site.** Bind the application to `--listen 127.0.0.1:8080` on the proxy host. Both listener flags speak plaintext HTTP. Keep the backend port private. Neither a Host header nor a Secure cookie proves that a proxy used TLS. Use a trusted proxy to handle HTTPS, reject unknown public hostnames, limit request sizes, throttle authentication attempts and manage certificate renewal. Give the proxy exclusive access to its private key. Keep the application and its file grants away from that key.
 
@@ -521,7 +543,7 @@ An [`ask` line](language.md#ask-a-model-about-a-field) lets a request start a qu
 | A library that gets more access | The application calls the model. `kscript/routes` learns only that the budget said no |
 | Two requests at once | Both may find a value free. The unique index decides when the record is saved |
 
-The budget sees what a guard sees. `X-Real-IP` is only true behind a proxy that sets it, so count by something the client cannot choose. Regression: [`tests/asks.rs`](../tests/asks.rs), and `tests/form_asks.py` of kscript-libraries over HTTP.
+The budget sees what a guard sees. `X-Real-IP` is only true behind a proxy that sets it, so count by `request.visitor`, which the client cannot choose. Regression: [`tests/asks.rs`](../tests/asks.rs), and `tests/form_asks.py` of kscript-libraries over HTTP.
 
 ## Private fields are set by their own file
 
@@ -923,7 +945,7 @@ Built in plan step 22 (unreleased, `host` builds only; the production CLI has no
 | Requests | The host accepts connections and reads each request before a worker is taken, for plain HTTP programs too: the head within 5 s (`--socket-head` can only shorten this), under 64 KiB and UTF-8, then a body of the declared length within 5 s more. Otherwise 408, 431 or 400, and nothing in the log, since the program has not seen it. A length that is missing, repeated or malformed, a body over 1 MiB, `Transfer-Encoding`, `Expect` and `Upgrade` go to the program with what has arrived, and it judges them. A program that takes a [form with files](#files-from-outside) leaves its worker until the form is there, and then begins again | `sockets::tests::heads`, `tests/attacks` |
 | Replies | The worker sends what the client takes at once and goes on. The host sends the rest and gives a client 5 s without progress, and in all 5 s and one more for each 128 KiB, at most 30 s | `sockets::tests::heads`, `tests/attacks` |
 | Failure before a reply | 500 without a body, for HTTP requests. The code is in the log only | `tests/attacks`, `tests/memory.rs` |
-| Per address | On `--listen-public` 16 connections per peer address, counted until the reply is out, and 16 sockets beside them. Four times as many wait up to 5 s for one of those to end, then or past that 503 with `Retry-After`. On a loopback listener every client has the address of the proxy and nobody else can connect, so there the limit is the total of 256. `--socket-per-ip N` (1 to 256) sets it for both. The limit is not a rate limit, and a proxy should set its own for each client | `sockets::tests::heads`, `tests/attacks` |
+| Per address | On `--listen-public` 16 connections per peer address, counted until the reply is out, and 16 sockets beside them. Four times as many wait up to 5 s for one of those to end, then or past that 503 with `Retry-After`. On a loopback listener every client has the address of the proxy and nobody else can connect, so there the limit is the total of 256, unless `--trust-proxy` says who asks. `--socket-per-ip N` (1 to 256) sets it for both. The limit is not a rate limit, and a proxy should set its own for each client | `sockets::tests::heads`, `tests/attacks` |
 | All connections | 256 requests that are read or wait for a worker, 128 that wait for their address and 128 replies. With 256 sockets that fits in 1024 descriptors. Past the first the oldest unfinished request leaves after a second, and new connections wait in the system's queue | `sockets::tests::heads` |
 | Timers | Per socket, at most 4, by key: `timer` (`after`, optional `every`, 100 ms to 24 h), `cancelTimer` and `idle`. Setting a key again replaces it. A timer fires as one `timer` event with the usual 5 s request budget. At most one event per key waits, so a slow worker never builds a backlog, and a repeating timer skips beats it missed. Cancel also removes an event already waiting. Closing the socket by any route (app, peer, drop, failed `open`, idle, slow reader) removes its timers and their waiting events. Every timeout and timer reads one clock that never goes backwards | `sockets::tests::clock`, `tests/sockets.rs` |
 | Failure | An error anywhere in the upgrading request after the upgrade (including `open`) closes the socket with 1011 and delivers none of its messages. The header check refuses a bare CR, LF or NUL in any line | `sockets::tests`, `tests/sockets.rs` |

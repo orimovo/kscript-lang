@@ -16,6 +16,7 @@ export fn block(): State => {request: {path: wanted.path()}, prefix: "", selecte
 export fn group(self: State, prefix: string, anySite: bool = false): State => self.selected ? self : with(self, "prefix", prefix == "/" ? "" : prefix)
 export fn leaveGroup(self: State): State => self.selected ? self : with(self, "prefix", "")
 export fn get(self: State, path: string): State => not self.selected and self.prefix + path == self.request.path ? with(self, "selected", true) : self
+export fn post(self: State, path: string): State => self
 export fn matches(self: State): bool => self.selected and self.status == 200
 export fn settled(self: State): bool => self.selected and self.status != 200
 export fn request(self: State): Request => self.request
@@ -150,6 +151,23 @@ fn every_answer_passes_the_functions_of_its_route_first() {
     let built = Command::new(p.0.join("site")).output().unwrap();
     let text = String::from_utf8(built.stdout).unwrap();
     assert_eq!(text.trim(), "200 home /area/own first /area/own stamp");
+}
+
+// Both send to each other, so the page with the form is the one to sign in at.
+#[test]
+fn an_account_page_and_a_sign_in_page_send_to_each_other() {
+    let p = Project::new("pair");
+    let routes = r#"web {
+    group("/me") { get("/", home)->use(no, to: signIn) }
+    get("/sign", signIn)->use(no, to: home)
+    post("/sign", boom)
+}
+"#;
+    p.put("main.kscript", &format!("{TOP}{routes}"));
+    p.answers(&[("/me", "403 /sign:true"), ("/sign", "403 /me:false")]);
+    let said = routes.replace("to: signIn", "to: signIn, back: false");
+    p.put("main.kscript", &format!("{TOP}{said}"));
+    p.answers(&[("/me", "403 /sign:false")]);
 }
 
 #[test]

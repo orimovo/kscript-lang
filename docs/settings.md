@@ -232,3 +232,30 @@ The [lock](packages.md#environments-in-the-lock) holds the name, variable and ty
 | 5 | 8000 |
 
 The address is always this machine. Only `--listen-public` opens a port to others.
+
+## The `http` settings
+
+They hold for the whole site and go into a built program. `--locked` stops when they changed, until you run `kscript lock`.
+
+```json
+{
+  "http": {
+    "port": 8080,
+    "headers": { "Content-Security-Policy": "default-src 'self'" },
+    "corsOrigins": ["https://app.example.com"],
+    "bodyLimit": "64KB",
+    "uploadLimit": "20MB"
+  }
+}
+```
+
+| Key | Value | Default |
+| --- | --- | --- |
+| `port` | See [above](#the-port-of-a-site) | 8000 |
+| `headers` | Up to 32 headers for [every answer](http.md#the-same-headers-on-every-answer) | Strict ones |
+| `corsOrigins`, `corsPaths`, `corsHeaders`, `corsCredentials` | [Other sites](http.md#answer-a-page-of-another-site) that may read and change things | None |
+| `bodyLimit` | `"1KB"` to `"896KB"` | `"896KB"` |
+| `uploadLimit` | A form with files, `"1KB"` to `"1024MB"` | What the types of the route allow |
+| `contentSecurityPolicy`, `cacheControl`, `referrerPolicy`, `openerPolicy`, `permissionsPolicy`, `cookieDomains`, `redirectOrigins`, `sessionSameSite` | What one answer may set itself. See the [security guide](security.md#loosening-http-defaults) | Nothing looser |
+
+A proxy is not a setting: it belongs to the server, so [`--trust-proxy`](http.md#behind-a-proxy) is in its command.

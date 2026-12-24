@@ -18,6 +18,8 @@ struct Wanted {
     function: (usize, usize),
     /// Where the guard stands that sends there, and in which module.
     guard: (usize, usize),
+    /// Look for a `post` of this path instead: the page there holds a form.
+    form: Option<String>,
 }
 
 /// Where that route is, and whether the same guard covers it.
@@ -223,10 +225,14 @@ impl Compiler<'_, '_> {
         let wanted = Wanted {
             function,
             guard: (check.start, self.module),
+            form: None,
         };
-        let mut found = None;
-        self.find_route(c, c.tree, c.home, &Some(String::new()), false, &wanted, &mut found);
-        let Some(found) = found else {
+        let look = |wanted: &Wanted| {
+            let mut found = None;
+            self.find_route(c, c.tree, c.home, &Some(String::new()), false, wanted, &mut found);
+            found
+        };
+        let Some(found) = look(&wanted) else {
             return Err(err("KS_ROUTE_PARAM", at, "No get route has this function"));
         };
         if found.inside {
@@ -237,13 +243,20 @@ impl Compiler<'_, '_> {
         let path = found.path.filter(|p| !p.contains(':')).ok_or_else(|| {
             err("KS_LABEL", at, "to needs a route without path parameters")
         })?;
-        to.value.kind = E::Str(if path.is_empty() { "/".into() } else { path });
-        // A page that others are sent to is no place to come back to.
+        let form = |path: &str| {
+            let form = Some(path.to_owned());
+            look(&Wanted { form, ..wanted }).is_some()
+        };
+        // A page that others are sent to is no place to come back to. An
+        // account and a sign-in page send to each other: the one with the form
+        // is the sign-in page.
         let own = c.handler.is_some_and(|own| {
             let mut all = vec![];
             self.sent_to(c, c.tree, c.home, &mut all);
-            all.contains(&own)
+            let itself = || look(&Wanted { function: own, form: None, ..wanted })?.path;
+            all.contains(&own) && (!form(&path) || itself().is_some_and(|own| form(&own)))
         });
+        to.value.kind = E::Str(if path.is_empty() { "/".into() } else { path });
         if own && takes("back") && rest.iter().all(|a| a.label.as_deref() != Some("back")) {
             rest.push(Arg {
                 label: Some("back".into()),
@@ -312,9 +325,14 @@ impl Compiler<'_, '_> {
                 E::List(items) => items.last().unwrap_or(&a.value),
                 _ => &a.value,
             });
-            if child.name == "get"
-                && handler.and_then(|h| self.declared_in(module, h)) == Some(wanted.function)
-            {
+            let here_is = match &wanted.form {
+                Some(form) => child.name == "post" && path().as_ref() == Some(form),
+                None => {
+                    let function = handler.and_then(|h| self.declared_in(module, h));
+                    child.name == "get" && function == Some(wanted.function)
+                }
+            };
+            if here_is {
                 let own = child.modifiers.iter().flat_map(|m| &m.args).any(here);
                 *found = Some(Found {
                     path: path(),
@@ -343,9 +361,7 @@ impl Compiler<'_, '_> {
                     all.extend(self.declared_in(module, &arg.value));
                 }
             }
-            if child.children.is_some() {
-                self.sent_to(c, &Self::nested(child), module, all);
-            }
+            self.sent_to(c, &Self::nested(child), module, all);
         }
     }
 }
