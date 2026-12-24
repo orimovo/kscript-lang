@@ -416,7 +416,7 @@ fn write_catalogue(stage: &Path) -> Result<()> {
 /// `verify` reports every other fault, which must stop the installation.
 #[cfg(signed_catalogue)]
 fn foreign_catalogue(stage: &Path) -> bool {
-    probe(stage, CLI, "--verify-libraries", "dev").is_err()
+    probe(stage, CLI, &["--verify-libraries"], "dev").is_err()
         && fs::read_to_string(stage.with_file_name("output"))
             .is_ok_and(|reply| reply.contains(r#""code":"KS_CATALOG_SIGNATURE""#))
 }
@@ -679,7 +679,7 @@ mod tests {
     /// A CLI built from source has no publisher key, also beside a signed catalogue.
     fn checks_signatures(bin: &Path) -> bool {
         !PRODUCTION
-            && probe(bin, CLI, "--verify-libraries", "dev").is_ok_and(|tag| !tag.trim().is_empty())
+            && probe(bin, CLI, &["--verify-libraries"], "dev").is_ok_and(|tag| !tag.trim().is_empty())
     }
 
     #[test]
