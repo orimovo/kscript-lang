@@ -462,7 +462,13 @@ fn views_are_bounded() {
         "import './pages.kscript' as pages\necho pages.V(1000000000)\n",
     );
     p.ok(&["lock", "main.test.kscript"]);
-    let (status, data) = p.run(&["run", "main.test.kscript", "--locked"]);
+    let (status, data) = p.run(&[
+        "run",
+        "main.test.kscript",
+        "--locked",
+        "--steps",
+        "50000000",
+    ]);
     assert_ne!(status, Some(0), "{data}");
     assert_eq!(data["diagnostics"][0]["code"], "KS_STEP_LIMIT", "{data}");
 }

@@ -376,7 +376,7 @@ export fn both(): string {
         }
         for (args, code) in [
             (&["--deadline", "60", "--steps", "100"][..], "KS_STEP_LIMIT"),
-            (&["--steps", "100"], "KS_GRANT"),
+            (&["--steps", "100"], "KS_STEP_LIMIT"),
             (&["--unknown", "1"], "KS_USAGE"),
             (&["--exec", "missing"], "KS_"),
             (&["--service", "missing"], "KS_"),

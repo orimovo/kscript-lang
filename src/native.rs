@@ -592,7 +592,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     }
     if setup.is_empty() {
         writeln!(source, "mod cycle {{\n{cycle}\n}}").unwrap();
-        source.push_str("fn dispatch(slots: usize, options: &[String]) -> Execution { memory::arguments(options).map_err(|code| (code.into(), (0, 0), None, Default::default()))?; execute(slots) }\nfn check_deadline() -> Result<(), &'static str> { Ok(()) }\nfn check_run() -> Result<(), &'static str> { Ok(()) }\nfn step_budget() -> usize { runtime::STEPS }\n");
+        source.push_str("fn dispatch(slots: usize, options: &[String]) -> Execution { memory::arguments(options).map_err(|code| (code.into(), (0, 0), None, Default::default()))?; execute(slots) }\nfn check_deadline() -> Result<(), &'static str> { Ok(()) }\nfn check_run() -> Result<(), &'static str> { Ok(()) }\nfn step_budget() -> usize { runtime::steps() }\n");
     } else {
         source.push_str(
             "use system::{check_deadline, check_run, steps as step_budget};\nfn dispatch(slots: usize, _: &[String]) -> Execution { system::run(|| execute(slots), || || execute(slots), |error| &error.0) }\n"

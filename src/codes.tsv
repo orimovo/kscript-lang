@@ -185,7 +185,7 @@ KS_SKIPPED	Model field left out of the response	A field of an exposed model that
 KS_SLUG	Invalid slug value	A slug uses lowercase letters, digits and single dashes only.	Use only lowercase letters, digits and single dashes, without leading or trailing dashes.
 KS_SOURCE	Source not allowed	A copy source must be an existing real directory and not a link or file.	Point the source at an existing directory that is not a symbolic link.
 KS_STACK	Internal stack fault	The VM stack must hold the operands each instruction needs.	Recompile with the same kscript version; report the failure if it persists.
-KS_STEP_LIMIT	Step limit exceeded	Programs run within a step budget so runaway loops and recursion are stopped.	Remove the infinite loop or deep recursion, or reduce the amount of work per run.
+KS_STEP_LIMIT	Step limit exceeded	A program that you run has no step limit unless --steps N sets one. A test, a benchmark, a command plan and a request get 50,000,000 steps, and a function that a type runs gets 100,000.	Remove the endless loop or do less at once. For your own run raise --steps, or leave it out.
 KS_STREAM	Invalid stream operation	Receiving and sending on a connection must follow the expected order, with one open stream at a time.	Receive a request before replying, and do not receive again until the reply is sent.
 KS_STRING	Unclosed string	A string literal must be closed before the end of the file.	Add the closing quote.
 KS_SYNTAX	Invalid syntax	Source must follow the KScript grammar and stay within nesting limits.	Fix the code at the reported line and column. Check for a missing closing bracket or quote just before it, and run kscript check FILE.

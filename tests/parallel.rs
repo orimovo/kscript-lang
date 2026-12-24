@@ -162,12 +162,8 @@ fn burn(n: int): int {
     let script = Script::new(&format!(
         "{burn}let a = burn({n})\nlet b = burn({n})\necho a + b"
     ));
-    assert_eq!(script.invoke("run", &[], 3)["code"], "KS_STEP_LIMIT");
-    for out in script.standalone() {
-        assert_eq!(out.status.code(), Some(3), "{out:?}");
-        assert!(out.stdout.is_empty(), "{out:?}");
-        assert!(String::from_utf8_lossy(&out.stderr).contains("KS_STEP_LIMIT"));
-    }
+    let error = script.invoke("run", &["--steps", "50000000"], 3);
+    assert_eq!(error["code"], "KS_STEP_LIMIT");
 }
 
 // Depth is what is live at once: siblings do not add up, and one entry over
@@ -240,7 +236,8 @@ fn a_block_reports_the_first_failure_and_shares_the_step_budget() {
         "fn burn(n: int): int {\n var total = 0\n for i in 0..n { if i > total { total += 1 } }\n return total\n}\n\
          let r = parallel { a: burn(2500000), b: burn(2500000) }\necho r.a",
     );
-    assert_eq!(script.invoke("run", &[], 3)["code"], "KS_STEP_LIMIT");
+    let error = script.invoke("run", &["--steps", "50000000"], 3);
+    assert_eq!(error["code"], "KS_STEP_LIMIT");
 }
 
 fn refused(source: &str, code: &str) {

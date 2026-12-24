@@ -21,7 +21,11 @@ pub fn stack() -> usize {
 }
 
 pub const LIMIT: &str = "KS_RESOURCE_LIMIT";
+/// The count for work that nobody waits for: tests, benchmarks, requests,
+/// command plans, the compiler and the editor.
 pub const STEPS: usize = 50_000_000;
+/// No limit, with room for one more step and for a cost added to it.
+const ENDLESS: usize = usize::MAX / 2;
 /// Method operands already occupy a contiguous suffix of the value stack.
 /// Draining drops exactly that suffix even when the method returns an error.
 pub fn method(stack: &mut Vec<Val>, name: &str, count: usize) -> Result<Val, String> {
@@ -90,6 +94,16 @@ static PRINTING: Mutex<Printing> = Mutex::new(Printing::Held);
 /// Decides for every run of this process, before the first.
 pub fn printing(how: Printing) {
     *PRINTING.lock().unwrap_or_else(PoisonError::into_inner) = how;
+}
+
+/// The steps of one execution. A program that a person started has no limit:
+/// that person can stop it.
+#[allow(dead_code)]
+pub fn steps() -> usize {
+    match *PRINTING.lock().unwrap_or_else(PoisonError::into_inner) {
+        Printing::Held => STEPS,
+        _ => ENDLESS,
+    }
 }
 
 /// Whether what a program prints goes out while it runs.

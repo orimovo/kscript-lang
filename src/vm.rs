@@ -399,7 +399,7 @@ impl Program {
         #[cfg(feature = "host")]
         let mut remaining = crate::system::steps();
         #[cfg(not(feature = "host"))]
-        let mut remaining = runtime::STEPS;
+        let mut remaining = runtime::steps();
         remaining = crate::vetting::budget(remaining);
         // A joined entry has what is left of its block's budget, and one
         // step for the `Halt` that ends it.
