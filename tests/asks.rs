@@ -500,6 +500,95 @@ echo by("eve", good()->merge({{password: "x"}}))
     );
 }
 
+/// A library may hand over a hidden value. It fits a string field, but no
+/// model may see it, so it is refused: a check that does not run never passes.
+#[test]
+fn a_hidden_value_is_refused_and_not_passed_over() {
+    let p = application();
+    let source = format!(
+        r#"{APP}
+struct Pick {{
+    slug: string
+    team?: models.Team.Id
+    ask slug exists in models.Team.slug
+    ask slug free in models.Team.slug
+    ask team exists in models.Team
+}}
+fn save(input: Pick): string => "saved"
+fn page(form: map): string => routes("/picks", sent: form, browser: false) {{ post("/picks", save)->asks(budget) }}
+fn data(body: map): string => routes("/picks", json: body, browser: false) {{ post("/picks", save)->asks(budget) }}
+echo page({{slug: "green"->hide()}})
+echo data({{slug: "green"->hide()}})
+echo data({{slug: "green"->hide(), team: 7}})
+"#
+    );
+    assert_eq!(
+        p.lines(&source),
+        [
+            "422 slug:KS_HIDDEN:string | slug,team",
+            "422 slug:KS_HIDDEN:string | slug,team",
+            "budget",
+            "exists Team.key 7 -",
+            "422 slug:KS_HIDDEN:string | slug,team",
+        ]
+    );
+}
+
+/// The path is checked before the body is asked about, also a typed segment
+/// that no parameter reads.
+#[test]
+fn a_path_that_does_not_fit_asks_nothing() {
+    let p = application();
+    let source = format!(
+        r#"{APP}
+struct Contact {{ email: email, ask email free in models.User.email }}
+fn save(input: Contact): string => "saved {{input.email}}"
+fn read(n: int, input: Contact): string => "saved {{n}} {{input.email}}"
+struct Note {{ email?: email, ask email free in models.User.email }}
+fn note(input: Note): string => "noted {{input.email ?? "-"}}"
+fn numbered(n: int): bool {{
+    echo "numbered {{n}}"
+    return true
+}}
+fn at(url: string, form: map): string => routes(url, sent: form, browser: false) {{
+    post(/lists/:n<int>, save)->asks(budget)
+    post(/read/:n<int>, read)->asks(budget)
+    post(/notes/:n<int>, note)->asks(numbered)
+}}
+for url in ["/lists/x", "/read/x"] {{
+    echo at(url, {{email: "ann@example.test"}})
+    echo at(url, {{email: "new@example.test"}})
+}}
+echo at("/lists/4", {{email: "ann@example.test"}})
+echo at("/lists/4", {{email: "new@example.test"}})
+// Nothing is asked, so the budget that reads the segment is not called.
+echo at("/notes/x", {{}})
+echo at("/notes/4", {{}})
+echo at("/notes/4", {{email: "new@example.test"}})
+"#
+    );
+    assert_eq!(
+        p.lines(&source),
+        [
+            "reject n",
+            "reject n",
+            "reject n",
+            "reject n",
+            "budget",
+            "free User.email ann@example.test -",
+            "422 email:free:email | email",
+            "budget",
+            FREE,
+            "saved new@example.test",
+            "reject n",
+            "noted -",
+            "numbered 4",
+            FREE,
+            "noted new@example.test",
+        ]
+    );
+}
+
 #[test]
 fn nothing_else_asks() {
     let p = application();

@@ -332,22 +332,29 @@ pub fn planned(input: Val, spec: &str, rules: &[Rule]) -> Result<Val, String> {
     let mut wrong: Vec<Failure> = vec![];
     let mut values = vec![];
     for field in fields {
-        values.push(match passed(field) {
-            Some(Val::List(items)) if items.len() > ASKED => {
-                if !wrong.iter().any(|w| w.path == field) {
-                    wrong.push(Failure {
-                        path: field.into(),
-                        expected: declared(record, field, rules),
-                        code: "KS_REFINEMENT".into(),
-                        fields: vec![],
-                    });
-                }
-                Val::Null
-            }
-            Some(Val::List(items)) if items.is_empty() => Val::Null,
-            Some(Val::Null | Val::Hidden(_)) | None => Val::Null,
-            Some(list @ Val::List(_)) => list,
-            Some(value) => Val::List(Shared::new(vec![value])),
+        let value = passed(field).unwrap_or(Val::Null);
+        // What cannot be asked about is wrong. A check left out is no pass.
+        let code = match &value {
+            Val::Hidden(_) => Some("KS_HIDDEN"),
+            Val::List(items) if items.len() > ASKED => Some("KS_REFINEMENT"),
+            _ => None,
+        };
+        if let Some(code) = code
+            && !wrong.iter().any(|w| w.path == field)
+        {
+            wrong.push(Failure {
+                path: field.into(),
+                expected: declared(record, field, rules),
+                code: code.into(),
+                fields: vec![],
+            });
+        }
+        values.push(match value {
+            _ if code.is_some() => Val::Null,
+            Val::Null => Val::Null,
+            Val::List(items) if items.is_empty() => Val::Null,
+            list @ Val::List(_) => list,
+            value => Val::List(Shared::new(vec![value])),
         });
     }
     let any = values.iter().any(|value| *value != Val::Null);

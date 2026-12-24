@@ -231,6 +231,19 @@ impl Compiler<'_, '_> {
         self.deferred_policy(c, at)?;
         c.deferred = None;
         self.scopes.push(HashMap::new());
+        // A path that does not fit asks nothing, also when no parameter reads
+        // the segment. The budget may read it, but is not always called.
+        let nobody = Expr {
+            kind: E::Null,
+            start: at.0,
+            end: at.1,
+        };
+        let site = Site {
+            hook: "pathParam",
+            ..s
+        };
+        self.check_segments(c, &nobody, site, first)?;
+        c.unchecked.clear();
         let plan = self.declare("#asks", "list".into(), false)?;
         for slot in [asked.sent, asked.how, asked.failure] {
             self.emit(Op::Load(slot));

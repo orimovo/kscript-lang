@@ -339,8 +339,11 @@ routes {
 | Rule | Behaviour |
 | --- | --- |
 | When | After the whole body was read and checked. Each line asks in turn, with the checked value |
+| Before that | Guards, the policy of the handler and every [typed segment](#typed-route-literals) of the path |
 | Skipped | A field that was not sent, is null or an empty list, or that another problem names, in `path` or `fields`. The other lines still ask |
 | "No" | An entry `{code: "free", path: "email", expected: "email"}` in `errors`. The handler does not run |
+| A hidden value from the block library | No model may see it, so the field has the entry `KS_HIDDEN`. Without an `ask` line a `string` field takes it |
+| `with [Signup]` and `email from Signup` | The first brings the `ask` lines. The second copies the type of the field only, as for a [`rule`](#cross-field-rules) |
 | Other checks of the struct | A constructor, a literal, a typed binding, `fromForm`, a parameter: only the rules, and never a query |
 | Editing | When the handler takes a record of that model, from the path or a [provider](#handlers-by-kind), `free` leaves this record out. Nothing in the body can name it |
 | `->asks(budget)`, or `asks: budget` on a group | ⚠️ Required. A declared function that returns `bool` and takes what a guard takes. It is called at most once for a request, just before the first question. The nearest one counts |

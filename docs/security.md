@@ -444,6 +444,9 @@ An [`ask` line](language.md#ask-a-model-about-a-field) lets a request start a qu
 | Threat | Rule |
 | --- | --- |
 | Someone lists the emails that are taken | A route that asks does not compile without a budget. It is asked before the first question, and a request over it gets 429 without any query |
+| ⚠️ One guest with many addresses | The compiler cannot see it. A budget should count each address and then everyone, as the [example](http.md#ask-the-database-about-a-form) does: `take` for the address first, so that one without tries takes none from the others |
+| A path that does not fit its declared types | Refused before the first question, also for a segment that only the budget reads or nothing reads |
+| A library that hands over a hidden value | `KS_HIDDEN` for that field. A question that cannot be asked is never a pass |
 | A flood of queries | At most 8 lines for a struct, one query each, at most 100 values in a list. Only for a field that passed its own rules, so broken input costs none |
 | A reply that says more than taken or missing | `errors` has the word, the path and the declared type, never a value. A hidden or private field cannot be asked about, on either side. The library makes the same query for a taken and a free value |
 | A form that names the record to leave out | `free` leaves out the key of the record the handler holds, from a literal path segment or a provider. A record from the query is refused at build |
