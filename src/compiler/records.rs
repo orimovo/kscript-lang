@@ -54,6 +54,10 @@ pub(super) fn relation_error(at: Span) -> Value {
     )
 }
 
+pub(super) fn unknown_label(at: Span) -> Value {
+    err("KS_LABEL", at, "Unknown field of this model")
+}
+
 /// A record beside its own fields, reported at the first field.
 pub(super) fn mixed(first: &Arg) -> Value {
     err(
@@ -170,7 +174,7 @@ impl Compiler<'_, '_> {
                 return Err(err("KS_DUPLICATE", at, "Duplicate field"));
             }
             let Some(kind) = self.cx.program.rules[record].fields.get(name).cloned() else {
-                return Err(err("KS_LABEL", at, "Unknown field of this model"));
+                return Err(unknown_label(at));
             };
             if self.cx.is_relation(record, &kind) {
                 if !partial {
@@ -324,7 +328,10 @@ impl Compiler<'_, '_> {
         let expected = format!("#{view}");
         let actual = self.expr_for(value, &expected)?;
         let base = self.cx.underlying(&actual);
-        if !matches!(base.trim_end_matches('?'), "map" | "any" | "null") && !base.contains('|') {
+        if !is_hidden(&actual)
+            && !matches!(base.trim_end_matches('?'), "map" | "any" | "null")
+            && !base.contains('|')
+        {
             return Err(err("KS_TYPE", span(value), "Expected one record"));
         }
         let before = self.body.ops.len();
@@ -394,6 +401,9 @@ impl Compiler<'_, '_> {
     ) -> Result<Option<Late>> {
         let at = span(value);
         let actual = self.expr(value)?;
+        if is_hidden(&actual) {
+            return Err(hidden_error(at));
+        }
         if actual != "null" {
             present(&actual, at)?;
         }
@@ -424,8 +434,12 @@ impl Compiler<'_, '_> {
                 let text = format!("The model has no field {name}. Name the fields instead");
                 return Err(err("KS_FIELD", at, &text));
             };
+            // Another struct's value may be data, which never sets a private
+            // field, not even in the file that declares it.
             let private = self.cx.private_field(given, name);
-            if private.is_some_and(|(module, set)| !set && module != self.module) {
+            if private.is_some_and(|(module, set)| !set && module != self.module)
+                || given != record && self.cx.private_field(record, name).is_some()
+            {
                 return Err(private_error(at));
             }
             empty &= self.cx.program.rules[given].optional.contains(name);

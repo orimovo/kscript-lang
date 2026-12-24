@@ -19,6 +19,13 @@
 | A field of a composed struct with a default | Can be left out, and the library gets its default |
 | A field two composed structs give | Reaches the library's `field` once, not twice |
 | Untyped data for `Self.Partial` | `KS_TYPE` instead of `KS_ARGUMENT` |
+| A misspelt parameter beside a record or after other parameters | `KS_LABEL` instead of `KS_ARGUMENT` |
+| A `hidden list<Pin>` field, parameter or constructor argument | Works. It stopped with `KS_TYPE` for every list |
+
+| Found in review | Result |
+| --- | --- |
+| Another struct's value set the model's `private` field through `Self.Partial` | Fixed: `KS_PRIVATE` in every file |
+| Arguments by name set another file's `private` field, in 0.16.0 too | ⚠️ Open: closing it breaks old calls. [Security](../docs/security.md#records-given-to-a-model-library) |
 
 | Not built | Why |
 | --- | --- |

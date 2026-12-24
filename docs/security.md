@@ -487,6 +487,8 @@ A verb that takes [`Self`](language.md#query-fields) gets a record the compiler 
 | --- | --- |
 | JSON or a `map` given whole to `add` | Extra keys are dropped and a `private` key is `KS_PRIVATE`. ⚠️ Every public field is taken, so a sender can set `role`. Name the fields, or check the data as a struct of the public ones first |
 | JSON or a `map` given to `where` or `update` (`Self.Partial`) | Refused while compiling: the sender would choose the columns |
+| Another struct's value given to `Self.Partial` | A field that is `private` or `private set` in the model is `KS_PRIVATE` while compiling, also in the file that declares it: that struct may hold data |
+| ⚠️ Fields by name, `Note->add(id: 1, balance: 3)` | Not guarded: any file can set the model's `private` and `private set` fields this way, as in 0.16.0. The record forms refuse it. Closing it breaks calls that work today, so it needs a decision |
 | `catch Type` | `err` names declared fields and types, never a value |
 | A path such as `.books.notes` | Written in the source, so input cannot choose what is loaded |
 | A change that names one side of a rule | ⚠️ Not checked against the stored row |

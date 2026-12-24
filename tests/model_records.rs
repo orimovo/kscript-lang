@@ -210,6 +210,17 @@ fn a_record_literal_is_as_strict_as_named_fields() {
     }
     let twice = "Note->add({id: 3, age: 1}, values: raw({id: 4, age: 1}))";
     note(twice, "KS_ARGUMENT", "values: raw({id: 4, age: 1})");
+    // A misspelt parameter is no field, so it is not a second record.
+    for call in [
+        "Note->add(raw({id: 4}), tmes: 3)",
+        "Note->add(values: raw({id: 4}), tmes: 3)",
+        "Note->add(id: 4, age: 1, times: 2, tmes: 3)",
+        "Note->add(tmes: 3, {id: 4, age: 1})",
+        "Note->add(tmes: 3, values: {id: 4, age: 1})",
+        "Note->update(1, {title: \"x\"}, tmes: 3)",
+    ] {
+        note(call, "KS_LABEL", "tmes: 3");
+    }
     // The argument is always the whole record.
     let theme = "orm Settings { data: map }\necho Settings->add({theme: \"dark\"})";
     p.refused(theme, "KS_FIELD", "theme");
@@ -267,6 +278,54 @@ echo Note->add(raw({{id: 1, balance: 3, secret: \"x\"}})) catch Type => \"{{err.
     p.stops(&data, "KS_PRIVATE", "data");
 }
 
+/// A struct of a stranger's own could be filled from data, so its value says
+/// nothing about who may set the model's private field.
+#[test]
+fn another_structs_value_never_sets_a_private_field() {
+    let p = Project::new();
+    let account = "struct Account { balance: private set int = 0, secret?: private string }\n";
+    p.put(
+        "account.kscript",
+        &format!("export {account}export fn made(): Account => Account(balance: 7)\n"),
+    );
+    let elsewhere = "import './account.kscript' as account\norm Note with [account.Account] { id: orm.Id }\nfn raw(v: any): any => v\n";
+    let own =
+        format!("{account}orm Note with [Account] {{ id: orm.Id }}\nfn raw(v: any): any => v\n");
+    let lookalikes = [
+        "struct Some { balance?: int }\nlet some: Some = raw({balance: 3})",
+        "struct Some { secret?: string }\nlet some: Some = raw({secret: \"x\"})",
+        "struct Some { id?: int, balance: int }\nlet some = Some(balance: 3)",
+        "struct Some<T> { balance: T }\nlet some: Some<int> = raw({balance: 3})",
+    ];
+    for declared in [elsewhere, &own] {
+        for some in lookalikes {
+            let update = format!("{declared}{some}\necho Note->update(1, some)");
+            p.refused(&update, "KS_PRIVATE", "some");
+            let caught = format!("{update} catch Type => \"\"");
+            p.refused(&caught, "KS_PRIVATE", "some");
+        }
+        let search = format!(
+            "{declared}{}\necho Note->search(values: some)",
+            lookalikes[0]
+        );
+        p.refused(&search, "KS_PRIVATE", "some");
+    }
+    let composed = format!("{elsewhere}let some = account.made()\necho Note->update(1, some)");
+    p.refused(&composed, "KS_PRIVATE", "some");
+    // The model's own value was checked as one, and other fields are free.
+    p.parity(
+        "struct Kept { balance: private set int = 0 }
+orm Note with [Kept] { id: orm.Id }
+struct Some { id?: int }
+fn raw(v: any): any => v
+let some: Some = raw({id: 2})
+let note: Note = {id: 1, balance: 3}
+echo Note->update(1, some)
+echo Note->update(1, note)",
+        &["id:2", "balance:3 id:1"],
+    );
+}
+
 #[test]
 fn some_fields_come_from_a_literal_or_a_checked_struct() {
     let p = Project::new();
@@ -314,6 +373,18 @@ echo Note->search()"
         let body = format!("let data: {kind} = {{title: \"x\"}}\necho Note->update(3, data)");
         refuse(&body, "KS_TYPE", "data");
     }
+    // A branch is a value of its own, so it gets a struct type first.
+    let choice = "raw(true) ? {title: \"x\"} : {age: 4}";
+    refuse(
+        &format!("echo Note->update(3, {choice})"),
+        "KS_TYPE",
+        choice,
+    );
+    let typed = format!("{NOTE}{filter}let some: Filter = {choice}\necho Note->update(3, some)");
+    p.parity(&typed, &["title:x"]);
+    // A covered struct is not opened for its fields.
+    let covered = "let some: hidden Filter = {title: \"x\"}\necho Note->update(3, some)";
+    refuse(covered, "KS_HIDDEN", "some");
     let missing = "struct Odd { title?: string, name?: int }\nlet odd: Odd = {title: \"x\"}\necho Note->update(3, odd)";
     refuse(missing, "KS_FIELD", "odd");
     let wrong = "struct Odd { title?: int }\nlet odd: Odd = {title: 3}\necho Note->update(3, odd)";

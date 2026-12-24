@@ -19,7 +19,7 @@ Observation and reproduction command
 Evidence, remaining checks and next owner
 ```
 
-### RECORDS-1 · Records for a model library · Security review owed
+### RECORDS-1 · Records for a model library · Reviewed, one decision owed
 
 24 December · Compiler maintainers · `feat/model-records`. Files: `src/compiler/records.rs`, `src/compiler/queries.rs`, `src/compiler/relations.rs` (`returned_instance`), `src/refinement.rs` (`broken`).
 
@@ -29,6 +29,15 @@ Evidence, remaining checks and next owner
 | `Self.Partial` takes a struct value | Untyped data never names a column |
 | Two new rule terms in bytecode, `~field` and `^field` | They skip a rule only when that field is absent, or null for `~`. The compiler writes them only for `Self.Partial` |
 | `Paged<Self>` | `KS_EXPOSE` for a page of an unexposed model |
+
+| Review of 24 December | Outcome |
+| --- | --- |
+| Another struct's value set a `private` field through `Self.Partial` | Fixed. `another_structs_value_never_sets_a_private_field` |
+| A misspelt parameter beside a record was called a second record | Fixed. `a_record_literal_is_as_strict_as_named_fields` |
+| A `hidden list<Pin>` stopped with `KS_TYPE`, also in 0.16.0, except where a caught record held it | Fixed. `a_hidden_list_of_a_declared_type_is_checked_and_covered` |
+| ⚠️ `Note->add(id: 1, balance: 3)` sets another file's `private` or `private set` field, also in 0.16.0 | Open, needs a decision: the fix is `KS_PRIVATE` for calls that work today |
+
+Executed: every verb form over generated programs against 0.16.0, on the VM and as built programs. Read only: Windows and Linux paths.
 
 Reproduce with `cargo test --locked --features host --test it -- model_records:: model_paths:: queries:: model_exposure::`.
 

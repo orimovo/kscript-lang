@@ -518,6 +518,10 @@ impl Compiler<'_, '_> {
             }
             return Ok(None);
         }
+        // A misspelt parameter is no field beside a record.
+        if !fields.contains_key(label.as_str()) {
+            return Err(records::unknown_label((arg.start, arg.end)));
+        }
         if done {
             return Err(records::mixed(arg));
         }

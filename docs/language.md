@@ -1497,12 +1497,13 @@ let recent = Book->where(owner: user)->sortBy(.title)->take(10)->rows()
 | Data (`map`, `any`, parsed JSON) | Checked when the call runs. Extra fields are dropped and defaults never fill it, so a missing field is `KS_FIELD`. ⚠️ A person who writes the JSON sets every field, `role` included. Name the fields, or check the data as a struct of the public ones first |
 | `null`, a number, a list, text | `KS_TYPE`. A `Note?` is `KS_NULLABLE`: unwrap it first |
 | `hidden` field | The library receives it still hidden. `Self.Partial` takes the plain value. ⚠️ `kscript/job` refuses such a job at dispatch, and `kscript/mail` stops with `KS_HIDDEN` when a template prints the field |
-| `private` field | A literal sets it only in the file that declares it. In data it is `KS_PRIVATE` |
+| `private` or `private set` field | A literal sets it only in the file that declares it. In data it is `KS_PRIVATE`. So is another struct's value, in every file: only the model's own value carries it. ⚠️ Arguments given by name do not check this yet |
 | Relation | Not part of the record. Leaving it out is fine and naming it is `KS_ARGUMENT`. Only a relation given by name to `Self.Partial` reaches the library, which decides. A value's loaded relations are removed. A `Self` result or a method's `item: Self` may lack it too, and nothing else may: a request body or parsed text without one is refused. Reading `.posts` when it is not there fails (`KS_KEY`). `->get("posts")` gives `null` |
 
 | `Self.Partial` | Rule |
 | --- | --- |
 | A literal | Any of the model's fields, no defaults |
+| A literal in a ternary, a `match` or after `??` | `KS_TYPE`. Type it first: `let edit: Edit = done ? {title: "x"} : {age: 4}` |
 | A struct | Every field must be one of the model's (`KS_FIELD`) and of its type. A field it does not hold is left out and a `null` is kept. ⚠️ A constructor call such as `Filter()` holds `null` for an optional field left out. A literal `{}` does not |
 | Data (`map`, `any`) | `KS_TYPE`: it could name any field. Check it as a struct first |
 | Nothing named | `KS_MISSING` for a required parameter, `null` for `values?: Self.Partial` |
@@ -1526,7 +1527,7 @@ let recent = Book->where(owner: user)->sortBy(.title)->take(10)->rows()
 | In the library | A `Paged<map>` |
 | Refused | `KS_TYPE` for a parameter `Paged<Self>`, for `Self?`, `Self.Partial`, `Self.Field` or `list<Self>` as the argument, and for `list<Paged<Self>>` |
 
-An unknown named field is `KS_LABEL`, an unknown `.word` is `KS_ENUM`, a wrong value is `KS_TYPE`. Values are always bound parameters and columns are `Field` enum members, never text. Completion offers the fields inside `add({` and `sortBy(.`. Tests: [`queries.rs`](../tests/queries.rs), [`model_records.rs`](../tests/model_records.rs) and [`model_paths.rs`](../tests/model_paths.rs).
+An unknown named field is `KS_LABEL`, beside a record too, an unknown `.word` is `KS_ENUM`, a wrong value is `KS_TYPE`. Values are always bound parameters and columns are `Field` enum members, never text. Completion offers the fields inside `add({` and `sortBy(.`. Tests: [`queries.rs`](../tests/queries.rs), [`model_records.rs`](../tests/model_records.rs) and [`model_paths.rs`](../tests/model_paths.rs).
 
 #### Paths of relations
 
