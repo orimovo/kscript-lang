@@ -9,6 +9,15 @@
 | `tests/signed_catalogue.py` | New. Builds the CLI with a throwaway key. Refused: no index, no signature, another key, a change after signing, an index for something else, a catalogue named by `KSCRIPT_CATALOG` |
 | kscript-libraries, `feat/require-signed-releases` | No unsigned route. `tools/publisher_key.sh` makes the key and stores it on GitHub |
 
+**Found by rehearsing a signed release, and fixed**
+
+| Would have happened | Now |
+| --- | --- |
+| `kscript update` keeps the installed catalogue. Every developer installation up to 0.16.0 has an unsigned one, so the update to the first signed release would have failed | An update brings its own signed catalogue when this publisher did not sign the installed one. The same rule covers a replaced key |
+| Setup refused to change a signed developer installation to production, which has no catalogue | Production skips the rollback check |
+| The first signed release would have failed while packaging: two installer tests counted files as if nothing were signed | They count the signed files |
+| Every full CI run would have failed once `catalogue.json` named a signed catalogue | The installer tests know that a CLI built from source keeps no index |
+
 **Order**
 
 1. An administrator runs `bash tools/publisher_key.sh` in kscript-libraries.

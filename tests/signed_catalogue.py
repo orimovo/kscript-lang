@@ -12,10 +12,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from catalogue import CATALOG, EDITOR, INDEX, REGISTRY, SIGNATURE  # noqa: E402
+import dist  # noqa: E402
+from catalogue import CATALOG, EDITOR, INDEX, REGISTRY, SIGNATURE, load_pin  # noqa: E402
 
 FEATURES = "host,lsp,mcp,fmt,debug,ide,fast-build"
 
@@ -44,10 +46,11 @@ class SignedCatalogue(unittest.TestCase):
         cls.addClassCleanup(folder.cleanup)
         cls.root = Path(folder.name)
         cls.publisher, cls.stranger = (Publisher(cls.root, name) for name in ("publisher", "stranger"))
-        subprocess.run(["cargo", "build", "--locked", "--features", FEATURES, "--bin", "kscript"], cwd=ROOT,
+        subprocess.run(["cargo", "build", "--locked", "--features", FEATURES, "--bins"], cwd=ROOT,
                        check=True, env=os.environ | {"KSCRIPT_CATALOGUE_PUBLIC_KEY": cls.publisher.public})
         cls.cli = cls.root / "kscript"
-        shutil.copy(ROOT / "target/debug/kscript", cls.cli)
+        for name in ("kscript", "kscript-fmt", "kscript-css"):
+            shutil.copy(ROOT / "target/debug" / name, cls.root)
         cls.catalogue = (ROOT / "target" / CATALOG).read_bytes()
 
     def setUp(self):
@@ -109,6 +112,18 @@ class SignedCatalogue(unittest.TestCase):
             with self.subTest(**changes):
                 self.publish(self.publisher, **changes)
                 self.refused()
+
+    def test_the_installer_passes_its_own_tests_with_a_signed_catalogue(self):
+        # Setup runs them while a release is packaged. They cover an update of an
+        # installation from before signing, which a release meets for the first time.
+        self.publish(self.publisher, tag=load_pin()["tag"])
+        setup = self.bin / "setup"
+        with mock.patch.multiple(dist, INDEX=self.bin / INDEX, SIGNATURE=self.bin / SIGNATURE):
+            dist.setup(self.root, setup, production=False)
+        home = self.bin / "home"
+        subprocess.run([setup, "--root", home, "--no-modify-path"], check=True, capture_output=True, timeout=60)
+        for name in (CATALOG, INDEX, SIGNATURE):
+            self.assertEqual((home / "bin" / name).read_bytes(), (self.bin / name).read_bytes())
 
     def test_a_catalogue_named_by_the_environment_is_checked_too(self):
         other = self.bin / "other"
