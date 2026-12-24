@@ -381,6 +381,27 @@ export fn send(fields: list<string>): any => hostService(fields)
         }
     }
 
+    // Helper threads get copies of what an entry uses. A copy without its cover
+    // would be sent from there, although the caller then refuses it. The first
+    // reply comes late, so a helper has the time to do that.
+    #[test]
+    fn a_hidden_value_is_never_sent_by_a_helper() {
+        let main = "let token: any = \"s3cret\"->hide()\n\
+             let r = parallel { a: lib.ask([\"PING\"]), b: lib.ask([\"GET\", token]) }\n\
+             echo r.b\n";
+        let project = Project::new("redis-hidden", &["connect"], LIBRARY_REDIS, main);
+        for program in programs(&project) {
+            let (addr, server) = redis_until_quiet(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                "+PONG\r\n+OK\r\n".into()
+            });
+            let output = start(&project, &program, &["--connect", &addr]);
+            assert_eq!(failure(&output), "KS_HIDDEN", "{program}");
+            let ping = "*1\r\n$4\r\nPING\r\n*1\r\n$4\r\nQUIT\r\n";
+            assert_only_sent(&server(), &[ping], &program);
+        }
+    }
+
     // A program whose only network call is the read still carries it.
     #[test]
     fn a_redis_read_alone_works_in_a_standalone_program() {

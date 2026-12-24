@@ -29,6 +29,13 @@ fn invalid() -> Value {
     )
 }
 
+fn failed() -> Value {
+    diagnostic(
+        "KS_CHROME_DOWNLOAD",
+        "Chrome download failed. Check system curl, network access and the library release.",
+    )
+}
+
 struct Release<'a> {
     tag: &'a str,
     version: &'a str,
@@ -66,13 +73,9 @@ impl<'a> Release<'a> {
         })
     }
 
-    fn download(&self) -> Result<Vec<u8>> {
-        let failed = || {
-            diagnostic(
-                "KS_CHROME_DOWNLOAD",
-                "Chrome download failed. Check system curl, network access and the library release.",
-            )
-        };
+    /// The system's own curl with nothing of the caller's environment, held to
+    /// HTTPS through every redirect.
+    fn request(&self) -> Result<Command> {
         #[cfg(unix)]
         let mut curl = Command::new("/usr/bin/curl");
         #[cfg(windows)]
@@ -85,10 +88,15 @@ impl<'a> Release<'a> {
             cmd.current_dir(&root);
             cmd
         };
-        let mut child = curl.env_clear().args(["-q", "-fsL", "--proto", "=https", "--proto-redir", "=https",
+        curl.env_clear().args(["-q", "-fsL", "--proto", "=https", "--proto-redir", "=https",
             "--max-redirs", "5", "--max-time", "60", "--max-filesize", &self.size.to_string()])
             .arg(format!("https://github.com/orimovo/kscript-libraries/releases/download/{}/library-chrome.zip", self.tag))
-            .stdin(Stdio::null()).stdout(Stdio::piped()).spawn().map_err(|_| failed())?;
+            .stdin(Stdio::null()).stdout(Stdio::piped());
+        Ok(curl)
+    }
+
+    fn download(&self) -> Result<Vec<u8>> {
+        let mut child = self.request()?.spawn().map_err(|_| failed())?;
         let mut bytes = Vec::new();
         let read = child
             .stdout
@@ -266,10 +274,15 @@ mod tests {
         zip.finish().unwrap()
     }
 
+    /// The entry of a catalogue index.
+    fn asset() -> Value {
+        json!({"name":"library-chrome.zip","tag":"catalog/30.1",
+            "size":11149,"version":"0.1.0","sha256":"a".repeat(64)})
+    }
+
     #[test]
     fn rejects_redirects_and_bad_pins() {
-        let mut asset = json!({"name":"library-chrome.zip","tag":"catalog/30.1",
-            "size":11149,"version":"0.1.0","sha256":"a".repeat(64)});
+        let mut asset = asset();
         assert!(Release::pin(&asset).is_ok());
         for (field, bad) in [
             ("name", json!("other.zip")),
@@ -285,6 +298,38 @@ mod tests {
             assert!(Release::pin(&asset).is_err());
             asset[field] = previous;
         }
+    }
+
+    /// `tests/downloads.rs` holds the installers to the same.
+    #[cfg(unix)]
+    #[test]
+    fn never_leaves_https_on_the_way_to_the_file() {
+        let root = std::env::temp_dir().join(format!("kscript-chrome-get-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("library-chrome.zip"), "archive").unwrap();
+        let asset = asset();
+        let request = Release::pin(&asset).unwrap().request().unwrap();
+        let words = std::iter::once(request.get_program()).chain(request.get_args());
+        let words: Vec<_> = words.map(|word| word.to_str().unwrap()).collect();
+        let run = |downgrade: bool| -> Value {
+            let plan = json!({"command":words, "folder":root, "env":{}, "downgrade":downgrade});
+            let output = Command::new("python3")
+                .args([
+                    "-B",
+                    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/releases.py"),
+                ])
+                .arg(plan.to_string())
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            serde_json::from_slice(&output.stdout).unwrap()
+        };
+        let (direct, plain) = (run(false), run(true));
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(direct["output"], "archive", "{direct}");
+        assert_eq!(direct["http"], json!([]), "{direct}");
+        assert_ne!(plain["code"], 0, "{plain}");
+        assert_eq!(plain["http"], json!([]), "{plain}");
     }
 
     #[test]

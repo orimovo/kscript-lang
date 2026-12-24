@@ -17,6 +17,8 @@ import os
 from pathlib import Path
 import re
 import sys
+import time
+import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -63,6 +65,20 @@ def check_not_older(pin, previous):
 
 
 def download(tag, name, opener=urllib.request.urlopen):
+    """A lost connection gets two more tries. An answer from the server, or a file that is refused, gets none."""
+    for wait in (2, 5, None):
+        try:
+            return download_once(tag, name, opener)
+        except urllib.error.HTTPError as error:
+            if error.code < 500 or wait is None:
+                raise
+        except OSError:
+            if wait is None:
+                raise
+        time.sleep(wait)
+
+
+def download_once(tag, name, opener):
     limit = LIMITS[name]
     request = urllib.request.Request(f"{RELEASES}/{tag}/{name}", headers={"User-Agent": "kscript-catalogue"})
     with opener(request, timeout=60) as response:
