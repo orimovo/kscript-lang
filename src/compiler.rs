@@ -34,6 +34,7 @@ mod markup;
 mod nullability;
 mod parallel;
 mod queries;
+mod records;
 mod relations;
 mod scoped;
 mod suggest;
@@ -367,6 +368,10 @@ struct Context<'a> {
     default_owners: HashMap<(usize, usize), usize>,
     /// A model and the rule for one its library gives back.
     returned: Vec<(usize, usize)>,
+    /// Copies of a model's rule that check what its library is given.
+    views: Vec<(usize, records::View, usize)>,
+    /// The record each such copy checks.
+    copies: HashMap<usize, usize>,
     // Trait methods compiled once per composing type, by (type id, method).
     stamped: HashMap<(usize, String), (usize, usize)>,
     // Methods of a composed interface that read fields only a composing type
@@ -760,6 +765,8 @@ impl<'a> Context<'a> {
             stamped: HashMap::new(),
             default_owners: HashMap::new(),
             returned: vec![],
+            views: vec![],
+            copies: HashMap::new(),
             self_only: vec![],
             blocks: vec![],
             names: vec![],
@@ -2433,6 +2440,9 @@ struct Compiler<'a, 'b> {
     // Where library `Self` results are checked, so a boundary around those
     // calls can make the checks catchable.
     self_checks: Vec<usize>,
+    /// Whether a `catch` that takes `Type` follows the expression, so a
+    /// record that fails its check goes to it.
+    catching: bool,
     result_model: Option<queries::Model>,
     // Nested scopes use the live prefix of a frame. The locals budget
     // limits this peak, so slots of ended blocks are reused.
@@ -2483,6 +2493,7 @@ impl<'a, 'b> Compiler<'a, 'b> {
             model: None,
             receiver_model: None,
             self_checks: vec![],
+            catching: false,
             result_model: None,
             live: 0,
             body: Body {
@@ -3230,6 +3241,13 @@ impl Compiler<'_, '_> {
         Ok(())
     }
     fn statements(&mut self, body: &[Stmt]) -> Result<()> {
+        // A function written inside the expression answers for itself.
+        let catching = std::mem::take(&mut self.catching);
+        self.each_statement(body)?;
+        self.catching = catching;
+        Ok(())
+    }
+    fn each_statement(&mut self, body: &[Stmt]) -> Result<()> {
         for stmt in body {
             self.at = (stmt.start, stmt.end);
             #[cfg(feature = "debug")]
@@ -5225,6 +5243,8 @@ impl Compiler<'_, '_> {
         let collector = model.and_then(|_| f.params.iter().position(|p| queries::collects(&p.ty)));
         let partial = collector.is_some_and(|c| f.params[c].ty == queries::PARTIAL);
         let mut collected = 0..0;
+        // A record whose check waits for the arguments after it.
+        let mut late: Option<records::Late> = None;
         // Method selection already evaluated the receiver. Bind its stack
         // value once, ahead of the explicit arguments in source order.
         if let Some((actual, value)) = receiver {
@@ -5253,11 +5273,17 @@ impl Compiler<'_, '_> {
                 continue;
             }
             if let (Some(m), Some(c)) = (model, collector)
-                && let Some(end) =
-                    self.field_run(f, partial, m, args, index, !collected.is_empty())?
+                && let Some(end) = self.field_run(f, partial, m, args, index, seen.contains(&c))?
             {
+                let place = records::Place {
+                    param: c,
+                    last: end == args.len(),
+                };
+                late = self.checked_fields(m.0, partial, end - index, place, self.at)?;
+                if late.is_none() {
+                    layout.push(c);
+                }
                 seen.insert(c);
-                layout.push(c);
                 named = true;
                 collected = index..end;
                 continue;
@@ -5328,16 +5354,25 @@ impl Compiler<'_, '_> {
                 }
                 position
             };
-            if !seen.insert(i) {
-                return Err(err("KS_DUPLICATE", range, "Duplicate argument"));
-            }
             let p = &f.params[i];
-            if model.is_some() && queries::collects(p.ty.trim_end_matches('?')) {
-                return Err(err(
-                    "KS_ARGUMENT",
-                    range,
-                    "Name the model fields as arguments",
-                ));
+            // One argument in the place of a `Self` parameter is the record.
+            let whole = model.filter(|_| queries::collects(p.ty.trim_end_matches('?')));
+            if !seen.insert(i) {
+                return Err(match whole {
+                    Some(_) => err("KS_ARGUMENT", range, "Give one record"),
+                    None => err("KS_DUPLICATE", range, "Duplicate argument"),
+                });
+            }
+            if let Some((record, _)) = whole {
+                let place = records::Place {
+                    param: i,
+                    last: index + 1 == args.len(),
+                };
+                late = self.whole_record(record, p, &arg.value, place)?;
+                if late.is_none() {
+                    layout.push(i);
+                }
+                continue;
             }
             let absent = matches!(arg.value.kind, E::Null | E::Bool(false))
                 || matches!(flag, Some((_, false)));
@@ -5468,8 +5503,12 @@ impl Compiler<'_, '_> {
                 && collector == Some(i)
                 && !partial
             {
-                let count = self.other_fields(record, &[])?;
-                self.emit(Op::Map(count));
+                self.written_fields(record, false, &[], self.at)?;
+                let place = records::Place {
+                    param: i,
+                    last: true,
+                };
+                self.checked_fields(record, false, 0, place, self.at)?;
                 layout.push(i);
                 continue;
             }
@@ -5486,6 +5525,10 @@ impl Compiler<'_, '_> {
                     &format!("Missing {}", p.name.trim_start_matches('#')),
                 ));
             }
+        }
+        if let Some(late) = late {
+            self.late_check(&late)?;
+            layout.push(late.param);
         }
         let key = self.layout(layout);
         self.emit(Op::Call(id, key));

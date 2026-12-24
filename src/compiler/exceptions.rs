@@ -276,6 +276,9 @@ impl Compiler<'_, '_> {
             }
         }
         let guard = self.emit(Op::Guard(0));
+        // A record the input gives a library is checked inside the guard.
+        let outer = self.catching;
+        self.catching |= kind.is_none_or(|kind| kind.split('|').any(|part| part == "Type"));
         let mut normal = match boundary {
             Some(expected) => {
                 // A literal map or list is checked as one value, so each
@@ -309,6 +312,7 @@ impl Compiler<'_, '_> {
             }
             None => self.with_ids(input, expected.unwrap_or("any"))?,
         };
+        self.catching = outer;
         self.emit(Op::Unguard);
         let end = self.emit(Op::Jump(0));
         self.patch(guard);

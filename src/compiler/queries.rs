@@ -314,8 +314,7 @@ impl Compiler<'_, '_> {
 
     /// At a labelled argument that names a model field, emit the run of
     /// model fields that starts there as one map and return where it ends.
-    /// Each field is checked against its type. For `Self.Partial` a `null`
-    /// means `IS NULL`. `Self` takes the record's own types and every field.
+    /// `done` says the call already has its record.
     #[inline(never)]
     pub(super) fn field_run(
         &mut self,
@@ -343,88 +342,28 @@ impl Compiler<'_, '_> {
             return Ok(None);
         }
         if done {
-            return Err(err(
-                "KS_ARGUMENT",
-                (arg.start, arg.end),
-                "Keep the model fields together",
-            ));
+            return Err(records::mixed(arg));
         }
         let end = args[index..]
             .iter()
             .position(|a| a.label.as_ref().is_none_or(param))
             .map_or(args.len(), |n| index + n);
         let run = &args[index..end];
-        if run.len() > 10000 {
-            return Err(err("KS_LIMIT", self.at, "Too many keys"));
+        // A record as well, in the parameter's own name or by itself.
+        let own = f.params.iter().find(|p| collects(&p.ty));
+        let own = own.map(|p| p.name.as_str());
+        if args[end..].iter().any(|a| match &a.label {
+            Some(label) => Some(label.as_str()) == own,
+            None => matches!(a.value.kind, E::Map(..)),
+        }) {
+            return Err(records::mixed(arg));
         }
-        for (i, arg) in run.iter().enumerate() {
-            let range = (arg.start, arg.end);
-            let label = arg.label.as_deref().unwrap_or_default();
-            if run[..i].iter().any(|a| a.label == arg.label) {
-                return Err(err("KS_DUPLICATE", range, "Duplicate field"));
-            }
-            let Some(kind) = self.cx.program.rules[record].fields.get(label).cloned() else {
-                return Err(err("KS_LABEL", range, "Unknown field of this model"));
-            };
-            let expected = if partial {
-                // A query compares what is stored, so it takes the plain
-                // value. A hidden one must be revealed here.
-                let kind = kind.strip_prefix("hidden ").unwrap_or(&kind);
-                let null = if kind.ends_with('?') { "" } else { "?" };
-                format!("{kind}{null}")
-            } else if self.cx.is_relation(record, &kind) {
-                return Err(err(
-                    "KS_ARGUMENT",
-                    range,
-                    "A relation is not part of the record. Leave it out",
-                ));
-            } else {
-                kind
-            };
-            let k = self.key(label);
-            self.emit(Op::String(k));
-            let actual = self.expr_for(&arg.value, &expected)?;
-            self.cast(&actual, &expected, Some(&arg.value))?;
+        let mut fields: Vec<records::Written> = Vec::with_capacity(run.len());
+        for arg in run {
+            let at = (arg.start, arg.end);
+            fields.extend(arg.label.as_ref().map(|name| (name, at, &arg.value)));
         }
-        let rest = if partial {
-            0
-        } else {
-            self.other_fields(record, run)?
-        };
-        self.emit(Op::Map(run.len() + rest));
+        self.written_fields(record, partial, &fields, self.at)?;
         Ok(Some(end))
-    }
-
-    /// Emit the default of each field of the model that `given` leaves out and
-    /// return how many. A field without one must be written, even when it may
-    /// be null, as in a record literal.
-    #[inline(never)]
-    pub(super) fn other_fields(&mut self, record: usize, given: &[Arg]) -> Result<usize> {
-        let owner = self.cx.owner_of(record);
-        let (modules, decl) = (self.cx.modules, self.cx.declarations[record]);
-        let fields: Vec<(String, String)> = self.cx.program.rules[record]
-            .fields
-            .iter()
-            .filter(|(name, _)| {
-                !name.starts_with('#') && !given.iter().any(|a| a.label.as_ref() == Some(name))
-            })
-            .map(|(name, kind)| (name.clone(), kind.clone()))
-            .collect();
-        let mut count = 0;
-        for (name, kind) in fields {
-            if self.cx.is_relation(record, &kind) {
-                continue;
-            }
-            let written = exposure::field_child(&modules[owner], &decl.name, &name);
-            let Some(default) = written.and_then(|child| child.args.first()) else {
-                let text = format!("Missing required field {name}");
-                return Err(err("KS_FIELD", self.at, &text));
-            };
-            let key = self.key(&name);
-            self.emit(Op::String(key));
-            self.default_argument(owner, &kind, &default.value)?;
-            count += 1;
-        }
-        Ok(count)
     }
 }

@@ -104,8 +104,12 @@ pub(super) fn placeholder() -> Rule {
 }
 
 impl<'a> Context<'a> {
-    /// The generic declaration an instance was made from, else the ID itself.
+    /// The generic declaration an instance was made from, or the record a
+    /// copy checks, else the ID itself.
     pub(super) fn base_of(&self, id: usize) -> usize {
+        if let Some(&record) = self.copies.get(&id) {
+            return record;
+        }
         self.instance_of.get(&id).map_or(id, |(gid, _)| *gid)
     }
 

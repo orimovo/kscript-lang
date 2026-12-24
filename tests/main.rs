@@ -83,6 +83,7 @@ mod memory;
 mod methods;
 mod model_binding;
 mod model_exposure;
+mod model_records;
 mod model_relations;
 mod named_imports;
 mod named_routes;

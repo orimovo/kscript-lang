@@ -71,6 +71,11 @@ impl<'a> Compiler<'a, '_> {
                 let fields = || rule.fields.keys().filter(|k| !k.starts_with('#'));
                 for ((key, value), &at) in items.iter().zip(keys) {
                     let Some(kind) = rule.fields.get(key).filter(|_| !key.starts_with('#')) else {
+                        // What a library is given has no relations.
+                        let whole = &self.cx.program.rules[self.cx.base_of(id)];
+                        if whole.fields.contains_key(key) {
+                            return Err(records::relation_error(at));
+                        }
                         let unused = fields().filter(|f| !written.contains(f));
                         return Err(unknown_field(at, key, unused));
                     };

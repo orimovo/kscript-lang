@@ -108,7 +108,7 @@ impl Context<'_> {
     }
 
     /// The relation fields of the model `record`.
-    fn relations(&self, record: usize) -> Vec<String> {
+    pub(super) fn relations(&self, record: usize) -> Vec<String> {
         let fields = &self.program.rules[record].fields;
         let held = fields
             .iter()
