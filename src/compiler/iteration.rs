@@ -262,14 +262,22 @@ impl Compiler<'_, '_> {
                     .map(|&id| Rc::new(Lambda::declared(self.module, id))),
             },
             E::Property(receiver, name, false, _) => {
-                let E::Name(alias) = &receiver.kind else {
-                    return Ok(None);
-                };
-                if self.scopes.iter().any(|s| s.contains_key(alias)) {
-                    return Ok(None);
-                }
-                let Some(&owner) = self.cx.modules[self.module].imports.get(alias) else {
-                    return Ok(None);
+                let (owner, name) = match self.imported_variant(receiver, name) {
+                    // `cards.Card.ui`, a function a block of another file lifted.
+                    Some(lifted) => lifted,
+                    None => {
+                        let E::Name(alias) = &receiver.kind else {
+                            return Ok(None);
+                        };
+                        if self.scopes.iter().any(|s| s.contains_key(alias)) {
+                            return Ok(None);
+                        }
+                        match self.cx.modules[self.module].imports.get(alias) {
+                            Some(&owner) => (owner, name.clone()),
+                            // `Card.ui`, which a block of this file lifted.
+                            None => (self.module, format!("{alias}.{name}")),
+                        }
+                    }
                 };
                 self.cx.names[owner]
                     .get(name.as_str())
