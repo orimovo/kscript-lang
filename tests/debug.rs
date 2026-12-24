@@ -1155,6 +1155,60 @@ echo total(orders, 3, null)
         assert!(client.child.wait().unwrap().success());
     }
 
+    /// The program fills the way to the editor, and nothing takes it.
+    #[test]
+    fn an_editor_that_stopped_reading_leaves_no_program_behind() {
+        let file =
+            std::env::temp_dir().join(format!("kscript-dap-deaf-{}.kscript", std::process::id()));
+        for source in [
+            "while true { echo \"a line that nobody reads\" }\n",
+            // It ends by itself, with its last words still to be told.
+            "for i in 1..5000 { echo \"a line that nobody reads\" }\n",
+        ] {
+            fs::write(&file, source).unwrap();
+            for leaves in [None, Some("disconnect"), Some("terminate")] {
+                let mut child = cli()
+                    .args(["debug", "--env", "dev"])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                let mut input = child.stdin.take().unwrap();
+                let mut send = |id: u32, command: &str, args: Value| {
+                    let body =
+                        json!({"type":"request","seq":id,"command":command,"arguments":args})
+                            .to_string();
+                    write!(input, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+                };
+                send(1, "initialize", json!({"adapterID":"kscript"}));
+                send(2, "launch", json!({"program":file}));
+                send(3, "configurationDone", json!({}));
+                std::thread::sleep(Duration::from_secs(2));
+                if let Some(command) = leaves {
+                    send(4, command, json!({}));
+                }
+                if leaves != Some("disconnect") {
+                    drop(input);
+                }
+                let mut left = None;
+                for _ in 0..200 {
+                    left = child.try_wait().unwrap();
+                    if left.is_some() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+                assert!(
+                    left.is_some_and(|status| status.success()),
+                    "{leaves:?} {left:?}"
+                );
+            }
+        }
+        fs::remove_file(file).unwrap();
+    }
+
     #[test]
     fn a_launch_names_only_what_the_adapter_was_given() {
         let mut client = Client::start("echo 1\n");

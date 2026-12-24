@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     io::{self, BufRead, ErrorKind::InvalidData, Read, Write},
+    sync::mpsc::{Receiver, sync_channel},
 };
 
 mod analysis;
@@ -63,14 +64,59 @@ pub(crate) fn write_frame(output: &mut impl Write, reply: Value) -> io::Result<(
     output.flush()
 }
 
+/// One message, or the end of the input.
+type Heard = io::Result<Option<serde_json::Result<Value>>>;
+
+/// Reads ahead on a thread of its own, so the server sees what was typed while
+/// it worked.
+fn listen(mut input: impl BufRead + Send + 'static) -> io::Result<Receiver<Heard>> {
+    let (sender, heard) = sync_channel(64);
+    let read = move || {
+        loop {
+            let next: Heard =
+                frame(&mut input).map(|body| body.map(|body| serde_json::from_slice(&body)));
+            let more = matches!(next, Ok(Some(_)));
+            if sender.send(next).is_err() || !more {
+                return;
+            }
+        }
+    };
+    std::thread::Builder::new()
+        .name("kscript-lsp-in".into())
+        .spawn(read)?;
+    Ok(heard)
+}
+
+/// The file that a message changes the text of.
+fn typed(request: &Value) -> Option<&str> {
+    let change = request["jsonrpc"] == "2.0"
+        && request["method"] == "textDocument/didChange"
+        && request.get("id").is_none();
+    request["params"]["textDocument"]["uri"]
+        .as_str()
+        .filter(|_| change)
+}
+
 pub(crate) fn serve(
-    mut input: impl BufRead,
+    input: impl BufRead + Send + 'static,
     mut output: impl Write,
     workspace: Workspace,
 ) -> io::Result<()> {
     let mut server = Server::new(workspace)?;
-    while let Some(body) = frame(&mut input)? {
-        let request = serde_json::from_slice::<Value>(&body);
+    let heard = listen(input)?;
+    let mut next: Option<Heard> = None;
+    while let Some(request) = match next.take() {
+        Some(ready) => ready?,
+        None => heard.recv().unwrap_or(Ok(None))?,
+    } {
+        // One check answers for all keys that already came for this file.
+        server.more = false;
+        if let Ok(change) = &request
+            && let Some(uri) = typed(change)
+        {
+            next = heard.try_recv().ok();
+            server.more = matches!(&next, Some(Ok(Some(Ok(then)))) if typed(then) == Some(uri));
+        }
         let replies = match request {
             Err(_) => vec![server.error(&Value::Null, -32700, "Parse error")?],
             Ok(request) => {
@@ -249,6 +295,10 @@ struct Server {
     watching: bool,
     initialized: bool,
     shutdown: bool,
+    /// The next message changes the same file again.
+    more: bool,
+    /// The text changed since the last check.
+    unchecked: bool,
 }
 
 impl Server {
@@ -273,6 +323,8 @@ impl Server {
             legend: Value::Null,
             initialized: false,
             shutdown: false,
+            more: false,
+            unchecked: false,
         })
     }
 
@@ -326,10 +378,18 @@ impl Server {
                 self.workspace.learn(&uri, &open);
             }
             "textDocument/didChange" => {
-                let version = doc["version"].as_i64()?;
-                let changes = params["contentChanges"].as_array()?;
-                let document = self.documents.get(&uri)?.changed(version, changes)?;
-                self.documents.insert(uri.clone(), document);
+                let change = || {
+                    let changes = params["contentChanges"].as_array()?;
+                    let known = self.documents.get(&uri)?;
+                    known.changed(doc["version"].as_i64()?, changes)
+                };
+                if let Some(document) = change() {
+                    self.documents.insert(uri.clone(), document);
+                    self.unchecked = true;
+                }
+                if self.more || !std::mem::take(&mut self.unchecked) {
+                    return None;
+                }
             }
             _ => return None,
         }

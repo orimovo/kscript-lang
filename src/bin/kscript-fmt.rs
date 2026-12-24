@@ -56,7 +56,7 @@ fn is_link(meta: &fs::Metadata) -> bool {
 fn read(path: &Path) -> Result<(String, fs::Metadata)> {
     let unreadable = || failure("KS_INPUT", "Cannot read UTF-8 source");
     let meta = path.symlink_metadata().map_err(|_| unreadable())?;
-    if is_link(&meta) {
+    if is_link(&meta) || named_link(path) {
         return Err(failure(
             "KS_INPUT",
             "This is a link. Name the file that it leads to.",
@@ -94,6 +94,23 @@ fn changed() -> Value {
     )
 }
 
+/// A link that was named must say so, also when it leads to a folder and was
+/// written with a slash behind it.
+fn named_link(path: &Path) -> bool {
+    let plain: PathBuf = path.components().collect();
+    plain.symlink_metadata().is_ok_and(|meta| is_link(&meta))
+}
+
+/// A file that ends every line with `\r\n`, as a checkout on Windows does,
+/// keeps that. In any other the text inside a block keeps its own.
+fn own_endings(before: &str, after: String) -> String {
+    let pairs = before.matches("\r\n").count();
+    if pairs == 0 || pairs != before.matches('\n').count() {
+        return after;
+    }
+    after.replace("\r\n", "\n").replace('\n', "\r\n")
+}
+
 /// Replaces a file in one step, so a reader sees the old text or the new one.
 fn write(path: &Path, before: &str, after: &str, meta: &fs::Metadata) -> Result<()> {
     let refused = || {
@@ -107,11 +124,12 @@ fn write(path: &Path, before: &str, after: &str, meta: &fs::Metadata) -> Result<
     }
     let name = path.file_name().ok_or_else(refused)?.to_string_lossy();
     let beside = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&beside)
-        .map_err(|_| refused())?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    // Until it has the rights of the old file, only its owner reads it.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&beside).map_err(|_| refused())?;
     let done = (|| {
         file.write_all(after.as_bytes()).map_err(|_| refused())?;
         file.set_permissions(meta.permissions())
@@ -260,7 +278,7 @@ fn run(mode: Mode, paths: &[PathBuf]) -> Result<Run> {
         files.walk(&Files::project()?, 0)?;
     }
     for path in paths {
-        if path.is_dir() {
+        if path.is_dir() && !named_link(path) {
             let folder = path.strip_prefix(".").unwrap_or(path);
             files.around(path);
             files.walk(folder, 0)?;
@@ -271,7 +289,13 @@ fn run(mode: Mode, paths: &[PathBuf]) -> Result<Run> {
     let mut run = Run::default();
     for path in files.found {
         run.checked += 1;
-        let one = read(&path).and_then(|(before, meta)| {
+        let script = path.extension().is_some_and(|end| end == "kscript");
+        let text = if script || named_link(&path) || !path.exists() {
+            read(&path)
+        } else {
+            Err(failure("KS_INPUT", "Only .kscript files are formatted."))
+        };
+        let one = text.and_then(|(before, meta)| {
             let after = syntax::format(&before).map_err(|first| {
                 // Whoever fixes the file wants all of it at once.
                 let mut all = syntax::mistakes(&before, true, true);
@@ -279,9 +303,10 @@ fn run(mode: Mode, paths: &[PathBuf]) -> Result<Run> {
                 all.insert(0, first);
                 Value::Array(all)
             })?;
-            if after != before && mode != Mode::Print {
+            let kept = own_endings(&before, after.clone());
+            if kept != before && mode != Mode::Print {
                 if mode == Mode::Write {
-                    write(&path, &before, &after, &meta)?;
+                    write(&path, &before, &kept, &meta)?;
                 }
                 run.untidy.push(path.to_string_lossy().into_owned());
             }
@@ -361,7 +386,7 @@ fn main() -> ExitCode {
     // One file that cannot be read is a wrong argument.
     let unread = paths.len() == 1 && run.failures.iter().all(|e| e["code"] == "KS_INPUT");
     let status = match (&run.failures[..], &run.untidy[..]) {
-        ([_, ..], _) if unread && !paths[0].is_dir() => 2,
+        ([_, ..], _) if unread && (named_link(&paths[0]) || !paths[0].is_dir()) => 2,
         ([_, ..], _) => 3,
         ([], [_, ..]) if mode == Mode::Check => 1,
         _ => 0,

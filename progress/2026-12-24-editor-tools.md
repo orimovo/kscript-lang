@@ -4,7 +4,7 @@ Rows 14-056, 14-057, 14-058, 14-091, 14-092 and 14-093 of [the old KScript table
 
 | Row | Now | Test |
 | --- | --- | --- |
-| 14-058 | Every command of the developer build that compiles, and the editor, [list every mistake](../docs/formatting.md#find-mistakes) | [mistakes.rs](../tests/mistakes.rs) |
+| 14-058, partly | Every command of the developer build that compiles, and the editor, [list every mistake](../docs/formatting.md#find-mistakes). The production command still tells the first | [mistakes.rs](../tests/mistakes.rs) |
 | 14-056 | A trusted window is read by itself, and each file shows its own mistakes | [projects.rs](../tests/lsp/protocol/projects.rs) |
 | 14-057 | New, renamed, deleted and changed files are followed without a restart | `files_that_come_and_go_are_followed` |
 | 14-091 | One blank line stays, none at the edge of a file or a block | `one_blank_line_parts_two_things_and_none_opens_or_closes_a_block` |
@@ -56,7 +56,7 @@ cargo test --locked --features ide,host --test it -- mistakes:: lsp:: formatter:
 - After a bracket or a text that stays open, the rest of a file is not read.
 - An editor without file watching sees a change on disk when a file is opened or saved.
 - The extension change is on the branch `feat/editor-tools` of kscript-libraries and needs a new catalogue.
-- Owed: the independent security review ([scratch pad](../SCRATCHPAD.md#editor-1--folders-of-a-trusted-window-and-formatting-in-place--review-owed)), a run in a real VS Code window, and Windows.
+- Owed: a run in a real VS Code window, and Windows.
 
 ## The debugger
 
@@ -68,7 +68,7 @@ Rows 14-043 to 14-051. [How to use it](../docs/debugging.md), [what guards it](.
 | 14-044 | Conditions and hit counts | `conditions_and_hit_counts_choose_when_to_stop`, `a_condition_that_cannot_be_asked_says_why` |
 | 14-045 | Log messages | `log_points_write_and_never_stop`, `log_points_end_after_a_megabyte` |
 | 14-046 | A breakpoint moves to the next statement | `a_breakpoint_on_an_empty_line_moves_to_the_next_statement` |
-| 14-047 | Hover, watch and console | `a_paused_program_answers_what_a_person_asks`, `nothing_that_acts_is_worked_out_while_paused`, `a_hidden_value_stays_hidden_everywhere` |
+| 14-047, partly | Hover, watch and console. The old console also ran functions | `a_paused_program_answers_what_a_person_asks`, `nothing_that_acts_is_worked_out_while_paused`, `a_hidden_value_stays_hidden_everywhere` |
 | 14-048 | Pause at an error, thrown or of the language | `thrown_errors_pause_where_they_are_thrown`, `a_failure_of_the_language_pauses_with_its_help` |
 | 14-049 | Pause, and new breakpoints, while it runs | `a_running_script_pauses_and_takes_new_breakpoints`, `a_program_that_waits_for_a_request_still_hears_the_editor` |
 | 14-050 | Locals and Globals | `locals_and_globals_are_apart` |
@@ -99,4 +99,30 @@ The first full run of the branch failed. Its causes, and what was done:
 | The three packages | `tools/dist.py` expected `kscript-fmt FILE` to print | It asks with `--stdout` |
 | Library tests | A test of the extension on main formats its own file | Merge the branch of kscript-libraries first. Its extension check passes with the compiler of main and of this branch |
 
-Owed: the [security review](../SCRATCHPAD.md#editor-2--rights-and-questions-of-the-debugger--review-owed), the library tests with this branch, Windows, Linux, a real VS Code window, and a new catalogue with the extension.
+Owed: the library tests with this branch, Windows, Linux, a real VS Code window, and a new catalogue with the extension.
+
+## Independent review
+
+By an agent that wrote none of it, on `6aea26f1`. Each test failed before its fix.
+
+| Found | Now | Test |
+| --- | --- | --- |
+| A program that prints went on for ever when the editor left without reading, though the limit was two seconds | It ends within them | `an_editor_that_stopped_reading_leaves_no_program_behind` |
+| `kscript fmt LINK` followed a link to a folder and rewrote the files behind it | Refused, as a link to a file is | `a_link_is_never_followed_and_rights_are_kept` |
+| `kscript fmt .env` and other files that are no script were rewritten | Refused with exit code 2, as the old command did | `a_file_that_is_no_script_is_left_alone` |
+| A file that ends its lines with `\r\n` came back with both endings, and `--check` failed on every such file | It keeps them | `a_file_keeps_the_line_ending_it_uses_throughout` |
+| A wrong `throw` in `if a == null { throw totl }` also reported `a` as null after it | Only the first is listed | `what_follows_from_a_mistake_is_not_listed` |
+| The editor checked every key by itself. With 2,000 lines and 200 mistakes one check takes 4.5 seconds in an optimised build, so typing ran far ahead | Keys that came during a check are checked together | `keys_typed_during_a_check_are_checked_once` |
+| The new text was readable by others for a moment, also for a file of mode 600 | Only its owner reads it until it has its rights | Read only |
+| Rows 14-047 and 14-058 said Works | Partly | |
+
+| Tried without a fault | How |
+| --- | --- |
+| 100 questions about hidden values, changes, host calls and endless work, and every variable, watch and error text of a program with a secret | Real adapter |
+| 23 launches that ask for rights, folders, links, programs and variables | Real adapter |
+| Broken, huge and half messages, a client that leaves at each point | Real adapter and server |
+| Links, `..`, a project above the folder, events for foreign files | Real server |
+| 2,300 programs with one or three unknown names | `kscript check` |
+| Formatter on links, pipes, read-only files and folders, broken text, 4 MiB | Real command |
+
+Left as they are: one check of 6,000 lines with 50 mistakes takes about 4.6 seconds, and a folder that a project names with `path` is formatted when the walk meets it before that project.

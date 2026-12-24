@@ -593,7 +593,7 @@ Not run: Windows and Linux.
 | A start that hangs in `spawn` holds every other start on macOS | Read | Accepted or a deadline |
 | `written` in `src/runtime.rs` and lists of lists in `src/compiler/exposure.rs` have no test that fails | Run: both wrong changes pass the whole suite | A program that reaches them, or remove the second check |
 
-### EDITOR-1 · Folders of a trusted window, and formatting in place · Review owed
+### EDITOR-1 · Folders of a trusted window, and formatting in place · Reviewed, other platforms owed
 
 24 December · Compiler maintainers, branch `feat/editor-tools` here and in kscript-libraries, base `45845f40`. [What changed](progress/2026-12-24-editor-tools.md). Tests: [projects.rs](tests/lsp/protocol/projects.rs), [formatter.rs](tests/formatter.rs), `tests/ide/check.js` in kscript-libraries.
 
@@ -606,9 +606,11 @@ Not run: Windows and Linux.
 | `kscript fmt` never writes through a link, into a library, or over a file that changed since it was read. The new file gets the permissions of the old one | `src/bin/kscript-fmt.rs` |
 | Mistakes come from compiling a smaller program. Nothing is ever built, locked or run from it | `src/modules/mistakes.rs` |
 
+[Independent review](progress/2026-12-24-editor-tools.md#independent-review), 24 December: no way to more rights or to a file outside the folders. Fixed: a named link to a folder was followed, any named file was rewritten, and each key in a file with many mistakes was checked by itself.
+
 Not run: Windows, Linux, a real VS Code window, the library tests with this branch.
 
-### EDITOR-2 · Rights and questions of the debugger · Review owed
+### EDITOR-2 · Rights and questions of the debugger · Reviewed, other platforms owed
 
 24 December · Compiler maintainers, branch `feat/editor-tools` here and in kscript-libraries. [What changed](progress/2026-12-24-editor-tools.md#the-debugger). Tests: [debug.rs](tests/debug.rs), `debugRights` in `tests/ide/check.js` in kscript-libraries.
 
@@ -622,3 +624,5 @@ Not run: Windows, Linux, a real VS Code window, the library tests with this bran
 | Paused time moves the deadlines and nothing else | `Clocks` in `src/system.rs` |
 | An editor that leaves ends the program, at the latest after two seconds | `give` in `src/debug/wire.rs` |
 | None of it is in the production command | `#[cfg(feature = "debug")]` in `src/vm.rs`, `src/runtime.rs`, `src/system.rs` |
+
+[Independent review](progress/2026-12-24-editor-tools.md#independent-review), 24 December: no question acted or showed a hidden value, and no launch got a right. Fixed: a program that prints outlived an editor that had stopped reading.

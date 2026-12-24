@@ -30,7 +30,7 @@ src/tax.kscript
 | --- | --- |
 | 0 | Every file is tidy, or was made tidy |
 | 1 | `--check` found an untidy file |
-| 2 | The words of the command are wrong |
+| 2 | The words of the command are wrong, or the one file it names cannot be read |
 | 3 | A file could not be read, formatted or written |
 
 With `--json` the result holds `checked` and a list: `changed`, or `unformatted` with `--check`. With `--stdout` it is `formatted`.
@@ -39,9 +39,9 @@ With `--json` the result holds `checked` and a list: `changed`, or `unformatted`
 
 | Taken | Left alone |
 | --- | --- |
-| Without a path, the project of the nearest `kscript.json` above you | Links, and what they lead to |
+| Without a path, the project of the nearest `kscript.json` above you | Links, and what they lead to. One that you name is refused |
 | Every `.kscript` file in a folder, also in a project inside it | Folders that start with a dot, `target` and `node_modules` |
-| A file you name, wherever it is | Libraries: the installed ones, and each folder that `kscript.json` names with `path` |
+| A `.kscript` file you name, wherever it is | Libraries: the installed ones, and each folder that `kscript.json` names with `path` |
 
 A walk stops at 10,000 files, at 4,096 names in one folder and at 64 folders deep. A file that changes while it is formatted is left alone and reported. `kscript fmt` works in dev, local and CI, and refuses only `--env prod`.
 
@@ -52,7 +52,7 @@ A walk stops at 10,000 files, at 4,096 names in one folder and at 64 folders dee
 | Indents with four spaces and fixes spacing | Comments |
 | Puts each statement on its own line and drops `;` | Literals as you wrote them |
 | Rewrites `&&`, `\|\|` and `!` to `and`, `or`, `not` | Indentation inside view markup |
-| Uses `\n` line endings | Line breaks inside brackets, before `->` and around operators |
+| Uses `\n` line endings, or `\r\n` when the whole file does | Line breaks inside brackets, before `->` and around operators |
 | Keeps one blank line where you had several | The line break at the end of the file |
 | Drops blank lines at the start and the end of a file and of a `{ }` block | One blank line between any two things |
 

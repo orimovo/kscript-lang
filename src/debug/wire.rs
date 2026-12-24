@@ -7,11 +7,11 @@ use std::{
     collections::VecDeque,
     io::{self, BufRead, ErrorKind::InvalidData, Write},
     sync::{
-        Arc, Condvar, Mutex, MutexGuard, PoisonError,
+        Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError,
         atomic::{AtomicBool, Ordering::Relaxed},
-        mpsc::{Receiver, Sender, SyncSender, channel, sync_channel},
+        mpsc::{Receiver, Sender, SyncSender, TrySendError, channel, sync_channel},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// How long a program that was told to end may take before the process does.
@@ -119,6 +119,9 @@ impl Heard {
         }
         self.news.store(true, Relaxed);
         self.changed.notify_all();
+        if ends {
+            let _ = wire.left.set(Instant::now());
+        }
         if !(ends && state.running) {
             return more;
         }
@@ -199,7 +202,11 @@ enum Note {
 
 /// The way to the editor.
 #[derive(Clone)]
-pub(super) struct Wire(SyncSender<Note>);
+pub(super) struct Wire {
+    notes: SyncSender<Note>,
+    /// When the editor asked for the end or was gone.
+    left: Arc<OnceLock<Instant>>,
+}
 
 impl Wire {
     /// The library writes the envelope. It is compiled on the thread that
@@ -220,7 +227,26 @@ impl Wire {
             .stack_size(crate::runtime::STACK)
             .spawn(write)?;
         ready.recv().map_err(io::Error::other)??;
-        Ok(Self(sender))
+        Ok(Self {
+            notes: sender,
+            left: Arc::default(),
+        })
+    }
+
+    /// Waits for room, so a slow editor slows the program down. An editor that
+    /// left may never read again, and then nothing waits for it.
+    fn post(&self, mut note: Note) -> bool {
+        loop {
+            note = match self.notes.try_send(note) {
+                Ok(()) => return true,
+                Err(TrySendError::Disconnected(_)) => return false,
+                Err(TrySendError::Full(note)) => note,
+            };
+            if self.left.get().is_some_and(|at| at.elapsed() >= GRACE) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     fn send(
@@ -232,7 +258,7 @@ impl Wire {
         body: Value,
     ) {
         // Without a reader the program goes on until the input ends too.
-        let _ = self.0.send(Note::Message {
+        self.post(Note::Message {
             id,
             command: command.into(),
             data,
@@ -285,7 +311,7 @@ impl Wire {
     /// Waits a moment until all of it is written.
     pub fn flush(&self) {
         let (done, written) = channel();
-        if self.0.send(Note::Flush(done)).is_ok() {
+        if self.post(Note::Flush(done)) {
             let _ = written.recv_timeout(Duration::from_secs(1));
         }
     }

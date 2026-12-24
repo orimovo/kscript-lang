@@ -365,6 +365,43 @@ echo 'abc'->indexOf('x', not last)";
         assert_eq!(done["diagnostics"][0]["code"], "KS_INPUT");
     }
 
+    #[test]
+    fn a_file_that_is_no_script_is_left_alone() {
+        let project = Project::new();
+        for name in [".env", "data.json", "notes.txt", "Makefile"] {
+            let path = project.file(name, "A=1\n");
+            for mode in [&[][..], &["--check"], &["--stdout"]] {
+                let args = [mode, &[name]].concat();
+                let refused = project.fmt("", &args, 2);
+                assert_eq!(refused["diagnostics"][0]["code"], "KS_INPUT", "{name}");
+            }
+            assert_eq!(fs::read_to_string(path).unwrap(), "A=1\n");
+        }
+        let good = project.file("b.kscript", UNTIDY);
+        project.fmt("", &["b.kscript", ".env"], 3);
+        assert_eq!(fs::read_to_string(good).unwrap(), TIDY);
+    }
+
+    #[test]
+    fn a_file_keeps_the_line_ending_it_uses_throughout() {
+        let project = Project::new();
+        let block = "echo sql\n\nfn sql(): string {\n    return ```text\n        a\n        b\n    ```\n}\n";
+        for (untidy, tidy) in [(UNTIDY, TIDY), (&*block.replace("echo ", "echo  "), block)] {
+            let path = project.file("a.kscript", &untidy.replace('\n', "\r\n"));
+            project.fmt("", &["a.kscript", "--check"], 1);
+            project.fmt("", &["a.kscript"], 0);
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                tidy.replace('\n', "\r\n")
+            );
+            project.fmt("", &["a.kscript", "--check"], 0);
+        }
+        // One that mixes them gets the usual one.
+        let path = project.file("a.kscript", "let  a = 1\r\necho a\n");
+        project.fmt("", &["a.kscript"], 0);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "let a = 1\necho a\n");
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_link_is_never_followed_and_rights_are_kept() {
@@ -381,6 +418,14 @@ echo 'abc'->indexOf('x', not last)";
         assert_eq!(mode & 0o777, 0o640);
         let refused = project.fmt("", &["link.kscript"], 2);
         assert_eq!(refused["diagnostics"][0]["code"], "KS_INPUT");
+        assert_eq!(fs::read_to_string(&far).unwrap(), UNTIDY);
+        // So is the link to a folder, however it is written.
+        for name in ["folder", "folder/", "./folder/."] {
+            let refused = project.fmt("", &[name], 2);
+            assert_eq!(refused["diagnostics"][0]["code"], "KS_INPUT", "{name}");
+        }
+        let refused = project.fmt("", &["folder", "main.kscript"], 3);
+        assert_eq!(refused["result"]["checked"], 2);
         assert_eq!(fs::read_to_string(&far).unwrap(), UNTIDY);
         // A file that may not be written is left and reported.
         project.file("main.kscript", UNTIDY);

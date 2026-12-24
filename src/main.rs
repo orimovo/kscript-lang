@@ -1230,7 +1230,11 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         let workspace = lsp::Workspace::load(&folders)?;
         #[cfg(feature = "lsp")]
         return Ok(
-            match lsp::serve(std::io::stdin().lock(), std::io::stdout().lock(), workspace) {
+            match lsp::serve(
+                std::io::BufReader::new(std::io::stdin()),
+                std::io::stdout().lock(),
+                workspace,
+            ) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(_) => {
                     eprintln!("KS_LSP_IO");

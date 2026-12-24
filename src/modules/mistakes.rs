@@ -581,6 +581,8 @@ impl Mask<'_> {
                 }
                 Some(S::Expr(throw(span)))
             }
+            // What it throws is wrong, not that the block ends here.
+            S::Expr(e) if matches!(e.kind, E::Throw(_)) => Some(S::Expr(throw(span))),
             S::If(mut branches, no) => {
                 if branches.iter().all(|(test, _)| is_yes(test)) {
                     match keep(S::If(branches, no)) {

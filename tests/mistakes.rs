@@ -155,6 +155,15 @@ fn what_follows_from_a_mistake_is_not_listed() {
         "fn f(a: int?): int {\n    if a == null and totl { return 0 }\n    return a + 1\n}\necho f(1)\n",
         &[(2, "KS_NAME")],
     );
+    // A `throw` that is wrong itself still ends its block.
+    for thrown in ["totl", "{ type: \"Bad\", message: totl }"] {
+        expect(
+            &format!(
+                "fn f(a: int?): int {{\n    if a == null {{ throw {thrown} }}\n    return a + 1\n}}\necho f(1)\n"
+            ),
+            &[(2, "KS_NAME")],
+        );
+    }
 }
 
 #[test]

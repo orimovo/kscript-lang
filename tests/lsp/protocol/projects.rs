@@ -415,3 +415,42 @@ fn nothing_outside_the_folder_is_read() {
     c.finish();
     std::mem::forget(own);
 }
+
+/// Each check of a file with many mistakes takes a while. Keys that are typed
+/// meanwhile are checked together.
+#[test]
+fn keys_typed_during_a_check_are_checked_once() {
+    let folder = Folder::new("typed", &[("main.kscript", "echo 1\n")]);
+    let mut c = watching(&[&folder]);
+    let main = folder.uri("main.kscript");
+    let text: String = (0..150).map(|i| format!("echo nope{i}\n")).collect();
+    c.send(
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{
+            "uri":main,"version":1,"languageId":"kscript","text":text
+        }}}),
+    );
+    let start = json!({"line":0,"character":0});
+    for version in 2..=60 {
+        let key = json!({"range":{"start":start,"end":start},"text":"\n"});
+        c.send(json!({"method":"textDocument/didChange","params":{
+            "textDocument":{"uri":main,"version":version},"contentChanges":[key]
+        }}));
+    }
+    // An impossible change is skipped, and hides none before it.
+    c.send(json!({"method":"textDocument/didChange","params":{
+        "textDocument":{"uri":main,"version":61},"contentChanges":[{"range":{"start":start}}]
+    }}));
+    let mut shown = vec![];
+    while shown.last() != Some(&json!(60)) {
+        let reply = c.read();
+        assert_eq!(reply["params"]["uri"], main);
+        shown.push(reply["params"]["version"].clone());
+        if shown.last() == Some(&json!(60)) {
+            let first = &reply["params"]["diagnostics"][0]["range"]["start"];
+            assert_eq!(first["line"], 59);
+        }
+    }
+    assert!(shown.len() < 30, "{shown:?}");
+    c.quiet();
+    c.finish();
+}
