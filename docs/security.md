@@ -586,6 +586,16 @@ let built = p.run(args: ["build"], timeout: 2m)
 
 No grant changes: `--exec` still decides what runs, and `timeout:` only how long. The parameter needs the `kscript/process` release that has it, and a compiler newer than 0.13.0. A delegated package calls `hostProcess(args)` or `hostProcess(args, timeout)`.
 
+### Programs started at the same moment
+
+| System | How a program is kept from the pipes of another |
+| --- | --- |
+| Linux | Each pipe is private from the moment it is made (`pipe2`) |
+| macOS | It cannot do that, so programs and providers start one after another. Each start took 16 ms at most, also when macOS then checked a new program for seconds. No start waits for a program to end |
+| Windows | The standard library starts one program after another (read in Rust 1.100.1, not tested) |
+
+A program with the pipe of another would keep the caller of that one waiting until its deadline. Check: `cargo test --locked --features host --bin kscript process::tests`, on macOS and Linux.
+
 On the first run of a newly built program, Windows can take longer than usual to start it, probably because of an antivirus scan (not measured). Check: `cargo test --locked --all-features --test it -- process_timeout:: process::`.
 
 `--connect` grants a single numeric loopback or private TCP endpoint. The [network](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-net/src/index.kscript) and [Redis](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-redis/src/index.kscript) adapters share that grant. It grants access to the endpoint as a whole. Neither implements TLS. Use only trusted isolated endpoints. Redis currently requires unauthenticated RESP2, QUIT and the default database. Never assume a timed-out write was rolled back.
@@ -606,7 +616,7 @@ flowchart LR
   Config -->|yes| DB[Session database]
 ```
 
-A service grant covers **every enabled operation** in the provider. Enable only the operations the application needs. Every trusted wrapper can use those operations. The provider runs with the OS privileges of the invoking account. Keep its executable, private configuration and data outside application write grants and untrusted directories. Never point the grant at a program supplied by a project you have not reviewed. The process starts with an empty environment and no arguments. It receives length-prefixed UTF-8 fields on a dedicated pipe, up to 8,192 fields and 1 MiB per frame. The host starts at most one provider per active worker, up to 32 per process. Size the pool for its database connections and password hashing memory.
+A service grant covers **every enabled operation** in the provider. Enable only the operations the application needs. Every trusted wrapper can use those operations. The provider runs with the OS privileges of the invoking account. Keep its executable, private configuration and data outside application write grants and untrusted directories. Never point the grant at a program supplied by a project you have not reviewed. The process starts with no arguments and none of your variables, only `KSCRIPT_STDIN=frames`. It receives length-prefixed UTF-8 fields on a dedicated pipe, up to 8,192 fields and 1 MiB per frame. The host starts at most one provider per active worker, up to 32 per process. A program that a provider leaves behind on its pipe counts until it ends. Size the pool for its database connections and password hashing memory.
 
 A protocol failure or timeout discards the channel without replaying a request. A write may already have committed. Check its outcome before retrying. Use a supervisor or container to bound OS resources and to clean up descendants. Service permissions are independent of file, network and process grants. The provider has its own policy for external resources.
 

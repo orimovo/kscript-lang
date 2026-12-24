@@ -233,7 +233,7 @@ fn a_linked_folder_does_not_lead_out_of_a_granted_one() {
         project.write(&format!("outside/{file}"), "beside");
     }
     project.write("data/note.txt", "inside");
-    link(&project.0.join("data/away"), &outside);
+    link(&project.0.join("data").join("away"), &outside);
     let denied = Err("KS_GRANT".to_owned());
     for program in project.programs() {
         for (mode, expected) in [
