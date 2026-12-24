@@ -19,6 +19,19 @@ Observation and reproduction command
 Evidence, remaining checks and next owner
 ```
 
+### DESKTOP-1 · Windows and handler rights · Security review owed
+
+24 December · Desktop apps · `feat/desktop-apps`. Files: `src/own.rs`, `src/programs.rs`, `src/service.rs`, `src/compiler/scoped.rs` (`check_deferred_grants`, `uses_host`, `RIGHTS`), `src/modules/locks.rs`.
+
+| Change to review | Rule it must keep |
+| --- | --- |
+| `kscript/desktop` starts its program without a flag | Only that package, only the program with the digest in the catalogue, never a download in production |
+| Functions of the application keep their rights when a package with `handlers` calls them | No other package gets a right through a function value |
+| Functions of the window's package need no right from a library that calls them | They reach the window only |
+| `hostGuard` turns a failure into a value | Memory, the deadline and a lost program still end the run |
+
+Open: a function of another package that reaches a service, as in `kscript/queue`, `kscript/job` and `kscript/schedule`, makes the build ask for `"service": true` on `kscript/desktop`. That gives the window package more than it needs.
+
 ### RECORDS-1 · Records for a model library · Reviewed, one decision owed
 
 24 December · Compiler maintainers · `feat/model-records`. Files: `src/compiler/records.rs`, `src/compiler/queries.rs`, `src/compiler/relations.rs` (`returned_instance`), `src/refinement.rs` (`broken`).

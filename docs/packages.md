@@ -139,6 +139,7 @@ A `kscript/` package never takes that list. What it may do through a reviewed ad
 | `"listen": true` | Take requests and answer them |
 | `"write": true` | [Keep files](security.md#files-from-outside) that a visitor or another server sent, below `--write` |
 | `"edit": true` | The same over a file that is there, below `--edit` |
+| `"handlers": true` | Call functions of the application [with the rights of the application](security.md#a-librarys-own-program). `kscript/desktop` may without it |
 
 The same list delegates the [clock and named environment variables](security.md#clock-and-environment), as in `"host":["clock","env:API_KEY"]`. Adding a name needs `kscript lock` again. Run with `--read-env API_KEY`.
 
