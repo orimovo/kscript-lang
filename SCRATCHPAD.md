@@ -457,7 +457,7 @@ Next owner: the repository owner decides whether agents may merge with `--admin`
 
 ### BUNDLE-1 · One import for several libraries, security review · Open
 
-24 December · Compiler maintainers, branch `feat/library-bundles`, base `6fe972e0`. An independent review of the loader, the lock and `lib add`, `lib remove` is owed before the merge. The author's own checks are in [tests/library_bundles.rs](tests/library_bundles.rs), on the VM and standalone. [Rules](docs/packages.md#decision-one-import-for-several-libraries), [guard](docs/security.md#members-of-a-bundle).
+24 December · Compiler maintainers, branch `feat/library-bundles`, base `dd204141`. An independent review of the loader, the lock and `lib add`, `lib remove` is owed before the merge. The author's own checks are in [tests/library_bundles.rs](tests/library_bundles.rs), on the VM and standalone. [Rules](docs/packages.md#decision-one-import-for-several-libraries), [guard](docs/security.md#members-of-a-bundle).
 
 | Trace | Where |
 | --- | --- |

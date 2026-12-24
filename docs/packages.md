@@ -547,9 +547,9 @@ See the [notebook](https://github.com/orimovo/kscript-libraries/tree/main/exampl
 
 **Agreed (24 December).** The user decided that a normal page needs one import, `import "kscript/website" as web`, that `lib add` installs what it needs and that a bundle grants nothing.
 
-A bundle is an ordinary library whose entry file offers other libraries as members. `kscript/website` is the first.
+A bundle is an ordinary library whose entry file offers other libraries as members. `kscript/website` is the first, with the release after 0.16.0.
 
-```kscript fragment
+```text
 /// Escapes text for HTML.
 export import "kscript/html" as html
 /// The `routes { ... }` block and the replies of a handler.

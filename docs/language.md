@@ -581,9 +581,9 @@ import "./cart.kscript" as cart {
 
 ### Libraries offered by a library
 
-One import can bring several libraries. After `import "kscript/website" as web`, `web.html` and `web.routes` are the libraries themselves.
+One import can bring several libraries. After `import "kscript/website" as web`, `web.html` and `web.routes` are the libraries themselves. `kscript/website` comes with the release after 0.16.0.
 
-````kscript fragment
+````text
 import "kscript/website" as web
 
 view Home(name: string) {
