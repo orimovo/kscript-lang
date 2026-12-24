@@ -44,6 +44,7 @@ kscript schedule --service /srv/app/bin/kscript-services
 | Options | Those of `kscript run`: `--service`, `--read`, `--locked` and so on. It has no rights that `kscript run schedule.kscript` would not have |
 | Rounds | Its `main` ends with exit code 75 about every 15 minutes. The command starts it again at once, with a new [step budget](security.md) and the file as it is by then |
 | Failure | In the first round it ends the command. A later one is shown and tried again after 10 seconds |
+| Stop | Ctrl-C and SIGTERM end it at once, also in the middle of a `schedule.call` function, which then runs again after its `lease`. `schedule.stop()` lets it finish first |
 | Exit code | 0 done or ended by `schedule.stop()`, 1 a task failed in `once` or `run`, 2 wrong words, 3 a KScript error, 130 stopped from outside |
 | Where | In the developer command. The small production command has none, see below |
 
@@ -60,8 +61,11 @@ kscript build schedule.kscript --out scheduler
 [Service]
 ExecStart=/srv/app/scheduler --service /srv/app/bin/kscript-services
 Restart=always
+RestartSec=10
 SuccessExitStatus=75
 ```
+
+Keep `RestartSec`. Without it systemd gives up after five quick starts, for example while the store is away.
 
 Or start `./scheduler once --service …` every minute from the system's timer.
 
