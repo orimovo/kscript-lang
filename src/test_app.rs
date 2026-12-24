@@ -1,7 +1,13 @@
 //! Answers a request of a test with the project's own program. It runs in a
 //! thread of its own, as a worker of `kscript serve` does, and is handed one
 //! end of a private connection for each request. Nothing listens.
-use crate::{Result, codes, compiler, diagnostic, modules, runtime::Output, system, values::Val};
+use crate::{
+    Result, codes, compiler, diagnostic, modules,
+    runtime::Output,
+    system,
+    test_runner::{PRINTED, end},
+    values::Val,
+};
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
@@ -21,6 +27,10 @@ pub(crate) const PACKAGE: &str = "kscript/test-app";
 
 const HEAD: usize = 64 * 1024;
 const BODY: usize = 1024 * 1024;
+/// The most requests of a case that its report keeps.
+const ASKED: usize = 100;
+/// The most of the first line of a request that it keeps.
+const LINE: usize = 1024;
 /// How long an answer may stay open after the program that wrote it ended.
 const OPEN: Duration = Duration::from_millis(500);
 
@@ -119,7 +129,8 @@ impl Offer {
             return Err(ended.failure.unwrap_or_else(missing));
         }
         if !ended.output.is_empty() || ended.failure.is_some() {
-            let mut line = json!({"request":request.lines().next().unwrap_or_default()});
+            let line = request.lines().next().unwrap_or_default();
+            let mut line = json!({"request":&line[..line.floor_char_boundary(LINE)]});
             if !ended.output.is_empty() {
                 line["output"] = json!(ended.output);
             }
@@ -128,12 +139,35 @@ impl Offer {
                 line["diagnostic"] = failure;
             }
             self.asked.push(line);
+            self.bound();
         }
         let answer = answer.ok_or_else(|| {
             let message = "The answer is larger than a test can hold";
             diagnostic("KS_VALUE_LIMIT", message)
         })?;
         parts(answer)
+    }
+
+    /// A case may ask very often. The last requests stay, and those that failed
+    /// longest. Together they keep as much output as a case does of its own.
+    fn bound(&mut self) {
+        if self.asked.len() > ASKED {
+            let printed = |line: &Value| line["diagnostic"].is_null();
+            let first = self.asked.iter().position(printed).unwrap_or(0);
+            self.asked.remove(first);
+        }
+        let mut left = PRINTED;
+        for line in self.asked.iter_mut().rev() {
+            let Some(output) = line["output"].as_str() else {
+                continue;
+            };
+            let kept = end(output, left);
+            left -= kept.len();
+            if kept.len() < output.len() {
+                line["output"] = json!(kept);
+                line["outputTruncated"] = json!(true);
+            }
+        }
     }
 }
 

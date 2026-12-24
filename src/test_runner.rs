@@ -13,7 +13,7 @@ use std::{
 };
 
 /// The most of what a failed case printed that its report keeps.
-const PRINTED: usize = 64 * 1024;
+pub(crate) const PRINTED: usize = 64 * 1024;
 
 /// The rights of a run that a test may get, in the words of `kscript run`.
 /// None opens a listener or starts another program.
@@ -139,8 +139,8 @@ fn grant(flags: &[String]) -> Result<()> {
 
 /// The end of a long text, which is nearest the failure, from the start of a
 /// line if there is one.
-fn end(text: &str) -> &str {
-    let from = text.len().saturating_sub(PRINTED);
+pub(crate) fn end(text: &str, most: usize) -> &str {
+    let from = text.len().saturating_sub(most);
     if from == 0 {
         return text;
     }
@@ -290,14 +290,18 @@ fn examples(
 pub(crate) fn reached(root: &Path) -> Result<modules::Reached> {
     let mut all = modules::Reached::default();
     let mut add = |graph: &[modules::Module]| {
-        // A project inside this one has a lock of its own.
-        if graph[0].project.root == root {
-            all.join(modules::Reached::of(graph)?);
-        }
+        all.join(modules::Reached::of(graph)?);
         Ok(())
     };
     for file in Discovery::of(root)? {
-        if modules::is_test_source(&file) {
+        let test = modules::is_test_source(&file);
+        let example = file.with_file_name(modules::EXAMPLE);
+        // A project inside this one has a lock of its own, and need not be
+        // installed.
+        if !modules::in_project(root, if test { &file } else { &example })? {
+            continue;
+        }
+        if test {
             add(&modules::load(&file, true)?)?;
             continue;
         }
@@ -360,7 +364,7 @@ fn suite(
     grant(&grants)?;
     #[cfg(feature = "host")]
     crate::test_app::offer(
-        graph[0].is_local().then_some(&*graph[0].project.root),
+        (!graph[0].project.library).then_some(&*graph[0].project.root),
         &grants,
         strict,
     );
@@ -442,6 +446,9 @@ fn show(out: &mut impl Write, file: &Path, case: &Value) -> std::io::Result<()> 
         lines(&case["output"])?;
         for request in case["requests"].as_array().into_iter().flatten() {
             lines(&request["request"])?;
+            if request["outputTruncated"] == true {
+                lines(&json!("…"))?;
+            }
             lines(&request["output"])?;
             let failure = &request["diagnostic"];
             if let Some(code) = failure["code"].as_str() {
@@ -573,7 +580,7 @@ fn run(asked: &Run, human: bool) -> Result<std::process::ExitCode> {
                     failed += 1;
                     codes::enrich(&mut diagnostic);
                     case["diagnostic"] = diagnostic;
-                    let kept = end(&output);
+                    let kept = end(&output, PRINTED);
                     if kept.len() < output.len() {
                         output = kept.to_owned();
                         case["outputTruncated"] = json!(true);

@@ -517,9 +517,90 @@ fn a_program_outside_the_project_is_not_in_its_lock() {
     assert_eq!(p.lock("site/kscript.lock")["entry"], "page.kscript");
 }
 
+// `kscript lock` reads each program again that the lock names, and the lock is
+// a file of the project: it may name one that is not in the project any more.
+#[test]
+fn a_lock_does_not_reach_a_program_outside_the_project() {
+    let gone = |answer: &Answer, program: &str| {
+        let lines = answer.data["result"]["programs"].as_array().unwrap();
+        let line = lines.iter().find(|line| line["program"] == program);
+        assert_eq!(line.unwrap()["missing"], true, "{lines:?}");
+    };
+    let p = Project::new();
+    p.run(&["lock"]).ok();
+    p.run(&["lock", "scripts/import.kscript"]).ok();
+    // The folder becomes a project of its own, with another acme/disk.
+    p.write(
+        "scripts/kscript.json",
+        &json!({"schemaVersion":1,"dependencies":{"acme/disk":{"path":"libs/disk"}}}).to_string(),
+    );
+    p.write(
+        "scripts/libs/disk/kscript.json",
+        &p.text("libs/disk/kscript.json"),
+    );
+    p.write(
+        "scripts/libs/disk/index.kscript",
+        "export fn one(): int => 9\n",
+    );
+    gone(&p.run(&["lock"]).ok(), "scripts/import.kscript");
+    assert!(!p.text(LOCK).contains("acme/disk"), "{}", p.text(LOCK));
+    // A path that leaves the project is not even read.
+    let q = Project::new();
+    q.write("app/kscript.json", "{\"schemaVersion\":1}");
+    q.write("app/main.kscript", "echo 1\n");
+    q.write("app/more.kscript", "echo 1\n");
+    q.write("outside.kscript", "echo \"not closed\n");
+    for file in ["app/main.kscript", "app/more.kscript"] {
+        q.run(&["lock", file]).ok();
+    }
+    let mut lock = q.lock("app/kscript.lock");
+    lock["programs"]["../outside.kscript"] = json!([]);
+    q.write("app/kscript.lock", &format!("{lock:#}\n"));
+    let answer = q.run(&["lock", "app/main.kscript"]).ok();
+    gone(&answer, "../outside.kscript");
+    let lock = q.lock("app/kscript.lock");
+    assert_eq!(keys(&lock["programs"]), ["main.kscript", "more.kscript"]);
+}
+
+// A file system that folds case opens a program under any spelling.
+#[test]
+fn a_program_is_in_the_lock_once_under_any_spelling() {
+    let p = Project::new();
+    if !p.0.join("MAIN.kscript").exists() {
+        return;
+    }
+    p.run(&["lock"]).ok();
+    p.run(&["lock", "scripts/import.kscript"]).ok();
+    let before = p.text(LOCK);
+    for file in ["MAIN.kscript", "Scripts/Import.kscript"] {
+        p.run(&["run", file, "--locked"]).ok();
+        p.run(&["run", file]).ok();
+        p.run(&["lock", file]).ok();
+        assert_eq!(p.text(LOCK), before, "{file}");
+    }
+}
+
 #[cfg(feature = "testing")]
 mod tests {
     use super::*;
+
+    // The packages of a project further down need not be installed.
+    #[test]
+    fn a_project_further_down_does_not_stop_the_lock_of_the_tests() {
+        let p = Project::new();
+        p.write("tests/a.test.kscript", DISK);
+        p.write(
+            "demo/kscript.json",
+            &json!({"schemaVersion":1,"dependencies":{"acme/none":{"path":"libs/none"}}})
+                .to_string(),
+        );
+        p.write(
+            "demo/tests/b.test.kscript",
+            "import \"acme/none\" as none\nassert(1 == 1)\n",
+        );
+        let answer = p.run(&["lock", "--tests"]).ok();
+        assert_eq!(answer.data["result"]["tests"], json!(["acme/disk"]));
+    }
 
     const TEST: &str =
         "import \"acme/other\" as other\nfn testTwo() { assert(other.one() == 2) }\n";

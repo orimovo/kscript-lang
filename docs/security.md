@@ -201,7 +201,8 @@ Tests: [test_grants.rs](../tests/test_grants.rs).
 | Listener | None. The test and the program hold the two ends of one private connection on the loopback address |
 | Each request | One run in a fresh state, with the budget of a request to `kscript serve`. The program is compiled once for each test file |
 | A program that fails | Answers with 500, as under `kscript serve`. The report of a failed test lists each request with what it printed and where it failed |
-| No program, or one that never waits for a request | `KS_TEST_APP` |
+| No program, or one that never waits for a request | `KS_TEST_APP`. The same for the test of a library, which sees nothing else of the project around it |
+| Its service | Ends with the test file, with every copy that [reads ahead](#reading-ahead) |
 | Limits | A request of 1 MiB. A head of 64 KiB and a body of 1 MiB, else `KS_VALUE_LIMIT` |
 
 Not built: the package `kscript/test-app` itself, which belongs in kscript-libraries, and a cookie jar. Tests: [test_app.rs](../tests/test_app.rs).

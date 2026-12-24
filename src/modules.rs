@@ -36,6 +36,10 @@ pub(crate) struct Project {
     main: Option<String>,
     /// The packages that only development may load.
     dev: Vec<String>,
+    /// The program is a test of a library, and the project is the one around
+    /// that library. Such a test sees nothing else of it.
+    #[cfg(all(feature = "host", feature = "testing"))]
+    pub(crate) library: bool,
 }
 
 impl Project {
@@ -45,6 +49,8 @@ impl Project {
             root: app.root.clone(),
             main: app.main.clone(),
             dev: labelled.map(|(name, _)| name.clone()).collect(),
+            #[cfg(all(feature = "host", feature = "testing"))]
+            library: false,
         }
     }
 
@@ -1679,6 +1685,18 @@ impl<'a> Graph<'a> {
         }
     }
 
+    /// Makes the program a test or an example of `library`, if there is one.
+    fn within(&mut self, library: Option<PathBuf>) {
+        #[cfg(all(feature = "host", feature = "testing"))]
+        if library.is_some() {
+            self.project = Rc::new(Project {
+                library: true,
+                ..Project::of(self.app)
+            });
+        }
+        self.library = library;
+    }
+
     fn import(
         &mut self,
         package: &Package,
@@ -2312,19 +2330,39 @@ pub fn load_with(path: &Path, partial: Option<Vec<Stmt>>, dev: bool) -> Result<V
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let dir = dir.canonicalize().map_err(|_| input())?;
-    let entry = dir.join(path.file_name().ok_or_else(input)?);
+    let entry = spelled(dir.join(path.file_name().ok_or_else(input)?));
     entry.symlink_metadata().map_err(|_| input())?;
     let (app, library) = program_package(dir, entry)?;
     let omit = app.selection(false)?;
     let app = Rc::new(app);
     let mut graph = Graph::new(&app, omit, dev, partial);
-    graph.library = library;
+    graph.within(library);
     graph.visit(&app, app.entry.clone(), 0)?;
     link_factories(&mut graph.modules)?;
     #[cfg(feature = "host")]
     session_policy(&graph.modules)?;
     Ok(graph.modules)
 }
+
+/// The file as its folder spells it. A file system that folds case opens it
+/// under any other spelling too, and a lock lists a program once. A link is
+/// left alone: it is refused later.
+fn spelled(typed: PathBuf) -> PathBuf {
+    let link = typed.symlink_metadata().is_ok_and(|meta| meta.is_symlink());
+    let real = (!link).then(|| typed.canonicalize().ok()).flatten();
+    let real = real.as_deref().and_then(Path::file_name);
+    match (real, typed.file_name()) {
+        // Another name of the same file is not another spelling.
+        (Some(real), Some(name)) if real != name && real.eq_ignore_ascii_case(name) => {
+            typed.with_file_name(real)
+        }
+        _ => typed,
+    }
+}
+
+/// The file that an example is taken for: a test beside its source.
+#[cfg(feature = "testing")]
+pub(crate) const EXAMPLE: &str = ".example.test.kscript";
 
 /// Load source that has no file as a test module beside `sibling`, so that
 /// relative and package imports resolve as they do for a consumer. Nothing
@@ -2340,13 +2378,13 @@ pub(crate) fn load_beside(sibling: &Path, source: &str) -> Result<Vec<Module>> {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let dir = dir.canonicalize().map_err(|_| input())?;
-    let entry = dir.join(".example.test.kscript");
+    let entry = dir.join(EXAMPLE);
     let stmts = syntax::parse_source(source, true).map_err(|e| at(e, &entry, None))?;
     let (app, library) = program_package(dir, entry)?;
     let omit = app.selection(false)?;
     let app = Rc::new(app);
     let mut graph = Graph::new(&app, omit, true, Some(stmts));
-    graph.library = library;
+    graph.within(library);
     graph.text = Some(source.to_owned());
     graph.visit(&app, app.entry.clone(), 0)?;
     link_factories(&mut graph.modules)?;
@@ -2367,6 +2405,19 @@ pub(crate) fn project_root(dir: &Path) -> Result<Option<&Path>> {
         .skip(1)
         .take(PROJECT_DEPTH)
         .find(|d| has_manifest(d).unwrap_or(false)))
+}
+
+/// Whether a program belongs to the project at `root`, without loading it.
+/// The folder of the program has to be there.
+pub(crate) fn in_project(root: &Path, program: &Path) -> Result<bool> {
+    let dir = program.parent().ok_or_else(denied)?;
+    let dir = dir.canonicalize().map_err(|_| denied())?;
+    let near = project_root(&dir)?.unwrap_or(&dir);
+    if library_manifest(near).is_none() {
+        return Ok(near == root);
+    }
+    let program = dir.join(program.file_name().ok_or_else(denied)?);
+    Ok(program_package(dir, program)?.0.root == root)
 }
 
 /// The manifest of `root` when it is a library's. `Package::load` reports
@@ -2483,6 +2534,8 @@ pub(crate) fn package_folders(root: &Path) -> Vec<PathBuf> {
         .filter_map(|field| manifest[field].as_object())
         .flat_map(|all| all.values().filter_map(|dep| dep["path"].as_str()))
         .map(|path| root.join(path))
+        // Under the name it has on disk, as the walk finds it.
+        .map(|path| path.canonicalize().unwrap_or(path))
         .collect()
 }
 

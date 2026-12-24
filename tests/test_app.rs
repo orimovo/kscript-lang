@@ -301,3 +301,118 @@ fn a_large_or_odd_answer_ends_in_a_bounded_way() {
     assert_eq!(cases[2]["passed"], true, "{result}");
     assert_eq!(cases.as_array().unwrap().len(), 4);
 }
+
+// A library's test sees nothing else of the project, and that is true of its
+// program too.
+#[test]
+fn the_test_of_a_library_does_not_ask_the_app_around_it() {
+    let p = Project::new(ECHO, "fn testGet() { app.get(\"/\") }").locked();
+    let manifest = fs::read_to_string(p.0.join("kscript.json")).unwrap();
+    let mut manifest: Value = serde_json::from_str(&manifest).unwrap();
+    manifest["dependencies"]["acme/part"] = json!({"path":"libs/part"});
+    p.write("kscript.json", &manifest.to_string());
+    p.write(
+        "libs/part/kscript.json",
+        &json!({"schemaVersion":1,"name":"acme/part","kind":"library","version":"1.0.0",
+            "exports":{".":"index.kscript"},"dependencies":{"kscript/test-app":{"shared":true}}})
+        .to_string(),
+    );
+    p.write("libs/part/index.kscript", "export fn one(): int => 1\n");
+    p.write(
+        "libs/part/tests/b.test.kscript",
+        "import \"kscript/test-app\" as app\nfn testGet() { app.get(\"/\") }\n",
+    );
+    let p = p.locked();
+    let case = p.case(&["test", "libs/part"]);
+    assert_eq!(case["diagnostic"]["code"], "KS_TEST_APP", "{case}");
+    assert_eq!(p.case(&["test", "tests"])["passed"], true);
+}
+
+#[test]
+fn what_an_app_printed_is_kept_to_the_end_of_it() {
+    let p = Project::new(
+        "let head = web.take()\n\
+         for i in 1..=2000 { echo \"line {i} of an answer that prints a lot\" }\n\
+         web.reply(200, \"\")",
+        "fn testMany() {\n    for i in 1..=120 { app.get(\"/{i}\") }\n    assert(1 == 2)\n}",
+    )
+    .locked();
+    let case = p.case(&["test", "tests"]);
+    assert_eq!(case["diagnostic"]["code"], "KS_ASSERT", "{case}");
+    let requests = case["requests"].as_array().unwrap();
+    assert_eq!(requests.len(), 100);
+    let text = |request: &Value| request["output"].as_str().unwrap_or_default().len();
+    let kept: usize = requests.iter().map(text).sum();
+    assert!(kept > 32 * 1024 && kept <= 64 * 1024, "{kept}");
+    let last = requests.last().unwrap();
+    assert_eq!(last["request"], "GET /120 HTTP/1.1");
+    let output = last["output"].as_str().unwrap();
+    assert!(output.starts_with("line ") && output.contains("line 2000 "));
+    assert_eq!(last["outputTruncated"], true);
+}
+
+// An app reads ahead with programs of its own. None may outlive the data of
+// its test file: it would answer the next one from what is deleted.
+#[cfg(unix)]
+#[test]
+fn an_app_reads_the_data_of_its_own_test_file() {
+    use std::os::unix::fs::PermissionsExt;
+    // Answers with the folder of the data it was started with.
+    const PROVIDER: &str = r#"#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+data=$(echo data-*)
+while :; do
+    size=$(dd bs=1 count=4 2>/dev/null | od -An -tu4 | tr -d ' ')
+    [ -n "$size" ] || exit 0
+    dd bs=1 count="$size" 2>/dev/null > /dev/null
+    sleep 0.2
+    printf '\016\000\000\000\000\000\000\000\006\000\000\000%s' "$data"
+done
+"#;
+    let p = Project::new(
+        "web.take()\n\
+         let all = parallel { a: web.query(\"1\"), b: web.query(\"2\"), c: web.query(\"3\") }\n\
+         web.reply(200, \"{all.a} {all.b} {all.c}\")",
+        "",
+    );
+    let source = fs::read_to_string(p.0.join("libs/web/index.kscript")).unwrap();
+    p.write(
+        "libs/web/index.kscript",
+        &format!(
+            "{source}export fn query(id: string): string => \
+             hostServiceRead([\"sql.query\", id, \"0\"]).values[0]\n"
+        ),
+    );
+    let manifest = fs::read_to_string(p.0.join("kscript.json")).unwrap();
+    p.write(
+        "kscript.json",
+        &manifest.replace("\"ask\"", "\"ask\",\"service\""),
+    );
+    for name in ["a", "b", "c"] {
+        p.write(
+            &format!("tests/{name}.test.kscript"),
+            "import \"kscript/test-app\" as app\n\
+             fn testData() { echo app.get(\"/\").body->utf8Text() }\n",
+        );
+    }
+    p.write("service/run", PROVIDER);
+    let program = p.0.join("service/run");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    let p = p.locked();
+    let program = program.to_str().unwrap();
+    let result = p.run(&["test", "tests", "--service", program, "--temp-data"]);
+    for (i, case) in result["result"]["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+    {
+        let data = format!("data-{}", i + 1);
+        assert_eq!(
+            case["output"],
+            format!("{data} {data} {data}\n"),
+            "{result}"
+        );
+    }
+    assert_eq!(result["result"]["passed"], 3, "{result}");
+}

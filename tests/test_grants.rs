@@ -359,3 +359,89 @@ done
     let starts = fs::read_to_string(p.0.join("service/starts")).unwrap();
     assert_eq!(starts.lines().count(), 1);
 }
+
+// Ctrl-C ends a run in the middle of a test.
+#[cfg(all(unix, feature = "ide"))]
+#[test]
+fn a_run_that_is_stopped_leaves_no_data() {
+    use std::{
+        os::unix::fs::PermissionsExt,
+        process::Stdio,
+        time::{Duration, Instant},
+    };
+    // Tells where its data is, and never answers.
+    const PROVIDER: &str = r#"#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+size=$(dd bs=1 count=4 2>/dev/null | od -An -tu4 | tr -d ' ')
+[ -n "$size" ] || exit 0
+pwd > "OUT/new" && mv "OUT/new" "OUT/folder"
+cat > /dev/null
+"#;
+    let p = Project::new();
+    p.write(
+        "libs/host/index.kscript",
+        "export fn ask(): bool => hostService([\"sql.query\", \"SELECT 1\", \"0\"]).ok\n",
+    );
+    p.test("a.test.kscript", "fn testOne() { assert(host.ask()) }");
+    let out = p.0.join("out");
+    p.write(
+        "service/run",
+        &PROVIDER.replace("OUT", out.to_str().unwrap()),
+    );
+    let program = p.0.join("service/run");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    for signal in ["-INT", "-TERM"] {
+        let _ = fs::remove_file(out.join("folder"));
+        let mut run = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&p.0)
+            .env_remove("KSCRIPT_ENV")
+            .args(["test", "--service", program.to_str().unwrap()])
+            .arg("--temp-data")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(30);
+        while !out.join("folder").exists() {
+            assert!(Instant::now() < until && run.try_wait().unwrap().is_none());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let folder = fs::read_to_string(out.join("folder")).unwrap();
+        let folder = PathBuf::from(folder.trim());
+        assert!(folder.join("kscript-services.json").exists());
+        let id = run.id().to_string();
+        Command::new("kill").args([signal, &id]).status().unwrap();
+        assert!(!run.wait().unwrap().success(), "{signal}");
+        assert!(!folder.exists(), "{signal}");
+    }
+}
+
+// A file system that folds case finds the package under another spelling, and
+// its tests are still not the project's.
+#[test]
+fn the_tests_of_a_package_get_no_rights_from_a_run_of_the_project() {
+    let p = Project::new();
+    p.test("a.test.kscript", "fn testOne() { assert(1 == 1) }");
+    p.write(
+        "libs/host/tests/b.test.kscript",
+        "fn testTheirs() { assert(1 == 1) }\n",
+    );
+    let manifest = fs::read_to_string(p.0.join("kscript.json")).unwrap();
+    for path in ["libs/host", "Libs/Host"] {
+        if !p.0.join(path).exists() {
+            continue;
+        }
+        p.write("kscript.json", &manifest.replace("libs/host", path));
+        p.run(&["lock", "--tests"]);
+        let run = p.run(&["test", "--read", "fixtures"]);
+        assert_eq!(run["result"]["passed"], 1, "{path} {run}");
+        let cases = run["result"]["cases"].as_array().unwrap();
+        assert_eq!(cases.len(), 1, "{path} {run}");
+        assert!(
+            cases[0]["file"]
+                .as_str()
+                .unwrap()
+                .ends_with("a.test.kscript")
+        );
+    }
+}

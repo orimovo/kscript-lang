@@ -57,6 +57,18 @@ fn remove(dir: &Path) {
     eprintln!("{notice}");
 }
 
+/// Ctrl-C and a request to end leave nothing behind either.
+#[cfg(feature = "ide")]
+fn stopped(root: PathBuf) -> Result<()> {
+    /// What a shell tells of a command that Ctrl-C ended.
+    const INTERRUPTED: i32 = 130;
+    let stop = move || {
+        remove(&root);
+        std::process::exit(INTERRUPTED);
+    };
+    ctrlc::set_handler(stop).map_err(failed)
+}
+
 impl Data {
     /// Copies `program`, which the run may use already.
     pub(crate) fn new(program: &str) -> Result<Self> {
@@ -64,6 +76,8 @@ impl Data {
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         let now = now.map_err(failed)?.as_nanos();
         let root = temp.join(format!("kscript-test-{}-{now:x}", std::process::id()));
+        #[cfg(feature = "ide")]
+        stopped(root.clone())?;
         private(&root).map_err(failed)?;
         let name = Path::new(program).file_name().unwrap_or_default();
         let data = Self {

@@ -448,9 +448,9 @@ Pre-existing on `main` (6db49c78), not from this change: `a_run_is_charged_for_w
 
 Open: the Windows calls in `meter/src/terminal.rs` have never run. The Linux ones have only been built.
 
-### TESTS-1 · Project tests, shared lock and rights for a test run, security review · Open
+### TESTS-1 · Project tests, shared lock and rights for a test run, security review · Closed
 
-24 December · Compiler maintainers · `feat/project-tests`, base `af8ce2db`. No independent review yet. [Progress](progress/2026-12-24-project-tests.md).
+24 December · Compiler maintainers · `feat/project-tests`, base `af8ce2db`. Reviewed by someone who did not write it. [Progress](progress/2026-12-24-project-tests.md).
 
 | Change to review | Rule it must keep | Files |
 | --- | --- | --- |
@@ -464,7 +464,25 @@ Open: the Windows calls in `meter/src/terminal.rs` have never run. The Linux one
 
 Reproduce with `cargo test --locked --features host,ide,fast-build --test it -- test_ project_locks:: project_root:: lsp::`.
 
-Questions for the reviewer: `kscript/test-app` is known by its name, not by a reviewed digest, because the call gives nothing that the test lacks. The copy of the service program is run from the temporary folder of the system. Ctrl-C leaves that folder behind.
+| Found and fixed | Regression test |
+| --- | --- |
+| A service that read ahead for the app of one test file answered the next file from the first one's data | `test_app::an_app_reads_the_data_of_its_own_test_file` |
+| The test of a library could ask the app of the project around it | `test_app::the_test_of_a_library_does_not_ask_the_app_around_it` |
+| `kscript lock` followed a path in the lock out of the project, and recorded the packages of a folder that is a project by now | `project_locks::a_lock_does_not_reach_a_program_outside_the_project` |
+| A project further down with a missing package stopped `kscript lock --tests` | `project_locks::tests::a_project_further_down_does_not_stop_the_lock_of_the_tests` |
+| The tests of a package ran with the rights of the run when `kscript.json` spelled its folder in another letter case (macOS, Windows) | `test_grants::the_tests_of_a_package_get_no_rights_from_a_run_of_the_project` |
+| Another letter case of a program's name made a second list in the lock | `project_locks::a_program_is_in_the_lock_once_under_any_spelling` |
+| What the app printed was in the report without a bound | `test_app::what_an_app_printed_is_kept_to_the_end_of_it` |
+| Ctrl-C left the data of the tests behind | `test_grants::a_run_that_is_stopped_leaves_no_data` |
+
+| Checked | How |
+| --- | --- |
+| Locks: stale, edited by hand, of an older command, of another program, with a development package. Programs, tests and `kscript build` from them | Run on macOS |
+| Imports through `..`, links, linked folders and another letter case | Run on macOS. Windows paths: read, and the tests in CI |
+| Hidden values and control characters in a report | Run |
+| A run that is stopped on Windows, and a folder with an open service program there | Read only |
+
+Accepted: `kscript/test-app` is known by its name, not by a reviewed digest, because the call gives nothing that the test lacks. The copy of the service program is run from the temporary folder of the system, from a folder that only the user can open.
 
 ### CI-BYPASS-1 · Merge gate · Open
 

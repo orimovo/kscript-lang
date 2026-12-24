@@ -194,7 +194,7 @@ With `--temp-data` each test file starts with an empty database, and the next on
 | Never there | Your own configuration and data, PostgreSQL, outside addresses (`origins`), `oidc`, `desktop` and `recoveryOutbox` |
 | Cases of one file | Share the data. Nothing is rolled back between them |
 | Where | A folder in the temporary folder of the system that only you can open, with a copy of the program |
-| Afterwards | The program is stopped and the data deleted after each file. A folder that cannot be deleted is named in a `KS_TEST_CLEANUP` notice. Ctrl-C leaves the folder behind |
+| Afterwards | The program is stopped and the data deleted after each file. A folder that cannot be deleted is named in a `KS_TEST_CLEANUP` notice. Ctrl-C and an ordinary `kill` delete it too. ⚠️ Nothing can after `kill -9` |
 | Without `--service` | `KS_USAGE`. The [releases](https://github.com/orimovo/kscript-libraries/releases) have the program. Nothing is downloaded or searched for |
 
 A package that reads files still needs its [`host` right](security.md#lock-dependencies) in `kscript.json`.
@@ -207,7 +207,7 @@ A package that reads files still needs its [`host` right](security.md#lock-depen
 | A case fails or the filter matches nothing | Exit code 1 |
 | Output is piped, or `--json` is last | JSON with `cases`, `passed`, `failed` and, when you gave rights, `grants` with their names |
 
-A failed case has `output` and a `diagnostic` with `code`, `file`, `start`, `end`, `span`, `callSite`, `why`, `help` and, for a comparison, `left`, `right` and `operator`. After a `throw` its `message` is the reason, with `expected` and `actual` when a `TestFailure` has them. One that [asked the app](security.md#asking-the-app-of-a-test) also has `requests`.
+A failed case has `output` and a `diagnostic` with `code`, `file`, `start`, `end`, `span`, `callSite`, `why`, `help` and, for a comparison, `left`, `right` and `operator`. After a `throw` its `message` is the reason, with `expected` and `actual` when a `TestFailure` has them. One that [asked the app](security.md#asking-the-app-of-a-test) also has `requests`: the last 100 that printed or failed. They share 64 KiB of output, and one that was cut has `outputTruncated`.
 
 In CI, run `kscript test --env ci --locked`. `--locked` stops when `kscript.dev.lock` does not list exactly what the tests use. Write that list with [`kscript lock --tests`](packages.md#one-lock-for-a-project).
 

@@ -7,6 +7,7 @@
 //! lock with one program is schema version 1, whose files are that list.
 use super::*;
 use serde_json::Map;
+use std::path::Component;
 
 type Names = BTreeSet<String>;
 type Files = Map<String, Value>;
@@ -416,6 +417,16 @@ fn changed(old: &Files, new: &Files, name: &str) -> Option<String> {
         .or_else(|| records(old, name).find_map(|file| moved(file, new)))
 }
 
+/// Whether a program that a lock names is still in the project. A lock is
+/// text, so its path may lead out, and a folder can be another project by now.
+fn holds(project: &Project, program: &str) -> Result<bool> {
+    let path = project.root.join(program);
+    let mut parts = Path::new(program).components();
+    Ok(parts.all(|part| matches!(part, Component::Normal(_)))
+        && path.symlink_metadata().is_ok()
+        && super::in_project(&project.root, &path)?)
+}
+
 /// Tells once about a lock beside a program of a project further up. It was
 /// that program's own before the project had one lock.
 fn stray(modules: &[Module]) {
@@ -724,14 +735,13 @@ fn relock(
     };
     let mut gone = vec![];
     if let Some(old) = &old {
-        lock.programs.clone_from(&old.programs);
-        lock.programs.retain(|p, _| {
-            let kept = p == program || project.root.join(p).symlink_metadata().is_ok();
-            if !kept {
-                gone.push(p.clone());
+        for (other, names) in &old.programs {
+            if other == program || holds(project, other)? {
+                lock.programs.insert(other.clone(), names.clone());
+            } else {
+                gone.push(other.clone());
             }
-            kept
-        });
+        }
         lock.tests.clone_from(&old.tests);
         lock.files.clone_from(&old.files);
         if !leads {

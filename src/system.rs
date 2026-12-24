@@ -522,6 +522,8 @@ pub(crate) fn asked<E>(
         execute()
     };
     let result = worker(execute, error_code);
+    // The helpers keep a service of their own, with the data of this app.
+    crate::ahead::close();
     HOST.set(Host::default());
     Ok(result)
 }

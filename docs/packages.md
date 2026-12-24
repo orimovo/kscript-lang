@@ -245,7 +245,9 @@ Add `--env dev` for the development lock of a program. The result names what eac
 | Rights | A program holds those of the packages on its own list. A package that only another program or a test uses gives it nothing |
 | Shared packages | One record each. Only `kscript lock` changes the record of a package that the main program uses |
 | Production | `kscript.lock` never holds the tests or a package with a `dev`, `local` or `ci` label. One that does is refused |
-| A program that is gone | Leaves the lock at the next `kscript lock`, which reports it |
+| A program that is gone | Leaves the lock at the next `kscript lock`, which reports it. So does one whose folder got its own `kscript.json`, and a path that leaves the project is never read |
+| Spelling | A program is listed as its folder spells it, also where the file system takes `Main.kscript` for `main.kscript` |
+| A project further down | Has its own lock. `kscript lock --tests` leaves its tests out, installed or not |
 | A test file | Is never added as a program by a run. `kscript lock price.test.kscript` still locks one that you start by itself |
 | A lock in a folder further down | Not read. `KS_LOCK_STRAY` names it once |
 
