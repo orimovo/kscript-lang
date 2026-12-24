@@ -54,6 +54,21 @@ Reproduce with `cargo test --locked --features host --test it -- model_records::
 
 Executed: `cargo test --locked --features host,ide --test it -- model_filters::` on macOS, and `kscript/orm` on SQLite and PostgreSQL. No independent review yet.
 
+### DATABASES-1 · Open transactions and commands that run in a project · Review owed
+
+24 December · Compiler maintainers · `feat/databases`. Files: `src/service.rs` (`held`, `done`), `src/modules/blocks.rs`, `src/program_command.rs`, `src/project_command.rs` (`program`), `src/system.rs` (`attended`). In kscript-libraries: `services/src/storage/` (`open.rs`, `migrations.rs`, `adopt.rs`).
+
+| Change to review | Rule it must keep |
+| --- | --- |
+| The host marks `sql.begin` and sends `done` | No request begins inside the transaction of another one, also after a timeout, a throw or a fatal limit |
+| `projectBlocks("..")` | Fixed when the program is compiled, from the project's own modules. It gives a library no file access |
+| A library command runs as a program | No grant without a flag on the command line, the same lock as the main program, refused in production, and the main program's own statements never run |
+| The files that a command returns | New `.kscript` files directly in a folder that the library declares. No path out of it, no link, nothing replaced |
+| One call of a command may take 15 minutes | Only in such a command. A request keeps five seconds |
+| A SQLite file of another program opens closed | Every operation but `sql.adopt` is refused, and `sql.adopt` writes only after its copy is complete |
+
+Executed on macOS: the tests named in [the progress file](progress/2026-12-24-databases.md), with programs killed inside a transaction and inside a migration. No independent review yet.
+
 ### LOCKS-1 · Second program and failed add · Reviewed, other platforms owed
 
 24 December · Compiler maintainers · `fix/everyday-bugs`. Files: `src/modules.rs` (`lock_covers`, `rights`), `src/commands.rs` (`Made`), `src/main.rs` (`managed_site`).

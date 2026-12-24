@@ -539,9 +539,10 @@ fn providers(app: &Package, omit: &Labels, command: &str) -> Result<BTreeMap<Str
         // like the project itself, and its other commands need installing.
         let program = |spec: &Value| spec["program"].is_string();
         if dep.pin.is_none()
-            && !data["commands"]
-                .as_object()
-                .is_some_and(|all| all.iter().any(|(name, spec)| name == command && program(spec)))
+            && !data["commands"].as_object().is_some_and(|all| {
+                all.iter()
+                    .any(|(name, spec)| name == command && program(spec))
+            })
         {
             continue;
         }

@@ -975,7 +975,9 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     if let [help, name] = args.as_slice()
         && help == "help"
         && modules::commands::valid(name)
-        && modules::commands::programs().iter().any(|(command, _)| command == name)
+        && modules::commands::programs()
+            .iter()
+            .any(|(command, _)| command == name)
     {
         args = vec![name.clone(), "--help".to_owned()];
     }

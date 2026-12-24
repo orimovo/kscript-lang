@@ -36,3 +36,27 @@ A verb called in a file that does not import its library, `shop.Book()->find(1)`
 `perf/smaller-command` must be in main first. A local musl build with both is 2,577,120 bytes. A built program does not change.
 
 Checks: `cargo test --locked --features host,ide --test it -- model_filters::` on the VM and as built programs. The library's own tests run on SQLite and PostgreSQL.
+
+# Transactions, migrations and old SQLite files
+
+What `kscript/sql` 0.1.0-rc.10, `kscript/migration` 0.1.0-rc.4 and `kscript/database` 0.1.0-rc.1 need from the compiler and the host. Rules: [a command that works in the project](../docs/packages.md#a-command-that-works-in-the-project), [a transaction that stays open](../docs/security.md#a-transaction-that-stays-open).
+
+| Parity row | New here |
+| --- | --- |
+| 09-092 | The host marks `sql.begin` with `held` and sends `done` when a run or a request ends |
+| 09-110, 09-112, 09-113 | `projectBlocks(..)`: a library finds the models and migration files of the project |
+| 09-110, 15-121 | `"commands": {"db": {"program": "command"}}`: a library command runs as a program with the rights it is given, and may write new files into its own folders |
+| 09-110 | `"folders": ["database/migrations"]`: a folder inside another one |
+
+| ⚠️ Changed for programs that ran before | |
+| --- | --- |
+| None | `projectBlocks` is a new name, and only a library may use it. The help of `KS_GRANT` names `--service` too |
+
+| Decided here | Why |
+| --- | --- |
+| `kscript/service` stays as it is | Its source is pinned by digest. The host does the marking |
+| `db` checks the lock of the main program | It runs the same packages |
+| A library without a pin may offer such a command | It runs as the project's own code, with no right by itself |
+| One call may take 15 minutes in a command | A change of a large table takes longer than a query. A program keeps its five seconds |
+
+Checks: `cargo test --locked --features host,ide --test it -- project_blocks:: bootstrap_folders:: commands::` and `cargo test --features host --bin kscript service::`. The libraries run `tests/atomic.py`, `tests/database_command.py` and `tests/migration.py` on SQLite and PostgreSQL.

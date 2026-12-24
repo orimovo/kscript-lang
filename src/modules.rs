@@ -2275,7 +2275,11 @@ impl<'a> Graph<'a> {
         // Another program of the project need not use every folder.
         let main = self.project.main();
         let other = main.is_some_and(|main| package.root.join(main) != path);
-        if let Some(extra) = package.paths.keys().find(|k| !other && !names.contains_key(k.as_str())) {
+        if let Some(extra) = package
+            .paths
+            .keys()
+            .find(|k| !other && !names.contains_key(k.as_str()))
+        {
             return Err(bad(&format!(
                 "paths names a folder that no imported library declares: {extra}"
             )));
@@ -2431,7 +2435,8 @@ impl<'a> Graph<'a> {
                 "policies" => false,
                 name if child.args.len() == 1
                     && self.packages.iter().any(|(n, p)| {
-                        package.dependencies.contains_key(n) && p.folders.iter().any(|f| folder_name(f) == name)
+                        package.dependencies.contains_key(n)
+                            && p.folders.iter().any(|f| folder_name(f) == name)
                     }) =>
                 {
                     let relative = if spec.starts_with("./") {

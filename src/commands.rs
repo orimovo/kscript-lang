@@ -8,9 +8,9 @@ use std::{env, io::Write, process::Command};
 mod project;
 pub(crate) use project::dispatch;
 #[cfg(feature = "host")]
-pub(crate) use project::{program, programs};
-#[cfg(feature = "host")]
 pub(crate) use project::launch;
+#[cfg(feature = "host")]
+pub(crate) use project::{program, programs};
 #[cfg(feature = "host")]
 #[path = "lifecycle.rs"]
 mod lifecycle;

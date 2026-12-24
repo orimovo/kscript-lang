@@ -1558,7 +1558,7 @@ bootstrap {
 | Joining | The loader moves every file's routes into one program `routes` block in listed order, each as `group(prefix, guards…)`. Names are program-wide (`KS_DUPLICATE` on repeats) |
 | Guard scope | `use:` and `prefix:` cover only the routes in their own file. Protect another file's routes in that file |
 | Grants | The application's own files share its rights, whether listed or imported; packages do not ([which files](security.md#which-files-are-the-application)). A `policies` file or import may not import a listed routes file (`KS_BOOTSTRAP`) |
-| Folders | A library's `kscript.json` lists `"folders": ["jobs"]`. `bootstrap { jobs("jobs/send.kscript") }` or the default `jobs/` folder loads `.kscript` files in name order, at most 256, one top-level block each. `"paths": {"jobs": "…"}` moves a folder. `routes`, `policies`, `bootstrap`, `tests`, `src` and `libraries` are reserved (`KS_MANIFEST`). Unknown or linked folders are `KS_FOLDER` |
+| Folders | A library's `kscript.json` lists `"folders": ["jobs"]`. `bootstrap { jobs("jobs/send.kscript") }` or the default `jobs/` folder loads `.kscript` files in name order, at most 256, one top-level block each. `"paths": {"jobs": "…"}` moves a folder. A library may name one inside another, `"database/migrations"`: its last part is the name in `paths`. `routes`, `policies`, `bootstrap`, `tests`, `src` and `libraries` are reserved (`KS_MANIFEST`). Unknown or linked folders are `KS_FOLDER` |
 | Lock | Files are hidden imports of the entry (`#app0`, `#listed:<name>:<i>`, `#folder:<name>:<i>`) |
 | Builds | `host` builds only. The production CLI has no `serve` or `deploy` and runs standalone programs |
 
