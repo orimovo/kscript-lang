@@ -244,6 +244,15 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 | Discard `.eh_frame` in musl release builds ([build.rs](../build.rs)) | −191,736 | Release builds abort on panic, so nothing unwinds. Debug information in the prebuilt standard library makes LLVM emit a table for every function anyway | Machine code unchanged. A panic prints the same message, location and (already empty) backtrace |
 | Build maps with `ordered` ([values.rs](../src/values.rs)) instead of `collect` | −105,504 | `collect` into a `BTreeMap` sorts first, and every item type and iterator got its own copy of the sort, about 4 KB each | Heap counts equal on all 11 gated workloads, VM geomean 0.98, instruction counts within 1.35%. `pluck` allocates 10.5% less |
 
+24 December, base `6fe972e0`, for [library bundles](packages.md#decision-one-import-for-several-libraries). The loader grew and the total did not: 2,993,592 to SIZE bytes.
+
+| Change | Why it was there |
+| --- | --- |
+| One set built by insertion (`distinct` in [values.rs](../src/values.rs)) instead of `collect` | `collect` into a `BTreeSet` sorts first, and each item type had its own copy of the sort, about 6 KB |
+| `intersect` and `difference` mark the values both lists hold in the map they already have | They built a second set. TIMING |
+| One sort for lists of JSON values (`sort_values` in [modules.rs](../src/modules.rs)) | Each list had its own copy |
+| The symbols of a [packed image](../src/pack_codec.rs) ordered by one pass for each code length | A general sort with its own copy |
+
 23 December: glibc release builds discard `.eh_frame` too, unless they carry debug information (the `profile` job, or `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only` for a profiler). Linux arm64 production CLI with the [memory budget](security.md#memory-budget): 2,626,376 to 2,495,288 bytes.
 
 The runtime that built programs carry follows the same rule since 23 December. It also has the few functions it needs of `libgcc_s` instead of loading it, and decodes the program into lists of their exact size. The peak of the web starter fell from 2,984 to 2,824 KiB on Linux arm64 with glibc. A static `libm` is no option on x86-64: it needs private symbols of glibc.

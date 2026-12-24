@@ -49,7 +49,7 @@ routes {
 
 From `ping`, run `kscript lock main.kscript` and `kscript serve --locked`. When the manifest gives a package the `listen` right, `kscript FILE` for the manifest `main` does the same as `kscript serve`, provided the entry imports that package directly: the same loopback address and no other grant. Visit [the ping endpoint](http://127.0.0.1:8000/ping). The block receives a request and sends one text response. Literal paths are quoted, exact and case-sensitive. GET also covers HEAD. A missing path returns 404 and a method mismatch returns 405.
 
-In an existing application, install the shared packages first. For this preview catalogue use `kscript lib add` with each of `kscript/http@rc`, `kscript/router@rc`, `kscript/query@rc`, `kscript/web@rc`, `kscript/middleware@rc`, `kscript/policy` and finally `kscript/routes`. Review the packages, set `"listen": true` on the application's `kscript/routes` dependency and refresh the lock. The server still needs a runtime listener. See [the middleware example](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-routes) for `routes(with: middleware, request: request)` when the caller has already received a request.
+In an existing application, run `kscript lib add kscript/routes@rc`. It also installs the packages that routes shares with the application. Review the packages, set `"listen": true` on the application's `kscript/routes` dependency, run `kscript lib get` and refresh the lock. The server still needs a runtime listener. See [the middleware example](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-routes) for `routes(with: middleware, request: request)` when the caller has already received a request.
 
 Handlers run only after selection and a successful guard. Keep work inside the handler. For custom statuses, HTML, JSON or cookies use the lower-level router and HTTP response APIs. See [the health comparison](../examples/compatibility/framework/health/native/main.kscript).
 
@@ -157,6 +157,16 @@ Removing the runtime grant produces `KS_GRANT`. Editing the library invalidates 
 Run `kscript lib list` (or `kscript lib ls`) at the project root. It reads direct declarations and the current selection. A package excluded by a label is shown as omitted. `kscript lib list --global` shows user-wide declarations and installed command snapshots, including the IDE. The inventory excludes catalogue entries that have never been added. Use `kscript tree main.kscript` to follow imports.
 
 Neither list command creates a directory, modifies a lock or executes a command. Append `--json` to read `result.libraries` in a script. The [inventory test](../tests/commands.rs) checks that listing cannot restore omitted tools or expose stored command source.
+
+### Add, remove and explain a library
+
+| Command | What it does |
+| --- | --- |
+| `kscript lib add PACKAGE` | Installs the package and every shared package it declares, all or nothing. A package you already have is never changed: it is listed as kept. Prints what still needs your permission and grants nothing |
+| `kscript lib remove PACKAGE...` | Removes the declaration, the pin and the folder. A folder that was changed is left and named. Refused with `KS_PACKAGE_CONFLICT` while another installed library needs the package. Prints the grants that went with it and the packages nothing needs any more |
+| `kscript lib why PACKAGE` | Version, grants, the libraries that need it and the [bundles](#decision-one-import-for-several-libraries) that offer it |
+
+After a change to a grant in `kscript.json`, run `kscript lib get` and `kscript lock FILE`.
 
 ### Select labels
 
@@ -476,7 +486,7 @@ For example, put `export enum Status { open, paid }` and `export const defaultSt
 
 Each part has its own parser and shares the package namespace. Consumers import one package and use its public names, such as `orders.Status.paid`. Mark each public declaration with `export`. Keep internal declarations private. The manifest lists direct children of `src` in order. Duplicate paths, traversal, extra entry points and statements in a declaration file fail during checking. The catalogue, installed source pin and application lock cover every listed part. Older packages with just one source file keep their original hashes.
 
-A library can declare `"kscript/sql": {"shared": true}` under `dependencies`. The application chooses that dependency once, by path and pin, and determines its environment labels. Install shared dependencies first. A missing or omitted shared library causes resolution to fail. Libraries cannot choose a path outside their package using this feature.
+A library can declare `"kscript/sql": {"shared": true}` under `dependencies`. The application chooses that dependency once, by path and pin, and determines its environment labels. `kscript lib add` installs the shared dependencies of a catalogue package. For a local package install them first. A missing or omitted shared library causes resolution to fail. Libraries cannot choose a path outside their package using this feature.
 
 See the [notebook](https://github.com/orimovo/kscript-libraries/tree/main/examples/notebook) for the typed web, SQL, ORM and authentication APIs. Read the [service grant](security.md#optional-service-processes) before allowing libraries to call native services.
 
@@ -532,3 +542,73 @@ See the [notebook](https://github.com/orimovo/kscript-libraries/tree/main/exampl
 **Acceptance.** A kscript-libraries PR that changes only library code merges with no kscript-lang PR. A compiler PR merges with no kscript-libraries PR. A release names one `catalog/*` tag and checks its digest. The six catalogue test files pass with the fixture catalogue, offline.
 
 **Security review.** An independent review covered a tampered tag, a digest mismatch, an out-of-range package, a downgraded catalogue, a missing or invalid signature and a stale fixture. Findings without a regression test stay in the [scratch pad](../SCRATCHPAD.md).
+
+## Decision: one import for several libraries
+
+**Agreed (24 December).** The user decided that a normal page needs one import, `import "kscript/website" as web`, that `lib add` installs what it needs and that a bundle grants nothing.
+
+A bundle is an ordinary library whose entry file offers other libraries as members. `kscript/website` is the first.
+
+```kscript fragment
+/// Escapes text for HTML.
+export import "kscript/html" as html
+/// The `routes { ... }` block and the replies of a handler.
+export import "kscript/routes" as routes
+```
+
+```json
+"dependencies": {
+  "kscript/html": { "shared": true },
+  "kscript/routes": { "shared": true }
+}
+```
+
+### Rules
+
+| Rule | Behaviour |
+| --- | --- |
+| Where `export import` stands | In the entry file of a library, for a package it declares as `{"shared": true}`. Anywhere else, a path, a list, no `as` or a name used twice is `KS_REEXPORT` |
+| `web.html` | Exactly the module `import "kscript/html" as html` gives: same types, same methods, same grants. The bundle is never the caller |
+| Lazy | A member is loaded, checked and locked when a file names it in code. A comment or text does not count. A member nobody names needs no grant |
+| Block words | `view Page()`, `component Card`, `routes { }` and other blocks are written bare. The file's own alias of that name wins, then the member |
+| Two bundles offer the same word | The same library: no question. Different libraries: `KS_MEMBER_AMBIGUOUS`. Import the one you want under that name |
+| Fences | ```` ```html ````, ```` ```css ```` and ```` ```javascript ```` stay the compiler's own unless the file imports a library as that name itself |
+| The alias `web` | Reserved in the whole file (`KS_DUPLICATE`). It is no value and cannot be listed: `import "kscript/website" as web { html }` is `KS_IMPORT` |
+| Bare member name | `html.escape(x)` is an error that says to write `web.html` |
+| Command providers | `kscript.json` commands still need a direct import |
+| Bundles in bundles | Allowed, lazily, inside the usual limits for depth and modules. A cycle is `KS_IMPORT_CYCLE` |
+| A direct import beside the bundle | Allowed. Both names mean the same module |
+| A library that imports a bundle | Allowed when it declares it as shared. The library is the caller of each member and needs its own delegation |
+
+### The lock and the installed files
+
+| File | What it records |
+| --- | --- |
+| `kscript.json` | Every library, the bundle included, with its own `path` and `pin`. Permissions stay on the library that uses them |
+| `kscript.lock` | The bundle's file with an `exports` map (member to identity), and for each naming file one edge per member, written as `web.html` |
+| A changed member or bundle | `KS_LOCK_DRIFT`, as for every library |
+| A member named for the first time | The lock refreshes by itself. `--locked` refuses |
+
+`kscript tree FILE --why` shows such an edge with `via` and the bundle. The editor shows the true identity on hover and in completion.
+
+### Why not
+
+| Alternative | Reason |
+| --- | --- |
+| A manifest field that lists the members | Two places to keep in step. The entry file is what the editor, docs and `describe` read |
+| Copying the names into one library | New types beside the old ones, and one caller with every permission |
+| Members loaded always | Every page would compile and lock six libraries, and need `listen` for a view |
+| Bare `html.escape` | A bundle update could then change the meaning of a name in your file |
+
+### Evidence
+
+The page in `tests/website.py` of kscript-libraries, KScript with this change, macOS arm64, medians of 41 checks, 7 peaks and 5 served runs of 300 requests.
+
+| Measure | One import | Direct imports |
+| --- | ---: | ---: |
+| `check --locked` | 26.5 ms | 25.9 ms |
+| Peak memory of `check` | 9,856 KiB | 9,872 KiB |
+| Standalone file | 1,551,680 bytes | 1,551,680 bytes |
+| Resident memory while serving | 3,280 KiB | 3,296 KiB |
+
+Rules and refusals: [tests/library_bundles.rs](../tests/library_bundles.rs), on the VM and in standalone builds. Security review: [the guard](security.md#members-of-a-bundle).

@@ -2064,39 +2064,37 @@ impl<'a> Graph<'a> {
         let mut targets = BTreeSet::new();
         for stmt in &stmts {
             let here = |e| at(e, &path, Some(stmt));
-            match &stmt.kind {
-                S::Import {
-                    path: spec, alias, ..
-                } => {
-                    let duplicate = || {
-                        here(error(
-                            "KS_DUPLICATE_IMPORT",
-                            "Repeated import or module alias",
-                        ))
-                    };
-                    if imports.contains_key(alias) {
-                        return Err(duplicate());
-                    }
-                    if syntax::money_literal(alias) {
-                        // An expression would read the literal, never this alias.
-                        return Err(here(error("KS_DUPLICATE", "Reserved for a money literal")));
-                    }
-                    let target = self.import(package, &path, spec, depth + 1).map_err(here)?;
-                    // The file system may fold more than ASCII case, so also
-                    // check the name the imported file has on disk.
-                    test_only(&path, &self.modules[target].path).map_err(here)?;
-                    // Application rights never reach a listed routes file's
-                    // callers, so a policies file cannot borrow them.
-                    #[cfg(feature = "host")]
-                    if !route_part && self.routes.contains(&target) {
-                        return Err(here(error("KS_BOOTSTRAP", "Invalid bootstrap block")));
-                    }
-                    if !targets.insert(target) {
-                        return Err(duplicate());
-                    }
-                    imports.insert(alias.clone(), target);
+            if let S::Import {
+                path: spec, alias, ..
+            } = &stmt.kind
+            {
+                let duplicate = || {
+                    here(error(
+                        "KS_DUPLICATE_IMPORT",
+                        "Repeated import or module alias",
+                    ))
+                };
+                if imports.contains_key(alias) {
+                    return Err(duplicate());
                 }
-                _ => {}
+                if syntax::money_literal(alias) {
+                    // An expression would read the literal, never this alias.
+                    return Err(here(error("KS_DUPLICATE", "Reserved for a money literal")));
+                }
+                let target = self.import(package, &path, spec, depth + 1).map_err(here)?;
+                // The file system may fold more than ASCII case, so also
+                // check the name the imported file has on disk.
+                test_only(&path, &self.modules[target].path).map_err(here)?;
+                // Application rights never reach a listed routes file's
+                // callers, so a policies file cannot borrow them.
+                #[cfg(feature = "host")]
+                if !route_part && self.routes.contains(&target) {
+                    return Err(here(error("KS_BOOTSTRAP", "Invalid bootstrap block")));
+                }
+                if !targets.insert(target) {
+                    return Err(duplicate());
+                }
+                imports.insert(alias.clone(), target);
             }
         }
         self.members(id, &path, &mut stmts, &mut imports, &contracts, depth)?;

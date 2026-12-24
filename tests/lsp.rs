@@ -1303,7 +1303,14 @@ mod protocol {
         library(
             "acme/site",
             "/// Escapes text.\nexport import \"acme/html\" as html\nexport import \"acme/badge\" as badge\nexport import \"acme/unused\" as unused\nexport import \"acme/absent\" as absent\nexport import \"acme/ids\" as ids\nexport import \"acme/routes\" as routes",
-            &["acme/html", "acme/badge", "acme/unused", "acme/absent", "acme/ids", "acme/routes"],
+            &[
+                "acme/html",
+                "acme/badge",
+                "acme/unused",
+                "acme/absent",
+                "acme/ids",
+                "acme/routes",
+            ],
         );
         let names = ["html", "badge", "unused", "ids", "routes", "site"];
         let declared: serde_json::Map<_, _> = names

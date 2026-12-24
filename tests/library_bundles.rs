@@ -1264,7 +1264,8 @@ fn a_member_without_its_bundle_is_unknown_and_says_how_to_write_it() {
 #[test]
 fn the_formatter_keeps_a_bundle() {
     let p = Project::empty();
-    let manifest = json!({"schemaVersion": 1, "dependencies": {"kscript/fmt": {"version": "0.1.0"}}});
+    let manifest =
+        json!({"schemaVersion": 1, "dependencies": {"kscript/fmt": {"version": "0.1.0"}}});
     p.put("kscript.json", &manifest.to_string());
     let tidy = "/// Escapes text.\nexport import \"acme/html\" as html\nexport import \"acme/view\" as view\n";
     p.main(&tidy.replace(" as ", "   as  "));
@@ -1276,7 +1277,11 @@ fn the_formatter_keeps_a_bundle() {
 #[test]
 fn a_route_literal_names_a_member() {
     let mut p = Project::empty();
-    p.library("acme/routes", include_str!("fixtures/route_literals.kscript"), &[]);
+    p.library(
+        "acme/routes",
+        include_str!("fixtures/route_literals.kscript"),
+        &[],
+    );
     p.library("acme/ids", "export type Small with [int] { max: 9 }", &[]);
     let offered = "export import \"acme/routes\" as routes\nexport import \"acme/ids\" as ids";
     p.library("acme/site", offered, &["acme/routes", "acme/ids"]);

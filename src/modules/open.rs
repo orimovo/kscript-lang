@@ -257,7 +257,8 @@ pub(crate) fn name_members(stmts: &mut [Stmt], members: &[(String, String)]) {
 /// `web.html`.
 #[cold]
 pub(super) fn suggested(modules: &[Module], mut e: Value) -> Value {
-    if e.get("suggestion").is_some() || !matches!(e["code"].as_str(), Some("KS_NAME" | "KS_IMPORT")) {
+    if e.get("suggestion").is_some() || !matches!(e["code"].as_str(), Some("KS_NAME" | "KS_IMPORT"))
+    {
         return e;
     }
     let file = e["file"].as_str();
@@ -266,7 +267,10 @@ pub(super) fn suggested(modules: &[Module], mut e: Value) -> Value {
         .find(|m| m.path.to_str() == file)
         .unwrap_or(&modules[0]);
     let at = |key: &str| e[key].as_u64().unwrap_or_default() as usize;
-    let written = module.source.get(at("start")..at("end")).unwrap_or_default();
+    let written = module
+        .source
+        .get(at("start")..at("end"))
+        .unwrap_or_default();
     let (name, _) = written.split_once('.').unwrap_or((written, ""));
     let bundle = module.imports.iter().find(|(alias, owner)| {
         !alias.contains(['#', '.']) && modules[**owner].member(name).is_some()
@@ -274,7 +278,9 @@ pub(super) fn suggested(modules: &[Module], mut e: Value) -> Value {
     if let Some((alias, _)) = bundle.filter(|_| !module.imports.contains_key(name)) {
         let fix = format!("{alias}.{written}");
         e["suggestion"] = json!(format!("{alias}.{name}"));
-        e["help"] = json!(format!("{name} is a member of {alias}. Write {alias}.{name}."));
+        e["help"] = json!(format!(
+            "{name} is a member of {alias}. Write {alias}.{name}."
+        ));
         e["fix"] = json!(fix);
     }
     e

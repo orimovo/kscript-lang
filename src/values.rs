@@ -2235,14 +2235,16 @@ fn grouped(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
     match name {
         "common" => groups.sort_by_key(|(_, n)| std::cmp::Reverse(*n)),
         "difference" | "intersect" => {
-            // The same map as above, so that it needs no code of its own.
-            let mut held = BTreeMap::new();
+            // A group that `other` holds too has its count set to 0, so no
+            // second set is built.
             for item in other.iter().filter(|_| ordered) {
-                held.insert(key(item), 0usize);
+                if let Some(&at) = places.get(&key(item)) {
+                    groups[at].1 = 0;
+                }
             }
-            groups.retain(|(item, _)| {
+            groups.retain(|(item, n)| {
                 let found = if ordered {
-                    held.contains_key(&key(item))
+                    *n == 0
                 } else {
                     other.iter().any(|v| v.equals(item))
                 };

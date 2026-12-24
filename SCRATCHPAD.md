@@ -454,3 +454,22 @@ Open: the Windows calls in `meter/src/terminal.rs` have never run. The Linux one
 Four of the last 66 merged PRs reached main outside the queue, merged by hand with admin rights: #298, #299 and #300 before their CI run ended (their `ci-ok` then reported cancelled), and #305 behind main. Reproduce: compare `gh api repos/orimovo/kscript-lang/pulls/N --jq .merged_by.login,.merged_at` with `gh api repos/orimovo/kscript-lang/commits/HEAD_SHA/check-runs?check_name=ci-ok`.
 
 Next owner: the repository owner decides whether agents may merge with `--admin`. The 62 merges by Mergify match the tree that was tested.
+
+### BUNDLE-1 · One import for several libraries, security review · Open
+
+24 December · Compiler maintainers, branch `feat/library-bundles`, base `6fe972e0`. An independent review of the loader, the lock and `lib add`, `lib remove` is owed before the merge. The author's own checks are in [tests/library_bundles.rs](tests/library_bundles.rs), on the VM and standalone. [Rules](docs/packages.md#decision-one-import-for-several-libraries), [guard](docs/security.md#members-of-a-bundle).
+
+| Trace | Where |
+| --- | --- |
+| `web.member` in source, a type, a slot, a route literal and a block word becomes one alias `web.member`, which no source can declare | `rename`, `chain` and `word` in `src/modules/members.rs`, the `Names` scanner in `src/syntax.rs` |
+| The member is the package the application chose, at its path and pin, and the naming file is the caller | `Loader::member` in `src/modules/members.rs`, `src/modules/grants.rs` |
+| The lock holds the bundle's `exports` and one edge per member. The editor's looser check still compares the bytes of every file the lock holds | `lock_data` in `src/modules.rs`, `locked` in `src/modules/open.rs` |
+| `lib add` writes one manifest or nothing, never a grant, never over an existing folder | `install`, `Made`, `publish` in `src/install.rs` |
+| The needs of a new library come from compiling it alone with grants assumed in memory. Nothing runs and nothing is written | `needs`, `refusal` in `src/install.rs`, `probe` in `src/modules.rs` |
+| `lib remove` deletes only a folder whose bytes match the pin and never through a link | `remove`, `untouched` in `src/install.rs` |
+
+| Reviewer checks |
+| --- |
+| Denied and stale grants after `lib remove`, a library that imports a bundle, two bundles, a bundle beside a direct import, a tampered member with `--locked` |
+| Names that could be read as a member and are not one, and the other way round: comments, strings, fences, `@see`, route literals |
+| A bundle outside `kscript/` that maps `html` to its own library, in `lib add`, hover, `tree --why` and the lock |
