@@ -2,7 +2,7 @@
 //! still take. This is the only unsafe code of KScript (docs/security.md,
 //! "Memory budget"): it forwards every call unchanged, decides nothing and
 //! never refuses an allocation. The runtime asks `left` between operations and
-//! stops there.
+//! stops there. `unwind` below only names functions for the linker.
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
@@ -222,6 +222,57 @@ pub fn buffers(socket: i32, bytes: usize) {
     ))
 ))]
 pub fn buffers(_: i32, _: usize) {}
+
+/// Release builds for musl abort on a panic and carry no unwind tables
+/// (build.rs), so no stack can be walked. The standard library still links an
+/// unwinder and a reader of debug information, about 265 KB of the CLI, to
+/// print one. These answer that there are no frames, which leaves both out.
+/// The panic message, its place and the exit status stay the same.
+///
+/// All are needed: with one missing, the linker takes the original file and
+/// stops at the names it finds twice.
+#[cfg(all(target_env = "musl", panic = "abort", not(debug_assertions)))]
+mod unwind {
+    use std::ffi::{c_int, c_void};
+
+    /// `_URC_END_OF_STACK`.
+    const END: c_int = 5;
+
+    macro_rules! nothing {
+        ($($name:ident($($arg:ident),+) $(-> $out:ty = $value:expr)?;)+) => {$(
+            // SAFETY: the name and the arguments are those of the C++ ABI, and
+            // the body reads none of them. Nothing else in the program has it.
+            #[unsafe(no_mangle)]
+            extern "C" fn $name($($arg: *mut c_void),+) $(-> $out)? {
+                let _ = ($($arg),+);
+                $($value)?
+            }
+        )+};
+    }
+
+    nothing! {
+        _Unwind_Backtrace(trace, argument) -> c_int = END;
+        _Unwind_GetIP(context) -> usize = 0;
+        _Unwind_GetIPInfo(context, before) -> usize = 0;
+        _Unwind_GetCFA(context) -> usize = 0;
+        _Unwind_FindEnclosingFunction(place) -> usize = 0;
+        _Unwind_GetLanguageSpecificData(context) -> usize = 0;
+        _Unwind_GetRegionStart(context) -> usize = 0;
+        _Unwind_GetTextRelBase(context) -> usize = 0;
+        _Unwind_GetDataRelBase(context) -> usize = 0;
+        _Unwind_SetGR(context, register, value);
+        _Unwind_SetIP(context, value);
+        _Unwind_DeleteException(exception);
+        _Unwind_RaiseException(exception) -> c_int = END;
+    }
+
+    /// Only code that unwinds ends here, and none is built.
+    // SAFETY: as above. It never returns, as its callers expect.
+    #[unsafe(no_mangle)]
+    extern "C" fn _Unwind_Resume(_: *mut c_void) -> ! {
+        std::process::abort()
+    }
+}
 
 /// What a block takes, with its header. The allocator knows, so whoever frees
 /// one need not say: that alone makes a program much smaller.

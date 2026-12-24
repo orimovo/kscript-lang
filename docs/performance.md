@@ -231,6 +231,7 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 | 21 December | Inline field rules and every-field errors (plan step 14 part 1) | 2,548,440 to 2,556,632 (+8,192 bytes; 2,568,920 before trimming) | Rule parsing, the rule substitution, the all-failures walk and `describe` rules. Trimmed two sort instantiations. main had 1,560 bytes spare. | 2,550,000 to 3,000,000 | Approved by the user, 21 December; size review at step 13 before 1.0 |
 | 22 December | Trim: unwind tables and map sorts | 2,966,296 to 2,675,400 (−290,896 bytes) | See [below](#trimming-the-cli-without-slowing-it) | Unchanged | None needed |
 | 23 December | Memory budget | 2,894,928 to 2,917,200 (+22,272; +53,760 before trimming) | The allocator methods are not inlined, and the allocator says how large a freed block is, so thousands of call sites pass one argument less. glibc builds drop unwind tables too | Unchanged | None needed |
+| 24 December | Trim: the crash-trace reader | 2,989,606 to 2,726,476 bytes in memory (−263,130, local build) | See [below](#trimming-the-cli-without-slowing-it) | Unchanged | None needed |
 
 `cli_bytes` is fixed at 3,000,000 (approved by the user, 21 December). Step PRs do not raise it. Step 13 reviews the size before 1.0: duplicate generic code and a `cargo bloat` pass on musl.
 
@@ -246,6 +247,10 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 23 December: glibc release builds discard `.eh_frame` too, unless they carry debug information (the `profile` job, or `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only` for a profiler). Linux arm64 production CLI with the [memory budget](security.md#memory-budget): 2,626,376 to 2,495,288 bytes.
 
 The runtime that built programs carry follows the same rule since 23 December. It also has the few functions it needs of `libgcc_s` instead of loading it, and decodes the program into lists of their exact size. The peak of the web starter fell from 2,984 to 2,824 KiB on Linux arm64 with glibc. A static `libm` is no option on x86-64: it needs private symbols of glibc.
+
+24 December: musl release builds leave out the standard library's unwinder and its reader of debug information. A trace after a panic was already empty, because the tables it needs are discarded. `meter` answers "no frames" in their place, so the linker drops 202 functions and none of KScript's own. The panic message, its place and the exit status are the same with `RUST_BACKTRACE` unset, `1` and `full`, in a thread and after a stack overflow. If a later Rust needs another of these functions, the link fails with a duplicate name. Add it to the list in [`meter`](../meter/src/lib.rs).
+
+⚠️ Do not share one `--target-dir` between two worktrees when you compare sizes. Cargo takes the other tree's `kscript-meter` for current.
 
 Use `ordered` for a new map from an iterator of pairs. Both keep the last value of a repeated key.
 
