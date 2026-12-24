@@ -727,3 +727,104 @@ fn a_request_deadline_bounds_a_process_whatever_its_own_limit() {
         assert_eq!(process_deadline(refused, None), Err("KS_VALUE_LIMIT"));
     }
 }
+
+#[test]
+fn a_new_file_has_its_name_only_when_it_is_whole() {
+    let dir = Temp::new();
+    let root = Some(dir.0.clone());
+    let until = Instant::now() + TIMEOUT;
+    let names = || {
+        let names = fs::read_dir(&dir.0).unwrap();
+        let mut names: Vec<_> = names.map(|name| name.unwrap().file_name()).collect();
+        names.sort();
+        names
+    };
+    let made = |name: &str, contents: &'static [u8]| {
+        whole(&root, name, until, |file| {
+            assert!(!dir.0.join("new").exists());
+            send(file, contents, until)
+        })
+    };
+    assert_eq!(made("new", b"\0one"), Ok(()));
+    assert_eq!(fs::read(dir.0.join("new")).unwrap(), b"\0one");
+    assert!(regular(&metadata(&dir.0.join("new")).unwrap()));
+    // Another file keeps its name, whenever it came.
+    let taken = whole(&root, "new", until, |_| Ok(()));
+    assert_eq!(taken, Err("KS_EXISTS"));
+    let raced = whole(&root, "late", until, |file| {
+        fs::write(dir.0.join("late"), b"theirs").unwrap();
+        send(file, b"ours", until)
+    });
+    assert_eq!(raced, Err("KS_EXISTS"));
+    assert_eq!(fs::read(dir.0.join("late")).unwrap(), b"theirs");
+    let failed = whole(&root, "half", until, |file| {
+        send(file, b"some", until)?;
+        Err::<(), _>("KS_STREAM")
+    });
+    assert_eq!(failed, Err("KS_STREAM"));
+    for name in ["../out", "/out", "a/../b", ".kscript-1.tmp", "CON"] {
+        assert_eq!(whole(&root, name, until, |_| Ok(())), Err(DENIED), "{name}");
+    }
+    assert_eq!(whole(&None, "new", until, |_| Ok(())), Err(DENIED));
+    assert_eq!(names(), ["late", "new", "sub"]);
+}
+
+#[test]
+fn a_form_is_read_and_saved_by_the_number_of_its_part() {
+    let dir = Temp::new();
+    let root = dir.0.to_str().unwrap();
+    let ask = |name: &str, args: &[Val]| call(name, &mut args.to_vec());
+    let post = |body: &[u8]| {
+        let addr = HOST.with_borrow_mut(|h| h.listener().unwrap().local_addr().unwrap());
+        let mut client = TcpStream::connect(addr).unwrap();
+        client.write_all(b"POST / HTTP/1.1\r\n\r\n").unwrap();
+        client.write_all(body).unwrap();
+        invoke("hostReceive", &["\r\n\r\n"]).unwrap();
+        client
+    };
+    let form = b"--x7\r\na: 1\r\n\r\n\x89PNG\0\r\n--x7--\r\n";
+    let size = Val::Int(form.len() as i64);
+    flags(&["--serve", "--listen", "127.0.0.1:0", "--write", root]).unwrap();
+    let client = post(form);
+    // Nothing is here before it is received.
+    assert_eq!(ask("hostBodyParts", &[text("x7")]), Ok(Val::Bool(false)));
+    let first = [Val::Int(0), Val::Int(0), Val::Int(9)];
+    assert_eq!(ask("hostBodyBytes", &first), Err("KS_STREAM".into()));
+    assert_eq!(
+        ask("hostReceiveRaw", &[size]),
+        Ok(Val::Bytes(form.as_slice().into()))
+    );
+    assert_eq!(ask("hostBodyParts", &[text("x8")]), Ok(Val::Null));
+    let Ok(Val::List(parts)) = ask("hostBodyParts", &[text("x7")]) else {
+        panic!("one part");
+    };
+    let Val::Map(part) = &parts[0] else {
+        panic!("a part is a record");
+    };
+    assert_eq!(part["head"], text("a: 1"));
+    assert_eq!((&part["size"], &part["text"]), (&Val::Int(5), &Val::Bool(false)));
+    let file = Val::Bytes(b"\x89PNG\0".as_slice().into());
+    assert_eq!(ask("hostBodyBytes", &first), Ok(file));
+    let save = |name: &str| ask("hostBodySave", &[Val::Int(0), text(name)]);
+    assert_eq!(save("a.png"), Ok(Val::Bool(true)));
+    assert_eq!(save("a.png"), Ok(Val::Bool(false)));
+    assert_eq!(save("../a.png"), Err(DENIED.into()));
+    assert_eq!(fs::read(dir.0.join("a.png")).unwrap(), b"\x89PNG\0");
+    // It goes with its request.
+    HOST.with_borrow_mut(|h| {
+        h.stream = None;
+        h.deadline = None;
+        h.finish(false)
+    });
+    assert_eq!(ask("hostBodyParts", &[text("x7")]), Ok(Val::Bool(false)));
+    drop(client);
+    // A body that ends early is no body, and without the grant none is saved.
+    flags(&["--serve", "--listen", "127.0.0.1:0"]).unwrap();
+    let client = post(form);
+    ask("hostReceiveRaw", &[Val::Int(form.len() as i64)]).unwrap();
+    ask("hostBodyParts", &[text("x7")]).unwrap();
+    assert_eq!(save("b.png"), Err(DENIED.into()));
+    let wait = [Val::Int(2 << 20), text("x7")];
+    assert_eq!(ask("hostBodyAccept", &wait), Ok(Val::Bool(false)));
+    drop(client);
+}

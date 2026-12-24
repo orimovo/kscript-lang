@@ -279,6 +279,11 @@ fn a_package_cannot_reach_the_public_file_calls() {
         "hostFileInfo('x')",
         "hostSendFile('h', 'x', 's')",
         "hostSendRange('h', 'x', 0, 1, 1, 0)",
+        "hostReceiveRaw(1)",
+        "hostBodyAccept(1, 'x')",
+        "hostBodyParts('x')",
+        "hostBodyBytes(0, 0, 1)",
+        "hostBodySave(0, 'x')",
     ] {
         a.put(
             "reader/index.kscript",

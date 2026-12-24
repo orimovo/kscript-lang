@@ -204,13 +204,24 @@ impl Rule {
 
     // A struct with private fields keeps them in the lists a struct rule
     // does not otherwise use, so images and native builds need nothing new:
-    // `numbers` is its type's ID, then 1 on the declaring file's twin, and
-    // `text` names each private field, `set name` for `private set`.
+    // `numbers` is its type's ID, then the marks of the types it composes
+    // whose values it takes, then 1 on the declaring file's twin, and `text`
+    // names each private field, `set name` for `private set`.
     fn mark(&self) -> (u32, bool) {
-        match self.numbers.first() {
-            Some(&id) if self.base == "map" => (id as u32 + 2, self.numbers.len() > 1),
+        match self.numbers.split_first() {
+            Some((&id, rest)) if self.base == "map" => (id as u32 + 2, rest.last() == Some(&1)),
             _ => (0, false),
         }
+    }
+
+    /// Whether the file that sets the private fields of this type made the
+    /// value: as this type, or as one that this type composes.
+    fn vouched(&self, items: &Shared<BTreeMap<String, Val>, crate::runtime::Methods>) -> bool {
+        let (mark, _) = self.mark();
+        let proof = items.proof();
+        mark != 0
+            && proof > 1
+            && (proof == mark || self.numbers[1..].contains(&i64::from(proof)))
     }
 
     /// `Some(true)` for a `private` field, `Some(false)` for `private set`.
@@ -438,7 +449,7 @@ impl Rule {
             // already checked, may carry a private field.
             let (mark, own) = self.mark();
             let marked = mark != 0 && items.proof() == mark;
-            let trusted = own || marked;
+            let trusted = own || self.vouched(items);
             let supplied = mark != 0 && items.keys().any(|key| self.private(key).is_some());
             // Refused before any other check, so supplying one is always
             // reported as that.
@@ -736,7 +747,7 @@ fn fault(
         };
         let (mark, own) = rule.mark();
         let supplied = items.contains_key(key) && rule.private(key).is_some();
-        if supplied && !own && items.proof() != mark {
+        if supplied && !own && !rule.vouched(&items) {
             found.push(Failure {
                 path,
                 expected: name(kind, rules),

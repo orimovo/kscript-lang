@@ -7,6 +7,8 @@ mod ahead;
 #[cfg(feature = "host")]
 mod asking;
 mod assign;
+#[cfg(feature = "host")]
+mod bodies;
 mod codec;
 #[cfg(feature = "host")]
 mod connect;

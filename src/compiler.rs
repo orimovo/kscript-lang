@@ -1409,6 +1409,20 @@ impl<'a> Context<'a> {
             rule.text.sort_unstable();
             rule.text.dedup();
             rule.numbers = vec![gid as i64];
+            // A value of a type that this one composes becomes this one: the
+            // file that sets those fields made it. Only when that file sets
+            // them all, and none is covered.
+            let set = |id: usize| {
+                let mut names: Vec<_> = self.declarations[id].private.iter().collect();
+                names.sort_unstable();
+                names.dedup();
+                names.iter().all(|(_, set)| *set) && names.len() == rule.text.len()
+            };
+            for id in self.contributors(gid, at)? {
+                if id != gid && self.declarations[gid].params.is_empty() && set(id) {
+                    rule.numbers.push(id as i64 + 2);
+                }
+            }
         }
         Ok(())
     }
@@ -5039,6 +5053,11 @@ impl Compiler<'_, '_> {
                     "hostFileInfo" if adapter => (1, "map?"),
                     "hostSendFile" if adapter => (3, "bool"),
                     "hostSendRange" if adapter => (6, "bool"),
+                    "hostReceiveRaw" if adapter => (1, "bytes?"),
+                    "hostBodyAccept" if adapter => (2, "bool?"),
+                    "hostBodyParts" if adapter => (1, "any"),
+                    "hostBodyBytes" if adapter => (3, "bytes"),
+                    "hostBodySave" if adapter => (2, "bool"),
                     "hostRead" | "hostReceive" => (1, "string"),
                     "hostReadBytes" => (3, "bytes"),
                     "hostReceiveBytes" => (1, "string?"),
@@ -5072,7 +5091,15 @@ impl Compiler<'_, '_> {
                 let files = adapter
                     && matches!(
                         n.as_str(),
-                        "hostFileInfo" | "hostSendFile" | "hostSendRange" | "hostStat"
+                        "hostFileInfo"
+                            | "hostSendFile"
+                            | "hostSendRange"
+                            | "hostStat"
+                            | "hostReceiveRaw"
+                            | "hostBodyAccept"
+                            | "hostBodyParts"
+                            | "hostBodyBytes"
+                            | "hostBodySave"
                     );
                 if !files && (explicit || grants.any()) && !grants.allows(n) {
                     return Err(err(

@@ -182,7 +182,7 @@ const SESSION_POLICY_ADAPTERS: [&str; 3] = [
     // 0.3.0-rc.4
     "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505",
     // 0.3.0-rc.5
-    "e8f736546d856a2e1446785205384ff38ca10a8fb5e11fb0bea76a4ee95cc34f",
+    "3d6f9b0745858dc1fc5db2984d1f8018e985724d905ef0568e07e1e54a7efc5d",
 ];
 
 #[cfg(feature = "host")]
@@ -394,9 +394,9 @@ fn http_set(types: &str, status: &str, source: &str) -> bool {
                 )
         }
         // 0.3.0-rc.5 sends and takes files.
-        "049dfc132dc4d11df2681d218d9796bfdef68bc462e0ff8a00cbf0dce57c5239" => {
+        "bfc54f9f5c317794e0efaf346bc85d363edf0e7e1e8d0ab94099e606ff1d2ef7" => {
             status == "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"
-                && source == "e8f736546d856a2e1446785205384ff38ca10a8fb5e11fb0bea76a4ee95cc34f"
+                && source == "3d6f9b0745858dc1fc5db2984d1f8018e985724d905ef0568e07e1e54a7efc5d"
         }
         _ => false,
     }

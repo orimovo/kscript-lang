@@ -68,6 +68,10 @@ impl Grants {
         self.has("read")
     }
 
+    pub(crate) fn writes(&self) -> bool {
+        self.has("write")
+    }
+
     pub(crate) fn any(&self) -> bool {
         self.bits != 0 || !self.env.is_empty()
     }

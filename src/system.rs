@@ -1,6 +1,9 @@
 // Shared by the VM and generated programs. As with the copy prototype, roots
 // must be trusted and stationary. Path checks cannot prevent concurrent swaps.
-use crate::values::{MAX_BYTES, Val};
+use crate::{
+    gc::Shared,
+    values::{MAX_BYTES, Val},
+};
 use std::{
     cell::RefCell,
     collections::BTreeMap,
@@ -9,7 +12,7 @@ use std::{
     net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, OnceLock, mpsc},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const FRAME: usize = 64 * 1024;
@@ -23,6 +26,9 @@ const MAX_PROCESS_MS: u64 = MAX_RUN_SECONDS * 1000;
 // The largest step budget an operator can set.
 const MAX_RUN_STEPS: u64 = 4_000_000_000;
 const DENIED: &str = "KS_GRANT";
+/// Never seen by a program: its run ends, and begins again when the body of
+/// its request is in.
+const WAITS: &str = "KS_WAITS";
 // A helper thread was told to stop. No program sees this.
 const STOPPED: &str = "KS_CANCELLED";
 const LIMIT: &str = "KS_VALUE_LIMIT";
@@ -68,10 +74,10 @@ impl Reply {
             Reply::Bytes(bytes) => Val::Bytes(bytes.into()),
             Reply::Provider(code, values) => {
                 let values = values.into_iter().map(|v| Val::Str(v.into())).collect();
-                Val::Map(crate::gc::Shared::new(BTreeMap::from([
+                Val::Map(Shared::new(BTreeMap::from([
                     ("ok".into(), Val::Bool(code.is_empty())),
                     ("code".into(), Val::Str(code.into())),
-                    ("values".into(), Val::List(crate::gc::Shared::new(values))),
+                    ("values".into(), Val::List(Shared::new(values))),
                 ])))
             }
         }
@@ -239,6 +245,8 @@ struct Connection {
     http: bool,
     // Its place among its address's connections, held until the reply is out.
     claim: Option<crate::sockets::Claim>,
+    // The client sends a body that nobody has read.
+    unread: bool,
 }
 
 fn http(head: &str) -> bool {
@@ -264,6 +272,8 @@ fn failed(stream: &TcpStream, short: bool) {
 
 thread_local! {
     static HOST: RefCell<Host> = RefCell::default();
+    // What the request in hand brought, for as long as it runs.
+    static BODY: RefCell<Option<crate::bodies::Body>> = const { RefCell::new(None) };
 }
 
 #[cfg(feature = "ide")]
@@ -464,6 +474,7 @@ fn worker<T, E>(
             host.finish(failed);
             true
         });
+
         // Between requests the process can be out of memory for a moment. A
         // program that starts is worth another try, one that never did is not.
         let short = served
@@ -481,6 +492,7 @@ fn worker<T, E>(
         let told = std::mem::replace(&mut waiting, !handled) && !handled;
         if let Err(error) = result
             && !told
+            && error_code(&error) != WAITS
         {
             crate::runtime::report(format_args!("Request failed: {}", error_code(&error)));
         }
@@ -722,9 +734,11 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     let count = match name {
         "hostService" | "hostServiceRead" | "hostRedisRead" | "hostRead" | "hostReceive"
         | "hostReceiveBytes" | "hostByteLength" | "hostFileInfo" | "hostSocket" => 1,
-        "hostSendFile" | "hostReadBytes" => 3,
+        "hostSendFile" | "hostReadBytes" | "hostBodyBytes" => 3,
         "hostSendRange" => 6,
-        "hostExchange" | "hostWrite" | "hostProcess" | "hostSend" => 2,
+        "hostReceiveRaw" | "hostBodyParts" => 1,
+        "hostExchange" | "hostWrite" | "hostProcess" | "hostSend" | "hostBodyAccept"
+        | "hostBodySave" => 2,
         "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
         | "hostPrintError" => 1,
         "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => 2,
@@ -809,8 +823,8 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             })
         }
         ("hostProcess", _) => Err("KS_TYPE"),
-        ("hostClock", []) => std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        ("hostClock", []) => SystemTime::now()
+            .duration_since(UNIX_EPOCH)
             .ok()
             .and_then(|d| i64::try_from(d.as_millis()).ok())
             .map(Val::Int)
@@ -850,6 +864,46 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         ("hostSocket", [Val::Map(request)]) => host.socket(request, deadline),
         ("hostReceive", [Val::Str(delimiter)]) => host.receive(delimiter, deadline),
         ("hostReceiveBytes", [Val::Int(size)]) => host.receive_bytes(*size, deadline),
+        ("hostReceiveRaw", [Val::Int(size)]) => host.receive_raw(*size, deadline),
+        ("hostBodyAccept", [Val::Int(size), Val::Str(boundary)]) => {
+            host.accept_body(*size, boundary, deadline)
+        }
+        ("hostBodyParts", [Val::Str(boundary)]) => {
+            let part = |part: &crate::bodies::Part| {
+                Val::Map(Shared::new(BTreeMap::from([
+                    ("head".into(), Val::Str(part.head.as_str().into())),
+                    ("size".into(), Val::Int(part.size as i64)),
+                    ("text".into(), Val::Bool(part.text)),
+                ])))
+            };
+            BODY.with_borrow_mut(|body| {
+                let Some(body) = body else {
+                    return Ok(Val::Bool(false));
+                };
+                Ok(body.parts(boundary)?.map_or(Val::Null, |parts| {
+                    Val::List(Shared::new(parts.iter().map(part).collect()))
+                }))
+            })
+        }
+        ("hostBodyBytes", [Val::Int(part), Val::Int(from), Val::Int(length)]) => {
+            BODY.with_borrow_mut(|body| {
+                let body = body.as_mut().ok_or("KS_STREAM")?;
+                body.bytes(*part, *from, *length, deadline).map(Val::Bytes)
+            })
+        }
+        ("hostBodySave", [Val::Int(part), Val::Str(file)]) => {
+            BODY.with_borrow_mut(|body| {
+                let body = body.as_mut().ok_or("KS_STREAM")?;
+                let saved = whole(&host.write, file, deadline, |file| {
+                    body.copy(*part, file, deadline)
+                });
+                // Which names are taken is up to other visitors.
+                match saved {
+                    Err("KS_EXISTS") => Ok(Val::Bool(false)),
+                    saved => saved.map(|()| Val::Bool(true)),
+                }
+            })
+        }
         ("hostByteLength", [Val::Str(text)]) => Ok(Val::Int(text.len() as i64)),
         ("hostFileInfo", [Val::Str(file)]) => {
             let root = host.assets.as_deref().ok_or(DENIED)?;
@@ -961,7 +1015,7 @@ pub(crate) fn open_text(
 pub(crate) fn changed(meta: &fs::Metadata) -> i64 {
     let ms = |time: Duration| i64::try_from(time.as_millis());
     meta.modified().map_or(0, |at| {
-        match at.duration_since(std::time::UNIX_EPOCH) {
+        match at.duration_since(UNIX_EPOCH) {
             Ok(after) => ms(after).unwrap_or(i64::MAX),
             Err(before) => ms(before.duration()).map_or(i64::MIN, |ms| -ms),
         }
@@ -1004,7 +1058,7 @@ fn read_part(
 }
 
 /// `size` bytes, or fewer when the input ends before.
-fn fill(mut input: impl Read, size: usize, deadline: Instant) -> Checked<Vec<u8>> {
+pub(crate) fn fill(mut input: impl Read, size: usize, deadline: Instant) -> Checked<Vec<u8>> {
     let mut bytes = vec![0; size];
     let mut offset = 0;
     while offset < size {
@@ -1124,6 +1178,62 @@ pub(crate) fn resolve(root: &Option<PathBuf>, name: &str, deadline: Instant) -> 
     Ok(path)
 }
 
+/// A name of the host's own for a file that is not finished.
+pub(crate) fn temporary() -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let unique = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |at| at.as_nanos());
+    format!(".kscript-{}-{now}-{unique}.tmp", std::process::id())
+}
+
+/// Creates a file that has its name only once all of it is there, and never
+/// takes the name of another.
+pub(crate) fn whole<T>(
+    root: &Option<PathBuf>,
+    name: &str,
+    deadline: Instant,
+    write: impl FnOnce(&fs::File) -> Checked<T>,
+) -> Checked<T> {
+    let path = resolve(root, name, deadline)?;
+    match fs::symlink_metadata(&path) {
+        Ok(_) => return Err("KS_EXISTS"),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(_) => return Err("KS_IO"),
+    }
+    let beside = path.with_file_name(temporary());
+    let file = fs::File::create_new(&beside).map_err(|_| "KS_IO")?;
+    let done = write(&file).and_then(|value| {
+        // Without this a power cut can keep the name and lose the contents.
+        file.sync_all().map_err(|_| "KS_IO")?;
+        check(deadline)?;
+        drop(file);
+        place(&beside, &path).map(|()| value)
+    });
+    match fs::remove_file(&beside) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err("KS_CLEANUP"),
+        _ => done,
+    }
+}
+
+/// Gives a finished file its name, unless something has that name. `from` may
+/// stay behind.
+fn place(from: &Path, to: &Path) -> Checked<()> {
+    let taken = |e: &io::Error| e.kind() == io::ErrorKind::AlreadyExists;
+    match fs::hard_link(from, to) {
+        Ok(()) => return Ok(()),
+        Err(e) if taken(&e) => return Err("KS_EXISTS"),
+        // Some disks give a file one name only. Hold the name first there.
+        Err(_) => {}
+    }
+    fs::File::create_new(to).map_err(|e| if taken(&e) { "KS_EXISTS" } else { "KS_IO" })?;
+    fs::rename(from, to).map_err(|_| {
+        let _ = fs::remove_file(to);
+        "KS_IO"
+    })
+}
+
 /// The name of a file that the host has not finished. No program reaches one,
 /// whatever disk tells capitals apart.
 pub(crate) fn unfinished(part: &str) -> bool {
@@ -1194,6 +1304,7 @@ impl Host {
         let Connection {
             socket: stream,
             claim,
+            unread,
             ..
         } = connection;
         if !self.sockets.attached() {
@@ -1218,16 +1329,25 @@ impl Host {
             let sent = if left.is_empty() { push(&stream, bytes)? } else { 0 };
             left.extend_from_slice(&bytes[sent..]);
         }
+        let sockets = self.sockets.clone();
+        let done = |stream: TcpStream| {
+            end(&stream)?;
+            // This place among the replies is free while the rest goes by.
+            if unread {
+                sockets.linger(stream);
+            }
+            Ok(())
+        };
         // A large file is the host's after its first megabyte.
         for _ in 0..16 {
             if !left.is_empty() {
                 break;
             }
             let Some(file) = &mut rest else {
-                return end(&stream);
+                return done(stream);
             };
             if !file.next(&mut left)? {
-                return end(&stream);
+                return done(stream);
             }
             let sent = push(&stream, &left)?;
             left.drain(..sent);
@@ -1253,7 +1373,7 @@ impl Host {
             unsent.bytes.drain(..sent);
             // Its client took it all meanwhile.
             if unsent.bytes.is_empty() && unsent.rest.is_none() {
-                return end(&unsent.stream);
+                return done(unsent.stream);
             }
         }
         Ok(())
@@ -1371,6 +1491,7 @@ impl Host {
             claim: None,
             head: head.clone(),
             replay: head,
+            unread: false,
         });
         Ok(value)
     }
@@ -1450,18 +1571,23 @@ impl Host {
             head,
             remainder,
             claim,
+            unread,
+            body,
             ..
         } = ready;
         stream.set_nonblocking(false).map_err(|_| "KS_IO")?;
         self.begin();
+        BODY.set(body.map(Into::into));
         let again = next.then(|| head.clone());
         self.stream = Some(Connection {
             socket: stream,
             remainder: Some(remainder),
             http: http(&head),
-            head: again.clone(),
+            // The request begins again with it once its body is in.
+            head: again.clone().or_else(|| unread.then(|| head.clone())),
             replay: again,
             claim,
+            unread,
         });
         let head = Val::Str(head.into());
         Ok(if next {
@@ -1484,6 +1610,7 @@ impl Host {
 
     fn release(&mut self) {
         self.upgraded = None;
+        BODY.take();
         if let Some(id) = self.current.take() {
             self.sockets.release(id);
         }
@@ -1521,6 +1648,23 @@ impl Host {
     }
 
     fn receive_bytes(&mut self, size: i64, deadline: Instant) -> Checked<Val> {
+        // Leave a reply socket for a protocol error on malformed text.
+        let bytes = self.receive_body(size, deadline)?;
+        let text = bytes.and_then(|bytes| String::from_utf8(bytes).ok());
+        Ok(text.map_or(Val::Null, |text| Val::Str(text.into())))
+    }
+
+    fn receive_raw(&mut self, size: i64, deadline: Instant) -> Checked<Val> {
+        let Some(bytes) = self.receive_body(size, deadline)? else {
+            return Ok(Val::Null);
+        };
+        let bytes: std::rc::Rc<[u8]> = bytes.into();
+        BODY.set(Some(bytes.clone().into()));
+        Ok(Val::Bytes(bytes))
+    }
+
+    /// Nothing when the client sent less than it announced.
+    fn receive_body(&mut self, size: i64, deadline: Instant) -> Checked<Option<Vec<u8>>> {
         self.listen.ok_or(DENIED)?;
         let stream = self.stream.as_mut().ok_or("KS_STREAM")?;
         let pending = stream.remainder.take().ok_or("KS_STREAM")?;
@@ -1537,11 +1681,67 @@ impl Host {
                 .chain(TimedSocket(&stream.socket, deadline));
             fill(input, size, deadline)?
         };
-        if bytes.len() < size {
-            return Ok(Val::Null);
+        Ok((bytes.len() == size).then_some(bytes))
+    }
+
+    /// Has a body that no value could hold read into a file. True once it is
+    /// there, false without a folder for it and null without a place among
+    /// those that wait. Under `--serve` the run ends here: another one begins
+    /// when all of it is in, so no worker waits for a client.
+    fn accept_body(&mut self, size: i64, boundary: &str, deadline: Instant) -> Checked<Val> {
+        self.listen.ok_or(DENIED)?;
+        if BODY.with_borrow(|body| body.as_ref().is_some_and(crate::bodies::Body::waited)) {
+            return Ok(Val::Bool(true));
         }
-        // Leave a reply socket for a protocol error on malformed text.
-        Ok(String::from_utf8(bytes).map_or(Val::Null, |text| Val::Str(text.into())))
+        let size = u64::try_from(size)
+            .ok()
+            .filter(|size| *size <= crate::bodies::LARGEST)
+            .ok_or(LIMIT)?;
+        let Some(folder) = &self.write else {
+            crate::runtime::report(format_args!(
+                "A posted file waits below --write DIR, which this run does not have"
+            ));
+            return Ok(Val::Bool(false));
+        };
+        let file = crate::bodies::nameless(folder)?;
+        let mut connection = self.stream.take().ok_or("KS_STREAM")?;
+        let Some(begun) = connection.remainder.take() else {
+            self.stream = Some(connection);
+            return Err("KS_STREAM");
+        };
+        let incoming = crate::bodies::Incoming {
+            file,
+            size,
+            boundary: boundary.to_owned(),
+            begun,
+        };
+        if !self.sockets.attached() {
+            let body = incoming.wait(&connection.socket, deadline)?;
+            connection.unread = false;
+            connection.remainder = Some(Vec::new());
+            self.stream = Some(connection);
+            BODY.set(Some(body.into()));
+            return Ok(Val::Bool(true));
+        }
+        let upload = crate::sockets::Upload {
+            stream: connection.socket,
+            head: connection.head.take().ok_or("KS_STREAM")?,
+            claim: connection.claim.take(),
+            incoming,
+        };
+        let Some(back) = self.sockets.receive(upload)? else {
+            return Err(WAITS);
+        };
+        self.stream = Some(Connection {
+            socket: back.stream,
+            remainder: Some(back.incoming.begun),
+            replay: None,
+            head: Some(back.head),
+            http: true,
+            claim: back.claim,
+            unread: true,
+        });
+        Ok(Val::Null)
     }
 }
 

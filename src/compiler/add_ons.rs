@@ -801,6 +801,11 @@ impl<'a> Context<'a> {
                                 | "hostSend"
                                 | "hostSendFile"
                                 | "hostSendRange"
+                                | "hostReceiveRaw"
+                                | "hostBodyAccept"
+                                | "hostBodyParts"
+                                | "hostBodyBytes"
+                                | "hostBodySave"
                         ) =>
                     {
                         reason[id].get_or_insert(

@@ -143,6 +143,16 @@ const DISK: [&str; 8] = [
     "hostDelete",
 ];
 
+/// The operations of bodies.rs.
+#[cfg(feature = "host")]
+const BODIES: [&str; 5] = [
+    "hostReceiveRaw",
+    "hostBodyParts",
+    "hostBodyBytes",
+    "hostBodySave",
+    "hostBodyAccept",
+];
+
 /// Whether a program has this host operation at all, used or not.
 #[cfg(feature = "host")]
 fn calls(program: &Program, name: &str) -> bool {
@@ -349,6 +359,30 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             }"#
         };
         writeln!(source, "mod files {{\n{files}\n}}").unwrap();
+        // `hostReceiveRaw` keeps what it received for the others.
+        let bodies = if BODIES.iter().any(|name| uses(name)) {
+            runtime_source(include_str!("bodies.rs"))
+        } else {
+            r#"pub enum Spool {}
+            pub struct Part { pub head: String, pub size: u64, pub text: bool }
+            pub struct Body;
+            pub const LARGEST: u64 = 0;
+            pub fn nameless(_:&std::path::Path)->Result<std::fs::File,&'static str>{Err("KS_GRANT")}
+            impl From<std::rc::Rc<[u8]>> for Body { fn from(_: std::rc::Rc<[u8]>) -> Self { Body } }
+            impl From<Spool> for Body { fn from(_: Spool) -> Self { Body } }
+            impl Body {
+                pub fn waited(&self) -> bool { false }
+                pub fn parts(&mut self,_:&str)->Result<Option<&[Part]>,&'static str>{Err("KS_GRANT")}
+                pub fn bytes(&mut self,_:i64,_:i64,_:i64,_:std::time::Instant)->Result<std::rc::Rc<[u8]>,&'static str>{Err("KS_GRANT")}
+                pub fn copy(&mut self,_:i64,_:&std::fs::File,_:std::time::Instant)->Result<(),&'static str>{Err("KS_GRANT")}
+            }
+            pub struct Incoming { pub file: std::fs::File, pub size: u64, pub boundary: String, pub begun: Vec<u8> }
+            impl Incoming {
+                pub fn receive(self,_:&std::net::TcpStream)->Result<Spool,&'static str>{Err("KS_GRANT")}
+                pub fn wait(self,_:&std::net::TcpStream,_:std::time::Instant)->Result<Spool,&'static str>{Err("KS_GRANT")}
+            }"#
+        };
+        writeln!(source, "mod bodies {{\n{bodies}\n}}").unwrap();
         let disk = if DISK.iter().any(|name| uses(name)) {
             runtime_source(include_str!("disk.rs"))
         } else {
@@ -370,7 +404,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             #[derive(Clone, Default)] pub struct Sockets;
             pub struct Claim;
             pub struct Unsent { pub stream: TcpStream, pub claim: Option<Claim>, pub bytes: Vec<u8>, pub rest: Option<crate::files::Rest> }
-            pub struct Ready { pub stream: TcpStream, pub head: String, pub remainder: Vec<u8>, pub claim: Option<Claim> }
+            pub struct Ready { pub stream: TcpStream, pub head: String, pub remainder: Vec<u8>, pub claim: Option<Claim>, pub unread: bool, pub body: Option<crate::bodies::Spool> }
+            pub struct Upload { pub stream: TcpStream, pub head: String, pub claim: Option<Claim>, pub incoming: crate::bodies::Incoming }
             pub enum Next { Socket(u64, Val), Http(Ready) }
             pub fn http(head: Val) -> Val { head }
             impl Sockets {
@@ -379,6 +414,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 pub fn attach(&self, _: &TcpListener, _: bool, _: &str) -> Result<(), &'static str> { Err("KS_GRANT") }
                 pub fn attached(&self) -> bool { false }
                 pub fn reply(&self, unsent: Unsent) -> Option<Unsent> { Some(unsent) }
+                pub fn receive(&self, _: Upload) -> Result<Option<Upload>, &'static str> { Err("KS_GRANT") }
+                pub fn linger(&self, _: TcpStream) {}
                 pub fn configure(&self, _: Option<u64>, _: Option<u64>, _: Option<u64>) {}
                 pub fn release(&self, _: u64) {}
                 pub fn fail(&self, _: u64) {}

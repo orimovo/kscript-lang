@@ -7,7 +7,7 @@ use crate::{
     gc::Shared,
     system::{
         Checked, Folders, changed, check, contents, metadata, open, plain, regular, resolve, send,
-        unfinished,
+        temporary, unfinished,
     },
     values::{MAX_BYTES, MAX_ITEMS, Val},
 };
@@ -16,7 +16,7 @@ use std::{
     fs,
     io::{self, Read},
     path::{Path, PathBuf},
-    time::{Instant, UNIX_EPOCH},
+    time::Instant,
 };
 
 type Root = Option<PathBuf>;
@@ -282,10 +282,7 @@ fn replace(root: &Root, name: &str, data: &[u8], deadline: Instant) -> Checked<V
     if let Some(old) = &old {
         open(&path, fs::OpenOptions::new().write(true), old)?;
     }
-    let unique = std::time::SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |at| at.as_nanos());
-    let beside = path.with_file_name(format!(".kscript-{}-{unique}.tmp", std::process::id()));
+    let beside = path.with_file_name(temporary());
     let file = new(old.is_some()).open(&beside).map_err(|_| IO)?;
     let fill = || {
         send(&file, data, deadline)?;

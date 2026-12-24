@@ -235,6 +235,11 @@ fn application_files_cannot_reach_the_public_file_calls() {
         "hostFileInfo('a.css')",
         "hostSendFile('h', 'a.css', 's')",
         "hostSendRange('h', 'a.css', 0, 1, 1, 0)",
+        "hostReceiveRaw(1)",
+        "hostBodyAccept(1, 'x')",
+        "hostBodyParts('x')",
+        "hostBodyBytes(0, 0, 1)",
+        "hostBodySave(0, 'x')",
     ] {
         p.put(
             "app/lib/a.kscript",

@@ -46,6 +46,8 @@ pub(crate) fn scope_child(block: &Function, child: &Function) -> bool {
                 | "fail"
                 | "param"
                 | "reject"
+                | "expectFiles"
+                | "takeFiles"
         )
         && ![
             "leave", "modify", "guard", "optional", "required", "matches",
@@ -1066,6 +1068,19 @@ impl Compiler<'_, '_> {
             args = rest;
             reference = Some(&last.value);
         }
+        // The route says how much its handler takes before it is chosen, and
+        // a form of that size is read after its guards.
+        #[cfg(feature = "host")]
+        let files = match reference {
+            Some(target) => self.expected_files(c, target)?,
+            None => None,
+        };
+        #[cfg(feature = "host")]
+        if let Some((expect, _, bytes)) = files {
+            self.emit(Op::Int(bytes));
+            let layout = self.layout(vec![0, 1]);
+            self.emit(Op::Call(expect, layout));
+        }
         self.bind_call(c.owner, id, args, Some((&c.state, c.alias)))?;
         // `:name*` takes the rest of the path, so only a leaf may end in one.
         #[cfg(feature = "host")]
@@ -1248,6 +1263,11 @@ impl Compiler<'_, '_> {
                     ));
                 }
             }
+        }
+        #[cfg(feature = "host")]
+        if let Some((_, take, _)) = files {
+            let layout = self.layout(vec![0]);
+            self.emit(Op::Call(take, layout));
         }
         self.at = member;
         if child.children.is_some() || (!selection && child.body.is_some()) {
@@ -3375,7 +3395,7 @@ struct Right {
 }
 
 #[cfg(feature = "host")]
-const RIGHTS: [Right; 2] = [
+const RIGHTS: [Right; 3] = [
     // A question in somebody else's name could be for a password.
     Right {
         calls: &["hostAsk", "hostAskHidden"],
@@ -3388,6 +3408,12 @@ const RIGHTS: [Right; 2] = [
         calls: &["hostStat"],
         held: |module| module.grants.reads(),
         refused: "Only the application may choose a file. Its manifest can allow a package to read",
+    },
+    // Nor is keeping what a visitor sent.
+    Right {
+        calls: &["hostBodySave"],
+        held: |module| module.grants.writes(),
+        refused: "Only the application may save a file. Its manifest can allow a package to write",
     },
 ];
 
