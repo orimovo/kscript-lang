@@ -1315,12 +1315,15 @@ This prints `{"likes":0,"title":"Pancakes"}`.
 | Left out | Result |
 | --- | --- |
 | A field with a default, in a `struct`, component or model | The default, as the declaring file means it. An optional field (`note?: string = "none"`) takes it too |
+| A field a component or model gets from `with [...]` | The default of the struct that gives it. `KS_FIELD` when two unrelated structs give the field: write it |
+| A field with a default in a struct with [`requires`](#composition-with-with-a-b) | `KS_FIELD`. Such a struct is only a part of others and has no constructor, so its defaults are not used |
 | A field of an item added on its own line: `cards->push({title: "a"})`, `prepend`, `insert`, `replaceAt` | The same, as the list is stored again. With the result used elsewhere, the item is plain data |
 | A required field without one | `KS_FIELD` |
-| A label such as `kind: "cat"` | `KS_FIELD`. It says which struct this is, so write it. In a union it picks the struct whose defaults are used |
-| A `private` or `private set` field with a default | The default in the declaring file, for a literal that is the whole value or a field of one. `KS_FIELD` in another file, a list or a branch: call the constructor |
+| A label such as `kind: "cat"` | `KS_FIELD`. It says which struct this is, so write it. In a union it picks the struct whose defaults are used, as text or a constant. A label computed at run time picks none |
+| A `private` or `private set` field with a default | The default in the declaring file, for a literal that is the whole value or a field of one. Elsewhere (another file, a list, a branch, a `catch`, a `hidden` field) `KS_FIELD`, or absent when the field is optional: call the constructor |
+| A field of a literal before or after `catch` | The same. A literal with a missing or misspelt field is `KS_FIELD` at compile time, not caught |
 | Any field of parsed data, a bound map or `merge` | `KS_FIELD` when required. Data is never filled |
-| A field an `action` or `Self.Partial` does not name | Unchanged. These name only what changes |
+| A field an `action` or `Self.Partial` does not name | Unchanged. These name only what changes. A struct literal inside a changed field is filled |
 
 Check: `cargo test --locked --test it literal_defaults::`.
 

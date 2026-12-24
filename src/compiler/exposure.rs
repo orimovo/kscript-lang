@@ -56,10 +56,7 @@ fn scalar(ty: &str) -> bool {
 
 /// The block that declared the record type `name`: its library, header and
 /// fields.
-pub(super) fn declared<'a>(
-    module: &'a Module,
-    name: &str,
-) -> Option<(&'a str, &'a [Arg], &'a [Child])> {
+fn declared<'a>(module: &'a Module, name: &str) -> Option<(&'a str, &'a [Arg], &'a [Child])> {
     module.stmts.iter().find_map(|stmt| {
         let value = match &stmt.kind {
             S::Bind {

@@ -2026,7 +2026,11 @@ fn stamp_all(cx: &Context<'_>) -> Result<Vec<Stamp>> {
         let mut sources: Vec<(usize, usize)> = vec![];
         for &t in &traits {
             let owner = cx.owner_of(t);
-            for p in ctor(owner, &cx.declarations[t].name)
+            // A struct with `requires` has no constructor. A function may have
+            // its name.
+            let trait_decl = cx.declarations[t];
+            for p in ctor(owner, &trait_decl.name)
+                .filter(|_| trait_decl.requires.is_empty())
                 .iter()
                 .flat_map(|f| &f.params)
             {
@@ -3543,7 +3547,7 @@ impl Compiler<'_, '_> {
                 unreachable!()
             };
             let trusted = self.own_literal(id, items, keys)?;
-            self.map(items, Some(id), None)?;
+            self.map(items, keys, Some(id), None)?;
             // Each field is checked above. Cross-field rules need the value.
             if trusted || !self.cx.program.rules[id].checks.is_empty() {
                 let checked = if trusted { self.own_rule(id) } else { id };
@@ -3637,11 +3641,12 @@ impl Compiler<'_, '_> {
         {
             return Err(err("KS_SYNTAX", at, "Map key #tag is reserved"));
         }
-        self.map(items, None, ids)
+        self.map(items, spans, None, ids)
     }
     fn map(
         &mut self,
         items: &[(String, Expr)],
+        spans: &[Span],
         interface: Option<usize>,
         ids: Option<usize>,
     ) -> Result<()> {
@@ -3673,7 +3678,9 @@ impl Compiler<'_, '_> {
             }
         }
         // An untyped literal in a typed place is built whole, checked later.
-        if let Some(id) = interface.or_else(|| self.record_at((self.module, self.at))) {
+        // One the compiler made has fields and no key spans, and stays as it is.
+        let record = interface.or_else(|| self.record_at((self.module, self.at)));
+        if let Some(id) = record.filter(|_| items.len() == spans.len()) {
             for (key, from, default) in self.left_out(id, &keys, interface.is_some()) {
                 let k = self.key(key);
                 self.emit(Op::String(k));

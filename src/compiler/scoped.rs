@@ -3164,7 +3164,10 @@ impl Compiler<'_, '_> {
         self.lambda_depth += 1;
         self.expanding += 1;
         let caught = std::mem::take(&mut self.caught);
+        // Another call may give the same literals other types.
+        let checked = std::mem::take(&mut self.checked);
         self.handler_body(&f.body, ty.clone())?;
+        self.checked = checked;
         self.expanding -= 1;
         self.caught = caught;
         self.lambda_depth -= 1;

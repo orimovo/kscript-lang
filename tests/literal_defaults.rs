@@ -376,3 +376,193 @@ fn a_rule_across_fields_sees_the_defaults() {
     let source = format!("{range}let r: Range = {{low: 9}}\n");
     assert_eq!(p.refused(&source).0, "KS_REFINEMENT");
 }
+
+/// A handler catches what the value does, so its literals are typed ones.
+#[test]
+fn a_literal_before_and_after_catch_takes_its_defaults() {
+    let p = Project::new("catch");
+    let source = r#"struct A { x: int, a: int = 1 }
+struct Holder { one: A, all: list<A>, z: int = 4 }
+fn get(): A => {x: 5} catch => {x: 9}
+fn take(a: A): string => a->toJson()
+let one: A = {x: 1} catch Type => {x: 9}
+echo one->toJson()
+let other: A = {x: 2} catch Io => {x: 9}
+echo other->toJson()
+let all: list<A> = [{x: 3}] catch => [{x: 9}]
+echo all->toJson()
+let held: Holder = {one: {x: 4} catch => {x: 9}, all: [{x: 4}]} catch => {one: {x: 9}, all: []}
+echo held->toJson()
+echo get()->toJson()
+echo take({x: 6} catch => {x: 9})
+let bad: A = '{"x": 7}'->parseJson() catch => {x: 9}
+echo bad->toJson()
+"#;
+    let wanted = r#"{"a":1,"x":1}
+{"a":1,"x":2}
+[{"a":1,"x":3}]
+{"all":[{"a":1,"x":4}],"one":{"a":1,"x":4},"z":4}
+{"a":1,"x":5}
+{"a":1,"x":6}
+{"a":1,"x":9}"#;
+    assert_eq!(p.prints(source), wanted);
+    // The literal is wrong, so its handler does not cover it up.
+    let source = "struct A { x: int, a: int = 1 }\nlet a: A = {a: 2} catch => {x: 9}\n";
+    let wanted = ("KS_FIELD".into(), "{a: 2}".into());
+    assert_eq!(p.refused(source), wanted);
+}
+
+/// A local function is compiled at each call. An untyped call must not take
+/// the defaults an earlier call was given.
+#[test]
+fn a_local_function_forgets_the_types_of_other_calls() {
+    let p = Project::new("inlined");
+    let source = r#"struct A { x: int, a: int = 1 }
+struct B { x: int, b: int = 2 }
+fn go(a: A?, b: B?, data: map?) {
+    let f = fn(c) => c ?? {x: 1}
+    echo f(a)->toJson()
+    echo f(data)->toJson()
+    echo f(b)->toJson()
+    echo f(data)->toJson()
+}
+go(null, null, null)
+"#;
+    let wanted = r#"{"a":1,"x":1}
+{"x":1}
+{"b":2,"x":1}
+{"x":1}"#;
+    assert_eq!(p.prints(source), wanted);
+}
+
+/// A struct with `requires` has no constructor. A function of its name says
+/// nothing about its fields.
+#[test]
+fn a_function_with_the_name_of_a_struct_gives_no_defaults() {
+    let p = Project::new("namesake");
+    let types = "struct Req {\n    requires id: int\n    name: string\n}\nfn Req(name: string = \"wrong\"): string => name\n";
+    for place in [
+        "let r: Req = {}",
+        "struct Full with [Req] { id: int = 5 }\nlet f: Full = {}",
+        "struct Full with [Req] { id: int = 5 }\necho Full()->toJson()",
+    ] {
+        let source = format!("{types}{place}\n");
+        assert_eq!(p.refused(&source).0, "KS_FIELD", "{place}");
+    }
+}
+
+/// A literal inside a changed field is whole, while the change stays partial.
+#[test]
+fn a_literal_inside_an_action_result_takes_its_defaults() {
+    let p = Project::new("nested-action");
+    p.put("component.kscript", COMPONENT);
+    let source = r#"import "./component.kscript" as component
+struct Item { t: string, n: int = 3 }
+component Counter {
+    items: list<Item>
+    last: Item? = null
+    views: int = 1
+    action add(t: string) => {items: [{t: t}]}
+    action keep(on: bool) {
+        if on { return {last: {t: "k"}} }
+        return {}
+    }
+}
+let state: Counter = {items: [], views: 8}
+echo Counter.add(state, "a")->toJson()
+echo Counter.keep(state, true)->toJson()
+echo Counter.keep(state, false)->toJson()
+"#;
+    let wanted = r#"{"items":[{"n":3,"t":"a"}],"last":null,"views":8}
+{"items":[],"last":{"n":3,"t":"k"},"views":8}
+{"items":[],"last":null,"views":8}"#;
+    assert_eq!(p.prints(source), wanted);
+}
+
+/// The value under a cover is checked when it runs, as in a list.
+#[test]
+fn a_private_default_under_a_cover_is_refused_before_it_runs() {
+    let p = Project::new("covered");
+    for cover in ["hidden", "private"] {
+        let source = format!(
+            "struct Count {{ name: string, n: private set int = 7 }}\nstruct Wallet {{ owner: string, c: {cover} Count }}\necho 'ran'\nlet w: Wallet = {{owner: 'a', c: {{name: 'x'}}}}\n"
+        );
+        let wanted = ("KS_FIELD".into(), "{name: 'x'}".into());
+        assert_eq!(p.refused(&source), wanted, "{cover}");
+        assert!(!p.kscript(&["check", "main.kscript"]).status.success());
+    }
+}
+
+/// A component takes the defaults of the structs it is made of, each as its
+/// own file means it. Two unrelated ones for a field give none.
+#[test]
+fn a_component_takes_composed_defaults() {
+    let p = Project::new("composed");
+    p.put("component.kscript", COMPONENT);
+    p.put(
+        "lib.kscript",
+        "export const start = 9\nexport struct Far { n: int = start, s: string }\nexport struct Sealed { p: private set int = 5 }\n",
+    );
+    let head = r#"import "./component.kscript" as component
+import "./lib.kscript" as lib
+const start = 1
+struct A { x: int = 1, y: int = 7 }
+struct B with [A] { x: int = 2 }
+struct D { x: int = 3 }
+struct E { x: int }
+"#;
+    let source = format!(
+        "{head}component Far with [lib.Far] {{ l: int = 1 }}
+component Near with [A, B] {{ l: int = 4 }}
+let far: Far = {{s: \"q\"}}
+echo far->toJson()
+let near: list<Near> = [{{}}, {{x: 5}}]
+echo near->toJson()
+"
+    );
+    let wanted = r#"{"l":1,"n":9,"s":"q"}
+[{"l":4,"x":2,"y":7},{"l":4,"x":5,"y":7}]"#;
+    assert_eq!(p.prints(&source), wanted);
+    for with in ["A, D", "A, E", "lib.Sealed"] {
+        let source = format!("{head}component C with [{with}] {{ l: int = 4 }}\nlet c: C = {{}}\n");
+        let wanted = ("KS_FIELD".into(), "{}".into());
+        assert_eq!(p.refused(&source), wanted, "{with}");
+    }
+}
+
+/// A label in a constant names the struct as its text would.
+#[test]
+fn a_union_label_may_be_a_constant() {
+    let p = Project::new("label");
+    let source = r#"const cat = "cat"
+struct Cat { kind: "cat", lives: int = 9 }
+struct Dog { kind: "dog", lives: int = 1 }
+type Pet = Cat | Dog
+let a: Pet = {kind: cat}
+echo a->toJson()
+let all: list<Pet> = [{kind: "dog"}, {kind: cat, lives: 3}]
+echo all->toJson()
+"#;
+    let wanted = "{\"kind\":\"cat\",\"lives\":9}\n[{\"kind\":\"dog\",\"lives\":1},{\"kind\":\"cat\",\"lives\":3}]";
+    assert_eq!(p.prints(source), wanted);
+}
+
+/// What the compiler tells a library about a field is not a literal in the
+/// source, so an absent key stays absent.
+#[test]
+fn a_map_the_compiler_makes_is_not_filled() {
+    let p = Project::new("made");
+    p.put(
+        "lib.kscript",
+        r#"export struct FieldType { name: string, nullable: bool, refinement: string?, default: any, unique?: bool = true }
+export struct Comp { members: int }
+export fn block(name: string): Comp => {members: 0}
+export fn field(self: Comp, name: string, type: FieldType): Comp {
+    echo "{name} {type.unique}"
+    return self
+}
+"#,
+    );
+    let source = "import \"./lib.kscript\" as lib\nlib Counter { likes: int = 4 }\n";
+    assert_eq!(p.prints(source), "likes null");
+}

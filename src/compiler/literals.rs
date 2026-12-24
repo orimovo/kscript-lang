@@ -13,6 +13,8 @@ impl<'a> Compiler<'a, '_> {
     /// `own` is false in a list or a branch, where the check that runs later
     /// refuses a private field even in the file that declares it.
     pub(super) fn literal(&self, e: &Expr, expected: &str, own: bool) -> Result<()> {
+        // A covered value is checked later too.
+        let own = own && !is_hidden(expected);
         let expected = expected.strip_prefix("hidden ").unwrap_or(expected);
         let expected = expected.trim_end_matches('?');
         match &e.kind {
@@ -32,6 +34,10 @@ impl<'a> Compiler<'a, '_> {
             E::Binary(a, op, b) if op == "??" => {
                 self.literal(a, expected, false)?;
                 self.literal(b, expected, false)
+            }
+            E::Catch(input, _, fallback) => {
+                self.literal(input, expected, false)?;
+                self.literal(fallback, expected, false)
             }
             E::List(items) => {
                 let Some(id) = item_rule(expected) else {
@@ -103,8 +109,12 @@ impl<'a> Compiler<'a, '_> {
     fn labelled<'r>(&'r self, union: &'r Rule, items: &[(String, Expr)]) -> Option<&'r str> {
         let label = union.text.first().filter(|_| union.base == UNION)?;
         let (_, value) = items.iter().find(|(key, _)| key == label)?;
-        let E::Str(text) = &value.kind else {
-            return None;
+        let constant = self.inline_constant(value);
+        let constant = constant.map(|index| &self.cx.constant_values[index].value);
+        let text = match (&value.kind, constant) {
+            (E::Str(text), _) => text.as_str(),
+            (_, Some(Val::Str(text))) => text,
+            _ => return None,
         };
         let rules = &self.cx.program.rules;
         let names = |kind: &&String| {
@@ -122,28 +132,8 @@ impl<'a> Compiler<'a, '_> {
         id: usize,
         written: &HashSet<&String>,
         own: bool,
-    ) -> Vec<(&'a String, usize, &'a Expr)> {
-        let base = self.cx.base_of(id);
-        let Some(decl) = self.cx.declarations.get(base) else {
-            return vec![];
-        };
-        let owner = self.cx.owner_of(base);
-        let made = self.cx.names[owner].get(decl.name.as_str()).copied();
-        let made = made.unwrap_or_default();
-        let mut found = vec![];
-        if let Some(i) = made.checked_sub(1) {
-            for (i, p) in self.cx.functions[i].1.params.iter().enumerate() {
-                let from = self.cx.default_owners.get(&(made, i));
-                let default = p.default.as_ref();
-                found.extend(default.map(|d| (&p.name, from.copied().unwrap_or(owner), d)));
-            }
-        }
-        // A component or a model keeps its defaults on its fields.
-        let children = exposure::declared(&self.cx.modules[owner], &decl.name);
-        for child in children.map_or(&[][..], |(_, _, children)| children) {
-            let default = child.args.first().filter(|_| child.property.is_some());
-            found.extend(default.map(|d| (&child.name, owner, &d.value)));
-        }
+    ) -> Vec<Filled<'a>> {
+        let mut found = self.defaults(self.cx.base_of(id));
         let fields = &self.cx.program.rules[id].fields;
         found.retain(|(name, _, default)| {
             let private = self.cx.private_field(id, name);
@@ -162,7 +152,57 @@ impl<'a> Compiler<'a, '_> {
         });
         found
     }
+
+    /// Every default of a declared record, composed ones included.
+    fn defaults(&self, id: usize) -> Vec<Filled<'a>> {
+        let Some(decl) = self.cx.declarations.get(id) else {
+            return vec![];
+        };
+        let owner = self.cx.owner_of(id);
+        let Some(&made) = self.cx.names[owner].get(decl.name.as_str()) else {
+            return vec![];
+        };
+        let f = self.cx.functions[made - 1].1;
+        let Some(S::Return(Some(result))) = f.body.first().map(|s| &s.kind) else {
+            return vec![];
+        };
+        match &result.kind {
+            // The constructor, whose literal has no key spans. Any other
+            // function may have the name of a struct without a constructor.
+            E::Map(items, keys) if items.len() != keys.len() => {
+                let params = f.params.iter().enumerate();
+                let default = |(i, p): (usize, &'a crate::syntax::Param)| {
+                    let from = self.cx.default_owners.get(&(made, i));
+                    Some((&p.name, *from.unwrap_or(&owner), p.default.as_ref()?))
+                };
+                params.filter_map(default).collect()
+            }
+            // A component or a model keeps its defaults on its fields.
+            E::Scope(_, _, children) => {
+                let own = children.iter().filter(|c| c.property.is_some());
+                let default =
+                    |c: &'a crate::syntax::Child| Some((&c.name, owner, &c.args.first()?.value));
+                let mut found: Vec<_> = own.clone().filter_map(default).collect();
+                let all = self.cx.traits(id, (0, 0)).unwrap_or_default();
+                for &t in &all {
+                    // Two composed structs that both have a field say nothing
+                    // about its default, unless one composes the other.
+                    let under = self.cx.traits(t, (0, 0)).unwrap_or_default();
+                    let has = |t: usize, name| self.cx.program.rules[t].fields.contains_key(name);
+                    found.extend(self.defaults(t).into_iter().filter(|(name, ..)| {
+                        let mut others = all.iter().filter(|o| **o != t && !under.contains(o));
+                        !own.clone().any(|c| c.name == **name) && !others.any(|&o| has(o, *name))
+                    }));
+                }
+                found
+            }
+            _ => vec![],
+        }
+    }
 }
+
+/// A field, the file that wrote its default and the default.
+type Filled<'a> = (&'a String, usize, &'a Expr);
 
 fn unknown_field<'a>(at: Span, key: &str, fields: impl Iterator<Item = &'a String>) -> Value {
     let mut message = "Unknown field".to_owned();
