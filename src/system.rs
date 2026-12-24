@@ -11,7 +11,7 @@ use std::{
     io::{self, Read, Seek, SeekFrom, Write},
     net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, OnceLock, mpsc},
+    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, mpsc},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -474,6 +474,10 @@ fn worker<T, E>(
             let short = crate::memory::waited();
             if failed && let Some(connection) = stream.filter(|c| c.http) {
                 self::failed(&connection.socket, short);
+                // A client that still sends its body would not see the reply.
+                if connection.unread {
+                    host.sockets.linger(connection.socket);
+                }
             }
             host.finish(failed);
             true
@@ -1171,10 +1175,18 @@ pub(crate) fn regular(meta: &fs::Metadata) -> bool {
 /// What is at a path itself, never where a link leads. `KS_FILE_MISSING` when
 /// the name is free.
 pub(crate) fn metadata(path: &Path) -> Checked<fs::Metadata> {
-    let meta = path.symlink_metadata().map_err(|e| match e.kind() {
-        io::ErrorKind::NotFound => MISSING,
-        _ => DENIED,
-    })?;
+    let look = || {
+        path.symlink_metadata().map_err(|e| match e.kind() {
+            io::ErrorKind::NotFound => MISSING,
+            _ => DENIED,
+        })
+    };
+    let mut meta = look()?;
+    // It can have two because it gets its name right now.
+    if meta.is_file() && !regular(&meta) {
+        drop(naming());
+        meta = look()?;
+    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -1246,6 +1258,12 @@ pub(crate) fn resolve(root: &Option<PathBuf>, name: &str, deadline: Instant) -> 
     Ok(path)
 }
 
+/// Held while a finished file has the host's name for it and its own.
+fn naming() -> MutexGuard<'static, ()> {
+    static NAMING: Mutex<()> = Mutex::new(());
+    NAMING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// A name of the host's own for a file that is not finished.
 pub(crate) fn temporary() -> String {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1272,11 +1290,13 @@ pub(crate) fn whole<T>(
     }
     let beside = path.with_file_name(temporary());
     let file = fs::File::create_new(&beside).map_err(|_| "KS_IO")?;
+    let mut _named = None;
     let done = write(&file).and_then(|value| {
         // Without this a power cut can keep the name and lose the contents.
         file.sync_all().map_err(|_| "KS_IO")?;
         check(deadline)?;
         drop(file);
+        _named = Some(naming());
         place(&beside, &path).map(|()| value)
     });
     match fs::remove_file(&beside) {

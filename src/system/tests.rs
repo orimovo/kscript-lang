@@ -777,6 +777,41 @@ fn a_new_file_has_its_name_only_when_it_is_whole() {
     assert_eq!(names(), ["late", "new", "sub"]);
 }
 
+/// Whoever looks for it in that moment finds nothing or all of it, and is
+/// never told that the program may not read it.
+#[test]
+fn a_file_that_gets_its_name_is_not_refused() {
+    let dir = Temp::new();
+    let root = Some(dir.0.clone());
+    let until = Instant::now() + Duration::from_secs(60);
+    let now = std::sync::atomic::AtomicUsize::new(0);
+    const FILES: usize = 200;
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                loop {
+                    let file = now.load(std::sync::atomic::Ordering::Relaxed);
+                    if file == FILES {
+                        break;
+                    }
+                    let found = existing(&root, &file.to_string(), until).map(drop);
+                    assert!(matches!(found, Ok(()) | Err(MISSING)), "{found:?}");
+                }
+            });
+        }
+        for file in 0..FILES {
+            whole(&root, &file.to_string(), until, |_| Ok(())).unwrap();
+            now.store(file + 1, std::sync::atomic::Ordering::Relaxed);
+        }
+    });
+    // One that has two names for good stays refused.
+    #[cfg(unix)]
+    {
+        fs::hard_link(dir.0.join("0"), dir.0.join("other")).unwrap();
+        assert_eq!(existing(&root, "0", until).map(drop), Err(DENIED));
+    }
+}
+
 #[test]
 fn a_form_is_read_and_saved_by_the_number_of_its_part() {
     let dir = Temp::new();
