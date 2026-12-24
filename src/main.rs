@@ -60,6 +60,7 @@ mod json;
 mod lsp;
 #[cfg(feature = "host")]
 mod make;
+mod mapped;
 mod maps;
 mod memory;
 mod migrate;

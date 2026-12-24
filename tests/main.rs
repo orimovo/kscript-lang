@@ -85,6 +85,7 @@ mod literal_defaults;
 mod lsp;
 mod make;
 mod managed_run;
+mod mapping_paths;
 mod match_coverage;
 mod mathlib;
 mod mcp;

@@ -5,10 +5,14 @@ use std::{fs::File, io::Read, path::Path};
 
 #[path = "syntax/derive.rs"]
 mod derive;
+#[path = "syntax/mapping.rs"]
+mod mapping;
 #[path = "syntax/rules.rs"]
 pub(crate) mod rules;
 #[path = "syntax/union.rs"]
 mod union;
+#[allow(unused_imports)] // The standalone formatter has no compiler.
+pub(crate) use mapping::{AT, JsonMapping, STEP};
 pub use rules::{Ask, StructRule};
 #[allow(unused_imports)] // The standalone formatter has no compiler.
 pub(crate) use union::{UNION, union_member};
@@ -193,16 +197,6 @@ pub struct Refinement {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Asks(Vec<Ask>);
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct JsonMapping {
-    pub target: (String, usize, usize),
-    pub keys: Vec<(String, String, usize, usize)>,
-    /// `strict`: unknown keys fail instead of being dropped.
-    pub strict: bool,
-    /// `...field`: the field that keeps unknown keys, with its span.
-    pub rest: Vec<(String, usize, usize)>,
-}
 
 impl Refinement {
     /// `ask` lines of a struct, for the body of a typed handler.
@@ -2723,7 +2717,7 @@ impl<'a> Parser<'a> {
                 if !top {
                     return Err(self.peek().error("Only allowed at top level"));
                 }
-                S::Type(self.json_mapping(false)?)
+                S::Type(mapping::declaration(self, false)?)
             }
             // `modifier` stays an ordinary name unless a declaration follows.
             "modifier" if self.add_on_declared(1) => {
@@ -2996,94 +2990,9 @@ impl<'a> Parser<'a> {
         }
         Ok(())
     }
-    /// Keys only: rules stay on the struct the mapping names.
-    fn json_mapping(&mut self, export: bool) -> Result<Refinement> {
-        self.bump();
-        let name = self.type_name()?;
-        self.need("for")?;
-        let word = self.peek();
-        let mut target = self.name()?;
-        if self.take(".") {
-            target = format!("{target}.{}", self.name()?);
-        }
-        let target = (target, word.start, self.end());
-        // `strict` is a word only here, between the type and its keys.
-        let strict = self.take("strict");
-        self.tokens[self.at].block = true;
-        self.need("{")?;
-        let (mut keys, mut rest) = (vec![], vec![]);
-        while !matches!(self.text(), "}" | "") {
-            self.tokens[self.at].statement = true;
-            let field = self.peek();
-            // `...field` lexes as `..` and an adjoining `.`.
-            if self.take("..") {
-                if self.text() != "." || self.peek().start != self.end() {
-                    return Err(field.error("Expected ...field"));
-                }
-                self.bump();
-                let label = self.name()?;
-                rest.push((label, field.start, self.end()));
-                if rest.len() > 1 {
-                    return Err(field.error("A mapping keeps unknown keys in one field"));
-                }
-                self.key_separator()?;
-                continue;
-            }
-            let label = self.name()?;
-            self.need(":")?;
-            let token = self.bump();
-            let key = match token.text.starts_with(['\'', '"']) {
-                true => self.string(token)?,
-                false => return Err(token.error("Expected a literal JSON key")),
-            };
-            let E::Str(key) = key else {
-                return Err(token.error("Expected a literal JSON key"));
-            };
-            if key.is_empty() || key.len() > 256 {
-                return Err(token.error("A JSON key holds 1 to 256 bytes"));
-            }
-            if keys.len() >= 256 {
-                return Err(field.error("Too many mapped fields"));
-            }
-            keys.push((label, key, field.start, token.end));
-            self.key_separator()?;
-        }
-        self.tokens[self.at].block = true;
-        self.need("}")?;
-        Ok(Refinement {
-            sealed: false,
-            export,
-            members: vec![],
-            optional: vec![],
-            name,
-            base: "json".into(),
-            min: None,
-            max: None,
-            one_of: false,
-            fold: 0,
-            with: vec![],
-            requires: vec![],
-            params: vec![],
-            contract: vec![],
-            pattern: None,
-            choices: vec![],
-            hidden: false,
-            private: vec![],
-            mapping: Some(Box::new(JsonMapping {
-                target,
-                keys,
-                strict,
-                rest,
-            })),
-            rules: vec![],
-            asked: None,
-            error: false,
-            spans: vec![],
-        })
-    }
     fn refinement(&mut self, export: bool) -> Result<Refinement> {
         if self.text() == "json" {
-            return self.json_mapping(export);
+            return mapping::declaration(self, export);
         }
         if self.text() == "error" {
             return self.error_declaration(export);

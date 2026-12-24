@@ -119,6 +119,7 @@ fn standalone_runtime_sources_match_the_stripped_files() {
         include_str!("gc.rs"),
         include_str!("refinement.rs"),
         include_str!("form.rs"),
+        include_str!("mapped.rs"),
         include_str!("runtime.rs"),
         include_str!("codec.rs"),
         include_str!("assign.rs"),
@@ -132,7 +133,7 @@ fn standalone_runtime_sources_match_the_stripped_files() {
     ]) {
         assert_eq!(*packed, crate::pack_codec::strip(file));
     }
-    assert_eq!(packed.len(), 17);
+    assert_eq!(packed.len(), 18);
 }
 
 /// The operations of service.rs.
@@ -189,6 +190,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         gc,
         refinement,
         form,
+        mapped,
         runtime,
         codec_source,
         assign,
@@ -199,8 +201,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         meter,
         cycle,
         standalone,
-    ] = <[&str; 17]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
-        .expect("seventeen packed runtime sources");
+    ] = <[&str; 18]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
+        .expect("eighteen packed runtime sources");
     // A function nothing calls is not written out. The others keep their
     // numbers, which a failure prints.
     let entered = program.reachable();
@@ -224,6 +226,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         ("gc", gc),
         ("refinement", refinement),
         ("form", form),
+        ("mapped", mapped),
         ("values", runtime_source(values)),
         ("runtime", runtime),
         ("words", words),

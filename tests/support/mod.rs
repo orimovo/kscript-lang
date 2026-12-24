@@ -13,6 +13,7 @@
 use std::{env, fs, path::Path, path::PathBuf};
 
 mod builder;
+pub mod program;
 #[allow(unused_imports)]
 pub use builder::{Catalogue, Package, stand_in};
 

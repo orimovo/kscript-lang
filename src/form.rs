@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 const DIGITS: usize = 15;
 
 /// `hidden T?` without its marks, and whether it takes null.
-fn bare(kind: &str) -> (&str, bool) {
+pub(crate) fn bare(kind: &str) -> (&str, bool) {
     let kind = kind.strip_prefix("hidden ").unwrap_or(kind);
     (kind.trim_end_matches('?'), kind.ends_with('?'))
 }

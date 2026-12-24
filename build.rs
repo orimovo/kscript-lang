@@ -171,6 +171,7 @@ fn main() {
             "src/gc.rs",
             "src/refinement.rs",
             "src/form.rs",
+            "src/mapped.rs",
             "src/runtime.rs",
             "src/codec.rs",
             "src/assign.rs",
