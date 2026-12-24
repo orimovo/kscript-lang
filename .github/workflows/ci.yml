@@ -4,6 +4,7 @@ on:
     branches: [main]
   pull_request:
   merge_group:
+  # The full run of a branch: gh workflow run ci.yml --ref BRANCH
   # compatibility-publish.yml starts this on its catalogue branch.
   workflow_dispatch:
   workflow_call:
@@ -26,33 +27,46 @@ jobs:
     outputs:
       os: ${{ steps.select.outputs.os }}
       catalogue: ${{ steps.select.outputs.catalogue }}
+      base: ${{ steps.select.outputs.base }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.candidate || github.sha }}
-          fetch-depth: 2
+          fetch-depth: ${{ github.event_name == 'workflow_dispatch' && '0' || '2' }}
           persist-credentials: false
       - id: select
-        # On a PR github.sha is the merge commit and its first parent is the base.
+        # On a PR github.sha is the merge commit: its first parent is the base and
+        # its second the branch. Only a PR into main that is behind main can get
+        # fewer platforms: the queue updates it, and that starts another run.
         # Mergify queue PRs (mergify/*) and non-PR events get every platform.
         env:
           EVENT: ${{ github.event_name }}
           HEAD_REF: ${{ github.head_ref }}
+          BASE_REF: ${{ github.base_ref }}
+          CANDIDATE: ${{ inputs.candidate }}
         run: |
+          set -euo pipefail
           full=1
-          if [ "$EVENT" = pull_request ]; then
+          if [ "$EVENT" = pull_request ] && [ "$BASE_REF" = main ]; then
             case "$HEAD_REF" in
               mergify/*) ;;
               *) full=0 ;;
             esac
           fi
           if [ "$full" = 0 ]; then
-            echo "os=$(python3 -B tools/ci_platforms.py --base HEAD^1 --head HEAD)" >> "$GITHUB_OUTPUT"
+            os=$(python3 -B tools/ci_platforms.py --base HEAD^1 --head HEAD --branch HEAD^2)
           else
-            echo "os=$(python3 -B tools/ci_platforms.py --full)" >> "$GITHUB_OUTPUT"
+            os=$(python3 -B tools/ci_platforms.py --full)
           fi
-          if git diff --quiet HEAD^1 HEAD -- catalogue.json; then changed=false; else changed=true; fi
-          echo "catalogue=$changed" >> "$GITHUB_OUTPUT"
+          # A run started by hand reports ci-ok on the branch's own commit, so it
+          # compares the whole branch with main, as a pull request's run does.
+          base=$(git rev-parse HEAD^1)
+          if [ "$EVENT" = workflow_dispatch ] && [ -z "$CANDIDATE" ]; then
+            fork=$(git merge-base origin/main HEAD)
+            [ "$fork" = "$(git rev-parse HEAD)" ] || base=$fork
+          fi
+          if git diff --quiet "$base" HEAD -- catalogue.json; then changed=false; else changed=true; fi
+          printf '%s\n' "os=$os" "base=$base" "catalogue=$changed" >> "$GITHUB_OUTPUT"
 
   # A new pin can break the site. A push to main builds it in docs.yml.
   site:
@@ -63,101 +77,15 @@ jobs:
       contents: read
     uses: ./.github/workflows/docs-site.yml
 
-  quick:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.candidate || github.sha }}
-          persist-credentials: false
-      - name: Keep framework packages and generated assets outside the compiler tree
-        run: test -z "$(git ls-files libraries '*.vsix' 'kscript-libraries-v*.json')"
-      - run: python3 -B tools/cut_release.py --current
-      - run: python3 -B tools/check.py
-      - name: Check the 110% source budget for comparable applications
-        run: python3 -B tools/conciseness.py --check --report target/conciseness-ci.md
-      - name: Save the example comparison including failures
-        if: always() && hashFiles('target/conciseness-ci.md') != ''
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        with:
-          name: example-comparison
-          path: target/conciseness-ci.md
-          if-no-files-found: error
-      - run: python3 -B benchmarks/application/test_run.py
-      - run: python3 -B benchmarks/application/run.py --verify benchmarks/application/report-a.json benchmarks/application/report-b.json
-      - run: python3 -B benchmarks/application/run.py --verify benchmarks/application/report-integrated-a.json benchmarks/application/report-integrated-b.json
-      - run: python3 -B -m unittest discover -s benchmarks -p test_agent.py
-      - run: python3 -B -m unittest discover -s benchmarks/build -p test_compare.py
-      - run: python3 -B -m unittest discover -s benchmarks/evaluation -p "test_*.py"
-
-  frontend:
+  # The checks, lint and Rust tests, which branch.yml also runs on every push.
+  tests:
     needs: platforms
-    env:
-      # The release named by catalogue.json, verified by tag and SHA-256.
-      KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
-      KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
-      # Debug builds of kscript skip rustc -O for the programs tests build,
-      # release candidates included. compatibility.yml runs them optimised nightly.
-      KSCRIPT_TEST_NO_OPT: '1'
-      # No debug info in test builds: panics keep file and line, and there is
-      # less to write and link. Debug assertions and overflow checks stay on.
-      CARGO_PROFILE_DEV_DEBUG: '0'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(needs.platforms.outputs.os) }}
-        # The tests are CPU-bound on the runner's 3 or 4 cores, so eight shards each
-        # run an eighth of every partitioned step. Together they run every test
-        # once; `count` deals them out in turn, which spreads the slow ones better
-        # than `hash`. Shard 1 also lints and shard 8 runs the unpartitioned steps.
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
-    # runner-warden (home-ci) when the repo variable for that OS is set, never for
-    # fork pull requests: their code always runs on GitHub's runners.
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS || matrix.os == 'macos-15' && vars.WARDEN_MACOS) || matrix.os }}
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ inputs.candidate || github.sha }}
-          persist-credentials: false
-      - if: runner.os == 'Linux'
-        run: rustup target add x86_64-unknown-linux-musl
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          cache-bin: 'false'
-          key: frontend
-          # All shards build the same test targets; one saves the shared cache.
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.shard == 1 }}
-      # After rust-cache: a partial cache restore empties target/.
-      - name: Fetch the catalogue named by catalogue.json
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/catalogue.py fetch --output target
-      - if: matrix.shard == 1
-        run: cargo fmt --all --check
-      - if: matrix.shard == 1
-        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-      - name: Install cargo-nextest by digest
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/nextest.py
-      # nextest runs the test binaries in parallel. There are no doctests.
-      - run: cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/8
-      - name: Run the catalogue tests offline with the stand-ins each test builds
-        shell: bash
-        run: |
-          unset KSCRIPT_CATALOG
-          cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/8 --features host,lsp,mcp,fmt,debug,ide,fast-build --test it -E 'test(/^(catalogue|projects|update|lsp|mcp|debug|commands)::/)'
-      # Every target, never a list of names, so a feature-gated test file cannot
-      # be left out. tools/check.py holds this step to that.
-      - env:
-          KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
-        run: cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/8 --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
-      - if: matrix.shard == 8
-        run: cargo nextest run --locked --features fmt --test it -E 'test(/^formatter::/)'
-      - if: matrix.shard == 8
-        run: cargo nextest run --locked --features parallel-exec,host --bin kscript --test it -E 'kind(bin) | test(/^(parallel|parallel_reads)::/)'
-      - if: matrix.shard == 8
-        run: cargo run --locked -- check examples/copy.kscript --json
-      - if: matrix.shard == 8
-        run: cargo run --locked -- run examples/email.kscript --json
+    uses: ./.github/workflows/tests.yml
+    with:
+      candidate: ${{ inputs.candidate }}
+      os: ${{ needs.platforms.outputs.os }}
+      shards: '[1, 2, 3, 4, 5, 6, 7, 8]'
+      of: 8
 
   # Release builds run beside the tests, not after them. The minimal CLI and the
   # developer tools are separate builds, so each has its own runner, and
@@ -539,6 +467,7 @@ jobs:
       - run: python3 -B tools/soak.py check target/release/kscript --only ${{ matrix.check }}
 
   profile:
+    needs: platforms
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -546,7 +475,8 @@ jobs:
         working-directory: candidate
     env:
       # The PR merge commit and its actual target use the same toolchain and fixtures.
-      BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || github.sha }}
+      # A run started by hand on a branch compares it with where it left main.
+      BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || inputs.candidate && github.sha || needs.platforms.outputs.base }}
       CANDIDATE: ${{ inputs.candidate || github.sha }}
       CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
       CARGO_PROFILE_RELEASE_STRIP: none
@@ -608,38 +538,34 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  required:
-    if: always()
-    needs: [platforms, quick, frontend, package, package-install, package-growth, package-attacks, package-linux-arm64, macos-binaries, package-macos, performance, soak, profile, site]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 2
-    steps:
-      - run: test "$PLATFORMS" = success && test "$QUICK" = success && test "$FRONTEND" = success && test "$PACKAGE" = success && test "$PACKAGE_INSTALL" = success && test "$PACKAGE_GROWTH" = success && test "$PACKAGE_ATTACKS" = success && [[ "$PACKAGE_LINUX_ARM64" =~ ^(success|skipped)$ ]] && [[ "$MACOS_BINARIES/$PACKAGE_MACOS" =~ ^(success/success|skipped/skipped)$ ]] && test "$PERFORMANCE" = success && test "$SOAK" = success && test "$PROFILE" = success && [[ "$SITE" =~ ^(success|skipped)$ ]]
-        env:
-          PLATFORMS: ${{ needs.platforms.result }}
-          PROFILE: ${{ needs.profile.result }}
-          SITE: ${{ needs.site.result }}
-          SOAK: ${{ needs.soak.result }}
-          PERFORMANCE: ${{ needs.performance.result }}
-          FRONTEND: ${{ needs.frontend.result }}
-          PACKAGE: ${{ needs.package.result }}
-          PACKAGE_INSTALL: ${{ needs.package-install.result }}
-          PACKAGE_GROWTH: ${{ needs.package-growth.result }}
-          PACKAGE_ATTACKS: ${{ needs.package-attacks.result }}
-          # These are skipped when a pull request needs Linux x64 only.
-          PACKAGE_LINUX_ARM64: ${{ needs.package-linux-arm64.result }}
-          MACOS_BINARIES: ${{ needs.macos-binaries.result }}
-          PACKAGE_MACOS: ${{ needs.package-macos.result }}
-          QUICK: ${{ needs.quick.result }}
-
+  # The one check the ruleset and the queue wait for. No other workflow may
+  # report this name (tools/check.py).
   ci-ok:
     if: always()
-    needs: [platforms, quick, frontend, package, package-install, package-growth, package-attacks, package-linux-arm64, macos-binaries, package-macos, performance, soak, profile, site]
+    needs: [platforms, tests, package, package-install, package-growth, package-attacks, package-linux-arm64, macos-binaries, package-macos, performance, soak, profile, site]
     permissions:
       actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
+      # The action below takes a skipped job for a pass. Here a job may be skipped
+      # only when `platforms` said that this commit does not need it.
+      - name: Refuse a job that was skipped without a reason
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          refused=$(jq -r --arg event "$EVENT" '
+            .platforms.outputs as $chosen
+            | (if ($chosen.os | fromjson | contains(["windows-2022", "macos-15"])) then []
+               else ["package-linux-arm64", "macos-binaries", "package-macos"] end) as $platforms
+            | (if $event == "push" or $chosen.catalogue == "false" then ["site"] else [] end) as $site
+            | to_entries[]
+            | select(.value.result != "success")
+            | select((.value.result == "skipped" and (.key | IN(($platforms + $site)[]))) | not)
+            | "::error::\(.key): \(.value.result)"' <<< "$NEEDS")
+          if [ -n "$refused" ]; then echo "$refused"; exit 1; fi
       - uses: orimovo/mergify-config/ci-ok@eed808d357fdbbe002093b094559f65c8a9fa9c0 # v1
         with:
           needs: ${{ toJSON(needs) }}

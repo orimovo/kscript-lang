@@ -87,6 +87,7 @@ pub(crate) fn scope_fields(args: &[Arg], brace: usize) -> Result<Vec<Child>> {
             method: None,
             action: false,
             computed: false,
+            look: false,
             modifiers: vec![],
             args: vec![],
             children: None,
@@ -354,6 +355,13 @@ impl Compiler<'_, '_> {
         let at = self.at;
         for child in children {
             self.at = (child.start, child.start + child.name.len());
+            if child.look {
+                return Err(err(
+                    "KS_SIGNATURE",
+                    self.at,
+                    "Only a component such as Card has a look",
+                ));
+            }
             if child.name == "#with" {
                 let own = children.iter().filter(|c| c.property.is_some());
                 let own: Vec<_> = own.map(|c| c.name.as_str()).collect();
@@ -3164,7 +3172,10 @@ impl Compiler<'_, '_> {
         self.lambda_depth += 1;
         self.expanding += 1;
         let caught = std::mem::take(&mut self.caught);
+        // Another call may give the same literals other types.
+        let checked = std::mem::take(&mut self.checked);
         self.handler_body(&f.body, ty.clone())?;
+        self.checked = checked;
         self.expanding -= 1;
         self.caught = caught;
         self.lambda_depth -= 1;

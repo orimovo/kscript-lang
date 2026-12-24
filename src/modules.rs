@@ -2901,8 +2901,14 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
     let declares = view_libraries(graph);
     let html: Vec<bool> = graph.iter().map(|m| exports_html(&m.stmts)).collect();
     let keys: Vec<Option<String>> = graph.iter().map(|m| form_key(&m.stmts)).collect();
+    let looks: Vec<Option<LookHook>> = graph.iter().map(|m| look_hook(&m.stmts)).collect();
     for module in graph {
         let imports = &module.imports;
+        let listed = module.stmts.iter().filter_map(|s| match &s.kind {
+            S::Import { names, .. } => Some(names),
+            _ => None,
+        });
+        let listed: Vec<String> = listed.flatten().map(|(name, ..)| name.clone()).collect();
         let mut lifted = vec![];
         let mut refused = None;
         let mut unknown = None;
@@ -3022,6 +3028,33 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                         unknown = unknown.or(Some((at, (c.start, c.end), code, message)));
                     }
                 }
+                for c in children.iter().filter(|c| c.look) {
+                    let hook = imports.get(&c.name).map(|&owner| looks[owner].as_ref());
+                    if let Some((code, message)) = look_error(c, children, hook) {
+                        let span = (c.start, c.start + c.name.len());
+                        unknown = unknown.or(Some((at, span, code, message)));
+                    } else if let Some(m) = children.iter().find(|m| {
+                        let name = &m.name;
+                        // A method with a type parameter is no handler.
+                        !m.look
+                            && m.method.as_ref().is_none_or(|f| f.generic.is_none())
+                            && (name == "this"
+                                || imports.contains_key(name)
+                                || listed.contains(name))
+                    }) {
+                        let message = "A look has this name already. Rename the member";
+                        let span = (m.start, m.start + m.name.len());
+                        unknown = unknown.or(Some((at, span, "KS_DUPLICATE", message)));
+                    } else if let Some(Some(hook)) = hook {
+                        let [inner, outer] = lower_look(name, c, children, &methods, hook);
+                        for mut f in [inner, outer] {
+                            f.export = shared.contains(name) && !f.name.contains('@');
+                            let (start, end) = (c.start, c.end);
+                            let kind = S::Fn(f);
+                            lifted.push((at, Stmt { kind, start, end }));
+                        }
+                    }
+                }
                 let fields: Vec<&str> = children
                     .iter()
                     .filter(|c| c.property.is_some())
@@ -3130,8 +3163,8 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 Some(rejection.span),
             ));
         }
-        // The library never learns of a computed value: it is not stored, and
-        // no page can ask for it.
+        // The library never learns of a computed value or a look: neither is
+        // stored, and no page can ask for it.
         for stmt in module.stmts.iter_mut() {
             let value = match &mut stmt.kind {
                 S::Expr(e) | S::Bind { value: e, .. } => e,
@@ -3149,11 +3182,16 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 }
                 _ => continue,
             };
-            if let E::Scope(target, _, children) = &mut value.kind
+            if let E::Scope(target, args, children) = &mut value.kind
                 && matches!(&target.kind, E::Name(alias)
                     if imports.get(alias).is_some_and(|&owner| open[owner] && typed[owner]))
             {
-                children.retain(|c| !c.computed);
+                // `component card` lifts nothing, so its look is an error.
+                let lifts = args
+                    .first()
+                    .and_then(syntax::Arg::implicit_name)
+                    .is_some_and(|name| name.starts_with(|c: char| c.is_ascii_uppercase()));
+                children.retain(|c| !(c.computed || c.look && lifts));
             }
         }
         // The checked view becomes the library's `view(self, source, refs)`
@@ -3787,6 +3825,151 @@ fn lower_computed(
     body.append(&mut f.body);
     f.body = body;
     Some(f)
+}
+
+/// The types a library's `look(value: T): R` takes and gives back, each with
+/// whether the library declares it.
+#[cfg(feature = "host")]
+type LookHook = [(String, bool); 2];
+
+/// The `look` a library exports to draw components. Its types are text or its
+/// own exported ones, so that the file with the component can name them.
+#[cfg(feature = "host")]
+fn look_hook(stmts: &[Stmt]) -> Option<LookHook> {
+    let own = |ty: &str| {
+        let declared = stmts
+            .iter()
+            .any(|s| matches!(&s.kind, S::Type(t) if t.export && t.name == ty));
+        (declared || ty == "string").then(|| (ty.to_owned(), declared))
+    };
+    stmts.iter().find_map(|s| match &s.kind {
+        S::Fn(f) if f.export && f.name == "look" && f.generic.is_none() => match &f.params[..] {
+            [value] if !value.optional && value.default.is_none() => {
+                Some([own(&value.ty)?, own(f.result.as_deref()?)?])
+            }
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+/// Why `look ui => ..` cannot draw. `hook` is None without an import `ui`, and
+/// Some(None) when that library draws no component.
+#[cfg(feature = "host")]
+fn look_error(
+    c: &syntax::Child,
+    children: &[syntax::Child],
+    hook: Option<Option<&LookHook>>,
+) -> Option<(&'static str, &'static str)> {
+    match hook {
+        None => {
+            return Some((
+                "KS_IMPORT",
+                "A look is named after the import that draws it, such as look ui",
+            ));
+        }
+        Some(None) => {
+            return Some((
+                "KS_SIGNATURE",
+                "This library draws no component. It exports no look(value: T): R",
+            ));
+        }
+        Some(Some(_)) => {}
+    }
+    let reserved = matches!(
+        c.name.as_str(),
+        "this" | "apply" | "view" | "dispatch" | "Action" | "Patch" | "Field"
+    );
+    // A field or method of that name would hide the library in the look.
+    let hidden = children.iter().filter(|other| other.name == c.name).count() > 1;
+    (reserved || hidden).then_some((
+        "KS_DUPLICATE",
+        "A component has one look for each library, and no member with its name",
+    ))
+}
+
+/// `Card.ui(this: Card): ui.Element`, which gives the library's `look` what
+/// the written body returns. The body sees each field, each computed value,
+/// and each method as a handler that returns the next state. A method with a
+/// type parameter is no handler.
+#[cfg(feature = "host")]
+fn lower_look(
+    name: &str,
+    c: &syntax::Child,
+    children: &[syntax::Child],
+    methods: &[&syntax::Child],
+    hook: &LookHook,
+) -> [syntax::Function; 2] {
+    use syntax::{Arg, E, Expr};
+    let (start, end) = (c.start, c.end);
+    let expr = |kind| Expr { kind, start, end };
+    let local = |text: &str| expr(E::Name(text.into()));
+    let call = |target: Expr, args: Vec<(Option<String>, Expr)>| {
+        let args = args.into_iter().map(|(label, value)| Arg {
+            label,
+            value,
+            start,
+            end,
+        });
+        expr(E::Call(Box::new(target), args.collect()))
+    };
+    let stmt = |kind| Stmt { kind, start, end };
+    let ty = |(ty, declared): &(String, bool)| match declared {
+        true => format!("{}.{ty}", c.name),
+        false => ty.clone(),
+    };
+    let function = |name: String, params, result: String, body| syntax::Function {
+        builder: None,
+        generic: None,
+        name,
+        export: false,
+        params,
+        result: Some(result),
+        body,
+    };
+    let mut body = component_locals(name, children, start, end);
+    for method in methods {
+        let Some(f) = method.method.as_ref().filter(|f| f.generic.is_none()) else {
+            continue;
+        };
+        // A handler takes the inputs that have no default of their own.
+        let params: Vec<_> = f
+            .params
+            .iter()
+            .filter(|p| !p.optional && p.default.is_none())
+            .cloned()
+            .collect();
+        let mut given = vec![(None, local("this"))];
+        given.extend(
+            params
+                .iter()
+                .map(|p| (Some(p.name.clone()), local(&p.name))),
+        );
+        let next = call(local(&format!("{name}.{}", method.name)), given);
+        let ret = vec![stmt(S::Return(Some(next)))];
+        let handler = function(String::new(), params, name.into(), ret);
+        // As for a computed value, its size is one call and not the look.
+        body.push(Stmt {
+            kind: S::Lambda(method.name.clone(), Box::new(handler)),
+            start,
+            end: start,
+        });
+    }
+    body.extend(c.body.clone().unwrap_or_default());
+    let this = || vec![component_param("this", name, start, end)];
+    let inner = format!("{name}.@look:{}", c.name);
+    let drawn = call(local(&inner), vec![(None, local("this"))]);
+    let hooked = expr(E::Property(
+        Box::new(local(&c.name)),
+        "look".into(),
+        false,
+        start,
+    ));
+    let ret = vec![stmt(S::Return(Some(call(hooked, vec![(None, drawn)]))))];
+    [
+        function(inner, this(), ty(&hook[0]), body),
+        function(format!("{name}.{}", c.name), this(), ty(&hook[1]), ret),
+    ]
 }
 
 /// Each field as a local, then each computed value as `caption()`. A local

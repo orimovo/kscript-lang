@@ -541,6 +541,9 @@ pub struct Child {
     pub action: bool,
     /// The method was written `computed name(..): T`: a derived read.
     pub computed: bool,
+    /// `look ui => ..`: how a component is drawn for the library imported
+    /// under this name. The body is in `body`.
+    pub look: bool,
     pub children: Option<Vec<Child>>,
     pub name: String,
     pub args: Vec<Arg>,
@@ -562,6 +565,7 @@ impl Child {
             method: None,
             action: false,
             computed: false,
+            look: false,
             children: None,
         }
     }
@@ -4639,6 +4643,11 @@ impl<'a> Parser<'a> {
         matches!(self.text(), "action" | "computed") && self.word_follows() && self.ahead(2) == "("
     }
 
+    /// `look ui =>` or `look ui {`, a word only here as well.
+    fn look_ahead(&self) -> bool {
+        self.text() == "look" && self.word_follows() && matches!(self.ahead(2), "=>" | "{")
+    }
+
     fn children(&mut self, typed: bool) -> Result<Vec<Child>> {
         self.enter()?;
         self.tokens[self.at].block = true;
@@ -4725,6 +4734,17 @@ impl<'a> Parser<'a> {
                     child.method = Some(Box::new(method));
                     child.action = action;
                     child.computed = computed;
+                    child
+                } else if typed && self.look_ahead() {
+                    self.bump();
+                    let start = self.peek().start;
+                    let mut child = Child::new(self.name()?, start, self.end());
+                    child.look = true;
+                    child.body = Some(if self.inline_arrow()? {
+                        self.returned_expression()?
+                    } else {
+                        self.block()?
+                    });
                     child
                 } else {
                     let mut child = Child::new(self.name()?, start, self.end());
