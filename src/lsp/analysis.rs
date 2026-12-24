@@ -2,12 +2,13 @@
 //! Definitions come from the parser, inferred types from the compiler. A use
 //! points at a declaration ID so two scopes can safely share a spelling.
 use super::{Document, Server, starts};
+use crate::json::json;
 use crate::{
     compiler,
     syntax::{self, Arg, E, Expr, S, Stmt},
     values::{FIELDS, TYPES},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{collections::HashMap, ops::Range, rc::Rc};
 
 pub(super) type Span = Range<usize>;

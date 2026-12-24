@@ -13,13 +13,15 @@
 
 use super::named::{Walk, declared};
 use super::{Graph, Module, at_span, error};
+use crate::json::json;
+use crate::maps::BTreeMap;
 use crate::{
     Result,
     naming::{Item, visit},
     syntax::{self, E, Names, S, Stmt},
 };
-use serde_json::{Value, json};
-use std::{collections::BTreeMap, path::Path};
+use serde_json::Value;
+use std::path::Path;
 
 /// A library a bundle offers under a name of its own.
 #[derive(Clone, Debug)]

@@ -1,6 +1,7 @@
 //! Answers a request of a test with the project's own program. It runs in a
 //! thread of its own, as a worker of `kscript serve` does, and is handed one
 //! end of a private connection for each request. Nothing listens.
+use crate::json::json;
 use crate::{
     Result, codes, compiler, diagnostic, modules,
     runtime::Output,
@@ -8,7 +9,7 @@ use crate::{
     test_runner::{PRINTED, end},
     values::Val,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,

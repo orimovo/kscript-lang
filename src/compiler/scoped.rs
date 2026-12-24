@@ -3332,7 +3332,7 @@ impl Context<'_> {
         }
         let bodies = self.bodies(sources);
         let mut implementations: HashMap<usize, Vec<usize>> = HashMap::new();
-        let mut invocations = BTreeMap::new();
+        let mut invocations = maps::BTreeMap::new();
         for &(module, body, spans) in &bodies {
             for (&op, &at) in body.ops.iter().zip(spans) {
                 match op {

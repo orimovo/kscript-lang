@@ -1,6 +1,7 @@
 // Revalidate the provider's data at the effect boundary, including hand-built setups.
+use crate::json::json;
 use crate::{Result, diagnostic, process, stdio};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},

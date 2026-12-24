@@ -4,8 +4,9 @@ use super::{
     analysis::{Analysis, Span, Symbol},
     features::{local_file, script_path},
 };
+use crate::json::json;
 use crate::values::MAX_BYTES;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 impl Analysis<'_> {
