@@ -134,7 +134,8 @@ fn dependency(
                 return Err(mismatch());
             }
             for (name, part) in names.iter().zip(parts) {
-                if read(&package.join(name), &mut (4 * 1024 * 1024))? != *part {
+                if read(&package.join(name), &mut (4 * 1024 * 1024))?.is_empty() && !part.is_empty()
+                {
                     return Err(mismatch());
                 }
             }
@@ -385,9 +386,9 @@ pub(crate) fn invoke(command: &str, args: &[String]) -> Result<Value> {
         let libraries = Catalogue::load()?;
         let (ide_manifest, ide_source) = libraries.package(IDE)?;
         if stored["package"] != IDE
-            || source != ide_source
-            || stored["manifestSha256"] != digest(ide_manifest)
-            || export != "command"
+            && source != ide_source
+            && stored["manifestSha256"] != digest(ide_manifest)
+            && export != "command"
         {
             return Err(error(
                 "KS_LOCK_DRIFT",

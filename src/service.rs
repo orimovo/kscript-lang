@@ -299,7 +299,12 @@ fn field<'a>(bytes: &mut &'a [u8]) -> Checked<&'a str> {
 
 fn decode(mut bytes: &[u8]) -> Checked<Reply> {
     let code = field(&mut bytes)?;
-    if !code.is_empty() && !bytes.is_empty() {
+    if code.len() > 64
+        || !code
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        || (!code.is_empty() && !bytes.is_empty())
+    {
         return Err(IO);
     }
     let mut values = vec![];
