@@ -14,7 +14,7 @@ pub fn checks(terms: &[String]) -> bool {
             term.as_bytes().first(),
             Some(b'.' | b'#' | b'%' | b'\'' | b'+' | b'-' | b'0')
                 | Some(b'!' | b'=' | b'<' | b'>' | b'&' | b'|' | b';')
-                | Some(b'?' | b',' | b'*')
+                | Some(b'?' | b',' | b'*' | b'~' | b'^')
         )
     }) && terms.last().is_none_or(|term| term == ";")
 }
@@ -54,6 +54,7 @@ mod tests {
         assert!(super::checks(&terms(&[
             ".a", "#1", "==", "?", "+", "*b", ",", "-", ";"
         ])));
+        assert!(super::checks(&terms(&["~a", "^b", ".a", ".b", "<", ";"])));
         for bad in [
             &["", ";"][..],
             &["\u{e9}", ";"],

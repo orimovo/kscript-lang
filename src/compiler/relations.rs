@@ -108,7 +108,7 @@ impl Context<'_> {
     }
 
     /// The relation fields of the model `record`.
-    fn relations(&self, record: usize) -> Vec<String> {
+    pub(super) fn relations(&self, record: usize) -> Vec<String> {
         let fields = &self.program.rules[record].fields;
         let held = fields
             .iter()
@@ -135,6 +135,42 @@ impl Context<'_> {
         }
         self.returned.push((record, copy));
         copy
+    }
+
+    /// The rule of `Paged<Self>` whose records of the model `record` follow
+    /// the rule `copy`, at every depth its fields hold one.
+    pub(super) fn returned_instance(&mut self, id: usize, record: usize, copy: usize) -> usize {
+        let view = records::View::Returned(record);
+        if let Some(&(.., made)) = self.views.iter().find(|v| (v.0, v.1) == (id, view)) {
+            return made;
+        }
+        // Reserve the ID first, so a field naming this instance again ends.
+        let made = self.program.rules.len();
+        self.program.rules.push(instances::placeholder());
+        self.views.push((id, view, made));
+        let mut rule = self.program.rules[id].clone();
+        for kind in rule.fields.values_mut() {
+            let Some(at) = kind.find('#') else {
+                continue;
+            };
+            let digits = &kind[at + 1..];
+            let end = digits.find(|c: char| !c.is_ascii_digit());
+            let digits = &digits[..end.unwrap_or(digits.len())];
+            let Ok(held) = digits.parse::<usize>() else {
+                continue;
+            };
+            let base = self.program.rules[held].base;
+            let to = if held == record {
+                copy
+            } else if self.instance_of.contains_key(&held) || matches!(base, "list" | UNION) {
+                self.returned_instance(held, record, copy)
+            } else {
+                continue;
+            };
+            kind.replace_range(at + 1..at + 1 + digits.len(), &to.to_string());
+        }
+        self.program.rules[made] = rule;
+        made
     }
 
     /// The rule of `list<Self>` whose items follow the rule `copy`.

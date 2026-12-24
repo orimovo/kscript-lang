@@ -198,13 +198,13 @@ fn self_forms_reject_wrong_fields_values_words_and_receivers() {
 #[test]
 fn model_fields_cannot_be_smuggled_rebound_or_ambiguous() {
     let p = Project::new("review");
-    // Only named model fields reach `values`; a built map never does.
+    // Fields written at the call reach `values`; a built map never does.
     p.reject(
         "let m: any = {id: 1, owner: \"a\", pages: 2}\necho Book->where(values: m)",
-        "KS_ARGUMENT",
-        "values: m",
+        "KS_TYPE",
+        "m",
     );
-    p.reject("echo Book->where({id: 1})", "KS_ARGUMENT", "{id: 1}");
+    p.reject("echo Book->where({colour: 1})", "KS_FIELD", "colour");
     // Reassignment drops the model instead of keeping a stale one.
     p.reject(
         "var q = Book\nq = model.block(name: \"x\", table: \"x\")\necho q->where(id: 1)",
@@ -307,5 +307,5 @@ fn self_refuses_a_record_with_a_field_missing_or_null() {
     refuse("Note->create(text: null, id: null)", "KS_TYPE", "null");
     refuse("Note->create(id: 1, text: 2)", "KS_TYPE", "2");
     refuse("Note->create(id: 1, text: null, x: 1)", "KS_LABEL", "x: 1");
-    refuse("Note->create({id: 1})", "KS_ARGUMENT", "{id: 1}");
+    refuse("Note->create({id: 1})", "KS_FIELD", "{id: 1}");
 }

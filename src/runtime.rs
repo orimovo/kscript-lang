@@ -514,10 +514,16 @@ fn cast_in(
     if let Some(inner) = ty.strip_prefix("hidden ") {
         return cast_in(value.reveal(), inner, rules, decode).map(Val::hide);
     }
-    match crate::refinement::rule_id(ty) {
-        Some(id) if decode => rules[id].decode(value, ty.ends_with('?'), rules),
-        Some(id) => rules[id].check(value, ty.ends_with('?'), false, rules),
-        None => value.coerce(ty.trim_end_matches('?')),
+    let plain = ty.trim_end_matches('?');
+    let item = plain.strip_suffix("[]");
+    match (crate::refinement::rule_id(ty), item) {
+        (Some(id), _) if decode => rules[id].decode(value, ty.ends_with('?'), rules),
+        (Some(id), _) => rules[id].check(value, ty.ends_with('?'), false, rules),
+        // A `hidden` list of a declared type names its items here.
+        (_, Some(item)) if crate::refinement::rule_id(item).is_some() => {
+            crate::refinement::Rule::list(item, value, rules, 0, decode)
+        }
+        _ => value.coerce(plain),
     }
 }
 pub fn choice(value: Val, expected: &str) -> Result<Val, String> {

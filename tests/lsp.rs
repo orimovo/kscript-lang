@@ -1450,6 +1450,70 @@ orm PostTag { id: orm.Id, post: Post.Id, tag: Tag.Id }";
         fs::remove_dir_all(root).unwrap();
     }
 
+    // Each word of `.books.notes` is a field of its own model, for hover,
+    // definition and rename. One from another file shows its type.
+    #[test]
+    fn a_relation_path_leads_to_each_models_field() {
+        use std::fs;
+        let (root, base) = block_workspace("relation-path");
+        let uri = format!("{base}/main.kscript");
+        fs::write(
+            root.join("orm.kscript"),
+            "export interface Relation { kind: string, by: string, to?: string, model?: Model, through?: Model }
+export interface FieldType { name: string, nullable: bool, refinement: string?, default: any, relation?: Relation }
+export type Id with [int] { min: 1 }
+export struct HasMany<T> { items: list<T>, loaded: bool = false }
+export struct ManyToMany<T> { items: list<T>, loaded: bool = false }
+export interface Model { table: string }
+export fn block(name: string): Model => {table: name}
+export fn field(self: Model, name: string, type: FieldType): Model => self
+export fn load(self: Model, relations: list<Self.Path>): Model => self",
+        )
+        .unwrap();
+        fs::write(
+            root.join("tags.kscript"),
+            "import './orm.kscript' as orm
+export orm Tag { id: orm.Id, marks: orm.HasMany<Mark> }
+export orm Mark { id: orm.Id, tag: Tag.Id }",
+        )
+        .unwrap();
+        let main = "import './orm.kscript' as orm
+import './tags.kscript' as tags
+orm User { id: orm.Id, books: orm.HasMany<Book> }
+orm Book { id: orm.Id, owner: User.Id, notes: orm.ManyToMany<tags.Tag> }
+let one = User->load([.books.notes.marks])
+fn two(): orm.Model => User()->load([.books])";
+        fs::write(root.join("main.kscript"), main).unwrap();
+        let mut c = Client::launch_with(&mut cli(), Some(&root));
+        if c.initialize()["workspaceSymbolProvider"] == true {
+            assert_eq!(c.open(&uri, main), json!([]));
+            let lines: Vec<_> = main.lines().collect();
+            let at = |line: usize, word: &str| lines[line].find(word).unwrap() as u32;
+            for (word, declared) in [("books", 2), ("notes", 3)] {
+                let place = point(&uri, 4, at(4, word) + 1);
+                let found = c.request("textDocument/definition", place.clone());
+                let start = at(declared, word);
+                let field = span(declared as u32, start, start + 5);
+                assert_eq!(found["range"], field, "{word} {found}");
+                assert!(c.request("textDocument/hover", place)["contents"].is_object());
+            }
+            let marks = c.request("textDocument/hover", point(&uri, 4, at(4, "marks") + 1));
+            assert_eq!(marks["range"], span(4, at(4, "marks"), at(4, "marks") + 5));
+            let text = marks["contents"]["value"].as_str().unwrap();
+            assert!(text.contains("HasMany<Mark>"), "{marks}");
+            let uses = c.request("textDocument/references", {
+                let mut place = point(&uri, 2, at(2, "books") + 1);
+                place["context"] = json!({"includeDeclaration": false});
+                place
+            });
+            assert_eq!(uses.as_array().map(Vec::len), Some(2), "{uses}");
+        } else {
+            assert!(!cfg!(feature = "ide"));
+        }
+        c.finish();
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn renamed_context_offers_a_fix_and_injectable_names_complete() {
         use std::fs;
