@@ -3476,10 +3476,6 @@ impl Context<'_> {
                 if self.application(module) || (right.held)(caller) || caller.host_adapter() {
                     continue;
                 }
-                // The owner of the program shows the window.
-                if right.name == "ask" && caller.program().is_some() {
-                    continue;
-                }
                 if !live.get_or_insert_with(|| self.live(&bodies)).contains(&id) {
                     continue;
                 }
@@ -3618,6 +3614,11 @@ impl Context<'_> {
                 };
                 self.check_grants(caller, owner, at).map_err(refuse)?;
                 for (right, needing) in RIGHTS.iter().zip(needed) {
+                    // A function of the package that shows the window does with
+                    // that window what the package decided, whoever calls it.
+                    if right.name == "ask" && self.modules[owner].program().is_some() {
+                        continue;
+                    }
                     if needing.contains(&id) && !(right.held)(invoker) {
                         return Err(refuse(right.refused(invoker, at)));
                     }
@@ -3666,7 +3667,8 @@ const RIGHTS: [Right; 4] = [
         name: "ask",
         // So could a window, which is also a question.
         calls: &["hostAsk", "hostAskHidden", "hostOwn", "hostOwnWait"],
-        held: |module| module.grants.asks(),
+        // The owner of the program shows the window.
+        held: |module| module.grants.asks() || module.program().is_some(),
         refused: "Only the application may ask the person who runs it, or open a window. Its manifest can allow a package to",
     },
     // Whoever may answer requests could send a visitor any file that the

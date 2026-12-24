@@ -41,6 +41,7 @@ const LIBRARY: &str = "
 export fn ask(fields: list<string>): any => hostOwn(fields)
 export fn wait(fields: list<string>): any => hostOwnWait(fields)
 export fn guard(call: function): any => hostGuard(call)
+export fn later(fields: list<string>): any => hostGuard(fn() => hostOwn(fields)).value
 export fn within(call: function): any => hostGuard(fn() => hostGuard(call))
 export fn free(call: function): any => call()
 ";
@@ -251,7 +252,7 @@ fn the_program_answers_with_values_or_a_code() {
         "let reply = desk.ask([\"say\", \"a\\nb\", \"\u{96ea}\"])
 echo reply.ok
 echo reply.values->toJson()
-let no = desk.ask([\"refuse\", \"input\"])
+let no = desk.later([\"refuse\", \"input\"])
 echo no.ok
 echo no.code",
     );
@@ -419,6 +420,34 @@ export fn query(text: string): string => first(fn(reply) => reply.values[0], hos
     );
     project.stops(&["--service", &service], "KS_GRANT");
     project.stops(&["--service", &service, "--service", &service], "KS_GRANT");
+}
+
+/// The window has functions of its own that ask its program. A library that
+/// calls functions, such as one for lists, needs no right because of them.
+#[test]
+fn a_library_that_calls_functions_works_beside_a_window() {
+    let project = Project::new(
+        "folds",
+        "import \"acme/folds\" as folds
+echo folds.sum([1, 2, 3], fn(n) => n * 2)
+echo desk.later([\"say\", \"window\"]).values[0]",
+    );
+    project.library(
+        "folds",
+        "acme/folds",
+        "export fn sum(all: list<int>, each: function): int {
+    var total = 0
+    for n in all { total += each(n) }
+    return total
+}
+",
+    );
+    project.manifest(json!({
+        "kscript/desktop": {"path": "desk"},
+        "acme/files": {"path": "files", "host": ["read", "edit"]},
+        "acme/folds": {"path": "folds"},
+    }));
+    project.prints(&["--service", &given()], &["12", "window"]);
 }
 
 #[test]
