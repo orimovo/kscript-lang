@@ -2025,6 +2025,10 @@ pub(crate) fn end(mut stream: &TcpStream) -> Checked<()> {
         .shutdown(std::net::Shutdown::Write)
         .map_err(|_| "KS_IO")?;
     stream.set_nonblocking(true).map_err(|_| "KS_IO")?;
+    // Hardly any client has sent more, so only those who did cost a large buffer.
+    if !matches!(stream.read(&mut [0; 64]), Ok(1..)) {
+        return Ok(());
+    }
     let mut scratch = [0u8; 4096];
     for _ in 0..FRAME / scratch.len() {
         match stream.read(&mut scratch) {

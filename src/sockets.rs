@@ -92,6 +92,8 @@ const PASS: Duration = Duration::from_millis(100);
 // How long the host may leave a client's bytes unread at no cost to it.
 const HELD: Duration = Duration::from_secs(30);
 const CHUNK: usize = 64 * 1024;
+// The most one read takes of a request.
+const PIECE: usize = 8 * 1024;
 const MAX_HEAD_BYTES: usize = 64 * 1024;
 const MAX_REFUSED: usize = 32;
 // Many systems let a process have 1024 descriptors. A reply can hold a file
@@ -546,6 +548,9 @@ struct Table {
     /// What ends a head. Only a blank line means HTTP.
     delimiter: Vec<u8>,
     heads: Vec<Head>,
+    /// What each read of a request goes through. Clearing one for every read
+    /// would cost more than most requests are long.
+    piece: Vec<u8>,
     ready: VecDeque<Ready>,
     parked: VecDeque<(TcpStream, IpAddr, Time)>,
     replies: Vec<Reply>,
@@ -1225,8 +1230,9 @@ impl Table {
             self.release_ip(head.ip);
             return (true, None);
         }
+        let mut buf = std::mem::take(&mut self.piece);
+        buf.resize(PIECE, 0);
         for _ in 0..4 {
-            let mut buf = [0u8; 8192];
             let left = head.left();
             if left == 0 {
                 verdict = Some(true);
@@ -1263,6 +1269,7 @@ impl Table {
                 break;
             }
         }
+        self.piece = buf;
         let Some(whole) = verdict else {
             return (active, Some(head));
         };
