@@ -129,6 +129,75 @@ fn a_side_is_evaluated_once_and_other_conditions_report_none() {
 }
 
 #[test]
+fn the_reason_of_a_failed_test_is_told() {
+    let p = Project::new();
+    let case = |body: &str| {
+        p.write(
+            "why.test.kscript",
+            &format!("fn testWhy() {{\n{body}\n}}\n"),
+        );
+        p.json(&["test", "why.test.kscript"])["result"]["cases"][0]["diagnostic"].clone()
+    };
+    let error = case("    throw TestFailure \"No currency\"");
+    assert_eq!(error["code"], "KS_THROW");
+    assert_eq!(error["message"], "No currency");
+    assert_eq!(error["span"]["line"], 2);
+    assert!(error.get("expected").is_none(), "{error}");
+    // Any type of failure has a reason, which may come from a value.
+    let error = case("    let row = 7\n    throw NoPrice \"Row {row}\"");
+    assert_eq!(error["message"], "Row 7");
+    // One line, bounded, and nothing that a terminal obeys.
+    let error = case("    throw TestFailure \"a\\nb\\u{1b}[31m\\u{202e}c\"");
+    assert_eq!(error["message"], "a b\u{fffd}[31m\u{fffd}c");
+    let error = case("    throw TestFailure \"é\"->repeat(3000)");
+    let told = error["message"].as_str().unwrap();
+    assert_eq!(told.chars().count(), 1001);
+    // The one that ended the test, not one that was caught before it.
+    let error = case(
+        "    try { throw A \"first\" } catch A => echo \"caught\"\n    try { throw B \"second\" } catch B as e { throw C \"third\" }",
+    );
+    assert_eq!(error["message"], "third");
+    let error =
+        case("    try { throw A \"first\" } catch A => echo \"caught\"\n    assert(1 == 2)");
+    assert_eq!(error["code"], "KS_ASSERT");
+    assert_ne!(error["message"], "first");
+    let out = p.output(&["test", "why.test.kscript", "--json"]);
+    assert_eq!(out.status.code(), Some(1));
+}
+
+#[test]
+fn a_test_failure_carries_both_values() {
+    let p = Project::new();
+    let case = |thrown: &str| {
+        p.write(
+            "both.test.kscript",
+            &format!(
+                "struct Login {{ key: hidden string }}\nfn equal(actual: any, expected: any) {{\n    if actual != expected => throw {thrown}\n}}\nfn testBoth() {{ equal(\"4\", 5) }}\nfn testHidden() {{ equal([Login(key: \"s3cr3t\")], null) }}\n"
+            ),
+        );
+        p.json(&["test", "both.test.kscript"])
+    };
+    let failure = "TestFailure(message: \"Not equal\", expected: expected, actual: actual)";
+    let report = case(failure);
+    let error = &report["result"]["cases"][0]["diagnostic"];
+    assert_eq!(error["message"], "Not equal");
+    assert_eq!(error["actual"], "\"4\"");
+    assert_eq!(error["expected"], "5");
+    let hidden = &report["result"]["cases"][1]["diagnostic"];
+    assert!(hidden["actual"].is_string(), "{report}");
+    assert!(!report.to_string().contains("s3cr3t"), "{report}");
+    // No other type, and no other field.
+    let report = case(&failure.replace("TestFailure", "Other"));
+    let error = &report["result"]["cases"][0]["diagnostic"];
+    assert_eq!(error["code"], "KS_THROW");
+    assert!(error.get("expected").is_none() && error.get("actual").is_none());
+    let report = case("TestFailure(message: \"Not equal\", token: actual)");
+    let error = &report["result"]["cases"][0]["diagnostic"];
+    assert_eq!(error["message"], "Not equal");
+    assert!(error.get("token").is_none(), "{error}");
+}
+
+#[test]
 fn a_long_side_is_cut() {
     let p = Project::new();
     p.write(

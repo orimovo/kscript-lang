@@ -41,6 +41,8 @@ error[KS_ASSERT]: Assertion failed
 | Both sides | For `assert(A op B)` with `==`, `!=`, `<`, `<=`, `>` or `>=`. Each side runs once. At most 2,000 characters a side |
 | A `hidden` value | Never shown |
 | Inside a package | The caret is on the line of your test. The place in the package comes second |
+| Your own reason | `throw TestFailure "No currency"` shows the text, on one line of at most 1,000 characters. So does any other `throw` that nothing caught |
+| Values in a `TestFailure` | Its fields `expected` and `actual` are shown like both sides. No other field, and no other type |
 | Output | Only of a failed case, and of a passed one in JSON as before. The last 64 KiB |
 
 ## What counts as a test
@@ -93,7 +95,7 @@ fn testHelpers() {
 }
 ```
 
-A failed helper throws `TestFailure`. The report shows your line that called it, and not yet the two values. See the [library reference](https://kscript.orimovo.co.uk/docs/lib/test/).
+A failed helper throws `TestFailure`. The report shows your line that called it and the reason. The helpers do not pass the two values yet, so use `assert(a == b)` when you want to see them. See the [library reference](https://kscript.orimovo.co.uk/docs/lib/test/).
 
 ## Test failures
 

@@ -392,6 +392,8 @@ impl Program {
             ($value:expr,$code:expr) => {{
                 let exception = $value;
                 let Some((depth, height, dest)) = guards.pop() else {
+                    #[cfg(feature = "testing")]
+                    crate::checked::threw(&exception);
                     return Err($code.into());
                 };
                 // The handler may re-enter a loop this exception interrupted.

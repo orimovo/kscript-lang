@@ -104,7 +104,7 @@ Proposed CLI contract, also available as read-only MCP queries and editor action
 
 **Status (17 December).** `kscript explain CODE` prints the title, the rule (`why`) and a fix (`help`) for every code, from the same offline registry ([codes.tsv](../src/codes.tsv)) that adds `title`, `why`, `help`, `explain` and a one-based `span` (line, column) to JSON diagnostics. A fault inside a package also carries `callSite`, the application's own call. Examples and migration notes per code are not written yet. A test fails when `src/` emits a code without an entry.
 | `kscript check --json` | Ordered diagnostics with stable IDs, source spans, related sites and safe edits |
-| `kscript test --json` | For each case the output, the code, the place and both sides of a failed comparison. Case IDs and a rerun command are planned |
+| `kscript test --json` | For each case the output, the code, the place, the reason of a `throw` and both sides of a failed comparison. Case IDs and a rerun command are planned |
 
 Keep human output readable. Version JSON schemas, define zero-based UTF-8 byte ranges with exclusive ends, include source hashes for edits and map to editor coordinates. Keep stdout machine-readable, stderr for progress and documented exit codes for success, invalid input and tool failure. Support bounded queries and pagination. Stale or mismatched catalogues must report version drift.
 

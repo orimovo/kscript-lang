@@ -24,15 +24,15 @@ A way round does not close a row (decided 24 December). When a library cannot do
 | [Web server and pages](http-web.md) | 134 | 50 | 71 | 13 | 0 | 25 |
 | [Components and styles](components-style.md) | 86 | 37 | 27 | 21 | 1 | 5 |
 | [Sign-in](auth.md) | 85 | 39 | 32 | 14 | 0 | 18 |
-| [Databases and search](data-search.md) | 131 | 48 | 76 | 7 | 0 | 19 |
+| [Databases and search](data-search.md) | 131 | 48 | 76 | 7 | 0 | 18 |
 | [Cache, queues and storage](cache-queue-storage.md) | 103 | 41 | 58 | 4 | 0 | 24 |
 | [Mail, AI and MCP](mail-ai-mcp.md) | 56 | 19 | 31 | 5 | 1 | 9 |
 | [Documents](documents.md) | 81 | 11 | 60 | 9 | 1 | 11 |
 | [Desktop](desktop.md) | 74 | 0 | 43 | 31 | 0 | 25 |
-| [Tests, debugging and errors](devtools.md) | 150 | 47 | 68 | 34 | 1 | 23 |
-| [Commands and projects](cli-projects.md) | 198 | 63 | 98 | 36 | 1 | 45 |
+| [Tests, debugging and errors](devtools.md) | 150 | 53 | 63 | 33 | 1 | 16 |
+| [Commands and projects](cli-projects.md) | 198 | 66 | 95 | 36 | 1 | 43 |
 | [Found at the end](critic.md) | 23 | 9 | 6 | 8 | 0 | 3 |
-| **Total** | **1627** | **627** | **754** | **238** | **8** | **265** |
+| **Total** | **1627** | **636** | **746** | **237** | **8** | **255** |
 
 Rows for dates, numbers and money, desktop windows, component looks and defaults in typed literals already include what merged on 24 December, after 0.16.0.
 
@@ -56,8 +56,6 @@ Rows for dates, numbers and money, desktop windows, component looks and defaults
 | A capital letter in `view`, `orm` and `policy` names is reported as a naming mistake | |
 | An uncaught `throw` does not show its message | 01-052 |
 | `kscript fmt` removes blank lines and joins wrapped lines | 14-091 |
-| A second script beside `main.kscript` fails with `KS_LOCK_DRIFT`, and the suggested fix breaks the first | 15-006 |
-| `kscript test` fails for root test files once `kscript.dev.lock` exists | 15-006 |
 | A nested function whose body is an html fence prints its slots as text | |
 | A failed `lib add` leaves the package folder behind and does not name the missing package | |
 | A misspelt error name passes `check`, and a 404 becomes a 500 | 17-004 |

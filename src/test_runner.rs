@@ -54,6 +54,7 @@ fn execute(graph: &[modules::Module]) -> Outcome {
         Err(error) => return error.into(),
     };
     crate::slots::clear();
+    crate::checked::thrown();
     let mut output = Output::held();
     let result = code.program.run_to(
         &mut output,
@@ -63,6 +64,19 @@ fn execute(graph: &[modules::Module]) -> Outcome {
     #[cfg(feature = "host")]
     crate::ahead::finish();
     let mut failure = result.err().map(|fault| code.diagnostic(fault));
+    if let (Some(e), Some(thrown)) = (&mut failure, crate::checked::thrown())
+        && e["code"] == "KS_THROW"
+    {
+        e["message"] = json!(thrown.message);
+        for (key, value) in [("expected", thrown.expected), ("actual", thrown.actual)] {
+            if let Some(value) = value {
+                e[key] = json!(value);
+            }
+        }
+        if thrown.failure {
+            e["help"] = json!("Fix the code, or what the test expects of it.");
+        }
+    }
     #[cfg(feature = "host")]
     let requests = {
         let (mut requests, broken) = crate::test_app::told();

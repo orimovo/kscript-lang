@@ -139,7 +139,9 @@ pub fn render(error: &Value) -> String {
             .unwrap_or_default()
     };
     let code = clean("code");
-    let head = if error["title"].is_string() {
+    // What a script itself says comes first.
+    let told = &*code == "KS_THROW" && error["message"] != "Execution failed";
+    let head = if error["title"].is_string() && !told {
         clean("title")
     } else {
         clean("message")
@@ -173,6 +175,7 @@ pub fn render(error: &Value) -> String {
     // Other codes name two types in fields of these names.
     let sides: &[_] = match &*code {
         "KS_ASSERT" => &[("left: ", "left"), ("right:", "right")],
+        "KS_THROW" => &[("expected:", "expected"), ("actual:  ", "actual")],
         _ => &[],
     };
     for (label, key) in sides {
