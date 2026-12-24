@@ -262,6 +262,51 @@ echo Entry->create(raw({{title: \"c\"}})) catch Type => err.code"
 }
 
 #[test]
+fn a_struct_given_to_create_may_lack_what_has_a_default() {
+    let open = MODELS.replace(", code: hidden string = \"c\"", "");
+    project().parity(
+        &format!(
+            "{open}
+struct Input {{ title: string, pages?: int, author_id: int, extra: string = \"never stored\" }}
+struct Full {{ title: string, pages: int, author_id: int, price: float?, genre: Genre, sold: bool }}
+fn title(fail: bool): string {{
+    if fail => throw Conflict \"no\"
+    return \"T\"
+}}
+let long: Input = {{title: \"T\", pages: 9, author_id: 3}}
+let short: Input = {{title: \"T\", author_id: 3}}
+echo Book->create(long)
+echo Book->create(short)
+echo Book->create(raw(4) == 4 ? long : short)
+echo Book->create(Full(title: \"F\", pages: 2, author_id: 1, price: 1.5, genre: Genre.story, sold: true))
+echo Book->create({{title: title(true), author_id: 1, price: null}}) catch Conflict => \"caught\"
+fn save(input: Input): string => Book->create(input) catch Type => \"refused\"
+echo save(short)
+echo save({{title: \"T\", pages: 1, author_id: 0}})
+",
+        ),
+        &["author_id:3 genre:novel pages:9 price:null sold:false title:T","author_id:3 genre:novel pages:1 price:null sold:false title:T","author_id:3 genre:novel pages:9 price:null sold:false title:T","author_id:1 genre:story pages:2 price:1.5 sold:true title:F","caught","author_id:3 genre:novel pages:1 price:null sold:false title:T","refused",],
+    );
+    for (source, text) in [
+        (
+            "struct Input { title: string }\nfn save(input: Input): string => Book->create(input)",
+            "input",
+        ),
+        (
+            "struct Input { title?: string, author_id: int }\nfn save(input: Input): string => Book->create(input)",
+            "input",
+        ),
+    ] {
+        project().refused(&format!("{MODELS}{source}"), "KS_FIELD", text);
+    }
+    // A default of a hidden field stays hidden.
+    let p = project();
+    p.main(&format!("{MODELS}struct Input {{ title: string, author_id: int }}\nlet input: Input = {{title: \"T\", author_id: 3}}\necho Book->create(input)"));
+    let (_, data) = p.invoke(&["run", "main.kscript"]);
+    assert_eq!(data["diagnostics"][0]["code"], "KS_HIDDEN", "{data}");
+}
+
+#[test]
 fn a_verb_without_its_import_names_the_library() {
     let p = project();
     p.put(

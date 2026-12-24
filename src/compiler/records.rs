@@ -424,6 +424,13 @@ impl Compiler<'_, '_> {
         {
             return Err(err("KS_TYPE", span(value), "Expected one record"));
         }
+        let mut actual = actual;
+        if view == self.cx.view(record, View::Fresh)
+            && form == View::New
+            && self.fill_new(record, view, &actual, span(value))?
+        {
+            actual = "map".into();
+        }
         let before = self.body.ops.len();
         self.cast(&actual, &expected, Some(value))?;
         if self.body.ops.len() == before || !matches!(self.body.ops.last(), Some(Op::Refine(..))) {
@@ -433,6 +440,61 @@ impl Compiler<'_, '_> {
         self.spans.pop();
         let (at, empty) = (span(value), false);
         self.check(Check { view, empty, at }, place)
+    }
+
+    /// With another struct's value on the stack for `Self.New`, put the default
+    /// or `null` under each field it may lack. One with neither is refused
+    /// here, as the value could never be saved.
+    fn fill_new(&mut self, record: usize, view: usize, actual: &str, at: Span) -> Result<bool> {
+        let Some(given) = rule_id(actual).map(|id| &self.cx.program.rules[id]) else {
+            return Ok(false);
+        };
+        if given.base != "map" || given.fields.is_empty() || self.same_model(actual, record) {
+            return Ok(false);
+        }
+        let has = |name: &String| given.fields.contains_key(name) && !given.optional.contains(name);
+        let rule = &self.cx.program.rules[view];
+        let lacks = |(name, _): &(&String, &String)| !has(name);
+        let lacking = rule.fields.iter().filter(lacks);
+        let mut lacking: Vec<_> = lacking.map(|(n, k)| (n.clone(), k.clone())).collect();
+        let written = rule.fields.keys().filter(|name| has(name)).collect();
+        let defaults = self.left_out(record, &written, true);
+        let filled = |name: &String| defaults.iter().find(|(n, ..)| *n == name).copied();
+        lacking.retain(|(name, _)| filled(name).is_some() || !rule.optional.contains(name));
+        let missing =
+            |(name, kind): &&(String, String)| filled(name).is_none() && !kind.ends_with('?');
+        if let Some((name, _)) = lacking.iter().find(missing) {
+            let text = format!("The value may lack {name}, which has no default. Name the fields");
+            return Err(err("KS_FIELD", at, &text));
+        }
+        if lacking.is_empty() {
+            return Ok(false);
+        }
+        let slot = self.slot()?;
+        self.emit(Op::Store(slot));
+        for (name, kind) in &lacking {
+            let key = self.key(name);
+            self.emit(Op::String(key));
+            match filled(name) {
+                Some((_, from, default)) => self.default_argument(from, kind, default)?,
+                None => {
+                    self.emit(Op::Null);
+                }
+            }
+        }
+        self.emit(Op::Map(lacking.len()));
+        self.emit(Op::Load(slot));
+        let merge = self.key("merge");
+        self.emit(Op::Method(merge, 1));
+        self.clear_from(slot);
+        self.live = slot;
+        Ok(true)
+    }
+
+    /// Whether a value of this type is the model's own record, or a view of it.
+    fn same_model(&self, actual: &str, record: usize) -> bool {
+        let own = |id: usize| self.cx.copies.get(&id).copied().unwrap_or(id);
+        rule_id(actual).is_some_and(|id| own(id) == own(record))
     }
 
     fn record_literal(
