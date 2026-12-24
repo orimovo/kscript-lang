@@ -182,8 +182,8 @@ fn redundant_types(module: &Module, found: &mut Vec<Value>) {
             continue;
         }
         let kept = label == "html"
-            && module.imports.contains_key("view")
-            && f.result.as_deref() != Some("view.Html");
+            && crate::modules::word(&module.imports, "view").is_some()
+            && !f.result.as_deref().is_some_and(crate::syntax::view_html);
         let message = if kept {
             "A declared type keeps this html fence as plain text. Remove the type for a view"
         } else {
@@ -265,7 +265,7 @@ pub(crate) fn visit<'a>(stmts: &'a [Stmt], f: &mut dyn FnMut(Item<'a>)) {
                 }
                 visit(a.body.as_deref().unwrap_or_default(), f)
             }
-            S::Return(None) | S::Break | S::Continue | S::Import { .. } => {}
+            S::Return(None) | S::Break | S::Continue | S::Import { .. } | S::Reexport { .. } => {}
         }
     }
 }

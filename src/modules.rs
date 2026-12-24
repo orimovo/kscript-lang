@@ -18,9 +18,12 @@ use std::{
 #[cfg(feature = "host")]
 mod grants;
 pub(crate) mod index;
+mod members;
 mod named;
 #[cfg(feature = "host")]
 use grants::Grants;
+use members::Loader;
+pub(crate) use members::{Member, word};
 
 #[derive(Debug)]
 #[cfg_attr(feature = "lsp", derive(Clone))]
@@ -44,6 +47,10 @@ pub struct Module {
     pub imports: BTreeMap<String, usize>,
     /// Each listed name and the alias of the import that lists it.
     pub(crate) named: BTreeMap<String, String>,
+    /// The libraries a bundle offers, by the name it gives each.
+    pub(crate) members: BTreeMap<String, Member>,
+    /// Where the file first names each member of a bundle, by its alias.
+    pub(crate) brought: BTreeMap<String, (usize, usize)>,
     pub stmts: Vec<Stmt>,
     // Statement offsets are relative to each part, not the package entry.
     part_starts: Vec<(usize, PathBuf)>,
@@ -59,6 +66,18 @@ impl Module {
     /// Whether a method lookup sees `name` through the import `alias`.
     pub(crate) fn exposes(&self, alias: &str, name: &str) -> bool {
         !syntax::is_hidden_alias(alias) || self.named.get(name).is_some_and(|a| a == alias)
+    }
+
+    /// The module and the rest of a name written after an import alias. The
+    /// alias of a bundle's member has a dot of its own, so the longest wins.
+    pub(crate) fn qualified<'a>(&self, name: &'a str) -> Option<(usize, &'a str)> {
+        let mut dots = name.rmatch_indices('.');
+        dots.find_map(|(at, _)| Some((*self.imports.get(&name[..at])?, &name[at + 1..])))
+    }
+
+    /// The identity of the package the file belongs to.
+    pub(crate) fn package(&self) -> Option<&str> {
+        self.manifest.as_ref()?["name"].as_str()
     }
 }
 
@@ -136,6 +155,23 @@ impl Module {
         }
     }
 
+    /// The rights that calls into `target` need and this package was not given,
+    /// as the application would write them.
+    pub(crate) fn lacks(&self, target: &Module) -> Vec<String> {
+        let mut lacking = self.grants.lacking(&target.grants);
+        let adapter = target.host_adapter() && !self.allows_adapter(target);
+        let service = adapter && target.package() == Some("kscript/service");
+        if service || target.service_access && !self.service_access {
+            lacking.push("service".into());
+        }
+        let listens = matches!(target.package(), Some("kscript/http" | "kscript/socket"));
+        if adapter && listens || target.listen_access && !self.listen_access {
+            lacking.push("listen".into());
+        }
+        lacking.dedup();
+        lacking
+    }
+
     /// The manifest gave this package the `listen` right or delegation.
     pub(crate) fn may_listen(&self) -> bool {
         self.listen_access || self.grants.listens()
@@ -157,6 +193,82 @@ impl Module {
                 .is_some_and(|name| reviewed(name, &self.source, m.get("parts")))
         })
     }
+}
+
+/// Only the application gives a right, so a library that lacks one is reported
+/// at the statement of the application that brings the library in: its import,
+/// or the first use of a bundle's member. The library's own place stays as
+/// `related`.
+#[cold]
+pub(crate) fn grant_site(modules: &[Module], e: Value) -> Value {
+    #[cfg(feature = "host")]
+    return grant_place(modules, &e).unwrap_or(e);
+    #[cfg(not(feature = "host"))]
+    {
+        let _ = modules;
+        e
+    }
+}
+
+#[cfg(feature = "host")]
+fn grant_place(modules: &[Module], e: &Value) -> Option<Value> {
+    let needs: Vec<&str> = e["needs"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    let package = e["package"].as_str()?;
+    // The nearest file of the application, breadth first.
+    let mut reached: BTreeMap<usize, (usize, &str)> = BTreeMap::new();
+    let mut queue: VecDeque<usize> = (0..modules.len()).filter(|&m| modules[m].local).collect();
+    let target = loop {
+        let id = queue.pop_front()?;
+        if !modules[id].local && modules[id].package() == Some(package) {
+            break id;
+        }
+        for (alias, &next) in &modules[id].imports {
+            if !modules[next].local && !reached.contains_key(&next) {
+                reached.insert(next, (id, alias));
+                queue.push_back(next);
+            }
+        }
+    };
+    let (mut from, mut alias) = reached[&target];
+    while !modules[from].local {
+        (from, alias) = reached[&from];
+    }
+    let module = &modules[from];
+    let import = |s: &Stmt| matches!(&s.kind, S::Import { alias: a, .. } if a == alias);
+    let (start, end) = match module.brought.get(alias) {
+        Some(at) => *at,
+        None => module
+            .stmts
+            .iter()
+            .find(|s| import(s))
+            .map(|s| (s.start, s.end))?,
+    };
+    let known = modules[target].grants.names();
+    let (own, host): (Vec<&str>, Vec<&str>) = needs
+        .iter()
+        .partition(|n| package.starts_with("kscript/") || !Grants::names_right(n));
+    let mut add: Vec<String> = own.iter().map(|n| format!("\"{n}\": true")).collect();
+    if !host.is_empty() {
+        let all: Vec<&str> = known.iter().map(String::as_str).chain(host).collect();
+        add.push(format!("\"host\": {}", json!(all)));
+    }
+    let mut e = e.clone();
+    e["related"] = json!([{"file": e["file"], "start": e["start"], "end": e["end"]}]);
+    e["file"] = json!(module.path.to_string_lossy());
+    e["start"] = json!(start);
+    e["end"] = json!(end);
+    if !needs.is_empty() {
+        e["help"] = json!(format!(
+            "{package} needs {}. To allow it, add {} to \"{package}\" in kscript.json and run kscript lock.",
+            needs.join(", "),
+            add.join(", ")
+        ));
+    }
+    Some(e)
 }
 
 /// The root manifest's HTTP policy as `key<TAB>value` lines. The manifest
@@ -526,7 +638,10 @@ pub(crate) fn memory_source(source: &str, test: bool) -> Result<Module> {
         return Err(error("KS_MODULE_LIMIT", "Module exceeds size limit"));
     }
     let stmts = syntax::parse_source(source, test)?;
-    if let Some(stmt) = stmts.iter().find(|s| matches!(s.kind, S::Import { .. })) {
+    if let Some(stmt) = stmts
+        .iter()
+        .find(|s| matches!(s.kind, S::Import { .. } | S::Reexport { .. }))
+    {
         return Err(syntax::diagnostic_at(
             "KS_IMPORT",
             "Imports are disabled for isolated sources",
@@ -560,6 +675,8 @@ pub(crate) fn memory_source(source: &str, test: bool) -> Result<Module> {
         source: source.into(),
         imports: BTreeMap::new(),
         named: BTreeMap::new(),
+        members: BTreeMap::new(),
+        brought: BTreeMap::new(),
         stmts,
     })
 }
@@ -627,6 +744,33 @@ pub(crate) fn catalogue_graph(
     Ok(modules)
 }
 
+/// The installed catalogue as the source of a bundle's members.
+#[cfg(feature = "docs")]
+struct Shelf<'a> {
+    catalogue: &'a crate::catalogue::Catalogue,
+    analysis: bool,
+    modules: &'a mut Vec<Module>,
+    seen: &'a mut BTreeMap<String, Option<usize>>,
+}
+
+#[cfg(feature = "docs")]
+impl Loader for Shelf<'_> {
+    fn modules(&mut self) -> &mut Vec<Module> {
+        self.modules
+    }
+    fn member(&mut self, owner: usize, name: &str, depth: usize) -> Result<usize> {
+        let id = self.modules[owner].members[name].id.clone();
+        catalogue_visit(
+            self.catalogue,
+            &id,
+            self.analysis,
+            depth,
+            self.modules,
+            self.seen,
+        )
+    }
+}
+
 #[cfg(feature = "docs")]
 fn catalogue_visit(
     catalogue: &crate::catalogue::Catalogue,
@@ -651,8 +795,7 @@ fn catalogue_visit(
     let path = PathBuf::from(format!("{folder}/src/index.kscript"));
     let mut stmts = syntax::parse_source(source, false).map_err(|e| at(e, &path, None))?;
     let mut part_starts = Vec::new();
-    #[cfg(feature = "lsp")]
-    let mut part_texts = Vec::new();
+    let mut contracts = Vec::new();
     let names = part_names(&manifest)?
         .into_iter()
         .map(str::to_owned)
@@ -675,8 +818,7 @@ fn catalogue_visit(
             }
             hashes.insert(part["src/".len()..].to_owned(), digest(text));
             part_starts.push((stmts.len(), file.clone()));
-            #[cfg(feature = "lsp")]
-            part_texts.push((file, text.to_owned()));
+            contracts.push((file, text.to_owned()));
             stmts.extend(declarations);
         }
         manifest["parts"] = json!(hashes);
@@ -685,12 +827,14 @@ fn catalogue_visit(
         .as_object()
         .map(|o| o.keys().cloned().collect::<BTreeSet<_>>())
         .unwrap_or_default();
+    let shared = |id: &str| dependencies.contains(id);
+    let members = members::offered(true, shared, &path, source, &stmts)?;
     let id = modules.len();
     seen.insert(name.to_owned(), None);
     modules.push(Module {
         path: path.clone(),
         #[cfg(feature = "lsp")]
-        parts: part_texts,
+        parts: contracts.clone(),
         manifest: Some(Rc::new(manifest)),
         local: false,
         #[cfg(feature = "lsp")]
@@ -699,6 +843,8 @@ fn catalogue_visit(
         source: source.to_owned(),
         imports: BTreeMap::new(),
         named: BTreeMap::new(),
+        members,
+        brought: BTreeMap::new(),
         listed: Vec::new(),
         stmts: Vec::new(),
         part_starts,
@@ -732,6 +878,13 @@ fn catalogue_visit(
             imports.insert(alias.clone(), target);
         }
     }
+    let mut shelf = Shelf {
+        catalogue,
+        analysis,
+        modules,
+        seen,
+    };
+    shelf.members(id, &path, &mut stmts, &mut imports, &contracts, depth)?;
     modules[id].imports = imports;
     modules[id].stmts = stmts;
     seen.insert(name.to_owned(), Some(id));
@@ -891,6 +1044,11 @@ struct Dependency {
 }
 
 impl Dependency {
+    /// Declared as `{"shared": true}`: the application chooses the package.
+    fn shared(&self) -> bool {
+        self.path.is_none() && self.tool_version.is_none()
+    }
+
     fn dev_only(&self) -> bool {
         self.labels
             .iter()
@@ -1662,7 +1820,7 @@ impl<'a> Graph<'a> {
         // A dev command may share another explicitly selected dev command.
         // Ordinary libraries cannot promote a dev-only identity to runtime.
         let nested = package.root != self.app.root;
-        let shared = nested && dep.path.is_none() && dep.tool_version.is_none();
+        let shared = nested && dep.shared();
         if dep.dev_only() && !self.dev {
             return Err(unavailable());
         }
@@ -1777,9 +1935,13 @@ impl<'a> Graph<'a> {
                 let declarations =
                     syntax::parse_source(text, false).map_err(|e| at(e, file, None))?;
                 if let Some(stmt) = code_in(&declarations) {
+                    let code = match stmt.kind {
+                        S::Reexport { .. } => "KS_REEXPORT",
+                        _ => "KS_MODULE_BODY",
+                    };
                     return Err(at(
                         error(
-                            "KS_MODULE_BODY",
+                            code,
                             "Contract files may only declare types, interfaces, enums and constants",
                         ),
                         file,
@@ -1792,6 +1954,10 @@ impl<'a> Graph<'a> {
             }
             Rc::make_mut(manifest.as_mut().unwrap())["parts"] = json!(hashes);
         }
+        let library = !std::ptr::eq(package, self.app) && path == package.entry;
+        let shared = |id: &str| package.dependencies.get(id).is_some_and(Dependency::shared);
+        let members = members::offered(library, shared, &path, &source, &stmts)?;
+        let contracts: Vec<_> = package.parts.iter().cloned().zip(parts.clone()).collect();
         // Only the precise package entry at the application's chosen local path
         // can hold a delegation. Never inherit it in a relative source file.
         let direct = package
@@ -1848,12 +2014,12 @@ impl<'a> Graph<'a> {
             source,
             imports: BTreeMap::new(),
             named: BTreeMap::new(),
+            members,
+            brought: BTreeMap::new(),
             stmts: Vec::new(),
         });
         let mut imports = BTreeMap::new();
         let mut targets = BTreeSet::new();
-        #[cfg(feature = "host")]
-        let mut block = false;
         for stmt in &stmts {
             let here = |e| at(e, &path, Some(stmt));
             match &stmt.kind {
@@ -1888,6 +2054,16 @@ impl<'a> Graph<'a> {
                     }
                     imports.insert(alias.clone(), target);
                 }
+                _ => {}
+            }
+        }
+        self.members(id, &path, &mut stmts, &mut imports, &contracts, depth)?;
+        #[cfg(feature = "host")]
+        let mut block = false;
+        for stmt in &stmts {
+            let here = |e| at(e, &path, Some(stmt));
+            match &stmt.kind {
+                S::Import { .. } | S::Reexport { .. } => {}
                 S::Fn(_) | S::Type(_) | S::AddOn(_) | S::Constant { .. } => {}
                 // A view that is not exported is still only a function.
                 S::Bind { value, .. } if views_block(value) => {}
@@ -3207,7 +3383,7 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
         }
         // The checked view becomes the library's `view(self, source, refs)`
         // hook. A view library with `Html` has compiled it to code instead.
-        let compiled = imports.get("view").is_some_and(|&owner| html[owner]);
+        let compiled = word(imports, "view").is_some_and(|(_, owner)| html[owner]);
         for (at, block) in &views {
             let at = *at;
             // The private factory of a `let` block holds a copy of the value.
@@ -3266,7 +3442,7 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
 /// into a function or `reject_stray_views` refuses.
 fn views_block(value: &syntax::Expr) -> bool {
     matches!(&value.kind, syntax::E::Scope(target, _, children)
-        if matches!(&target.kind, syntax::E::Name(n) if n == "view")
+        if matches!(&target.kind, syntax::E::Name(n) if n == "view" || n.ends_with(".view"))
             && children.iter().any(|c| c.name == "#html"))
 }
 
@@ -3334,9 +3510,12 @@ fn link_views(graph: &mut [Module]) -> Result<()> {
         let mut wrapped = vec![];
         let mut walk = named::Walk {
             named: &BTreeMap::new(),
+            members: None,
             clash: None,
             views: Some(Fences {
-                typed: imports.get("view").is_some_and(|&owner| html[owner]),
+                typed: word(imports, "view")
+                    .filter(|&(_, owner)| html[owner])
+                    .map(|(alias, _)| alias),
                 imports,
                 scope: vec![],
                 layout: None,
@@ -3485,8 +3664,8 @@ fn reject_stray_views(graph: &[Module]) -> Result<()> {
 /// value, may also use the names around it.
 struct Fences<'a> {
     imports: &'a BTreeMap<String, usize>,
-    /// The module imports a typed view library as `view`.
-    typed: bool,
+    /// The name of the typed view library: `view`, or `web.view`.
+    typed: Option<&'a str>,
     /// The names the function may use, innermost last.
     scope: Vec<String>,
     /// The layout of the last function lowered.
@@ -3505,18 +3684,23 @@ impl Fences<'_> {
         if self.imports.contains_key(label) || !["html", "css", "javascript"].contains(&label) {
             return;
         }
-        if label != "html" || !self.typed || f.result.as_deref().is_some_and(|t| t != "view.Html") {
+        let view = self
+            .typed
+            .filter(|_| label == "html")
+            .map(|alias| (alias, format!("{alias}.Html")))
+            .filter(|(_, ty)| f.result.as_ref().is_none_or(|t| t == ty));
+        let Some((alias, ty)) = view else {
             f.result.get_or_insert_with(|| "string".into());
             return;
-        }
+        };
         let slots: Vec<&str> = self.scope.iter().map(String::as_str).collect();
-        match crate::view_html::lower(body, from, &slots, None, "view", at) {
+        match crate::view_html::lower(body, from, &slots, None, alias, at) {
             Ok((body, layout, _)) => {
                 // The lowered markup replaces the fence, never a guard, an
                 // add-on or a local.
                 f.body.pop();
                 f.body.extend(body);
-                f.result = Some("view.Html".into());
+                f.result = Some(ty);
                 self.layout = layout;
             }
             Err(rejection) => {
@@ -4419,7 +4603,7 @@ fn view_plan(
     start: usize,
 ) -> std::result::Result<Option<ViewPlan>, crate::views::Rejection> {
     use syntax::{Arg, E, Expr};
-    let Some((alias, &owner)) = imports.get_key_value("view") else {
+    let Some((alias, owner)) = word(imports, "view") else {
         return Ok(None);
     };
     let Some(fence) = children.iter().find(|c| c.name == "#html") else {
@@ -5454,6 +5638,10 @@ fn lock_data(modules: &[Module]) -> Result<(Value, BTreeSet<String>)> {
         if !m.local {
             file["sha256"] = json!(digest(&m.source));
         }
+        if !m.members.is_empty() {
+            let offered = m.members.iter().map(|(name, member)| (name, &member.id));
+            file["exports"] = json!(offered.collect::<BTreeMap<_, _>>());
+        }
         files.insert(relative(&m.path)?, file);
     }
     let mut local = BTreeSet::new();
@@ -5783,10 +5971,18 @@ pub fn why(modules: &[Module], package: &str) -> Result<Value> {
     let mut chain = Vec::new();
     let mut to = found;
     while let Some(&(from, alias)) = parents.get(&to) {
-        chain.push(json!({
+        let mut edge = json!({
             "from":lock_path(root, &modules[from].path)?, "alias":alias,
             "to":lock_path(root, &modules[to].path)?, "package":name(&modules[to])
-        }));
+        });
+        // The bundle that offers a member. It is no importer of it.
+        let bundle = alias
+            .rsplit_once('.')
+            .and_then(|(bundle, _)| modules[from].imports.get(bundle));
+        if let Some(&bundle) = bundle {
+            edge["via"] = name(&modules[bundle]);
+        }
+        chain.push(edge);
         to = from;
     }
     chain.reverse();

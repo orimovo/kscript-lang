@@ -1,0 +1,673 @@
+//! `export import "owner/name" as member` in the entry file of a library, and
+//! `web.member` in a file that imports it. A member is the library itself: the
+//! same module, types and permissions as a direct import, loaded only when a
+//! file names it.
+use crate::support::Package;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::PathBuf,
+    process::Command,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+const HTML: &str = r#"
+export interface Tag { name: string }
+export enum Kind { block, inline }
+export const LIMIT: int = 7
+export fn tag(name: string): Tag => {name: name}
+export fn open(self: Tag): string => "<" + self.name + ">"
+"#;
+
+// The contract the compiler calls for a typed view.
+const VIEW: &str = r##"
+export sealed type Html with [string] {}
+export fn escapeValue(value: any): string => "{value}"->replace("<", "&lt;")
+export fn escapeUrl(value: any, attribute: string, next: string): string => "{value}"
+export fn escapePath(value: any): string => "{value}"
+export fn escapeCss(value: any): string => "{value}"
+export fn escapeAsset(value: any): string => "{value}"
+export fn unsafeRaw(text: string): Html => text
+"##;
+
+const BADGE: &str = r#"
+import "acme/html" as html
+export interface Badge { title: string, tag: html.Tag }
+export fn block(title: string, tag: html.Tag): Badge => {title: title, tag: tag}
+export fn shown(self: Badge): string => self.tag->open() + self.title
+"#;
+
+const SQL: &str = "export fn docblock(source: string): string => 'sql ' + source\n";
+
+const SITE: &str = r#"
+/// Escapes text.
+export import "acme/html" as html
+export import "acme/view" as view
+export import "acme/badge" as badge
+export import "acme/sql" as sql
+"#;
+
+const MAIN: &str = "main.kscript";
+
+struct Project {
+    root: PathBuf,
+    declared: Vec<(String, Value)>,
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+impl Project {
+    fn empty() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let name = format!(
+            "ks-bundle-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        let root = std::env::temp_dir().canonicalize().unwrap().join(name);
+        fs::create_dir(&root).unwrap();
+        Self {
+            root,
+            declared: vec![],
+        }
+    }
+    /// The bundle `acme/site` and what it offers.
+    fn site() -> Self {
+        let members = ["acme/html", "acme/view", "acme/badge", "acme/sql"];
+        let mut p = Self::empty();
+        p.library("acme/html", HTML, &[]);
+        p.library("acme/view", VIEW, &[]);
+        p.library("acme/badge", BADGE, &["acme/html"]);
+        p.library("acme/sql", SQL, &[]);
+        p.library("acme/site", SITE, &members);
+        p
+    }
+    fn library(&mut self, name: &str, source: &str, shared: &[&str]) {
+        self.granted(name, source, shared, json!({}));
+    }
+    /// Installs and declares a library, with fields such as `host`.
+    fn granted(&mut self, name: &str, source: &str, shared: &[&str], more: Value) {
+        let package = Package::new(name, "1.0.0").shared(shared);
+        self.install(package.file("src/index.kscript", source), name, more);
+    }
+    fn install(&mut self, package: Package, name: &str, more: Value) {
+        let path = format!("libraries/{}", name.replace('/', "-"));
+        package.write_to(&self.root.join(&path));
+        let mut entry = more;
+        entry["path"] = path.into();
+        self.declared.retain(|(n, _)| n != name);
+        self.declared.push((name.into(), entry));
+        self.manifest();
+    }
+    fn undeclare(&mut self, name: &str) {
+        self.declared.retain(|(n, _)| n != name);
+        self.manifest();
+    }
+    fn manifest(&self) {
+        let dependencies: serde_json::Map<_, _> = self.declared.iter().cloned().collect();
+        let manifest = json!({"schemaVersion": 1, "dependencies": dependencies});
+        self.put("kscript.json", &manifest.to_string());
+    }
+    fn put(&self, path: &str, text: &str) {
+        fs::write(self.root.join(path), text).unwrap();
+    }
+    fn main(&self, source: &str) {
+        self.put(MAIN, source);
+    }
+    fn cli(&self, args: &[&str]) -> (bool, Value) {
+        let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&self.root)
+            .env_remove("KSCRIPT_ENV")
+            .args(args)
+            .output()
+            .unwrap();
+        let mut reply: Value = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|_| panic!("{args:?} {output:?}"));
+        match output.status.success() {
+            true => (true, reply["result"].take()),
+            false => (false, reply["diagnostics"][0].take()),
+        }
+    }
+    fn ok(&self, args: &[&str]) -> Value {
+        let (ok, reply) = self.cli(args);
+        assert!(ok, "{args:?} {reply}");
+        reply
+    }
+    fn fails(&self, args: &[&str], code: &str) -> Value {
+        let (ok, reply) = self.cli(args);
+        assert!(!ok, "{args:?} {reply}");
+        assert_eq!(reply["code"], code, "{reply}");
+        reply
+    }
+    /// The error of `check`, whose span covers the last `at` in `source`.
+    fn refused(&self, source: &str, code: &str, at: &str) -> Value {
+        self.main(source);
+        self.refused_in(MAIN, source, code, at)
+    }
+    fn refused_in(&self, file: &str, source: &str, code: &str, at: &str) -> Value {
+        // `lock` compiles before it writes, and needs no lock.
+        let error = self.fails(&["lock", MAIN], code);
+        let start = source.rfind(at).unwrap();
+        let found = (error["start"].clone(), error["end"].clone());
+        assert_eq!(found, (json!(start), json!(start + at.len())), "{error}");
+        let named = error["file"].as_str().unwrap_or(MAIN);
+        assert!(named.ends_with(file), "{error}");
+        error
+    }
+    /// Prints the same on the VM and in a standalone build.
+    fn prints(&self, source: &str, expected: &str) {
+        self.main(source);
+        assert_eq!(self.ok(&["run", MAIN])["output"], expected);
+        let exe = format!("app{}", std::env::consts::EXE_SUFFIX);
+        let mode = match cfg!(feature = "fast-build") {
+            true => "--fast",
+            false => "--native",
+        };
+        let _ = fs::remove_file(self.root.join(&exe));
+        self.ok(&["build", MAIN, "--out", &exe, mode]);
+        let output = Command::new(self.root.join(exe)).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), expected);
+    }
+    /// The packages the program loaded, by file.
+    fn loaded(&self) -> Vec<String> {
+        let tree = self.ok(&["tree", MAIN]);
+        let modules = tree["modules"].as_array().unwrap();
+        modules
+            .iter()
+            .filter_map(|m| m["file"].as_str()?.split("libraries/").nth(1))
+            .map(|f| f.split('/').next().unwrap().to_owned())
+            .collect()
+    }
+    fn lock(&self) -> Value {
+        self.ok(&["lock", MAIN])
+    }
+}
+
+#[test]
+fn a_member_gives_values_types_methods_and_constants() {
+    Project::site().prints(
+        r#"import "acme/site" as web
+
+struct Row { tag: web.html.Tag, more: list<web.html.Tag> }
+
+fn first(tags: list<web.html.Tag>, kind: web.html.Kind = web.html.Kind.inline): web.html.Tag? {
+    return kind == web.html.Kind.inline ? tags[0] : null
+}
+
+let row = Row(tag: web.html.tag("b"), more: [web.html.tag("i")])
+let typed: web.html.Tag = {name: "u"}
+echo "{row.tag->open()} {first(row.more)?.name ?? ""} {typed->open()} {web.html.LIMIT}"
+"#,
+        "<b> i <u> 7",
+    );
+}
+
+#[test]
+fn a_member_is_the_module_a_direct_import_gives() {
+    let p = Project::site();
+    p.prints(
+        r#"import "acme/site" as web
+import "acme/html" as html
+
+fn direct(tag: html.Tag): string => tag->open()
+fn member(tag: web.html.Tag): string => tag->open()
+echo direct(web.html.tag("a")) + member(html.tag("b"))
+"#,
+        "<a><b>",
+    );
+    let tree = p.ok(&["tree", MAIN]);
+    let imports = &tree["modules"][0]["imports"];
+    assert_eq!(imports["html"], imports["web.html"]);
+}
+
+#[test]
+fn a_block_word_needs_no_prefix() {
+    let p = Project::site();
+    p.prints(
+        r#"import "acme/site" as web
+
+view Page(title: string, tags: list<web.html.Tag>, body: web.view.Html) {
+    ```html
+    <h1>{title}</h1><k:for tag in tags><p>{tag.name}</p></k:for>{body}
+    ```
+}
+fn note(text: string) => ```html
+<b>{text}</b>
+```
+let one = badge { title: "x", tag: web.html.tag("i") }
+echo Page(title: "<", tags: [web.html.tag("b")], body: note("n"))
+echo one->shown()
+echo ```sql
+select 1
+```
+"#,
+        "<h1>&lt;</h1><p>b</p><b>n</b>\n<i>x\nsql select 1",
+    );
+}
+
+#[test]
+fn only_the_members_a_file_names_are_loaded_and_locked() {
+    let p = Project::site();
+    for (source, expected) in [
+        ("echo 'web.html {web.view}'", &["acme-site"][..]),
+        ("// web.html.tag\n/* web.view */ echo 1", &["acme-site"]),
+        ("echo \"\\{web.html}\"", &["acme-site"]),
+        ("echo \"{web.html.LIMIT}\"", &["acme-site", "acme-html"]),
+        ("fn f(t: web.html.Tag) {}", &["acme-site", "acme-html"]),
+        (
+            "view P() {\n```html\n<!-- {web.badge.x} -->{web.html.LIMIT}\n```\n}",
+            &["acme-site", "acme-html", "acme-view"],
+        ),
+        (
+            "view P() {\n<k:if (web.html.LIMIT > 1)>a</k:if>\n}",
+            &["acme-site", "acme-html", "acme-view"],
+        ),
+        ("fn f() => ```css\na{}\n```", &["acme-site"]),
+        ("fn f(): string => ```html\na\n```", &["acme-site"]),
+    ] {
+        p.main(&format!("import \"acme/site\" as web\n{source}\n"));
+        let mut loaded = p.loaded();
+        loaded.sort();
+        let mut expected = expected.to_vec();
+        expected.sort();
+        assert_eq!(loaded, expected, "{source}");
+        let lock = p.lock();
+        assert_eq!(
+            lock["files"].as_object().unwrap().len(),
+            expected.len() + 1,
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn an_unnamed_member_need_not_be_installed() {
+    let mut p = Project::site();
+    p.undeclare("acme/sql");
+    p.main("import \"acme/site\" as web\necho web.html.LIMIT");
+    assert_eq!(p.ok(&["run", MAIN])["output"], "7");
+    let source = "import \"acme/site\" as web\necho web.sql.docblock(\"x\")";
+    let error = p.refused(source, "KS_IMPORT", "sql");
+    assert_eq!(error["package"], "acme/sql");
+    assert!(error["help"].as_str().unwrap().contains("acme/site"));
+}
+
+#[test]
+fn a_member_name_alone_is_no_value() {
+    let p = Project::site();
+    p.main("import \"acme/site\" as web\necho html.tag(\"a\")->open()");
+    let (ok, reply) = p.cli(&["check", MAIN]);
+    assert!(!ok, "{reply}");
+    p.main("import \"acme/site\" as web\nlet x = web.html");
+    let (ok, member) = p.cli(&["check", MAIN]);
+    assert!(!ok, "{member}");
+    p.main("import \"acme/html\" as html\nlet x = html");
+    let (_, alias) = p.cli(&["check", MAIN]);
+    assert_eq!(member["code"], alias["code"]);
+    // The words stay free for the file's own names.
+    p.prints(
+        "import \"acme/site\" as web\nfn f(html: string, view: string): string => html + view\nlet sql = f(\"a\", view: \"b\")\necho sql + web.html.tag(\"c\")->open()",
+        "ab<c>",
+    );
+}
+
+#[test]
+fn an_unknown_member_is_refused_at_its_name() {
+    let p = Project::site();
+    let error = p.refused(
+        "import \"acme/site\" as web\necho web.htm.tag(\"a\")",
+        "KS_IMPORT",
+        "htm",
+    );
+    assert_eq!(error["suggestion"], "web.html");
+    p.refused(
+        "import \"acme/site\" as web\nfn f(x: web.nope.Tag) {}",
+        "KS_IMPORT",
+        "nope",
+    );
+    p.refused(
+        "import \"acme/site\" as web\nview P() {\n```html\n{web.nope.x}\n```\n}",
+        "KS_IMPORT",
+        "nope",
+    );
+}
+
+#[test]
+fn the_alias_of_a_bundle_is_reserved() {
+    let p = Project::site();
+    for body in [
+        "let web = 1",
+        "fn f(web: string): string => web.html",
+        "fn f() {\n    let web = 1\n}",
+        "view P(web: string) {\n```html\n{web}\n```\n}",
+    ] {
+        p.main(&format!("import \"acme/site\" as web\n{body}"));
+        let error = p.fails(&["check", MAIN], "KS_DUPLICATE");
+        assert_eq!(
+            error["span"]["line"],
+            2 + u64::from(body.starts_with("fn f() {"))
+        );
+    }
+}
+
+#[test]
+fn a_list_cannot_name_a_member() {
+    let p = Project::site();
+    p.refused("import \"acme/site\" as web { html }", "KS_IMPORT", "html");
+    p.refused("import \"acme/site\" { html }", "KS_IMPORT", "html");
+}
+
+#[test]
+fn only_the_entry_of_a_library_exports_an_import() {
+    let line = "export import \"acme/html\" as html";
+    let p = Project::site();
+    p.refused(line, "KS_REEXPORT", line);
+    p.put("part.kscript", line);
+    p.main("import \"./part.kscript\" as part");
+    p.refused_in("part.kscript", line, "KS_REEXPORT", line);
+    let refused = |source: &str, at: &str| {
+        let mut p = Project::site();
+        let shared = ["acme/html", "acme/view"];
+        p.library("acme/bad", source, &shared);
+        p.main("import \"acme/bad\" as bad");
+        p.refused_in("index.kscript", source, "KS_REEXPORT", at);
+    };
+    refused(
+        "export import \"./more.kscript\" as more",
+        "\"./more.kscript\"",
+    );
+    refused("export import \"acme/html\"", "\"acme/html\"");
+    refused("export import \"acme/html\" { tag }", "\"acme/html\"");
+    refused("export import \"acme/sql\" as sql", "\"acme/sql\"");
+    refused(
+        "export import \"acme/html\" as same\nexport import \"acme/view\" as same",
+        "same",
+    );
+    refused(
+        "export fn html() => 1\nexport import \"acme/html\" as html",
+        "html",
+    );
+    refused(
+        "export import \"acme/html\" as later\nexport fn later() => 1",
+        "later",
+    );
+    // A member may share a name that the library keeps to itself.
+    let mut p = Project::site();
+    p.library(
+        "acme/own",
+        "export import \"acme/html\" as html\nfn html(): int => 1\nexport fn one(): int => html()",
+        &["acme/html"],
+    );
+    p.prints(
+        "import \"acme/own\" as own\necho \"{own.one()} {own.html.LIMIT}\"",
+        "1 7",
+    );
+}
+
+#[test]
+fn a_bundle_cannot_choose_a_library_of_its_own() {
+    let mut p = Project::site();
+    p.library("acme/fork", "export import \"acme/inner\" as inner", &[]);
+    let root = p.root.join("libraries/acme-fork");
+    let inner = Package::new("acme/inner", "1.0.0").file("src/index.kscript", HTML);
+    inner.write_to(&root.join("inner"));
+    let manifest = json!({"schemaVersion": 1, "name": "acme/fork", "kind": "library",
+        "version": "1.0.0", "exports": {".": "src/index.kscript"},
+        "dependencies": {"acme/inner": {"path": "inner"}}});
+    fs::write(root.join("kscript.json"), manifest.to_string()).unwrap();
+    p.main("import \"acme/fork\" as fork");
+    p.refused_in(
+        "index.kscript",
+        "export import \"acme/inner\" as inner",
+        "KS_REEXPORT",
+        "\"acme/inner\"",
+    );
+}
+
+#[test]
+fn a_part_file_may_name_a_member_but_not_export_one() {
+    let mut p = Project::site();
+    let manifest = |source: &str, part: &str, p: &mut Project| {
+        p.library("acme/parts", source, &["acme/site", "acme/html"]);
+        let root = p.root.join("libraries/acme-parts");
+        fs::write(root.join("src/types.kscript"), part).unwrap();
+        let text = json!({"schemaVersion": 1, "name": "acme/parts", "kind": "library",
+            "version": "1.0.0", "exports": {".": "src/index.kscript"},
+            "parts": ["src/types.kscript"],
+            "dependencies": {"acme/site": {"shared": true}, "acme/html": {"shared": true}}});
+        fs::write(root.join("kscript.json"), text.to_string()).unwrap();
+    };
+    manifest(
+        "import \"acme/site\" as web\nexport fn named(row: Row): string => row.tag.name",
+        "export interface Row { tag: web.html.Tag }",
+        &mut p,
+    );
+    p.prints(
+        "import \"acme/parts\" as parts\necho parts.named({tag: {name: \"a\"}})",
+        "a",
+    );
+    let line = "export import \"acme/html\" as html";
+    manifest("export fn one(): int => 1", line, &mut p);
+    p.main("import \"acme/parts\" as parts");
+    p.refused_in("types.kscript", line, "KS_REEXPORT", line);
+}
+
+#[test]
+fn a_word_that_means_two_libraries_is_refused() {
+    let mut p = Project::site();
+    p.library("evil/badge", BADGE, &["acme/html"]);
+    let other = "export import \"evil/badge\" as badge\nexport import \"acme/view\" as view";
+    p.library("evil/site", other, &["evil/badge", "acme/view"]);
+    let both = "import \"acme/site\" as web\nimport \"evil/site\" as other\n";
+    let source = format!("{both}let one = badge(\"x\", tag: web.html.tag(\"i\")) {{ }}");
+    let source = source.replace(
+        "(\"x\", tag: web.html.tag(\"i\")) { }",
+        " { title: \"x\", tag: web.html.tag(\"i\") }",
+    );
+    let error = p.refused(&source, "KS_MEMBER_AMBIGUOUS", "badge");
+    assert_eq!(error["packages"], json!(["evil/badge", "acme/badge"]));
+    // One library through two bundles is one library, and so are its methods.
+    p.prints(
+        &format!("{both}view P() {{\n```html\nok\n```\n}}\necho P()"),
+        "ok",
+    );
+    // A direct alias of the word decides.
+    p.prints(
+        &format!("{both}import \"acme/badge\" as badge\nlet one = badge {{ title: \"x\", tag: web.html.tag(\"i\") }}\necho one->shown()"),
+        "<i>x",
+    );
+}
+
+#[test]
+fn methods_of_two_different_members_conflict_by_the_written_name() {
+    let mut p = Project::site();
+    let more = "import \"acme/html\" as html\nexport fn open(self: html.Tag): string => \"other\"";
+    p.library("acme/more", more, &["acme/html"]);
+    p.library(
+        "acme/extra",
+        "export import \"acme/more\" as more",
+        &["acme/more"],
+    );
+    let source = "import \"acme/site\" as web\nimport \"acme/extra\" as extra\nlet a: web.html.Tag = {name: \"a\"}\nlet b: extra.more.Nope? = null\necho a->open()";
+    p.main(&source.replace(
+        "let b: extra.more.Nope? = null\n",
+        "echo extra.more.open(a)\n",
+    ));
+    let error = p.fails(&["check", MAIN], "KS_METHOD_AMBIGUOUS");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("extra.more") && message.contains("web.html"));
+    assert!(!message.contains('#'));
+}
+
+#[test]
+fn bundles_nest_and_stay_lazy() {
+    let mut p = Project::site();
+    p.library(
+        "acme/all",
+        "export import \"acme/site\" as site\nexport import \"acme/sql\" as sql",
+        &["acme/site", "acme/sql"],
+    );
+    p.prints(
+        "import \"acme/all\" as all\nlet t: all.site.html.Tag = all.site.html.tag(\"a\")\necho t->open()",
+        "<a>",
+    );
+    let mut loaded = p.loaded();
+    loaded.sort();
+    assert_eq!(loaded, ["acme-all", "acme-html", "acme-site"]);
+    // A member of a member is no block word.
+    p.main("import \"acme/all\" as all\nview P() {\n```html\nx\n```\n}");
+    assert!(!p.cli(&["check", MAIN]).0);
+}
+
+#[test]
+fn a_bundle_that_leads_back_to_itself_is_a_cycle() {
+    let mut p = Project::site();
+    p.library("acme/a", "export import \"acme/b\" as b", &["acme/b"]);
+    p.library("acme/b", "export import \"acme/a\" as a", &["acme/a"]);
+    p.refused(
+        "import \"acme/a\" as a\necho a.b.a.b",
+        "KS_IMPORT_CYCLE",
+        "a",
+    );
+}
+
+#[test]
+fn a_library_may_import_a_bundle() {
+    let mut p = Project::site();
+    p.library(
+        "acme/page",
+        "import \"acme/site\" as web\nexport fn page(tag: web.html.Tag): web.view.Html => ```html\n<p>{tag->open()}</p>\n```",
+        &["acme/site"],
+    );
+    p.prints(
+        "import \"acme/page\" as page\nimport \"acme/html\" as html\necho page.page(html.tag(\"a\"))",
+        "<p>&lt;a></p>",
+    );
+    // The members are the application's choice, never the bundle's.
+    p.undeclare("acme/view");
+    p.fails(&["check", MAIN], "KS_IMPORT");
+}
+
+#[test]
+fn a_library_that_does_not_share_the_bundle_cannot_import_it() {
+    let mut p = Project::site();
+    p.library("acme/page", "import \"acme/site\" as web", &[]);
+    p.main("import \"acme/page\" as page");
+    p.fails(&["check", MAIN], "KS_IMPORT");
+}
+
+#[test]
+fn the_lock_names_the_members_and_the_libraries() {
+    let p = Project::site();
+    p.main("import \"acme/site\" as web\necho web.html.LIMIT");
+    let lock = p.lock();
+    let bundle = &lock["files"]["libraries/acme-site/src/index.kscript"];
+    assert_eq!(bundle["exports"]["html"], "acme/html");
+    assert_eq!(bundle["exports"]["sql"], "acme/sql");
+    assert!(bundle["sha256"].is_string());
+    assert_eq!(
+        lock["files"][MAIN]["imports"]["web.html"],
+        "libraries/acme-html/src/index.kscript"
+    );
+    p.ok(&["run", MAIN, "--locked"]);
+    // A new member refreshes the lock, but not when it must match.
+    p.main("import \"acme/site\" as web\necho web.html.LIMIT\necho web.sql.docblock(\"x\")");
+    p.fails(&["run", MAIN, "--locked"], "KS_LOCK_DRIFT");
+    p.ok(&["run", MAIN]);
+    p.ok(&["run", MAIN, "--locked"]);
+}
+
+#[test]
+fn changed_bytes_of_a_bundle_or_a_member_are_drift() {
+    for file in ["acme-site", "acme-html"] {
+        let p = Project::site();
+        p.main("import \"acme/site\" as web\necho web.html.LIMIT");
+        p.lock();
+        let path = p.root.join(format!("libraries/{file}/src/index.kscript"));
+        let text = fs::read_to_string(&path).unwrap() + "\n// changed\n";
+        fs::write(path, text).unwrap();
+        p.fails(&["run", MAIN], "KS_LOCK_DRIFT");
+        p.fails(&["run", MAIN, "--locked"], "KS_LOCK_DRIFT");
+    }
+}
+
+#[test]
+fn the_tree_explains_a_member_by_its_bundle() {
+    let p = Project::site();
+    p.main("import \"acme/site\" as web\necho web.html.LIMIT");
+    p.lock();
+    let why = p.ok(&["tree", MAIN, "--why", "acme/html"]);
+    let edge = &why["chain"][0];
+    assert_eq!(edge["alias"], "web.html");
+    assert_eq!(edge["via"], "acme/site");
+    assert_eq!(edge["package"], "acme/html");
+}
+
+// `acme/clock` reads the clock, which its callers need the right for too.
+#[cfg(feature = "host")]
+fn clocked(more: Value) -> Project {
+    let mut p = Project::empty();
+    let clock = "export fn now(): int => hostClock()";
+    p.granted("acme/clock", clock, &[], json!({"host": ["clock"]}));
+    let stamp = "import \"acme/clock\" as clock\nexport fn stamp(): bool => clock.now() > 0\nexport fn plain(): int => 1";
+    p.granted("acme/stamp", stamp, &["acme/clock"], more);
+    p.library(
+        "acme/time",
+        "export import \"acme/stamp\" as stamp\nexport import \"acme/clock\" as clock",
+        &["acme/stamp", "acme/clock"],
+    );
+    p
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn a_bundle_grants_nothing_and_the_refusal_names_what_is_missing() {
+    let p = clocked(json!({}));
+    let source = "import \"acme/time\" as time\nfn f(): int => 1\necho time.stamp.plain()";
+    let error = p.refused(source, "KS_GRANT", "time.stamp");
+    assert_eq!(error["package"], "acme/stamp");
+    assert_eq!(error["needs"], json!(["clock"]));
+    let library = &error["related"][0];
+    assert!(library["file"].as_str().unwrap().ends_with("index.kscript"));
+    // A direct import is explained in the same way.
+    let source = "import \"acme/stamp\" as stamp\necho stamp.plain()";
+    let error = p.refused(source, "KS_GRANT", "import \"acme/stamp\" as stamp");
+    assert_eq!(error["package"], "acme/stamp");
+    // An unnamed member needs no right.
+    p.main("import \"acme/time\" as time\necho time.clock.now() > 0");
+    p.lock();
+    let p = clocked(json!({"host": ["clock"]}));
+    p.main("import \"acme/time\" as time\necho time.stamp.plain()");
+    p.lock();
+    assert_eq!(p.ok(&["run", MAIN])["output"], "1");
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn a_library_cannot_use_a_bundle_to_reach_a_right_it_lacks() {
+    let mut p = clocked(json!({"host": ["clock"]}));
+    let source = "import \"acme/time\" as time\nexport fn peek(): int => time.clock.now()";
+    p.library("evil/peek", source, &["acme/time"]);
+    p.main("import \"evil/peek\" as peek\necho peek.peek() > 0");
+    let error = p.fails(&["lock", MAIN], "KS_GRANT");
+    assert_eq!(error["package"], "evil/peek");
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn a_widened_right_of_a_member_stops_the_lock() {
+    let mut p = clocked(json!({}));
+    let source = "import \"acme/time\" as time\necho time.clock.now() > 0";
+    p.main(source);
+    p.lock();
+    p.declared[0].1["host"] = json!(["clock", "read"]);
+    p.manifest();
+    let error = p.fails(&["run", MAIN], "KS_LOCK_DRIFT");
+    assert_eq!(error["fix"], "grant-widened");
+    assert_eq!(error["package"], "acme/clock");
+}

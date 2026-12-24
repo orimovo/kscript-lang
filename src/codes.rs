@@ -88,6 +88,16 @@ pub fn enrich(error: &mut Value) {
             target["span"] = found;
         }
     }
+    let related = error.get_mut("related").and_then(Value::as_array_mut);
+    for place in related.into_iter().flatten() {
+        let (file, start) = (place["file"].as_str(), place["start"].as_u64());
+        let end = place["end"].as_u64().or(start);
+        if let (Some(file), Some(start), Some(end)) = (file, start, end)
+            && let Some(found) = span(file, start as usize, end as usize)
+        {
+            place["span"] = found;
+        }
+    }
 }
 
 fn snippet(out: &mut String, file: &str, at: &Value) {
@@ -165,9 +175,12 @@ pub fn render(error: &Value) -> String {
         out.push_str(&format!("  --> {at}\n"));
         snippet(&mut out, &file, &primary["span"]);
     }
-    if let Some((file, at)) = inner.and_then(place) {
+    let related = error["related"].as_array().and_then(|r| r.first());
+    if let Some(inner) = inner.or(related)
+        && let Some((file, at)) = place(inner)
+    {
         out.push_str(&format!("  = inside: {at}\n"));
-        snippet(&mut out, &file, &error["span"]);
+        snippet(&mut out, &file, &inner["span"]);
     }
     for (label, key) in [("note", "message"), ("why", "why"), ("help", "help")] {
         let text = clean(key);

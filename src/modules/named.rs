@@ -3,7 +3,10 @@
 //! types resolve through `Module::named`. The compiler and both backends
 //! therefore see only qualified names.
 
-use super::Module;
+use super::{
+    Module,
+    members::{Members, word},
+};
 use crate::{
     Result,
     syntax::{Child, E, Expr, Function, S, Stmt},
@@ -44,6 +47,7 @@ pub(crate) fn bind(graph: &mut [Module]) -> Result<()> {
             let mut stmts = std::mem::take(&mut graph[id].stmts);
             let mut walk = Walk {
                 named: &named,
+                members: None,
                 clash: None,
                 views: None,
             };
@@ -62,13 +66,17 @@ pub(crate) fn bind(graph: &mut [Module]) -> Result<()> {
             }
         }
         graph[id].named = named;
+        if let Some((index, span)) = super::members::rename(&mut graph[id]) {
+            let message = "The name is the alias of an import";
+            return Err(at(&graph[id], index, "KS_DUPLICATE", message, span));
+        }
     }
     Ok(())
 }
 
 /// Each name the module declares, and whether it is exported. Generated names
 /// hold `#` or `.` and can never be listed.
-fn declarations(stmts: &[Stmt]) -> HashMap<&str, bool> {
+pub(super) fn declarations(stmts: &[Stmt]) -> HashMap<&str, bool> {
     let mut found = HashMap::new();
     for stmt in stmts {
         let (name, export) = match &stmt.kind {
@@ -106,20 +114,43 @@ fn at(
 
 /// Listed names are reserved for the whole module, so no scope is tracked:
 /// a declaration of one is a clash and every other use is the import.
-pub(super) struct Walk<'a> {
+///
+/// The alias of a bundle is reserved in the same way. `web.view` becomes one
+/// name, and so does the block word `view` when a bundle supplies it.
+pub(super) struct Walk<'a, 'm> {
     pub(super) named: &'a BTreeMap<String, String>,
+    pub(super) members: Option<&'a mut Members<'m>>,
     pub(super) clash: Option<(usize, usize)>,
     /// Lowers the functions that return a fence, on a walk of its own.
     pub(super) views: Option<super::Fences<'a>>,
 }
 
-impl Walk<'_> {
+impl Walk<'_, '_> {
     fn declare(&mut self, name: &str, start: usize, end: usize) {
-        if self.named.contains_key(name) {
+        if self.named.contains_key(name)
+            || self
+                .members
+                .as_ref()
+                .is_some_and(|m| m.reserved.contains(&name))
+        {
             self.clash.get_or_insert((start, end));
         }
         if let Some(views) = &mut self.views {
             views.scope.push(name.to_owned());
+        }
+    }
+
+    /// A word that names a block: the alias of a library, or a member.
+    fn head(&mut self, name: &mut String, start: usize, end: usize) {
+        let Some(members) = &mut self.members else {
+            return;
+        };
+        if name.contains('.') || members.imports.contains_key(name) || members.own.contains(name) {
+            return;
+        }
+        match word(members.imports, name) {
+            Some((alias, _)) => alias.clone_into(name),
+            None => members.words.push((name.clone(), start, end)),
         }
     }
 
@@ -140,6 +171,21 @@ impl Walk<'_> {
 
     fn function(&mut self, f: &mut Function, at: (usize, usize)) {
         let outer = self.views.as_ref().map(|v| v.scope.len());
+        // `web Page { fn build(..) }` names its library in its types too.
+        if let Some(builder) = &mut f.builder {
+            let written = builder.alias.clone();
+            let at = f.body.first().map_or(0, |s| s.start);
+            self.head(&mut builder.alias, at, at);
+            if builder.alias != written {
+                f.name = format!("#{}:{}", builder.alias, builder.name);
+                let types = f.params.iter_mut().map(|p| &mut p.ty).chain(&mut f.result);
+                for ty in types {
+                    if let Some(rest) = ty.strip_prefix(&format!("{written}.")) {
+                        *ty = format!("{}.{rest}", builder.alias);
+                    }
+                }
+            }
+        }
         for p in &mut f.params {
             self.declare(&p.name, p.start, p.end);
             if let Some(e) = &mut p.default {
@@ -252,7 +298,7 @@ impl Walk<'_> {
                     self.expr(&mut arg.value);
                 }
             }
-            S::Return(None) | S::Break | S::Continue | S::Import { .. } => {}
+            S::Return(None) | S::Break | S::Continue | S::Import { .. } | S::Reexport { .. } => {}
         }
     }
 
@@ -323,9 +369,25 @@ impl Walk<'_> {
                     self.expr(value);
                 }
             }
-            E::Unary(_, a) | E::Property(a, ..) | E::Markup(_, _, a) | E::Parallel(a) => {
-                self.expr(a)
+            E::Property(a, name, optional, _) => {
+                if e.start >= a.end
+                    && name == "block"
+                    && let E::Name(alias) = &mut a.kind
+                {
+                    self.head(alias, a.start, a.end);
+                }
+                self.expr(a);
+                if let Some(members) = &self.members
+                    && !*optional
+                    && let E::Name(alias) = &a.kind
+                    && members.imports.contains_key(alias)
+                    && let member = format!("{alias}.{name}")
+                    && members.imports.contains_key(&member)
+                {
+                    e.kind = E::Name(member);
+                }
             }
+            E::Unary(_, a) | E::Markup(_, _, a) | E::Parallel(a) => self.expr(a),
             E::Binary(a, _, b) | E::Index(a, b) => {
                 self.expr(a);
                 self.expr(b);
@@ -342,20 +404,35 @@ impl Walk<'_> {
                 }
             }
             E::Scope(target, args, children) => {
+                if let E::Name(alias) = &mut target.kind {
+                    self.head(alias, target.start, target.end);
+                }
                 self.expr(target);
+                let view = matches!(&target.kind, E::Name(n) if n.ends_with("view"))
+                    && children.iter().any(|c| c.name == "#html");
                 for arg in args {
+                    // The parameters of a view are still arguments here.
+                    if view && let Some(label) = &arg.label {
+                        self.declare(label, arg.start, arg.end);
+                    }
                     self.expr(&mut arg.value);
                 }
                 self.children(children);
             }
             E::Fn(f) => self.function(f, (e.start, e.end)),
+            // The compiler reads these three itself, unless they are an alias.
+            E::Fence { label, start, .. } => {
+                if !matches!(label.as_str(), "html" | "css" | "javascript") {
+                    let (from, to) = (*start, *start + label.len());
+                    self.head(label, from, to);
+                }
+            }
             E::Null
             | E::Bool(_)
             | E::Int(_)
             | E::Float(_)
             | E::Str(_)
             | E::Route(..)
-            | E::Fence { .. }
             | E::Handle(_)
             | E::Duration(_)
             | E::Money(_) => {}

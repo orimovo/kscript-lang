@@ -577,7 +577,9 @@ fn site_at<'a>(
             S::Bind { value, .. } | S::Constant { value, .. } if at < value.start => {
                 return Some(Site::Annotation);
             }
-            S::Fn(_) | S::Type(_) | S::Constant { .. } | S::Import { .. } => return None,
+            S::Fn(_) | S::Type(_) | S::Constant { .. } | S::Import { .. } | S::Reexport { .. } => {
+                return None;
+            }
             S::Try(body, _, _) if contains(body) => body,
             S::Try(_, _, cleanup) if contains(cleanup) => cleanup,
             S::Try(_, catches, _) => {

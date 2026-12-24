@@ -68,6 +68,19 @@ impl Grants {
         self.bits != 0 || !self.env.is_empty()
     }
 
+    /// Whether `host` in a manifest may hold this right. `listen` and `service`
+    /// are fields of their own for the reviewed adapters.
+    pub(super) fn names_right(name: &str) -> bool {
+        name.starts_with("env:") || NAMES.contains(&name)
+    }
+
+    /// The rights of `called` that these lack.
+    pub(super) fn lacking(&self, called: &Self) -> Vec<String> {
+        let own = self.names();
+        let names = called.names().into_iter();
+        names.filter(|n| !own.contains(n)).collect()
+    }
+
     pub(crate) fn covers(&self, called: &Self) -> bool {
         self.bits & called.bits == called.bits && called.env.is_subset(&self.env)
     }

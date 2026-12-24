@@ -2609,11 +2609,11 @@ impl Compiler<'_, '_> {
         {
             let owner = self.cx.owner_of(id);
             if self.cx.names[owner].contains_key("escapeValue")
-                && self
-                    .cx
-                    .modules
-                    .iter()
-                    .any(|m| m.is_local() && m.imports.get("view") == Some(&owner))
+                && self.cx.modules.iter().any(|m| {
+                    m.is_local()
+                        && crate::modules::word(&m.imports, "view")
+                            .is_some_and(|(_, id)| id == owner)
+                })
             {
                 return Some(None);
             }
@@ -3211,11 +3211,14 @@ impl Context<'_> {
                 || (target.listen_access && !caller.listen_access)
                 || (target.host_adapter() && !caller.allows_adapter(target))
             {
-                return Err(err(
+                let mut e = err(
                     "KS_GRANT",
                     at,
                     "A library must have every host delegation required by the called package",
-                ));
+                );
+                e["package"] = serde_json::json!(caller.package());
+                e["needs"] = serde_json::json!(caller.lacks(target));
+                return Err(e);
             }
         }
         Ok(())

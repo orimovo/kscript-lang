@@ -75,6 +75,7 @@ mod labels;
 mod language;
 mod lazy_guards;
 mod less_ceremony;
+mod library_bundles;
 mod literal_defaults;
 mod lsp;
 mod make;

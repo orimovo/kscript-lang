@@ -114,7 +114,7 @@ fn selection_is_explicit_and_does_not_clobber_local_packages() {
 #[test]
 fn a_failed_add_leaves_no_package_and_names_the_missing_one() {
     let needs = support::Package::new("kscript/needs", "0.1.0")
-        .shared("kscript/base")
+        .shared(&["kscript/base"])
         .file(
             "src/index.kscript",
             "import 'kscript/base' as base\nexport fn two(): int => base.one() + 1",

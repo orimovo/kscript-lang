@@ -499,7 +499,12 @@ impl Server {
         let open = modules::member_libraries(&graph);
         let declares = |module: &Module| {
             module.stmts.iter().all(|stmt| match &stmt.kind {
-                S::Import { .. } | S::Fn(_) | S::Type(_) | S::AddOn(_) | S::Constant { .. } => true,
+                S::Import { .. }
+                | S::Reexport { .. }
+                | S::Fn(_)
+                | S::Type(_)
+                | S::AddOn(_)
+                | S::Constant { .. } => true,
                 kind => modules::declares_block(kind, &module.imports, &open),
             })
         };

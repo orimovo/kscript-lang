@@ -30,6 +30,7 @@ mod index;
 mod instances;
 mod iteration;
 mod literals;
+pub(crate) use literals::near_miss;
 mod markup;
 mod nullability;
 mod parallel;
@@ -197,7 +198,10 @@ pub(crate) fn extensions<'a>(
         methods
             .entry(name)
             .and_modify(|entry| {
-                if let Extension::Export(first, ..) = entry {
+                // One library may be here twice, also as the member of a bundle.
+                if let Extension::Export(first, known, _) = entry
+                    && *known != owner
+                {
                     *entry = Extension::Conflict(first, alias)
                 }
             })
@@ -687,14 +691,11 @@ fn type_owner<'a>(graph: &[Module], owner: usize, kind: &'a str) -> Option<(usiz
     let name = kind.trim_end_matches('?');
     let name = name.split_once('<').map_or(name, |(head, _)| head);
     let module = &graph[owner];
-    let split = name.split_once('.');
-    if let Some((alias, rest)) = split
-        && let Some(&target) = module.imports.get(alias)
-    {
-        return Some((target, rest));
+    if let Some(found) = module.qualified(name) {
+        return Some(found);
     }
     // A listed name, or the `Book` of a listed `Book.Field`.
-    let first = split.map_or(name, |(first, _)| first);
+    let first = name.split_once('.').map_or(name, |(first, _)| first);
     match module.named.get(first) {
         Some(alias) => Some((*module.imports.get(alias)?, name)),
         // A block-declared `Book.Field` is a local dotted name.
@@ -1762,6 +1763,7 @@ pub(crate) fn check_editor(modules: &[Module], types: &mut ExpressionTypes) -> R
         |c| c.script(&modules[0]),
     )
     .map(|compiled| compiled.notes)
+    .map_err(|e| crate::modules::grant_site(modules, e))
 }
 
 pub fn compile(modules: &[Module]) -> Result<Compiled> {
@@ -1773,11 +1775,13 @@ pub fn compile(modules: &[Module]) -> Result<Compiled> {
         None,
         |c| c.script(&modules[0]),
     )
+    .map_err(|e| crate::modules::grant_site(modules, e))
 }
 
 #[cfg(feature = "debug")]
 pub(crate) fn compile_debug(modules: &[Module], info: &mut Vec<DebugInfo>) -> Result<Compiled> {
     compile_with_root(modules, Some(info), None, |c| c.script(&modules[0]))
+        .map_err(|e| crate::modules::grant_site(modules, e))
 }
 
 /// Compile an entry frame for a host call. Its locals are positional arguments
@@ -1869,7 +1873,12 @@ fn command_input(module: &Module, allow_blocks: bool) -> Result<()> {
         }
         !matches!(
             s.kind,
-            S::Import { .. } | S::Fn(_) | S::Type(_) | S::AddOn(_) | S::Constant { .. }
+            S::Import { .. }
+                | S::Reexport { .. }
+                | S::Fn(_)
+                | S::Type(_)
+                | S::AddOn(_)
+                | S::Constant { .. }
         )
     }) {
         return Err(err(
@@ -3238,13 +3247,23 @@ impl Compiler<'_, '_> {
             if let Some(info) = &mut self.debug
                 && !matches!(
                     stmt.kind,
-                    S::Import { .. } | S::Fn(_) | S::Type(_) | S::AddOn(_) | S::Constant { .. }
+                    S::Import { .. }
+                        | S::Reexport { .. }
+                        | S::Fn(_)
+                        | S::Type(_)
+                        | S::AddOn(_)
+                        | S::Constant { .. }
                 )
             {
                 info.statements.push((self.body.ops.len(), stmt.start));
             }
             match &stmt.kind {
-                S::Import { .. } | S::Fn(_) | S::Type(_) | S::AddOn(_) | S::Constant { .. } => {
+                S::Import { .. }
+                | S::Reexport { .. }
+                | S::Fn(_)
+                | S::Type(_)
+                | S::AddOn(_)
+                | S::Constant { .. } => {
                     if self.function.is_some() || self.scopes.len() != 1 {
                         return Err(err(
                             "KS_SCOPE",
