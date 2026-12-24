@@ -128,12 +128,59 @@ pub(crate) fn create(kind: &str, root: &Path, dry: bool) -> Result<Value> {
                 legacy_statuses(&mut files);
             }
         }
+        "desktop" => {
+            catalogue = Catalogue::load()?;
+            let index = catalogue.file("kscript-desktop/src/index.kscript");
+            if !index.is_ok_and(|source| source.contains("\nexport fn menu(")) {
+                return Err(crate::diagnostic(
+                    "KS_CATALOG",
+                    "The installed libraries have no windows yet. Run kscript update",
+                ));
+            }
+            library(
+                &catalogue,
+                "desktop",
+                "libraries/kscript-desktop",
+                &mut files,
+            )?;
+            manifest["dependencies"]["kscript/desktop"] =
+                json!({"path":"libraries/kscript-desktop"});
+            let (name, id) = named(root);
+            manifest["app"] =
+                json!({"name":name,"version":"1.0.0","id":format!("app.kscript.{id}")});
+            for (file, text) in [
+                (
+                    "main.kscript",
+                    include_str!("starters/desktop/main.kscript"),
+                ),
+                ("README.md", include_str!("starters/desktop/README.md")),
+            ] {
+                files.push((file.into(), text.replace("{{Name}}", &name).into()));
+            }
+        }
         _ => return Err(crate::usage()),
     }
     manifest["main"] = json!(entry);
     let manifest = serde_json::to_string_pretty(&manifest).unwrap() + "\n";
     files.push(("kscript.json".into(), manifest.into()));
     write(root, files, entry)
+}
+
+/// What the app is called, and the last part of its id: from its folder.
+fn named(root: &Path) -> (String, String) {
+    let folder = root.file_name().and_then(|name| name.to_str());
+    let words: Vec<_> = folder
+        .unwrap_or("")
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let mut name = words.join(" ");
+    if !name.starts_with(|c: char| c.is_ascii_alphabetic()) || name.len() > 40 {
+        return ("Counter".into(), "counter".into());
+    }
+    let id = words.join("-").to_ascii_lowercase();
+    name[..1].make_ascii_uppercase();
+    (name, id)
 }
 
 // Only adapt our own application templates. Leave installed package bytes

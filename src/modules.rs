@@ -2620,6 +2620,12 @@ pub(crate) fn selected_pin(root: &Path, name: &str) -> Result<bool> {
 }
 
 #[cfg(feature = "host")]
+pub(crate) fn depends(root: &Path, name: &str) -> Result<bool> {
+    let app = Package::load(root.to_owned(), None, PathBuf::new())?;
+    Ok(app.dependencies.contains_key(name))
+}
+
+#[cfg(feature = "host")]
 pub(crate) fn app_main(root: &Path) -> Result<Option<PathBuf>> {
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;
     Ok((!app.entry.as_os_str().is_empty()).then_some(app.entry))

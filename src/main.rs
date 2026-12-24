@@ -275,7 +275,12 @@ fn command(
         return modules::lib_get(&root, &omit);
     }
     if action == "make" && file == "app" {
-        let known = |f: &str| matches!(f, "--web" | "--api" | "--fullstack" | "--issues");
+        let known = |f: &str| {
+            matches!(
+                f,
+                "--web" | "--api" | "--fullstack" | "--desktop" | "--issues"
+            )
+        };
         let dry = extra.len() == 3 && extra[2] == "--dry-run";
         let (directory, profile) = match &extra[..extra.len() - usize::from(dry)] {
             [dir] => (dir, "app"),

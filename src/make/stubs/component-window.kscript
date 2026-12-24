@@ -1,0 +1,14 @@
+import "kscript/component" as component
+import "kscript/desktop" as ui
+
+component {{Name}} {
+    title: string
+    open: bool = false
+    action toggle() => {open: not open}
+
+    look ui => ui.column([
+        ui.text(title, bold),
+        ui.button(open ? "Show less" : "Show more", toggle),
+        ui.text(open ? "Here is the rest" : ""),
+    ])
+}

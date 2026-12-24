@@ -1,3 +1,11 @@
+/// `make component NAME --for window`.
+pub(super) const LOOK: (&str, &str, &str, &str) = (
+    "component-window",
+    "_components/{{file}}.kscript",
+    "Component that draws itself in a window",
+    include_str!("stubs/component-window.kscript"),
+);
+
 pub(super) const TEMPLATES: &[(&str, &str, &str, &str)] = &[
     (
         "cache",
@@ -224,7 +232,7 @@ pub(super) const TEMPLATES: &[(&str, &str, &str, &str)] = &[
     (
         "window",
         "windows/{{file}}.kscript",
-        "Window state for a counter with increment and reset",
+        "Window with a counter, for kscript/desktop",
         include_str!("stubs/window.kscript"),
     ),
 ];
