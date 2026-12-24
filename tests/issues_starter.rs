@@ -227,10 +227,6 @@ fn only_this_starter_has_a_dry_run() {
 fn the_released_issue_tracker_checks_and_tests_offline() {
     support::needs_released_catalogue!();
     let (path, data) = support::catalogue().unwrap();
-    if !data["files"]["_starter/issues/main.kscript"].is_string() {
-        eprintln!("skipped: this catalogue has no issue tracker yet");
-        return;
-    }
     let work = Work::new("released");
     let made = run(&work.0, &path, &["make", "app", "tracker", "--issues"]).unwrap();
     assert_eq!(made["grants"], json!(["--service", "--public"]));
