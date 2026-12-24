@@ -178,6 +178,18 @@ Decided 24 December (user): `--write` never touches a file that is there, and `-
 
 Tests: [files](../tests/edit_files.rs), [host rules](../src/disk/tests.rs).
 
+#### Rights for a test run
+
+| Rule | Detail |
+| --- | --- |
+| Source | Only the command line of `kscript test`: `--read`, `--write`, `--edit`, `--read-env` and `--service`, with the checks of `kscript run`. No file of a project or package gives one |
+| Reach | Every test file and case of that run, and the [app they ask](#asking-the-app-of-a-test). An `@example` gets none |
+| Refused | A listener, `--connect`, `--exec`, `--public` and budgets are `KS_USAGE`. Production stays `KS_TEST_ENVIRONMENT` |
+| Report | `grants` in JSON names the rights. The value of a variable never appears |
+| `--temp-data` | The service program runs from a [private copy](testing.md#a-database-for-each-test-file) with a configuration that the host writes. The one beside your program is not read |
+
+Tests: [test_grants.rs](../tests/test_grants.rs).
+
 #### Asking the app of a test
 
 `kscript test` can answer a made-up HTTP request with the main program of the project. The call is `hostTestRequest(text)`. It gives a map with `head` (text) and `body` (`bytes`).

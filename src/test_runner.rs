@@ -24,7 +24,9 @@ pub(crate) struct Run<'a> {
     path: &'a Path,
     filter: Option<&'a str>,
     /// The rights every test file gets, as flags.
-    grants: &'a [String],
+    grants: Vec<String>,
+    /// Each test file gets fresh data for the service.
+    temp_data: bool,
     locked: bool,
 }
 
@@ -314,7 +316,12 @@ fn locked(graph: &[modules::Module], locked: bool, example: bool) -> Result<()> 
     modules::verify(graph, true, mode, demand).map(|_| ())
 }
 
-fn suite(file: &Path, run: &Run, mut report: impl FnMut(&str, Outcome)) -> Result<()> {
+fn suite(
+    file: &Path,
+    run: &Run,
+    give: impl FnOnce() -> Result<Vec<String>>,
+    mut report: impl FnMut(&str, Outcome),
+) -> Result<()> {
     let (filter, strict) = (run.filter, run.locked);
     if !modules::is_test_source(file) {
         // Text in a comment of the code never acts on this machine.
@@ -335,11 +342,12 @@ fn suite(file: &Path, run: &Run, mut report: impl FnMut(&str, Outcome)) -> Resul
     }
     let mut graph = modules::load(file, true)?;
     locked(&graph, strict, false)?;
-    grant(run.grants)?;
+    let grants = give()?;
+    grant(&grants)?;
     #[cfg(feature = "host")]
     crate::test_app::offer(
         graph[0].is_local().then_some(&*graph[0].project.root),
-        run.grants,
+        &grants,
         strict,
     );
     let mut cases = Vec::new();
@@ -451,19 +459,41 @@ impl<'a> Run<'a> {
             }
             _ => (None, args),
         };
-        let given = |pair: &[String]| {
-            matches!(pair, [flag, value] if GRANTS.contains(&flag.as_str())
-                && !value.is_empty() && !value.starts_with('-'))
-        };
-        if !grants.chunks(2).all(given) {
-            return Err(crate::usage());
-        }
-        Ok(Self {
+        let mut run = Self {
             path: Path::new(path),
             filter,
-            grants,
+            grants: Vec::new(),
+            temp_data: false,
             locked,
-        })
+        };
+        let mut flags = grants.iter();
+        while let Some(flag) = flags.next() {
+            if flag == "--temp-data" && !run.temp_data {
+                run.temp_data = true;
+                continue;
+            }
+            let value = flags.next().filter(|value| {
+                GRANTS.contains(&flag.as_str()) && !value.is_empty() && !value.starts_with('-')
+            });
+            let value = value.ok_or_else(crate::usage)?;
+            run.grants.extend([flag.clone(), value.clone()]);
+        }
+        if run.temp_data && run.service().is_none() {
+            let mut e = crate::usage();
+            e["help"] = json!(
+                "Name the service program too, as in --service /absolute/kscript-services --temp-data. Download it from https://github.com/orimovo/kscript-libraries/releases"
+            );
+            return Err(e);
+        }
+        Ok(run)
+    }
+
+    fn service(&self) -> Option<usize> {
+        self.grants
+            .iter()
+            .step_by(2)
+            .position(|flag| flag == "--service")
+            .map(|pair| pair * 2 + 1)
     }
 
     /// The rights by kind. A variable is named, and its value never shown.
@@ -480,12 +510,15 @@ impl<'a> Run<'a> {
                 given[kind] = json!(pair[1]);
             }
         }
+        if self.temp_data {
+            given["tempData"] = json!(true);
+        }
         given
     }
 
     pub(crate) fn start(&self, human: bool) -> Result<std::process::ExitCode> {
         // A folder that is not there stops the run, not every case of it.
-        grant(self.grants)?;
+        grant(&self.grants)?;
         run(self, human)
     }
 }
@@ -496,6 +529,11 @@ fn run(asked: &Run, human: bool) -> Result<std::process::ExitCode> {
     if files.is_empty() {
         return Err(json!({"code":"KS_TEST_EMPTY","file":path}));
     }
+    #[cfg(feature = "host")]
+    let mut data = match asked.service() {
+        Some(at) if asked.temp_data => Some(crate::test_data::Data::new(&asked.grants[at])?),
+        _ => None,
+    };
     let mut passed = 0;
     let mut failed = 0;
     let mut out = std::io::BufWriter::new(std::io::stdout().lock());
@@ -541,11 +579,26 @@ fn run(asked: &Run, human: bool) -> Result<std::process::ExitCode> {
             };
             broken |= written.is_err();
         };
-        if let Err(e) = suite(&file, asked, &mut report) {
+        let give = || {
+            let mut grants = asked.grants.clone();
+            #[cfg(feature = "host")]
+            if let (Some(data), Some(at)) = (&mut data, asked.service()) {
+                data.next()?.clone_into(&mut grants[at]);
+            }
+            Ok(grants)
+        };
+        if let Err(e) = suite(&file, asked, give, &mut report) {
             report("suite", e.into());
         }
+        // Stops the programs of this file before their data goes.
         #[cfg(feature = "host")]
-        crate::test_app::withdraw();
+        {
+            crate::test_app::withdraw();
+            grant(&[])?;
+            if let Some(data) = &data {
+                data.clear();
+            }
+        }
         if broken {
             return Err(json!({"code":"KS_OUTPUT"}));
         }

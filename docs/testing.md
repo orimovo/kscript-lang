@@ -164,7 +164,7 @@ A test may touch nothing until the person who runs it says so. The flags are tho
 ```sh
 kscript test tests --read fixtures --write /tmp/out
 kscript test --read-env API_URL
-kscript test --service /absolute/kscript-services
+kscript test --service /absolute/kscript-services --temp-data
 ```
 
 | Flag | Gives |
@@ -173,13 +173,27 @@ kscript test --service /absolute/kscript-services
 | `--write DIR` | Creating files in one folder |
 | `--edit DIR` | Creating and [changing files](security.md#changing-files) in one folder |
 | `--read-env NAME` | One variable. Repeat it for more |
-| `--service FILE` | The [service program](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md), with the configuration beside it. What a test stores stays there, so use one made for tests |
+| `--service FILE` | The [service program](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md), with the configuration beside it. What a test stores stays there |
+| `--temp-data` | Fresh data for each test file instead, with `--service` |
 
 | Not possible | Result |
 | --- | --- |
 | A right in `kscript.json`, `.env` or a package | No such setting |
 | A listener, a connection or another program (`--listen`, `--connect`, `--exec`) | `KS_USAGE` |
 | Rights for an `@example` | `KS_GRANT`. It is text in a comment |
+
+### A database for each test file
+
+With `--temp-data` each test file starts with an empty database, and the next one never sees what it stored.
+
+| Rule | Detail |
+| --- | --- |
+| Fresh for each file | `database`, `identity`, `jobs` and `shared`, all SQLite. `crypto` is on |
+| Never there | Your own configuration and data, PostgreSQL, outside addresses (`origins`), `oidc`, `desktop` and `recoveryOutbox` |
+| Cases of one file | Share the data. Nothing is rolled back between them |
+| Where | A folder in the temporary folder of the system that only you can open, with a copy of the program |
+| Afterwards | The program is stopped and the data deleted after each file. A folder that cannot be deleted is named in a `KS_TEST_CLEANUP` notice. Ctrl-C leaves the folder behind |
+| Without `--service` | `KS_USAGE`. The [releases](https://github.com/orimovo/kscript-libraries/releases) have the program. Nothing is downloaded or searched for |
 
 A package that reads files still needs its [`host` right](security.md#lock-dependencies) in `kscript.json`.
 

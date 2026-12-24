@@ -215,6 +215,115 @@ fn nobody_is_there_to_ask() {
     }
 }
 
+#[test]
+fn fresh_data_needs_a_service() {
+    let p = Project::new();
+    p.test("a.test.kscript", "fn testOne() { assert(1 == 1) }");
+    for flags in [
+        &["--temp-data"][..],
+        &["--read", "fixtures", "--temp-data"],
+        &["--temp-data", "yes"],
+        &["--temp-data", "--temp-data"],
+    ] {
+        let args: Vec<&str> = ["test"].iter().chain(flags).copied().collect();
+        let refused = &p.run(&args)["diagnostics"][0];
+        assert_eq!(refused["code"], "KS_USAGE", "{flags:?}");
+    }
+}
+
+// Writes down its configuration and what is in its folder, then answers every
+// request with the one text `v`.
+#[cfg(unix)]
+#[test]
+fn each_test_file_has_data_of_its_own_that_is_gone_afterwards() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = Project::new();
+    let log = p.0.join("log");
+    fs::create_dir(&log).unwrap();
+    // The files are made as the real program makes them.
+    let provider = r#"#!/bin/sh
+[ "$KSCRIPT_STDIN" = frames ] || exit 1
+cd "$(dirname "$0")" || exit 1
+used=no
+while :; do
+    size=$(dd bs=1 count=4 2>/dev/null | od -An -tu4 | tr -d ' ')
+    [ -n "$size" ] || exit 0
+    dd bs=1 count="$size" 2>/dev/null > /dev/null
+    if [ $used = no ]; then
+        used=yes
+        cp kscript-services.json "LOG/$$.json"
+        { ls -ld . kscript-services.json data-*; ls data-*; } > "LOG/$$.list"
+        for dir in data-*; do echo x > "$dir/database.sqlite"; done
+    fi
+    printf '\011\000\000\000\000\000\000\000\001\000\000\000v'
+done
+"#;
+    p.write(
+        "service/run",
+        &provider.replace("LOG", log.to_str().unwrap()),
+    );
+    p.write("service/kscript-services.json", "the data of an app");
+    let program = p.0.join("service/run");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    p.write(
+        "libs/host/index.kscript",
+        "export fn ask(): bool => hostService([\"sql.query\", \"SELECT 1\", \"0\"]).ok\n",
+    );
+    let case = "import \"acme/host\" as host\nfn testOne() { assert(host.ask()) }\n\
+        fn testTwo() { assert(host.ask()) }\n";
+    p.write("a.test.kscript", case);
+    p.write("tests/b.test.kscript", case);
+    p.run(&["lock", "--tests"]);
+    let args = [
+        "test",
+        "--service",
+        program.to_str().unwrap(),
+        "--temp-data",
+    ];
+    let given = p.run(&args);
+    assert_eq!(given["result"]["passed"], 4, "{given}");
+    assert_eq!(given["result"]["grants"]["tempData"], true);
+    let read = |ending: &str| {
+        let files = fs::read_dir(&log).unwrap().map(|file| file.unwrap().path());
+        let files = files.filter(|path| path.extension().unwrap() == ending);
+        let texts = files.map(|path| fs::read_to_string(path).unwrap());
+        texts.collect::<Vec<_>>()
+    };
+    let configs: Vec<Value> = read("json")
+        .iter()
+        .map(|text| serde_json::from_str(text).unwrap())
+        .collect();
+    // One program for each file, with files that nobody else had.
+    assert_eq!(configs.len(), 2);
+    let mut paths = std::collections::BTreeSet::new();
+    for config in &configs {
+        assert_eq!(config["crypto"], true);
+        assert_eq!(config.as_object().unwrap().len(), 5, "{config}");
+        for path in [
+            &config["database"],
+            &config["identity"],
+            &config["jobs"],
+            &config["shared"]["path"],
+        ] {
+            let path = PathBuf::from(path.as_str().unwrap());
+            assert!(!path.starts_with(&p.0), "{config}");
+            // The whole folder is gone, with the copy of the program.
+            assert!(!path.parent().unwrap().parent().unwrap().exists());
+            assert!(paths.insert(path));
+        }
+    }
+    for list in read("list") {
+        let lines: Vec<&str> = list.lines().collect();
+        // Only this person may look in, and nothing was there before.
+        assert_eq!(lines.len(), 3, "{list}");
+        let count = |mode| lines.iter().filter(|line| line.starts_with(mode)).count();
+        assert_eq!(count("drwx------"), 2, "{list}");
+        assert_eq!(count("-rw-------"), 1, "{list}");
+    }
+    let kept = fs::read_to_string(p.0.join("service/kscript-services.json"));
+    assert_eq!(kept.unwrap(), "the data of an app");
+}
+
 // Answers every request with the one text `v`.
 #[cfg(unix)]
 #[test]

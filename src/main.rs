@@ -85,6 +85,8 @@ mod system;
 mod terminal;
 #[cfg(all(feature = "testing", feature = "host"))]
 mod test_app;
+#[cfg(all(feature = "testing", feature = "host"))]
+mod test_data;
 #[cfg(feature = "testing")]
 mod test_runner;
 mod update;

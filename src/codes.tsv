@@ -186,6 +186,7 @@ KS_SYNTAX	Invalid syntax	Source must follow the KScript grammar and stay within 
 KS_TEST	Test-only failure	This is a placeholder code used by internal tests, not raised by normal programs.	No action is needed; report it if it appears outside the test suite.
 KS_TEST_APP	No program to ask	A test can ask the main program of its project when that program waits for a request.	Name the program that serves requests as main in kscript.json, and check that it starts with kscript serve.
 KS_TEST_ARGUMENT	Test function takes arguments	Test functions are run directly and cannot take parameters.	Remove the parameters from the test function.
+KS_TEST_CLEANUP	Data of a test is still there	The temporary folder of a test run is deleted at its end. This is a notice, not a failure.	Delete the named folder. Another program may have kept a file in it open.
 KS_TEST_EMPTY	No tests found	kscript test needs at least one test case in the selected file or directory.	Add a test function or a .test.kscript file, or point kscript test at a path that has tests.
 KS_TEST_ENVIRONMENT	Tests cannot run in production	The test command refuses an explicit prod environment.	Run kscript test with --env dev, local or ci.
 KS_TEST_LIMIT	Test discovery limit exceeded	Test discovery is capped on directory depth and file count.	Run kscript test on a narrower directory or file.

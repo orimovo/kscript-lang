@@ -230,6 +230,7 @@ Rights, for every test of this run
   --edit DIR        Create and change files in DIR
   --read-env NAME   Read one variable. Repeat it for more
   --service FILE    Use the service program FILE
+  --temp-data       With fresh data for each test file, deleted afterwards
 
 Nothing in a project gives a test a right. Examples in the code get none.
 --locked stops when the lock of the tests is missing or old. Write it with
