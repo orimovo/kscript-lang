@@ -130,11 +130,11 @@ pub(crate) fn program(command: &str) -> Result<Option<Program>> {
     }
     let app = Rc::new(Package::load(root.to_owned(), None, PathBuf::new())?);
     let found = providers(&app, &app.selection(false)?, command)?;
-    let programs = found.iter().filter_map(|(library, spec)| {
+    let program = found.iter().find_map(|(library, spec)| {
         let function = spec["program"].as_str()?;
         Some((library.clone(), function.to_owned()))
     });
-    let Some(program) = programs.last() else {
+    let Some((library, function)) = program else {
         return Ok(None);
     };
     if env::var_os("KSCRIPT_ENV").is_some() && crate::environment(&mut vec![])? == "prod" {
@@ -148,7 +148,6 @@ pub(crate) fn program(command: &str) -> Result<Option<Program>> {
         others.extend(found.keys().map(|id| json!({"package":id})));
         return Err(tools_registry::conflict(&others));
     }
-    let (library, function) = program;
     let path = app.dependencies[&library].path.as_deref();
     let root = resolve_path(&app, root, path.ok_or_else(manifest_error)?, true)?;
     let package = Package::load(root, Some(&library), PathBuf::new())?;
