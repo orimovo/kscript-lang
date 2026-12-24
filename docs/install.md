@@ -22,7 +22,7 @@ curl -fsSL https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.s
 
 Omit `--developer` or `-Developer` to skip editor setup. Both developer options download the library catalogue that the release was tested with. Use `--production` or `-Production` for the minimal CLI without those downloads.
 
-Run `kscript help` for examples and `kscript help lib` to inspect package options. Interactive output is formatted for the terminal. Use `--json` as the final argument for tooling. Protocol traffic and build sessions keep their own framing.
+Run `kscript help` for examples and `kscript help lib` to inspect package options. Interactive output is formatted for the terminal. Text from a project, such as a file name or a source line, cannot control the terminal: control characters are replaced, or escaped where the result is JSON. Use `--json` as the final argument for tooling. Protocol traffic and build sessions keep their own framing.
 
 The commands execute a downloaded script. Review it before use. Replace `main` with a release tag such as `vX.Y.Z` to pin a version. The bootstrap checks the selected executable against the release's SHA256SUMS. This detects corruption. It does not establish independent publisher identity. Signing and notarisation remain future work.
 

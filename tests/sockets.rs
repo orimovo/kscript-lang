@@ -565,3 +565,76 @@ fn a_library_without_the_listen_delegation_cannot_use_sockets() {
         assert_eq!(value["diagnostics"][0]["code"], "KS_GRANT");
     }
 }
+
+// `--socket-idle` belongs to whoever starts the program. The app may set less
+// for a socket, when it opens it and later, and never more.
+#[test]
+fn an_app_cannot_set_a_longer_silence_than_the_operator() {
+    let site = project("idle", json!(["listen"]));
+    fs::write(
+        site.0.join("main.kscript"),
+        r#"import "acme/socket" as socket
+let event = socket.next()
+if event->get("kind", "") == "http" {
+    let path = event->get("head", "")->split(" ")[1]
+    let made = socket.upgrade({idle: path->slice(1)->toInt()})
+} else if event->get("kind", "") == "message" {
+    let id = event->get("socket", 0)
+    let time = event->get("data", "")->toInt()
+    let set = socket.idle(id, time)
+    socket.send(id, "{time} {set}")
+}
+"#,
+    )
+    .unwrap();
+    let library = site.0.join("socket/index.kscript");
+    let source = fs::read_to_string(&library).unwrap()
+        + "export fn idle(socket: int, after: int): bool => hostSocket({op: \"idle\", socket: socket, after: after})->get(\"ok\", false)\n";
+    fs::write(&library, source).unwrap();
+    each_program(&site, &["--socket-idle", "60"], |address| {
+        assert_eq!(open(address, "/60001", "").err(), Some(500));
+        let mut ws = open(address, "/60000", "").unwrap();
+        // The app gets no answer for the one above the limit, only an error.
+        for time in ["1000", "60001", "60000"] {
+            ws.write_all(&frame(true, 1, time.as_bytes())).unwrap();
+        }
+        assert_eq!(text(&mut ws), "1000 true");
+        assert_eq!(text(&mut ws), "60000 true");
+    });
+}
+
+// The handle is all that an app needs to reach a socket, so another client
+// must not be able to work it out: not from its own, and not from an earlier
+// start of the same program.
+#[test]
+fn a_socket_handle_is_new_after_every_start() {
+    let site = project("handle", json!(["listen"]));
+    fs::write(
+        site.0.join("main.kscript"),
+        r#"import "acme/socket" as socket
+let event = socket.next()
+if event->get("kind", "") == "http" {
+    let made = socket.upgrade({maxMessage: 100})
+} else if event->get("kind", "") == "message" {
+    let id = event->get("socket", 0)
+    socket.send(id, "{id}")
+}
+"#,
+    )
+    .unwrap();
+    let seen = Mutex::new(Vec::new());
+    each_program(&site, &[], |address| {
+        for _ in 0..2 {
+            let mut ws = open(address, "/", "").unwrap();
+            ws.write_all(&frame(true, 1, b"id")).unwrap();
+            seen.lock()
+                .unwrap()
+                .push(text(&mut ws).parse::<u64>().unwrap());
+        }
+    });
+    let mut handles = seen.into_inner().unwrap();
+    assert_eq!(handles.len(), 6);
+    handles.sort_unstable();
+    handles.dedup();
+    assert_eq!(handles.len(), 6, "{handles:?}");
+}

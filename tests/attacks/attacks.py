@@ -18,6 +18,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import socket
 import sqlite3
@@ -184,9 +185,9 @@ def request(path, method="GET", body=b"", **headers):
 
 
 @contextmanager
-def running(launch, *flags):
+def running(launch, *flags, log="server.log"):
     program, folder, last = launch
-    log = folder / "server.log"
+    log = folder / log
     env = {k: v for k, v in os.environ.items() if not k.startswith("KSCRIPT_")}
     with open(log, "wb") as out:
         process = subprocess.Popen([str(a) for a in [*program, *flags, *last]], cwd=folder, env=env,
@@ -654,6 +655,72 @@ def a_frame_flood_does_not_stop_other_clients(site):
         assert site.memory() - before < 64
 
 
+# The host waits 10 s for a client that reads nothing and 30 s for the rest of a
+# frame. A busy machine can only make that longer.
+ENDED = 90
+
+
+def a_client_that_stops_in_the_middle_loses_its_socket(launch):
+    """Runs beside the other cases, on a server of its own, because it waits."""
+    failures = []
+
+    def alone(check):
+        def run():
+            try:
+                check()
+            except Exception as error:  # Reported below, from the thread that counts.
+                failures.append(f"{check.__name__}: {type(error).__name__}: {error}")
+        thread = threading.Thread(target=run)
+        thread.start()
+        return thread
+
+    with running(launch, "--public", "public", log="slow.log") as site:
+        def half_a_frame():
+            stream, status = upgrade(site)
+            assert status == 101
+            started = time.monotonic()
+            stream.settimeout(ENDED)
+            stream.sendall(frame(1, b"never whole")[:9])
+            assert answer(stream) == (8, 1002)
+            assert time.monotonic() - started > 25
+
+        def one_byte_a_second():
+            stream, status = upgrade(site)
+            assert status == 101
+            started, data = time.monotonic(), frame(1, b"a" * 1000)
+            try:
+                for at in range(ENDED):
+                    stream.sendall(data[at:at + 1])
+                    if select.select([stream], [], [], 1)[0]:
+                        assert answer(stream) == (8, 1002)
+                        break
+                else:
+                    raise AssertionError("still open")
+            except ConnectionError:
+                pass  # A byte crossed the close.
+            assert time.monotonic() - started > 25
+
+        def answers_that_nobody_reads():
+            stream, status = upgrade(site)
+            assert status == 101
+            stream.settimeout(ENDED)
+            started = time.monotonic()
+            # Each ping needs an answer. They fill what the system keeps, then wait at the host.
+            while time.monotonic() - started < ENDED:
+                try:
+                    stream.sendall(frame(9, b"a" * 125) * 8000)
+                except ConnectionError:
+                    assert time.monotonic() - started > 8
+                    return
+                time.sleep(1)
+            raise AssertionError("still open")
+
+        for thread in [alone(half_a_frame), alone(one_byte_a_second), alone(answers_that_nobody_reads)]:
+            thread.join()
+        assert not failures, failures
+        site.serving()
+
+
 # Building with less authority than the program asks for
 
 def authority(cli, catalog, work):
@@ -826,6 +893,19 @@ def attack(results, target, source, work, only):
         launches[entry] = target.prepare(source, entry, work)
     if target.flags is not None:
         results.run(target.name, "main", "grants", lambda: grants(launches["main"]))
+    slow = a_client_that_stops_in_the_middle_loses_its_socket
+    beside = threading.Thread(target=lambda: results.run(target.name, "main", slow.__name__, lambda: slow(launches["main"])))
+    if only in slow.__name__:
+        beside.start()
+    try:
+        answered(results, target, launches, only)
+    finally:
+        if beside.ident:
+            beside.join()
+
+
+def answered(results, target, launches, only):
+    """The cases that need no long wait."""
     for entry in launches:
         groups = {}
         for item in CASES:
