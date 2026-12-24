@@ -1286,7 +1286,8 @@ environment { name: "staging", image: worker(), port: 8081, restart: "unless-sto
             "{source}"
         );
     }
-    assert_eq!(p.invoke(&["run", "--plan"], false), "KS_THROW");
+    let plan = ["run", "--env", "production", "--plan"];
+    assert_eq!(p.invoke(&plan, false), "KS_THROW");
 
     // A destination hook from a library without the deploy command is refused at
     // discovery. From a deploy provider, the run handler still checks the program.
