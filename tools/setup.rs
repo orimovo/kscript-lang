@@ -392,6 +392,34 @@ fn copy_asset(source: &Path, dest: &Path, limit: u64) -> Result<()> {
     Ok(())
 }
 
+/// Stage the catalogue and editor extension that travel inside this setup.
+#[cfg(not(production))]
+fn write_catalogue(stage: &Path) -> Result<()> {
+    #[cfg(signed_catalogue)]
+    {
+        fs::write(stage.join(INDEX), include_bytes!(env!("KSCRIPT_RELEASE_INDEX")))?;
+        fs::write(stage.join(SIGNATURE), include_bytes!(env!("KSCRIPT_RELEASE_SIGNATURE")))?;
+    }
+    fs::write(
+        stage.join(CATALOG),
+        include_bytes!(env!("KSCRIPT_RELEASE_CATALOG")),
+    )?;
+    fs::write(
+        stage.join(EXTENSION),
+        include_bytes!(env!("KSCRIPT_IDE_VSIX")),
+    )?;
+    Ok(())
+}
+
+/// Whether the staged CLI refuses the staged catalogue for its signature.
+/// `verify` reports every other fault, which must stop the installation.
+#[cfg(signed_catalogue)]
+fn foreign_catalogue(stage: &Path) -> bool {
+    probe(stage, CLI, "--verify-libraries", "dev").is_err()
+        && fs::read_to_string(stage.with_file_name("output"))
+            .is_ok_and(|reply| reply.contains(r#""code":"KS_CATALOG_SIGNATURE""#))
+}
+
 fn install_with(
     root: &Path,
     developer: bool,
@@ -454,22 +482,20 @@ fn install_with(
             _ => return Err("Catalogue index and signature must be provided together".into()),
         }
     } else {
-        #[cfg(signed_catalogue)]
-        {
-            fs::write(stage.join(INDEX), include_bytes!(env!("KSCRIPT_RELEASE_INDEX")))?;
-            fs::write(stage.join(SIGNATURE), include_bytes!(env!("KSCRIPT_RELEASE_SIGNATURE")))?;
-        }
-        fs::write(
-            stage.join(CATALOG),
-            include_bytes!(env!("KSCRIPT_RELEASE_CATALOG")),
-        )?;
-        fs::write(
-            stage.join(EXTENSION),
-            include_bytes!(env!("KSCRIPT_IDE_VSIX")),
-        )?;
+        write_catalogue(&stage)?;
+    }
+    // An update keeps the installed catalogue. One from another publisher, or
+    // from before releases were signed, gives way to the one in this release.
+    #[cfg(signed_catalogue)]
+    if upgrade_from.is_some() && foreign_catalogue(&stage) {
+        write_catalogue(&stage)?;
+        println!("Replaced the library catalogue: this publisher did not sign the installed one");
     }
     let tag = verify(&stage)?;
-    check_rollback(&bin, tag.as_deref())?;
+    // Production installs no catalogue, so there is nothing to roll back.
+    if !PRODUCTION {
+        check_rollback(&bin, tag.as_deref())?;
+    }
     // Keep an index only when the staged CLI verified it. An unverified one
     // must never become the next install's rollback baseline.
     if tag.is_none() {
@@ -649,6 +675,12 @@ mod tests {
         }
     }
 
+    /// A CLI built from source has no publisher key, also beside a signed catalogue.
+    fn checks_signatures(bin: &Path) -> bool {
+        !PRODUCTION
+            && probe(bin, CLI, "--verify-libraries", "dev").is_ok_and(|tag| !tag.trim().is_empty())
+    }
+
     #[test]
     fn repeat_install_replaces_binaries_and_preserves_settings() -> Result<()> {
         let root = Root::new();
@@ -665,7 +697,9 @@ mod tests {
             fs::read_to_string(bin.join(MARKER))?,
             format!("{VERSION}\n")
         );
-        assert_eq!(fs::read_dir(&bin)?.count(), if PRODUCTION { 2 } else { 6 });
+        let files = if PRODUCTION { 2 } else { 6 };
+        let signed = if checks_signatures(&bin) { 2 } else { 0 };
+        assert_eq!(fs::read_dir(&bin)?.count(), files + signed);
         assert_eq!(bin.join(FORMATTER).exists(), !PRODUCTION);
         assert_eq!(bin.join(STYLES).exists(), !PRODUCTION);
         assert_eq!(bin.join(EXTENSION).exists(), !PRODUCTION);
@@ -699,12 +733,15 @@ mod tests {
             fs::write(bin.join(FORMATTER), "old")?;
             // An install from before kscript-css upgrades and gains it.
             fs::remove_file(bin.join(STYLES))?;
-            let catalogue = bin.join(CATALOG);
-            let mut bytes = fs::read(&catalogue)?;
-            fs::write(&catalogue, "corrupt")?;
-            assert!(upgrade("0.0.1").is_err());
-            bytes.push(b' ');
-            fs::write(catalogue, bytes)?;
+            // The next test covers a changed catalogue with a signature.
+            if cfg!(not(signed_catalogue)) {
+                let catalogue = bin.join(CATALOG);
+                let mut bytes = fs::read(&catalogue)?;
+                fs::write(&catalogue, "corrupt")?;
+                assert!(upgrade("0.0.1").is_err());
+                bytes.push(b' ');
+                fs::write(catalogue, bytes)?;
+            }
         }
         fs::write(bin.join("unmanaged"), "keep")?;
         assert!(upgrade("0.0.1").is_err());
@@ -716,6 +753,69 @@ mod tests {
         assert_eq!(catalogue, fs::read(bin.join(CATALOG)).ok());
         assert_eq!(bin.join(STYLES).exists(), !PRODUCTION);
         assert!(!root.0.join(".kscript-setup").exists());
+        Ok(())
+    }
+
+    #[cfg(production)]
+    #[test]
+    fn production_replaces_a_signed_developer_installation() -> Result<()> {
+        let root = Root::new();
+        let bin = root.0.join("bin");
+        fs::create_dir(&bin)?;
+        fs::write(bin.join(MARKER), "0.0.1\n")?;
+        fs::write(bin.join(CLI), "old")?;
+        fs::write(bin.join(INDEX), r#"{"tag":"catalog/45.1"}"#)?;
+        fs::write(bin.join(SIGNATURE), [7; 64])?;
+        install(&root.0, false)?;
+        assert_eq!(fs::read_dir(&bin)?.count(), 2);
+        Ok(())
+    }
+
+    #[cfg(signed_catalogue)]
+    #[test]
+    fn update_replaces_a_catalogue_that_the_publisher_did_not_sign() -> Result<()> {
+        let root = Root::new();
+        let bin = root.0.join("bin");
+        install(&root.0, false)?;
+        // tests/signed_catalogue.py runs this with a key.
+        if !checks_signatures(&bin) {
+            return Ok(());
+        }
+        let read = |name: &str| fs::read(bin.join(name));
+        let released = [CATALOG, EXTENSION, INDEX, SIGNATURE].map(|name| read(name).unwrap());
+        let update = || {
+            fs::write(bin.join(MARKER), "0.0.1\n")?;
+            install_with(&root.0, false, None, false, Some("0.0.1"))
+        };
+        // Every release up to 0.16.0 left an unsigned catalogue of its own.
+        let unsigned = [&released[0][..], b" "].concat();
+        fs::write(bin.join(CATALOG), &unsigned)?;
+        fs::remove_file(bin.join(INDEX))?;
+        fs::remove_file(bin.join(SIGNATURE))?;
+        update()?;
+        // Another publisher's, or a changed one.
+        fs::write(bin.join(SIGNATURE), [7; 64])?;
+        update()?;
+        fs::write(bin.join(CATALOG), &unsigned)?;
+        update()?;
+        for (name, bytes) in [CATALOG, EXTENSION, INDEX, SIGNATURE].iter().zip(&released) {
+            assert_eq!(&read(name)?, bytes, "{name}");
+        }
+        // Half a signature is a fault, and a newer catalogue is never replaced.
+        fs::remove_file(bin.join(SIGNATURE))?;
+        assert!(update().is_err());
+        fs::write(bin.join(SIGNATURE), [7; 64])?;
+        let newer = r#"{"tag":"catalog/999999999.1"}"#;
+        fs::write(bin.join(INDEX), newer)?;
+        assert!(update().is_err());
+        assert_eq!(fs::read_to_string(bin.join(INDEX))?, newer);
+        // Only an update replaces it. An unsigned catalogue that someone names is refused.
+        let other = root.0.join("other");
+        fs::create_dir(&other)?;
+        fs::write(other.join(CATALOG), &released[0])?;
+        fs::write(other.join(EXTENSION), &released[1])?;
+        let named = Some((other.join(CATALOG), other.join(EXTENSION)));
+        assert!(install_with(&root.0.join("new"), false, named, false, None).is_err());
         Ok(())
     }
 
