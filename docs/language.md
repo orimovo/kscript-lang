@@ -135,7 +135,7 @@ echo checkout(fake)                           // fake 25
 
 This provider returns the wrong type, so `check` reports `KS_TYPE` at `amount`:
 
-```kscript fragment
+```kscript error
 interface Payments { charge: fn(int): string }
 echo Payments(charge: fn(amount: int) => amount)
 ```

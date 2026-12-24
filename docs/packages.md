@@ -39,7 +39,7 @@ An input of `Jo & <friends>` renders as `Jo &amp; &lt;friends&gt;`. Use trusted 
 
 With the development CLI and matching catalogue, create a disposable project with `kscript make app ping --api`. In `ping/main.kscript`, replace the generated entry with this example.
 
-```kscript fragment
+```kscript service
 import "kscript/routes" as routes
 
 routes {

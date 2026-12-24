@@ -82,7 +82,7 @@ flowchart LR
 
 The checker rejects the first program at the literal. The second passes static analysis and fails during the conversion at runtime. Neither diagnostic needs to print the input.
 
-```kscript fragment
+```kscript error
 let address: email = "bad"
 echo address.domain
 ```
@@ -611,7 +611,7 @@ The [process adapter](https://github.com/orimovo/kscript-libraries/blob/main/lib
 
 A program started by `p.run` is stopped after five seconds. Set `timeout:` to change that, from `1ms` to `15m`.
 
-```kscript fragment
+```kscript
 import "kscript/process" as p
 
 let built = p.run(args: ["build"], timeout: 2m)
