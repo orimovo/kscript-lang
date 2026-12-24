@@ -8,9 +8,9 @@ mod assign;
 mod backend;
 #[cfg(any(feature = "lsp", feature = "mcp", feature = "host"))]
 mod catalogue;
+mod checked;
 #[cfg(feature = "ide")]
 mod chrome;
-mod checked;
 mod codec;
 mod codes;
 mod compiler;
