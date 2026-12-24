@@ -5,6 +5,7 @@ KS_ADDON_SLOT	Invalid use of call.key or slot in an add-on	The key covers only t
 KS_ADDON_TARGET	Add-on does not fit	An add-on declares the functions it fits with 'on fn(..)', and goes only on a declared function.	Use the add-on on a function with the declared parameters and result.
 KS_AGENTS	Agent guide file is unmanaged or has invalid markers	KScript only rewrites AGENTS.md content between one correctly placed pair of markers.	Close any open Markdown fence and keep exactly one pair of KScript markers, each on its own line, in AGENTS.md.
 KS_ARGUMENT	Wrong number of arguments	A function or method call must pass exactly the number of arguments its declaration expects.	Match the call's argument count to the function's parameter list.
+KS_ASK	Nobody here can answer a question	Only a script that a person runs may read standard input. A service, a worker and a test may not.	Pass the value as an argument, a file or a granted variable.
 KS_ASSERT	Assertion failed	An assert statement must evaluate to true.	Fix the condition or the value under test so the asserted expression is true.
 KS_ATTRIBUTE	Misplaced or invalid attribute	Attributes are a closed set and must sit directly in front of the declaration they describe.	Move the attribute line to directly above its declaration, and use only a supported attribute name and arguments.
 KS_BLOCK_METHOD	Block method not available here	A method called on a block value must be one registered by the surrounding block scope.	Call the method only inside the block that declares it, or declare it there.
@@ -51,7 +52,7 @@ KS_DEBUG_UNAVAILABLE	Debugger is not in this build	The debug adapter ships only 
 KS_DECIMAL	Invalid decimal number	Decimal text must be digits with an optional fractional part that has at least one digit.	Write the value as digits with an optional point and digits, such as 12.50.
 KS_DEFAULT	Invalid parameter default	A default must be a literal, and Self parameters and choice parameters cannot have one.	Remove the default from the Self or choice parameter, or replace it with a literal value.
 KS_DEPRECATED	Use of a deprecated API	Deprecated members still work but are scheduled for removal.	Replace the call with the replacement named in the deprecation note.
-KS_DESTINATION	Destination not allowed	A copy destination must be a creatable path whose parent exists and that is not inside the source folder.	Choose a destination outside the source folder in an existing, permitted directory.
+KS_DESTINATION	Destination not allowed	A copy or move destination must be a creatable path whose parent exists and that is not inside the source folder.	Choose a destination outside the source folder in an existing, permitted directory.
 KS_DIV_ZERO	Division by zero	Division and remainder by zero are not defined.	Guard the divisor so it is never zero before dividing.
 KS_DOC	Invalid documentation comment	Doc comments may only describe parameters and members that exist on the documented declaration.	Remove or rename the doc tag so it matches a real parameter or member.
 KS_DOCS_CONFIG	Invalid docs options or config file	The docs command accepts only valid options and a config file that is small and well formed.	Correct the docs command options or the config file it reads.
@@ -64,6 +65,7 @@ KS_DUPLICATE	Duplicate argument or method	Each argument may be given once, and c
 KS_DUPLICATE_IMPORT	Duplicate import or module alias	Each module may be imported by one statement, and each alias, listed name or listed file may be used only once.	Remove the repeated import or name. To list names and keep an alias, write import "x" as y { a }.
 KS_DURATION	Invalid duration value	Durations are whole numbers followed by a unit such as ms, s, m, h, d or w.	Write the duration as digits plus a valid unit, for example 90s.
 KS_DURATION_PRECISION	Duration is too precise	Duration literals are held in whole milliseconds and cannot carry finer fractions.	Round the duration to whole milliseconds.
+KS_EDIT	Changing files needs --edit DIR	--write DIR only creates new files.	Run with --edit DIR to let the script change what is in that folder.
 KS_EDITOR_INSTALL	VS Code extension install failed	The KScript editor extension must install successfully into VS Code.	Make sure the code command works and VS Code can install extensions, then retry the install.
 KS_EDITOR_MISSING	VS Code command line not found	Installing the extension needs the VS Code CLI to be locatable.	Install VS Code or set KSCRIPT_CODE to its absolute CLI path, then run kscript ide install.
 KS_EMAIL	Invalid email address	An email value must be a valid address with a local part and a domain.	Pass a well-formed address such as name@example.com.
@@ -74,7 +76,7 @@ KS_ENUM	Unknown enum member	An enum value must be one of the members declared fo
 KS_ENVIRONMENT	Unsupported environment or invalid launch setup	Environments are limited to prod, dev, local and ci, and launch setup must be well formed.	Pass --env with prod, dev, local or ci, and fix the entry in the launch setup to a local .kscript path.
 KS_ENV_CYCLE	Circular environment inheritance	Environments may inherit from a parent only in a chain that has no loop and is at most 16 levels deep.	Remove the loop or shorten the parent chain in the environment definitions.
 KS_ENV_MISSING	Required variable missing or empty	A command that was granted an environment variable needs it to be set to a non-empty value.	Set the variable in the environment, or its env config, before running the command.
-KS_EXISTS	Destination file already exists	Writes that must not overwrite refuse to replace an existing file.	Choose a different destination path or remove the existing file first.
+KS_EXISTS	Destination file already exists	Writes that must not overwrite refuse to replace an existing file.	Choose a free name, or call replaceText of kscript/io and run with --edit DIR.
 KS_EXIT	Exit code out of range	The int that a script's main returns is the exit code of the program, from 0 to 255.	Return a number from 0 to 255, or declare another result.
 KS_EXPECTED	Missing expected token	The call or declaration syntax requires a specific token at this position.	Add the missing token that the message names, then reparse.
 KS_EXPECT_BOOL	Boolean expected	Conditions and logical operators require a bool, not another type.	Make the expression a bool, for example with an explicit comparison.
@@ -82,11 +84,12 @@ KS_EXPERIMENTAL	Use of an experimental API	Experimental members may change or be
 KS_EXPOSE	Model is not exposed	A route handler returns only an exposed model, or a type whose whole shape is declared.	Mark the model exposed, or declare the result as a struct or list<T> with only the public fields.
 KS_FAST_UNAVAILABLE	Fast build is not available	The --fast build path is included only in the developer CLI.	Install the developer CLI, or build without --fast.
 KS_FIELD	Missing or invalid field	A value of a refined type must provide every required field and no unknown fields.	Add the missing field, or mark it optional in the type declaration.
+KS_FILE_MISSING	No such file or folder	Nothing in the granted folder has this name.	Check the name. For a file that may be missing use readTextOrNull or exists of kscript/io.
 KS_FMT_ENVIRONMENT	Formatter is not available in this environment	The formatter is a developer tool and is disabled in prod.	Run kscript fmt with --env dev, local or ci.
 KS_FMT_OMITTED	Formatter library is omitted	The fmt command needs the kscript/fmt library, and the current library selection excludes it.	Remove kscript/fmt from the omitted libraries, or add it with kscript lib add kscript/fmt.
 KS_FMT_UNAVAILABLE	Formatter not installed	Formatting needs the separate kscript-fmt executable built with the fmt feature.	Install the CLI together with kscript-fmt and the fmt feature.
 KS_FOLDER	Invalid library folder mapping	Library folders must be declared by an imported library and stay inside the project root.	Fix the paths entry in kscript.json to name a folder an imported library declares, inside the project.
-KS_GRANT	Access not granted	Files, network, processes and services run only when explicitly granted.	If a package needs the right, add it under that dependency's "host" in kscript.json and run kscript lock FILE. For a web entry use kscript serve, or run the manifest main. For files or connections pass the run flag (--read DIR, --write DIR, --connect IP:PORT, --read-env NAME).
+KS_GRANT	Access not granted	Files, network, processes and services run only when explicitly granted.	If a package needs the right, add it under that dependency's "host" in kscript.json and run kscript lock. For a web entry use kscript serve, or run the manifest main. For files or connections pass the run flag (--read DIR, --write DIR, --edit DIR, --connect IP:PORT, --read-env NAME).
 KS_GROUP_CONFLICT	Conflicting mutually exclusive arguments	Arguments from the same exclusive group cannot be given together.	Pass only one of the conflicting arguments.
 KS_HANDLE	Invalid handle value	A handle starts with @ and has 1 to 30 letters, digits, dots or dashes, not starting or ending with a dot or dash.	Write the handle as @name using only allowed characters, within 30 characters.
 KS_HEX	Invalid hex value	A hex value must be non-empty and made only of hexadecimal digits, with an optional 0x prefix.	Use only the digits 0-9 and a-f, with or without a 0x prefix.
@@ -112,9 +115,9 @@ KS_KEY	Missing map key	Reading a map entry requires that the key exists and that
 KS_LABEL	Unknown argument label	A call may only use labels declared by the callee's parameters.	Rename the label to a declared parameter, or add that parameter to the function.
 KS_LAUNCH	Environment step or service failed	Launching an environment requires every setup step and service to start successfully.	Run the failing step or service directly, fix its error, then relaunch.
 KS_LIMIT	Size limit exceeded	Compiler and tool inputs have fixed size caps, such as 32 composed interfaces or a 4 MiB guide.	Split the declaration or file into smaller parts.
-KS_LOCK	Invalid or unwritable lockfile	The dependency lock must be valid, within size limits and writable.	Delete kscript.libs.lock and regenerate it with kscript lock FILE.
-KS_LOCK_DRIFT	Installed manifest differs from the lock	The installed library or command manifest must match what the lock recorded.	Run kscript lock FILE to review and rewrite the lock. If a package changed, review the change first. Use --locked in CI to fail instead of refreshing.
-KS_LOCK_MISSING	Dependency lock file is missing	This command requires a dependency lock that matches the project before it will run.	Run kscript lock FILE to write kscript.lock (add --env dev for the dev lock), review it, and commit it.
+KS_LOCK	Invalid or unwritable lockfile	The dependency lock must be valid, within size limits and writable.	Delete it and write it again: kscript lib get for kscript.libs.lock, kscript lock for kscript.lock.
+KS_LOCK_DRIFT	Installed manifest differs from the lock	The installed library or command manifest must match what the lock recorded.	Run kscript lock to review and rewrite the main program's lock. If a package changed, review the change first. Use --locked in CI to fail instead of refreshing.
+KS_LOCK_MISSING	Dependency lock file is missing	This command requires a dependency lock that matches the project before it will run.	Run kscript lock to write kscript.lock for the main program (add --env dev for the dev lock), review it, and commit it. Without a main program, name the file.
 KS_LOOP	Loop control outside a loop	break and continue are only valid inside an enclosing loop.	Move the break or continue inside a loop body.
 KS_LSP_ENVIRONMENT	Language server needs a development environment	The language server is a developer tool and runs only in dev or local.	Run kscript lsp --env dev, or use --env local.
 KS_LSP_IO	Language server input or output failed	The language server talks to the editor over stdin and stdout, and that stream broke.	Restart the language server from the editor.
@@ -142,6 +145,7 @@ KS_NAME	Unknown name	Every identifier or method must be declared or imported bef
 KS_NAMING	Name breaks naming convention	Types are PascalCase and other names are lower camelCase.	Rename the identifier to match the convention.
 KS_NATIVE_LIMIT	Generated program is too large	The native builder has a fixed maximum size for the embedded program.	Split or trim the program, or reduce embedded assets, then rebuild.
 KS_NONDETERMINISTIC	Benchmark output changed between runs	The bench command requires every timed run of a program to print the same output.	Remove time, randomness or other varying state from the program being benchmarked.
+KS_NOT_EMPTY	Folder is not empty	Deleting a folder with what is in it must be asked for in the call.	Pass all: true, or delete the files first.
 KS_NULLABLE	Nullable value used before a null check	A value of type T? may be null, so it can only be read with ?., compared, or defaulted with ??.	Check it with != null, give a default with ??, or read it with ?.
 KS_NUMBER	Invalid number literal	Numbers must parse as a valid finite integer or decimal.	Fix the number so it is plain digits with an optional decimal point or exponent.
 KS_OPERATOR	Operator not supported for these types	Each operator is defined only for specific operand types, and these types have no such operation.	Convert the operands to compatible types, or use a different operator.

@@ -467,9 +467,7 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
         let clean = output.status.success()
             && value["result"]["diagnostics"]
                 .as_array()
-                // A `view`, `orm` or `component` declaration is warned about its
-                // capital letter, which the same declaration requires.
-                .is_some_and(|d| d.iter().all(|d| granted && d["code"] == "KS_NAMING"));
+                .is_some_and(Vec::is_empty);
         let expected_error = block.tag == "error";
         if clean == expected_error {
             failures.push(format!(

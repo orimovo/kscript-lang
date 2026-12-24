@@ -6,13 +6,14 @@
 //! interface fields, named arguments and library block hooks.
 use crate::{
     modules::Module,
-    syntax::{Child, E, Expr, Function, S, Stmt},
+    syntax::{Arg, Child, E, Expr, Function, S, Stmt},
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 const NAMING: &str = "KS_NAMING";
 const CATCH: &str = "KS_CATCH";
+const PASCAL: &str = "Use PascalCase for this type name";
 
 /// A handler named by a block with a `param` hook: its name, how many
 /// leading parameters the block fills without the hook, and the `:name`
@@ -426,6 +427,12 @@ impl Lint<'_> {
             "start":span.0,"end":span.1,"file":self.file
         }));
     }
+    // The name of a view, a model or a policy, which has to take a capital.
+    fn declared(&mut self, name: &str, span: (usize, usize)) {
+        if !pascal(name) && !camel(name) {
+            self.warn(NAMING, span, PASCAL)
+        }
+    }
     fn binding(&mut self, name: &str, span: (usize, usize)) {
         if !camel(name) {
             self.warn(NAMING, span, "Use lower camelCase for this name")
@@ -450,6 +457,13 @@ impl Lint<'_> {
     fn statement(&mut self, stmt: &Stmt) {
         let (start, end) = (stmt.start, stmt.end);
         match &stmt.kind {
+            // `orm Book { … }` binds the block to the name it is given.
+            S::Bind { name, value, .. }
+                if matches!(&value.kind, E::Scope(_, args, _)
+                    if args.first().and_then(Arg::implicit_name) == Some(name)) =>
+            {
+                self.declared(name, self.word(name, start, end, None))
+            }
             S::Bind { name, .. } | S::Constant { name, .. } | S::Lambda(name, _) => {
                 self.binding(name, self.word(name, start, end, None))
             }
@@ -467,8 +481,10 @@ impl Lint<'_> {
                     self.binding(&p.name, (p.start, p.end))
                 }
             }
-            // A tagged enum's payload record has no spelling of its own.
-            S::Type(decl) if decl.name.contains('#') => {}
+            // A tagged enum's payload record has no spelling of its own. Nor
+            // has an enum a block declares from its fields or labels.
+            S::Type(decl)
+                if decl.name.contains('#') || decl.base == "enum" && decl.name.contains('.') => {}
             // `Comment.target` is named after its field.
             S::Type(decl) if decl.base == crate::syntax::UNION && !decl.spans.is_empty() => {}
             S::Type(decl) => {
@@ -476,7 +492,7 @@ impl Lint<'_> {
                 let name = decl.name.rsplit('.').next().unwrap_or(&decl.name);
                 let at = self.word(name, start, end, None);
                 if !pascal(name) {
-                    self.warn(NAMING, at, "Use PascalCase for this type name")
+                    self.warn(NAMING, at, PASCAL)
                 }
                 if decl.base == "enum" {
                     for (member, _) in &decl.members {
@@ -506,8 +522,19 @@ impl Lint<'_> {
             return;
         }
         // A class method is lowered to `#Type.method`.
-        let name = f.name.rsplit_once('.').map_or(f.name.as_str(), |(_, m)| m);
-        self.binding(name, self.word(name, start, end, Some("fn")));
+        let method = f.name.rsplit_once('.');
+        let name = method.map_or(f.name.as_str(), |(_, m)| m);
+        let mut at = self.word(name, start, end, Some("fn"));
+        let bare = at == (start, end);
+        if bare {
+            at = self.word(name, start, end, None)
+        }
+        // A `view` or an exported block is a function with no `fn` before it.
+        if bare && method.is_none() {
+            self.declared(name, at)
+        } else {
+            self.binding(name, at)
+        }
         for p in &f.params {
             if p.name != "this" {
                 self.binding(&p.name, (p.start, p.end))

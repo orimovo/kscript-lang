@@ -594,7 +594,7 @@ Use lower camelCase for bindings, constants, labels, enum values, methods and fu
 | Name | Rule | Diagnostic |
 | --- | --- | --- |
 | `type`, `class`, `enum` or `interface` name | Starts with a capital letter, since [`catch`](#exceptions) reads a capitalised word as a type | `KS_NAMING` error |
-| Type name with `_` | PascalCase | `KS_NAMING` warning |
+| Type name with `_`, and the same for a `view`, model or policy name | PascalCase | `KS_NAMING` warning |
 | `let`, `var`, `const`, `for` and `catch` bindings, functions, methods, parameters and enum members | Lower camelCase. `_` alone is allowed | `KS_NAMING` warning |
 | Import aliases, map keys, record and interface fields, named arguments, library block hooks, and enum members written entirely in capitals and digits, such as `GET` or `HTTP2` | External spellings keep their form | None |
 
@@ -1104,7 +1104,7 @@ Only three failures are catchable: a `throw` of text or of a value with text `ty
 | Values | `KS_TYPE` outside a method call or a catchable typed boundary, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_ENUM`, `KS_REFINEMENT`, `KS_HIDDEN`, `KS_PRIVATE` (a private field, catchable at a typed boundary) |
 | Failures | `KS_THROW` for an uncaught failure or a thrown value that is neither text nor has text `type` and `message`, `KS_ASSERT` |
 | Limits | `KS_VALUE_LIMIT`, `KS_RESOURCE_LIMIT`, `KS_MEMORY`, `KS_STEP_LIMIT`, `KS_TIMEOUT`, `KS_PROCESS_TIMEOUT`, `KS_CANCELLED` |
-| Host services | `KS_GRANT`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_READ_ONLY`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION` |
+| Host services | `KS_GRANT`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_FILE_MISSING`, `KS_EDIT`, `KS_NOT_EMPTY`, `KS_ASK`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_READ_ONLY`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION` |
 | Entry | `KS_EXIT` for an [exit code](#exit-code) that is not from 0 to 255 |
 | Internal | `KS_STACK`, `KS_INSTRUCTION`, and `KS_OUTPUT` or `KS_RETURN` from a tool handler |
 
@@ -1212,7 +1212,7 @@ Take the person from a provider or another trusted source. A path segment is the
 
 A library wraps behaviour around functions. The add-on has an ordinary body and `next()` runs the function it wraps. A function takes it with `->name()` after its guards.
 
-```kscript fragment
+```kscript
 export modifier retry<T>(times: int = 2) on fn(..): T {
     for i in 0..times {
         try { return next() } catch { echo "Trying again" }
@@ -1245,7 +1245,7 @@ fn rates(day: string): string->retry(5) => load(day)
 
 `call.key` is a digest of the wrapped function and every argument of this call. `slot` keeps a result under it, in the process's memory.
 
-```kscript fragment
+```kscript
 export modifier cache<T>(age: duration = 5m) on fn(..): T {
     let kept = slot.get(call.key)
     if kept != null { return kept }
@@ -1365,7 +1365,7 @@ let u: User = {name: 'ann', actve: false}    // KS_FIELD. Did you mean active?
 | Bound to an untyped name first, then used as the type | No. It narrows, as above |
 | Built at run time: `parseJson`, `merge`, `set`, a `map` value | No. It narrows |
 
-To drop keys on purpose, bind the wider value first. A literal in a list, branch or arm must also have every required field, which was a run-time `KS_FIELD` before. Check: `cargo test --locked --test it records::`.
+To drop keys on purpose, bind the wider value first. A literal in a list, branch or arm must also have every required field, which was a run-time `KS_FIELD` before. An empty `{}` there is still [checked when it is reached](#literals-take-defaults). Check: `cargo test --locked --test it records::`.
 
 #### Literals take defaults
 
@@ -1389,9 +1389,10 @@ This prints `{"likes":0,"title":"Pancakes"}`.
 | A field with a default in a struct with [`requires`](#composition-with-with-a-b) | `KS_FIELD`. Such a struct is only a part of others and has no constructor, so its defaults are not used |
 | A field of an item added on its own line: `cards->push({title: "a"})`, `prepend`, `insert`, `replaceAt` | The same, as the list is stored again. With the result used elsewhere, the item is plain data |
 | A required field without one | `KS_FIELD` |
+| Every field: `let book: Book = found.row ?? {}`, where `found.row` is `any` | The defaults, when every required field has one. Otherwise `KS_FIELD` when the `{}` is reached, so this line reads "the record, or fail". The same in a ternary, a `match`, a list, or a `hidden` or `private` field. After a `Book?`, or where `{}` is the whole value or another field of it, `KS_FIELD` is at compile time |
 | A label such as `kind: "cat"` | `KS_FIELD`. It says which struct this is, so write it. In a union it picks the struct whose defaults are used, as text or a constant. A label computed at run time picks none |
 | A `private` or `private set` field with a default | The default in the declaring file, for a literal that is the whole value or a field of one. Elsewhere (another file, a list, a branch, a `catch`, a `hidden` field) `KS_FIELD`, or absent when the field is optional: call the constructor |
-| A field of a literal before or after `catch` | The same. A literal with a missing or misspelt field is `KS_FIELD` at compile time, not caught |
+| A field of a literal before or after `catch` | The same. A literal with a missing or misspelt field is `KS_FIELD` at compile time, not caught. An empty `{}` before `catch` is checked when it runs, so the handler can catch it |
 | Any field of parsed data, a bound map or `merge` | `KS_FIELD` when required. Data is never filled |
 | A field an `action` or `Self.Partial` does not name | Unchanged. These name only what changes. A struct literal inside a changed field is filled |
 
@@ -2120,6 +2121,7 @@ fn greeting(name: string) => ```html
 | Another result type, such as `string` | The fence's text, unchanged, for templates a library fills in |
 | No typed `view` import | The fence's text, a `string` |
 | `let` lines before the `return`, and the result type `view.Html` | A typed view with [locals](#locals-of-a-view). The type is needed here |
+| A function inside another one, or a function value such as `fn(row) => …` | The same rules. Its slots may also use the names around it |
 | Other statements before the `return`, or a generic function | An ordinary function: the fence is text |
 
 ### Typed views

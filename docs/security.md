@@ -62,7 +62,7 @@ export fn total(price: money, quantity: int = 1, ship: bool = false): money {
 
 Libraries may declare data-only [type refinements](native-types.md#declare-a-native-refinement-today). Rules use literal bounds and exclusions. Their validation runs without executing library functions at compile time. The loader verifies hashes of the same bytes it parsed. It permits only local source dependencies. No registry downloads, package install scripts, FFI plugins or arbitrary Rust snippets are available in this path. Native generation uses numeric function IDs and quotes source strings as data. A library can still produce bad calculations, print data passed to it or exhaust resources. Review dependencies before trusting them.
 
-**A lockfile has to come from a trusted review.** Outside `--locked` and deploy, the CLI rewrites it when your own manifest or imports change, except that a new or widened grant (listen, service or a host right) stops with `KS_LOCK_DRIFT`, naming the grant, until you run `kscript lock` to accept it. Narrowing a grant refreshes automatically. Run flags such as `--read` still decide what a process can touch, and a changed package digest never refreshes. Review the diff of `kscript.lock` in version control and use `--locked` in automation. It covers the loaded package sources with their digests, manifests, grants and the import edges that cross from the application into a package. Application files appear only as importers of packages, without a digest, and their imports of each other are not recorded. The resolver marks a file as the application's by where it loaded it from, never by its path, so a symlink, `..` or case variant cannot make a package file look local. The lock does not certify a publisher, cover the application body or prevent a change to both the lock and the package. Require `--locked` in automation and inspect the diff before regenerating it. Paths assume a stationary filesystem. Use separate OS isolation for untrusted workspaces.
+**A lockfile has to come from a trusted review.** Outside `--locked` and deploy, the CLI rewrites it when your own manifest or imports change, except that a new or widened grant (listen, service or a host right) stops with `KS_LOCK_DRIFT`, naming the grant, until you run `kscript lock` to accept it. Narrowing a grant refreshes automatically. Run flags such as `--read` still decide what a process can touch, and a changed package digest never refreshes. Another program in the folder, such as a test file, may use the lock but never writes it: each package file must match in path, digest, manifest, imports and grants, and an unlisted package stops with `KS_LOCK_DRIFT` ([rules](packages.md#a-second-program-beside-the-main-one)). Review the diff of `kscript.lock` in version control and use `--locked` in automation. It covers the loaded package sources with their digests, manifests, grants and the import edges that cross from the application into a package. Application files appear only as importers of packages, without a digest, and their imports of each other are not recorded. The resolver marks a file as the application's by where it loaded it from, never by its path, so a symlink, `..` or case variant cannot make a package file look local. The lock does not certify a publisher, cover the application body or prevent a change to both the lock and the package. Require `--locked` in automation and inspect the diff before regenerating it. Paths assume a stationary filesystem. Use separate OS isolation for untrusted workspaces.
 
 ### 2. Validate values at the point where they acquire meaning
 
@@ -145,7 +145,65 @@ The optional [host](../src/system.rs) supplies text file and explicitly granted 
 
 `--public DIR` publishes every file below a directory through `http.serveFile` in `kscript/http`. Only that reviewed adapter can call `hostFileInfo` and `hostSendFile`, so no package or application code can use the folder to read files. Application files and a dependency given `listen` can call `serveFile`, which only answers the current request. Names are lowercase with no leading dot or percent escape, so dot files and case aliases are refused. Links are refused, and hard links on Unix only. A case-insensitive file system serves a capitalised file under its lowercase name. `--public` may not overlap `--write`. Files are limited to 16 MiB, stream as bytes under the hash used for their `ETag`, and always carry `nosniff` and `default-src 'none'`. A transfer gets 5 s without progress and, overall, 5 s plus one second per 128 KiB, at most 30 s. The host sends it, so a slow reader holds no worker. A file rewritten in place during a send is cut short; replace files by renaming.
 
-`--read DIR` permits regular UTF-8 files up to 1 MiB. `--write DIR` creates new files only. Use trusted, stationary directories. The portable checks reject links and traversal but cannot prevent concurrent replacement. Hard link checks currently use Unix metadata. The five-second file deadline applies between synchronous OS calls. This prototype is unsuitable for hostile directory trees.
+#### Changing files
+
+Decided 24 December (user): `--write` never touches a file that is there, and `--edit` is the flag that does.
+
+| Flag | Permits below the folder | Host operations |
+| --- | --- | --- |
+| `--read DIR` | Text files up to 1 MiB, and whether something is there, its size and time, and what a folder holds | `hostRead`, `hostStat`, `hostList` |
+| `--write DIR` | New files and folders. With `--read`, copies of files up to 64 MiB | `hostWrite`, `hostCreateFolder`, `hostCopy` |
+| `--edit DIR` | The same as `--write`, and replacing, extending, moving and deleting | `hostReplace`, `hostAppend`, `hostMove`, `hostDelete` |
+
+| Rule | Detail |
+| --- | --- |
+| Names | One relative grammar for every operation and for both ends of a move or copy. No `..`, absolute path, drive, stream, device name or trailing dot. The whole name is checked before the disk, so a name outside the folder gives `KS_GRANT` whether or not something is there |
+| Links | Symbolic links, junctions, special files and, on Unix, files with a second name are never read, followed, changed, moved or deleted: `KS_GRANT`. A listing leaves them out and counts them |
+| Nothing there | `KS_FILE_MISSING`, only for a name inside a granted folder |
+| Granted folders | Neither they nor a folder that holds one can be moved or deleted |
+| One folder | `--write` beside `--edit` must name the same folder. The program of `--exec` or `--service` may not be inside it, because replacing that program would grant any other. `--public` may not overlap it |
+| Replacing | The text goes to a new file beside the old one, to the disk, and then takes the name in one step. A crash can leave a `.kscript-*.tmp` file behind, never half a file. The new file keeps the permissions, not the owner or extended attributes. A file you may not write is refused |
+| Appending | Not one step: a full disk can keep the first part |
+| Moving | Never over something that is there |
+| Deleting | A folder that holds something needs `all`, else `KS_NOT_EMPTY`. All of it is looked at first (at most 100,000 names, 64 folders deep), so a link inside refuses the call before anything is gone |
+| Listing | In byte order of the names, up to 768 KiB and 64 folders deep. Each item counts as its name and 96 bytes, so about 6,000 items fit. `more` is true when it ends early. A folder with more than 100,000 names is `KS_VALUE_LIMIT`. A name can hold control characters. Print one that somebody else chose with `terminal.text` |
+
+⚠️ What these checks cannot prevent:
+
+- Another program that swaps a folder on the path between the check and the call. A file that is opened is compared with the one that was checked, on Unix. A folder on the way to it is not. Grant folders that only you can change. This is unsuitable for hostile directory trees.
+- Something that takes the free name of a move at that same moment. It is then replaced.
+- Hard links on Windows.
+- A script that changes what decides over it. Grant a folder that holds data, not one with your scripts, `kscript.json`, `kscript.lock` or programs that you start later.
+- The five seconds of a host call end between calls to the system, not inside one. A deletion that has started runs to its end, and one that fails can leave a part.
+
+Tests: [files](../tests/edit_files.rs), [host rules](../src/disk/tests.rs).
+
+#### Asking a person
+
+Decided 24 December (user): a script that you run needs no flag to ask you something, as `echo` needs none. `kscript/terminal` asks through `hostAsk` and `hostAskHidden`.
+
+| Who | May ask |
+| --- | --- |
+| Files of the application | Yes |
+| Another package, through `kscript/terminal` or a function of the application | Only with `"host": ["ask"]` in the application's `kscript.json`. Otherwise `KS_GRANT` when you build or lock. It could fake a password prompt |
+| Another package that only prints with `kscript/terminal` | Yes. `hostTerminal` and `hostPrintError` need no right |
+| `serve`, `--serve`, `--listen` and `--workers` | No, `KS_ASK`. Nobody is there |
+| The handler of a job, which `kscript/worker` calls | No, `KS_GRANT` when you build or lock. The script that starts the worker may still ask |
+| `kscript test`, `bench`, `debug` and documentation examples | No |
+| A program that `--service` starts | No. The host sets `KSCRIPT_STDIN=frames` for it, because its input carries messages |
+| Inside `parallel` | No, `KS_PARALLEL` |
+
+| Rule | Detail |
+| --- | --- |
+| Input | One line of a keyboard, a pipe or a file. At most 64 KiB (`KS_VALUE_LIMIT`) of UTF-8 (`KS_UTF8`). Control characters and what arrow keys send are removed. The tab stays. Null at the end of the input |
+| Question | On standard output when that is a terminal, else on standard error, so a piped result holds no questions |
+| Time | Waiting does not count against `--deadline` or another limit of the run |
+| Password | Not shown while it is typed, and a `hidden string` for the script. When the terminal cannot stop showing it, the call is `KS_IO` instead |
+| After a password | The terminal shows typing again after an answer, the end of input, an error, Ctrl-C, a hang-up and an ordinary `kill`. Ctrl-Z waits for the answer. ⚠️ Nothing can do that after `kill -9`. Run `stty echo` then |
+| Ctrl-C | Ends the script. In a [named environment](packages.md#named-run-environments) with services or steps it ends the question with `KS_CANCELLED`, so those services stop and the last steps run |
+| Pipes | ⚠️ A password from a pipe or a file is as visible as that pipe or file |
+
+Tests: [asking](../tests/asking.rs), at a pseudo-terminal, through pipes, on the VM and in a built program. The Windows calls have not been run.
 
 #### Which files are the application
 
@@ -168,7 +226,10 @@ For a new non-`kscript/` package, the application can [delegate specific operati
 
 | Application delegation | Operations available to that package entry | Additional runtime limit |
 | --- | --- | --- |
-| `read`, `write` | `hostRead`, `hostWrite` respectively | Each operation has its own directory grant |
+| `read` | `hostRead`, `hostStat`, `hostList` | `--read DIR` |
+| `write` | `hostWrite`, `hostCreateFolder`, and `hostCopy` together with `read` | `--write DIR` or `--edit DIR` |
+| `edit` | `hostReplace`, `hostAppend`, `hostMove`, `hostDelete` | `--edit DIR` |
+| `ask` | `hostAsk`, `hostAskHidden`, and the questions of `kscript/terminal` | [Who may ask](#asking-a-person) |
 | `listen` | `hostReceive`, `hostReceiveBytes`, `hostSend`, `hostSocket` | Explicit listener or the local default from `serve` |
 | `connect` | `hostExchange`, `hostRedisRead` | One approved network endpoint. `hostRedisRead` sends listed commands only |
 | `exec` | `hostProcess` | One absolute executable |
@@ -176,7 +237,7 @@ For a new non-`kscript/` package, the application can [delegate specific operati
 | `clock` | `hostClock` | None. The delegation is the whole grant |
 | `env:NAME` | `hostEnv("NAME")` | `--read-env NAME` for each variable |
 
-Each entry with delegated operations can also measure UTF-8 length through `hostByteLength`. Treat delegated packages as trusted with their entire runtime resource. Different packages granted the same operation share the same resource. Avoid granting an interpreter or general command runner. Isolate providers with different privileges. The separate `"service": true` wrapper grant continues to authorise calls through the reviewed service library only.
+Each entry with delegated operations can also measure UTF-8 length through `hostByteLength`, look at the terminal through `hostTerminal` and print a line on standard error through `hostPrintError`. Treat delegated packages as trusted with their entire runtime resource. Different packages granted the same operation share the same resource. Avoid granting an interpreter or general command runner. Isolate providers with different privileges. The separate `"service": true` wrapper grant continues to authorise calls through the reviewed service library only.
 
 #### Clock and environment
 
@@ -222,7 +283,7 @@ A process has one memory budget and stays inside it. The limits on single values
 | Connections | What clients sent and no worker has yet, what waits to be sent on sockets, and replies the host still sends: an eighth of the budget each, and at most 32 MB. When that is used up a connection still gets a little, and one unfinished request (the one with the least left) and one message (the oldest) are read on. One that stalls for 100 ms loses its turn. Nothing new is let in while whole requests that wait for a worker fill the share. All of it together stays within that eighth, 2 MiB for those turns and the little each may have. Whoever is more than a second behind 128 KiB/s gives way (408, a cut reply, or close code 1013). What came early buys no time, and up to 30 s in which the host leaves bytes unread do not count, nor does a pause of the host itself. A worker keeps a reply without room for 2 s at most, and once that shortage lasts a second whoever is 100 ms behind gives way. The same holds for `send` on a socket. A whole request waits 5 s for a worker, then 503 with `Retry-After`, and a log line at most every 5 s says how many, how long they waited, how long programs ran and how many workers were busy. A thread of its own reads files to send | `sockets::tests`, `tools/soak.py` |
 | System buffers | On Linux connections get buffers of a size that follows the budget (16 to 64 KB, which the system doubles). In a cgroup v2 container with a memory limit their real use leaves less to borrow. Elsewhere they are not counted | `tools/soak.py` |
 
-**Unsafe code.** Counting needs an allocator, and Rust's allocator interface is `unsafe`. It is in one crate of its own, [`meter`](../meter/src/lib.rs), which passes every call to the system allocator unchanged and never refuses one. The compiler, the runtime and the CLI still forbid unsafe code. A program built with `build` carries the same file as one module and denies unsafe code everywhere else. Changes to `meter` need an independent review.
+**Unsafe code.** Counting needs an allocator, and Rust's allocator interface is `unsafe`. It is in one crate of its own, [`meter`](../meter/src/lib.rs), which passes every call to the system allocator unchanged and never refuses one. In release builds for musl the same file also names the functions of an unwinder, which do nothing: these builds [cannot walk a stack](performance.md#trimming-the-cli-without-slowing-it). Hiding a password and asking for the width of a terminal are calls to the system, so they are `unsafe` too and stand [in the same crate](../meter/src/terminal.rs). Host builds and programs that ask use them. The compiler, the runtime and the CLI still forbid unsafe code. A program built with `build` carries the same file as one module and denies unsafe code everywhere else. Changes to `meter` need an independent review.
 
 ⚠️ `--memory` changes with the machine it runs on when it is left out. Set it where the same program must behave the same everywhere.
 

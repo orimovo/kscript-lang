@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Choose the OS runners a pull request needs for the frontend job.
+"""Choose the OS runners a pull request needs.
 
-Plain source changes run on Linux only. Paths or code that can behave
-differently per platform, and any unknown diff, select every platform.
+The queue merges a pull request that holds the tip of main without another run,
+so that run always gets every platform. One that is behind main cannot merge as
+it is: the queue updates it, which starts a new run. Until then a plain source
+change runs on Linux only. Paths or code that can behave differently per
+platform, and any unknown diff, still select every platform.
 Mergify queue PRs (`mergify/*` head branches) and pushes always use the full list.
 """
 import argparse
@@ -72,8 +75,18 @@ def platforms(paths, read, base="BASE", head="HEAD"):
     return list(LINUX)
 
 
-def git(*args):
-    return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
+def holds_base(merge, branch, cwd=None):
+    """Merging changed nothing, so the branch already holds the tip of its target.
+
+    A branch that is behind can only pass for one that is not, by holding the
+    same files. It then gets every platform, never fewer.
+    """
+    trees = [git("rev-parse", "--verify", f"{rev}^{{tree}}", cwd=cwd) for rev in (merge, branch)]
+    return trees[0] == trees[1]
+
+
+def git(*args, cwd=None):
+    return subprocess.run(["git", *args], check=True, capture_output=True, text=True, cwd=cwd).stdout
 
 
 def read_git(rev, path):
@@ -87,15 +100,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base")
     parser.add_argument("--head")
+    parser.add_argument("--branch", help="The pull request's own commit. --head is its merge into --base")
     parser.add_argument("--full", action="store_true")
     args = parser.parse_args()
-    if args.full or not (args.base and args.head):
+    if args.full or not (args.base and args.head and args.branch):
         result = list(FULL)
     else:
         try:
-            paths = git("diff", "--name-only", "--no-renames", args.base, args.head).split("\n")
-            paths = [p for p in paths if p]
-            result = platforms(paths, read_git, args.base, args.head)
+            if holds_base(args.head, args.branch):
+                result = list(FULL)
+            else:
+                paths = git("diff", "--name-only", "--no-renames", args.base, args.head).split("\n")
+                paths = [p for p in paths if p]
+                result = platforms(paths, read_git, args.base, args.head)
         except (subprocess.CalledProcessError, OSError):
             result = list(FULL)
     print(json.dumps(result))

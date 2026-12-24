@@ -1,7 +1,11 @@
 #![cfg(feature = "ide")]
 use crate::support;
 use serde_json::{Value, json};
-use std::{fs, path::PathBuf, process::Command};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 struct Project(PathBuf, Option<PathBuf>);
 impl Project {
     fn new(name: &str) -> Self {
@@ -104,6 +108,113 @@ fn selection_is_explicit_and_does_not_clobber_local_packages() {
         "KS_PACKAGE_CONFLICT"
     );
     assert_eq!(fs::read_to_string(path).unwrap(), "existing");
+}
+
+// An add that fails leaves the project as it was, and removes nothing else.
+#[test]
+fn a_failed_add_leaves_no_package_and_names_the_missing_one() {
+    let needs = support::Package::new("kscript/needs", "0.1.0")
+        .shared("kscript/base")
+        .file(
+            "src/index.kscript",
+            "import 'kscript/base' as base\nexport fn two(): int => base.one() + 1",
+        );
+    let base = support::Package::new("kscript/base", "0.1.0-rc.1")
+        .file("src/index.kscript", "export fn one(): int => 1");
+    let mut p = Project::new("failed-add");
+    p.1 = Some(support::Catalogue::new().add(needs).add(base).build());
+    let add = |name: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .env("KSCRIPT_CATALOG", p.1.as_ref().unwrap())
+            .env_remove("KSCRIPT_ENV")
+            .env("KSCRIPT_HOME", p.0.join("home"))
+            .current_dir(&p.0)
+            .args(["lib", "add", name])
+            .output()
+            .unwrap();
+        let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+        reply["diagnostics"].get(0).cloned().unwrap_or_default()
+    };
+    let missing = add("kscript/needs");
+    assert_eq!(missing["code"], "KS_IMPORT");
+    assert_eq!(missing["missing"], json!(["kscript/base"]));
+    // The advice is a command that works, though the package is a prerelease.
+    let help = missing["help"].as_str().unwrap();
+    let (_, rest) = help.split_once("kscript lib add ").unwrap();
+    let advised = rest.split([' ', ',']).next().unwrap();
+    assert_ne!(add("kscript/base"), Value::Null);
+    let left: Vec<_> = fs::read_dir(&p.0).unwrap().collect();
+    assert!(left.is_empty(), "{left:?}");
+
+    // A folder that was there before stays, whatever is in it.
+    let folder = p.0.join("libraries/kscript-needs");
+    fs::create_dir_all(folder.join("src")).unwrap();
+    fs::write(folder.join("notes.txt"), "mine").unwrap();
+    assert_ne!(add("kscript/needs"), Value::Null);
+    assert_eq!(
+        fs::read_to_string(folder.join("notes.txt")).unwrap(),
+        "mine"
+    );
+    fs::remove_dir_all(&folder).unwrap();
+    fs::write(p.0.join("libraries/keep.txt"), "mine").unwrap();
+    assert_eq!(add("kscript/needs")["missing"], json!(["kscript/base"]));
+    assert!(!folder.exists() && p.0.join("libraries/keep.txt").exists());
+
+    // An installed copy the manifest does not name is not this command's work.
+    assert_eq!(add(advised), Value::Null);
+    assert_eq!(add("kscript/needs"), Value::Null);
+    let manifest = p.0.join("kscript.json");
+    let mut data: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    for name in ["kscript/base", "kscript/needs"] {
+        data["dependencies"].as_object_mut().unwrap().remove(name);
+    }
+    fs::write(&manifest, data.to_string()).unwrap();
+    fs::remove_file(p.0.join("kscript.libs.lock")).unwrap();
+    let before = fs::read_to_string(&manifest).unwrap();
+    assert_eq!(add("kscript/needs")["missing"], json!(["kscript/base"]));
+    assert!(folder.join("src/index.kscript").exists());
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), before);
+}
+
+// A copy the manifest pins is no leftover. Removing it would leave a project
+// that lost two folders with no way to get either back.
+#[test]
+fn lost_library_folders_come_back_one_add_at_a_time() {
+    let catalogue = |version: &str| {
+        let package = |name: &str| {
+            support::Package::new(name, version)
+                .file("src/index.kscript", "export fn one(): int => 1")
+        };
+        support::Catalogue::new()
+            .add(package("kscript/one"))
+            .add(package("kscript/two"))
+            .build()
+    };
+    let p = Project::new("restore-folders");
+    let add = |name: &str, libraries: &Path| {
+        let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .env("KSCRIPT_CATALOG", libraries)
+            .env_remove("KSCRIPT_ENV")
+            .env("KSCRIPT_HOME", p.0.join("home"))
+            .current_dir(&p.0)
+            .args(["lib", "add", name])
+            .output()
+            .unwrap();
+        output.status.success()
+    };
+    let (first, second) = (catalogue("0.1.0"), catalogue("0.2.0"));
+    assert!(add("kscript/one", &first) && add("kscript/two", &first));
+    let manifest = fs::read_to_string(p.0.join("kscript.json")).unwrap();
+    let folder = p.0.join("libraries");
+    fs::remove_dir_all(&folder).unwrap();
+    // Another version is not the copy the manifest pins, so it does not stay.
+    assert!(!add("kscript/one", &second));
+    assert!(!folder.exists());
+    assert!(!add("kscript/one", &first));
+    assert!(folder.join("kscript-one/src/index.kscript").exists());
+    assert!(add("kscript/two", &first));
+    let after = fs::read_to_string(p.0.join("kscript.json")).unwrap();
+    assert_eq!(after, manifest);
 }
 
 #[test]

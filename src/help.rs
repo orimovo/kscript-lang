@@ -73,7 +73,8 @@ Named environments (developer CLI with kscript/run)
 
 Permissions for host programs
   --read DIR           Allow reads below a directory
-  --write DIR          Allow writes below a directory
+  --write DIR          Allow new files below a directory
+  --edit DIR           Also allow replacing, moving and deleting there
   --exec ABSOLUTE_FILE Allow a specific executable
   --read-env NAME      Allow reading one environment variable (repeatable)
   --service FILE       Grant a trusted service by absolute path

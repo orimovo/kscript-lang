@@ -133,6 +133,26 @@ fn standalone_runtime_sources_match_the_stripped_files() {
     assert_eq!(packed.len(), 16);
 }
 
+/// The operations of disk.rs.
+#[cfg(feature = "host")]
+const DISK: [&str; 8] = [
+    "hostStat",
+    "hostList",
+    "hostCreateFolder",
+    "hostCopy",
+    "hostReplace",
+    "hostAppend",
+    "hostMove",
+    "hostDelete",
+];
+
+/// Whether a program has this host operation at all, used or not.
+#[cfg(feature = "host")]
+fn calls(program: &Program, name: &str) -> bool {
+    let mut ops = program.bodies.iter().flat_map(|b| &b.ops);
+    ops.any(|op| matches!(*op, Op::Host(k) if program.strings[k].as_ref() == name))
+}
+
 fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String> {
     let mut source = String::from(
         "#![deny(unsafe_code)]\n#![allow(unused_imports,unused_variables,unused_mut,dead_code)]\n",
@@ -185,11 +205,24 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     ] {
         writeln!(source, "pub mod {name} {{\n{code}\n}}").unwrap();
     }
-    // The one module with unsafe code: the audited allocator, as it is.
+    // The one module with unsafe code: the audited allocator, as it is, and
+    // the terminal calls for a program that asks a person.
+    let meter = runtime_source(meter);
+    #[cfg(feature = "host")]
+    let asks = ["hostAsk", "hostAskHidden", "hostTerminal"]
+        .iter()
+        .any(|name| calls(program, name));
+    #[cfg(feature = "host")]
+    let terminal = format!(
+        "{meter}\npub mod terminal {{\n{}\n}}",
+        include_str!("../meter/src/terminal.rs")
+    );
+    #[cfg(feature = "host")]
+    let meter = if asks { &terminal } else { meter };
     writeln!(
         source,
         "#[allow(unsafe_code)]\nmod meter {{\n{}\n}}\n#[global_allocator]\nstatic HEAP: meter::Meter = meter::Meter;",
-        runtime_source(meter)
+        meter
     )
     .unwrap();
     let stub = r#"pub const METHODS: &[(&str, &str, usize, &str)] = &[];
@@ -256,10 +289,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         };
         // Start-up reads the flags these two grant. An unused call still
         // decides whether a program takes them, as it does `setup` itself.
-        let holds = |name: &str| {
-            let mut ops = program.bodies.iter().flat_map(|b| &b.ops);
-            ops.any(|op| matches!(*op,Op::Host(k) if program.strings[k].as_ref()==name))
-        };
+        let holds = |name: &str| calls(program, name);
         let connect = if holds("hostExchange") || holds("hostRedisRead") {
             include_str!("connect.rs")
         } else {
@@ -323,6 +353,19 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             }"#
         };
         writeln!(source, "mod files {{\n{files}\n}}").unwrap();
+        let disk = if DISK.iter().any(|name| uses(name)) {
+            runtime_source(include_str!("disk.rs"))
+        } else {
+            r#"pub fn call(_:&str,_:&[crate::values::Val],_:&crate::system::Folders,_:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_TYPE")}"#
+        };
+        writeln!(source, "mod disk {{\n{disk}\n}}").unwrap();
+        let asking = if asks {
+            include_str!("asking.rs")
+        } else {
+            r#"pub fn ask(_:&str,_:bool)->Result<crate::values::Val,&'static str>{Err("KS_ASK")}
+            pub fn screen(_:bool)->crate::values::Val{crate::values::Val::Null}"#
+        };
+        writeln!(source, "mod asking {{\n{asking}\n}}").unwrap();
         let sockets = if uses("hostSocket") || uses("hostReceive") {
             runtime_source(include_str!("sockets.rs"))
         } else {

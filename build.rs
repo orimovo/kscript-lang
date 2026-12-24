@@ -323,6 +323,7 @@ fn templates(out: &std::path::Path, target: &str, host: bool, discard: Option<&s
 // The runtime forbids unsafe code. Only the allocator it links is compiled
 // without that, so it stays a crate of its own here as well.
 fn compile_runtime(out: &std::path::Path, target: &str, host: bool) {
+    println!("cargo:rerun-if-changed=meter/src/terminal.rs");
     let meter = out.join("libkscript_meter.rlib");
     library(target, "kscript_meter", "meter/src/lib.rs", &meter, &[]);
     let mut link = std::ffi::OsString::from("kscript_meter=");

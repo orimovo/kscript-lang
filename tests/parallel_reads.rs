@@ -128,6 +128,8 @@ export fn send(fields: list<string>): any => hostService(fields)
             "service",
             "clock",
             "env:APP_TOKEN",
+            "edit",
+            "ask",
         ];
         let project = Project::new("refused", &grants, LIBRARY, "");
         for call in [
@@ -142,6 +144,19 @@ export fn send(fields: list<string>): any => hostService(fields)
             "hostReceiveBytes(1)",
             "hostSend(\"a\")",
             "hostSocket({ op: \"next\" })",
+            // Looking would be safe. No block has needed it yet.
+            "hostStat(\"a\")",
+            "hostList(\"\", true)",
+            "hostCreateFolder(\"a\")",
+            "hostCopy(\"a\", \"b\")",
+            "hostReplace(\"a\", \"b\")",
+            "hostAppend(\"a\", \"b\")",
+            "hostMove(\"a\", \"b\")",
+            "hostDelete(\"a\", true)",
+            "hostAsk(\"a\")",
+            "hostAskHidden(\"a\")",
+            "hostTerminal()",
+            "hostPrintError(\"a\")",
         ] {
             let library = format!(
                 "fn deep(n: int): any => {call}\nexport fn go(n: int): any => deep(n)\n\

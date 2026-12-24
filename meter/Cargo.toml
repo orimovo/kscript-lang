@@ -3,7 +3,7 @@ name = "kscript-meter"
 version = "0.0.0"
 edition = "2024"
 publish = false
-description = "The one crate of KScript with unsafe code: an allocator that counts."
+description = "The one crate of KScript with unsafe code: an allocator that counts, and hiding what is typed."
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
