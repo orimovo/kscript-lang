@@ -1,11 +1,11 @@
-"""The ecosystem runner classifies fake results; nothing here runs a compiler."""
+"""The ecosystem runner on made-up lists and results. Nothing here runs a compiler."""
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
-from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ecosystem as e  # noqa: E402
@@ -59,79 +59,90 @@ class Classify(unittest.TestCase):
         self.assertEqual(sum(r["status"] == e.FAIL for r in rows), 1)
 
 
-class Runs(unittest.TestCase):
+CLI = """#!/bin/sh
+echo '{"result": {"cases": [{"file": "libraries/kscript-a/a.kscript", "name": "t", "passed": true}]}}'
+"""
+
+
+@unittest.skipUnless(shutil.which("bash") and sys.platform != "win32", "The lists are bash scripts")
+class Lists(unittest.TestCase):
+    """Real lists in a made-up libraries folder, run as CI runs them."""
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
-        self.context = {"libraries": str(self.root), "kscript": "kscript", "timeout": 5}
+        self.root = Path(folder.name).resolve()
+        self.put("cli", CLI).chmod(0o755)
+        self.put("tests/good.py", "")
+        self.put("tests/bad.py", "import sys\nprint('KS_FIELD')\nsys.exit(3)")
+        self.put(e.PACKAGES, 'set -euo pipefail\nrunner=python3\n"$runner" -B tests/good.py "$1"\n"$1" test libraries\n')
 
-    def put(self, path):
-        target = self.root / path
+    def put(self, path, text):
+        target = self.root / "libraries" / path
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text("", encoding="utf-8")
+        target.write_text(text, encoding="utf-8")
+        return target
 
-    def fake(self, code=0, out="", err=""):
-        calls = []
+    def run_it(self, *more):
+        output, cli = self.root / "output", self.root / "libraries/cli"
+        run = subprocess.run([sys.executable, "-B", e.__file__, "run", "--libraries", self.root / "libraries",
+                              "--kscript", cli, "--catalog", cli, "--output", output, *more],
+                             env={"PATH": "/usr/bin:/bin:/usr/local/bin", "GITHUB_OUTPUT": str(self.root / "given")},
+                             capture_output=True, text=True)
+        results = json.loads((output / "ecosystem.json").read_text(encoding="utf-8"))["results"]
+        given = (self.root / "given").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(given[-1], f"passed={e.counts(results)[e.PASS]}")
+        self.assertEqual(run.returncode, 1 if e.broken(results) else 0, run.stderr)
+        return {row["check"]: (row["status"], row["code"]) for row in results}
 
-        def run(command, **kwargs):
-            calls.append((command, kwargs))
-            return SimpleNamespace(returncode=code, stdout=out, stderr=err)
-        run.calls = calls
-        return run
+    def test_a_passing_run_names_every_check(self):
+        self.assertEqual(self.run_it(), {
+            "tests/good.py": (e.PASS, None), "kscript test libraries: unit tests": (e.PASS, None),
+            e.SERVICES: (e.SKIP, None)})
 
-    def test_pass_fail_and_code(self):
-        self.put("tests/web.py")
-        item = e.script("tests/web.py")
-        ok, _ = e.run_script(item, self.context, self.fake(0))
-        bad, text = e.run_script(item, self.context, self.fake(1, err="KS_LOCK here"))
-        self.assertEqual((ok["status"], ok["code"]), (e.PASS, None))
-        self.assertEqual((bad["status"], bad["code"]), (e.FAIL, "KS_LOCK"))
-        self.assertIn("KS_LOCK", text)
+    def test_a_list_goes_on_after_a_failure(self):
+        self.put(e.SERVICES, 'set -euo pipefail\nfor name in bad good; do python3 -B "tests/$name.py" "$1" --entry "$name"; done\n'
+                             'test "$(python3 -c \'print(1)\')" = 1\nexport A=1\npython3 -B tests/bad.py "$1" "$2"\n')
+        found = self.run_it("--service", self.root / "service")
+        self.assertEqual(found.pop("kscript test libraries: unit tests"), (e.PASS, None))
+        self.assertEqual(found, {
+            "tests/good.py": (e.PASS, None), "tests/bad.py --entry bad": (e.FAIL, "KS_FIELD"),
+            "tests/good.py --entry good": (e.PASS, None), "tests/bad.py": (e.FAIL, "KS_FIELD")})
 
-    def test_missing_script_fails_and_missing_service_skips(self):
-        self.assertEqual(e.run_script(e.script("tests/gone.py"), self.context, self.fake())[0]["status"], e.FAIL)
-        self.put("tests/mail.py")
-        item = e.script("tests/mail.py", e.SERVICE, needs=e.SERVICE_NEED)
-        run = self.fake()
-        self.assertEqual(e.run_script(item, self.context, run)[0]["status"], e.SKIP)
-        self.assertEqual(run.calls, [])
-        self.assertEqual(e.run_script(item, self.context | {"service": "svc"}, run)[0]["status"], e.PASS)
+    def test_a_list_that_ends_early_is_a_failure(self):
+        for text in ("exit 0\n", "python3 -B tests/good.py\nfalse\n", "python3 -B tests/good.py\nmissing-command\n"):
+            self.put(e.SERVICES, "set -e\n" + text)
+            with self.subTest(text):
+                self.assertEqual(self.run_it("--service", self.root / "service")[e.SERVICES][0], e.FAIL)
+        (self.root / "libraries" / e.SERVICES).unlink()
+        self.assertEqual(self.run_it("--service", self.root / "service")[e.SERVICES][0], e.FAIL)
 
-    def test_postgres_is_scoped_to_the_items_that_need_it(self):
-        self.put("tests/storage.py")
-        self.put("tests/web.py")
-        context = self.context | {"service": "svc", "postgres": "postgresql://private"}
-        needs = e.script("tests/storage.py", e.SERVICE, needs=e.POSTGRES_NEED)
-        run = self.fake()
-        e.run_script(needs, context, run)
-        e.run_script(e.script("tests/web.py"), context, run)
-        self.assertIn("KSCRIPT_TEST_POSTGRES", run.calls[0][1]["env"])
-        self.assertNotIn("KSCRIPT_TEST_POSTGRES", run.calls[1][1]["env"])
-        self.assertEqual(e.run_script(needs, self.context | {"service": "svc"}, run)[0]["status"], e.SKIP)
+    def test_a_check_that_fails_once_is_unstable(self):
+        # Each run of it adds a line, and only the first fails.
+        shaky = "from pathlib import Path\nimport sys\nran = Path(__file__).with_suffix('.ran')\n" \
+                "with ran.open('a') as file: print('x', file=file)\nsys.exit(ran.read_text().count('x') < 2)"
+        self.put("tests/shaky.py", shaky)
+        self.put(e.SERVICES, 'python3 -B tests/shaky.py\n')
+        self.assertEqual(self.run_it("--service", self.root / "service")["tests/shaky.py"][0], e.PASS)
+        report = (self.root / "output/ecosystem.md").read_text(encoding="utf-8")
+        self.assertIn("tests/shaky", report)
 
-    def test_timeout_is_a_failure(self):
-        self.put("tests/web.py")
+    def test_a_change_that_breaks_much_is_not_repeated(self):
+        for number in range(e.REPEATS + 2):
+            self.put(f"tests/f{number}.py", "from pathlib import Path\nimport sys\n"
+                                            "with Path(__file__).with_suffix('.ran').open('a') as file: print('x', file=file)\nsys.exit(1)")
+        self.put(e.SERVICES, f'for n in $(seq 0 {e.REPEATS + 1}); do python3 -B "tests/f$n.py"; done\n')
+        found = self.run_it("--service", self.root / "service")
+        ran = [(self.root / f"libraries/tests/f{number}.ran").read_text().count("x") for number in range(e.REPEATS + 2)]
+        self.assertEqual(ran, [2] * e.REPEATS + [1, 1])
+        self.assertEqual([found[f"tests/f{number}.py"][0] for number in range(e.REPEATS + 2)], [e.FAIL] * (e.REPEATS + 2))
 
-        def run(command, **kwargs):
-            raise subprocess.TimeoutExpired(command, 1, output="KS_TYPE")
-        row, _ = e.run_script(e.script("tests/web.py"), self.context, run)
-        self.assertEqual((row["status"], row["detail"]), (e.FAIL, e.TIMEOUT))
-
-    def test_every_item_runs_after_failures(self):
-        for item in e.SCRIPTS:
-            self.put(item["path"])
-        run = self.fake(1, out="", err="KS_TYPE")
-        rows = e.run_all(self.context | {"service": "svc", "postgres": "pg"}, run)
-        ran = [c[0] for c in run.calls]
-        self.assertEqual(len(ran), len(e.SCRIPTS) + 1)
-        self.assertEqual(len(e.broken(rows)), len(e.SCRIPTS) + 1)
-
-    def test_no_argument_checks_get_no_compiler_path(self):
-        self.put("tests/builds.py")
-        run = self.fake()
-        e.run_script(e.bare("tests/builds.py"), self.context, run)
-        self.assertEqual(len(run.calls[0][0]), 3)
+    def test_a_check_that_does_not_end_is_a_failure(self):
+        slow = self.put("tests/slow.py", "import time\nprint('KS_TYPE', flush=True)\ntime.sleep(30)")
+        (self.root / "logs").mkdir()
+        e.check(["-B", str(slow)], self.root, seconds=1)
+        row = json.loads((self.root / "results.jsonl").read_text(encoding="utf-8"))
+        self.assertEqual((row["status"], row["code"], row["detail"]), (e.FAIL, "KS_TYPE", e.TIMEOUT))
 
 
 class Reports(unittest.TestCase):
@@ -157,15 +168,6 @@ class Reports(unittest.TestCase):
 
     def test_one_annotation_per_broken_subject(self):
         self.assertEqual(len(e.annotations(self.ROWS)), 1)
-
-    def test_unlisted_scripts_are_found(self):
-        text = 'python3 -B tests/web.py "$cli"\npython3 -B tests/brand_new.py "$cli"\n' \
-               'python3 -B "providers/kscript-$package/tests/check.py"\n'
-        self.assertEqual(e.unlisted(text), ["tests/brand_new.py"])
-
-    def test_script_paths_are_unique(self):
-        paths = [(i["path"], i["args"]) for i in e.SCRIPTS]
-        self.assertEqual(len(paths), len(set(paths)))
 
 
 if __name__ == "__main__":

@@ -143,8 +143,21 @@ pub fn result(args: &[String], value: &Value, human: bool) {
         name if args.get(1).is_some_and(|arg| arg == "--lock") && value["locked"] == true => {
             println!("Locked inputs for {}", clean(name))
         }
-        _ => println!("{value:#}"),
+        _ => println!("{}", escaped(&format!("{value:#}"))),
     }
+}
+
+/// JSON escapes only what is below a space, and a terminal also obeys U+009B.
+fn escaped(json: &str) -> String {
+    let mut out = String::with_capacity(json.len());
+    for c in json.chars() {
+        if c.is_control() && c != '\n' {
+            out.push_str(&format!("\\u{:04x}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 #[cfg(feature = "ide")]

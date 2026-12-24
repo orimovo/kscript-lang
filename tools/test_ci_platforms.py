@@ -42,6 +42,26 @@ class PlatformTests(unittest.TestCase):
         self.assertEqual(ci_platforms.platforms([], files()), ci_platforms.FULL)
 
 
+class LibraryTests(unittest.TestCase):
+    def test_the_command_and_its_settings_reach_the_libraries(self):
+        for path in ("src/vm.rs", "src/compiler/scoped/inject.rs", "src/starters/api/README.md", "src/latests.rs",
+                     "build.rs", "Cargo.lock", "image/Cargo.toml", "meter/src/lib.rs", "rust-toolchain.toml",
+                     "examples/copy.kscript", "catalogue.json", "a-new-folder/x", ".github/workflows/compatibility.yml"):
+            with self.subTest(path):
+                self.assertTrue(ci_platforms.felt(["docs/ci-cd.md", path]))
+
+    def test_other_changes_do_not(self):
+        self.assertFalse(ci_platforms.felt([
+            "README.md", "docs/ci-cd.md", "progress/x.md", "tests/cli.rs", "src/sockets/tests/heads.rs", "src/ir/tests.rs",
+            "meter/src/tests.rs", "tools/check.py", ".github/workflows/docs.yml", "site/web.kscript", "install.sh"]))
+
+    def test_an_unknown_diff_runs_them(self):
+        self.assertTrue(ci_platforms.felt([]))
+        run = subprocess.run([sys.executable, "-B", SCRIPT, "--libraries", "--base", "missing", "--head", "HEAD"],
+                             capture_output=True, text=True, check=True)
+        self.assertIs(json.loads(run.stdout), True)
+
+
 class PullRequestTests(unittest.TestCase):
     """A real repository in the state GitHub hands a pull request's run."""
 
@@ -102,9 +122,10 @@ class GateTests(unittest.TestCase):
         self.step = textwrap.dedent(gate.split("        run: |\n")[1].split("\n      - ")[0])
         self.jobs = gate.split("needs: [")[1].split("]")[0].split(", ")
 
-    def passes(self, os=ci_platforms.FULL, event="pull_request", catalogue="true", **results):
+    def passes(self, os=ci_platforms.FULL, event="pull_request", catalogue="true", felt="true", passed="90", **results):
         needs = {job: {"result": results.get(job.replace("-", "_"), "success"), "outputs": {}} for job in self.jobs}
-        needs["platforms"]["outputs"] = {"os": json.dumps(os), "catalogue": catalogue} if os else {}
+        needs["platforms"]["outputs"] = {"os": json.dumps(os), "catalogue": catalogue, "libraries": felt} if os else {}
+        needs["libraries"]["outputs"] = {} if passed is None else {"passed": passed}
         run = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", self.step],
                              env={"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "EVENT": event,
                                   "NEEDS": json.dumps(needs)}, capture_output=True, text=True)
@@ -131,6 +152,14 @@ class GateTests(unittest.TestCase):
         self.assertTrue(self.passes(catalogue="false", site="skipped"))
         self.assertTrue(self.passes(event="push", site="skipped"))
         self.assertFalse(self.passes(event="workflow_dispatch", site="skipped"))
+        self.assertTrue(self.passes(felt="false", libraries="skipped", passed=None))
+        self.assertFalse(self.passes(event="push", libraries="skipped", passed=None))
+        self.assertFalse(self.passes(felt="false", libraries="failure"))
+
+    def test_library_tests_that_ran_nothing_do_not_pass(self):
+        for passed in (None, "", "0"):
+            with self.subTest(passed):
+                self.assertFalse(self.passes(passed=passed))
 
 
 if __name__ == "__main__":

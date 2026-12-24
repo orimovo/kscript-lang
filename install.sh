@@ -68,7 +68,9 @@ install_kscript() (
         if command -v curl >/dev/null 2>&1; then
             curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize "$2" -o "$temp/$1" "$base/$1"
         elif command -v wget >/dev/null 2>&1; then
-            wget --https-only --timeout=60 --tries=2 -qO "$temp/$1" "$base/$1"
+            # --https-only does not cover redirects. Plain HTTP gets a proxy that is not there.
+            wget --https-only -e use_proxy=on -e http_proxy=http://127.0.0.1:1 -e no_proxy= \
+                --timeout=60 --tries=2 -qO "$temp/$1" "$base/$1"
         else
             fail "Use the standalone $asset from $base if curl and wget are unavailable"
         fi

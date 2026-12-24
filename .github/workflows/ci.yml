@@ -27,6 +27,7 @@ jobs:
     outputs:
       os: ${{ steps.select.outputs.os }}
       catalogue: ${{ steps.select.outputs.catalogue }}
+      libraries: ${{ steps.select.outputs.libraries }}
       base: ${{ steps.select.outputs.base }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -66,7 +67,13 @@ jobs:
             [ "$fork" = "$(git rev-parse HEAD)" ] || base=$fork
           fi
           if git diff --quiet "$base" HEAD -- catalogue.json; then changed=false; else changed=true; fi
-          printf '%s\n' "os=$os" "base=$base" "catalogue=$changed" >> "$GITHUB_OUTPUT"
+          # compatibility.yml runs the library tests for a push to main. A release
+          # candidate is a commit of main with another version number.
+          libraries=false
+          if [ "$EVENT" != push ] && [ -z "$CANDIDATE" ]; then
+            libraries=$(python3 -B tools/ci_platforms.py --libraries --base "$base" --head HEAD)
+          fi
+          printf '%s\n' "os=$os" "base=$base" "catalogue=$changed" "libraries=$libraries" >> "$GITHUB_OUTPUT"
 
   # A new pin can break the site. A push to main builds it in docs.yml.
   site:
@@ -172,6 +179,16 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  # The tests of kscript-libraries on this compiler, with the CLI package built. A
+  # change to the language can break every library while all other jobs pass.
+  libraries:
+    needs: [platforms, package]
+    if: needs.platforms.outputs.libraries == 'true'
+    uses: ./.github/workflows/compatibility.yml
+    with:
+      ref: ${{ github.sha }}
+      cli: package-ubuntu-24.04-dev
+
   # Packaging and installs, from the binaries package built.
   package-install:
     needs: [platforms, package]
@@ -220,6 +237,9 @@ jobs:
         run: bash tests/installer/debian12.sh dist
       - name: Run the first application guide without build tools
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/installer/guide.py target/release/kscript${{ runner.os == 'Windows' && '.exe' || '' }}
+      - name: Compile and run the samples of the home page
+        if: runner.os == 'Linux'
+        run: KSCRIPT=target/release/kscript python3 -B tools/test_site_samples.py
       - name: Verify managed uninstall and user file preservation
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/installer/uninstall.py --dist dist
 
@@ -279,8 +299,12 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.platforms.outputs.os) }}
+        # `build --native` programs have a runner of their own, on Linux: the
+        # compiler takes about a minute for them.
+        programs: [usual, native]
         exclude:
           - os: macos-15 # package-macos
+          - {os: windows-2022, programs: native}
     # runner-warden (home-ci) when the repo variable for that OS is set, never for
     # fork pull requests: their code always runs on GitHub's runners.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'ubuntu-24.04' && vars.WARDEN_LINUX || matrix.os == 'windows-2022' && vars.WARDEN_WINDOWS) || matrix.os }}
@@ -310,7 +334,7 @@ jobs:
           ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tests/attacks/attacks.py
           target/release/kscript${{ runner.os == 'Windows' && '.exe' || '' }}
           --production target/minimal/kscript${{ runner.os == 'Windows' && '.exe' || '' }}
-          --targets ${{ runner.os == 'Linux' && 'build,static,vm' || 'build,vm' }}
+          --targets ${{ matrix.programs == 'native' && 'native' || runner.os == 'Linux' && 'build,static,vm' || 'build,vm' }}
 
   # No other job builds Linux ARM64 before a release does.
   package-linux-arm64:
@@ -542,14 +566,16 @@ jobs:
   # report this name (tools/check.py).
   ci-ok:
     if: always()
-    needs: [platforms, tests, package, package-install, package-growth, package-attacks, package-linux-arm64, macos-binaries, package-macos, performance, soak, profile, site]
+    needs: [platforms, tests, package, libraries, package-install, package-growth, package-attacks, package-linux-arm64, macos-binaries, package-macos, performance, soak, profile, site]
     permissions:
       actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
       # The action below takes a skipped job for a pass. Here a job may be skipped
-      # only when `platforms` said that this commit does not need it.
+      # only when `platforms` said that this commit does not need it. A called
+      # workflow can also succeed with every job in it skipped, so `libraries` must
+      # say how many checks passed.
       - name: Refuse a job that was skipped without a reason
         shell: bash
         env:
@@ -561,10 +587,11 @@ jobs:
             | (if ($chosen.os | fromjson | contains(["windows-2022", "macos-15"])) then []
                else ["package-linux-arm64", "macos-binaries", "package-macos"] end) as $platforms
             | (if $event == "push" or $chosen.catalogue == "false" then ["site"] else [] end) as $site
+            | (if $chosen.libraries == "false" then ["libraries"] else [] end) as $libraries
             | to_entries[]
-            | select(.value.result != "success")
-            | select((.value.result == "skipped" and (.key | IN(($platforms + $site)[]))) | not)
-            | "::error::\(.key): \(.value.result)"' <<< "$NEEDS")
+            | select(.value.result != "success" or .key == "libraries" and (.value.outputs.passed // "" | IN("", "0")))
+            | select((.value.result == "skipped" and (.key | IN(($platforms + $site + $libraries)[]))) | not)
+            | "::error::\(.key): \(.value.result)\(if .value.result == "success" then ", but no check ran" else "" end)"' <<< "$NEEDS")
           if [ -n "$refused" ]; then echo "$refused"; exit 1; fi
       - uses: orimovo/mergify-config/ci-ok@eed808d357fdbbe002093b094559f65c8a9fa9c0 # v1
         with:
