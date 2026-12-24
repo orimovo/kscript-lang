@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::{
     cell::RefCell,
     collections::BTreeMap,
-    env,
+    env, fs,
     path::{Path, PathBuf},
 };
 
@@ -438,6 +438,16 @@ pub(crate) fn all(entry: &Module) -> Result<Value> {
         found
             .entry(name)
             .or_insert_with(|| json!({"from": super::MANIFEST, "default": marked}));
+    }
+    // A file alone is enough for `--env`. A shared sample is no environment.
+    for file in fs::read_dir(root).into_iter().flatten().flatten() {
+        let file = file.file_name().to_string_lossy().into_owned();
+        let name = file.strip_prefix(".env.").filter(|n| *n != "example");
+        if let Some(name) = name.filter(|name| valid(name)) {
+            found
+                .entry(name.to_owned())
+                .or_insert_with(|| json!({"from": file, "default": false}));
+        }
     }
     let mut all = vec![];
     for (name, mut environment) in found {

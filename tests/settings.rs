@@ -960,6 +960,15 @@ fn every_setting_can_be_listed_without_its_secret() {
             (json!("set"), json!("kscript.json"), json!("a@b.test")),
         ]
     );
+    // A name that only a file gives can be chosen, so it is listed. The sample
+    // that a repository shares is no environment.
+    project.write(".env.preview", "");
+    project.write(".env.example", "TOKEN=\n");
+    let preview = listed(&["--env", "preview"]);
+    let names = preview["environments"].as_array().unwrap().iter();
+    let names: Vec<_> = names.map(|e| e["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["local", "preview", "staging"]);
+    assert_eq!(preview["environments"][1]["from"], ".env.preview");
     let staging = states(&listed(&["--env", "staging"]));
     assert_eq!(
         staging[0],

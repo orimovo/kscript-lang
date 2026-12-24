@@ -89,7 +89,7 @@ kscript env main.kscript
 kscript env main.kscript --env staging --json
 ```
 
-It lists the environments, which one runs here and why, and each setting with its source. A value from a `.env` file or the shell shows as `set` or `missing` only.
+It lists the environments, also those that only a `.env.NAME` file gives, which one runs here and why, and each setting with its source. A value from a `.env` file or the shell shows as `set` or `missing` only.
 
 ## Choose an environment
 
