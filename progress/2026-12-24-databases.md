@@ -25,7 +25,7 @@ A verb called in a file that does not import its library, `shop.Book()->find(1)`
 
 | Not built | Why |
 | --- | --- |
-| A field compared with another field, `.starts < .ends` | Refused with a clear message. No row asks for it |
+| A field compared with another field, `.starts < .ends` | Refused with a clear message. Row 09-045 asks for it and stays open |
 | Completion after `rule` in a model block | It works in a struct |
 
 | Measured by CI, in bytes | main at `e005d736` | This branch |
@@ -61,3 +61,29 @@ What `kscript/sql` 0.1.0-rc.10, `kscript/migration` 0.1.0-rc.4 and `kscript/data
 | One call may take 15 minutes in a command | A change of a large table takes longer than a query. A program keeps its five seconds |
 
 Checks: `cargo test --locked --features host,ide --test it -- project_blocks:: bootstrap_folders:: commands::` and `cargo test --features host --bin kscript service::`. The libraries run `tests/atomic.py`, `tests/database_command.py` and `tests/migration.py` on SQLite and PostgreSQL.
+
+## Security review
+
+24 December, by someone who wrote none of it, on macOS with SQLite and PostgreSQL 17. Each problem was seen in a run first. Its test fails on the code before the fix. Tests are in kscript-libraries.
+
+| Fixed in the libraries | Test |
+| --- | --- |
+| ⚠️ SQLite: dropping `authors` with `--lose authors` also deleted every row of `books` | `a_dropped_table_takes_no_rows_of_another_one`, `tests/database_command.py` |
+| ⚠️ SQLite: changing a column dropped another column that a `statement()` had added, with its values | `a_rebuilt_table_keeps_what_a_statement_made`, `tests/database_command.py` |
+| ⚠️ SQLite: a filter or delete on a column that was not migrated yet matched every row | `a_name_without_a_column_is_never_a_text` |
+| SQLite: changing a column lost indexes that a `statement()` had made, and failed when a view read the table | `a_rebuilt_table_keeps_what_a_statement_made`, `a_file_with_tables_is_adopted..` in `tests_change.rs` |
+| Two `rollback` commands at once undid more than each had shown | `services/src/storage/tests_change.rs`, both databases |
+| `where({})` and `findBy({})` matched every row | `tests/storage-where.test.kscript` |
+| `make --rename books.note=authors.bio` renamed inside `books`. A wrong `--fill` or `--drop` was taken or ignored | `tests/database_command.py` |
+| `check` passed when only the type of a field or the key had changed | `tests/database_command.py` |
+| A NUL in a text gave different results on the two databases | `tests/storage-where.test.kscript`, `tests_change.rs` |
+| One rebuild in the history switched foreign keys off for every later run | `tests_change.rs` |
+
+| Left, and written down | |
+| --- | --- |
+| `kscript db adopt` refuses a file with virtual tables | After its copy. No table is changed |
+| SQLite: a trigger on a table stops a change of its columns | Nothing is changed |
+| SQLite does not check `length` | The model does |
+| PostgreSQL: a value written after the check for losses is not seen | Stop the program first |
+| A web request or a file inside `atomic` is not undone | |
+| `where(code: "x")` and `create(code: "x")` can name another file's `private` field. A condition cannot | Older than this work. RECORDS-1 in [the scratch pad](../SCRATCHPAD.md) waits for a decision |

@@ -7,6 +7,10 @@ fn text(value: &str) -> Val {
 fn invoke(name: &str, args: &[&str]) -> Result<Val, String> {
     let mut stack = vec![Val::Null];
     stack.extend(args.iter().map(|s| text(s)));
+    // The compiler adds the empty body.
+    if name == "hostSend" {
+        stack.push(text(""));
+    }
     let result = call(name, &mut stack);
     assert_eq!(stack, [Val::Null]);
     result
@@ -607,6 +611,76 @@ fn sending_a_file_does_not_raise_the_request_budget() {
 }
 
 #[test]
+fn a_reply_takes_bytes_and_a_part_of_a_file_that_is_still_the_same() {
+    let dir = Temp::new();
+    fs::write(dir.0.join("raw"), b"\x89PNG\0\xff").unwrap();
+    let root = dir.0.to_str().unwrap();
+    let send = |name: &str, args: &[Val]| call(name, &mut args.to_vec());
+    let head = text("reply:");
+    let raw = Val::Bytes(b"\0\xff".as_slice().into());
+    let part = |name: &str, from: i64, length: i64, size: i64, changed: i64| {
+        let numbers = [from, length, size, changed].map(Val::Int);
+        [&[text("reply:"), text(name)], &numbers[..]].concat()
+    };
+    // The right to answer is not the right to read, nor the reverse.
+    for grant in [["--listen", "127.0.0.1:0"], ["--read", root]] {
+        flags(&grant).unwrap();
+        let refused = send("hostSendRange", &part("raw", 0, 1, 6, 0));
+        assert_eq!(refused, Err(DENIED.into()));
+    }
+    flags(&["--read", root, "--listen", "127.0.0.1:0"]).unwrap();
+    let Ok(Val::Map(info)) = invoke("hostStat", &["raw"]) else {
+        panic!("a plain file is described");
+    };
+    let Val::Int(changed) = info["changed"] else {
+        panic!("the time is a number");
+    };
+    let address = HOST.with_borrow_mut(|h| h.listener().unwrap().local_addr().unwrap());
+    let asked = |name: &str, args: &[Val]| {
+        let client = std::thread::spawn(move || {
+            let mut stream = TcpStream::connect(address).unwrap();
+            stream.write_all(b"head\n").unwrap();
+            let mut reply = Vec::new();
+            stream.read_to_end(&mut reply).unwrap();
+            reply
+        });
+        assert_eq!(invoke("hostReceive", &["\n"]), Ok(text("head\n")));
+        // None of these is sent, and the connection stays for the reply.
+        for (at, (size, time)) in [(5, changed), (6, changed + 1), (7, changed)]
+            .into_iter()
+            .enumerate()
+        {
+            let old = part("raw", 0, 1, size, time);
+            assert_eq!(send("hostSendRange", &old), Ok(Val::Bool(false)), "{at}");
+        }
+        for (name, from, length) in [
+            ("none", 0, 1),
+            ("../raw", 0, 1),
+            ("raw", 0, 7),
+            ("raw", 5, 2),
+            ("raw", -1, 1),
+            ("raw", 0, -1),
+            ("raw", i64::MAX, 1),
+        ] {
+            let outside = part(name, from, length, 6, changed);
+            assert_eq!(send("hostSendRange", &outside), Ok(Val::Bool(false)));
+        }
+        assert_eq!(send(name, args), Ok(Val::Bool(true)));
+        assert_eq!(send(name, args), Err("KS_STREAM".into()));
+        client.join().unwrap()
+    };
+    assert_eq!(asked("hostSend", &[head.clone(), raw]), b"reply:\0\xff");
+    let middle = part("raw", 4, 2, 6, changed);
+    assert_eq!(asked("hostSendRange", &middle), b"reply:\0\xff");
+    let whole = part("raw", 0, 6, 6, changed);
+    assert_eq!(asked("hostSendRange", &whole), b"reply:\x89PNG\0\xff");
+    // Text and bytes are all that a body can be.
+    for body in [Val::Null, Val::Int(1), Val::Bool(true)] {
+        assert_ne!(send("hostSend", &[head.clone(), body]), Ok(Val::Bool(true)));
+    }
+}
+
+#[test]
 fn a_redis_read_spends_what_is_left_of_the_request() {
     // Accepts into the backlog and never answers.
     let silent = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -628,9 +702,17 @@ fn host_calls_refuse_hidden_values_before_anything_else() {
     let nested = Val::List(crate::gc::Shared::new(vec![hidden.clone()]));
     for (name, args) in [
         ("hostRead", vec![hidden.clone()]),
-        ("hostSend", vec![nested.clone()]),
+        ("hostSend", vec![nested.clone(), text("")]),
         ("hostService", vec![nested.clone()]),
         ("hostServiceRead", vec![nested.clone()]),
+        (
+            "hostServiceBytes",
+            vec![nested.clone(), Val::Bytes([1][..].into())],
+        ),
+        (
+            "hostServiceSave",
+            vec![nested.clone(), text("a"), Val::Duration(1)],
+        ),
         ("hostRedisRead", vec![nested]),
         ("hostWrite", vec![Val::Str("a.txt".into()), hidden]),
     ] {
@@ -652,4 +734,143 @@ fn a_request_deadline_bounds_a_process_whatever_its_own_limit() {
     for refused in [i64::MIN, -1, 0, 900_001, i64::MAX] {
         assert_eq!(process_deadline(refused, None), Err("KS_VALUE_LIMIT"));
     }
+}
+
+#[test]
+fn a_new_file_has_its_name_only_when_it_is_whole() {
+    let dir = Temp::new();
+    let root = Some(dir.0.clone());
+    let until = Instant::now() + TIMEOUT;
+    let names = || {
+        let names = fs::read_dir(&dir.0).unwrap();
+        let mut names: Vec<_> = names.map(|name| name.unwrap().file_name()).collect();
+        names.sort();
+        names
+    };
+    let made = |name: &str, contents: &'static [u8]| {
+        whole(&root, name, until, |file| {
+            assert!(!dir.0.join("new").exists());
+            send(file, contents, until)
+        })
+    };
+    assert_eq!(made("new", b"\0one"), Ok(()));
+    assert_eq!(fs::read(dir.0.join("new")).unwrap(), b"\0one");
+    assert!(regular(&metadata(&dir.0.join("new")).unwrap()));
+    // Another file keeps its name, whenever it came.
+    let taken = whole(&root, "new", until, |_| Ok(()));
+    assert_eq!(taken, Err("KS_EXISTS"));
+    let raced = whole(&root, "late", until, |file| {
+        fs::write(dir.0.join("late"), b"theirs").unwrap();
+        send(file, b"ours", until)
+    });
+    assert_eq!(raced, Err("KS_EXISTS"));
+    assert_eq!(fs::read(dir.0.join("late")).unwrap(), b"theirs");
+    let failed = whole(&root, "half", until, |file| {
+        send(file, b"some", until)?;
+        Err::<(), _>("KS_STREAM")
+    });
+    assert_eq!(failed, Err("KS_STREAM"));
+    for name in ["../out", "/out", "a/../b", ".kscript-1.tmp", "CON"] {
+        assert_eq!(whole(&root, name, until, |_| Ok(())), Err(DENIED), "{name}");
+    }
+    assert_eq!(whole(&None, "new", until, |_| Ok(())), Err(DENIED));
+    assert_eq!(names(), ["late", "new", "sub"]);
+}
+
+/// Whoever looks for it in that moment finds nothing or all of it, and is
+/// never told that the program may not read it.
+#[test]
+fn a_file_that_gets_its_name_is_not_refused() {
+    let dir = Temp::new();
+    let root = Some(dir.0.clone());
+    let until = Instant::now() + Duration::from_secs(60);
+    let now = std::sync::atomic::AtomicUsize::new(0);
+    const FILES: usize = 200;
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                loop {
+                    let file = now.load(std::sync::atomic::Ordering::Relaxed);
+                    if file == FILES {
+                        break;
+                    }
+                    let found = existing(&root, &file.to_string(), until).map(drop);
+                    assert!(matches!(found, Ok(()) | Err(MISSING)), "{found:?}");
+                }
+            });
+        }
+        for file in 0..FILES {
+            whole(&root, &file.to_string(), until, |_| Ok(())).unwrap();
+            now.store(file + 1, std::sync::atomic::Ordering::Relaxed);
+        }
+    });
+    // One that has two names for good stays refused.
+    #[cfg(unix)]
+    {
+        fs::hard_link(dir.0.join("0"), dir.0.join("other")).unwrap();
+        assert_eq!(existing(&root, "0", until).map(drop), Err(DENIED));
+    }
+}
+
+#[test]
+fn a_form_is_read_and_saved_by_the_number_of_its_part() {
+    let dir = Temp::new();
+    let root = dir.0.to_str().unwrap();
+    let ask = |name: &str, args: &[Val]| call(name, &mut args.to_vec());
+    let post = |body: &[u8]| {
+        let addr = HOST.with_borrow_mut(|h| h.listener().unwrap().local_addr().unwrap());
+        let mut client = TcpStream::connect(addr).unwrap();
+        client.write_all(b"POST / HTTP/1.1\r\n\r\n").unwrap();
+        client.write_all(body).unwrap();
+        invoke("hostReceive", &["\r\n\r\n"]).unwrap();
+        client
+    };
+    let form = b"--x7\r\na: 1\r\n\r\n\x89PNG\0\r\n--x7--\r\n";
+    let size = Val::Int(form.len() as i64);
+    flags(&["--serve", "--listen", "127.0.0.1:0", "--write", root]).unwrap();
+    let client = post(form);
+    // Nothing is here before it is received.
+    assert_eq!(ask("hostBodyParts", &[text("x7")]), Ok(Val::Bool(false)));
+    let first = [Val::Int(0), Val::Int(0), Val::Int(9)];
+    assert_eq!(ask("hostBodyBytes", &first), Err("KS_STREAM".into()));
+    assert_eq!(
+        ask("hostReceiveRaw", &[size]),
+        Ok(Val::Bytes(form.as_slice().into()))
+    );
+    assert_eq!(ask("hostBodyParts", &[text("x8")]), Ok(Val::Null));
+    let Ok(Val::List(parts)) = ask("hostBodyParts", &[text("x7")]) else {
+        panic!("one part");
+    };
+    let Val::Map(part) = &parts[0] else {
+        panic!("a part is a record");
+    };
+    assert_eq!(part["head"], text("a: 1"));
+    assert_eq!(
+        (&part["size"], &part["text"]),
+        (&Val::Int(5), &Val::Bool(false))
+    );
+    let file = Val::Bytes(b"\x89PNG\0".as_slice().into());
+    assert_eq!(ask("hostBodyBytes", &first), Ok(file));
+    let save = |name: &str| ask("hostBodySave", &[Val::Int(0), text(name)]);
+    assert_eq!(save("a.png"), Ok(Val::Bool(true)));
+    assert_eq!(save("a.png"), Ok(Val::Bool(false)));
+    assert_eq!(save("../a.png"), Err(DENIED.into()));
+    assert_eq!(fs::read(dir.0.join("a.png")).unwrap(), b"\x89PNG\0");
+    // It goes with its request.
+    HOST.with_borrow_mut(|h| {
+        h.stream = None;
+        h.deadline = None;
+        h.finish(false)
+    });
+    assert_eq!(ask("hostBodyParts", &[text("x7")]), Ok(Val::Bool(false)));
+    drop(client);
+    // A body that ends early is no body, and without the grant none is saved.
+    flags(&["--serve", "--listen", "127.0.0.1:0"]).unwrap();
+    let client = post(form);
+    ask("hostReceiveRaw", &[Val::Int(form.len() as i64)]).unwrap();
+    ask("hostBodyParts", &[text("x7")]).unwrap();
+    assert_eq!(save("b.png"), Err(DENIED.into()));
+    let wait = [Val::Int(2 << 20), text("x7")];
+    assert_eq!(ask("hostBodyAccept", &wait), Ok(Val::Bool(false)));
+    drop(client);
 }

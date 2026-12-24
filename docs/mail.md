@@ -82,6 +82,21 @@ For the EU region, pass `origin: "https://api.eu.sendgrid.com"` and list that or
 
 `accepted` is true only for HTTP 202. Delivery to the inbox happens later and is not reported. Nothing retries automatically, and after a timeout the outcome can be unknown.
 
+### Attach a file
+
+⚠️ Needs a KScript newer than 0.16.0.
+
+```kscript fragment
+import "kscript/io" as io
+import "kscript/mail" as mail
+
+let note = mail.compose("shop@books.test", "ann@books.test", "Your invoice", "Hi Ann")
+    ->attach("Invoice May.pdf", io.readBytes("invoice.pdf"))
+let result = note->send(io.readText("mail.key")->trim())
+```
+
+Up to 8 files with 716,800 bytes together. The end of the name says what kind of file it is. A mail with files cannot be stored in a queue: store the name of the file, and attach it in the worker.
+
 ### Send in the background
 
 Queue the finished message as text, then let a worker script read the key and send it. Set up the [queue](queues.md#set-up) packages as well, with `"service": true` on `kscript/queue`.
@@ -151,7 +166,7 @@ Values are HTML-escaped in `html`, not in plain text. A `hidden` value in a temp
 | --- | --- |
 | SMTP, including a local Mailpit inbox | SendGrid over HTTPS |
 | CC, BCC, several recipients | One message per recipient |
-| Attachments | Send a link |
+| Files over 716,800 bytes together | Send a link |
 | Template files or views | The `mail` block templates |
 
 The only other accepted origin is `http://127.0.0.1:PORT`, for a local test server.

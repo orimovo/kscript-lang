@@ -22,7 +22,7 @@ export fn move(from: string, to: string): bool => hostMove(from, to)
 export fn delete(name: string, all: bool): bool => hostDelete(name, all)
 "#;
 
-struct Project(PathBuf);
+pub(crate) struct Project(pub(crate) PathBuf);
 
 impl Drop for Project {
     fn drop(&mut self) {
@@ -31,7 +31,7 @@ impl Drop for Project {
 }
 
 impl Project {
-    fn new(label: &str) -> Self {
+    pub(crate) fn new(label: &str) -> Self {
         let root = std::env::temp_dir()
             .canonicalize()
             .unwrap()
@@ -49,17 +49,17 @@ impl Project {
         project
     }
 
-    fn write(&self, file: &str, contents: &str) {
+    pub(crate) fn write(&self, file: &str, contents: &str) {
         fs::write(self.0.join(file), contents).unwrap();
     }
 
-    fn grant(&self, grants: Value) {
+    pub(crate) fn grant(&self, grants: Value) {
         let manifest = json!({"schemaVersion":1,"dependencies":{
             "acme/files":{"path":"files","host":grants}}});
         self.write("kscript.json", &manifest.to_string());
     }
 
-    fn cli(&self, args: &[&str]) -> Output {
+    pub(crate) fn cli(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_kscript"))
             .current_dir(&self.0)
             .env_remove("KSCRIPT_ENV")
@@ -68,12 +68,12 @@ impl Project {
             .unwrap()
     }
 
-    fn ok(&self, args: &[&str]) {
+    pub(crate) fn ok(&self, args: &[&str]) {
         let output = self.cli(args);
         assert!(output.status.success(), "{args:?} {output:?}");
     }
 
-    fn main(&self, main: &str) {
+    pub(crate) fn main(&self, main: &str) {
         let main = format!("import \"acme/files\" as files\n{main}\n");
         self.write("main.kscript", &main);
         self.ok(&["lock", "main.kscript"]);
@@ -81,7 +81,7 @@ impl Project {
 
     /// Runs `main.kscript`, on the VM without `app`, from the folder that
     /// `before` makes, and gives the result to `after`.
-    fn run(
+    pub(crate) fn run(
         &self,
         app: Option<&Path>,
         flags: &[&str],
@@ -103,7 +103,7 @@ impl Project {
     }
 
     /// Runs `main` on the VM and as a program of its own.
-    fn both(
+    pub(crate) fn both(
         &self,
         main: &str,
         flags: &[&str],
@@ -136,7 +136,7 @@ impl Project {
     }
 }
 
-fn result(output: &Output, vm: bool) -> Result<Vec<String>, String> {
+pub(crate) fn result(output: &Output, vm: bool) -> Result<Vec<String>, String> {
     if output.status.success() {
         let text = if vm {
             let result: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -161,7 +161,7 @@ fn read(data: &Path, name: &str) -> String {
 }
 
 /// Everything below `folder`, so a file that should not be there shows.
-fn names(folder: &Path) -> Vec<String> {
+pub(crate) fn names(folder: &Path) -> Vec<String> {
     fn visit(folder: &Path, prefix: &str, found: &mut Vec<String>) {
         for entry in fs::read_dir(folder).unwrap() {
             let entry = entry.unwrap();

@@ -1,6 +1,6 @@
 # Cache, queues and storage: old KScript against native
 
-[All areas](README.md). 50 of 103 work.
+[All areas](README.md). 52 of 103 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -92,9 +92,9 @@
 | 10-086 | Use a default when a file is not there, and ask whether it exists | 🔨 Partly | high | exists(key) ? io.readText(...) : "light", where exists runs [ -e FILE ] through kscript/process | No exists and no catchable missing-file failure in kscript/io, so a script's first start needs a system program. The error says access was not granted (05-026). macOS and Linux only. It takes the one --exec program a run may have, with absolute paths. |  |
 | 10-087 | Write a new text or JSON file | ✅ Works |  | `io.replaceText`, also when the file is there. Needs `--edit DIR` Test: tests/io_files.py in kscript-libraries, in the VM and a built program |  |  |
 | 10-088 | Add text to the end of a file (logs) | 🔨 Partly | medium | printf >> FILE through kscript/process, or print the lines and let the system keep them | No append in kscript/io (05-024). macOS and Linux only. It takes the one --exec program a run may have, with absolute paths. |  |
-| 10-089 | Images, PDFs and other binary files | 🔨 Partly | high | base64 through kscript/process, then ->fromBase64() to bytes and back | kscript/io reads and writes text only. The way round holds the whole file as text and passes it as an argument when writing, so it suits small pictures, not uploads of any size (05-022). macOS and Linux only. It takes the one --exec program a run may have, with absolute paths. |  |
+| 10-089 | Images, PDFs and other binary files | ✅ Works |  | `io.readBytes` and `io.writeBytes`, `upload->save(name)` for what a visitor sends and `routes.file(http.file(name))` to send it back, at any size Test: tests/io_files.py and tests/file_uploads.py in kscript-libraries, in the VM and a built program |  |  |
 | 10-090 | Size, change time and type of a stored file | 🔨 Partly | low | wc -c and date -r through kscript/process | No file details in kscript/io (05-027). macOS and Linux only. It takes the one --exec program a run may have, with absolute paths. |  |
-| 10-091 | Move, rename and copy stored files | 🔨 Partly | medium | mv and cp through kscript/process. Copying new text files needs only readText and writeText | No move, rename or binary copy in kscript/io or kscript/storage (05-034, 05-035). macOS and Linux only. It takes the one --exec program a run may have, with absolute paths. |  |
+| 10-091 | Move, rename and copy stored files | ✅ Works |  | `io.move` and `io.copy` for any file and for a whole folder (05-034, 05-035) Test: tests/io_files.py in kscript-libraries, in the VM and a built program |  |  |
 | 10-092 | Delete a stored file or folder, and empty a folder | ✅ Works |  | `io.delete(name, all)`. Needs `--edit DIR` Test: tests/io_files.py in kscript-libraries, in the VM and a built program |  |  |
 | 10-093 | List stored files, with a pattern and inside folders | 🔨 Partly | high | find through kscript/process, then ->lines() | No listing in kscript/io or kscript/storage (05-031). macOS and Linux only. It takes the one --exec program a run may have, with absolute paths. |  |
 | 10-094 | Folders inside a folder, and names that can never leave it | ✅ Works |  | disk->path('drafts/letter.md') gives the path below the granted folder, not the full path, up to 8 levels. validKey and path refuse '..', absolute and device names Test: kscript-libraries libraries/kscript-storage/src/storage.test.kscript |  |  |

@@ -35,7 +35,7 @@ The file holds `Copied tea`.
 
 | Flag | Allows |
 | --- | --- |
-| `--read DIR` | Reading text files, listing folders and asking what is there |
+| `--read DIR` | Reading files, listing folders and asking what is there |
 | `--write DIR` | Creating files and folders. Nothing that is there changes |
 | `--edit DIR` | Creating, replacing, extending, moving and deleting |
 
@@ -78,6 +78,30 @@ kscript tidy.kscript --read data --edit data
 
 All calls are in the [reference](https://kscript.orimovo.co.uk/docs/lib/io/).
 
+## Pictures and other bytes
+
+⚠️ Needs a KScript newer than 0.16.0.
+
+```kscript fragment
+import "kscript/io" as io
+
+let picture = io.readBytes("cat.png")
+if not io.writeBytes("copy.png", picture) => throw Copy "Could not write copy.png"
+
+let size = io.info("film.mp4")?.size ?? 0
+var at = 0
+while at < size {
+    io.appendBytes("backup.mp4", io.readBytes("film.mp4", from: at, length: 1048576))
+    at += 1048576
+}
+```
+
+| Call | What it does |
+| --- | --- |
+| `readBytes(name, from, length)` | The file, or a part of it. At most 1 MiB for each call |
+| `readBytesOrNull` | For a file that may be missing |
+| `writeBytes`, `replaceBytes`, `appendBytes` | As for text, with the same flags |
+
 ## Names from users
 
 A disk is one folder name. `path` and `create` only build values. They never touch the file system. Check a name from outside with `validKey` before you use it.
@@ -105,13 +129,15 @@ An invalid name throws `StorageError`. A safe name does not mean the person may 
 
 For files that everyone may download, use `kscript serve --public DIR` with `http.serveFile` from `kscript/http`. Every file below that folder can then be published. Do not put private files there, and keep it apart from your `--write` folder.
 
+To choose who may have a file, answer from a handler with [`routes.file`](http.md#files). It sends a file of any size below `--read`.
+
 ## Limits
 
-- Text is UTF-8 of at most 1 MiB for each file. `copy` takes any file up to 64 MiB.
+- Text is UTF-8 of at most 1 MiB for each file. Bytes are read in parts of up to 1 MiB. `copy` takes any file up to 64 MiB.
 - A list holds about 6,000 files and folders, fewer when their names are long. `more` says that there are others.
 - The folder you allowed can never be moved or deleted.
 - With `--edit` a script can change any file in the folder. Do not allow the folder that your scripts are in.
-- There is no binary transfer and no cloud bucket support.
+- There is no cloud bucket support. [`client.download`](http.md#files-of-other-servers) fetches a file into the `--write` folder.
 - Links are refused.
 - Use folders that only your program and its operator can change. The checks [cannot stop](security.md#changing-files) another process swapping a folder during a call.
 

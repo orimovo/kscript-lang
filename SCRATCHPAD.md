@@ -41,7 +41,7 @@ Executed: every verb form over generated programs against 0.16.0, on the VM and 
 
 Reproduce with `cargo test --locked --features host --test it -- model_records:: model_paths:: queries:: model_exposure::`.
 
-### FILTERS-1 · Conditions and new records for a model library · Review owed
+### FILTERS-1 · Conditions and new records for a model library · Reviewed
 
 24 December · Compiler maintainers · `feat/databases`. Files: `src/compiler/filters.rs`, `src/compiler/records.rs` (`filled`, `view`), `src/compiler/relations.rs` (`belongs_to`, `references`), `src/compiler/tables.rs` (`table_of`), `src/syntax.rs` and `src/modules.rs` (`rule` in a block).
 
@@ -52,9 +52,19 @@ Reproduce with `cargo test --locked --features host --test it -- model_records::
 | `FieldType.references` tells a library the table and key of another model | Only a table name written in the source |
 | `rule` lines in a model block | Checked as those of a struct, on the VM and in built programs |
 
-Executed: `cargo test --locked --features host,ide --test it -- model_filters::` on macOS, and `kscript/orm` on SQLite and PostgreSQL. No independent review yet.
+Executed: `cargo test --locked --features host,ide --test it -- model_filters::` on macOS, and `kscript/orm` on SQLite and PostgreSQL.
 
-### DATABASES-1 · Open transactions and commands that run in a project · Review owed
+Independent review, 24 December, on macOS.
+
+| Checked | How | Result |
+| --- | --- | --- |
+| Odd text, `LIKE` signs, NUL, empty and 201-value lists, null rules, brackets and `not`, on both databases | Run | Same rows on both. NUL is now refused on both |
+| `where({})`, `findBy({})` | Run | Matched every row. Fixed in `kscript/orm`, `tests/storage-where.test.kscript` |
+| A column the table lacks | Run | SQLite matched every row, also for a delete. Fixed in the provider, `a_name_without_a_column_is_never_a_text` |
+| `hidden` and `private` fields in JSON, errors, joins, pages and conditions | Run | Not shown. ⚠️ By name, `where(code: "x")` still asks another file's `private` field, as in RECORDS-1 |
+| The compiler difference, editor and help included | Read only | Nothing found |
+
+### DATABASES-1 · Open transactions and commands that run in a project · Reviewed
 
 24 December · Compiler maintainers · `feat/databases`. Files: `src/service.rs` (`held`, `done`), `src/modules/blocks.rs`, `src/program_command.rs`, `src/project_command.rs` (`program`), `src/system.rs` (`attended`). In kscript-libraries: `services/src/storage/` (`open.rs`, `migrations.rs`, `adopt.rs`).
 
@@ -67,7 +77,17 @@ Executed: `cargo test --locked --features host,ide --test it -- model_filters::`
 | One call of a command may take 15 minutes | Only in such a command. A request keeps five seconds |
 | A SQLite file of another program opens closed | Every operation but `sql.adopt` is refused, and `sql.adopt` writes only after its copy is complete |
 
-Executed on macOS: the tests named in [the progress file](progress/2026-12-24-databases.md), with programs killed inside a transaction and inside a migration. No independent review yet.
+Executed on macOS: the tests named in [the progress file](progress/2026-12-24-databases.md), with programs killed inside a transaction and inside a migration.
+
+Independent review, 24 December, on macOS. The problems were all in the libraries. [The progress file](progress/2026-12-24-databases.md#security-review) lists each with its test.
+
+| Checked | How | Result |
+| --- | --- | --- |
+| A throw, a time limit, a killed connection, two at once, nesting, a migration inside `atomic` | Run | Nothing half saved. Totals held |
+| Migrations edited, out of order, stopped, six at once, undone twice at once, in production | Run | Two undone at once went too far. Fixed |
+| Drops, rebuilds, renames, foreign keys, cycles, existing rows that break a key | Run | Three ways to lose data on SQLite. Fixed |
+| `held` and `done` beside the byte frames of main | Run | `cargo test --features host --bin kscript service::` |
+| `projectBlocks`, the rights of a library command, the files it returns | Read only | Nothing found |
 
 ### LOCKS-1 · Second program and failed add · Reviewed, other platforms owed
 
@@ -165,12 +185,12 @@ Independent review, static plus executed. No critical or high findings. Fixed wi
 
 | Open finding | Evidence | Next check |
 | --- | --- | --- |
-| No CI job builds the CLI with a test key, so the signed `Catalogue::load` path runs only in unit tests | Static | Add a job: build with a throwaway key, sign a fixture, run `--verify-libraries` on good, unsigned, foreign-key and tampered-tag catalogues |
 | A release CLI accepts a `prerelease`-signed index | Static | Pin the accepted channel at build time |
+| Setup takes its rollback limit from the installed index, also when the publisher did not sign it. A leaked key that signed a very high tag blocks every update until KScript is uninstalled | Executed, 24 December | Decide whether an update may ignore the tag of an index that it has just refused |
 | A PR that lowers `catalogue.json` passes CI. Only release and the raise bot refuse it | Static | Run `tools/catalogue.py check --not-older-than` against the base branch's file in the quick job |
 | Sibling index and signature reads check metadata, then read (TOCTOU, unbounded read by a local writer). The signature still protects integrity | Static | Open without following links and read with a size cap |
 | A new test file using `needs_released_catalogue!()` could miss the `KSCRIPT_REQUIRE_RELEASED_CATALOGUE` run and skip silently | Static | Have `check.py` compare macro users with the CI test lists |
-| The raise bot's PR uses `GITHUB_TOKEN`, so CI does not start on it, and `pin` runs without the key | Static | Use an App token or review manually. Pass the key once provisioned |
+| The raise bot's PR uses `GITHUB_TOKEN`, so CI does not start on it | Static | Use an App token or review manually |
 | `check.py` matches `repository:` then `ref:` only in that order | Static | Parse the YAML |
 
 **17 December · F18 `kscript docs` · security review.** Branch `feat/docs-command-e94064`, libraries `feat/docs-library`. An independent review (executed against a dev build and the 8 `tests/docs.rs` cases; export race static) found nothing high or medium. Sound: HTML escaping, link allow-list (local, `#`, https), 127.0.0.1-only bind with Host check, route and export path checks, renderer sandbox (no echo, host calls, adapters or undeclared imports), size caps, absence from production. Owner: F18 session until merged. [Parity inventory](docs/docs-parity.md): Playground and `/api/run` are not built yet and need their own review.
@@ -523,6 +543,52 @@ A new option of KScript must be added to `TAKES` or `PLAIN` in `src/words.rs`: `
 | A folder on the path that is swapped between check and call | Reading. Not prevented, and [the rules](docs/security.md#changing-files) say so |
 
 Open: the Windows calls in `meter/src/terminal.rs` have never run. The Linux ones have only been built.
+### BYTES-1 · Bytes, forms with files, downloads, security review · Reviewed
+
+24 December · Compiler maintainers, `feat/binary-data` in both repositories. New input parser, new files below `--write` and two new delegations. [Rules](docs/security.md#files-from-outside), [progress](progress/2026-12-24-binary-data.md).
+
+| Found by an independent review | Fixed, with the test |
+| --- | --- |
+| A form over 1 MiB was read before `user: auth.User` or the handler's own `->can` could refuse it, so anybody could fill the disk with eight of them | `large` in `file_uploads.py` |
+| Eight forms at a time counted only those still on their way. Whole ones that waited for a worker or had one lay on the disk beside them | `a_large_body_keeps_its_place_until_its_request_ends` |
+| One slow visitor could keep all eight places | `one_address_has_half_of_the_places_for_large_bodies` |
+| The files of a `list<Photo>` did not count, so a form with several over 1 MiB answered 413 | `large` in `file_uploads.py` |
+| 1 MiB of part heads full of `\"` took a worker 0.35 s. Now 0.015 s | `what_is_not_a_whole_form_has_no_parts` |
+| A file was refused with `KS_GRANT` in the moment it got its name | `a_file_that_gets_its_name_is_not_refused` |
+| A `rule size` near the largest `int` failed each large form with 500 | `large` in `file_uploads.py` |
+| A request that failed while its form was still coming reset the connection, so its 500 was lost | `main` in `file_uploads.py` |
+
+| Checked | How |
+| --- | --- |
+| Clear and unclear lengths, chunks, folded and repeated fields, a second request behind the first, hostile file names | Run, macOS |
+| A package with `listen` alone that chooses, makes, alters or saves a file: directly, through a closure, a function value, `any`, JSON, a struct of its own, a guard or a provider of a parameter | Run: all refused |
+| Bytes in `echo`, a text, JSON, an error, a loop and a cast | Run: a type error each |
+| Eight forms of 120 MB at once and one of 1 GiB, saved | Run, macOS: peak memory 11,888 KB, 1,760 KB over the start |
+| Downloads, `--fast` programs, Windows, a kill between the two names of a new file | Reading and the tests of both repositories |
+
+| What it covered | Files |
+| --- | --- |
+| The form reader: boundaries across reads, heads, names, part and size limits, what is dropped | `src/bodies.rs` |
+| The waiting file: no name on Unix, nobody else can open it on Windows, gone after a crash, eight at a time | `src/bodies.rs` |
+| Guards run before a large body is read, and the second run cannot take another way in | `src/system.rs`, `accept` in `kscript/http` |
+| `"write": true` and `"edit": true`: only for calls the application can reach, in the lock, no raw operation opened | `src/modules.rs`, `src/compiler/scoped.rs` |
+| A download: name checked first, nothing left after a failure, no provider bytes after the end, stop of a run | `src/service.rs` |
+| Early 413 and closing slow senders: how long a connection may stay | `src/system.rs` |
+| `file(name)`: a change or a link between choosing and sending | `src/system.rs`, `src/disk.rs` |
+
+Checked by the author with tests on macOS and in CI, and a form and three shown files in Chromium. Not run: Firefox, Safari, sound and video.
+
+### ECHO-1 · Unstable test `echo::a_service_goes_on_when_nobody_reads_its_log` · Open
+
+24 December · Found on `feat/binary-data`, not caused by it. One of its five requests got no `500` within 3 seconds on a GitHub Linux runner.
+
+| Seen | Run |
+| --- | --- |
+| Failed, with this branch | Branch tests 51617092001 at `430e7dc0`. The full run 51617090412 of the same commit passed |
+| Failed, on a branch without this code | Branch tests 51605384846, `feat/project-tests` |
+| Passed | 13 of 13 runs alone on macOS |
+
+Next: a compiler maintainer finds out whether the machine was busy or a request can really wait that long.
 
 ### TESTS-1 · Project tests, shared lock and rights for a test run, security review · Closed
 

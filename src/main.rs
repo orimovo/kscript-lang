@@ -8,6 +8,8 @@ mod arm;
 mod asking;
 mod assign;
 mod backend;
+#[cfg(feature = "host")]
+mod bodies;
 #[cfg(any(feature = "lsp", feature = "mcp", feature = "host"))]
 mod catalogue;
 mod checked;
