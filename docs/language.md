@@ -1964,7 +1964,7 @@ Use lower camelCase for method and modifier names. The compiler rejects `OnLazyL
 
 An exported declaration makes a zero-argument factory. For example, a separate `policies.kscript` file can contain the following check.
 
-```kscript fragment
+```kscript service
 import "kscript/http" as http
 import "kscript/policy" as policy
 

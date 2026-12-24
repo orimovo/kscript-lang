@@ -72,5 +72,6 @@ Every row has a regression that fails without its fix.
 | A key that a `strict` mapping refuses was told as a missing field, with the name of the struct | `expected` is empty, and kscript/web has its own sentence | `json_mapping`, `uncaught_problems`, `tests/error_answers.py` |
 | `any = []` was refused, though `any = 1` was not | Allowed | `empty_defaults` |
 | `retryAfter` with a duration below zero sent `Retry-After: 0` | Left out | `tests/error_answers.py` |
+| The checked examples of `docs/http.md` failed with the released libraries, in CI only | One needs the new kscript/routes and is a `fragment` until the catalogue is raised, and an older fragment is checked now. One lacked its `service` mark | `docs_drift` |
 
 Left, and older than this work: `f() catch Taken => 1` is `KS_DUPLICATE` when `Taken` was imported by name. `try { } catch Taken { }` works.
