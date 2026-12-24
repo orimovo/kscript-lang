@@ -57,7 +57,7 @@ The launch configuration it generates is this.
 
 | Limit | What to do |
 | --- | --- |
-| Programs that read files, connect or run processes are refused (`KS_DEBUG_HOST`) | Move the logic into its own file and debug that with sample data |
+| Programs that read files, connect or run processes are refused (`KS_DEBUG_HOST`) | Move the logic into its own file and debug that with sample data. [Settings](settings.md) work: they come from the files of the project, never from your shell |
 | No expression evaluation or watch expressions | Add a local variable and inspect it |
 | No conditional or exception breakpoints | Set a plain breakpoint inside an `if` |
 | Production and CI are refused (`KS_DEBUG_ENVIRONMENT`) | Use `--env dev` or `--env local` |

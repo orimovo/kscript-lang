@@ -425,7 +425,7 @@ A script has no automatic access to the values of an environment. It gets one va
 
 | File | Holds | Never holds |
 | --- | --- | --- |
-| `kscript.lock` | The block, field, variable and type of each setting, and whether it is hidden or required | A value |
+| `kscript.lock` | For each program: the block, field, variable and type of each setting, and whether it is hidden or required | A value |
 | `kscript.command-deploy.lock` | The digest of `environments.kscript`, so a change of `env(set:)` or `config({..})` needs a new lock | Anything of a `.env` file |
 
 `kscript.json` is in each lock by its digest, without `settings`, `environments` and the `port` of `http`. You change a value there without a new lock. A new or changed field of a `settings` block needs one with `--locked`.

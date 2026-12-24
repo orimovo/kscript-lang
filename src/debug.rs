@@ -205,6 +205,11 @@ impl Session {
         let on_entry = flag("stopOnEntry")?;
         let locked = flag("locked")?;
         let modules = modules::load(path, true)?;
+        #[cfg(feature = "host")]
+        {
+            modules::environment::mode(modules::environment::Mode::Run);
+            modules[0].start_environment()?;
+        }
         modules::lock_auto(&modules, locked)?;
         let mut bodies = vec![];
         let compiled = compiler::compile_debug(&modules, &mut bodies)?;
@@ -216,16 +221,15 @@ impl Session {
             .iter()
             .flat_map(|b| &b.ops)
             // Knowing the terminal and a line on standard error are neither.
+            // Settings come from the project's own files, and no launch
+            // argument allows a variable of the shell.
             .any(|op| {
-                matches!(op, crate::vm::Op::Host(k) if !matches!(
-                    &*compiled.program.strings[*k],
-                    "hostTerminal"
-                        | "hostPrintError"
-                        | "hostSetting"
-                        | "hostSettingKept"
-                        | "hostSettingKeep"
-                        | "hostSettingOverride"
-                ))
+                let crate::vm::Op::Host(name) = op else {
+                    return false;
+                };
+                let name = &*compiled.program.strings[*name];
+                !matches!(name, "hostTerminal" | "hostPrintError")
+                    && !name.starts_with("hostSetting")
             })
         {
             return Err(json!({"code":"KS_DEBUG_HOST"}));
@@ -428,7 +432,15 @@ impl Session {
         Ok(false)
     }
 
-    fn stop(&mut self, frame: &Frame, depth: usize) -> Option<&'static str> {
+    fn stop(&mut self, frame: &Frame, callers: &[Frame]) -> Option<&'static str> {
+        let depth = callers.len() + 1;
+        // The check of the settings runs ahead of the first line, so it has no
+        // place in the program to show.
+        let outer = callers.first().unwrap_or(frame);
+        let first = self.bodies[outer.body].statements.first();
+        if first.is_none_or(|&(pc, _)| outer.pc < pc) {
+            return None;
+        }
         let body = &self.bodies[frame.body];
         let idx = body
             .statements
@@ -460,7 +472,7 @@ impl Session {
         let result = program.run_to(
             &mut output,
             Some(&mut |frame, callers, locals, text| {
-                let Some(reason) = self.stop(frame, callers.len() + 1) else {
+                let Some(reason) = self.stop(frame, callers) else {
                     return true;
                 };
                 let frames = std::iter::once((frame, frame.pc))

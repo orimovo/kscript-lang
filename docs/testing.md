@@ -137,7 +137,7 @@ fn testMorning() {
 
 ## Give a setting another value
 
-`settings.override(App, {port: 9000})` holds for one case, also for a `hidden` setting. Tests see the defaults, `kscript.json` and `.env.test`, and never `.env` or your shell. See [settings](settings.md#test-with-settings).
+`settings.override(App, {port: 9000})` holds for one case, also for a `hidden` setting. Tests see the defaults, `kscript.json` and `.env.test`, and never `.env`. See [settings](settings.md#test-with-settings).
 
 ## Test the examples in your docs
 

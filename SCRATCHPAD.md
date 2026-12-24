@@ -510,6 +510,26 @@ Merged with BUNDLE-1 afterwards: a program's list holds the bundle members it na
 
 Accepted: `kscript/test-app` is known by its name, not by a reviewed digest, because the call gives nothing that the test lacks. The copy of the service program is run from the temporary folder of the system, from a folder that only the user can open.
 
+### SETTINGS-1 · Settings and environments, security review · Open
+
+24 December · Compiler maintainers, branch `feat/settings` here and in kscript-libraries. **An independent review is still owed.** Rules: [settings](docs/security.md#settings-of-the-application). Tests: [tests/settings.rs](tests/settings.rs), `debug::protocol::a_program_has_its_settings_and_no_step_shows_a_secret`.
+
+| Trace | Where |
+| --- | --- |
+| Only the application declares a block. Only the reviewed `kscript/settings`, or a package with `"host": ["settings"]`, reaches the calls | `find_settings` and `settings_host` in `src/compiler/settings.rs`, `reviewed` in `src/modules.rs` |
+| The host looks up a name only when it is among the declared names that the compiler passes, and a name of the shell only with `--read-env` | `call` and `find` in `src/settings.rs`, `src/system.rs` |
+| A hidden value is hidden before the library sees it. A hidden field takes none from a committed file | `call` in `src/settings.rs`, `secret` in `src/compiler/settings.rs` |
+| `.env` files are read for a run, a test (`.env.test` only) and the debugger, never for a build. A link, a large file and a name of the shell in `${NAME}` are refused | `open`, `lines` and `value` in `src/modules/environment.rs` |
+| Production is never chosen without its name | `pick` and `declared` in `src/modules/environment.rs` |
+| The lock holds names, for each program. The digest of `kscript.json` leaves the values out | `Reached::of` in `src/modules/locks.rs`, `pinned` in `src/modules/manifest.rs` |
+| The message of a deploy provider reaches the person on one line of at most 1,000 characters, and a hidden value in it stays hidden | `src/project_command.rs`, `tests/commands.rs` |
+
+| To check | Note |
+| --- | --- |
+| Names of variables on Windows, which ignores their case | Read only |
+| Whether a value that is not `hidden` may stand in a built program and in a plan | Decided so: it is in a committed file already |
+| The settings a test overrides do not reach the main program it asks | A gap, not a leak |
+
 ### CI-BYPASS-1 · Merge gate · Open
 
 24 December · CI reviewer · base `caaa27ed` on `ci/branch-tests`. No file can fix this: it is a repository setting.

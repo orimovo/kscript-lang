@@ -306,7 +306,7 @@ A [`settings` block](settings.md) names every value a program may get.
 | Only the reviewed source of `kscript/settings` has the host calls, or a package the application gives `"host": ["settings"]`. A changed copy is `KS_CATALOG_INCOMPATIBLE` | The compiler, by digest |
 | A name the source does not declare is never looked up, and never listed or counted | The compiler gives the host the declared names. The host checks each lookup |
 | The shell is read only for a name with `--read-env` | The host |
-| A `.env` file is read for a run on this machine only: not by a built program, and by `kscript test` only `.env.test` | The CLI |
+| A `.env` file is read for a run on this machine only: not by a built program, and by `kscript test` only `.env.test`. The debugger reads the same files, and nothing of the shell | The CLI |
 | `${NAME}` in a `.env` file never reaches the shell. A link, or a file outside the project, is refused | The parser of the file |
 | A `hidden` field takes no value from `kscript.json`, `config({..})`, `env(set:)` or a default in the source | The check, before anything runs |
 | A hidden value is hidden from the lookup on. No message, `--json`, plan, lock, log, build or debugger has it | The host and [hidden fields](language.md#hidden-fields) |

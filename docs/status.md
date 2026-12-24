@@ -71,6 +71,7 @@ The [language example](../examples/language.kscript) exercises functions, recurs
 | `css [PATH] --out DIR --var name=value` | Dispatch the separately installed `kscript-css` executable to compile [`.ks.css` and `.ks.scss`](language.md#stylesheets-kscript-css). Not in prod. |
 | `mcp --env dev` | Serve the offline catalogue with the optional [MCP library](llm.md#use-the-offline-catalogue). |
 | `make app DIR`, `lib get --omit=local` | Generate an app with labelled tools or select libraries for this directory. See [package profiles](packages.md#choose-libraries-by-label). |
+| `env FILE`, `env FILE --env staging` | List the environments, the one that runs and why, and [where each setting comes from](settings.md#see-every-setting). |
 | `make route Status`, `make env Staging` | Generate a [standalone route or a deployment target](scaffolding.md#generate-routes-and-environments). |
 | `deploy --list`, `deploy --env staging --plan`, `deploy --lock` | Inspect [registered environments](packages.md#environment-and-deployment-commands), preview one target or lock the command inputs. |
 | `tree FILE --why NAME` | Verify the graph lock and show a shortest path to a package. |

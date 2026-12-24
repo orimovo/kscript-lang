@@ -3,7 +3,7 @@
 Declare what your application needs as one typed value. Each value comes from the environment, a `.env` file, `kscript.json` or a default.
 
 ```sh
-kscript lib add kscript/settings
+kscript lib add kscript/settings@rc
 ```
 
 ```kscript
@@ -154,7 +154,7 @@ These files are read while you develop. They are in no lock, build, image or dep
 
 ## Test with settings
 
-`kscript test` sees the defaults, `kscript.json`, the environment `test` and `.env.test`. It never reads `.env`, `.env.local` or your shell, so a test gives the same answer on every machine.
+`kscript test` sees the defaults, `kscript.json`, the environment `test` and `.env.test`. It never reads `.env` or `.env.local`, so a test gives the same answer on every machine. A variable of the shell needs `kscript test --read-env NAME`.
 
 ```kscript more
 fn testAnotherPort() {
@@ -163,7 +163,7 @@ fn testAnotherPort() {
 }
 ```
 
-The other values end with the test. Outside a `.test.kscript` file it is `KS_TEST_ONLY`.
+The other values end with the test. Outside a `.test.kscript` file it is `KS_TEST_ONLY`. The main program that a test [asks](security.md#asking-the-app-of-a-test) has the settings of `test`, without the other values.
 
 ## Ship it
 
@@ -174,7 +174,16 @@ kscript build main.kscript --env production --out shop
 
 The program holds the name of the environment and its values from `kscript.json`, `config` and `env(set:)`. It reads no `.env` file. Everything else comes from the variables you allow with `--read-env`.
 
-The [lock](packages.md#environments-in-the-lock) holds the name, variable and type of each setting, never a value. With `--locked` a new setting needs a new lock.
+`kscript deploy` gives the app what `env(set: {..})` says, or stops and names what it cannot send.
+
+| Target | `env(set:)` | `env(require:)` |
+| --- | --- | --- |
+| [docker](https://github.com/orimovo/kscript-libraries/tree/main/providers/kscript-docker) | In the app's environment | The name. You allow the value with `--pass-env` |
+| [fly](https://github.com/orimovo/kscript-libraries/tree/main/providers/kscript-fly), [kubernetes](https://github.com/orimovo/kscript-libraries/tree/main/providers/kscript-kubernetes) | In the app's environment | A secret you set there, named in `secrets:` |
+| [server](https://github.com/orimovo/kscript-libraries/tree/main/providers/kscript-server) | Refused. Use `variables:` | Named in `variables:` or `secrets:` |
+| [systemd](https://github.com/orimovo/kscript-libraries/tree/main/providers/kscript-systemd) | Refused | Named in `secrets:`, which makes a random key |
+
+The [lock](packages.md#environments-in-the-lock) holds the name, variable and type of each setting of a program, never a value. With `--locked` a new setting needs a new lock.
 
 ## The port of a site
 
