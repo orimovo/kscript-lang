@@ -65,8 +65,6 @@ fn an_empty_value_of_another_type_is_refused_where_it_is_written() {
             "{}",
         ),
         ("fn f(a: string = []) => 1", "KS_TYPE", "[]"),
-        ("struct S { a: list<int> = [1] }", "KS_DEFAULT", "[1]"),
-        ("struct S { a: map = {b: 1} }", "KS_DEFAULT", "{b: 1}"),
         (
             "struct A { a: list<int>? = [] }\nstruct B { a: list<int>? = null }\nstruct S with [A, B] { b: int }",
             "KS_DUPLICATE",

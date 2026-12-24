@@ -15,6 +15,7 @@ use std::{
 };
 
 #[cfg(feature = "host")]
+pub(crate) mod defaults;
 mod grants;
 pub(crate) mod index;
 mod locks;
@@ -2901,6 +2902,7 @@ pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
     }
     // Last, so that generated types can be listed and lowered code binds.
     named::bind(graph)?;
+    defaults::hoist(graph)?;
     crate::compiler::link_marks(graph);
     Ok(())
 }

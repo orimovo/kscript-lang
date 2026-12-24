@@ -563,7 +563,7 @@ fn an_invalid_composed_override_or_default_is_rejected() {
     // A default the declaring module cannot resolve never becomes a required
     // argument instead.
     fails(
-        "interface Price { rate: float = 1.0 + 0.5 }\ninterface Item with [Price] { name: string }\necho Item(name: 'a').rate",
+        "interface Price { rate: float = missing }\ninterface Item with [Price] { name: string }\necho Item(name: 'a').rate",
         "KS_DEFAULT",
     );
 }

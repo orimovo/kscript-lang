@@ -12,10 +12,13 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 type Result<T> = std::result::Result<T, Value>;
 type Span = (usize, usize);
+use crate::modules::defaults::computed;
+
 mod add_ons;
 mod answers;
 mod arguments;
 mod asks;
+mod defaults;
 mod derived;
 mod empties;
 #[cfg(feature = "docs")]
@@ -1070,6 +1073,9 @@ impl<'a> Context<'a> {
     ) -> Result<std::result::Result<Val, String>> {
         Ok(if let Some(value) = empties::empty(default) {
             self.empty_default(value, expected)
+        } else if computed(default).is_some() {
+            // Known only when it runs. Its own function checks its type.
+            Err("KS_DEFAULT".into())
         } else if let Some(index) = self.exported_constant(owner, default) {
             let constant = &self.constant_values[index];
             let value = constant.value.clone();
@@ -1097,6 +1103,9 @@ impl<'a> Context<'a> {
         })
     }
     fn check_default(&self, owner: usize, default: &Expr, expected: &str) -> Result<()> {
+        if computed(default).is_some() {
+            return Ok(());
+        }
         self.default_value(owner, default, expected)?
             .and_then(|v| match rule_id(expected) {
                 Some(id) => self.program.rules[id].check(
@@ -1130,6 +1139,11 @@ impl<'a> Context<'a> {
                     continue;
                 }
                 let expected = self.resolve(owner, &p.ty);
+                // Nothing shows that two that have to run agree.
+                if let Some(name) = computed(default) {
+                    found.push((&p.name, t, Val::Str(format!("{owner} {name}").into())));
+                    continue;
+                }
                 // An invalid default already failed its declaration.
                 if let Ok(value) = self.default_value(owner, default, &expected)? {
                     let value = match rule_id(&expected) {
@@ -2370,6 +2384,7 @@ fn compile_with_root(
     cx.check_keyed_calls()?;
     #[cfg(feature = "host")]
     let needed = cx.check_rights(&sources)?;
+    cx.check_defaults()?;
     #[cfg(feature = "host")]
     cx.check_deferred_grants(&sources, &needed)?;
     #[cfg(feature = "host")]
@@ -5090,6 +5105,9 @@ impl Compiler<'_, '_> {
             };
             self.emit(op);
             return self.cast(kind, &self.cx.resolve(owner, written), None);
+        }
+        if let Some(name) = computed(d) {
+            return self.computed_default(owner, name, written);
         }
         // The declaration was checked in its own file. Instructions
         // inserted here belong to the caller's whole call expression.

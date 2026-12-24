@@ -38,6 +38,7 @@ mod connect;
 mod contract_completion;
 mod contracts;
 mod copy;
+mod computed_defaults;
 mod cross_field;
 mod currencies;
 mod debug;

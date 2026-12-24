@@ -1615,10 +1615,43 @@ This prints `{"settings":{},"title":"Home","todos":[]}` and `0`. Each value has 
 | --- | --- |
 | Where | A field of a struct or a component, and a parameter of a function, also an optional or hidden one |
 | `[]` for a map, `{}` for a list or a struct | `KS_TYPE` |
-| A default with content, `[1]` or `{a: 1}` | `KS_DEFAULT`, as before. Give it where the value is made |
+| `[1]` or `{a: 1}` | Built again [each time it is needed](#defaults-that-run) |
 | A column of a model, an argument of an add-on, a query value of a route | Not taken |
 
 Check: `cargo test --locked --test it empty_defaults::`.
+
+#### Defaults that run
+
+A default can be any value that the file can build: a list, a map, a constant, a struct, an `if`, a call.
+
+```kscript
+const pageSize = 20
+
+struct Point { x: int, y: int }
+struct Search {
+    text: string
+    size: int = pageSize * 2
+    tags: list<string> = ["new"]
+    from: Point = Point(x: 0, y: 1)
+}
+fn shown(search: Search = Search(text: "all")): string => "{search.text} {search.size}"
+
+echo shown()                                   // all 40
+echo Search(text: "x", tags: []).from.y        // 1
+```
+
+| Rule | Detail |
+| --- | --- |
+| When | Each time the argument or field is left out, so nobody shares its value. A plain literal costs nothing extra |
+| Which names | Those of the file that wrote it, also when another file composes the struct |
+| Another parameter or field, `this`, `throw`, `return` | `KS_DEFAULT`. Write `height: int? = null` and `height ?? width` in the body |
+| A file, the network, the terminal or a service, also through a function | `KS_DEFAULT`. The clock and random values are allowed |
+| A default that needs itself, as in `struct Node { next: Node = Node() }` | `KS_CYCLE` |
+| Two composed structs with such a default for one field | `KS_DUPLICATE`. Give the struct its own field |
+| JSON, a form or other data | Never filled, as with every default |
+| A field of a model or a component, an argument of an add-on, a function with type variables | A constant only |
+
+Check: `cargo test --locked --test it computed_defaults::`.
 
 ### Declared fields only
 
