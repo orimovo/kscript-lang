@@ -460,3 +460,52 @@ fn a_classic_block_still_lifts_its_other_methods_and_strict() {
     let d = p.code(&mixed.replace("->can(owns)", ""));
     assert_eq!(d["code"], "KS_POLICY", "{d}");
 }
+
+// A block that declares a type takes a capital, so its name is no finding.
+#[test]
+fn a_declaration_that_needs_a_capital_is_not_a_naming_finding() {
+    let p = Project::new("naming");
+    let named = |source: &str| -> Vec<String> {
+        p.put("main.test.kscript", source);
+        let found = p.ok(&["check", "main.test.kscript"]);
+        found["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["code"] == "KS_NAMING")
+            .map(|d| {
+                let at = |key: &str| d[key].as_u64().unwrap() as usize;
+                source[at("start")..at("end")].to_owned()
+            })
+            .collect()
+    };
+    let both = "import './orm.kscript' as model\nimport './policy.kscript' as policy\n";
+    for declared in [
+        "model Note(table: \"notes\") { id: int }",
+        "model Note(table: \"notes\") { id: int, first_name: string }",
+        "export model Note(table: \"notes\") { id: int }",
+        "policy Gate { fn allowed(request: string): bool => true }",
+        "export policy Gate { fn allowed(request: string): bool => true }",
+    ] {
+        assert!(
+            named(&format!("{both}{declared}\n")).is_empty(),
+            "{declared}"
+        );
+    }
+    // Every other name keeps its rule, on the name itself.
+    for (source, word) in [
+        ("fn BookPage(): int => 1", "BookPage"),
+        ("let Book = 1", "Book"),
+        ("model My_Note(table: \"notes\") { id: int }", "My_Note"),
+        (
+            "export policy My_Gate { fn allowed(request: string): bool => true }",
+            "My_Gate",
+        ),
+        (
+            "policy Gate { fn Allowed(request: string): bool => true }",
+            "Allowed",
+        ),
+    ] {
+        assert_eq!(named(&format!("{both}{source}\n")), [word], "{source}");
+    }
+}
