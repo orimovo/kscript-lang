@@ -6,6 +6,6 @@
 - ⚠️ `kscript lib add` installs the shared packages of every library, not only of a bundle, and lists the permissions they need. New: `kscript lib remove` and `kscript lib why`.
 - New codes: `KS_REEXPORT`, `KS_MEMBER_AMBIGUOUS`.
 - The editor completes, hovers and navigates through members and reads block words of a bundle.
-- Production CLI: 2,993,592 to SIZE bytes. [What was trimmed](../docs/performance.md#trimming-the-cli-without-slowing-it).
+- Production CLI: 2,993,592 to 2,991,672 bytes. [What was trimmed](../docs/performance.md#trimming-the-cli-without-slowing-it).
 - Not done: `kscript/website` itself is in kscript-libraries and needs the release after 0.16.0. The guides and `make app` keep direct imports until a catalogue has it. The independent security review is owed (BUNDLE-1 in the scratch pad).
 - Check: `cargo test --locked --features host,lsp,mcp,fmt,debug,ide,fast-build --test it library_bundles::` and `lsp::protocol::members`.

@@ -244,12 +244,12 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 | Discard `.eh_frame` in musl release builds ([build.rs](../build.rs)) | −191,736 | Release builds abort on panic, so nothing unwinds. Debug information in the prebuilt standard library makes LLVM emit a table for every function anyway | Machine code unchanged. A panic prints the same message, location and (already empty) backtrace |
 | Build maps with `ordered` ([values.rs](../src/values.rs)) instead of `collect` | −105,504 | `collect` into a `BTreeMap` sorts first, and every item type and iterator got its own copy of the sort, about 4 KB each | Heap counts equal on all 11 gated workloads, VM geomean 0.98, instruction counts within 1.35%. `pluck` allocates 10.5% less |
 
-24 December, base `6fe972e0`, for [library bundles](packages.md#decision-one-import-for-several-libraries). The loader grew and the total did not: 2,993,592 to SIZE bytes.
+24 December, base `6fe972e0`, for [library bundles](packages.md#decision-one-import-for-several-libraries). The loader grew and the total did not: 2,993,592 to 2,991,672 bytes.
 
 | Change | Why it was there |
 | --- | --- |
 | One set built by insertion (`distinct` in [values.rs](../src/values.rs)) instead of `collect` | `collect` into a `BTreeSet` sorts first, and each item type had its own copy of the sort, about 6 KB |
-| `intersect` and `difference` mark the values both lists hold in the map they already have | They built a second set. TIMING |
+| `intersect` and `difference` mark the values both lists hold in the map they already have | They built a second set. 3,000 texts, 20 rounds with `unique`: 26.2 to 24.5 ms at best |
 | One sort for lists of JSON values (`sort_values` in [modules.rs](../src/modules.rs)) | Each list had its own copy |
 | The symbols of a [packed image](../src/pack_codec.rs) ordered by one pass for each code length | A general sort with its own copy |
 
