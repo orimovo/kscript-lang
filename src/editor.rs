@@ -1047,6 +1047,15 @@ fn declared_names(
         // fields, and whether `message` is one of them.
         Payload(&'a str, Option<&'a str>, usize, bool),
     }
+    if let Some(open) = head.iter().rposition(|t| *t == "(")
+        && matches!(head.last(), Some(&("(" | ",")))
+        && qualifier.is_none()
+        && matches!(head[..open], [.., "error", name] if name.starts_with(char::is_alphabetic))
+    {
+        let left = [("status", ": "), ("exposed", "")];
+        let left = left.into_iter().filter(|(word, _)| !head[open..].contains(word));
+        return Some(left.map(|(word, after)| (word.to_owned(), after)).collect());
+    }
     let want = match head {
         [.., ")", "->", compiler::READS_MODIFIER, "("] => Want::Mapping,
         [.., "->", "parseJson", "("] | [.., "->", "parseJson" | "toJson", "(", "["] => {

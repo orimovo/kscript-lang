@@ -237,9 +237,9 @@ mod protocol {
         let Some(mut c) = Client::editor() else {
             return;
         };
-        let source = "struct U {\n    a: private set int = 0\n}\njson A for U strict {}\nerror E { id: int }\nfn p(): bool => true\nfn f(): int->can(p) => 1\nlet json = 1\necho json\n";
+        let source = "struct U {\n    a: private set int = 0\n}\njson A for U strict {}\nerror E(status: 409, exposed) { id: int }\nfn p(): bool => true\nfn f(): int->can(p) => 1\nlet json = 1\necho json\n";
         let found = c.keywords("untitled:contextual", source);
-        for word in ["private", "set", "json", "for", "strict", "error", "can"] {
+        for word in ["private", "set", "json", "for", "strict", "error", "status", "exposed", "can"] {
             assert!(found.iter().any(|w| w == word), "{word} {found:?}");
         }
         // A binding of the same name stays an ordinary word.

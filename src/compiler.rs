@@ -137,7 +137,7 @@ fn root(e: &Expr) -> Option<&str> {
     }
 }
 /// `models.Book.New` as the text of a type.
-fn spelled(e: &Expr) -> Option<String> {
+pub(crate) fn spelled(e: &Expr) -> Option<String> {
     match &e.kind {
         E::Name(name) => Some(name.clone()),
         E::Property(owner, name, false, _) => Some(format!("{}.{name}", spelled(owner)?)),

@@ -4,7 +4,7 @@ use crate::json::json;
 use crate::{
     Result, compiler, entry, help, make,
     modules::{self, Module},
-    syntax::{self, S},
+    syntax::{self, E, S},
 };
 use serde_json::Value;
 use std::{
@@ -148,7 +148,14 @@ fn signature(stmts: &[syntax::Stmt], stmt: &S, root: bool) -> Option<String> {
                     .filter(|(name, _)| !matches!(name.as_str(), "type" | "message" | "cause"))
                     .map(|(name, ty)| format!("{name}: {ty}"))
                     .collect::<Vec<_>>();
-                format!("error {} {{ {} }}", t.name, fields.join(", "))
+                let status = t.choices.first().and_then(|status| match status.kind {
+                    E::Int(n) => Some(n.to_string()),
+                    _ => compiler::spelled(status),
+                });
+                let exposed = if t.one_of { ", exposed" } else { "" };
+                let status = status.map(|status| format!("(status: {status}{exposed})"));
+                let status = status.unwrap_or_default();
+                format!("error {}{status} {{ {} }}", t.name, fields.join(", "))
             } else if t.base == syntax::UNION {
                 let members: Vec<_> = t.members.iter().map(|(_, ty)| ty.as_str()).collect();
                 format!("type {} = {}", t.name, members.join(" | "))

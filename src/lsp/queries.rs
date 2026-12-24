@@ -112,8 +112,18 @@ const KEYWORDS: &[(&str, &str, &str)] = &[
     ),
     (
         "error",
-        "error Name { field: Type }",
-        "A failure with a checked payload, for throw and catch.",
+        "error Name(status: 409, exposed) { field: Type }",
+        "A failure with a checked payload, for throw and catch. The brackets are for an error that a web visitor may meet.",
+    ),
+    (
+        "status",
+        "error Name(status: 409)",
+        "The HTTP status of a request that ends with this error, 400 to 599.",
+    ),
+    (
+        "exposed",
+        "error Name(status: 409, exposed)",
+        "The visitor also gets the message and the fields of this error.",
     ),
     (
         "private",

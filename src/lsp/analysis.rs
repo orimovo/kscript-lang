@@ -1002,7 +1002,12 @@ impl<'a> Analysis<'a> {
                 // The struct around a nested one has read its types already.
                 S::Type(_) if nested_name(&s.kind).is_some() => {}
                 S::Type(t) if t.base == "interface" => {
-                    self.annotations(s.start, s.end);
+                    // The status of an error is a value, not a type.
+                    let status = t.choices.first().filter(|_| t.error);
+                    if let Some(status) = status {
+                        self.expr(status);
+                    }
+                    self.annotations(status.map_or(s.start, |e| e.end), s.end);
                     for ask in t.asks() {
                         let (field, at) = &ask.field;
                         let own = self.types.get(&t.name).and_then(|id| self.members.get(id));
