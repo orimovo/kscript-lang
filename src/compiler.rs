@@ -632,15 +632,11 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
             // A quoted pattern with an escape has no place in the source for
             // each of its characters.
             let plain = end - start == text.len() + 2 + flags.len();
-            Some(std::sync::Arc::new(
-                crate::regex::Regex::new(text, flags).map_err(|fault| {
-                    let at = match plain {
-                        true => (start + 1 + fault.start, start + 1 + fault.end),
-                        false => (*start, *end),
-                    };
-                    err("KS_REGEX", at, &fault.message)
-                })?,
-            ))
+            let made = crate::regex::Regex::new(text, flags);
+            let at = (*start, *end);
+            Some(std::sync::Arc::new(made.map_err(|fault| {
+                patterns::wrong(text, flags, &fault, at, plain)
+            })?))
         }
         Some((.., start, end)) => {
             return Err(err(

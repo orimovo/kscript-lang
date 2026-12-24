@@ -1,7 +1,7 @@
 //! Regular expressions in the source: the literal, the groups that it names,
 //! and the text methods that take one.
 use super::*;
-use crate::regex::Regex;
+use crate::regex::{Fault, Regex};
 use crate::syntax::{path_pattern, pattern_parts};
 use std::fmt::Write;
 
@@ -26,13 +26,61 @@ pub(super) fn pattern_text(e: &Expr) -> Option<&str> {
     }
 }
 
+/// What to say about a pattern that has a fault. The words are in
+/// `regex.tsv`, where some signs stand for parts of the pattern.
+fn words(pattern: &str, flags: &str, fault: &Fault) -> String {
+    let (start, middle, end) = (fault.start, fault.middle, fault.end);
+    #[inline(never)]
+    fn cut(text: &str, start: usize, end: usize) -> &str {
+        text.get(start..end).unwrap_or_default()
+    }
+    let text = [pattern, "/", flags].concat();
+    let part = |start, end| cut(&text, start, end);
+    let mut out = String::new();
+    for c in crate::codes::pattern_fault(fault.say as usize).chars() {
+        out.push_str(match c {
+            '~' => part(start, end),
+            // The character behind the backslash.
+            '@' => {
+                let mut rest = part(start + 1, end).chars();
+                let from = rest.as_str();
+                rest.next();
+                from.strip_suffix(rest.as_str()).unwrap_or_default()
+            }
+            // Before the middle, and behind it. The same between braces.
+            '&' => part(start, middle),
+            '%' => part(middle + 1, end),
+            '!' => part(start + 1, middle),
+            '=' => part(middle + 1, end - 1),
+            // Before the fault, and behind it up to a bracket.
+            '#' => part(0, start),
+            ';' => {
+                let rest = part(end, pattern.len());
+                rest.split([')', '(']).next().unwrap_or_default()
+            }
+            _ => {
+                out.push(c);
+                continue;
+            }
+        });
+    }
+    out
+}
+
+/// The error of a pattern whose first character is at byte `start`, or that
+/// has only one place.
+pub(super) fn wrong(pattern: &str, flags: &str, fault: &Fault, at: Span, exact: bool) -> Value {
+    let place = match exact {
+        true => (at.0 + 1 + fault.start, at.0 + 1 + fault.end),
+        false => at,
+    };
+    err("KS_REGEX", place, &words(pattern, flags, fault))
+}
+
 /// The compiled literal that starts at byte `start`.
 pub(super) fn compiled(text: &str, start: usize) -> Result<Regex> {
     let (pattern, flags) = pattern_parts(text).unwrap_or((text, ""));
-    Regex::new(pattern, flags).map_err(|fault| {
-        let at = (start + 1 + fault.start, start + 1 + fault.end);
-        err("KS_REGEX", at, &fault.message)
-    })
+    Regex::new(pattern, flags).map_err(|fault| wrong(pattern, flags, &fault, (start, start), true))
 }
 
 /// What is wrong with text in the source that a `regex` is made of.
@@ -168,15 +216,20 @@ impl Context<'_> {
     /// What to say about a field that a record of groups does not have.
     pub(super) fn no_group(&self, id: usize, name: &str) -> Option<String> {
         let shape = self.shapes.iter().find(|shape| shape.groups == id)?;
-        let names: Vec<_> = shape.names.iter().map(|(name, _)| name.as_str()).collect();
-        Some(match names.split_last() {
-            None => format!("This pattern names no groups. Write (?<{name}> ), or use captures"),
-            Some((last, [])) => format!("This pattern has no group {name}. It has {last}"),
-            Some((last, names)) => format!(
-                "This pattern has no group {name}. It has {} and {last}",
-                names.join(", ")
-            ),
-        })
+        if shape.names.is_empty() {
+            let text = "This pattern names no groups. Write (?<~> ), or use captures";
+            return Some(text.replace('~', name));
+        }
+        let mut text = ["This pattern has no group ", name, ". It has "].concat();
+        for (i, (name, _)) in shape.names.iter().enumerate() {
+            text.push_str(match i {
+                0 => "",
+                _ if i + 1 == shape.names.len() => " and ",
+                _ => ", ",
+            });
+            text.push_str(name);
+        }
+        Some(text)
     }
 }
 

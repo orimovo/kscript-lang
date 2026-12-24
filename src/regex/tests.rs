@@ -64,3 +64,10 @@ fn a_literal_is_kept_and_a_made_pattern_is_not() {
     method("made", "toRegex", &[]).unwrap();
     assert!(CACHE.with_borrow(|all| all.iter().all(|(key, _)| key != "/made/")));
 }
+
+/// A part that is never used takes no place, however large it is.
+#[test]
+fn a_part_that_repeats_zero_times_has_no_places() {
+    assert!(Regex::new("(?:a{1000}b{1000}){0}c{1000}", "").is_ok());
+    assert!(Regex::new("(?:a{0}b{1000}){1}c{1000}", "").is_err());
+}

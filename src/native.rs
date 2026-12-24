@@ -132,8 +132,64 @@ fn standalone_runtime_sources_match_the_stripped_files() {
         include_str!("standalone.in"),
     ]) {
         assert_eq!(*packed, crate::pack_codec::strip(file));
+        // The blanks before a line are gone, so no text may go over one.
+        assert_eq!(text_over_a_line(file), None);
     }
     assert_eq!(packed.len(), 18);
+}
+
+/// The line where a text starts that ends on a later one without a backslash.
+#[cfg(test)]
+fn text_over_a_line(source: &str) -> Option<usize> {
+    let mut rest = source;
+    while let Some(at) = rest.find(['"', '\'', '/', 'r']) {
+        let (start, found) = (source.len() - rest.len() + at, &rest[at..]);
+        let marks = found[1..].bytes().take_while(|b| *b == b'#').count();
+        let raw = found.starts_with('r') && found[1 + marks..].starts_with('"');
+        let length = if raw {
+            let end = format!("\"{}", "#".repeat(marks));
+            2 + marks + found[2 + marks..].find(&end)? + end.len()
+        } else if found.starts_with("//") {
+            found.find('\n').unwrap_or(found.len())
+        } else if found.starts_with('"') {
+            let mut chars = found.char_indices().skip(1);
+            while let Some((_, c)) = chars.next() {
+                match c {
+                    '\\' => drop(chars.next()),
+                    '"' => break,
+                    '\n' => return Some(source[..start].lines().count()),
+                    _ => {}
+                }
+            }
+            chars.next().map_or(found.len(), |(end, _)| end)
+        } else if found.starts_with("'\\") {
+            3 + found[3..].find('\'')? + 1
+        } else if let Some(rest) = found.strip_prefix('\'') {
+            // A character, or a lifetime.
+            let one = rest.chars().next().map_or(1, char::len_utf8);
+            if rest[one..].starts_with('\'') {
+                one + 2
+            } else {
+                1
+            }
+        } else {
+            1
+        };
+        if raw && found[..length].contains('\n') {
+            return Some(source[..start].lines().count());
+        }
+        rest = &found[length..];
+    }
+    None
+}
+
+#[test]
+fn a_text_over_a_line_is_found() {
+    assert_eq!(text_over_a_line("a\nlet b = \"c\n  d\";"), Some(2));
+    assert_eq!(text_over_a_line("let b = r#\"c\n  d\"#;"), Some(1));
+    let fine =
+        "// don't \"\nlet c = ('\"', '\\'', 'a', b\"\\\"\", \"a\\\n  b\", r\"/\");\nfn f<'a>() {}";
+    assert_eq!(text_over_a_line(fine), None);
 }
 
 /// The operations of service.rs.

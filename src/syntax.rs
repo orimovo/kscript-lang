@@ -941,12 +941,15 @@ fn closing_slash(source: &str, start: usize) -> Result<usize> {
     ))
 }
 
+fn letter_or(c: char, signs: &str) -> bool {
+    c.is_alphanumeric() || signs.contains(c)
+}
+
 /// Whether the text behind a comma ends a pattern: `, b/)` would divide by
 /// nothing.
 fn closes(more: &str) -> bool {
     more.split_once('/').is_some_and(|(body, rest)| {
-        let value = |c: char| c.is_alphanumeric() || ")]}_".contains(c);
-        body.trim_end().ends_with(value)
+        body.trim_end().ends_with(|c| letter_or(c, ")]}_"))
             && !body.contains(['"', '\'', '`', '\n'])
             && rest.starts_with([')', ','])
     })
@@ -1252,10 +1255,7 @@ impl<'a> Lexer<'a> {
     /// of an argument or of the line comes after it.
     fn path_end(&mut self, start: usize) -> Result<(usize, bool)> {
         let comment = |text: &str| text.starts_with("//") || text.starts_with("/*");
-        while let Some(x) = self.rest().chars().next() {
-            if comment(self.rest()) || !(x.is_alphanumeric() || "_-.~/:*<>".contains(x)) {
-                break;
-            }
+        while !comment(self.rest()) && self.rest().starts_with(|c| letter_or(c, "_-.~/:*<>")) {
             self.advance();
         }
         let rest = self.rest();

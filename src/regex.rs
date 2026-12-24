@@ -30,27 +30,62 @@ const ROUND_BYTES: usize = 1 << 19;
 const LIMIT: &str = "KS_VALUE_LIMIT";
 const NONE: usize = usize::MAX;
 
-type R<T> = Result<T, Fault>;
 type Checked<T> = Result<T, &'static str>;
 
-/// What is wrong, and where in `pattern/flags`.
+/// What is wrong, and where in `pattern/flags`. The words are in `regex.tsv`,
+/// in this order. A built program never says them.
 #[derive(Debug)]
 pub struct Fault {
     pub start: usize,
+    /// Where the first of two parts ends: a range, a count, a second repeat.
+    pub middle: usize,
     pub end: usize,
-    pub message: String,
+    pub say: Say,
 }
 
-fn fault<T>(start: usize, end: usize, message: &str) -> R<T> {
-    #[inline(never)]
-    fn made(start: usize, end: usize, message: &str) -> Fault {
-        Fault {
-            start,
-            end,
-            message: message.to_owned(),
-        }
-    }
-    Err(made(start, end, message))
+#[derive(Clone, Copy, Debug)]
+pub enum Say {
+    Ahead,
+    AheadNot,
+    Atomic,
+    Back,
+    Backslash,
+    Behind,
+    Brace,
+    BraceOrCount,
+    Class,
+    CloseClass,
+    CloseGroup,
+    Code,
+    Control,
+    CountOrder,
+    CountStart,
+    Depth,
+    Empty,
+    End,
+    Escape,
+    Flag,
+    FlagTwice,
+    FlagsInside,
+    Global,
+    Groups,
+    InClass,
+    Length,
+    Name,
+    NameTwice,
+    Open,
+    Places,
+    Posix,
+    Possessive,
+    Property,
+    RangeEnd,
+    RangeOrder,
+    RepeatPlace,
+    RepeatTwice,
+    Start,
+    Times,
+    Unclosed,
+    Unrepeated,
 }
 
 #[derive(Debug)]
@@ -224,400 +259,382 @@ impl Set {
     }
 }
 
-enum Node {
-    Set(u16),
-    Look(Look),
-    Group(usize, Box<Node>),
-    All(Vec<Node>),
-    Any(Vec<Node>),
-    Repeat(Box<Node>, usize, Option<usize>, bool),
+/// What a part of a pattern takes from the text.
+#[derive(Clone, Copy, PartialEq)]
+enum Size {
+    Characters,
+    /// It can match no character at all.
+    Nothing,
+    /// A place, such as `^`.
+    Place,
 }
 
-impl Node {
-    /// Whether it can match no character at all.
-    fn empty(&self) -> bool {
-        match self {
-            Node::Set(_) => false,
-            Node::Look(_) => true,
-            Node::Group(_, node) => node.empty(),
-            Node::All(nodes) => nodes.iter().all(Node::empty),
-            Node::Any(nodes) => nodes.iter().any(Node::empty),
-            Node::Repeat(node, least, ..) => *least == 0 || node.empty(),
-        }
-    }
-    /// Notes each group that every match passes.
-    fn passed(&self, groups: &mut Vec<usize>) {
-        match self {
-            Node::Group(n, node) => {
-                groups.push(*n);
-                node.passed(groups);
-            }
-            Node::All(nodes) => nodes.iter().for_each(|node| node.passed(groups)),
-            Node::Repeat(node, 1.., ..) => node.passed(groups),
-            _ => {}
-        }
-    }
-}
-
+/// Writes the places of a pattern while it reads it. Until `link` a place
+/// says how far to go, so that a part can be copied.
 struct Parser<'a> {
     source: &'a str,
     at: usize,
     lines: bool,
     dot: bool,
     spaced: bool,
+    /// The pattern has too many places, which are not written any more.
+    full: bool,
+    middle: usize,
+    fault: Option<Fault>,
     re: Regex,
 }
 
 impl Parser<'_> {
+    fn fail_at<T>(&mut self, start: usize, end: usize, say: Say) -> Option<T> {
+        self.fault = Some(Fault {
+            start,
+            middle: self.middle,
+            end,
+            say,
+        });
+        None
+    }
+    /// What was read since `start` is wrong.
+    fn fail<T>(&mut self, start: usize, say: Say) -> Option<T> {
+        self.fail_at(start, self.at, say)
+    }
+    fn rest(&self) -> &str {
+        self.source.get(self.at..).unwrap_or_default()
+    }
     fn peek(&self) -> Option<char> {
-        self.source[self.at..].chars().next()
+        self.rest().chars().next()
+    }
+    fn skip(&mut self, bytes: usize) {
+        self.at += bytes;
     }
     fn next(&mut self) -> Option<char> {
         let c = self.peek()?;
-        self.at += c.len_utf8();
+        self.skip(c.len_utf8());
         Some(c)
     }
     fn eat(&mut self, text: &str) -> bool {
-        let found = self.source[self.at..].starts_with(text);
+        let found = self.rest().starts_with(text);
         if found {
-            self.at += text.len();
+            self.skip(text.len());
         }
         found
     }
     /// Skips what the flag `x` leaves out.
     fn space(&mut self) {
         while self.spaced {
-            match self.peek() {
+            let count = match self.peek() {
                 Some('#') => {
-                    let rest = &self.source[self.at..];
-                    self.at += rest.find('\n').unwrap_or(rest.len());
+                    let rest = self.rest();
+                    rest.find('\n').unwrap_or(rest.len())
                 }
                 // The same characters that `escape` writes with a backslash.
-                Some(' ' | '\t' | '\n' | '\r') => self.at += 1,
+                Some(' ' | '\t' | '\n' | '\r') => 1,
                 _ => return,
-            }
+            };
+            self.skip(count);
         }
     }
-    fn set(&mut self, set: Set) -> Node {
-        self.re.sets.push(set);
-        Node::Set(self.re.sets.len() as u16 - 1)
+
+    fn put(&mut self, op: Op) {
+        self.put_at(self.re.ops.len(), op);
+    }
+    fn put_at(&mut self, at: usize, op: Op) {
+        // One place stays free for the end.
+        if self.re.ops.len() < MAX_OPS - 1 {
+            self.re.ops.insert(at, op);
+        } else {
+            self.full = true;
+        }
+    }
+    /// Sets the place `at` to a jump, or to a choice between the next place
+    /// and another one. Both lead to where the next place is written.
+    fn aim(&mut self, at: usize, choice: Option<bool>) {
+        let end = self.re.ops.len().wrapping_sub(at) as u16;
+        if let Some(op) = self.re.ops.get_mut(at) {
+            *op = match choice {
+                None => Op::Jump(end),
+                Some(lazy) => split(1, end, lazy),
+            };
+        }
+    }
+    /// A match can leave out the names from number `first` on.
+    fn maybe(&mut self, first: usize) {
+        for name in self.re.names.iter_mut().skip(first) {
+            name.2 = false;
+        }
     }
 
-    fn choice(&mut self, depth: usize) -> R<Node> {
-        let mut nodes = vec![self.sequence(depth)?];
+    /// Parts with `|` between them. Answers whether one can match nothing.
+    fn choice(&mut self, depth: usize) -> Option<bool> {
+        let names = self.re.names.len();
+        let mut from = self.re.ops.len();
+        let mut empty = self.sequence(depth)?;
+        let mut ends = vec![];
         while self.eat("|") {
-            nodes.push(self.sequence(depth)?);
+            // The way past this part comes before it.
+            self.put_at(from, Op::Done);
+            ends.push(self.re.ops.len());
+            self.put(Op::Done);
+            self.aim(from, Some(false));
+            from = self.re.ops.len();
+            empty |= self.sequence(depth)?;
         }
-        Ok(match nodes.len() {
-            1 => nodes.remove(0),
-            _ => Node::Any(nodes),
-        })
+        if !ends.is_empty() {
+            self.maybe(names);
+        }
+        for end in ends {
+            self.aim(end, None);
+        }
+        Some(empty)
     }
 
-    fn sequence(&mut self, depth: usize) -> R<Node> {
-        let mut nodes = vec![];
+    fn sequence(&mut self, depth: usize) -> Option<bool> {
+        let mut empty = true;
         loop {
             self.space();
             if matches!(self.peek(), None | Some('|' | ')')) {
-                return Ok(Node::All(nodes));
+                return Some(empty);
             }
             let start = self.at;
-            let node = self.atom(depth)?;
-            nodes.push(self.repeat(node, start)?);
+            let (from, names, full) = (self.re.ops.len(), self.re.names.len(), self.full);
+            let size = self.atom(depth)?;
+            let Some((least, most, lazy)) = self.count(size, start)? else {
+                empty &= size != Size::Characters;
+                continue;
+            };
+            let nothing = size != Size::Characters;
+            empty &= nothing || least == 0;
+            if least == 0 {
+                self.maybe(names);
+            }
+            if most == Some(0) {
+                self.full = full;
+            }
+            self.repeat(from, least, most, lazy, nothing);
         }
     }
 
-    fn atom(&mut self, depth: usize) -> R<Node> {
+    fn atom(&mut self, depth: usize) -> Option<Size> {
         let start = self.at;
-        let Some(c) = self.next() else {
-            return fault(start, start, "Write a character");
-        };
+        let c = self.next()?;
         let mut set = Set::default();
-        match c {
+        let look = match c {
             '(' => return self.group(start, depth),
             '[' => return self.class(start),
-            '^' if self.lines => return Ok(Node::Look(Look::LineStart)),
-            '^' => return Ok(Node::Look(Look::Start)),
-            '$' if self.lines => return Ok(Node::Look(Look::LineEnd)),
-            '$' => return Ok(Node::Look(Look::End)),
-            '.' => {
-                set.add('\0', char::MAX);
-                if !self.dot {
-                    set.bits &= !(1 << u32::from(b'\n'));
-                }
-            }
-            '\\' if self.eat("b") => return Ok(Node::Look(Look::Word)),
-            '\\' if self.eat("B") => return Ok(Node::Look(Look::NoWord)),
-            '\\' => {
-                if let Some(c) = self.escape(start, &mut set)? {
+            '^' if self.lines => Look::LineStart,
+            '^' => Look::Start,
+            '$' if self.lines => Look::LineEnd,
+            '$' => Look::End,
+            '\\' if self.eat("b") => Look::Word,
+            '\\' if self.eat("B") => Look::NoWord,
+            '*' | '+' | '?' => return self.fail(start, Say::Unrepeated),
+            '{' => return self.fail(start, Say::Brace),
+            _ => {
+                let c = match c {
+                    '.' => {
+                        set.add('\0', char::MAX);
+                        if !self.dot {
+                            set.bits &= !(1 << u32::from(b'\n'));
+                        }
+                        None
+                    }
+                    '\\' => self.escape(start, &mut set)?,
+                    c => Some(c),
+                };
+                if let Some(c) = c {
                     set.letter(c, self.re.fold);
                 }
+                return self.set(set, false);
             }
-            '*' | '+' | '?' => {
-                return fault(
-                    start,
-                    self.at,
-                    &format!("Nothing comes before {c} to repeat. Write \\{c} for the character"),
-                );
-            }
-            '{' => return fault(start, self.at, "Write \\{ for a brace"),
-            c => set.letter(c, self.re.fold),
-        }
-        set.finish(self.re.fold, false);
-        Ok(self.set(set))
+        };
+        self.put(Op::Look(look));
+        Some(Size::Place)
+    }
+
+    fn set(&mut self, mut set: Set, not: bool) -> Option<Size> {
+        set.finish(self.re.fold, not);
+        self.put(Op::Set(self.re.sets.len() as u16));
+        self.re.sets.push(set);
+        Some(Size::Characters)
     }
 
     /// Adds a class to `set`, or answers the one character it stands for.
-    fn escape(&mut self, start: usize, set: &mut Set) -> R<Option<char>> {
+    fn escape(&mut self, start: usize, set: &mut Set) -> Option<Option<char>> {
         let Some(c) = self.next() else {
-            return fault(start, self.at, "Write \\\\ for a backslash");
+            return self.fail(start, Say::Backslash);
         };
-        let end = self.at;
-        let message = match c {
+        let say = match c {
             'd' | 'D' | 'w' | 'W' | 's' | 'S' => {
                 set.class(c);
-                return Ok(None);
+                return Some(None);
             }
-            'n' => return Ok(Some('\n')),
-            't' => return Ok(Some('\t')),
-            'r' => return Ok(Some('\r')),
+            'n' => return Some(Some('\n')),
+            't' => return Some(Some('\t')),
+            'r' => return Some(Some('\r')),
             'u' => return self.code(start).map(Some),
             'p' | 'P' => {
                 let name = self.braces();
-                let known = name.and_then(|name| PROPERTIES.iter().position(|p| *p == name));
-                if let Some(index) = known {
+                if let Some(index) = PROPERTIES.iter().position(|p| *p == name) {
                     set.property(index, c == 'P');
-                    return Ok(None);
+                    return Some(None);
                 }
-                return fault(
-                    start,
-                    self.at,
-                    &format!("Write \\{c}{{L}}, \\{c}{{Lu}}, \\{c}{{Ll}} or \\{c}{{N}}"),
-                );
+                Say::Property
             }
-            c if c.is_ascii_punctuation() || c == ' ' => return Ok(Some(c)),
-            '1'..='9' | 'k' => {
-                return fault(
-                    start,
-                    end,
-                    &format!(
-                        "\\{c} repeats what a group matched, which cannot run in linear time. \
-                         Find both parts as groups and compare them in code"
-                    ),
-                );
-            }
-            'A' => "Write ^ for the start of the text",
-            'z' | 'Z' => "Write $ for the end of the text",
-            '0' | 'x' | 'f' | 'v' | 'a' | 'e' | 'c' => "Write a control character as \\u001F",
-            'b' | 'B' => "Use this outside [ ]",
-            _ => "",
+            c if c.is_ascii_punctuation() || c == ' ' => return Some(Some(c)),
+            '1'..='9' | 'k' => Say::Back,
+            'A' => Say::Start,
+            'z' | 'Z' => Say::End,
+            '0' | 'x' | 'f' | 'v' | 'a' | 'e' | 'c' => Say::Control,
+            'b' | 'B' => Say::InClass,
+            _ => Say::Escape,
         };
-        if message.is_empty() {
-            return fault(
-                start,
-                end,
-                &format!("\\{c} means nothing in a pattern. Write {c}"),
-            );
-        }
-        fault(start, end, message)
+        self.fail(start, say)
     }
 
-    /// The text of a `{...}` that follows.
-    fn braces(&mut self) -> Option<&str> {
-        let rest = self.source[self.at..].strip_prefix('{')?;
-        let length = rest.find('}')?;
-        self.at += length + 2;
-        Some(&rest[..length])
+    /// The text of a `{...}` that follows, or none.
+    fn braces(&mut self) -> String {
+        let rest = self.rest().strip_prefix('{');
+        let Some((text, _)) = rest.and_then(|rest| rest.split_once('}')) else {
+            return String::new();
+        };
+        let text = text.to_owned();
+        self.skip(text.len() + 2);
+        text
     }
 
-    fn code(&mut self, start: usize) -> R<char> {
+    fn code(&mut self, start: usize) -> Option<char> {
         let digits = if self.peek() == Some('{') {
-            self.braces().unwrap_or_default().to_owned()
+            self.braces()
         } else {
-            let digits = self.source.get(self.at..self.at + 4).unwrap_or_default();
-            self.at += digits.len();
-            digits.to_owned()
+            let digits = self.rest().get(..4).unwrap_or_default().to_owned();
+            self.skip(digits.len());
+            digits
         };
-        let hex = !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_hexdigit());
-        u32::from_str_radix(&digits, 16)
-            .ok()
-            .filter(|_| hex)
-            .and_then(char::from_u32)
-            .map_or_else(
-                || fault(start, self.at, "Write a character as \\u00E9 or \\u{1F600}"),
-                Ok,
-            )
+        let hex = digits.bytes().all(|b| b.is_ascii_hexdigit());
+        let code = u32::from_str_radix(&digits, 16).ok().filter(|_| hex);
+        match code.and_then(char::from_u32) {
+            None => self.fail(start, Say::Code),
+            c => c,
+        }
     }
 
-    fn class(&mut self, open: usize) -> R<Node> {
+    fn class(&mut self, open: usize) -> Option<Size> {
         let mut set = Set::default();
         let not = self.eat("^");
-        if self.peek() == Some(']') {
-            return fault(
-                open,
-                self.at + 1,
-                "Write a character between [ and ]. Write \\] for the character",
-            );
+        if self.eat("]") {
+            return self.fail(open, Say::Class);
         }
         while !self.eat("]") {
             let start = self.at;
             let Some(low) = self.member(open, &mut set)? else {
                 continue;
             };
-            let rest = &self.source[self.at..];
+            let rest = self.rest();
             if !rest.starts_with('-') || rest.starts_with("-]") || rest.len() == 1 {
                 set.letter(low, self.re.fold);
                 continue;
             }
-            self.at += 1;
-            let high = self.member(open, &mut set)?;
-            match high {
+            self.middle = self.at;
+            self.skip(1);
+            match self.member(open, &mut set)? {
                 Some(high) if low <= high => set.add(low, high),
-                Some(high) => {
-                    return fault(
-                        start,
-                        self.at,
-                        &format!("Write the smaller character first: {high}-{low}"),
-                    );
-                }
-                None => return fault(start, self.at, "A range ends at one character"),
+                Some(_) => return self.fail(start, Say::RangeOrder),
+                None => return self.fail(start, Say::RangeEnd),
             }
         }
-        set.finish(self.re.fold, not);
-        Ok(self.set(set))
+        self.set(set, not)
     }
 
-    fn member(&mut self, open: usize, set: &mut Set) -> R<Option<char>> {
+    fn member(&mut self, open: usize, set: &mut Set) -> Option<Option<char>> {
         let start = self.at;
         match self.next() {
-            None => fault(open, open + 1, "Close this [ with ]"),
+            None => self.fail_at(open, open + 1, Say::CloseClass),
             Some('\\') => self.escape(start, set),
-            Some('[') if self.peek() == Some(':') => fault(
-                start,
-                self.at + 1,
-                "Write \\p{L} for letters, \\d for digits, or \\[ for the character",
-            ),
-            c => Ok(c),
+            Some('[') if self.eat(":") => self.fail(start, Say::Posix),
+            c => Some(c),
         }
     }
 
-    fn group(&mut self, open: usize, depth: usize) -> R<Node> {
+    fn group(&mut self, open: usize, depth: usize) -> Option<Size> {
         if depth == MAX_DEPTH {
-            return fault(open, self.at, "Use at most 16 levels of brackets");
+            return self.fail(open, Say::Depth);
         }
         let mut number = None;
-        if self.eat("?") {
-            if !self.eat(":") {
+        if !self.eat("?:") {
+            let group = self.re.groups + 1;
+            if self.eat("?") {
                 let name = self.name(open)?;
-                number = Some(self.re.groups + 1);
-                self.re.names.push((name, self.re.groups + 1, false));
+                self.re.names.push((name, group, true));
             }
-        } else {
-            number = Some(self.re.groups + 1);
+            if group > MAX_GROUPS {
+                return self.fail(open, Say::Groups);
+            }
+            self.re.groups = group;
+            number = Some(2 * group as u16);
+            self.put(Op::Save(2 * group as u16));
         }
-        self.re.groups += usize::from(number.is_some());
-        if self.re.groups > MAX_GROUPS {
-            return fault(
-                open,
-                self.at,
-                "Use at most 32 groups. (?: ) groups without counting",
-            );
-        }
-        let node = self.choice(depth + 1)?;
+        let empty = self.choice(depth + 1)?;
         if !self.eat(")") {
-            return fault(open, open + 1, "Close this ( with )");
+            return self.fail_at(open, open + 1, Say::CloseGroup);
         }
-        Ok(match number {
-            Some(number) => Node::Group(number, Box::new(node)),
-            None => node,
+        if let Some(number) = number {
+            self.put(Op::Save(number + 1));
+        }
+        Some(match empty {
+            true => Size::Nothing,
+            false => Size::Characters,
         })
     }
 
     /// The name of `(?<name>`, with an answer to every other `(?`.
-    fn name(&mut self, open: usize) -> R<String> {
-        let rest = &self.source[self.at..];
-        let sign = rest.chars().next().map_or(0, char::len_utf8);
-        let end = self.at + sign;
-        // What the group would hold, to show it in the pattern to write.
-        let body = |skip: usize| {
-            let text = rest.get(skip..).unwrap_or_default();
-            text.split([')', '(']).next().unwrap_or_default()
-        };
-        if rest.starts_with('=') {
-            let (before, after) = (&self.source[..open], body(1));
-            return fault(
-                open,
-                end,
-                &format!(
-                    "A pattern cannot look ahead. Match {before}(?<rest>{after}) and use the group"
-                ),
-            );
-        }
-        if rest.starts_with('!') {
-            return fault(
-                open,
-                end,
-                "A pattern cannot look ahead. Match without this part and test what follows in code",
-            );
-        }
-        if rest.starts_with("<=") || rest.starts_with("<!") {
-            return fault(
-                open,
-                end + 1,
-                &format!(
-                    "A pattern cannot look behind. Match {}(?<rest>...) and use the group",
-                    body(2)
-                ),
-            );
-        }
-        if rest.starts_with('>') {
-            return fault(
-                open,
-                end,
-                "Write (?: ). Not needed here, nothing is tried twice",
-            );
-        }
-        if rest.starts_with(|c: char| c.is_ascii_alphabetic() || c == '-') && !rest.starts_with('P')
-        {
-            return fault(open, end, "Write flags after the closing slash");
+    fn name(&mut self, open: usize) -> Option<String> {
+        if self.eat("<=") || self.eat("<!") {
+            return self.fail(open, Say::Behind);
         }
         if !self.eat("<") {
-            return fault(open, end, "Write (?<name> ) or (?: )");
+            let say = match self.next() {
+                Some('=') => Say::Ahead,
+                Some('!') => Say::AheadNot,
+                Some('>') => Say::Atomic,
+                Some('P') => Say::Open,
+                Some('-' | 'a'..='z' | 'A'..='Z') => Say::FlagsInside,
+                _ => Say::Open,
+            };
+            return self.fail(open, say);
         }
         let start = self.at;
-        while self
-            .peek()
-            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
-        {
-            self.at += 1;
-        }
-        let name = self.source[start..self.at].to_owned();
+        let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        let rest = self.rest();
+        let name = rest.split(|c| !word(c)).next().unwrap_or_default();
+        let name = name.to_owned();
+        self.skip(name.len());
         let end = self.at;
-        if name.is_empty() || name.as_bytes()[0].is_ascii_digit() || !self.eat(">") {
-            return fault(start, end, "Write a name of letters and digits: (?<year> )");
+        if name.is_empty() || name.starts_with(|c: char| c.is_ascii_digit()) || !self.eat(">") {
+            return self.fail(start, Say::Name);
         }
         if self.re.names.iter().any(|(other, ..)| *other == name) {
-            return fault(start, end, &format!("Another group has the name {name}"));
+            return self.fail_at(start, end, Say::NameTwice);
         }
-        Ok(name)
+        Some(name)
     }
 
-    fn count(&mut self, open: usize) -> R<Option<usize>> {
-        let start = self.at;
-        while self.peek().is_some_and(|c| c.is_ascii_digit()) {
-            self.at += 1;
+    fn number(&mut self, open: usize) -> Option<Option<usize>> {
+        let mut number = None;
+        while let Some(digit) = self.peek().and_then(|c| c.to_digit(10)) {
+            self.skip(1);
+            let more = number.unwrap_or(0) * 10 + digit as usize;
+            // Any larger one is as wrong, and cannot overflow.
+            number = Some(more.min(MAX_COUNT + 1));
         }
-        let digits = &self.source[start..self.at];
-        if digits.is_empty() {
-            return Ok(None);
-        }
-        match digits.parse() {
-            Ok(n) if n <= MAX_COUNT => Ok(Some(n)),
-            _ => fault(open, self.at, "Repeat at most 1000 times"),
+        match number {
+            Some(n) if n > MAX_COUNT => self.fail(open, Say::Times),
+            number => Some(number),
         }
     }
 
-    fn repeat(&mut self, node: Node, first: usize) -> R<Node> {
+    /// How often what was read since `first` repeats, and whether it takes as
+    /// few as it can.
+    fn count(&mut self, size: Size, first: usize) -> Option<Option<Count>> {
         self.space();
         let start = self.at;
         let (least, most) = match self.next() {
@@ -625,196 +642,114 @@ impl Parser<'_> {
             Some('+') => (1, None),
             Some('?') => (0, Some(1)),
             Some('{') => {
-                let least = self.count(start)?;
+                let least = self.number(start)?;
+                self.middle = self.at;
                 let comma = self.eat(",");
-                let most = if comma { self.count(start)? } else { least };
+                let most = if comma { self.number(start)? } else { least };
                 if !self.eat("}") || least.is_none() && most.is_none() {
-                    return fault(start, start + 1, "Write \\{ for a brace, or a count: {2,3}");
+                    return self.fail_at(start, start + 1, Say::BraceOrCount);
                 }
-                match (least, most) {
-                    (Some(least), Some(most)) if least > most => {
-                        return fault(
-                            start,
-                            self.at,
-                            &format!("Write the smaller number first: {{{most},{least}}}"),
-                        );
-                    }
-                    (None, Some(most)) => {
-                        return fault(
-                            start,
-                            self.at,
-                            &format!("Write the smaller number first: {{0,{most}}}"),
-                        );
-                    }
-                    (least, most) => (least.unwrap_or(0), most),
+                let Some(least) = least else {
+                    return self.fail(start, Say::CountStart);
+                };
+                if most.is_some_and(|most| least > most) {
+                    return self.fail(start, Say::CountOrder);
                 }
+                (least, most)
             }
             _ => {
                 self.at = start;
-                return Ok(node);
+                return Some(None);
             }
         };
-        if matches!(node, Node::Look(_)) {
-            return fault(first, self.at, "This matches a place, which cannot repeat");
+        if size == Size::Place {
+            return self.fail(first, Say::RepeatPlace);
         }
         let lazy = self.eat("?");
-        let end = self.at;
+        self.middle = self.at;
         self.space();
-        match self.peek() {
-            Some('+') if !lazy => {
-                return fault(
-                    self.at,
-                    self.at + 1,
-                    "Not needed here, nothing is tried twice",
-                );
-            }
-            Some('*' | '+' | '?' | '{') => {
-                return fault(
-                    first,
-                    self.at + 1,
-                    &format!("Repeat a group instead: (?:{})", &self.source[first..end]),
-                );
-            }
-            _ => {}
+        let next = self.at;
+        if !lazy && self.eat("+") {
+            return self.fail(next, Say::Possessive);
         }
-        Ok(Node::Repeat(Box::new(node), least, most, lazy))
+        if matches!(self.peek(), Some('*' | '+' | '?' | '{')) {
+            self.skip(1);
+            return self.fail(first, Say::RepeatTwice);
+        }
+        Some(Some((least, most, lazy)))
+    }
+
+    /// Repeats the places from number `from` on.
+    fn repeat(
+        &mut self,
+        from: usize,
+        least: usize,
+        most: Option<usize>,
+        lazy: bool,
+        nothing: bool,
+    ) {
+        let body = self.re.ops.split_off(from.min(self.re.ops.len()));
+        let copies = match most {
+            None => least.saturating_sub(1),
+            _ => least,
+        };
+        // Many copies of nothing are nothing.
+        if copies > 0 && body.is_empty() {
+            return;
+        }
+        let mut open = vec![];
+        for turn in 0..most.unwrap_or(copies + 1) {
+            if self.full {
+                return;
+            }
+            let (more, at) = (turn >= copies, self.re.ops.len());
+            if more && (least == 0 || most.is_some()) {
+                open.push(at);
+                self.put(Op::Done);
+            }
+            let start = self.re.ops.len();
+            body.iter().for_each(|op| self.put(*op));
+            if more && most.is_none() {
+                let end = self.re.ops.len();
+                // The order of the ways is only right when a body that can
+                // match nothing runs before the choice.
+                self.put(if least > 0 || nothing {
+                    split(start.wrapping_sub(end) as u16, 1, lazy)
+                } else {
+                    Op::Jump(at.wrapping_sub(end) as u16)
+                });
+            }
+        }
+        for at in open {
+            self.aim(at, Some(lazy));
+        }
     }
 }
 
-fn split(first: usize, other: usize, lazy: bool) -> Op {
+/// The least, the most, and whether as few as possible are taken.
+type Count = (usize, Option<usize>, bool);
+
+fn split(first: u16, other: u16, lazy: bool) -> Op {
     match lazy {
-        true => Op::Split(other as u16, first as u16),
-        false => Op::Split(first as u16, other as u16),
+        true => Op::Split(other, first),
+        false => Op::Split(first, other),
     }
 }
 
 impl Regex {
-    fn put(&mut self, op: Op) -> Option<usize> {
-        // One place stays free for the end.
-        (self.ops.len() < MAX_OPS - 1).then(|| {
-            self.ops.push(op);
-            self.ops.len() - 1
-        })
-    }
-
-    fn emit(&mut self, node: &Node) -> Option<()> {
-        match node {
-            Node::Set(set) => {
-                self.put(Op::Set(*set))?;
-            }
-            Node::Look(look) => {
-                self.put(Op::Look(*look))?;
-            }
-            Node::Group(n, node) => {
-                self.put(Op::Save(2 * *n as u16))?;
-                self.emit(node)?;
-                self.put(Op::Save(2 * *n as u16 + 1))?;
-            }
-            Node::All(nodes) => {
-                for node in nodes {
-                    self.emit(node)?;
-                }
-            }
-            Node::Any(nodes) => {
-                let mut ends = vec![];
-                let (last, nodes) = nodes.split_last()?;
-                for node in nodes {
-                    let at = self.put(Op::Done)?;
-                    self.emit(node)?;
-                    ends.push(self.put(Op::Done)?);
-                    self.ops[at] = split(at + 1, self.ops.len(), false);
-                }
-                self.emit(last)?;
-                for end in ends {
-                    self.ops[end] = Op::Jump(self.ops.len() as u16);
-                }
-            }
-            Node::Repeat(node, least, most, lazy) => {
-                let before = self.ops.len();
-                let copies = match most {
-                    None => least.saturating_sub(1),
-                    _ => *least,
-                };
-                for _ in 0..copies {
-                    self.emit(node)?;
-                    // Many copies of nothing are nothing.
-                    if self.ops.len() == before {
-                        return Some(());
-                    }
-                }
-                match most {
-                    None if *least > 0 => self.again(node, *lazy)?,
-                    None => {
-                        let at = self.put(Op::Done)?;
-                        // The order of the ways is only right when a body
-                        // that can match nothing runs before the choice.
-                        if node.empty() {
-                            self.again(node, *lazy)?;
-                        } else {
-                            self.emit(node)?;
-                            self.put(Op::Jump(at as u16))?;
-                        }
-                        self.ops[at] = split(at + 1, self.ops.len(), *lazy);
-                    }
-                    Some(most) => {
-                        let mut splits = vec![];
-                        for _ in *least..*most {
-                            splits.push(self.put(Op::Done)?);
-                            self.emit(node)?;
-                        }
-                        for at in splits {
-                            self.ops[at] = split(at + 1, self.ops.len(), *lazy);
-                        }
-                    }
-                }
-            }
-        }
-        Some(())
-    }
-
-    /// Once, then as often as it goes.
-    fn again(&mut self, node: &Node, lazy: bool) -> Option<()> {
-        let at = self.ops.len();
-        self.emit(node)?;
-        let end = self.ops.len() + 1;
-        self.put(split(at, end, lazy)).map(drop)
-    }
-
-    pub fn new(pattern: &str, flags: &str) -> R<Self> {
-        let flag = |c| flags.contains(c);
-        for (i, c) in flags.char_indices() {
-            let start = pattern.len() + 1 + i;
-            let end = start + c.len_utf8();
-            if !"imsx".contains(c) {
-                let more = match c {
-                    'g' => ". ->findAll() and ->replace() already take every match",
-                    _ => "",
-                };
-                return fault(
-                    start,
-                    end,
-                    &format!("{c} is not a flag. Use i, m, s or x{more}"),
-                );
-            }
-            if flags[..i].contains(c) {
-                return fault(start, end, &format!("Write the flag {c} once"));
-            }
-        }
-        if pattern.is_empty() {
-            return fault(0, 0, "Write a pattern. (?:) matches everywhere");
-        }
-        let pattern_text = slashed(pattern);
-        if pattern_text.len() > MAX_PATTERN {
-            return fault(0, pattern.len(), "A pattern has at most 1,024 bytes");
-        }
+    pub fn new(pattern: &str, flags: &str) -> Result<Self, Fault> {
+        let flag = |c: char| flags.bytes().any(|flag| char::from(flag) == c);
         let mut parser = Parser {
             source: pattern,
             at: 0,
             lines: flag('m'),
             dot: flag('s'),
             spaced: flag('x'),
+            full: false,
+            middle: 0,
+            fault: None,
             re: Regex {
-                pattern: pattern_text,
+                pattern: slashed(pattern),
                 flags: "imsx".chars().filter(|c| flag(*c)).collect(),
                 names: vec![],
                 groups: 0,
@@ -826,58 +761,105 @@ impl Regex {
                 after: vec![],
             },
         };
-        let node = parser.choice(0)?;
-        if parser.at < pattern.len() {
-            return fault(
-                parser.at,
-                parser.at + 1,
-                "This ) closes nothing. Write \\) for the character",
-            );
+        match parser.whole(flags) {
+            Some(()) => {
+                parser.re.link();
+                Ok(parser.re)
+            }
+            None => Err(parser.fault.unwrap_or(Fault {
+                start: 0,
+                middle: 0,
+                end: pattern.len(),
+                say: Say::Places,
+            })),
         }
-        let mut re = parser.re;
-        let mut passed = vec![];
-        node.passed(&mut passed);
-        for (_, group, always) in &mut re.names {
-            *always = passed.contains(group);
-        }
-        if re.emit(&node).is_none() {
-            return fault(
-                0,
-                pattern.len(),
-                "A pattern has at most 1,024 places, counting repeats. Repeat less",
-            );
-        }
-        re.ops.push(Op::Done);
-        re.link();
-        Ok(re)
     }
+}
 
+impl Parser<'_> {
+    fn whole(&mut self, flags: &str) -> Option<()> {
+        for (i, c) in flags.char_indices() {
+            let say = match c {
+                'i' | 'm' | 's' | 'x' if !flags.chars().take(i).any(|other| other == c) => continue,
+                'i' | 'm' | 's' | 'x' => Say::FlagTwice,
+                'g' => Say::Global,
+                _ => Say::Flag,
+            };
+            let start = self.source.len() + 1 + i;
+            return self.fail_at(start, start + c.len_utf8(), say);
+        }
+        if self.source.is_empty() {
+            return self.fail(0, Say::Empty);
+        }
+        if self.re.pattern.len() > MAX_PATTERN {
+            return self.fail_at(0, self.source.len(), Say::Length);
+        }
+        self.choice(0)?;
+        let at = self.at;
+        if self.next().is_some() {
+            return self.fail(at, Say::Unclosed);
+        }
+        self.re.ops.push(Op::Done);
+        (!self.full).then_some(())
+    }
+}
+
+impl Regex {
+    /// Where each place goes on, and from where it is reached.
     fn link(&mut self) {
-        let mut into = vec![vec![]; self.ops.len()];
-        self.after = vec![0; self.ops.len().div_ceil(64)];
-        for (at, op) in self.ops.iter().enumerate() {
-            let (next, at) = (at + 1, at as u16);
-            match *op {
-                Op::Set(_) => self.after[next / 64] |= 1 << (next % 64),
+        let count = self.ops.len();
+        self.after = vec![0; count.div_ceil(64)];
+        let mut ways: Vec<(u16, u16)> = vec![];
+        for (at, op) in self.ops.iter_mut().enumerate() {
+            let at = at as u16;
+            match op {
+                Op::Set(_) => mark(&mut self.after, at + 1),
                 Op::Split(a, b) => {
-                    into[a as usize].push(at);
-                    into[b as usize].push(at);
+                    (*a, *b) = (a.wrapping_add(at), b.wrapping_add(at));
+                    ways.extend([(*a, at), (*b, at)]);
                 }
-                Op::Jump(a) => into[a as usize].push(at),
-                Op::Save(_) | Op::Look(_) => into[next].push(at),
+                Op::Jump(a) => {
+                    *a = a.wrapping_add(at);
+                    ways.push((*a, at));
+                }
+                Op::Save(_) | Op::Look(_) => ways.push((at + 1, at)),
                 Op::Done => {}
             }
         }
-        self.from.push(0);
-        for places in into {
-            self.into.extend(places);
-            self.from.push(self.into.len() as u16);
+        // Sorted by where they lead: each place knows where its ways start.
+        self.from = vec![0; count + 1];
+        for (to, _) in &ways {
+            self.from[usize::from(*to)] += 1;
+        }
+        let mut sum = 0;
+        for from in &mut self.from {
+            sum += std::mem::replace(from, sum);
+        }
+        let mut free = self.from.clone();
+        self.into = vec![0; ways.len()];
+        for (to, at) in ways {
+            let slot = &mut free[usize::from(to)];
+            self.into[usize::from(*slot)] = at;
+            *slot += 1;
         }
     }
 
     /// `/pattern/flags`, which `read` takes back.
     pub fn text(&self) -> String {
         format!("/{}/{}", self.pattern, self.flags)
+    }
+
+    fn op(&self, at: u16) -> Op {
+        self.ops[usize::from(at)]
+    }
+
+    /// Whether a set has the character. The work of asking is added.
+    fn fits(&self, set: u16, c: char, work: &mut Work) -> bool {
+        let set = &self.sets[usize::from(set)];
+        if !c.is_ascii() {
+            work.add(set.cost);
+        }
+        set.has(c, self.fold)
     }
 
     /// Whether it matches anywhere, or as a whole for a `pattern:` rule.
@@ -897,17 +879,13 @@ impl Regex {
         for turn in 1.. {
             let here = chars.next();
             while let Some(at) = now.pop() {
-                if std::mem::replace(&mut seen[at as usize], turn) == turn {
+                if again(&mut seen, at, turn) {
                     continue;
                 }
-                work.0 += 1;
-                match self.ops[at as usize] {
+                work.add(1);
+                match self.op(at) {
                     Op::Set(set) => {
-                        let set = &self.sets[set as usize];
-                        if here.is_some_and(|c| !c.is_ascii()) {
-                            work.0 += set.cost;
-                        }
-                        if here.is_some_and(|c| set.has(c, self.fold)) {
+                        if here.is_some_and(|c| self.fits(set, c, &mut work)) {
                             next.push(at + 1);
                         }
                     }
@@ -931,7 +909,7 @@ impl Regex {
             if !whole {
                 now.push(0);
             }
-            work.0 += 1;
+            work.add(1);
             if turn % BLOCK == 0 || work.0 > MAX_WORK {
                 work.check()?;
             }
@@ -973,6 +951,9 @@ pub fn spent() -> usize {
 struct Work(usize);
 
 impl Work {
+    fn add(&mut self, more: usize) {
+        self.0 = self.0.saturating_add(more);
+    }
     fn check(&self) -> Checked<()> {
         if self.0 > MAX_WORK {
             return Err("KS_RESOURCE_LIMIT");
@@ -1015,7 +996,16 @@ pub fn literal(text: &str) -> Option<Rc<Regex>> {
 }
 
 fn bit(row: &[u64], at: u16) -> bool {
-    row[at as usize / 64] >> (at % 64) & 1 == 1
+    row[usize::from(at / 64)] >> (at % 64) & 1 == 1
+}
+
+/// Whether a place was seen in this turn before.
+fn again(seen: &mut [usize], at: u16, turn: usize) -> bool {
+    std::mem::replace(&mut seen[usize::from(at)], turn) == turn
+}
+
+fn mark(row: &mut [u64], at: u16) {
+    row[usize::from(at / 64)] |= 1 << (at % 64);
 }
 
 enum Job {
@@ -1074,11 +1064,22 @@ impl<'a> Search<'a> {
             spans: vec![NONE; 2 * re.groups + 2],
             work: Work(0),
         };
+        // The end of the text comes before all blocks.
         let last = &mut search.kept[blocks * words..];
-        search.work.0 += re.row(&[], None, text.chars().next_back(), last, &mut vec![]);
+        re.row(
+            &[],
+            None,
+            text.chars().next_back(),
+            last,
+            &mut vec![],
+            &mut search.work,
+        );
         for block in ((first / BLOCK).min(blocks - 1)..blocks).rev() {
             search.load(block)?;
-            search.kept[block * words..][..words].copy_from_slice(&search.rows[..words]);
+            let row = search.kept.iter_mut().skip(block * words);
+            row.zip(&search.rows)
+                .take(words)
+                .for_each(|(to, from)| *to = *from);
         }
         Ok(search)
     }
@@ -1086,28 +1087,24 @@ impl<'a> Search<'a> {
     fn load(&mut self, block: usize) -> Checked<()> {
         let words = self.re.after.len();
         let start = self.starts[block];
-        let end = self.starts.get(block + 1).copied();
         self.block = block;
+        let (left, rest) = self.text.split_at(start);
         self.chars.clear();
-        self.chars
-            .extend(self.text[start..end.unwrap_or(self.text.len())].chars());
-        let count = self.chars.len();
+        self.chars.extend(rest.chars().take(BLOCK));
         self.rows.clear();
-        self.rows.resize((count + 1) * words, 0);
-        self.rows[count * words..].copy_from_slice(&self.kept[(block + 1) * words..][..words]);
-        let before = self.text[..start].chars().next_back();
+        self.rows.resize((self.chars.len() + 1) * words, 0);
+        let mut rows = self.rows.chunks_exact_mut(words).rev();
+        let mut next = rows.next().unwrap_or_default();
+        let kept = self.kept.iter().skip((block + 1) * words);
+        next.iter_mut().zip(kept).for_each(|(to, from)| *to = *from);
         let mut stack = vec![];
-        for i in (0..count).rev() {
-            let (rows, next) = self.rows.split_at_mut((i + 1) * words);
-            let before = if i == 0 {
-                before
-            } else {
-                Some(self.chars[i - 1])
-            };
-            let row = &mut rows[i * words..];
-            self.work.0 +=
-                self.re
-                    .row(&next[..words], Some(self.chars[i]), before, row, &mut stack);
+        let mut chars = self.chars.iter().rev().copied().peekable();
+        for row in rows {
+            let here = chars.next();
+            let before = chars.peek().copied().or_else(|| left.chars().next_back());
+            self.re
+                .row(next, here, before, row, &mut stack, &mut self.work);
+            next = row;
         }
         self.work.check()
     }
@@ -1183,13 +1180,11 @@ impl<'a> Search<'a> {
                 }
                 Job::Visit(at) => at,
             };
-            if !bit(&self.rows[row..], at)
-                || std::mem::replace(&mut self.seen[at as usize], self.turn) == self.turn
-            {
+            if !bit(&self.rows[row..], at) || again(&mut self.seen, at, self.turn) {
                 continue;
             }
-            self.work.0 += 1;
-            match self.re.ops[at as usize] {
+            self.work.add(1);
+            match self.re.op(at) {
                 Op::Split(a, b) => jobs.extend([Job::Visit(b), Job::Visit(a)]),
                 Op::Jump(a) => jobs.push(Job::Visit(a)),
                 Op::Look(_) => jobs.push(Job::Visit(at + 1)),
@@ -1215,39 +1210,45 @@ impl<'a> Search<'a> {
         Err("KS_INSTRUCTION")
     }
 
-    fn group(&self, n: usize) -> Val {
-        match self.spans[2 * n..][..2] {
+    /// The match that `next` moved behind.
+    fn value(&self) -> Val {
+        // One copy for both maps.
+        fn map(items: &mut dyn Iterator<Item = (&str, Val)>) -> Val {
+            Val::Map(Shared::new(ordered(items.map(|(k, v)| (k.to_owned(), v)))))
+        }
+        let group = |n: usize| self.part(self.spans.get(2 * n..2 * n + 2).unwrap_or_default());
+        let groups = self.re.names.iter();
+        let groups = map(&mut groups.map(|(name, n, _)| (name.as_str(), group(*n))));
+        let captures = (0..=self.re.groups).map(group).collect();
+        let items = [
+            ("text", group(0)),
+            ("start", Val::Int(self.start as i64)),
+            ("end", Val::Int(self.end().0 as i64)),
+            ("groups", groups),
+            ("captures", Val::List(Shared::new(captures))),
+        ];
+        map(&mut items.into_iter())
+    }
+
+    fn part(&self, span: &[usize]) -> Val {
+        match *span {
             [start, end] if end != NONE => Val::Str(self.text[start..end].into()),
             _ => Val::Null,
         }
     }
 
-    fn found(&self, end: usize) -> Val {
-        let groups = self.re.names.iter();
-        let groups = groups.map(|(name, n, _)| (name.clone(), self.group(*n)));
-        let captures = (0..=self.re.groups).map(|n| self.group(n)).collect();
-        Val::Map(Shared::new(ordered(
-            [
-                ("text", self.group(0)),
-                ("start", Val::Int(self.start as i64)),
-                ("end", Val::Int(end as i64)),
-                ("groups", Val::Map(Shared::new(ordered(groups)))),
-                ("captures", Val::List(Shared::new(captures))),
-            ]
-            .map(|(name, value)| (name.to_owned(), value)),
-        )))
-    }
-
-    /// The match that `next` moved behind.
-    fn value(&self) -> Val {
-        // An empty match has moved one character further.
-        let empty = self.spans[0] == self.spans[1];
-        self.found(if empty { self.start } else { self.at })
+    /// The character where the match ended, and whether it is empty. An empty
+    /// match has moved one character further.
+    fn end(&self) -> (usize, bool) {
+        match self.spans[0] == self.spans[1] {
+            true => (self.start, true),
+            false => (self.at, false),
+        }
     }
 }
 
 impl Regex {
-    /// The places a match can still end from, before `here`. Answers how many.
+    /// The places a match can still end from, before `here`.
     fn row(
         &self,
         next: &[u64],
@@ -1255,52 +1256,51 @@ impl Regex {
         before: Option<char>,
         row: &mut [u64],
         stack: &mut Vec<u16>,
-    ) -> usize {
+        work: &mut Work,
+    ) {
         let last = self.ops.len() as u16 - 1;
-        row[last as usize / 64] |= 1 << (last % 64);
+        mark(row, last);
         stack.push(last);
-        let mut count = 1;
+        work.add(1);
         if let Some(c) = here {
             // The copies of a repeat share one set.
             let mut known = (u16::MAX, false);
-            for (word, (next, after)) in next.iter().zip(&self.after).enumerate() {
+            // The place before the 64 of this word.
+            let mut first = u16::MAX;
+            for (next, after) in next.iter().zip(&self.after) {
                 let mut bits = next & after;
                 while bits != 0 {
-                    let at = word * 64 + bits.trailing_zeros() as usize - 1;
+                    let at = first.wrapping_add(bits.trailing_zeros() as u16);
                     bits &= bits - 1;
-                    if let Op::Set(set) = self.ops[at] {
+                    if let Op::Set(set) = self.op(at) {
                         if known.0 != set {
-                            let one = &self.sets[set as usize];
-                            known = (set, one.has(c, self.fold));
-                            if !c.is_ascii() {
-                                count += one.cost;
-                            }
+                            known = (set, self.fits(set, c, work));
                         }
                         if known.1 {
-                            row[at / 64] |= 1 << (at % 64);
-                            stack.push(at as u16);
+                            mark(row, at);
+                            stack.push(at);
                         }
                     }
                 }
+                first = first.wrapping_add(64);
             }
         }
         while let Some(at) = stack.pop() {
-            count += 1;
-            let at = at as usize;
-            for &from in &self.into[self.from[at] as usize..self.from[at + 1] as usize] {
+            work.add(1);
+            let at = usize::from(at);
+            for &from in &self.into[self.from[at].into()..self.from[at + 1].into()] {
                 if bit(row, from) {
                     continue;
                 }
-                if let Op::Look(look) = self.ops[from as usize]
+                if let Op::Look(look) = self.op(from)
                     && !look.holds(before, here)
                 {
                     continue;
                 }
-                row[from as usize / 64] |= 1 << (from % 64);
+                mark(row, from);
                 stack.push(from);
             }
         }
-        count
     }
 }
 
@@ -1355,8 +1355,7 @@ fn round(re: &Regex, text: &str, state: i64) -> Result<Val, String> {
             break;
         }
         items.push(search.value());
-        let empty = search.spans[0] == search.spans[1];
-        let end = if empty { search.start } else { search.at };
+        let (end, empty) = search.end();
         state = 2 * end as i64 + i64::from(empty);
         crate::memory::check()?;
     }
