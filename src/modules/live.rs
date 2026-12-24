@@ -217,7 +217,12 @@ pub(super) fn lower(
     // Counter.view(this, #live?): without the last it is a picture for a test.
     let mut known = at.param(LIVE, &format!("{}.Live", plan.library));
     known.optional = true;
-    declared.push(at.function(own("view"), vec![at.param("this", name), known], result, body));
+    declared.push(at.function(
+        own("view"),
+        vec![at.param("this", name), known],
+        result,
+        body,
+    ));
 
     // Counter.@merge(this, #patch): the state with what a patch names.
     let merged = fields.iter().map(|(field, _)| {
@@ -237,7 +242,10 @@ pub(super) fn lower(
     // Counter.@keep(#patch): each changed field as JSON.
     let mut changed = plan.bound.clone();
     for action in actions {
-        changes(action.method.as_ref().map_or(&[], |f| &f.body), &mut changed);
+        changes(
+            action.method.as_ref().map_or(&[], |f| &f.body),
+            &mut changed,
+        );
     }
     let mut kept = vec![];
     let mut entries = vec![];
@@ -310,7 +318,12 @@ pub(super) fn lower(
         let given = params.iter().map(|p| (p.name.clone(), at.name(&p.name)));
         let given = at.map(given.collect());
         let text = at.give(hook("called", vec![at.text(action), given]));
-        declared.push(at.function(own(&format!("@call:{action}")), params, "string", vec![text]));
+        declared.push(at.function(
+            own(&format!("@call:{action}")),
+            params,
+            "string",
+            vec![text],
+        ));
     }
 
     // Counter.@press(this, #live): one press, which the page has offered.
@@ -347,7 +360,11 @@ pub(super) fn lower(
         filter: None,
         body: vec![at.stmt(S::Expr(hook("refused", vec![live(), at.name("err")])))],
     };
-    let press = S::Try(press, vec![refused("Validation"), refused("Forbidden")], vec![]);
+    let press = S::Try(
+        press,
+        vec![refused("Validation"), refused("Forbidden")],
+        vec![],
+    );
     declared.push(at.function(
         own("@press"),
         vec![
@@ -366,7 +383,11 @@ pub(super) fn lower(
     let version = &crate::modules::digest(&format!("{name};{shape}"))[..12];
     let kept = hook("kept", vec![live()]);
     let mount = vec![
-        at.bind(LIVE, None, hook("begin", vec![at.text(name), at.text(version)])),
+        at.bind(
+            LIVE,
+            None,
+            hook("begin", vec![at.text(name), at.text(version)]),
+        ),
         at.bind(
             PATCH,
             Some(patch),
@@ -377,11 +398,7 @@ pub(super) fn lower(
             None,
             run("@merge", vec![at.name("this"), at.name(PATCH)]),
         ),
-        at.bind(
-            "#drawn",
-            None,
-            run("view", vec![at.name("#state"), live()]),
-        ),
+        at.bind("#drawn", None, run("view", vec![at.name("#state"), live()])),
         at.stmt(S::If(
             vec![(
                 hook("wanted", vec![live()]),
@@ -441,7 +458,12 @@ pub(super) fn lower(
 }
 
 /// `Counter.@patch:add`: what the action changes, checked.
-pub(super) fn patched(name: &str, action: &syntax::Child, inner: Expr, span: (usize, usize)) -> Stmt {
+pub(super) fn patched(
+    name: &str,
+    action: &syntax::Child,
+    inner: Expr,
+    span: (usize, usize),
+) -> Stmt {
     let at = At(span.0, span.1);
     let mut params = vec![at.param("this", name)];
     params.extend(action.method.iter().flat_map(|f| f.params.clone()));
@@ -458,7 +480,12 @@ pub(super) fn patched(name: &str, action: &syntax::Child, inner: Expr, span: (us
 
 /// `Counter.apply(this, action, input)` over `Counter.@apply`, which a press
 /// calls. The action `draw` belongs to every component.
-pub(super) fn apply(name: &str, arms: Vec<(Expr, Vec<Stmt>)>, draws: bool, span: (usize, usize)) -> Vec<Stmt> {
+pub(super) fn apply(
+    name: &str,
+    arms: Vec<(Expr, Vec<Stmt>)>,
+    draws: bool,
+    span: (usize, usize),
+) -> Vec<Stmt> {
     let at = At(span.0, span.1);
     let mut branches = arms;
     let none = branches.is_empty();
@@ -492,7 +519,10 @@ pub(super) fn apply(name: &str, arms: Vec<(Expr, Vec<Stmt>)>, draws: bool, span:
             at.expr(E::Bool(true)),
         ],
     );
-    let merged = at.call(at.name(&format!("{name}.@merge")), vec![at.name("this"), run]);
+    let merged = at.call(
+        at.name(&format!("{name}.@merge")),
+        vec![at.name("this"), run],
+    );
     let outer = at.function(
         format!("{name}.apply"),
         vec![

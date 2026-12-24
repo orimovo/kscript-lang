@@ -36,6 +36,8 @@ mod process;
 mod refinement;
 mod runtime;
 #[cfg(feature = "host")]
+mod seal;
+#[cfg(feature = "host")]
 mod service;
 mod sha256;
 mod slots;

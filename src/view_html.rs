@@ -25,9 +25,14 @@ pub(crate) struct Lowered {
     pub body: Vec<Stmt>,
     pub layout: Option<Layout>,
     /// What it calls with values, and the fields that its controls change.
+    #[cfg(feature = "host")]
     pub calls: Calls,
+    #[cfg(feature = "host")]
     pub bound: BTreeSet<String>,
 }
+
+/// The production command has no components, so it leaves their markup out.
+pub(crate) const HOST: bool = cfg!(feature = "host");
 
 /// The accumulator. No source name holds `#`, so no slot can reach it.
 const OUT: &str = "#out";
@@ -265,7 +270,10 @@ impl Lower<'_> {
 
     /// `library.name(#live, …)`.
     fn hook(&self, name_: &str, args: Vec<Expr>, at: Range) -> Expr {
-        let library = self.component.and_then(|c| c.live).map_or("", |live| live.0);
+        let library = self
+            .component
+            .and_then(|c| c.live)
+            .map_or("", |live| live.0);
         let mut given = vec![argument(name(LIVE, at))];
         given.extend(args.into_iter().map(argument));
         let hook = member(name(library, at), name_, at);
@@ -289,7 +297,7 @@ impl Lower<'_> {
     }
 
     /// The kind of a control, once its input has a type that it can send.
-    fn fitting(&self, kind: &str, input: &str, at: Range) -> Expr {
+    fn fitting(&self, kind: &str, _input: &str, at: Range) -> Expr {
         let kind = string(kind, at);
         #[cfg(feature = "host")]
         if let Some(component) = self.component {
@@ -297,7 +305,7 @@ impl Lower<'_> {
                 Some(code) if self.form.is_some() => self.inputs(component, code),
                 _ => component.name.to_owned(),
             };
-            return self.markup(Markup::Fits(record, input.to_owned()), kind);
+            return self.markup(Markup::Fits(record, _input.to_owned()), kind);
         }
         kind
     }
@@ -446,13 +454,12 @@ impl Lower<'_> {
                 return Ok((body, Stop::End));
             };
             // The library writes the space before its own attributes.
-            if matches!(
-                piece,
-                Piece::Press(..) | Piece::Open(..) | Piece::Field(_)
-            ) && let Some(Expr {
-                kind: E::Str(before),
-                ..
-            }) = parts.last_mut()
+            if HOST
+                && matches!(piece, Piece::Press(..) | Piece::Open(..) | Piece::Field(_))
+                && let Some(Expr {
+                    kind: E::Str(before),
+                    ..
+                }) = parts.last_mut()
             {
                 before.truncate(before.trim_end().len());
             }
@@ -494,17 +501,17 @@ impl Lower<'_> {
                     parts.push(self.markup(kind, value));
                 }
                 // The library writes the attributes that submit the action.
-                Piece::Control(code) => {
+                Piece::Control(code) if HOST => {
                     let code = self.file(code);
                     parts.push(self.control(code));
                 }
-                Piece::Press(code, disabled) => {
+                Piece::Press(code, disabled) if HOST => {
                     let at = self.file(code);
                     let call = self.call(code, &[])?;
                     let disabled = self.given(disabled, E::Bool(false), at)?;
                     parts.push(self.attributes("press", vec![call, disabled], at));
                 }
-                Piece::Open(code, bound, files) => {
+                Piece::Open(code, bound, files) if HOST => {
                     append(&mut body, &mut parts, at);
                     let at = self.file(code);
                     let call = self.call(code, &bound)?;
@@ -519,16 +526,16 @@ impl Lower<'_> {
                     self.action = Some(code);
                     parts.push(self.attributes("open", args, at));
                 }
-                Piece::Hidden => {
+                Piece::Hidden if HOST => {
                     let hidden = self.hook("hidden", vec![self.within(at)], at);
                     parts.push(self.markup(Markup::Fields, hidden));
                 }
-                Piece::Close => self.form = None,
-                Piece::Field(field) => {
+                Piece::Close if HOST => self.form = None,
+                Piece::Field(field) if HOST => {
                     let written = self.field(*field)?;
                     parts.push(written);
                 }
-                Piece::Area(input) => {
+                Piece::Area(input) if HOST => {
                     let at = self.file(input);
                     let input = self.source[at.0..at.1].to_owned();
                     let args = vec![
@@ -539,12 +546,20 @@ impl Lower<'_> {
                     let text = self.hook("content", args, at);
                     parts.push(self.markup(Markup::Attribute, text));
                 }
-                Piece::Problem(input) => {
+                Piece::Problem(input) if HOST => {
                     let at = self.file(input);
                     let input = string(&self.source[at.0..at.1], at);
                     let shown = self.hook("problem", vec![self.within(at), input], at);
                     parts.push(self.markup(Markup::Fields, shown));
                 }
+                Piece::Control(_)
+                | Piece::Press(..)
+                | Piece::Open(..)
+                | Piece::Hidden
+                | Piece::Close
+                | Piece::Field(_)
+                | Piece::Area(_)
+                | Piece::Problem(_) => {}
                 Piece::Bool(flag, code) => {
                     let value = self.expr(code)?;
                     let at = (value.start, value.end);
@@ -757,7 +772,9 @@ pub(crate) fn lower(
     Ok(Lowered {
         body,
         layout,
+        #[cfg(feature = "host")]
         calls: lower.calls,
+        #[cfg(feature = "host")]
         bound: lower.bound,
     })
 }

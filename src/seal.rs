@@ -19,7 +19,10 @@ pub(crate) fn holds(text: &str, stamp: &str, now: u64, seconds: i64) -> bool {
     };
     let made = mac(key(), &format!("{time}.{text}"));
     // Takes as long for every wrong text, so that it says nothing about the right one.
-    let differs = made.bytes().zip(sent.bytes()).fold(0, |d, (a, b)| d | (a ^ b));
+    let differs = made
+        .bytes()
+        .zip(sent.bytes())
+        .fold(0, |d, (a, b)| d | (a ^ b));
     let fresh = time.parse::<u64>().is_ok_and(|time| {
         // A second host can be a little ahead.
         time <= now.saturating_add(60)

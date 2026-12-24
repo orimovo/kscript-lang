@@ -72,7 +72,11 @@ impl Project {
         let exe = format!("live{}", std::env::consts::EXE_SUFFIX);
         ok(&["build", "main.kscript", "--out", &exe, "--locked"]);
         let built = Command::new(self.0.join(&exe)).output().unwrap();
-        assert_eq!(String::from_utf8_lossy(&built.stdout).trim_end(), vm, "{built:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&built.stdout).trim_end(),
+            vm,
+            "{built:?}"
+        );
         vm.lines().map(str::to_owned).collect()
     }
     /// The code of the first diagnostic and the text it points at.
@@ -94,7 +98,8 @@ impl Drop for Project {
     }
 }
 
-const IMPORTS: &str = "import \"kscript/component\" as component\nimport \"kscript/view\" as view\n";
+const IMPORTS: &str =
+    "import \"kscript/component\" as component\nimport \"kscript/view\" as view\n";
 
 const SHOP: &str = r#"type Name with [string] { min: 2, max: 9 }
 enum Size { small, large }
@@ -129,15 +134,17 @@ fn sent(call: string, inputs: map, fields: map, kept: map): string {
 #[test]
 fn a_press_changes_only_the_fields_that_its_action_returns() {
     let p = Project::new("press");
-    let printed = p.both(&(SHOP.to_owned()
-        + r#"echo sent("add", {}, {}, {})
+    let printed = p.both(
+        &(SHOP.to_owned()
+            + r#"echo sent("add", {}, {}, {})
 echo sent("add", {}, {}, {count: 4})
 echo sent("drop", {id: 1}, {}, {})
 echo sent("drop", {id: 2, why: "sold"}, {}, {gone: [1]})
 echo sent("nothing", {}, {}, {count: 4})
 echo sent("draw", {}, {query: "te", exact: "on"}, {})
 echo sent("", {}, {}, {})
-"#));
+"#),
+    );
     assert_eq!(
         printed,
         [
@@ -218,29 +225,88 @@ fn a_state_that_no_longer_fits_starts_again() {
     assert_eq!(printed, ["true"]);
 }
 
+/// `Shop(..)` draws. A literal is the state, and takes the defaults it leaves out.
+#[test]
+fn a_literal_is_a_state_with_its_defaults() {
+    let p = Project::new("literal");
+    let printed = p.both(&(SHOP.to_owned()
+        + "let now: Shop = {owner: \"Ann\", count: 3}\nlet next = Shop.apply(now, Shop.Action.add, {})\necho \"{next.owner} {next.count} {next.gone.length} {next.exact}\"\n"));
+    assert_eq!(printed, ["Ann 4 0 false"]);
+}
+
 #[test]
 fn a_control_and_a_call_are_checked_against_the_action() {
     let p = Project::new("checked");
     for (from, to, code, at) in [
         // A control that cannot send what its input takes.
-        ("<input type=\"checkbox\" bind={gift}>", "<input bind={gift}>", "KS_TYPE", "gift"),
-        ("<input bind.blur={name}>", "<input type=\"checkbox\" bind={name}>", "KS_TYPE", "name"),
-        ("<input bind.blur={name}>", "<input type=\"file\" bind={name}>", "KS_TYPE", "name"),
-        ("<input type=\"checkbox\" value=\"a\" bind={tags}>", "<input bind={tags}>", "KS_TYPE", "tags"),
-        ("<input type=\"number\" bind={many}>", "<input type=\"checkbox\" value=\"1\" bind={many}>", "KS_TYPE", "many"),
-        ("<input type=\"checkbox\" bind={exact}>", "<input bind={exact}>", "KS_TYPE", "exact"),
+        (
+            "<input type=\"checkbox\" bind={gift}>",
+            "<input bind={gift}>",
+            "KS_TYPE",
+            "gift",
+        ),
+        (
+            "<input bind.blur={name}>",
+            "<input type=\"checkbox\" bind={name}>",
+            "KS_TYPE",
+            "name",
+        ),
+        (
+            "<input bind.blur={name}>",
+            "<input type=\"file\" bind={name}>",
+            "KS_TYPE",
+            "name",
+        ),
+        (
+            "<input type=\"checkbox\" value=\"a\" bind={tags}>",
+            "<input bind={tags}>",
+            "KS_TYPE",
+            "tags",
+        ),
+        (
+            "<input type=\"number\" bind={many}>",
+            "<input type=\"checkbox\" value=\"1\" bind={many}>",
+            "KS_TYPE",
+            "many",
+        ),
+        (
+            "<input type=\"checkbox\" bind={exact}>",
+            "<input bind={exact}>",
+            "KS_TYPE",
+            "exact",
+        ),
         // A call with the wrong values.
         ("drop(row.id)", "drop(row.name)", "KS_TYPE", "row.name"),
         ("drop(row.id)", "drop(row)", "KS_TYPE", "row"),
         ("drop(row.id)", "drop()", "KS_ARGUMENT", "drop()"),
-        ("drop(row.id)", "drop(row.id, id: 2)", "KS_ARGUMENT", "id: 2"),
-        ("drop(row.id)", "drop(row.id, much: 2)", "KS_ARGUMENT", "much: 2"),
+        (
+            "drop(row.id)",
+            "drop(row.id, id: 2)",
+            "KS_ARGUMENT",
+            "id: 2",
+        ),
+        (
+            "drop(row.id)",
+            "drop(row.id, much: 2)",
+            "KS_ARGUMENT",
+            "much: 2",
+        ),
         ("drop(row.id)", "add(1)", "KS_ARGUMENT", "1"),
         ("<input bind.blur={name}>", "", "KS_ARGUMENT", "order"),
-        ("on:submit={order}", "on:submit={order(\"Tea\")}", "KS_ARGUMENT", "\"Tea\""),
+        (
+            "on:submit={order}",
+            "on:submit={order(\"Tea\")}",
+            "KS_ARGUMENT",
+            "\"Tea\"",
+        ),
         // Words that the library does not know, and fields that are no state.
         ("bind.live.500ms", "bind.soon", "KS_VIEW", "bind.soon="),
-        ("bind.blur={name}>{error(name)}", "bind.blur={name}>{error(nope)}", "KS_NAME", "(nope)"),
+        (
+            "bind.blur={name}>{error(name)}",
+            "bind.blur={name}>{error(nope)}",
+            "KS_NAME",
+            "(nope)",
+        ),
         ("bind={exact}", "bind={rows}", "KS_VIEW", "{rows}"),
     ] {
         let source = SHOP.replacen(from, to, 1);
@@ -280,7 +346,10 @@ echo component.seal("a", "") != null
     assert_eq!(printed, ["true", "false", "false", "false"]);
     for call in ["hostNote(\"press\", null)", "hostSeal(\"a\", null, 60)"] {
         assert_eq!(p.refused(&format!("let taken = {call}\n")).0, "KS_CALL");
-        p.put("view/src/index.kscript", &format!("{VIEW}export fn taken(): any => {call}\n"));
+        p.put(
+            "view/src/index.kscript",
+            &format!("{VIEW}export fn taken(): any => {call}\n"),
+        );
         assert_eq!(p.refused("echo 1\n").0, "KS_CALL", "{call}");
         p.put("view/src/index.kscript", VIEW);
     }
@@ -298,16 +367,24 @@ fn a_short_secret_stops_the_program_and_a_shared_one_lets_two_processes_agree() 
         let source = fs::read_to_string(p.0.join("main.kscript")).unwrap();
         p.put("again.kscript", &source.replace("STAMP", stamp));
         let mut command = Command::new(env!("CARGO_BIN_EXE_kscript"));
-        command.current_dir(&p.0).env_remove("KSCRIPT_ENV").env_remove("KSCRIPT_SECRET");
+        command
+            .current_dir(&p.0)
+            .env_remove("KSCRIPT_ENV")
+            .env_remove("KSCRIPT_SECRET");
         command.envs(secret.map(|secret| ("KSCRIPT_SECRET", secret)));
         let output = command.args(["run", "again.kscript"]).output().unwrap();
         serde_json::from_slice::<Value>(&output.stdout).unwrap()
     };
     let lines = |data: Value| -> Vec<String> {
-        let output = data["result"]["output"].as_str().unwrap_or_else(|| panic!("{data}"));
+        let output = data["result"]["output"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{data}"));
         output.lines().map(str::to_owned).collect()
     };
-    assert_eq!(run(Some("short"), "")["diagnostics"][0]["code"], "KS_SECRET");
+    assert_eq!(
+        run(Some("short"), "")["diagnostics"][0]["code"],
+        "KS_SECRET"
+    );
     let shared = "k".repeat(32);
     let stamp = lines(run(Some(&shared), "")).remove(1);
     assert_eq!(lines(run(Some(&shared), &stamp))[0], "true");

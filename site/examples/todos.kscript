@@ -2,13 +2,13 @@ import "kscript/component" as component
 import "kscript/view" as view
 
 export component Todos {
-    todos: list<string>
+    todos: list<string> = []
 
     action add(task: string) => { todos: todos->push(task) }
 
     ```html
     <form on:submit={add}>
-      <input bind={task} placeholder="What needs doing?" required>
+      <input bind={task} placeholder="What needs doing?" aria-label="Task" required>
       <button>Add</button>
     </form>
     <ul>

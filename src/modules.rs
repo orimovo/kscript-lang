@@ -16,9 +16,9 @@ use std::{
 
 #[cfg(feature = "host")]
 mod grants;
+pub(crate) mod index;
 #[cfg(feature = "host")]
 mod live;
-pub(crate) mod index;
 mod locks;
 mod members;
 mod named;
@@ -4575,7 +4575,14 @@ fn exported_components<'a>(
 /// file, and neither does a generated part.
 #[cfg(feature = "host")]
 fn share_component(stmt: &mut Stmt, name: &str, exported: bool, methods: &[&syntax::Child]) {
-    let own = |full: &str| Some(full.strip_prefix(name)?.get(1..).unwrap_or_default().to_owned());
+    let own = |full: &str| {
+        Some(
+            full.strip_prefix(name)?
+                .get(1..)
+                .unwrap_or_default()
+                .to_owned(),
+        )
+    };
     match &mut stmt.kind {
         S::Type(t) => t.export = exported && own(&t.name).as_deref() == Some("Action"),
         S::Fn(f) => {
@@ -4881,7 +4888,9 @@ fn lower_component(
             body,
         }) => {
             let at = (start, end);
-            declared.extend(live::lower(name, children, &actions, plan, &result, body, at));
+            declared.extend(live::lower(
+                name, children, &actions, plan, &result, body, at,
+            ));
         }
         Some(plan) => declared.extend(lower_dispatch(name, !actions.is_empty(), plan, start, end)),
         None => {}

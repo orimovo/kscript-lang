@@ -545,6 +545,28 @@ Regression: [`tests/private_fields.rs`](../tests/private_fields.rs) and [`tests/
 
 Tests: `typed_forms::`. Reviewed independently on 24 December. The [progress note](../progress/2026-12-24-typed-forms.md#independent-review) says what was run.
 
+## Live components
+
+A [component](components.md) keeps the values that changed in the page. The page comes back from a browser, so all of it is untrusted.
+
+| Threat | Rule |
+| --- | --- |
+| A changed value is edited | HMAC-SHA-256 over the component, page, visitor and end time. The compiler carries `hostSeal` for `kscript/component` only |
+| A value of one visitor, page or component is used in another | The signature names all three. The visitor is the session cookie or the `Authorization` header. ⚠️ With another cookie name, a page is not bound to a person |
+| An old page | 12 hours at most |
+| ⚠️ The same page is sent twice in that time | Possible. The press is checked against the data of that moment. Pass a revision for a change that may happen once |
+| An action or a value that the page did not offer | The page function runs for this request, with its guards. The press must equal one that it wrote now, else 403 |
+| A field that nobody offered | Only a field that a control of the drawn page binds is read. Others are ignored |
+| A secret in the page | Signed text can be read. A `hidden` or `private` field and an unexposed model cannot be kept: a build error, at any depth |
+| A post from another site | `Sec-Fetch-Site` or `Origin` must be this site |
+| A guessed key | `KSCRIPT_SECRET` has at least 32 bytes, else nothing starts (`KS_SECRET`). Without it, 32 random bytes at each start. It is in no log and in no answer |
+| A large post | 16 KiB of state for each component. Files up to the size that the type of that form allows |
+| Script in the page | None inline. One file from the same site, whose address is its hash |
+
+⚠️ The page function runs twice for each press. Keep changes in actions.
+
+Tests: `live_components::`, `component_actions::` and `tests/live.py` in kscript-libraries, which also uses three browsers. ⚠️ An independent review is still needed.
+
 ## Derived fields and nested structs
 
 A [derived field](language.md#derived-fields-and-nested-structs) resolves to the source's own type and rule, so it cannot be looser. A `private` source can be derived only in the file that wrote the mark. A `private set` source, which every file may read, can be derived anywhere and stays `private set`: only the deriving file sets it, on its own struct, and data never does. A mark is tied to the deriving struct, whose value is not accepted as the source. The compiler checks each derived field against the strictest mark along the whole chain of sources and refuses one whose mark is missing. A default written on a derived field must pass the source's rules, and a [literal field](language.md#derived-fields-and-nested-structs) is a `oneOf` of one value, so input is never filled in or corrected. A nested struct composes its parent and cannot declare a parent field again, so no variant makes one optional, looser or visible. One file marks a private field: if any other part of a composed struct, from another file, declares it, marked or not, that is `KS_PRIVATE`. Otherwise that file could set it, read it, give it a default or clear the default its methods rely on. Regression: [`tests/derived_types.rs`](../tests/derived_types.rs).

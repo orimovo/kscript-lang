@@ -38,9 +38,19 @@ impl Compiler<'_, '_> {
                     && crate::values::TYPES.contains(&base)
                 || text_native(base);
             return if item.starts_with("hidden ") {
-                Err(err("KS_HIDDEN", span(value), "A page cannot hold a hidden value"))
+                Err(err(
+                    "KS_HIDDEN",
+                    span(value),
+                    "A page cannot hold a hidden value",
+                ))
             } else if plain {
                 Ok(actual)
+            } else if base == "any" {
+                Err(err(
+                    "KS_TYPE",
+                    span(value),
+                    "A page sends back a value of a known type. Declare one, as in let ids: list<int> = [1]",
+                ))
             } else {
                 Err(err(
                     "KS_TYPE",
@@ -250,7 +260,11 @@ impl Compiler<'_, '_> {
             if !actual.ends_with('?') {
                 return self.expr(&json);
             }
-            let empty = E::Binary(Box::new(value.clone()), "==".into(), Box::new(expr(E::Null)));
+            let empty = E::Binary(
+                Box::new(value.clone()),
+                "==".into(),
+                Box::new(expr(E::Null)),
+            );
             let none = expr(E::Str("null".into()));
             return self.expr(&expr(E::Ternary(
                 Box::new(expr(empty)),
@@ -267,9 +281,8 @@ impl Compiler<'_, '_> {
         // Only a run can tell that something changed it after all.
         let owner = self.cx.modules[self.module].imports.get(alias).copied();
         let refuse = owner.and_then(|owner| self.cx.names[owner].get("unkept").copied());
-        let id = refuse.ok_or_else(|| {
-            err("KS_SIGNATURE", at, "Expected unkept(field: string): string")
-        })?;
+        let id = refuse
+            .ok_or_else(|| err("KS_SIGNATURE", at, "Expected unkept(field: string): string"))?;
         let key = self.key(field);
         self.emit(Op::String(key));
         let layout = self.layout(vec![0]);

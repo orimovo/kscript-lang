@@ -373,6 +373,10 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
         );
     }
     let catalogue = support::catalogue();
+    let live = catalogue.as_ref().is_some_and(|(_, data)| {
+        let library = data["files"]["kscript-component/src/index.kscript"].as_str();
+        library.is_some_and(|text| text.contains("export fn begin("))
+    });
     let mut failures = Vec::new();
     // A `more` example continues the ones above it, so it is checked with them.
     let mut above = (String::new(), String::new());
@@ -406,6 +410,10 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
         }
         // Blocks that use a library need the released catalogue.
         if !imports.is_empty() && !support::released() {
+            continue;
+        }
+        // The pinned package is from before components kept their own state.
+        if imports.contains("component") && !live {
             continue;
         }
         let dir = std::env::temp_dir().join(format!(
