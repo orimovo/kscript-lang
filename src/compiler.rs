@@ -1763,7 +1763,7 @@ pub(crate) fn check_editor(modules: &[Module], types: &mut ExpressionTypes) -> R
         |c| c.script(&modules[0]),
     )
     .map(|compiled| compiled.notes)
-    .map_err(|e| crate::modules::grant_site(modules, e))
+    .map_err(|e| crate::modules::explained(modules, e))
 }
 
 pub fn compile(modules: &[Module]) -> Result<Compiled> {
@@ -1775,13 +1775,13 @@ pub fn compile(modules: &[Module]) -> Result<Compiled> {
         None,
         |c| c.script(&modules[0]),
     )
-    .map_err(|e| crate::modules::grant_site(modules, e))
+    .map_err(|e| crate::modules::explained(modules, e))
 }
 
 #[cfg(feature = "debug")]
 pub(crate) fn compile_debug(modules: &[Module], info: &mut Vec<DebugInfo>) -> Result<Compiled> {
     compile_with_root(modules, Some(info), None, |c| c.script(&modules[0]))
-        .map_err(|e| crate::modules::grant_site(modules, e))
+        .map_err(|e| crate::modules::explained(modules, e))
 }
 
 /// Compile an entry frame for a host call. Its locals are positional arguments

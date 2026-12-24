@@ -115,6 +115,15 @@ impl Module {
         self.local
     }
 
+    /// The identity of each library this one offers, by its name here.
+    pub(crate) fn offers(&self) -> Value {
+        let mut offers = serde_json::Map::new();
+        for member in &self.members {
+            offers.insert(member.name.clone(), json!(member.id));
+        }
+        Value::Object(offers)
+    }
+
     /// The library this one offers as `name`.
     pub(crate) fn member(&self, name: &str) -> Option<&Member> {
         self.members.iter().find(|m| m.name == name)
@@ -225,7 +234,9 @@ impl Module {
 /// or the first use of a bundle's member. The library's own place stays as
 /// `related`.
 #[cold]
-pub(crate) fn grant_site(modules: &[Module], e: Value) -> Value {
+pub(crate) fn explained(modules: &[Module], e: Value) -> Value {
+    #[cfg(feature = "lsp")]
+    let e = open::suggested(modules, e);
     #[cfg(feature = "host")]
     return grant_place(modules, &e).unwrap_or(e);
     #[cfg(not(feature = "host"))]
@@ -5686,8 +5697,8 @@ fn lock_data(modules: &[Module]) -> Result<(Value, BTreeSet<String>)> {
         if !m.local {
             file["sha256"] = json!(digest(&m.source));
         }
-        for member in &m.members {
-            file["exports"][&member.name] = json!(member.id);
+        if !m.members.is_empty() {
+            file["exports"] = m.offers();
         }
         files.insert(relative(&m.path)?, file);
     }

@@ -357,6 +357,9 @@ fn command(
                 if !m.named.is_empty() {
                     info["names"] = json!(m.named);
                 }
+                if !m.members.is_empty() {
+                    info["members"] = m.offers();
+                }
                 info
             })
             .collect::<Vec<_>>()

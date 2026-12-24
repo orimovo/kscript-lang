@@ -1215,3 +1215,43 @@ mod completion {
         assert_eq!(complete(&p, source)["items"], json!([]));
     }
 }
+
+#[cfg(feature = "docs")]
+#[test]
+fn describe_and_the_agent_index_list_the_members() {
+    let p = Project::site();
+    p.main("import \"acme/site\" as web\n@see(web.html.tag, web.html.Tag, web.badge, web)\nfn f(): string => web.html.tag(\"a\")->open()\necho f()");
+    let modules = p.ok(&["describe", MAIN])["modules"].clone();
+    let bundle = modules.as_array().unwrap().iter();
+    let bundle = bundle.clone().find(|m| m["members"].is_object()).unwrap();
+    assert_eq!(bundle["members"]["html"], "acme/html");
+    assert_eq!(bundle["members"].as_object().unwrap().len(), 4);
+    #[cfg(feature = "host")]
+    {
+        p.ok(&["agents"]);
+        let index = |file: &str| fs::read_to_string(p.root.join(".kscript/agents").join(file));
+        assert!(index("index.md").unwrap().contains("`acme/html`"));
+        let packages = index("packages/index.md").unwrap();
+        for id in ["acme/site", "acme/html", "acme/sql"] {
+            assert!(packages.contains(&format!("`{id}`")), "{packages}");
+        }
+    }
+    p.main("import \"acme/site\" as web\n@see(web.html.nope)\nfn f(): string => web.html.tag(\"a\")->open()");
+    p.fails(&["check", MAIN], "KS_DOC_LINK");
+}
+
+#[test]
+fn a_member_without_its_bundle_is_unknown_and_says_how_to_write_it() {
+    let p = Project::site();
+    for (source, at) in [
+        ("echo html.tag(\"a\")->open()", "html"),
+        ("let tag = html", "html"),
+    ] {
+        let source = format!("import \"acme/site\" as web\n{source}");
+        p.main(&source);
+        let (ok, error) = p.cli(&["lock", MAIN]);
+        assert!(!ok, "{error}");
+        assert_eq!(error["suggestion"], "web.html", "{error}");
+        assert_eq!(error["start"], source.rfind(at).unwrap());
+    }
+}
