@@ -1,0 +1,194 @@
+import "kscript/html" as html
+
+// Colours KScript source with the classes of the site's stylesheet. It only
+// adds spans: without them the text is exactly the source.
+struct Part {
+    at: int
+    shown: string
+}
+
+fn span(kind: string, text: string): string => '<span class="hl-' + kind + '">' + html.escape(text) + "</span>"
+fn isLetter(c: string): bool => c != "" and c->containsOnly("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_")
+fn isDigit(c: string): bool => c != "" and c->containsOnly("0123456789")
+fn isCapital(word: string): bool => word != "" and word->first()->containsOnly("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+
+fn peek(text: list<string>, at: int): string => at >= 0 and at < text.length ? text[at] : ""
+
+fn fence(text: list<string>, at: int): bool => peek(text, at) == "`" and peek(text, at + 1) == "`" and peek(text, at + 2) == "`"
+
+fn wordAt(text: list<string>, from: int): string {
+    var at = from
+    while isLetter(peek(text, at)) or isDigit(peek(text, at)) { at += 1 }
+    return text->slice(from, at)->join("")
+}
+
+// The word or sign after the spaces that start here.
+fn nextWord(text: list<string>, from: int): string {
+    var at = from
+    while peek(text, at) == " " { at += 1 }
+    let word = wordAt(text, at)
+    return word == "" ? peek(text, at) : word
+}
+
+// An expression in braces, inside text or markup.
+fn slot(text: list<string>, from: int): Part {
+    let inner = code(text, from + 1, "}")
+    return {at: inner.at + 1, shown: span("expr", "\{") + inner.shown + span("expr", "\}")}
+}
+
+fn quoted(text: list<string>, from: int): Part {
+    let quote = text[from]
+    var shown = ""
+    var plain = quote
+    var at = from + 1
+    while at < text.length and text[at] != quote {
+        if text[at] == "\\" {
+            plain += text[at] + peek(text, at + 1)
+            at += 2
+        } else if text[at] == "\{" and quote == '"' {
+            let part = slot(text, at)
+            shown += span("str", plain) + part.shown
+            plain = ""
+            at = part.at
+        } else {
+            plain += text[at]
+            at += 1
+        }
+    }
+    return {at: at + 1, shown: shown + span("str", plain + quote)}
+}
+
+fn tag(text: list<string>, from: int): Part {
+    let closing = peek(text, from + 1) == "/"
+    var at = from + (closing ? 2 : 1)
+    let start = closing ? "</" : "<"
+    if peek(text, at) == "k" and peek(text, at + 1) == ":" {
+        let name = "k:" + wordAt(text, at + 2)
+        let header = code(text, at + name.length, ">")
+        return {at: header.at + 1, shown: span("tag", start) + span("kw", name) + header.shown + span("tag", ">")}
+    }
+    let name = wordAt(text, at)
+    at += name.length
+    var shown = span("tag", start + name)
+    while at < text.length and text[at] != ">" {
+        if isLetter(text[at]) {
+            var end = at
+            while isLetter(peek(text, end)) or peek(text, end) in ["-", ":"] { end += 1 }
+            shown += span("attr", text->slice(at, end)->join(""))
+            at = end
+        } else if text[at] == '"' or text[at] == "\{" {
+            let part = text[at] == '"' ? quoted(text, at) : slot(text, at)
+            shown += part.shown
+            at = part.at
+        } else {
+            shown += html.escape(text[at])
+            at += 1
+        }
+    }
+    return {at: at + 1, shown: shown + span("tag", ">")}
+}
+
+fn markup(text: list<string>, from: int): Part {
+    var shown = ""
+    var at = from
+    while at < text.length and not fence(text, at) {
+        let next = peek(text, at + 1)
+        if text[at] == "<" and (next == "/" or isLetter(next)) {
+            let part = tag(text, at)
+            shown += part.shown
+            at = part.at
+        } else if text[at] == "\{" and isLetter(next) {
+            let part = slot(text, at)
+            shown += part.shown
+            at = part.at
+        } else {
+            shown += html.escape(text[at])
+            at += 1
+        }
+    }
+    return {at: at, shown: shown}
+}
+
+fn keyword(word: string, next: string): bool {
+    if word in ["import", "as", "from", "for", "in", "if", "else", "while", "return", "let", "var", "const", "fn", "export", "struct", "interface", "enum", "match", "try", "catch", "finally", "throw", "break", "continue", "with", "and", "or", "not", "true", "false", "null"] => return true
+    if word in ["type", "component", "view", "json", "policy"] => return isCapital(next)
+    if word in ["action", "look", "computed"] => return isLetter(next->first())
+    return word == "routes" and next == "\{"
+}
+
+// Code up to `stop`, a brace or a bracket that it did not open. `stop` stays.
+fn code(text: list<string>, from: int, stop: string): Part {
+    let types = ["any", "bool", "bytes", "duration", "email", "float", "function", "int", "list", "map", "money", "string", "url", "uuid"]
+    var shown = ""
+    var at = from
+    var open: list<string> = []
+    // The word before, and whether brackets that open now hold parameters.
+    var before = ""
+    var declares = false
+    while at < text.length {
+        let c = text[at]
+        if c == stop and open.length == 0 => break
+        if fence(text, at) {
+            let language = wordAt(text, at + 3)
+            shown += span("str", "```") + (language == "" ? "" : span("tag", language))
+            at += 3 + language.length
+            if language == "html" {
+                let part = markup(text, at)
+                shown += part.shown
+                at = part.at
+                if fence(text, at) {
+                    shown += span("str", "```")
+                    at += 3
+                }
+            }
+            before = ""
+        } else if c == "/" and peek(text, at + 1) == "/" {
+            var end = at
+            while end < text.length and text[end] != "\n" { end += 1 }
+            shown += span("com", text->slice(at, end)->join(""))
+            at = end
+        } else if c == '"' or c == "'" {
+            let part = quoted(text, at)
+            shown += part.shown
+            at = part.at
+            before = ""
+        } else if isDigit(c) {
+            var end = at
+            while isDigit(peek(text, end)) or isLetter(peek(text, end)) or (peek(text, end) == "." and isDigit(peek(text, end + 1))) { end += 1 }
+            shown += span("num", text->slice(at, end)->join(""))
+            at = end
+        } else if isLetter(c) {
+            let word = wordAt(text, at)
+            at += word.length
+            let next = nextWord(text, at)
+            let after = peek(text, at)
+            let named = open.length > 0 and open->last() == "call" and next == ":" and after == ":"
+            var kind = ""
+            if before == "->" { kind = "fn" } else if before == "." { kind = after == "(" ? "fn" : isCapital(word) ? "type" : "var" } else if before in ["fn", "action", "look"] { kind = "fn" } else if named { kind = "attr" } else if word == "echo" { kind = "fn" } else if after != "." and keyword(word, next) { kind = "kw" } else if isCapital(word) { kind = "type" } else if after == "(" { kind = "fn" } else if word in types and before in [":", "<", "["] and not (after in [".", ":"]) { kind = "type" }
+            if word in ["fn", "action"] and kind == "kw" { declares = true }
+            shown += kind == "" ? word : span(kind, word)
+            before = kind == "kw" ? word : ""
+        } else if c->containsOnly("-=+*/%<>?.|&") {
+            var end = at
+            while peek(text, end) != "" and peek(text, end)->containsOnly("-=+*/%<>?.|&") { end += 1 }
+            let sign = text->slice(at, end)->join("")
+            shown += span("op", sign)
+            before = sign
+            at = end
+        } else {
+            if c == "(" {
+                open->push(declares ? "params" : "call")
+                declares = false
+            }
+            if c in ["[", "\{"] { open->push(c) }
+            if c in [")", "]", "\}"] and open.length > 0 { open = open->take(open.length - 1) }
+            if c != " " { before = c in [":", "["] ? c : "" }
+            shown += html.escape(c)
+            at += 1
+        }
+    }
+    return {at: at, shown: shown}
+}
+
+/// The source as HTML. The result is safe to place in a page.
+export fn highlight(source: string): string => code(source->chars(), 0, "").shown

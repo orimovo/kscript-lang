@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 import zipfile
 
@@ -52,6 +53,33 @@ class ReleaseWorkflowTests(unittest.TestCase):
                      "(inputs.candidate == '' || needs.candidate_ci.result == 'success')"):
             self.assertIn(gate, publish)
         self.assertNotIn("||", publish.replace("(inputs.candidate == '' ||", ""))
+
+    def test_a_release_without_a_publisher_key_stops_before_any_build(self):
+        release = (TOOLS.parent / ".github/workflows/release.yml").read_text()
+        jobs = dict(re.findall(r"(?ms)^  ([a-z_-]+):\n(.*?)(?=^  [a-z_-]+:\n|\Z)", release.split("\njobs:\n")[1]))
+        for name in ("candidate_ci", "compatibility"):
+            self.assertIn("    needs: publisher\n", jobs[name])
+        for name in ("package", "macos-binaries"):
+            self.assertIn("    needs: compatibility\n", jobs[name])
+        step = jobs["publisher"].split("      - name: Require the publisher key\n")[1].split("\n      - ")[0]
+        script = textwrap.dedent(step.split("        run: |\n")[1])
+        for key, allowed in (("ab" * 32, True), ("", False), ("ab" * 31, False), ("AB" * 32, False),
+                             ("ab" * 32 + "\n", False), ("zz" * 32, False)):
+            with self.subTest(key=key):
+                run = subprocess.run(["bash", "-e", "-c", script], capture_output=True,
+                                     env=os.environ | {"KSCRIPT_CATALOGUE_PUBLIC_KEY": key})
+                self.assertEqual(run.returncode == 0, allowed)
+
+    def test_every_released_developer_cli_carries_the_publisher_key(self):
+        release = (TOOLS.parent / ".github/workflows/release.yml").read_text()
+        # An empty key matches every file, so each check also asks for a value.
+        checks = re.findall(r'test -n "\$KEY" && grep -qaF "\$KEY" (\S+)', release)
+        self.assertEqual(checks, ["target/release/kscript${{", "macos/dev/kscript"])
+        self.assertNotIn("test -z", release.split("\n  publish:\n")[0])
+        setting = "KSCRIPT_CATALOGUE_PUBLIC_KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}\n"
+        for step in release.split("\n      - ")[1:]:
+            if "ide,fast-build" in step or "tools/catalogue.py fetch --output target" in step:
+                self.assertIn(setting, step)
 
     def test_only_one_job_may_start_the_docs_workflow_on_the_new_tag(self):
         workflows = TOOLS.parent / ".github/workflows"
