@@ -44,7 +44,8 @@ Closes 06-034 and 06-042 of the [old feature table](../plans/parity/http-web.md)
 | --- | --- |
 | `cargo test --locked --features host --test it typed_forms::` | 14 passed on macOS |
 | `python3 -B tools/check.py` | Passed |
-| [CI by hand](https://github.com/orimovo/kscript-lang/actions/runs/51612162670) at `ef2c717b` | Failed: the documentation had one unchecked example too many. Fixed after it |
-| [Library tests with this compiler](https://github.com/orimovo/kscript-libraries/actions/runs/51612168725) at `ef2c717b` | Passed |
+| [CI by hand](https://github.com/orimovo/kscript-lang/actions/runs/51616531767) at `4bd3ff8a`, Linux, Windows and macOS | 48 jobs passed. `site` was skipped because the catalogue did not change |
+| Production CLI in that run, x64 musl | 2,742,592 bytes. main has 2,730,304 |
+| [Library tests with this compiler](https://github.com/orimovo/kscript-libraries/actions/runs/51616536285) | Passed |
 
 An independent security review is owed. See TYPED-FORMS-1 in the [scratch pad](../SCRATCHPAD.md).

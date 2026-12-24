@@ -232,6 +232,7 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 | 22 December | Trim: unwind tables and map sorts | 2,966,296 to 2,675,400 (−290,896 bytes) | See [below](#trimming-the-cli-without-slowing-it) | Unchanged | None needed |
 | 23 December | Memory budget | 2,894,928 to 2,917,200 (+22,272; +53,760 before trimming) | The allocator methods are not inlined, and the allocator says how large a freed block is, so thousands of call sites pass one argument less. glibc builds drop unwind tables too | Unchanged | None needed |
 | 24 December | Trim: the crash-trace reader | 2,995,088 to 2,734,400 (−260,688 bytes) | See [below](#trimming-the-cli-without-slowing-it) | Unchanged | None needed |
+| 24 December | [Forms read by their types](language.md#read-a-form) | 2,730,304 to 2,742,592 (+12,288 bytes) | The form reader, `T.fromForm` and the list of fields that may be shown. `->refused(page)` is in host builds only | Unchanged | None needed |
 
 `cli_bytes` is fixed at 3,000,000 (approved by the user, 21 December). Step PRs do not raise it. Step 13 reviews the size before 1.0: duplicate generic code and a `cargo bloat` pass on musl.
 
