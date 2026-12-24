@@ -1,6 +1,6 @@
 # Types and values: old KScript against native
 
-[All areas](README.md). 73 of 122 work.
+[All areas](README.md). 75 of 122 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -108,8 +108,8 @@
 | 02-102 | Values without quotes: web addresses, emails, ids, versions, paths, patterns | 🔨 Partly | low | Money, durations and handles need no quotes; the rest stay open (docs/native-types.md:39) | These values need quotes and a type; your own type cannot be recognised by its pattern | Is this wanted at all, given that quotes and a type work? |
 | 02-103 | Types written in XML | ➖ Dropped |  | No XML script dialect (AGENTS.md:20, docs/docs-parity.md:195). This covers formatting .ks.xml files too |  |  |
 | 02-104 | Tidy the layout of a script: spaces, one statement a line, } else { | ✅ Works |  | kscript fmt FILE --env dev, and Format Document in the editor (src/lsp/features.rs:647) Test: tests/formatter.rs |  |  |
-| 02-105 | kscript fmt writes the files: whole project, folders, several files | 🔨 Partly | high | Format Project in VS Code, or a shell loop that takes the text out with jq (docs/formatting.md on main, "Write the result back") | kscript fmt never writes a file and takes one file at a time, so a project needs a script of your own |  |
-| 02-106 | kscript fmt --check for CI | 🔨 Partly | medium | Compare the output with the file through jq and diff (docs/formatting.md on main, "Check formatting in CI") | No --check and no list of unformatted files: a pipeline has to loop over the files itself |  |
+| 02-105 | kscript fmt writes the files: whole project, folders, several files | ✅ Works |  | kscript fmt [FILE or FOLDER ...] writes in place, or the whole project without a path. Same as 14-092 Test: tests/formatter.rs::a_project_is_formatted_in_place_and_checked |  |  |
+| 02-106 | kscript fmt --check for CI | ✅ Works |  | kscript fmt --check. Same as 14-093 Test: tests/formatter.rs::a_project_is_formatted_in_place_and_checked |  |  |
 | 02-107 | Formatting keeps blank lines between parts of a script | ❌ Missing | high | Comments and code are kept; every blank line is removed (documented in docs/formatting.md on main) | Blank lines are deleted, so a formatted file loses its paragraphs (also through Format Document) |  |
 | 02-108 | Break lines longer than 80 columns | ❌ Missing | medium | Long lines and comments stay as they are | No line wrapping for chains, calls, strings or comments |  |
 | 02-109 | Formatter settings, switching rules off, leaving part of a file alone, project style and lint rules | ❌ Missing | low | One fixed style; ignore comments are kept as comments but have no effect | No indent or width setting, no kscript-fmt: off, no kscript.rules.kscript | docs/formatting.md on main says there are no style options. Open: an ignore comment, and project lint rules? |

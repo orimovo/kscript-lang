@@ -58,9 +58,8 @@ pub(crate) struct Mistakes {
 pub(crate) fn all(first: Value, attempt: &mut dyn FnMut(&mut Mistakes) -> Result<()>) -> Value {
     let mut list = Mistakes::default();
     list.found.push(first.clone());
-    if !list.push(first) {
-        return list.found.remove(0);
-    }
+    // One without a place, such as a lock to review, hides none in the source.
+    list.push(first);
     for _ in 0..PASSES {
         if list.work > WORK {
             list.more += 1;

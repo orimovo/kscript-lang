@@ -1,6 +1,6 @@
 # Commands and projects: old KScript against native
 
-[All areas](README.md). 68 of 198 work.
+[All areas](README.md). 70 of 198 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -109,10 +109,10 @@
 | 15-103 | Be a sign-in provider for other apps | ❌ Missing | medium | None (areas 08-065 to 08-068) | No OpenID Connect provider |  |
 | 15-104 | Check a script and everything it imports | ✅ Works |  | kscript check, kscript check FILE Test: tests/diagnostics.rs |  |  |
 | 15-105 | Check a whole project, folder or several files | 🔨 Partly | medium | The entry and what it imports, or one named file | A file that nothing imports is never checked, and kscript check still reports no errors |  |
-| 15-106 | Several problems at once, with ready-made fixes and --fix | 🔨 Partly | high | JSON with code, byte span, line and help. The editor offers quick fixes (docs/llm.md:71) | It stops at the first error, and has no text edits and no --fix |  |
+| 15-106 | Several problems at once, with ready-made fixes and --fix | 🔨 Partly | high | Every mistake at once (14-058), and JSON with code, byte span, line and help. The editor offers a quick fix on each (docs/editor.md) | The JSON has no text edits, and there is no --fix |  |
 | 15-107 | Choose how serious each rule is, start from a standard, and fail on warnings | ❌ Missing | medium | Fixed rules (docs/formatting.md on main, Lint). Fail a build on warnings: kscript check FILE --json \| jq -e '.result.diagnostics == []' | A rule cannot be turned off, made an error or silenced on one line, there is no shared standard, and no --warnings-as-errors or --print-config | Settings for warnings, or one fixed set like the formatter? docs/compiler.md:127 only proposes a lint command |
-| 15-108 | Tidy files in place, and fail in CI when one is not tidy | 🔨 Partly | high | kscript fmt FILE --env dev prints one file. docs/formatting.md on main writes it back and compares it in CI with jq and diff. The editor formats on save | No writing, no folder and no --check: one file at a time through jq, which is an extra program to install |  |
-| 15-109 | Blank lines between parts of a script stay | ❌ Missing | high | None. docs/formatting.md on main warns that it removes blank lines | Every blank line is removed, in the terminal and in the editor, so formatting a file runs its paragraphs together |  |
+| 15-108 | Tidy files in place, and fail in CI when one is not tidy | ✅ Works |  | kscript fmt and kscript fmt --check. Same as 14-092 and 14-093. Format on save works in the editor Test: tests/formatter.rs::a_project_is_formatted_in_place_and_checked |  |  |
+| 15-109 | Blank lines between parts of a script stay | ✅ Works |  | One blank line stays. Same as 14-091 Test: tests/formatter.rs |  |  |
 | 15-110 | Format settings: indent, width, line endings, single rules on or off | ❌ Missing | low | One fixed style with four spaces, on purpose: 'There are no style options' (docs/formatting.md on main; area 14-096) | No settings, and generated files cannot be left out. Wrapping long lines is 14-094 |  |
 | 15-111 | Run the project's tests, one file, or one test | ✅ Works |  | kscript test [FILE\|DIR] [--filter NAME] Test: tests/test_runner.rs |  |  |
 | 15-112 | Run part of the tests: text in the name, failed ones, changed ones, or again on save | 🔨 Partly | medium | One file, one folder, or one exact name with --filter. The failed ones again: a loop over the JSON | No part of a name, no --failed or --changed, and no --watch: every save means running the command again |  |

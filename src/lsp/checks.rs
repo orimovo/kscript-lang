@@ -74,13 +74,17 @@ fn check(path: &Path, entry: &Path, lock: bool, reads: Reads, load: &mut Load<'_
         {
             found.errors.push(lock);
         }
+        found.single = graph.len() == 1;
+        // A command that the host answers is no program.
+        if crate::host_call(&graph[0]) {
+            return frontend::parse(&graph[0].source).map(drop);
+        }
         let mut types = compiler::ExpressionTypes::default();
         let checked = compiler::check_editor(&graph, &mut types);
         if path == entry {
             found.types.fill(types);
         }
         found.notes = checked?;
-        found.single = graph.len() == 1;
         if first && let Some(own) = graph.iter().find(|m| m.path == path) {
             comments = doc::errors(own, &graph);
         }
@@ -211,17 +215,6 @@ impl Server {
     /// Checks a file of which no folder was granted. It sees the other open
     /// files and nothing else.
     fn check_buffers(&self, uri: &str, document: &Document) -> Found {
-        // A command that the host answers is no program.
-        if let Ok(module) = modules::memory_source(&document.text, document.test_source)
-            && crate::host_call(&module)
-        {
-            let errors = frontend::parse(&document.text).err();
-            return Found {
-                single: errors.is_none(),
-                errors: errors.into_iter().collect(),
-                ..Found::default()
-            };
-        }
         let path = &*buffer(uri);
         let texts = |text: &str| {
             let open = self.documents.iter();

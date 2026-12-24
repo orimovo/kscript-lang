@@ -352,7 +352,7 @@ fn command(
         compiler::compile(&modules).map_err(all)?;
         return modules::lock_program(&modules);
     }
-    let _graph = modules::lock_auto(&modules, locked)?;
+    let _graph = modules::lock_auto(&modules, locked).map_err(all)?;
     let module_info = || {
         modules
             .iter()

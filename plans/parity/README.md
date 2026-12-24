@@ -17,7 +17,7 @@ A way round does not close a row (decided 24 December). When a library cannot do
 | Area | Features | Works | Partly | Missing | Dropped | High priority left |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | [Language](language.md) | 129 | 72 | 44 | 11 | 2 | 12 |
-| [Types and values](types-values.md) | 122 | 73 | 35 | 13 | 1 | 11 |
+| [Types and values](types-values.md) | 122 | 75 | 33 | 13 | 1 | 10 |
 | [Text and lists](text-collections.md) | 109 | 77 | 23 | 9 | 0 | 5 |
 | [Graphs and maths](graphs-math.md) | 70 | 54 | 9 | 7 | 0 | 2 |
 | [Terminal, files and network](terminal-io-net.md) | 76 | 33 | 34 | 9 | 0 | 8 |
@@ -29,10 +29,10 @@ A way round does not close a row (decided 24 December). When a library cannot do
 | [Mail, AI and MCP](mail-ai-mcp.md) | 56 | 20 | 30 | 5 | 1 | 8 |
 | [Documents](documents.md) | 81 | 30 | 43 | 7 | 1 | 7 |
 | [Desktop](desktop.md) | 74 | 0 | 43 | 31 | 0 | 25 |
-| [Tests, debugging and errors](devtools.md) | 150 | 55 | 62 | 32 | 1 | 14 |
-| [Commands and projects](cli-projects.md) | 198 | 68 | 93 | 36 | 1 | 41 |
+| [Tests, debugging and errors](devtools.md) | 150 | 61 | 57 | 31 | 1 | 9 |
+| [Commands and projects](cli-projects.md) | 198 | 70 | 92 | 35 | 1 | 39 |
 | [Found at the end](critic.md) | 23 | 9 | 6 | 8 | 0 | 3 |
-| **Total** | **1627** | **715** | **677** | **227** | **8** | **217** |
+| **Total** | **1627** | **725** | **669** | **225** | **8** | **209** |
 
 Rows for dates, numbers and money, desktop windows, component looks, defaults in typed literals, files, questions in a terminal, CSV and YAML, sorting and counting records, queues, Markdown, and tests and second programs of a project already include what merged on 24 December, after 0.16.0. They need the next release of the compiler and of the libraries.
 
@@ -55,7 +55,6 @@ Rows for dates, numbers and money, desktop windows, component looks, defaults in
 | --- | --- |
 | A capital letter in `view`, `orm` and `policy` names is reported as a naming mistake | |
 | An uncaught `throw` does not show its message | 01-052 |
-| `kscript fmt` removes blank lines and joins wrapped lines | 14-091 |
 | A nested function whose body is an html fence prints its slots as text | |
 | A failed `lib add` leaves the package folder behind and does not name the missing package | |
 | A misspelt error name passes `check`, and a 404 becomes a 500 | 17-004 |

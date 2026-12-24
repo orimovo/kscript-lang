@@ -21,7 +21,8 @@ pub fn diagnostics(report: &Value) {
     }
 }
 
-/// Mistakes by file and line, a line each, with a count.
+/// Mistakes by file and line, a line each, with a count. One without a place,
+/// such as a lock to review, comes first and in full.
 #[cold]
 pub fn mistakes(report: &Value) -> String {
     let text = |error: &Value, key: &str| clean(error[key].as_str().unwrap_or_default());
@@ -32,10 +33,18 @@ pub fn mistakes(report: &Value) -> String {
     };
     let at = |e: &Value, key: &str| e["span"][key].as_u64().unwrap_or_default();
     let place = |e: &Value| format!("{}:{}:{}", file(e), at(e, "line"), at(e, "column"));
+    let (mut out, mut files, mut last) = (String::new(), 0, None);
     let mut all = report["diagnostics"]
         .as_array()
         .cloned()
         .unwrap_or_default();
+    all.retain(|e| {
+        let placed = e["span"].is_object();
+        if !placed {
+            out += &format!("{}\n", crate::codes::render(e));
+        }
+        placed
+    });
     crate::modules::sort_values(&mut all, &mut |a, b| {
         let place = file(a).cmp(&file(b));
         place.then_with(|| (at(a, "line"), at(a, "column")).cmp(&(at(b, "line"), at(b, "column"))))
@@ -46,7 +55,6 @@ pub fn mistakes(report: &Value) -> String {
         .map(|e| text(e, "code").len())
         .max()
         .unwrap_or_default();
-    let (mut out, mut files, mut last) = (String::new(), 0, None);
     for e in &all {
         files += usize::from(last.replace(file(e)) != Some(file(e)));
         out += &format!(
@@ -59,8 +67,9 @@ pub fn mistakes(report: &Value) -> String {
     let more = report["more"]
         .as_u64()
         .map_or(String::new(), |n| format!(", and {n} more"));
-    let plural = if files == 1 { "" } else { "s" };
-    out + &format!("{} mistakes in {files} file{plural}{more}\n", all.len())
+    let s = |n: usize| if n == 1 { "" } else { "s" };
+    let n = all.len();
+    out + &format!("{n} mistake{} in {files} file{}{more}\n", s(n), s(files))
 }
 
 pub fn result(args: &[String], value: &Value, human: bool) {

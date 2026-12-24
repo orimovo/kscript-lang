@@ -593,3 +593,17 @@ Not run: Windows and Linux.
 | A start that hangs in `spawn` holds every other start on macOS | Read | Accepted or a deadline |
 | `written` in `src/runtime.rs` and lists of lists in `src/compiler/exposure.rs` have no test that fails | Run: both wrong changes pass the whole suite | A program that reaches them, or remove the second check |
 
+### EDITOR-1 · Folders of a trusted window, and formatting in place · Review owed
+
+24 December · Compiler maintainers, branch `feat/editor-tools` here and in kscript-libraries, base `45845f40`. [What changed](progress/2026-12-24-editor-tools.md). Tests: [projects.rs](tests/lsp/protocol/projects.rs), [formatter.rs](tests/formatter.rs), `tests/ide/check.js` in kscript-libraries.
+
+| Rule to review | Where |
+| --- | --- |
+| Only `--workspace DIR`, up to 8 times, lets the server read. No message, setting of a workspace, import, link or event adds a folder | `path`, `readable`, `project`, `refresh` in `src/lsp/workspace.rs`, `stays_inside` in `src/modules/buffers.rs` |
+| An editor check loads through the real loader, with the text of open files in place of the file on disk. It writes nothing, runs nothing and never writes a lock | `check` in `src/lsp/checks.rs`, `Reads` in `src/modules/buffers.rs` |
+| The extension reads a window only when it is trusted, and `kscript.project.auto` counts in user settings only | `folders`, `folderOf` in `project.js` |
+| The client answers one request of the server, which names patterns and no folder | `receive` in `lsp.js`, `watchFiles` in `project.js` |
+| `kscript fmt` never writes through a link, into a library, or over a file that changed since it was read. The new file gets the permissions of the old one | `src/bin/kscript-fmt.rs` |
+| Mistakes come from compiling a smaller program. Nothing is ever built, locked or run from it | `src/modules/mistakes.rs` |
+
+Not run: Windows, Linux, a real VS Code window, the library tests with this branch.

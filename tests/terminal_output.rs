@@ -128,3 +128,18 @@ fn a_result_shows_harmless_text() {
         }
     }
 }
+
+#[test]
+fn several_mistakes_are_a_list_and_one_without_a_place_comes_first() {
+    let project = Project::new("several");
+    let file = format!("page{CONTROLS}.kscript");
+    let source = format!("echo totl\nlet a: int = \"{CONTROLS}\"\n");
+    fs::write(project.0.join(&file), source).unwrap();
+    let (text, code) = project.shown(&["run", &file, "--locked"]);
+    assert_eq!(code, 3, "{text}");
+    let at = |part: &str| text.find(part).unwrap_or_else(|| panic!("{part}: {text}"));
+    let places = [at("KS_LOCK_MISSING"), at("2J.kscript:1:6"), at("2J.kscript:2:14")];
+    assert!(places.is_sorted(), "{text}");
+    // A place that nobody can open is no place.
+    assert!(!text.contains(":0:0"), "{text}");
+}

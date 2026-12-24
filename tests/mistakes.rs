@@ -257,6 +257,9 @@ fn every_command_that_compiles_lists_them() {
         &["run", "main.kscript"][..],
         &["build", "main.kscript", "--out", "app"],
         &["lock", "main.kscript"],
+        &["main.kscript"],
+        #[cfg(feature = "host")]
+        &["serve", "main.kscript"],
     ] {
         let mut args = args.to_vec();
         args.push("--json");
@@ -272,6 +275,16 @@ fn every_command_that_compiles_lists_them() {
         assert!(cases[1].get("diagnostics").is_none());
         assert_eq!(cases[1]["passed"], false);
     }
+}
+
+#[test]
+fn a_missing_lock_hides_no_mistake() {
+    let project = Project::new(&[("main.kscript", "echo totl\nlet a: int = \"x\"\n")]);
+    let report = project.json(&["run", "main.kscript", "--locked", "--json"]);
+    let all = report["diagnostics"].as_array().unwrap();
+    let codes: Vec<_> = all.iter().map(|e| &e["code"]).collect();
+    assert_eq!(codes, ["KS_LOCK_MISSING", "KS_NAME", "KS_TYPE"]);
+    assert!(all[0]["span"].is_null());
 }
 
 #[test]
