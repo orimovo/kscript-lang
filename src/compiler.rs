@@ -681,7 +681,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         }
     }
     compose(cx, owner, decl, at, &mut rule)?;
-    rule.variants.sort();
+    maps::sort(&mut rule.variants);
     for item in &decl.choices {
         let value = rule_literal(item, blocks)
             .ok_or_else(|| err("KS_REFINEMENT", span(item), "Expected a literal rule value"))?
@@ -704,9 +704,9 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
             _ => return Err(err("KS_TYPE", span(item), "Invalid rule value")),
         }
     }
-    rule.text.sort();
+    maps::sort(&mut rule.text);
     rule.text.dedup();
-    rule.numbers.sort_unstable();
+    maps::sort(&mut rule.numbers);
     rule.numbers.dedup();
     Ok(rule)
 }
@@ -1436,7 +1436,7 @@ impl<'a> Context<'a> {
             }
         }
         if !rule.text.is_empty() {
-            rule.text.sort();
+            maps::sort(&mut rule.text);
             rule.text.dedup();
             rule.numbers = vec![gid as i64];
         }

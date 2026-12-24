@@ -551,6 +551,16 @@ pub fn distinct<K: Ord>(items: impl IntoIterator<Item = K>) -> BTreeSet<K> {
     items.into_iter().collect()
 }
 
+/// Sorts a short list, or one that is mostly in order. The sort of the standard
+/// library has about 4 KB of machine code for every type of item.
+pub fn sort<T: Ord>(items: &mut [T]) {
+    for end in 1..items.len() {
+        let (sorted, rest) = items.split_at(end);
+        let at = sorted.partition_point(|item| *item <= rest[0]);
+        items[at..=end].rotate_right(1);
+    }
+}
+
 #[cfg(test)]
 #[path = "maps/tests.rs"]
 mod tests;

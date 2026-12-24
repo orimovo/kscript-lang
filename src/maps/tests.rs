@@ -88,3 +88,15 @@ fn the_last_of_two_pairs_with_one_key_counts() {
     let map = ordered([("b", 1), ("a", 2), ("b", 3)]);
     assert_eq!(map.into_iter().collect::<Vec<_>>(), [("a", 2), ("b", 3)]);
 }
+
+#[test]
+fn a_short_list_sorts_as_with_the_standard_sort() {
+    let mut dice = Dice(7);
+    for length in 0..60 {
+        let mut ours: Vec<_> = (0..length).map(|_| dice.roll(20).to_string()).collect();
+        let mut std = ours.clone();
+        sort(&mut ours);
+        std.sort();
+        assert_eq!(ours, std);
+    }
+}

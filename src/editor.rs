@@ -1394,7 +1394,7 @@ fn shared_fields<'a>(
         });
     }
     let mut names: Vec<_> = shared.unwrap_or_default().iter().map(|f| f.0).collect();
-    names.sort_unstable();
+    crate::maps::sort(&mut names);
     names.dedup();
     names
 }

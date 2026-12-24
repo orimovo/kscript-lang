@@ -199,7 +199,7 @@ impl Compiler<'_, '_> {
         self.project(actual, at, &seen, &skipped)?;
         let names = |n: fn(&(String, String)) -> &str| {
             let mut found: Vec<_> = skipped.values().map(n).collect();
-            found.sort();
+            maps::sort(&mut found);
             found.dedup();
             found.join(", ")
         };
