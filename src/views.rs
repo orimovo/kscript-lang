@@ -1858,7 +1858,7 @@ impl Scan<'_> {
         // `on:click` names the event of the only control a page has: a button.
         let control = self.typed
             && (submit || listed("on on:click", attribute))
-            && self.component.is_some_and(|c| !c.actions.is_empty());
+            && self.component.is_some_and(|c| c.live.is_some() || !c.actions.is_empty());
         let takes = if self.typed {
             (flag || control || self.names(attribute))
                 && retired(&self.source[at + 1..close]).is_none()

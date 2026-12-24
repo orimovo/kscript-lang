@@ -276,6 +276,20 @@ impl Lower<'_> {
         node(E::Call(Box::new(write), given), at)
     }
 
+    /// The most bytes that a form with files may send.
+    fn file_bytes(&self, code: Range) -> Expr {
+        let none = node(E::Int(0), self.file(code));
+        #[cfg(feature = "host")]
+        if let Some(component) = self.component {
+            let at = self.file(code);
+            let text = &self.source[at.0..at.1];
+            let action = text.split('(').next().unwrap_or_default().trim();
+            let record = format!("{}.@in_{action}", component.name);
+            return self.markup(Markup::Files(record), none);
+        }
+        none
+    }
+
     fn given(&self, given: Option<Given>, none: E, at: Range) -> Result<Expr, Rejection> {
         Ok(match given {
             None => node(none, at),
@@ -473,7 +487,11 @@ impl Lower<'_> {
                     let call = self.call(code, &bound)?;
                     let local = self.temporary();
                     body.push(bind("let", &local, call, at));
-                    let args = vec![name(&local, at), node(E::Bool(files), at)];
+                    let files = match files {
+                        true => self.file_bytes(code),
+                        false => node(E::Int(0), at),
+                    };
+                    let args = vec![name(&local, at), files];
                     self.form = Some(local);
                     parts.push(self.attributes("open", args, at));
                 }

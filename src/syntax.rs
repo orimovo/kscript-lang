@@ -531,6 +531,9 @@ pub enum Markup {
     /// that declares them, not a view library.
     #[cfg(feature = "host")]
     Input,
+    /// How many bytes the files of the record of this name may hold, or 0.
+    #[cfg(feature = "host")]
+    Files(String),
     /// What a page sends back as text: the value of an action's input, or what
     /// a control shows.
     Given,

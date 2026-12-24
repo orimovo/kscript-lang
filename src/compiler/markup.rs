@@ -16,6 +16,12 @@ impl Compiler<'_, '_> {
         if let Markup::Keep(field, changed) = kind {
             return self.kept(field, *changed, alias, value);
         }
+        #[cfg(feature = "host")]
+        if let Markup::Files(record) = kind {
+            let ty = self.cx.checked_type(self.module, record, self.at)?;
+            self.emit(Op::Int(self.files_of(&ty).unwrap_or(0)));
+            return Ok("int".into());
+        }
         if matches!(kind, Markup::Given) {
             let actual = self.expr(value)?;
             let item = actual.trim_end_matches('?');

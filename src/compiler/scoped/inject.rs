@@ -166,6 +166,28 @@ impl Compiler<'_, '_> {
             && self.exported(c.owner, "input")
     }
 
+    /// The most bytes that the files of one posted value of this type hold.
+    pub(in crate::compiler) fn files_of(&self, ty: &str) -> Option<i64> {
+        let rules = &self.cx.program.rules;
+        let of = |kind: &str| rule_id(kind).map(|id| &rules[id]);
+        let body = of(ty)?;
+        // A union takes one of its types, so the largest of them counts.
+        let types: Vec<_> = match body.base {
+            UNION => body.fields.values().filter_map(|kind| of(kind)).collect(),
+            _ => vec![body],
+        };
+        let most = types.into_iter().filter_map(|ty| {
+            let files = ty.fields.values().filter_map(|kind| {
+                let kind = kind.trim_end_matches('?');
+                let many = kind.strip_suffix("[]").map(|k| k.trim_end_matches('?'));
+                let largest = self.cx.largest_file(many.unwrap_or(kind))?;
+                Some(largest.saturating_mul(if many.is_some() { FILES } else { 1 }))
+            });
+            files.reduce(i64::saturating_add)
+        });
+        Some(most.max()?.min(crate::bodies::LARGEST as i64))
+    }
+
     /// The hooks of a route whose handler takes files, before it is chosen and
     /// before its body is read, and the most bytes that those files may hold:
     /// the `rule size` lines of their types, or one value for a type without any.
@@ -184,29 +206,9 @@ impl Compiler<'_, '_> {
         let Some(body) = params.iter().find(|p| self.bodied(c, owner, p)) else {
             return Ok(None);
         };
-        let rules = &self.cx.program.rules;
-        let of = |kind: &str| rule_id(kind).map(|id| &rules[id]);
-        let Some(body) = of(&self.cx.resolve(owner, &body.ty)) else {
+        let Some(most) = self.files_of(&self.cx.resolve(owner, &body.ty)) else {
             return Ok(None);
         };
-        // A union takes one of its types, so the largest of them counts.
-        let types: Vec<_> = match body.base {
-            UNION => body.fields.values().filter_map(|kind| of(kind)).collect(),
-            _ => vec![body],
-        };
-        let most = types.into_iter().filter_map(|ty| {
-            let files = ty.fields.values().filter_map(|kind| {
-                let kind = kind.trim_end_matches('?');
-                let many = kind.strip_suffix("[]").map(|k| k.trim_end_matches('?'));
-                let largest = self.cx.largest_file(many.unwrap_or(kind))?;
-                Some(largest.saturating_mul(if many.is_some() { FILES } else { 1 }))
-            });
-            files.reduce(i64::saturating_add)
-        });
-        let Some(most) = most.max() else {
-            return Ok(None);
-        };
-        let most = most.min(crate::bodies::LARGEST as i64);
         let expect = self.fixed_hook(c, "expectFiles", 2)?;
         let take = self.fixed_hook(c, "takeFiles", 1)?;
         let f = self.cx.functions[expect - 1].1;
