@@ -1,0 +1,876 @@
+//! `settings App { port: int = 8080, databaseUrl: hidden string }`: the typed
+//! settings of an application. The library decides what a value is. The
+//! compiler knows the declared names, holds the committed values to their
+//! types and gives `App` the declared type, so that every backend and the
+//! debugger read the same thing.
+use super::{Compiler, Context, S, Span, err, rule_id, span};
+use crate::{
+    Result,
+    modules::environment::{self, Layer, Sources},
+    syntax::{Arg, E, Expr, Function, Stmt},
+    values::Val,
+    vm::Op,
+};
+use serde_json::{Value, json};
+
+/// One program declares at most this many settings.
+const MAX_FIELDS: usize = 128;
+const MAX_DEPTH: usize = 8;
+
+/// One value, with the names that lead to it: `mail.from`.
+pub(super) struct Field {
+    path: String,
+    /// The environment variable, or none for a list or map, which no text says.
+    variable: Option<String>,
+    kind: String,
+    /// The type as a reader wrote it.
+    written: String,
+    default: Option<Val>,
+    required: bool,
+    /// The nullable group it is part of. Without any value the group is null.
+    group: Option<String>,
+    at: Span,
+}
+
+impl Field {
+    fn hidden(&self) -> bool {
+        self.kind.starts_with("hidden ")
+    }
+}
+
+pub(super) struct Block {
+    module: usize,
+    pub(super) name: String,
+    /// The library module, and the type its functions take.
+    owner: usize,
+    state: String,
+    record: usize,
+    prefix: Option<String>,
+    /// Where the block starts.
+    at: usize,
+    fields: Vec<Field>,
+    /// The function that reads the block.
+    pub(super) reads: usize,
+}
+
+#[derive(Default)]
+pub(super) struct Settings {
+    pub(super) blocks: Vec<Block>,
+    /// What the library sees: the blocks, the environment and its layers.
+    program: Option<Expr>,
+    /// Every declared variable on a line, a `!` before each secret one.
+    names: String,
+    set: std::collections::BTreeMap<String, String>,
+}
+
+/// A problem with one setting, as data.
+fn problem(at: Span, reason: &str, field: &str, message: &str) -> Value {
+    let mut found = err("KS_SETTING", at, message);
+    found["reason"] = json!(reason);
+    found["field"] = json!(field);
+    found
+}
+
+/// `databaseUrl` is `DATABASE_URL`.
+fn variable(path: &str) -> String {
+    let mut name = String::new();
+    let mut before = '.';
+    for c in path.chars() {
+        if c == '.' {
+            name.push('_');
+        } else {
+            if c.is_ascii_uppercase() && (before.is_ascii_lowercase() || before.is_ascii_digit()) {
+                name.push('_');
+            }
+            name.push(c.to_ascii_uppercase());
+        }
+        before = c;
+    }
+    name
+}
+
+/// `settings App(..) { .. }` as the factory a module keeps for it.
+fn declared(stmt: &Stmt) -> Option<(&Function, &str, &[Arg], &[crate::syntax::Child])> {
+    let S::Fn(f) = &stmt.kind else { return None };
+    let [
+        Stmt {
+            kind: S::Return(Some(value)),
+            ..
+        },
+    ] = f.body.as_slice()
+    else {
+        return None;
+    };
+    let E::Scope(target, args, children) = &value.kind else {
+        return None;
+    };
+    let E::Name(alias) = &target.kind else {
+        return None;
+    };
+    let named = args.first().and_then(Arg::implicit_name) == Some(&f.name);
+    (f.params.is_empty() && named).then_some((f, alias, args, children))
+}
+
+/// A default as data. A text type is its text.
+fn plain(value: &Val) -> Value {
+    match value {
+        Val::Bool(b) => json!(b),
+        Val::Int(n) => json!(n),
+        Val::Float(n) => json!(n),
+        other => other.checked_text().map_or(Value::Null, |text| json!(text)),
+    }
+}
+
+/// A committed value, for the check of its type.
+fn whole(value: &Value) -> Val {
+    use crate::gc::Shared;
+    match value {
+        Value::Null => Val::Null,
+        Value::Bool(b) => Val::Bool(*b),
+        Value::String(s) => Val::Str(s.as_str().into()),
+        Value::Number(n) => match n.as_i64() {
+            Some(n) => Val::Int(n),
+            None => Val::Float(n.as_f64().unwrap_or(f64::NAN)),
+        },
+        Value::Array(items) => Val::List(Shared::new(items.iter().map(whole).collect())),
+        Value::Object(items) => {
+            let items = items.iter().map(|(k, v)| (k.clone(), whole(v)));
+            Val::Map(Shared::new(items.collect()))
+        }
+    }
+}
+
+fn literal(value: &Value, at: Span) -> Expr {
+    let kind = match value {
+        Value::Null => E::Null,
+        Value::Bool(b) => E::Bool(*b),
+        Value::String(s) => E::Str(s.clone()),
+        Value::Number(n) => match n.as_i64() {
+            Some(n) => E::Int(n),
+            None => E::Float(n.as_f64().unwrap_or_default()),
+        },
+        Value::Array(items) => E::List(items.iter().map(|v| literal(v, at)).collect()),
+        Value::Object(items) => {
+            let items = items.iter().map(|(k, v)| (k.clone(), literal(v, at)));
+            E::Map(items.collect(), vec![])
+        }
+    };
+    Expr {
+        kind,
+        start: at.0,
+        end: at.1,
+    }
+}
+
+impl<'a> Context<'a> {
+    /// Find every block and the names its values have.
+    pub(super) fn find_settings(&self) -> Result<Vec<Block>> {
+        let mut blocks: Vec<Block> = vec![];
+        for (module, source) in self.modules.iter().enumerate() {
+            let here = |e| super::in_module(source, e);
+            for stmt in &source.stmts {
+                let Some((f, alias, args, children)) = declared(stmt) else {
+                    continue;
+                };
+                let Some(&owner) = source.imports.get(alias) else {
+                    continue;
+                };
+                if !self.modules[owner].settings_library() || f.name.contains('.') {
+                    continue;
+                }
+                let at = (stmt.start, stmt.end);
+                if module != 0 && !source.is_local() {
+                    return Err(here(problem(
+                        at,
+                        "package",
+                        &f.name,
+                        "Only the application declares settings. Take the value as a parameter",
+                    )));
+                }
+                let block = self
+                    .block(module, f, owner, args, children, at)
+                    .map_err(here)?;
+                if blocks.iter().any(|b| b.name == block.name) {
+                    let text = "Another block of this program has this name";
+                    return Err(here(problem(at, "duplicate", &f.name, text)));
+                }
+                blocks.push(block);
+                if blocks.iter().map(|b| b.fields.len()).sum::<usize>() > MAX_FIELDS {
+                    return Err(here(err("KS_LIMIT", at, "Too many settings")));
+                }
+            }
+        }
+        Ok(blocks)
+    }
+
+    fn block(
+        &self,
+        module: usize,
+        f: &Function,
+        owner: usize,
+        args: &[Arg],
+        children: &[crate::syntax::Child],
+        at: Span,
+    ) -> Result<Block> {
+        let record = self.type_ids[module]
+            .get(f.name.as_str())
+            .copied()
+            .ok_or_else(|| err("KS_SIGNATURE", at, "Settings need at least one field"))?;
+        let mut prefix = None;
+        for arg in args.iter().filter(|a| a.label.as_deref() == Some("prefix")) {
+            let E::Str(text) = &arg.value.kind else {
+                let text = "The prefix is a literal name";
+                return Err(err("KS_SETTING", span(&arg.value), text));
+            };
+            if !text.starts_with(|c: char| c.is_ascii_lowercase())
+                || !text.chars().all(|c| c.is_ascii_alphanumeric())
+            {
+                let text = "A prefix is one lowerCamelCase name";
+                return Err(err("KS_SETTING", span(&arg.value), text));
+            }
+            prefix = Some(text.clone());
+        }
+        let state = self.modules[owner]
+            .stmts
+            .iter()
+            .find_map(|s| match &s.kind {
+                S::Fn(f) if f.export && f.name == "block" => f.result.clone(),
+                _ => None,
+            });
+        let mut block = Block {
+            module,
+            name: f.name.clone(),
+            owner,
+            state: self.resolve(owner, state.as_deref().unwrap_or("any")),
+            record,
+            prefix,
+            at: at.0,
+            fields: vec![],
+            reads: 0,
+        };
+        let mut fields = vec![];
+        self.fields(record, "", None, 0, at, &mut fields)?;
+        for mut field in fields {
+            let own = children.iter().find(|c| {
+                c.property.is_some() && c.name == field.path.split('.').next().unwrap_or("")
+            });
+            if let Some(child) = own {
+                field.at = (child.start, child.end);
+                if let Some(default) = child.args.first() {
+                    let at = span(&default.value);
+                    let kind = field.kind.trim_end_matches('?');
+                    let kind = kind.strip_prefix("hidden ").unwrap_or(kind);
+                    let value = match default.value.kind {
+                        E::Null => Val::Null,
+                        _ => self
+                            .default_value(module, &default.value, kind)?
+                            .and_then(|v| {
+                                crate::runtime::boundary(v, kind, &self.program.rules)?
+                                    .map_err(|_| "KS_TYPE".into())
+                            })
+                            .map_err(|code| err(&code, at, "Invalid default"))?,
+                    };
+                    self.with_default(&mut field, value, span(&default.value))?;
+                }
+            }
+            let name = match &block.prefix {
+                Some(prefix) => format!("{prefix}.{}", field.path),
+                None => field.path.clone(),
+            };
+            if let Some(found) = &mut field.variable {
+                *found = variable(&name);
+                if !crate::system::env_name(found) || found.starts_with("KSCRIPT_") {
+                    let text = format!("{found} cannot be the name of a setting's variable");
+                    return Err(problem(field.at, "name", &field.path, &text));
+                }
+                if block.fields.iter().any(|f| f.variable == field.variable) {
+                    let text = format!("Two settings would read {}", variable(&name));
+                    return Err(problem(field.at, "duplicate", &field.path, &text));
+                }
+            }
+            block.fields.push(field);
+        }
+        Ok(block)
+    }
+
+    /// A default is source, which other people read.
+    fn with_default(&self, field: &mut Field, value: Val, at: Span) -> Result<()> {
+        if field.hidden() && !matches!(&value, Val::Null) && value != Val::Str("".into()) {
+            let text =
+                "A secret has no default in the source. Put it in .env or the server's environment";
+            return Err(problem(at, "secretInFile", &field.path, text));
+        }
+        field.required = false;
+        field.default = Some(value).filter(|v| *v != Val::Null);
+        Ok(())
+    }
+
+    /// The values under one type, in the order they were declared.
+    fn fields(
+        &self,
+        record: usize,
+        path: &str,
+        group: Option<&str>,
+        depth: usize,
+        at: Span,
+        found: &mut Vec<Field>,
+    ) -> Result<()> {
+        if depth > MAX_DEPTH || found.len() > MAX_FIELDS {
+            return Err(err("KS_LIMIT", at, "Settings are nested too deeply"));
+        }
+        let rule = &self.program.rules[record];
+        let decl = self.declarations[record];
+        let owner = self.owner_of(record);
+        let own: Vec<&String> = decl.members.iter().map(|(name, _)| name).collect();
+        let composed = rule.fields.keys().filter(|name| !own.contains(name));
+        // A nested type states its defaults in the constructor it has.
+        let constructor = self.modules[owner]
+            .stmts
+            .iter()
+            .find_map(|s| match &s.kind {
+                S::Fn(f) if depth > 0 && f.name == decl.name && !f.params.is_empty() => Some(f),
+                _ => None,
+            });
+        for name in own.iter().copied().chain(composed) {
+            let Some(kind) = rule.fields.get(name) else {
+                continue;
+            };
+            let path = match path {
+                "" => name.clone(),
+                _ => format!("{path}.{name}"),
+            };
+            let nullable = kind.ends_with('?') || rule.optional.contains(name);
+            let bare = kind.trim_end_matches('?');
+            let plain = bare.strip_prefix("hidden ").unwrap_or(bare);
+            let refused = |text: &str| Err(problem(at, "type", &path, text));
+            let mut text = true;
+            if let Some(id) = rule_id(plain).filter(|_| !plain.ends_with(']')) {
+                let nested = &self.program.rules[id];
+                match nested.base {
+                    "map" if self.declarations[id].base == "interface" => {
+                        if bare != plain {
+                            return refused("Hide the secret fields of a group, not the group");
+                        }
+                        let inner = nullable.then_some(path.as_str()).or(group);
+                        self.fields(id, &path, inner, depth + 1, at, found)?;
+                        continue;
+                    }
+                    base if super::known(base) && !matches!(base, "any" | "map" | "list") => {}
+                    _ => return refused("A setting is a single value, an enum or a group of them"),
+                }
+            } else if plain.ends_with("[]") || matches!(plain, "list" | "map") {
+                text = false;
+                if bare != plain {
+                    return refused("A secret is one text, so that a variable can hold it");
+                }
+            } else if plain == "any" || !super::known(plain) || plain.contains('|') {
+                return refused("Say which type this setting has");
+            }
+            let mut field = Field {
+                variable: text.then(String::new),
+                written: self.written_kind(plain),
+                kind: kind.clone(),
+                default: None,
+                required: !nullable,
+                group: group.map(str::to_owned),
+                at,
+                path,
+            };
+            if let Some(p) = constructor.and_then(|f| f.params.iter().find(|p| p.name == *name))
+                && let Some(default) = &p.default
+            {
+                let value = self
+                    .default_value(owner, default, plain)?
+                    .map_err(|code| err(&code, at, "Invalid default"))?;
+                self.with_default(&mut field, value, at)?;
+            }
+            found.push(field);
+        }
+        Ok(())
+    }
+
+    /// One function for each block, which the caller adds to the program.
+    pub(super) fn settings_functions(&mut self) -> Result<Vec<(usize, Function)>> {
+        let library = self.modules.iter().any(|m| m.settings_library());
+        if !library && !self.modules.iter().any(|m| m.grants.any_env()) {
+            return Ok(vec![]);
+        }
+        let blocks = self.find_settings()?;
+        let sources = environment::sources(&self.modules[0])?;
+        self.settings.set = sources.chosen.set.clone();
+        if library {
+            self.settings.names = blocks
+                .iter()
+                .flat_map(|b| &b.fields)
+                .filter_map(|f| {
+                    let mark = if f.hidden() { "!" } else { "" };
+                    Some(format!("{mark}{}", f.variable.as_ref()?))
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            self.settings.program = Some(self.settings_program(&blocks, sources)?);
+        }
+        let made = blocks.iter().map(|b| {
+            let function = Function {
+                builder: None,
+                generic: None,
+                name: format!("#settings.{}", b.name),
+                export: false,
+                params: vec![],
+                result: Some(format!("#{}", b.record)),
+                body: vec![],
+            };
+            (b.module, function)
+        });
+        let made = made.collect();
+        self.settings.blocks = blocks;
+        Ok(made)
+    }
+
+    fn settings_program(&self, blocks: &[Block], sources: Sources) -> Result<Expr> {
+        let root = &self.modules[0];
+        for layer in sources.layers.iter().chain(&sources.others) {
+            self.check_layer(blocks, layer)
+                .map_err(|e| root.in_manifest(e, layer.pointer.as_deref()))?;
+        }
+        // Nothing but what the source declares goes into the program.
+        let mut set = json!({});
+        for field in blocks.iter().flat_map(|b| &b.fields) {
+            let Some(name) = &field.variable else {
+                continue;
+            };
+            let here = |e| super::in_module(root, e);
+            if let Some((file, line)) = environment::unreadable(name) {
+                let text =
+                    format!("Line {line} of {file} gives {name} a value that cannot be read");
+                let mut found = problem((0, 0), "invalid", &field.path, &text);
+                found["from"] = json!(file);
+                found["line"] = json!(line);
+                return Err(here(found));
+            }
+            let Some(value) = sources.chosen.set.get(name) else {
+                continue;
+            };
+            if field.hidden() {
+                return Err(here(self.secret(field, "env(set:)")));
+            }
+            let parsed = crate::runtime::parse(
+                Val::Str(value.as_str().into()),
+                field.kind.trim_end_matches('?'),
+                &self.program.rules,
+            );
+            if parsed == Val::Null {
+                let text = format!(
+                    "env(set:) gives {name} a value that is not {}",
+                    field.written
+                );
+                return Err(here(problem((0, 0), "invalid", &field.path, &text)));
+            }
+            set[name] = json!(value);
+        }
+        let mut described = json!({});
+        for block in blocks {
+            let fields: Vec<Value> = block
+                .fields
+                .iter()
+                .map(|f| {
+                    json!({
+                        "field": f.path, "variable": f.variable, "hidden": f.hidden(),
+                        "required": f.required, "group": f.group, "type": f.written,
+                        "default": f.default.as_ref().map(plain),
+                    })
+                })
+                .collect();
+            described[&block.name] = json!({"prefix": block.prefix, "fields": fields});
+        }
+        let layers: Vec<Value> = sources
+            .layers
+            .into_iter()
+            .map(|l| json!({"from": l.from, "values": l.values}))
+            .collect();
+        let chosen = sources.chosen;
+        Ok(literal(
+            &json!({
+                "environment": chosen.name, "reason": chosen.reason,
+                "built": environment::building(),
+                "blocks": described, "set": set, "layers": layers,
+            }),
+            (0, 0),
+        ))
+    }
+
+    fn secret(&self, field: &Field, from: &str) -> Value {
+        let name = field.variable.as_deref().unwrap_or_default();
+        let text = format!(
+            "{from} is a file other people read, and {} is hidden. Put {name} in .env.NAME or the server's environment",
+            field.path
+        );
+        problem((0, 0), "secretInFile", &field.path, &text)
+    }
+
+    /// Hold the values of one file to the declared settings. A key nobody
+    /// declared is a spelling mistake.
+    fn check_layer(&self, blocks: &[Block], layer: &Layer) -> Result<()> {
+        if blocks.is_empty() {
+            return Ok(());
+        }
+        let Some(values) = layer.values.as_object() else {
+            return Err(err("KS_SETTING", (0, 0), "Settings are an object"));
+        };
+        let known = |path: &str| -> Vec<(&Field, String)> {
+            let all = blocks.iter().flat_map(|b| {
+                b.fields.iter().map(move |f| match &b.prefix {
+                    Some(prefix) => (f, format!("{prefix}.{}", f.path)),
+                    None => (f, f.path.clone()),
+                })
+            });
+            all.filter(|(_, full)| full.starts_with(path)).collect()
+        };
+        let mut pending: Vec<(String, &serde_json::Map<String, Value>)> =
+            vec![(String::new(), values)];
+        while let Some((path, values)) = pending.pop() {
+            let under = known(&path);
+            for (key, value) in values {
+                let full = format!("{path}{key}");
+                let pointer = json!(format!("/{}", full.replace('.', "/")));
+                let mut exact = under.iter().filter(|(_, name)| *name == full).peekable();
+                if exact.peek().is_none() {
+                    let deeper = format!("{full}.");
+                    if under.iter().any(|(_, name)| name.starts_with(&deeper)) {
+                        if let Some(values) = value.as_object() {
+                            pending.push((deeper, values));
+                            continue;
+                        }
+                        let mut found = problem((0, 0), "invalid", &full, "Expected a group");
+                        found["key"] = pointer;
+                        return Err(found);
+                    }
+                    let names: Vec<&str> = under
+                        .iter()
+                        .filter_map(|(_, name)| name[path.len()..].split('.').next())
+                        .collect();
+                    let text = format!("No setting is named {full}");
+                    let mut found = problem((0, 0), "unknownKey", &full, &text);
+                    found["key"] = pointer;
+                    if let Some(near) = crate::modules::nearest(key, names.into_iter()) {
+                        found["suggest"] = json!(near);
+                    }
+                    return Err(found);
+                }
+                for (field, _) in exact {
+                    let mut found = if field.hidden() {
+                        let from = match &layer.pointer {
+                            Some(_) => "kscript.json",
+                            None => "config({..})",
+                        };
+                        self.secret(field, from)
+                    } else {
+                        let checked = crate::runtime::boundary(
+                            whole(value),
+                            &field.kind,
+                            &self.program.rules,
+                        );
+                        if matches!(checked, Ok(Ok(_))) || value.is_null() && !field.required {
+                            continue;
+                        }
+                        let text = format!("{full} is not {}", field.written);
+                        problem((0, 0), "invalid", &field.path, &text)
+                    };
+                    found["key"] = pointer.clone();
+                    return Err(found);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// What the lock records: names, never a value.
+    fn settings_names(&self) -> Result<Value> {
+        let blocks = self.find_settings()?;
+        let all = blocks.iter().flat_map(|b| {
+            b.fields.iter().map(|f| {
+                json!({
+                    "block": b.name, "field": f.path, "variable": f.variable, "type": f.written,
+                    "hidden": f.hidden(), "required": f.required,
+                })
+            })
+        });
+        Ok(all.collect())
+    }
+}
+
+/// The settings a program declares, for its lock. Null when it has none.
+pub(crate) fn settings_lock(modules: &[crate::modules::Module]) -> Result<Value> {
+    if !modules.iter().any(|m| m.settings_library()) {
+        return Ok(Value::Null);
+    }
+    let names = Context::new(modules, 0)?.settings_names()?;
+    Ok(if names == json!([]) {
+        Value::Null
+    } else {
+        names
+    })
+}
+
+/// What a start found wrong, in the diagnostic of the run.
+pub(super) fn describe(found: &mut Value) {
+    let all = crate::settings::failures();
+    let messages: Vec<String> = all.iter().map(|(message, _)| message.clone()).collect();
+    if !messages.is_empty() {
+        found["message"] = json!(messages.join("\n"));
+        found["problems"] = json!(all.into_iter().flat_map(|(_, p)| p).collect::<Vec<_>>());
+    }
+}
+
+#[cfg(feature = "ide")]
+impl super::Compiled {
+    /// Read the settings alone, before a launch step or a service starts.
+    pub fn check_settings(&self) -> Result<()> {
+        let ready =
+            |op: &Op| matches!(*op, Op::Host(k) if &*self.program.strings[k] == "hostSettingReady");
+        let mut bodies = self.program.bodies.clone();
+        let Some(end) = bodies[0].ops.iter().position(ready) else {
+            return Ok(());
+        };
+        bodies[0].ops.truncate(end + 1);
+        bodies[0].ops.push(Op::Halt);
+        let program = crate::vm::Program {
+            bodies,
+            strings: self.program.strings.clone(),
+            slots: self.program.slots.clone(),
+            rules: self.program.rules.clone(),
+            ahead: Default::default(),
+        };
+        let ran = program.run();
+        ran.map(drop).map_err(|fault| self.diagnostic(fault))
+    }
+}
+
+impl Compiler<'_, '_> {
+    /// The block `App` or `config.App` names, when it stands for its values.
+    pub(super) fn settings_block(&self, e: &Expr) -> Option<usize> {
+        if self.cx.settings.blocks.is_empty() {
+            return None;
+        }
+        let (module, name) = match &e.kind {
+            E::Name(name) => (self.module, name),
+            E::Property(alias, name, false, _) => match &alias.kind {
+                E::Name(alias) if self.find(alias).is_err() => {
+                    (*self.cx.modules[self.module].imports.get(alias)?, name)
+                }
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let at = self
+            .cx
+            .settings
+            .blocks
+            .iter()
+            .position(|b| b.module == module && b.name == *name)?;
+        // A local of the same name is its own thing. The script binds the block.
+        if let E::Name(name) = &e.kind
+            && let Ok(bound) = self.find(name)
+            && bound.kind != self.cx.settings.blocks[at].state
+        {
+            return None;
+        }
+        Some(at)
+    }
+
+    /// Whether the library's own function takes the block here, not its values.
+    pub(super) fn takes_settings(&self, e: &Expr, expected: &str) -> bool {
+        self.settings_block(e)
+            .is_some_and(|at| self.cx.settings.blocks[at].state == expected.trim_end_matches('?'))
+    }
+
+    pub(super) fn settings_values(&mut self, at: usize) -> String {
+        let (reads, record) = {
+            let block = &self.cx.settings.blocks[at];
+            (block.reads, block.record)
+        };
+        let none = self.layout(vec![]);
+        self.emit(Op::Call(reads, none));
+        format!("#{record}")
+    }
+
+    fn settings_call(&mut self, owner: usize, name: &str, count: usize) -> Result<()> {
+        let id = self.cx.names[owner].get(name).copied();
+        let id = id.filter(|id| self.cx.functions[id - 1].1.params.len() == count);
+        let id = id.ok_or_else(|| {
+            let text = format!("The settings library needs fn {name} with {count} parameters");
+            err("KS_SIGNATURE", self.at, &text)
+        })?;
+        let all = self.layout((0..count).collect());
+        self.emit(Op::Call(id, all));
+        Ok(())
+    }
+
+    /// Read a block once: the library says which text or value counts, and
+    /// the declared types turn it into the record.
+    pub(super) fn read_settings(&mut self, at: usize) -> Result<()> {
+        let block = &self.cx.settings.blocks[at];
+        let (owner, record) = (block.owner, format!("#{}", block.record));
+        self.at = block.fields.first().map_or((0, 0), |f| f.at);
+        let texts: Vec<(String, String)> = block
+            .fields
+            .iter()
+            .filter_map(|f| {
+                let kind = f.kind.trim_end_matches('?').to_owned();
+                f.variable.as_ref().map(|_| (f.path.clone(), kind))
+            })
+            .collect();
+        let id = self.key(&block.name.clone());
+        let host = |c: &mut Self, name: &str| {
+            let key = c.key(name);
+            c.emit(Op::Host(key));
+        };
+        self.emit(Op::String(id));
+        host(self, "hostSettingKept");
+        let kept = self.emit(Op::KeepValue(0));
+        let found = self.slot()?;
+        self.emit(Op::String(id));
+        self.settings_call(owner, "texts", 1)?;
+        self.emit(Op::Store(found));
+        self.emit(Op::String(id));
+        self.emit(Op::Load(found));
+        for (path, kind) in &texts {
+            let path = self.key(path);
+            self.emit(Op::String(path));
+            self.emit(Op::Load(found));
+            self.emit(Op::String(path));
+            self.emit(Op::Index);
+            let kind = self.key(kind);
+            self.emit(Op::Parse(kind));
+        }
+        self.emit(Op::Map(texts.len()));
+        self.settings_call(owner, "settle", 3)?;
+        self.cast("any", &record, None)?;
+        self.emit(Op::Store(found));
+        self.emit(Op::String(id));
+        self.emit(Op::Load(found));
+        host(self, "hostSettingKeep");
+        self.patch(kept);
+        self.emit(Op::Return);
+        Ok(())
+    }
+
+    /// Before the program does anything, read every block and say all that is
+    /// wrong at once. A test reads what it needs itself.
+    pub(super) fn check_settings(&mut self) -> Result<()> {
+        let count = self.cx.settings.blocks.len();
+        if count == 0 || crate::modules::is_test_source(&self.cx.modules[0].path) {
+            return Ok(());
+        }
+        for at in 0..count {
+            let block = &self.cx.settings.blocks[at];
+            self.at = match block.module {
+                0 => (block.at, block.at),
+                _ => (0, 0),
+            };
+            let guard = self.emit(Op::Guard(0));
+            self.settings_values(at);
+            self.emit(Op::Unguard);
+            let ok = self.emit(Op::Jump(0));
+            self.patch(guard);
+            let failed = self.key("hostSettingFailed");
+            self.emit(Op::Host(failed));
+            self.patch(ok);
+            self.emit(Op::Pop);
+        }
+        let ready = self.key("hostSettingReady");
+        self.emit(Op::Host(ready));
+        self.emit(Op::Pop);
+        Ok(())
+    }
+
+    /// The host names only the settings library has, or nothing for others.
+    pub(super) fn settings_host(
+        &mut self,
+        name: &str,
+        args: &[Arg],
+        target: &Expr,
+    ) -> Result<Option<String>> {
+        if !self.cx.modules[self.module].settings_library() {
+            return Ok(None);
+        }
+        let (count, result) = match name {
+            "hostSettings" => (0, "map"),
+            "hostSetting" | "hostSettingKept" => (1, "map?"),
+            "hostSettingOverride" => (2, "bool"),
+            _ => return Ok(None),
+        };
+        if args.len() != count || args.iter().any(|a| a.label.is_some()) {
+            return Err(err("KS_ARGUMENT", span(target), "Invalid host operands"));
+        }
+        if name == "hostSettings" {
+            let program = self.cx.settings.program.clone();
+            let program = program.unwrap_or(literal(&json!({}), span(target)));
+            self.expr(&program)?;
+            return Ok(Some(result.into()));
+        }
+        for arg in args {
+            self.expr(&arg.value)?;
+        }
+        if name == "hostSetting" {
+            let names = self.cx.settings.names.clone();
+            let names = self.key(&names);
+            self.emit(Op::String(names));
+        }
+        let key = self.key(name);
+        self.emit(Op::Host(key));
+        Ok(Some(result.into()))
+    }
+
+    /// `env(set:)` gives a delegated package its variable too.
+    pub(super) fn set_variable(&self, name: &str) -> Option<String> {
+        self.cx.settings.set.get(name).cloned()
+    }
+
+    /// `settings.override(App, {..})` belongs to a test, and names real fields.
+    pub(super) fn check_override(&self, owner: usize, name: &str, args: &[Arg]) -> Result<()> {
+        if name != "override" || owner == self.module || !self.cx.modules[owner].settings_library()
+        {
+            return Ok(());
+        }
+        if !crate::modules::is_test_source(&self.cx.modules[self.module].path) {
+            let text = "Only a .test.kscript file sets a value for a test";
+            return Err(err("KS_TEST_ONLY", self.at, text));
+        }
+        let [block, values, ..] = args else {
+            return Ok(());
+        };
+        let (Some(at), E::Map(items, keys)) =
+            (self.settings_block(&block.value), &values.value.kind)
+        else {
+            return Ok(());
+        };
+        let fields = &self.cx.settings.blocks[at].fields;
+        let names = || fields.iter().filter_map(|f| f.path.split('.').next());
+        for (index, (key, value)) in items.iter().enumerate() {
+            if !names().any(|n| n == key) {
+                let at = keys.get(index).copied().unwrap_or(span(value));
+                let text = format!("No setting is named {key}");
+                let mut found = problem(at, "unknownKey", key, &text);
+                if let Some(near) = crate::modules::nearest(key, names()) {
+                    found["suggest"] = json!(near);
+                }
+                return Err(found);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn a_variable_has_the_name_people_write() {
+    for (path, name) in [
+        ("databaseUrl", "DATABASE_URL"),
+        ("mail.from", "MAIL_FROM"),
+        ("port", "PORT"),
+        ("s3Bucket", "S3_BUCKET"),
+        ("apiURL", "API_URL"),
+    ] {
+        assert_eq!(variable(path), name);
+    }
+}

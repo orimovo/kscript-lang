@@ -70,6 +70,8 @@ mod refinement;
 mod runtime;
 #[cfg(feature = "host")]
 mod service;
+#[cfg(feature = "host")]
+mod settings;
 mod sha256;
 mod slots;
 #[cfg(feature = "host")]
@@ -340,6 +342,12 @@ fn command(
         return Err(usage());
     }
     let modules = modules::load(path, dev)?;
+    #[cfg(feature = "host")]
+    if runnable {
+        use modules::environment;
+        environment::mode(environment::Mode::Run);
+        modules[0].start_environment()?;
+    }
     if action == "lock" {
         if locked {
             return Err(usage());
@@ -397,6 +405,19 @@ fn command(
     {
         return Err(error);
     }
+    // The port kscript.json gives, where no flag says another.
+    #[cfg(feature = "host")]
+    let placed: Vec<String> = {
+        let chosen = modules::environment::chosen();
+        let chosen = chosen.as_ref().map(|(name, _)| name.as_str());
+        let flags = ["--port", "--listen", "--listen-public"];
+        let own = extra.iter().any(|flag| flags.contains(&flag.as_str()));
+        let port = modules[0].port(chosen).filter(|_| !own);
+        let port = port.into_iter();
+        port.flat_map(|port| ["--port".to_owned(), port.to_string()])
+            .chain(extra.iter().cloned())
+            .collect()
+    };
     // A web entry whose manifest delegates `listen` runs like `kscript serve`:
     // the same loopback listener and announcement, no wider grant. A program
     // that never calls receive still runs and exits as before.
@@ -426,7 +447,7 @@ fn command(
                 .any(|body| body.ops.iter().any(|op| matches!(op, vm::Op::Host(_)))))
     {
         if serves {
-            system::configure_serve(extra)
+            system::configure_serve(&placed)
         } else {
             system::configure(extra)
         }
@@ -437,6 +458,11 @@ fn command(
     };
     // A person or a script reads it as it comes. JSON is one document.
     let live = action == "run" && plain && extra.is_empty();
+    #[cfg(feature = "host")]
+    if (live || plain && action == "serve") && std::io::IsTerminal::is_terminal(&std::io::stderr())
+    {
+        modules::environment::announce();
+    }
     if live {
         runtime::printing(runtime::Printing::Live);
     } else if action == "run" {
@@ -486,7 +512,10 @@ fn command(
     };
     #[cfg(all(feature = "host", feature = "ide"))]
     let run = || match lifecycle.as_ref() {
-        Some(plan) => plan.execute(run),
+        Some(plan) => {
+            compiled.check_settings()?;
+            plan.execute(run)
+        }
         None => run(),
     };
     let printed = |text: String| {
@@ -500,7 +529,7 @@ fn command(
         "bytecode" => Ok(compiled.disassemble()),
         #[cfg(feature = "host")]
         "serve" => {
-            system::configure_serve(extra).map_err(|code| {
+            system::configure_serve(&placed).map_err(|code| {
                 if code == memory::SETTING {
                     return failure(&code);
                 }
@@ -523,6 +552,7 @@ fn command(
                             "Managed sites require one worker",
                         ));
                     }
+                    compiled.check_settings()?;
                     return plan
                         .execute(|| {
                             managed_site(
@@ -976,6 +1006,10 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     let implicit = env::var_os("KSCRIPT_ENV").is_none() && !args.iter().any(|s| s == "--env");
+    #[cfg(all(feature = "host", not(feature = "ide")))]
+    let mut named = named;
+    #[cfg(feature = "host")]
+    modules::environment::ask(&mut args, &mut named)?;
     let environment = if named {
         "prod"
     } else {
@@ -1003,6 +1037,8 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     if let [action, file, options @ ..] = args.as_slice()
         && action == "build"
     {
+        #[cfg(feature = "host")]
+        modules::environment::mode(modules::environment::Mode::Build);
         let locked = options.last().is_some_and(|s| s == "--locked");
         let (flags, musl) = build_target(&options[..options.len() - usize::from(locked)]);
         // Only the final executable of a one-shot native build.
@@ -1077,6 +1113,8 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             }
             _ => return Err(usage()),
         };
+        #[cfg(feature = "host")]
+        modules::environment::mode(modules::environment::Mode::Test);
         return test_runner::run(human, Path::new(path), filter);
     }
     if args
@@ -1329,7 +1367,10 @@ fn main() -> ExitCode {
 /// Every source in the graph, so an edit to any app file reloads.
 #[cfg(all(feature = "host", feature = "ide"))]
 fn fingerprint(graph: &[modules::Module]) -> String {
-    graph.iter().map(|m| modules::digest(&m.source)).collect()
+    let sources = graph.iter().map(|m| modules::digest(&m.source));
+    sources
+        .chain([modules::environment::stamp(&graph[0])])
+        .collect()
 }
 
 #[cfg(all(feature = "host", feature = "ide"))]
@@ -1360,11 +1401,13 @@ fn managed_site(
                     modules::lock(&next, false, true)
                 } else {
                     modules::lock_covers(&next, true, false)
+                        .or_else(|e| modules::only_settings(&next, &graph).ok_or(e))
                 }?;
                 if lock == graph && current == fingerprint(&next) {
                     return Ok(None);
                 }
                 let mut candidate = compiler::compile(&next)?;
+                candidate.check_settings()?;
                 candidate.program.arm_reads();
                 candidate.program.lend();
                 let p = &candidate.program;
@@ -1375,6 +1418,7 @@ fn managed_site(
                     }
                 Ok(Some((candidate, fingerprint(&next), lock)))
             };
+            let held = settings::hold();
             match update() {
                 Ok(Some((candidate, source, lock))) => {
                     replacement = Some(candidate);
@@ -1384,7 +1428,14 @@ fn managed_site(
                     runtime::report(format_args!("Reloaded application"));
                 }
                 Ok(None) => {}
-                Err(e) => runtime::report(format_args!("Reload rejected: {}", e["code"])),
+                Err(e) => {
+                    settings::restore(held);
+                    let text = e["message"].as_str().filter(|_| e["code"] == "KS_SETTING");
+                    for line in text.unwrap_or_default().lines() {
+                        runtime::report(format_args!("{line}"));
+                    }
+                    runtime::report(format_args!("Reload rejected: {}", e["code"]))
+                }
             }
         }
         let app = replacement.as_ref().unwrap_or(initial);

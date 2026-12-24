@@ -704,6 +704,9 @@ impl Host {
 
 pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     let count = match name {
+        "hostSettingReady" => 0,
+        "hostSettingKept" | "hostSettingFailed" => 1,
+        "hostSetting" | "hostSettingKeep" | "hostSettingOverride" => 2,
         "hostService" | "hostServiceRead" | "hostRedisRead" | "hostRead" | "hostReceive"
         | "hostReceiveBytes" | "hostByteLength" | "hostSend" | "hostFileInfo" | "hostSocket" => 1,
         "hostSendFile" => 3,
@@ -716,6 +719,12 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     };
     let start = stack.len().checked_sub(count).ok_or("KS_STACK")?;
     let args = stack.drain(start..);
+    // A declared setting is read by every worker alike, may be secret and
+    // stays in the program.
+    if name.starts_with("hostSetting") {
+        let granted = |name: &str| HOST.with_borrow(|host| host.env.iter().any(|n| n == name));
+        return crate::settings::call(name, args.as_slice(), granted);
+    }
     // Nothing hidden leaves the program: reveal it where it is sent.
     if args.as_slice().iter().any(Val::holds_hidden) {
         return Err("KS_HIDDEN".into());
@@ -798,13 +807,17 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             .and_then(|d| i64::try_from(d.as_millis()).ok())
             .map(Val::Int)
             .ok_or("KS_IO"),
-        // Read at the call, never at build time. Errors carry codes only.
+        // Read at the call, never at build time. Errors carry codes only. A
+        // `.env` file of the project needs no flag, the shell does.
         ("hostEnv", [Val::Str(name)]) => {
-            if !host.env.iter().any(|n| n.as_str() == &**name) {
-                return Err(DENIED);
-            }
-            match std::env::var_os(&**name) {
-                None => Ok(Val::Null),
+            let granted = host.env.iter().any(|n| n.as_str() == &**name);
+            let value = std::env::var_os(&**name).filter(|_| granted);
+            match value {
+                None => match crate::settings::line(name) {
+                    Some((value, _)) => Ok(Val::Str(value.into())),
+                    None if granted => Ok(Val::Null),
+                    None => Err(DENIED),
+                },
                 Some(value) if value.len() > MAX_ENV_BYTES => Err(LIMIT),
                 Some(value) => value
                     .into_string()

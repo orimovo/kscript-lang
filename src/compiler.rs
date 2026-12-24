@@ -25,6 +25,10 @@ mod crossfield;
 #[cfg(feature = "ide")]
 pub(crate) use builders::compile_builder;
 mod exceptions;
+#[cfg(feature = "host")]
+mod settings;
+#[cfg(feature = "host")]
+pub(crate) use settings::settings_lock;
 mod exposure;
 mod index;
 mod instances;
@@ -290,6 +294,10 @@ impl Compiled {
         let (path, spans) = &self.sources[f.body];
         let mut diag = err(&f.code, spans[f.pc], "Execution failed");
         diag["file"] = json!(path);
+        #[cfg(feature = "host")]
+        if f.code == "KS_SETTING" {
+            settings::describe(&mut diag);
+        }
         // The receiver was untyped, so only running found the missing method.
         if f.code == "KS_METHOD"
             && let Some(&Op::Method(name, _)) = self
@@ -424,6 +432,9 @@ struct Context<'a> {
     guard_hooks: HashSet<usize>,
     /// A digest of every source, made once one is needed.
     identity: Option<String>,
+    /// The settings the application declares.
+    #[cfg(feature = "host")]
+    settings: settings::Settings,
 }
 
 fn rule_literal(e: &Expr, blocks: &Blocks<'_>) -> Option<std::result::Result<Val, String>> {
@@ -794,6 +805,8 @@ impl<'a> Context<'a> {
             keyed: vec![],
             guard_hooks: HashSet::new(),
             identity: None,
+            #[cfg(feature = "host")]
+            settings: Default::default(),
         };
         // Assign stable IDs before binding fields, defaults or signatures.
         // A record can mention a later declaration or an imported enum.
@@ -2110,6 +2123,8 @@ fn compile_with_root(
 ) -> Result<Compiled> {
     let arena = std::cell::OnceCell::new();
     let (wrapping, declared) = (std::cell::OnceCell::new(), std::cell::OnceCell::new());
+    #[cfg(feature = "host")]
+    let reading = std::cell::OnceCell::new();
     let mut cx = Context::new(modules, 0)?;
     let mut symbols = vec![];
     let mut types = vec![Value::Null; cx.program.rules.len()];
@@ -2300,6 +2315,14 @@ fn compile_with_root(
         .map_err(|e| in_module(&modules[*m], e))?;
     }
     cx.forget_opaque();
+    #[cfg(feature = "host")]
+    {
+        let built = cx.settings_functions()?;
+        for (at, (m, f)) in reading.get_or_init(|| built).iter().enumerate() {
+            cx.functions.push((*m, f));
+            cx.settings.blocks[at].reads = cx.functions.len();
+        }
+    }
     // A composed method that reads a field of a composing type fails on the
     // interface alone. Find those before any call is compiled.
     for (module, fid) in trait_methods(&cx) {
@@ -2344,7 +2367,15 @@ fn compile_with_root(
                 info.last_mut().unwrap()
             });
         }
-        if function.is_some() && c.cx.self_only.contains(&id) {
+        #[cfg(feature = "host")]
+        let reads = c.cx.settings.blocks.iter().position(|b| b.reads == id);
+        #[cfg(feature = "host")]
+        let reads = reads.filter(|_| function.is_some());
+        #[cfg(not(feature = "host"))]
+        let reads = None::<usize>;
+        if let Some(at) = reads {
+            c.read_settings(at)
+        } else if function.is_some() && c.cx.self_only.contains(&id) {
             Ok(())
         } else if let Some(f) = function {
             c.build_function(f)
@@ -2525,6 +2556,12 @@ impl Compiler<'_, '_> {
 
     // Only a script root gets an implicit call. Embedded exports and command
     // handlers supply their own root frames, and test files run selected cases.
+    /// Settings need the host, so no block ever has a function to read it.
+    #[cfg(not(feature = "host"))]
+    fn read_settings(&mut self, _: usize) -> Result<()> {
+        Ok(())
+    }
+
     fn script(&mut self, root: &Module) -> Result<()> {
         if let Some(&id) = self.cx.names[0].get("main")
             && !crate::modules::is_test_source(&root.path)
@@ -2538,6 +2575,8 @@ impl Compiler<'_, '_> {
             }
             self.cx.entry = Some(id);
         }
+        #[cfg(feature = "host")]
+        self.check_settings()?;
         self.statements(&root.stmts)?;
         if let Some(id) = self.cx.entry {
             let stmt = root
@@ -3514,6 +3553,21 @@ impl Compiler<'_, '_> {
     // Check map literals in source order, while their field expressions
     // still have types and spans. Only nonliteral maps need a whole-map check.
     fn expr_for(&mut self, e: &Expr, expected: &str) -> Result<String> {
+        // The settings library's own functions take the block, not its values.
+        #[cfg(feature = "host")]
+        if self.takes_settings(e, expected) {
+            if let E::Name(name) = &e.kind
+                && let Ok(bound) = self.find(name)
+            {
+                self.emit(Op::Load(bound.slot));
+                return Ok(bound.kind);
+            }
+            return self.expression(&Expr {
+                kind: E::Call(Box::new(e.clone()), vec![]),
+                start: e.start,
+                end: e.end,
+            });
+        }
         self.refuse_listed_member(e, expected)?;
         let named = self.id_entry(e, expected)?;
         let expected = named.as_deref().unwrap_or(expected);
@@ -4228,6 +4282,10 @@ impl Compiler<'_, '_> {
         if let Some(entry) = self.inline_constant(e) {
             return Ok(self.emit_constant(entry));
         }
+        #[cfg(feature = "host")]
+        if let Some(at) = self.settings_block(e) {
+            return Ok(self.settings_values(at));
+        }
         if let E::Route(..) = e.kind {
             return Err(err(
                 "KS_SYNTAX",
@@ -4634,7 +4692,12 @@ impl Compiler<'_, '_> {
                 if named && let Some(kind) = self.function_expression(e)? {
                     return Ok(kind);
                 }
+                #[cfg(feature = "host")]
+                let block = self.settings_block(v).is_some();
+                #[cfg(not(feature = "host"))]
+                let block = false;
                 let t = if let E::Name(local) = &v.kind
+                    && !block
                     && (self.find(local).is_ok() || !self.model_factory(local))
                 {
                     let field = self.at;
@@ -5032,6 +5095,9 @@ impl Compiler<'_, '_> {
                     self.emit(Op::String(key));
                     return Ok("string".into());
                 }
+                if let Some(kind) = self.settings_host(n, args, target)? {
+                    return Ok(kind);
+                }
                 // Public files are for the reviewed HTTP adapter alone, so
                 // there is no delegation name for them.
                 let adapter = self.cx.modules[self.module].http_adapter();
@@ -5095,6 +5161,14 @@ impl Compiler<'_, '_> {
                         ));
                     }
                 }
+                if n == "hostEnv"
+                    && let E::Str(name) = &args[0].value.kind
+                    && let Some(value) = self.set_variable(name)
+                {
+                    let key = self.key(&value);
+                    self.emit(Op::String(key));
+                    return Ok("string?".into());
+                }
                 for arg in args {
                     self.expr(&arg.value)?;
                 }
@@ -5156,6 +5230,8 @@ impl Compiler<'_, '_> {
             .get(name.as_str())
             .ok_or_else(|| self.unknown_call(owner, target, name, args))?;
         self.check_access(owner, id, span(target))?;
+        #[cfg(feature = "host")]
+        self.check_override(owner, name, args)?;
         if let Some(args) = self.index_values(owner, id, args)? {
             return self.bind_call(owner, id, &args, None);
         }

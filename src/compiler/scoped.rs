@@ -625,6 +625,9 @@ impl Compiler<'_, '_> {
         };
         let value = match default {
             Some(arg) if nullable && matches!(arg.value.kind, E::Null) => arg.value.clone(),
+            // Its block already held every default to its type.
+            #[cfg(feature = "host")]
+            Some(_) if self.cx.modules[owner].settings_library() => expr(E::Null),
             Some(arg) => {
                 self.cx
                     .check_constant(self.module, Some(plain), &arg.value)?;

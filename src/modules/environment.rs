@@ -1,0 +1,538 @@
+//! Which environment runs, and what it gives the application's settings. The
+//! CLI chooses it once. The compiler asks for the committed layers and hands
+//! the `.env` files to the running program: a built program has none.
+use super::{Module, Result, error, has_manifest, lock_exists, read};
+use serde_json::{Value, json};
+use std::{
+    cell::RefCell,
+    collections::BTreeMap,
+    env,
+    path::{Path, PathBuf},
+};
+
+type Lines = BTreeMap<String, String>;
+
+/// Profiles of the CLI itself. They stay valid names without a declaration.
+const PROFILES: [&str; 4] = ["prod", "dev", "local", "ci"];
+/// Never chosen without being named.
+const GUARDED: [&str; 2] = ["prod", "production"];
+/// Largest `.env` file.
+const MAX_FILE: u64 = 64 * 1024;
+
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) enum Mode {
+    /// Nothing runs: every environment is checked and no `.env` file is read.
+    #[default]
+    Check,
+    Run,
+    Build,
+    Test,
+}
+
+/// The environment one program runs in.
+#[derive(Clone, Default)]
+pub(crate) struct Chosen {
+    pub(crate) name: Option<String>,
+    /// A code: see `why`.
+    pub(crate) reason: &'static str,
+    /// The variables `env(set:)` gives.
+    pub(crate) set: Lines,
+    /// What `config({..})` gives.
+    pub(crate) config: Option<Value>,
+    /// The file `env(file:)` names instead of `.env.NAME`.
+    pub(crate) file: Option<String>,
+}
+
+#[derive(Default)]
+struct State {
+    mode: Mode,
+    asked: Option<(String, &'static str)>,
+    chosen: Option<(PathBuf, Chosen)>,
+    // Lines that cannot be read, by name, with their file and line number.
+    broken: BTreeMap<String, (String, usize)>,
+}
+
+thread_local! {
+    static STATE: RefCell<State> = RefCell::default();
+}
+
+/// Values of the application that are part of its source.
+pub(crate) struct Layer {
+    /// Shown to whoever asks where a value came from.
+    pub(crate) from: String,
+    /// Where the values sit in kscript.json, or nothing for `config({..})`.
+    pub(crate) pointer: Option<String>,
+    pub(crate) values: Value,
+}
+
+#[derive(Default)]
+pub(crate) struct Sources {
+    pub(crate) chosen: Chosen,
+    pub(crate) layers: Vec<Layer>,
+    /// Layers of environments that do not run now. They are checked too.
+    pub(crate) others: Vec<Layer>,
+}
+
+pub(crate) fn mode(mode: Mode) {
+    STATE.with_borrow_mut(|s| s.mode = mode);
+    if mode == Mode::Test {
+        crate::settings::testing();
+    }
+}
+
+/// A built program never reads a `.env` file.
+pub(crate) fn building() -> bool {
+    STATE.with_borrow(|s| s.mode == Mode::Build)
+}
+
+/// `launch` evaluated a declared run environment.
+pub(crate) fn decided(root: &Path, chosen: Chosen) {
+    STATE.with_borrow_mut(|s| s.chosen = Some((root.to_owned(), chosen)));
+}
+
+/// What a person reads about a reason code.
+fn why(reason: &str) -> &'static str {
+    match reason {
+        "flag" => "chosen with --env",
+        "variable" => "set in KSCRIPT_ENV",
+        "dotenv" => "set in .env",
+        "file" => "its .env file is here",
+        "default" => "marked default",
+        "test" => "kscript test",
+        _ => "the only one",
+    }
+}
+
+/// The chosen environment and the code of its reason.
+pub(crate) fn chosen() -> Option<(String, &'static str)> {
+    STATE.with_borrow(|s| {
+        let (_, chosen) = s.chosen.as_ref()?;
+        Some((chosen.name.clone()?, chosen.reason))
+    })
+}
+
+/// One line for a person, on standard error.
+pub(crate) fn announce() {
+    if let Some((name, reason)) = chosen() {
+        crate::runtime::report(format_args!("ENV {name} - {}", why(reason)));
+    }
+}
+
+fn valid(name: &str) -> bool {
+    name.len() <= 128 && name != "none" && super::identifier_part(name)
+}
+
+/// The `environments` of a kscript.json, checked.
+pub(super) fn declared(value: &Value) -> bool {
+    let Some(all) = value.as_object().filter(|m| m.len() <= 64) else {
+        return false;
+    };
+    let fields = |name: &String, value: &Value| {
+        value.as_object().is_some_and(|fields| {
+            fields.iter().all(|(key, value)| match key.as_str() {
+                "settings" => value.is_object(),
+                "port" => port(value),
+                // Nobody lands in production by leaving out a name.
+                "default" => value == true && !GUARDED.contains(&name.as_str()),
+                _ => false,
+            })
+        })
+    };
+    all.iter()
+        .all(|(name, value)| valid(name) && fields(name, value))
+        && all.values().filter(|v| v["default"] == true).count() <= 1
+}
+
+pub(super) fn port(value: &Value) -> bool {
+    value.as_u64().is_some_and(|p| (1..=65535).contains(&p))
+}
+
+/// A choice nobody can make for the reader, with the names to choose from.
+pub(super) fn undecided(names: &[String]) -> Value {
+    let mut found = error(
+        "KS_ENV_CHOICE",
+        &format!(
+            "More than one environment is possible: {}",
+            names.join(", ")
+        ),
+    );
+    found["names"] = json!(names);
+    found
+}
+
+fn unknown(name: &str, names: &[String]) -> Value {
+    let known = match names {
+        [] => "This project declares none".to_owned(),
+        _ => format!("Declared: {}", names.join(", ")),
+    };
+    let mut found = error(
+        "KS_ENVIRONMENT",
+        &format!("No environment is named {name}. {known}"),
+    );
+    found["names"] = json!(names);
+    found["help"] = json!(format!(
+        "Add it under environments in kscript.json, or write a .env.{name} file."
+    ));
+    found
+}
+
+fn names(manifest: Option<&Value>) -> Vec<String> {
+    let all = manifest.and_then(|m| m["environments"].as_object());
+    all.map(|m| m.keys().cloned().collect()).unwrap_or_default()
+}
+
+fn has_file(root: &Path, name: &str) -> Result<bool> {
+    lock_exists(&root.join(format!(".env.{name}")))
+}
+
+/// Take `--env NAME`, or a `KSCRIPT_ENV` that is not one of the CLI's own
+/// profiles, when the project knows that name. A profile's name also names the
+/// environment, and `main` goes on to apply the profile.
+pub(crate) fn ask(args: &mut Vec<String>, named: &mut bool) -> Result<()> {
+    if *named || STATE.with_borrow(|s| s.chosen.is_some() || s.asked.is_some()) {
+        return Ok(());
+    }
+    let ambient = env::var("KSCRIPT_ENV").ok();
+    let flag = args.iter().position(|s| s == "--env");
+    let (name, reason) = match flag.and_then(|at| args.get(at + 1)) {
+        Some(name) => (name.clone(), "flag"),
+        None if flag.is_some() => return Err(crate::usage()),
+        None => match &ambient {
+            Some(name) => (name.clone(), "variable"),
+            None => return Ok(()),
+        },
+    };
+    if !PROFILES.contains(&name.as_str()) {
+        let root = project(args.get(1).map(String::as_str))?;
+        let manifest = manifest(&root)?;
+        let names = names(manifest.as_ref());
+        if !valid(&name) || !names.contains(&name) && !has_file(&root, &name)? {
+            return Err(unknown(&name, &names));
+        }
+        // The shell of a production host cannot be talked into another one.
+        if ambient.as_deref() == Some("prod") {
+            return Ok(());
+        }
+        if let Some(at) = flag {
+            args.drain(at..at + 2);
+        }
+        *named = true;
+    }
+    STATE.with_borrow_mut(|s| s.asked = Some((name, reason)));
+    Ok(())
+}
+
+#[cfg(feature = "ide")]
+/// Take a name only kscript.json declares, for a project that also has launch
+/// setups. Says whether it did.
+pub(crate) fn plain(manifest: Option<&Value>, name: &str, reason: &'static str) -> bool {
+    let known = names(manifest).iter().any(|n| n == name);
+    if known {
+        STATE.with_borrow_mut(|s| s.asked = Some((name.to_owned(), reason)));
+    }
+    known
+}
+
+fn project(script: Option<&str>) -> Result<PathBuf> {
+    let file = script.filter(|s| s.ends_with(".kscript")).map(Path::new);
+    let dir = file
+        .and_then(Path::parent)
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    dir.canonicalize().map_err(|_| super::denied())
+}
+
+/// The checked manifest of a project folder, without loading its packages.
+fn manifest(root: &Path) -> Result<Option<Value>> {
+    if !has_manifest(root)? {
+        return Ok(None);
+    }
+    let app = super::Package::load(root.to_owned(), None, PathBuf::new())?;
+    Ok(app.manifest.as_deref().cloned())
+}
+
+/// Choose for a program that starts now, unless `launch` already did.
+pub(crate) fn start(script: &Path, manifest: Option<&Value>) -> Result<Chosen> {
+    let root = script.parent().unwrap_or(Path::new(".")).to_owned();
+    let (mode, asked, known) = STATE.with_borrow(|s| {
+        let known = s.chosen.as_ref().filter(|(at, _)| *at == root);
+        (s.mode, s.asked.clone(), known.map(|(_, c)| c.clone()))
+    });
+    if let Some(known) = known {
+        return Ok(known);
+    }
+    let (name, reason) = pick(&root, mode, asked, manifest)?;
+    let chosen = Chosen {
+        name,
+        reason,
+        ..Chosen::default()
+    };
+    if mode != Mode::Check {
+        decided(&root, chosen.clone());
+    }
+    Ok(chosen)
+}
+
+fn pick(
+    root: &Path,
+    mode: Mode,
+    asked: Option<(String, &'static str)>,
+    manifest: Option<&Value>,
+) -> Result<(Option<String>, &'static str)> {
+    if mode == Mode::Test {
+        return Ok((Some("test".into()), "test"));
+    }
+    if let Some((name, reason)) = asked {
+        return Ok((Some(name), reason));
+    }
+    // A build is for another machine, so files on this one decide nothing.
+    if mode != Mode::Run {
+        return Ok((None, "none"));
+    }
+    let names = names(manifest);
+    if let Some(name) = lines(root, ".env", &Lines::new())?.0.remove("KSCRIPT_ENV") {
+        let known = PROFILES.contains(&name.as_str()) || names.contains(&name);
+        if !valid(&name) || !known && !has_file(root, &name)? {
+            return Err(unknown(&name, &names));
+        }
+        return Ok((Some(name), "dotenv"));
+    }
+    let open: Vec<&String> = names
+        .iter()
+        .filter(|n| !GUARDED.contains(&n.as_str()))
+        .collect();
+    let mut here = vec![];
+    // Without a list, the file of one of the CLI's own names is enough.
+    let usual: Vec<String> = PROFILES[1..].iter().map(|n| (*n).to_owned()).collect();
+    let usual = usual.iter().filter(|_| names.is_empty());
+    for name in open.iter().copied().chain(usual) {
+        if has_file(root, name)? {
+            here.push(name.clone());
+        }
+    }
+    let marked = |n: &&String| manifest.is_some_and(|m| m["environments"][*n]["default"] == true);
+    Ok(match (here.as_slice(), open.iter().copied().find(marked)) {
+        ([name], _) => (Some(name.clone()), "file"),
+        (_, Some(name)) => (Some(name.clone()), "default"),
+        ([], None) => match open.as_slice() {
+            [name] if names.len() == 1 => (Some((*name).clone()), "sole"),
+            _ => (None, "none"),
+        },
+        (here, None) => return Err(undecided(here)),
+    })
+}
+
+/// Everything the settings of `entry` can come from besides the process and
+/// the default in the source. Hands the `.env` files to the running program.
+pub(crate) fn sources(entry: &Module) -> Result<Sources> {
+    let manifest = entry.manifest.as_deref();
+    let mode = STATE.with_borrow(|s| s.mode);
+    let chosen = start(&entry.path, manifest)?;
+    let root = entry.path.parent().unwrap_or(Path::new("."));
+    open(root, mode, &chosen)?;
+    let mut layers = vec![];
+    let mut others = vec![];
+    if let Some(values) = &chosen.config {
+        layers.push(Layer {
+            from: "config".into(),
+            pointer: None,
+            values: values.clone(),
+        });
+    }
+    let all = manifest.and_then(|m| m["environments"].as_object());
+    for (name, environment) in all.into_iter().flatten() {
+        let Some(values) = environment.get("settings") else {
+            continue;
+        };
+        let layer = Layer {
+            from: format!("kscript.json {name}"),
+            pointer: Some(format!("/environments/{name}/settings")),
+            values: values.clone(),
+        };
+        if chosen.name.as_ref() == Some(name) {
+            layers.push(layer);
+        } else {
+            others.push(layer);
+        }
+    }
+    if let Some(values) = manifest.and_then(|m| m.get("settings")) {
+        layers.push(Layer {
+            from: "kscript.json".into(),
+            pointer: Some("/settings".into()),
+            values: values.clone(),
+        });
+    }
+    Ok(Sources {
+        chosen,
+        layers,
+        others,
+    })
+}
+
+fn open(root: &Path, mode: Mode, chosen: &Chosen) -> Result<()> {
+    let mut files: Vec<String> = vec![];
+    if matches!(mode, Mode::Run | Mode::Test) {
+        if let Some(name) = &chosen.name {
+            files.push(chosen.file.clone().unwrap_or(format!(".env.{name}")));
+        }
+        // A test never depends on what one developer keeps for themselves.
+        if mode == Mode::Run {
+            files.push(".env".into());
+        }
+    }
+    let (mut read, mut broken, mut below) = (vec![], BTreeMap::new(), Lines::new());
+    for file in files.into_iter().rev() {
+        let (lines, bad) = lines(root, &file, &below)?;
+        // What the nearer file says of a name replaces what this one could not.
+        broken.retain(|name, _| !lines.contains_key(name));
+        broken.extend(bad.into_iter().map(|(name, at)| (name, (file.clone(), at))));
+        below.extend(lines.iter().map(|(k, v)| (k.clone(), v.clone())));
+        read.insert(0, (file, lines));
+    }
+    STATE.with_borrow_mut(|s| s.broken = broken);
+    crate::settings::files(read);
+    Ok(())
+}
+
+/// The file and line of a declared variable that could not be read.
+pub(crate) fn unreadable(name: &str) -> Option<(String, usize)> {
+    STATE.with_borrow(|s| s.broken.get(name).cloned())
+}
+
+#[cfg(feature = "ide")]
+/// A digest of every local file the settings can come from, so that a site
+/// notices a change. Never written anywhere.
+pub(crate) fn stamp(entry: &Module) -> String {
+    let root = entry.path.parent().unwrap_or(Path::new("."));
+    let mut text = String::new();
+    let named = STATE.with_borrow(|s| {
+        let (_, chosen) = s.chosen.as_ref()?;
+        let file = |name: &String| format!(".env.{name}");
+        chosen.file.clone().or(chosen.name.as_ref().map(file))
+    });
+    for file in named.into_iter().chain([".env".to_owned()]) {
+        if let Ok(true) = lock_exists(&root.join(&file))
+            && let Ok(found) = read(&root.join(&file), &mut { MAX_FILE })
+        {
+            text += &found;
+        }
+        text.push('\0');
+    }
+    super::digest(&text)
+}
+
+type Broken = Vec<(String, usize)>;
+
+/// Read one `.env` file of the project. `below` holds the names a `${NAME}`
+/// may take from the file this one overlays. The shell is never asked.
+pub(super) fn lines(root: &Path, file: &str, below: &Lines) -> Result<(Lines, Broken)> {
+    let path = root.join(file);
+    if !lock_exists(&path)? {
+        return Ok(Default::default());
+    }
+    let text = read(&path, &mut { MAX_FILE }).map_err(|mut e| {
+        e["file"] = json!(file);
+        e
+    })?;
+    Ok(parse(&text, below))
+}
+
+fn parse(text: &str, below: &Lines) -> (Lines, Broken) {
+    let mut found = Lines::new();
+    let mut broken = Broken::new();
+    for (index, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
+        let line = line.trim();
+        let line = line.strip_prefix("export ").unwrap_or(line);
+        if line.starts_with('#') {
+            continue;
+        }
+        let Some((key, raw)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        let known = |name: &str| found.get(name).or_else(|| below.get(name)).cloned();
+        match value(raw.trim(), &known).filter(|v| v.len() <= crate::settings::MAX_VALUE) {
+            Some(value) => {
+                broken.retain(|(name, _)| name != key);
+                found.insert(key.into(), value);
+            }
+            None => {
+                found.remove(key);
+                broken.push((key.into(), index + 1));
+            }
+        }
+    }
+    (found, broken)
+}
+
+/// One value: plain, 'as written' or "with \n and ${NAME}".
+fn value(raw: &str, known: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    let after = |rest: &str| {
+        let rest = rest.trim_start();
+        rest.is_empty() || rest.starts_with('#')
+    };
+    if let Some(rest) = raw.strip_prefix('\'') {
+        let (value, rest) = rest.split_once('\'')?;
+        return after(rest).then(|| value.to_owned());
+    }
+    let quoted = raw.strip_prefix('"');
+    let mut out = String::new();
+    let mut rest = quoted.unwrap_or(raw);
+    let mut gap = true;
+    loop {
+        let Some(c) = rest.chars().next() else {
+            return quoted.is_none().then(|| out.trim_end().to_owned());
+        };
+        if let Some(name) = rest.strip_prefix("${") {
+            let (name, tail) = name.split_once('}')?;
+            out += &known(name)?;
+            rest = tail;
+            gap = false;
+            continue;
+        }
+        rest = &rest[c.len_utf8()..];
+        match c {
+            '"' if quoted.is_some() => return after(rest).then_some(out),
+            '\\' if quoted.is_some() => {
+                let next = rest.chars().next()?;
+                rest = &rest[next.len_utf8()..];
+                match next {
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    't' => out.push('\t'),
+                    '"' | '\\' | '$' => out.push(next),
+                    _ => out.extend(['\\', next]),
+                }
+            }
+            // A comment needs a space before it: `a#b` is a value.
+            '#' if quoted.is_none() && gap => return Some(out.trim_end().to_owned()),
+            _ => out.push(c),
+        }
+        gap = c.is_whitespace();
+    }
+}
+
+#[test]
+fn a_dotenv_file_is_data_and_never_reaches_the_shell() {
+    let below = Lines::from([("HOST".to_owned(), "db.test".to_owned())]);
+    let text = "\u{feff}# note\nexport A=one\nB = 'two # ${A}'\nC=\"x\\ny\" # note\nD=${A}-${HOST}\n\
+        E=a#b\nF=plain # note\nG=${PATH}\nH=\"open\nI=\nno line\nJ='a' b\nJ=later\nK=#none\n";
+    let (found, broken) = parse(text, &below);
+    let expected = [
+        ("A", "one"),
+        ("B", "two # ${A}"),
+        ("C", "x\ny"),
+        ("D", "one-db.test"),
+        ("E", "a#b"),
+        ("F", "plain"),
+        ("I", ""),
+        ("J", "later"),
+        ("K", ""),
+    ];
+    let found: Vec<_> = found
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    assert_eq!(found, expected);
+    assert_eq!(broken, [("G".to_owned(), 8), ("H".to_owned(), 9)]);
+}

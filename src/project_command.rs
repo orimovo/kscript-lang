@@ -554,11 +554,13 @@ pub(crate) fn launch(
     if args.iter().filter(|s| *s == "--env").count() > 1 {
         return Err(crate::usage());
     }
+    let mut reason = "flag";
     let requested = if let Some(pos) = args.iter().position(|s| s == "--env") {
         let name = args.get(pos + 1).ok_or_else(crate::usage)?.clone();
         args.drain(pos..pos + 2);
         Some(name)
     } else {
+        reason = "variable";
         env::var("KSCRIPT_ENV").ok()
     };
     let one_off = args.get(1).is_some_and(|s| !s.starts_with('-'));
@@ -571,13 +573,28 @@ pub(crate) fn launch(
         return Ok(Some(registry.list("run")));
     }
     let mut selected = requested;
+    let mut base = environment::lines(&app.root, ".env", &BTreeMap::new())?.0;
     if selected.is_none() {
-        selected = dotenv(&app.root, ".env")?.remove("KSCRIPT_ENV");
+        reason = "dotenv";
+        selected = base.remove("KSCRIPT_ENV");
     }
     if selected.is_none() {
+        reason = "file";
         selected = registry.dotenv_target()?;
     }
+    // A name of kscript.json that has no launch setup of its own.
+    if let Some(name) = &selected
+        && !registry.targets.contains_key(name)
+        && environment::plain(app.manifest.as_deref(), name, reason)
+    {
+        return Ok(None);
+    }
     let (name, target) = registry.select(selected.as_deref(), "--env")?;
+    if selected.is_none() {
+        reason = registry.reason(target);
+    }
+    // A build is for another machine: only a named environment goes into it.
+    let baked = args[0] != "build" || matches!(reason, "flag" | "variable");
     if target.provider != "kscript/run" {
         return Err(error("KS_COMMAND_TARGET", "Select a named run environment"));
     }
@@ -618,7 +635,41 @@ pub(crate) fn launch(
     {
         return Err(invalid());
     }
+    let set = setup["variables"].as_object().ok_or_else(invalid)?;
+    let set = set
+        .iter()
+        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())));
+    let file = setup["envFile"].as_str().ok_or_else(invalid)?;
+    if !file.is_empty() && (!file.starts_with(".env") || !local_path(file) || file.contains('/')) {
+        return Err(invalid());
+    }
+    let config = setup.get("overrides").filter(|v| v.is_object());
+    environment::decided(
+        &app.root,
+        if baked {
+            environment::Chosen {
+                name: Some(name.to_owned()),
+                reason,
+                set: set.collect(),
+                config: config.cloned(),
+                file: (!file.is_empty()).then(|| file.to_owned()),
+            }
+        } else {
+            environment::Chosen {
+                reason: "none",
+                ..Default::default()
+            }
+        },
+    );
     if preview {
+        // What the plan sets is held to the settings the application declares.
+        if !entry.is_empty()
+            && let Ok(graph) = load(&resolve_path(&app, &app.root, entry, false)?, false)
+            && let Err(e) = compiler::compile(&graph)
+            && e["code"] == "KS_SETTING"
+        {
+            return Err(e);
+        }
         let services = setup["services"].as_object().ok_or_else(invalid)?;
         let mut keys = BTreeSet::new();
         for spec in services.values() {
@@ -645,7 +696,7 @@ pub(crate) fn launch(
             );
         }
         return Ok(Some(json!({
-            "name":name,"entry":entry,"kind":setup["kind"],"runtime":setup["runtime"],
+            "name":name,"reason":reason,"entry":entry,"kind":setup["kind"],"runtime":setup["runtime"],
             "port":setup["port"],"providers":setup["providers"],"required":keys,
             "reload":setup["reload"],"before":before,"after":after,"passEnv":pass,
             "services":services.keys().collect::<Vec<_>>()
@@ -660,16 +711,9 @@ pub(crate) fn launch(
             "Use deploy with an explicit executable grant for container plans",
         ));
     }
-    let file = setup["envFile"].as_str().ok_or_else(invalid)?;
-    if !file.is_empty() && (!file.starts_with(".env") || !local_path(file) || file.contains('/')) {
-        return Err(invalid());
-    }
     let default_file = format!(".env.{name}");
-    let values = dotenv(
-        &app.root,
-        if file.is_empty() { &default_file } else { file },
-    )?;
-    let base = dotenv(&app.root, ".env")?;
+    let file = if file.is_empty() { &default_file } else { file };
+    let values = environment::lines(&app.root, file, &base)?.0;
     for item in required {
         let key = item.as_str().ok_or_else(invalid)?;
         if setup["variables"][key].as_str().is_none_or(str::is_empty)
@@ -715,24 +759,4 @@ pub(crate) fn launch(
         }
     }
     Ok(None)
-}
-
-// Only inspect project-local data. Never evaluate shell syntax or publish
-// the values to the process environment or the plan preview.
-#[cfg(feature = "host")]
-fn dotenv(root: &Path, file: &str) -> Result<BTreeMap<String, String>> {
-    let path = root.join(file);
-    let mut values = BTreeMap::new();
-    if lock_exists(&path)? {
-        let mut budget = 65536;
-        for line in read(&path, &mut budget)?.lines() {
-            if let Some((key, value)) = line.trim().split_once('=') {
-                values.insert(
-                    key.trim().to_owned(),
-                    value.trim().trim_matches(['\'', '"']).to_owned(),
-                );
-            }
-        }
-    }
-    Ok(values)
 }

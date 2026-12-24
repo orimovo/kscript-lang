@@ -17,7 +17,7 @@ pub(super) struct Registry<'a> {
     app: &'a Package,
     specs: &'a BTreeMap<String, Value>,
     graphs: Vec<Vec<Module>>,
-    targets: BTreeMap<String, Target>,
+    pub(super) targets: BTreeMap<String, Target>,
     legacy: Option<Target>,
 }
 
@@ -342,10 +342,12 @@ impl<'a> Registry<'a> {
             return Ok((
                 name,
                 self.targets.get(name).ok_or_else(|| {
-                    error(
+                    let mut unknown = error(
                         "KS_COMMAND_TARGET",
                         "Unknown target. Use --list to see registered targets.",
-                    )
+                    );
+                    unknown["names"] = json!(self.targets.keys().collect::<Vec<_>>());
+                    unknown
                 })?,
             ));
         }
@@ -357,10 +359,12 @@ impl<'a> Registry<'a> {
             return Ok((name, t));
         }
         if self.targets.len() != 1 {
-            return Err(error(
+            let mut unclear = error(
                 "KS_COMMAND_AMBIGUOUS",
                 &format!("Choose a target with {option} NAME or inspect --list"),
-            ));
+            );
+            unclear["names"] = json!(self.targets.keys().collect::<Vec<_>>());
+            return Err(unclear);
         }
         let (name, t) = self.targets.first_key_value().unwrap();
         Ok((name, t))
@@ -373,6 +377,15 @@ impl<'a> Registry<'a> {
         plan()
     }
 
+    /// Why `select` chose a target nobody named.
+    #[cfg(feature = "host")]
+    pub(super) fn reason(&self, target: &Target) -> &'static str {
+        match self.builder(target) {
+            Some((_, b)) if b.default => "default",
+            _ => "sole",
+        }
+    }
+
     #[cfg(feature = "host")]
     pub(super) fn dotenv_target(&self) -> Result<Option<String>> {
         let mut matched = Vec::new();
@@ -383,6 +396,7 @@ impl<'a> Registry<'a> {
                 matched.push((name, b.default));
             }
         }
+        let here: Vec<String> = matched.iter().map(|(name, _)| (*name).clone()).collect();
         match matched.as_slice() {
             [] => Ok(None),
             [(name, _)] => Ok(Some((*name).clone())),
@@ -390,7 +404,7 @@ impl<'a> Registry<'a> {
                 .into_iter()
                 .find(|(_, default)| *default)
                 .map(|(name, _)| Some(name.clone()))
-                .ok_or_else(conflict),
+                .ok_or_else(|| environment::undecided(&here)),
         }
     }
 
@@ -474,7 +488,7 @@ impl<'a> Registry<'a> {
                 for (alias, id) in &m.imports {
                     imports.insert(alias, relative(&graph[*id].path)?);
                 }
-                let pin = json!({"sha256":digest(&m.source),"manifest":m.manifest.as_deref(),"imports":imports});
+                let pin = json!({"sha256":digest(&m.source),"manifest":m.pinned_manifest(),"imports":imports});
                 if files
                     .insert(name, pin.clone())
                     .is_some_and(|prev| prev != pin)

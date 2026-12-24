@@ -106,7 +106,7 @@ fn examples(
             .and_then(|graph| {
                 modules::lock_if_present(&graph)?;
                 let code = compiler::compile(&graph)?;
-                crate::slots::clear();
+                forget();
                 code.program.run().map_err(|fault| code.diagnostic(fault))
             })
             .map_err(|mut e| {
@@ -116,6 +116,13 @@ fn examples(
         report(&name, outcome);
     }
     Ok(())
+}
+
+/// No case sees what another one kept or set.
+fn forget() {
+    crate::slots::clear();
+    #[cfg(feature = "host")]
+    crate::settings::clear();
 }
 
 fn suite(
@@ -143,7 +150,7 @@ fn suite(
     }
     let run = |graph: &[modules::Module]| {
         let code = compiler::compile(graph)?;
-        crate::slots::clear();
+        forget();
         code.program.run().map_err(|fault| code.diagnostic(fault))
     };
     if cases.is_empty() {

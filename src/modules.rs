@@ -16,8 +16,13 @@ use std::{
 };
 
 #[cfg(feature = "host")]
+pub(crate) mod environment;
+#[cfg(feature = "host")]
 mod grants;
 pub(crate) mod index;
+mod manifest;
+#[cfg(feature = "host")]
+pub(crate) use manifest::nearest;
 mod named;
 #[cfg(feature = "host")]
 use grants::Grants;
@@ -87,6 +92,53 @@ impl Module {
         digest(&format!("{source} {}", manifest.unwrap_or_default()))
     }
 
+    /// What a lock records of the manifest. Its digest covers the settings, so
+    /// no lock repeats a value.
+    fn pinned_manifest(&self) -> Option<Value> {
+        let mut manifest = self.manifest.as_deref()?.clone();
+        if let Some(fields) = manifest.as_object_mut() {
+            for key in ["settings", "environments", "port"] {
+                fields.remove(key);
+            }
+        }
+        Some(manifest)
+    }
+
+    /// Choose the environment this program runs in, when the project has any.
+    #[cfg(feature = "host")]
+    pub(crate) fn start_environment(&self) -> Result<()> {
+        let manifest = self.manifest.as_deref();
+        if manifest.is_some_and(|m| m.get("environments").is_some()) {
+            environment::start(&self.path, manifest)?;
+        }
+        Ok(())
+    }
+
+    /// Say where in kscript.json, or in the launch setup, a setting is wrong.
+    #[cfg(feature = "host")]
+    pub(crate) fn in_manifest(&self, mut found: Value, layer: Option<&str>) -> Value {
+        let path = self.path.with_file_name(MANIFEST);
+        let Some(layer) = layer else {
+            return at(found, &path.with_file_name("environments.kscript"), None);
+        };
+        let key = found["key"].as_str().unwrap_or_default();
+        let pointer = format!("{layer}{key}");
+        if let Ok(text) = read(&path, &mut (64 * 1024)) {
+            let value = found["reason"] != "unknownKey";
+            found = manifest::locate(found, &text, &pointer, value);
+        }
+        found["file"] = json!(path.to_string_lossy());
+        found
+    }
+
+    /// The port kscript.json gives the chosen environment, or the project.
+    #[cfg(feature = "host")]
+    pub(crate) fn port(&self, environment: Option<&str>) -> Option<u64> {
+        let manifest = self.manifest.as_ref()?;
+        let own = environment.and_then(|name| manifest["environments"][name]["port"].as_u64());
+        own.or_else(|| manifest["port"].as_u64())
+    }
+
     /// The application's own file, not a package's.
     pub(crate) fn is_local(&self) -> bool {
         self.local
@@ -148,6 +200,17 @@ impl Module {
                 .manifest
                 .as_ref()
                 .is_some_and(|m| m["name"] == "kscript/http")
+    }
+
+    /// The one library that reads the application's settings, or a package the
+    /// application delegates `settings` to.
+    pub(crate) fn settings_library(&self) -> bool {
+        self.grants.settings()
+            || self
+                .manifest
+                .as_ref()
+                .is_some_and(|m| m["name"] == "kscript/settings")
+                && self.host_adapter()
     }
 
     pub(crate) fn host_adapter(&self) -> bool {
@@ -1153,8 +1216,8 @@ fn package_digest(entry: &str, parts: &[String]) -> String {
 }
 
 impl Package {
-    fn load(root: PathBuf, expected: Option<&str>, entry: PathBuf) -> Result<Self> {
-        let mut package = Self {
+    fn empty(root: PathBuf, entry: PathBuf) -> Self {
+        Self {
             manifest: None,
             name: None,
             root,
@@ -1165,7 +1228,11 @@ impl Package {
             paths: BTreeMap::new(),
             folders: Vec::new(),
             parts: Vec::new(),
-        };
+        }
+    }
+
+    fn load(root: PathBuf, expected: Option<&str>, entry: PathBuf) -> Result<Self> {
+        let mut package = Self::empty(root, entry);
         if expected.is_none() {
             // The user-wide installation can be absent. Never follow a link
             // in place of the project directory to read or publish a selection.
@@ -1182,6 +1249,16 @@ impl Package {
         let text = read(&path, &mut (64 * 1024)).map_err(|e| at(e, &path, None))?;
         package
             .validate(&text, expected)
+            .map_err(|e| match e.get("start") {
+                None if e["code"] == "KS_MANIFEST" && e.get("reason").is_none() => {
+                    let check = |text: &str| {
+                        let mut again = Self::empty(package.root.clone(), package.entry.clone());
+                        again.validate(text, expected)
+                    };
+                    manifest::explain(&text, expected.is_some(), check)
+                }
+                _ => e,
+            })
             .map_err(|e| at(e, &path, None))?;
         Ok(package)
     }
@@ -1214,11 +1291,15 @@ impl Package {
                         | "capabilities"
                         | "commands"
                         | "http"
+                        | "settings"
+                        | "environments"
                         | "kscript"
                 )
             })
             || member_count(text) != member_count(&data.to_string())
-            || (!cfg!(feature = "host") && fields.contains_key("http"))
+            || ["http", "settings", "environments"]
+                .iter()
+                .any(|k| fields.contains_key(*k) && (!cfg!(feature = "host") || expected.is_some()))
             || (expected.is_some() && fields.contains_key("devDependencies"))
             || fields.get("capabilities").is_some_and(|v| v != &json!([]))
         {
@@ -1310,11 +1391,32 @@ impl Package {
         #[cfg(feature = "host")]
         if let Some(policy) = fields.get("http") {
             // Only the root application may loosen HTTP policy. A dependency
-            // manifest that declares it is refused, never ignored.
-            if expected.is_some() || !http_policy(policy) {
+            // manifest that declares it is refused above, never ignored.
+            let mut policy = policy.clone();
+            if let Some(port) = policy.as_object_mut().and_then(|p| p.remove("port")) {
+                if !environment::port(&port) {
+                    return Err(manifest_error());
+                }
+                info["port"] = port;
+            }
+            if !http_policy(&policy) {
                 return Err(manifest_error());
             }
-            info["httpPolicy"] = policy.clone();
+            if policy.as_object().is_some_and(|p| !p.is_empty()) || info.get("port").is_none() {
+                info["httpPolicy"] = policy;
+            }
+        }
+        #[cfg(feature = "host")]
+        for (key, valid) in [
+            ("settings", Value::is_object as fn(&Value) -> bool),
+            ("environments", environment::declared),
+        ] {
+            if let Some(value) = fields.get(key) {
+                if !valid(value) {
+                    return Err(manifest_error());
+                }
+                info[key] = value.clone();
+            }
         }
         self.manifest = Some(Rc::new(info));
         if expected.is_some() || fields.contains_key("version") {
@@ -5450,7 +5552,7 @@ fn lock_data(modules: &[Module]) -> Result<(Value, BTreeSet<String>)> {
         if m.local && i != 0 && edges.is_empty() {
             continue;
         }
-        let mut file = json!({"imports":edges,"manifest":m.manifest.as_deref()});
+        let mut file = json!({"imports":edges,"manifest":m.pinned_manifest()});
         if !m.local {
             file["sha256"] = json!(digest(&m.source));
         }
@@ -5463,6 +5565,13 @@ fn lock_data(modules: &[Module]) -> Result<(Value, BTreeSet<String>)> {
     let mut data = json!({"schemaVersion":1,"entry":relative(&modules[0].path)?,"files":files});
     if modules[0].dev {
         data["environment"] = json!("dev");
+    }
+    #[cfg(feature = "host")]
+    {
+        let settings = crate::compiler::settings_lock(modules)?;
+        if !settings.is_null() {
+            data["settings"] = settings;
+        }
     }
     Ok((data, local))
 }
@@ -5599,6 +5708,24 @@ pub fn lock_auto(modules: &[Module], locked: bool) -> Result<Value> {
         return lock(modules, false, true);
     }
     lock_covers(modules, false, true)
+}
+
+/// The lock of a program that differs from `before` in the text of its
+/// kscript.json alone, such as a setting. A reload goes on with it. The lock on
+/// disk is refreshed at the next start.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn only_settings(modules: &[Module], before: &Value) -> Option<Value> {
+    let (fresh, _) = lock_data(modules).ok()?;
+    let entry = fresh["entry"].as_str()?.to_owned();
+    let without = |lock: &Value| {
+        let mut lock = lock.clone();
+        if let Some(lock) = lock.as_object_mut() {
+            lock.remove("settings");
+        }
+        lock["files"][&entry]["manifest"]["sha256"] = Value::Null;
+        lock
+    };
+    (without(&fresh) == without(before)).then_some(fresh)
 }
 
 /// Checks the lock beside the program. A lock records one program. Another
