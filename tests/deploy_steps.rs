@@ -1,5 +1,6 @@
 //! A deployment plan with several steps, run against disposable executables.
 #![cfg(all(feature = "host", feature = "ide"))]
+use crate::support;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -87,7 +88,7 @@ impl Project {
         .unwrap();
         fs::create_dir(p.0.join("bin")).unwrap();
         for program in ["builder", "remote"] {
-            fs::copy(fake(), p.exe(program)).unwrap();
+            support::copy_program(fake(), p.exe(program));
         }
         p.reply(p.run(&["lib", "add", "./planner"], &[]));
         p
@@ -222,7 +223,7 @@ fn a_missing_grant_or_value_for_any_step_starts_none() {
     let mut hostile = VALUES;
     hostile[1].1 = "../../other";
     assert_eq!(p.deploy(&both, &NAMES, &hostile), "KS_GRANT");
-    fs::copy(fake(), p.exe("extra")).unwrap();
+    support::copy_program(fake(), p.exe("extra"));
     assert_eq!(
         p.deploy(&["builder", "remote", "extra"], &NAMES, &VALUES),
         "KS_GRANT"
