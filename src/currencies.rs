@@ -15,15 +15,7 @@ const CODES: &[u8] = b"\
 
 /// How many decimals `code` has, or `None` for a code that is no currency.
 pub fn decimals(code: &str) -> Option<u32> {
-    let (mut low, mut high) = (0, CODES.len() / 4);
-    while low < high {
-        let middle = (low + high) / 2;
-        let entry = &CODES[middle * 4..][..4];
-        match entry[..3].cmp(code.as_bytes()) {
-            std::cmp::Ordering::Less => low = middle + 1,
-            std::cmp::Ordering::Greater => high = middle,
-            std::cmp::Ordering::Equal => return Some(u32::from(entry[3] - b'0')),
-        }
-    }
-    None
+    let (codes, _) = CODES.as_chunks::<4>();
+    let at = codes.binary_search_by(|entry| entry[..3].cmp(code.as_bytes()));
+    codes.get(at.ok()?).map(|entry| u32::from(entry[3] & 15))
 }

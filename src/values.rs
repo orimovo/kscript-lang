@@ -1279,9 +1279,9 @@ impl Val {
                 )));
             }
             // An arm with a range never takes what is not a number.
-            "#>=" | "#<" | "#<=" => {
+            _ if op.starts_with('#') => {
                 return match self {
-                    Int(_) | Float(_) => self.order(&op[1..], right),
+                    Int(_) | Float(_) => self.order(op.trim_start_matches('#'), right),
                     _ => Ok(Bool(false)),
                 };
             }

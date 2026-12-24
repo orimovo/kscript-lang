@@ -108,6 +108,9 @@ impl Rule {
 
     /// Runs the function of `tidy` or `check`, if there is one.
     fn vet(&self, mark: char, value: &Val) -> Result<Option<Val>, String> {
+        if !crate::vetting::VETS {
+            return Ok(None);
+        }
         let id = self.checks.iter().find_map(|term| term.strip_prefix(mark));
         match id.and_then(|id| id.parse().ok()) {
             Some(id) => crate::vetting::call(id, value.clone()).map(Some),
@@ -123,7 +126,8 @@ impl Rule {
             said: None,
         };
         let fails = |rule: &'static str| {
-            let said = self.checks.iter().find_map(|term| {
+            let mut terms = self.checks.iter().filter(|_| crate::vetting::SAYS);
+            let said = terms.find_map(|term| {
                 let (name, text) = term.strip_prefix('"')?.split_once('=')?;
                 (name == rule).then(|| text.to_owned())
             });

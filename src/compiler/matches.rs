@@ -75,12 +75,24 @@ fn numbers(pattern: &Expr) -> Option<(i128, i128)> {
     }
 }
 
+/// The type of several results: one that all have, or `any`.
+#[derive(Default)]
+struct Kinds(Option<String>);
+
+impl Kinds {
+    fn push(&mut self, kind: String) {
+        if self.0.get_or_insert_with(|| kind.clone()) != &kind {
+            self.0 = Some("any".into());
+        }
+    }
+}
+
 /// What the arms of one match share.
 pub(super) struct Arms {
     entry: Facts,
     /// What holds after every arm that goes on.
     after: Option<Facts>,
-    kinds: Vec<String>,
+    kinds: Kinds,
     pub(super) done: Vec<usize>,
     alone: bool,
     direct: bool,
@@ -91,7 +103,7 @@ impl Compiler<'_, '_> {
         Arms {
             entry: self.facts.clone(),
             after: None,
-            kinds: vec![],
+            kinds: Kinds::default(),
             done: vec![],
             alone,
             direct: alone || self.direct == node(e),
@@ -129,17 +141,15 @@ impl Compiler<'_, '_> {
     }
 
     /// The type of the whole match. Plain values stay untyped unless `typed`.
-    pub(super) fn arms_end(&mut self, mut arms: Arms, slot: usize, typed: bool) -> String {
+    pub(super) fn arms_end(&mut self, arms: Arms, slot: usize, typed: bool) -> String {
         for jump in arms.done {
             self.patch(jump);
         }
         self.facts = arms.after.unwrap_or(arms.entry);
         self.clear_from(slot);
         self.live = slot;
-        match arms.kinds.windows(2).all(|pair| pair[0] == pair[1]) {
-            true if typed && !arms.kinds.is_empty() => arms.kinds.remove(0),
-            _ => "any".into(),
-        }
+        let kind = arms.kinds.0.filter(|_| typed);
+        kind.unwrap_or_else(|| "any".into())
     }
 
     /// Statements whose last line is the value. Null when no path reaches
@@ -191,7 +201,7 @@ impl Compiler<'_, '_> {
             }
             S::If(branches, no) if !no.is_empty() => {
                 let mut ends = vec![];
-                let mut kinds = vec![];
+                let mut kinds = Kinds::default();
                 let mut after = None;
                 for (test, yes) in branches {
                     let mark = self.assigned.len();
@@ -219,10 +229,7 @@ impl Compiler<'_, '_> {
                 if let Some(after) = after {
                     self.facts = after;
                 }
-                let same = kinds.windows(2).all(|pair| pair[0] == pair[1]);
-                kinds
-                    .pop()
-                    .map(|kind| if same { kind } else { "any".into() })
+                kinds.0
             }
             _ if exits(body) => {
                 self.statements(std::slice::from_ref(last))?;

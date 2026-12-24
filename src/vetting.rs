@@ -9,6 +9,11 @@ use std::{
     rc::Rc,
 };
 
+/// A built program leaves out what none of its types has: functions, and
+/// messages of their rules.
+pub const VETS: bool = true;
+pub const SAYS: bool = true;
+
 /// The steps of one call: far more than looking at one value takes.
 pub const STEPS: usize = 100_000;
 /// How deep the values that these functions check themselves may lie.

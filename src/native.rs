@@ -278,7 +278,16 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             }"#
         }
     };
-    writeln!(source, "mod vetting {{\n{vetting}\n}}").unwrap();
+    let says = program
+        .rules
+        .iter()
+        .any(|rule| rule.base != "map" && rule.checks.iter().any(|term| term.starts_with('"')));
+    writeln!(
+        source,
+        "mod vetting {{\npub const VETS: bool = {};\npub const SAYS: bool = {says};\n{vetting}\n}}",
+        !vetted.is_empty()
+    )
+    .unwrap();
     for (name, code) in [
         ("memory", runtime_source(memory)),
         ("domain", domain),

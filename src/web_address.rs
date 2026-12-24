@@ -245,25 +245,28 @@ impl Url {
 
     /// A name that is there more than once has a list of its values.
     fn query(&self) -> BTreeMap<String, Val> {
-        let mut all: BTreeMap<String, Vec<Val>> = BTreeMap::new();
+        let mut all: BTreeMap<String, Val> = BTreeMap::new();
         for pair in self.pairs() {
             let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
             let value = Str(decode(value).as_str().into());
-            all.entry(decode(name)).or_default().push(value);
+            match all.get_mut(&decode(name)) {
+                Some(List(values)) => values.make_mut().push(value),
+                Some(first) => *first = List(Shared::new(vec![first.clone(), value])),
+                None => {
+                    all.insert(decode(name), value);
+                }
+            }
         }
-        let one = |mut values: Vec<Val>| match values.len() {
-            1 => values.remove(0),
-            _ => List(Shared::new(values)),
-        };
-        all.into_iter().map(|(k, v)| (k, one(v))).collect()
+        all
     }
 
     /// The query with `changes` made to it: another value, or none.
     fn asking(&self, changes: &BTreeMap<String, Val>) -> Result<String, String> {
         let named = |pair: &&str| decode(pair.split('=').next().unwrap_or(pair));
-        let mut kept: Vec<String> = Vec::new();
+        let mut kept = String::new();
         for pair in self.pairs().filter(|p| !changes.contains_key(&named(p))) {
-            kept.push(pair.to_owned());
+            kept.push_str(pair);
+            kept.push('&');
         }
         for (name, value) in changes {
             let values: &[Val] = match value {
@@ -278,14 +281,14 @@ impl Url {
                 ) {
                     return Err("KS_TYPE".into());
                 }
-                let mut pair = String::new();
-                encode(name, &mut pair);
-                pair.push('=');
-                encode(&value.checked_text()?, &mut pair);
-                kept.push(pair);
+                encode(name, &mut kept);
+                kept.push('=');
+                encode(&value.checked_text()?, &mut kept);
+                kept.push('&');
             }
         }
-        Ok(kept.join("&"))
+        kept.pop();
+        Ok(kept)
     }
 
     /// `with(path:, query:, fragment:)`, which the compiler makes one map.
