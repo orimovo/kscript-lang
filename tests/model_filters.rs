@@ -262,6 +262,25 @@ echo Entry->create(raw({{title: \"c\"}})) catch Type => err.code"
 }
 
 #[test]
+fn a_verb_without_its_import_names_the_library() {
+    let p = project();
+    p.put(
+        "safes.kscript",
+        "import \"./orm.kscript\" as orm\nexport orm Safe { id: orm.Id }\n",
+    );
+    // `Project::main` imports the library, so write the file as it is.
+    p.put(
+        "main.kscript",
+        "import \"./safes.kscript\" as safes\necho safes.Safe()->where(id: 1)\n",
+    );
+    let (status, data) = p.invoke(&["check", "main.kscript"]);
+    assert_eq!(status, Some(3), "{data}");
+    let error = &data["diagnostics"][0];
+    assert_eq!(error["code"], "KS_METHOD", "{data}");
+    assert_eq!(error["import"], "orm.kscript", "{data}");
+}
+
+#[test]
 fn a_model_takes_rules_between_its_fields() {
     let p = project();
     let model = "enum Kind { short, long }

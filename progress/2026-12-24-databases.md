@@ -10,6 +10,8 @@ What `kscript/orm` 0.1.0-rc.20 needs from the compiler. Rules: [query fields](..
 | 09-075 the record a field points to | `orm.BelongsTo<Author>` is described like the other relations |
 | 09-082 foreign keys | `FieldType.references` names the other table and key. `cascade` and `setNull` are ordinary flags of the library |
 
+A verb called in a file that does not import its library, `shop.Book()->find(1)`, says which import is missing. It was "Model has no method find", or a message about argument labels.
+
 | ⚠️ Changed for programs that ran before | |
 | --- | --- |
 | None | `Self.Filter` and `Self.New` are new names. `rule a < b` in a block was a syntax error |

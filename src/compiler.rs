@@ -4997,6 +4997,9 @@ impl Compiler<'_, '_> {
                         self.literal(&a.value, &format!("#{item}"), false)?;
                     }
                 }
+                if foreign.is_none() {
+                    self.unimported_method(&t, &base, name)?;
+                }
                 let arity = self.builtin_args(&base, name, args)?;
                 let kind = if receiver(&base) == "any" {
                     "any"
