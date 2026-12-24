@@ -102,7 +102,7 @@ A worker waits for work, then gives up after `maxIdlePolls` checks (default 240,
 
 To cap the whole run, add `--deadline SECONDS` (1 to 900).
 
-`kscript.lock` records one entry file. If you split the producer and the worker, give each its own project folder and point both at the same provider database.
+`kscript.lock` belongs to one program. If you split the producer and the worker, the second file [uses it without `--locked`](packages.md#a-second-program-beside-the-main-one). To run both with `--locked`, give each its own project folder and point both at the same provider database.
 
 ### Retries and dead letters
 

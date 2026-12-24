@@ -19,6 +19,17 @@ Observation and reproduction command
 Evidence, remaining checks and next owner
 ```
 
+### LOCKS-1 · Second program and failed add · Review owed
+
+24 December · Compiler maintainers · `fix/everyday-bugs`. Files: `src/modules.rs` (`lock_covers`, `rights`), `src/commands.rs` (`Made`), `src/main.rs` (`managed_site`).
+
+| Change to review | Rule it must keep |
+| --- | --- |
+| Without `--locked`, another file in the folder runs on the main program's lock | Same package bytes, versions, paths, imports and grants as the lock. An unlisted package is refused and the lock is never written |
+| A failed `kscript lib add` deletes what it copied | Only paths that command created. A folder that is not empty stays |
+
+Reproduce with `cargo test --locked --features host,ide,fast-build --test it -- packages:: package_authority:: commands::`. The author tested denied packages, grants, stale and hand-edited locks on macOS. No independent reviewer has looked at it, and Linux and Windows are untested.
+
 ### PLAN-1 · Record construction and projection · Open
 
 19 December · Compiler and library maintainers · base `9faf20f`. The [language plan](plans/plan-language.md) owns proposed semantics. On the development CLI save each case separately as `main.kscript` and run `kscript main.kscript`.
@@ -405,4 +416,4 @@ Pre-existing on `main` (6db49c78), not from this change: `a_run_is_charged_for_w
 | The library joins the document as text in the module that owns `Html` | `page` in `kscript/view`, `tests/view_page.py` in kscript-libraries |
 | `head` and `body` cannot end early, repeat or sit in a branch | `document` in `src/views.rs`, `a_page_is_the_whole_view_and_its_parts_come_once` |
 | Only the library's own type reaches `page` | `Markup::Page` in `src/compiler/markup.rs`, `the_value_of_a_page_is_the_librarys_page` |
-| `let` lines before the fence give no other way to make `Html` | `lower_fence_function` in `src/modules.rs`, `let_lines_before_the_fence_are_locals_of_the_view` |
+| `let` lines before the fence give no other way to make `Html` | `Fences` in `src/modules.rs`, `let_lines_before_the_fence_are_locals_of_the_view` |

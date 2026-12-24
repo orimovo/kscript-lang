@@ -1447,7 +1447,7 @@ fn project(path: &Path, decls: &[Stmt], dev: bool) -> Option<Vec<Module>> {
         return None;
     }
     let graph = modules::load_with(path, Some(decls.to_vec()), dev).ok()?;
-    modules::lock(&graph, false, false).ok()?;
+    modules::lock_covers(&graph, false, false).ok()?;
     compiler::signatures(&graph).ok()?;
     Some(graph)
 }
