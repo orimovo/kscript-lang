@@ -21,6 +21,16 @@
         "version": null
       }
     },
+    "_components/highlight.kscript": {
+      "imports": {
+        "html": "kscript-html/src/index.kscript"
+      },
+      "manifest": {
+        "name": null,
+        "sha256": "a3860736c0767f409b63b02624e87cd251df4108fb965367802dc53a80347643",
+        "version": null
+      }
+    },
     "_components/home.kscript": {
       "imports": {
         "html": "kscript-html/src/index.kscript"
@@ -72,9 +82,20 @@
         "version": null
       }
     },
-    "_components/window.kscript": {
+    "_components/surfaces.kscript": {
       "imports": {
         "html": "kscript-html/src/index.kscript"
+      },
+      "manifest": {
+        "name": null,
+        "sha256": "a3860736c0767f409b63b02624e87cd251df4108fb965367802dc53a80347643",
+        "version": null
+      }
+    },
+    "_components/window.kscript": {
+      "imports": {
+        "html": "kscript-html/src/index.kscript",
+        "io": "kscript-io/src/index.kscript"
       },
       "manifest": {
         "name": null,

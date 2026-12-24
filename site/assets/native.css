@@ -39,3 +39,8 @@ body > main#main { overflow-x: clip }
 
 /* The library sheet boxes every pre; inside a code card the card is the box. */
 .code pre, .try pre { background: transparent; border: 0; border-radius: 0; }
+
+/* The components section types native code: names have no $, and its longest line is 60 characters. */
+.run-editor { font-size: min(13px, (100cqi - 40px) / 37); }
+.typo-line { width: 8ch; }
+.typo-text { color: inherit; }
