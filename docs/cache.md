@@ -84,7 +84,7 @@ kscript lock main.kscript
 kscript serve main.kscript --service /srv/app/bin/kscript-services --locked
 ```
 
-```text
+```kscript service
 import "kscript/service" as service
 import "kscript/shared" as shared
 

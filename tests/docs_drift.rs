@@ -288,6 +288,11 @@ const KNOWN_PROSE: &[&str] = &[
 /// Examples that illustrate a design or a planned form are tagged
 /// `kscript fragment` and are not checked. The count may only fall.
 const FRAGMENT_CEILING: usize = 43;
+/// Libraries that reach a service program, which a project grants by name.
+const SERVICES: &[&str] = &[
+    "ai", "auth", "cache", "client", "desktop", "job", "mail", "oidc", "orm", "queue", "shared",
+    "sql", "worker",
+];
 
 struct Block {
     chapter: String,
@@ -351,7 +356,10 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
     );
     for block in &all {
         assert!(
-            matches!(block.tag.as_str(), "" | "fragment" | "error"),
+            matches!(
+                block.tag.as_str(),
+                "" | "fragment" | "error" | "service" | "test" | "more"
+            ),
             "{} block {}: unknown tag",
             block.chapter,
             block.index
@@ -359,8 +367,36 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
     }
     let catalogue = support::catalogue();
     let mut failures = Vec::new();
+    // A `more` example continues the ones above it, so it is checked with them.
+    let mut above = (String::new(), String::new());
     for block in all.iter().filter(|b| b.tag != "fragment") {
-        let imports = import_names(&block.source);
+        let source = if block.tag == "more" && above.0 == block.chapter {
+            format!("{}{}", above.1, block.source)
+        } else {
+            block.source.clone()
+        };
+        if block.tag != "error" && block.tag != "test" {
+            above = (block.chapter.clone(), source.clone());
+        }
+        let mut imports = import_names(&source);
+        // `service` and `test` examples use libraries with their own imports and
+        // the grants a reader has to give them.
+        let granted = matches!(block.tag.as_str(), "service" | "test" | "more");
+        if granted && let Some((_, data)) = &catalogue {
+            let mut waiting: Vec<String> = imports.iter().cloned().collect();
+            while let Some(name) = waiting.pop() {
+                let prefix = format!("kscript-{name}/src/");
+                for (key, value) in data["files"].as_object().unwrap() {
+                    if key.starts_with(&prefix) {
+                        for next in import_names(value.as_str().unwrap()) {
+                            if imports.insert(next.clone()) {
+                                waiting.push(next);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Blocks that use a library need the released catalogue.
         if !imports.is_empty() && !support::released() {
             continue;
@@ -389,25 +425,44 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
                     fs::write(target, value.as_str().unwrap()).unwrap();
                 }
             }
-            dependencies.insert(format!("kscript/{name}"), serde_json::json!({"path": name}));
+            let mut record = serde_json::json!({"path": name});
+            if granted && name == "routes" {
+                record["listen"] = true.into();
+            } else if granted && SERVICES.contains(&name.as_str()) {
+                record["service"] = true.into();
+            }
+            dependencies.insert(format!("kscript/{name}"), record);
         }
         fs::write(
             dir.join("kscript.json"),
             serde_json::json!({"schemaVersion": 1, "dependencies": dependencies}).to_string(),
         )
         .unwrap();
-        fs::write(dir.join("main.kscript"), &block.source).unwrap();
-        let output = cli()
-            .current_dir(&dir)
-            .env("KSCRIPT_HOME", dir.join("home"))
-            .args(["check", "main.kscript", "--json"])
-            .output()
-            .unwrap();
+        let entry = if block.tag == "test" || block.tag == "more" && source.contains("assert(") {
+            "main.test.kscript"
+        } else {
+            "main.kscript"
+        };
+        fs::write(dir.join(entry), &source).unwrap();
+        let run = |args: &[&str]| {
+            cli()
+                .current_dir(&dir)
+                .env("KSCRIPT_HOME", dir.join("home"))
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        if granted && imports.contains("routes") {
+            run(&["lock", entry]);
+        }
+        let output = run(&["check", entry, "--json"]);
         let value: Value = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
         let clean = output.status.success()
             && value["result"]["diagnostics"]
                 .as_array()
-                .is_some_and(|d| d.is_empty());
+                // A `view`, `orm` or `component` declaration is warned about its
+                // capital letter, which the same declaration requires.
+                .is_some_and(|d| d.iter().all(|d| granted && d["code"] == "KS_NAMING"));
         let expected_error = block.tag == "error";
         if clean == expected_error {
             failures.push(format!(

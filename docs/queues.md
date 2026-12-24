@@ -41,7 +41,7 @@ Download the `kscript-services` file for your system from the [library releases]
 
 Save this as `main.kscript`.
 
-```
+```kscript service
 import "kscript/job" as job
 import "kscript/queue" as queue
 import "kscript/worker" as worker
@@ -91,7 +91,7 @@ While a job with the same `key` is still outstanding, a repeat dispatch does not
 
 Write the `worker` block at the top level of your entry file, not inside a function.
 
-```
+```kscript more
 for turn in 0..100 {
     let outcome = worker(queue: Reading, jobs: [PlanReading]) { }
     if outcome.status == worker.Status.idle => break
@@ -131,7 +131,7 @@ queue Reading(retries: 3, backoff: 30s, lease: 60s, deadLetter: Dead, labels: {t
 
 ### Look at failed jobs
 
-```
+```kscript more
 for id in queue.failedIds("reading") {
     let failure = queue.inspectFailed("reading", id)
     if failure != null { echo "Job {id}: {failure?.attempts} attempts" }
@@ -142,7 +142,7 @@ for id in queue.failedIds("reading") {
 
 ### Test without a queue
 
-```
+```kscript more
 let sent = job.fake()->record(PlanReading, {title: "Dune", pages: 3}, delay: 5m)
 assert(sent->count(PlanReading) == 1)
 ```

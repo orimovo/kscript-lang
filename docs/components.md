@@ -115,7 +115,7 @@ kscript make app tracker --issues
 
 Actions are plain functions. Call `apply` and assert on the result.
 
-````
+````kscript test
 import "kscript/component" as component
 import "kscript/html" as html
 import "kscript/http" as http

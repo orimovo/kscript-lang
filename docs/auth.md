@@ -37,7 +37,7 @@ kscript build main.kscript --out accounts --locked
 
 A handler that asks for `auth.User` gets the person behind a bearer token. Without a valid one it answers 401 and never runs.
 
-```
+```kscript service
 import "kscript/auth" as auth
 import "kscript/routes" as routes
 
@@ -75,7 +75,7 @@ Browsers use a cookie and a CSRF token. On `GET`, call `auth.browser(request, or
 
 `origin` is your public HTTPS address, written in code. Never take it from a request.
 
-```
+```kscript service
 import "kscript/auth" as auth
 import "kscript/http" as http
 import "kscript/routes" as routes
@@ -122,7 +122,7 @@ Sessions last one hour by default, up to 30 days (`ttlSeconds`). Recovery is off
 
 `kscript/oidc` sends people to your provider and reads the answer.
 
-```
+```kscript service
 import "kscript/http" as http
 import "kscript/oidc" as oidc
 import "kscript/routes" as routes

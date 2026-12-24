@@ -18,7 +18,7 @@ kscript serve --locked
 
 Save this as `main.kscript` and open `http://127.0.0.1:8000/`.
 
-````
+````kscript service
 import "kscript/routes" as routes
 import "kscript/view" as view
 
@@ -41,7 +41,7 @@ A handler that returns `view.Html` answers 200 as `text/html`. `?name=Ada` fills
 
 A view name starts with a capital letter. You can check a view on its own, without a server.
 
-````
+````kscript service
 import "kscript/html" as html
 import "kscript/view" as view
 
@@ -74,7 +74,7 @@ The full rules are in [typed views](language.md#typed-views).
 
 A layout is a view with a `content: view.Html` parameter. `<k:layout>` goes first in the fence, and the rest becomes `content`. `<k:page>` writes the doctype, `<head>` and `<body>` from a typed value.
 
-````
+````kscript service
 import "kscript/html" as html
 import "kscript/view" as view
 
@@ -127,7 +127,7 @@ view Bad(name: string) {
 
 A form posts to a route. A handler parameter typed as a struct receives the checked fields.
 
-````
+````kscript service
 import "kscript/routes" as routes
 import "kscript/view" as view
 
@@ -165,7 +165,7 @@ For forms that update one part of a page, see [components](components.md).
 
 `http.serveFile` sends files below `/static/` from the folder you grant with `--public`. Call it before the routes.
 
-```
+```kscript service
 import "kscript/http" as http
 import "kscript/routes" as routes
 
