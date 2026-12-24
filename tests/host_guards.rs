@@ -297,3 +297,29 @@ fn a_linked_folder_does_not_lead_an_import_out_of_the_application() {
     let output = project.cli(&["run", "main.kscript"]);
     assert_eq!(outcome(&output).as_deref(), Ok("outside"));
 }
+
+// A folder is granted by its drive. The same folder spelled as a device or as
+// a share is another path to the system, which no one reviewed.
+#[cfg(windows)]
+#[test]
+fn a_folder_is_granted_by_its_drive_only() {
+    let project = Project::new(
+        "spelling",
+        &["read"],
+        "export fn text(name: string): string => hostRead(name)\n",
+        "echo lib.text(\"note.txt\")\n",
+    );
+    project.write("data/note.txt", "inside");
+    let data = project.0.join("data");
+    let plain = data.to_str().unwrap();
+    let (drive, rest) = plain.split_once(':').unwrap();
+    let device = format!(r"\\.\{plain}");
+    let share = format!(r"\\localhost\{drive}${rest}");
+    for program in project.programs() {
+        let read = |folder: &str| outcome(&project.start(&program, &["--read", folder]));
+        assert_eq!(read(plain), Ok("inside".into()), "{program:?}");
+        for other in [&device, &share] {
+            assert_eq!(read(other), Err("KS_GRANT".into()), "{other} {program:?}");
+        }
+    }
+}
