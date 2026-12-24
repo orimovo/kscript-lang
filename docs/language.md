@@ -1295,7 +1295,7 @@ let u: User = {name: 'ann', actve: false}    // KS_FIELD. Did you mean active?
 | Bound to an untyped name first, then used as the type | No. It narrows, as above |
 | Built at run time: `parseJson`, `merge`, `set`, a `map` value | No. It narrows |
 
-To drop keys on purpose, bind the wider value first. A literal in a list, branch or arm must also have every required field, which was a run-time `KS_FIELD` before. Check: `cargo test --locked --test it records::`.
+To drop keys on purpose, bind the wider value first. A literal in a list, branch or arm must also have every required field, which was a run-time `KS_FIELD` before. An empty `{}` there is still [checked when it is reached](#literals-take-defaults). Check: `cargo test --locked --test it records::`.
 
 #### Literals take defaults
 
@@ -1319,10 +1319,10 @@ This prints `{"likes":0,"title":"Pancakes"}`.
 | A field with a default in a struct with [`requires`](#composition-with-with-a-b) | `KS_FIELD`. Such a struct is only a part of others and has no constructor, so its defaults are not used |
 | A field of an item added on its own line: `cards->push({title: "a"})`, `prepend`, `insert`, `replaceAt` | The same, as the list is stored again. With the result used elsewhere, the item is plain data |
 | A required field without one | `KS_FIELD` |
-| Every field, in the fallback of `??` after a value of type `any`, a ternary or a `match`: `let book: Book = found.row ?? {}` | The defaults, when every required field has one. Otherwise `KS_FIELD` when the fallback is reached, so this line reads "the record, or fail" |
+| Every field: `let book: Book = found.row ?? {}`, where `found.row` is `any` | The defaults, when every required field has one. Otherwise `KS_FIELD` when the `{}` is reached, so this line reads "the record, or fail". The same in a ternary, a `match`, a list, or a `hidden` or `private` field. After a `Book?`, or where `{}` is the whole value or another field of it, `KS_FIELD` is at compile time |
 | A label such as `kind: "cat"` | `KS_FIELD`. It says which struct this is, so write it. In a union it picks the struct whose defaults are used, as text or a constant. A label computed at run time picks none |
 | A `private` or `private set` field with a default | The default in the declaring file, for a literal that is the whole value or a field of one. Elsewhere (another file, a list, a branch, a `catch`, a `hidden` field) `KS_FIELD`, or absent when the field is optional: call the constructor |
-| A field of a literal before or after `catch` | The same. A literal with a missing or misspelt field is `KS_FIELD` at compile time, not caught |
+| A field of a literal before or after `catch` | The same. A literal with a missing or misspelt field is `KS_FIELD` at compile time, not caught. An empty `{}` before `catch` is checked when it runs, so the handler can catch it |
 | Any field of parsed data, a bound map or `merge` | `KS_FIELD` when required. Data is never filled |
 | A field an `action` or `Self.Partial` does not name | Unchanged. These name only what changes. A struct literal inside a changed field is filled |
 

@@ -424,6 +424,8 @@ fn an_empty_fallback_is_refused_only_when_it_is_used() {
         "echo result(THERE).id",
         "echo take(row(THERE) ?? {})",
         "let shelf: Shelf = {top: row(THERE) ?? {}}\necho shelf.top.id",
+        "let all: list<Book> = THERE ? [{id: 7}] : [{}]\necho all->first().id",
+        "struct Safe { c: hidden Book }\nlet safe: Safe = {c: row(THERE) ?? {}}\necho safe.c->reveal().id",
     ];
     for (i, place) in places.into_iter().enumerate() {
         let p = Project::new(&format!("fallback{i}"));
@@ -436,6 +438,10 @@ fn an_empty_fallback_is_refused_only_when_it_is_used() {
     // Nothing is missing here, so the fallback is a whole record.
     let source = format!("{types}let blank: Blank = row(false) ?? {{}}\necho blank.n\n");
     assert_eq!(p.prints(&source), "2");
+    // Before `catch` it fails as it runs, so the handler gives the record.
+    let p = Project::new("fallback-caught");
+    let source = format!("{types}let book: Book = {{}} catch => {{id: 9}}\necho book.id\n");
+    assert_eq!(p.prints(&source), "9");
     // Alone it can only fail, so it never runs.
     let source = format!("{types}let book: Book = {{}}\n");
     assert_eq!(p.refused(&source), ("KS_FIELD".into(), "{}".into()));
