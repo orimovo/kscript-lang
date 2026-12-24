@@ -1,6 +1,17 @@
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
 import unittest
 
 import ci_platforms
+
+CI = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
+SCRIPT = Path(ci_platforms.__file__).resolve()
 
 
 def files(base=None, head=None):
@@ -29,6 +40,97 @@ class PlatformTests(unittest.TestCase):
 
     def test_unknown_diff_runs_everywhere(self):
         self.assertEqual(ci_platforms.platforms([], files()), ci_platforms.FULL)
+
+
+class PullRequestTests(unittest.TestCase):
+    """A real repository in the state GitHub hands a pull request's run."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.git("init", "-q", "-b", "main")
+        self.save("src/a.rs", "main")
+        self.git("switch", "-qc", "work")
+        self.save("src/b.rs", "work")
+
+    def git(self, *args):
+        return subprocess.run(["git", "-c", "user.name=CI", "-c", "user.email=ci@example.invalid", *args],
+                              cwd=self.root, check=True, capture_output=True, text=True).stdout.strip()
+
+    def save(self, path, text):
+        file = self.root / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text, encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-qm", text)
+
+    def chosen(self, *args):
+        """The runners for `work` merged into main, as refs/pull/N/merge does it."""
+        self.git("switch", "-q", "--detach", "main")
+        self.git("merge", "-q", "--no-ff", "-m", "merge", "work")
+        run = subprocess.run([sys.executable, "-B", SCRIPT, "--base", "HEAD^1", "--head", "HEAD",
+                              *(args or ("--branch", "HEAD^2"))], cwd=self.root, check=True, capture_output=True, text=True)
+        self.git("switch", "-q", "work")
+        return json.loads(run.stdout)
+
+    def test_the_run_that_can_merge_gets_every_platform(self):
+        self.assertEqual(self.chosen(), ci_platforms.FULL)
+        # Now main moves, so the queue has to update the branch before a merge.
+        self.git("switch", "-q", "main")
+        self.save("src/c.rs", "moved")
+        self.git("switch", "-q", "work")
+        self.assertEqual(self.chosen(), ci_platforms.LINUX)
+        # The queue's update.
+        self.git("merge", "-q", "-m", "update", "main")
+        self.assertEqual(self.chosen(), ci_platforms.FULL)
+
+    def test_a_branch_that_is_unknown_gets_every_platform(self):
+        self.git("switch", "-q", "main")
+        self.save("src/c.rs", "moved")
+        self.git("switch", "-q", "work")
+        self.assertEqual(self.chosen("--branch", "missing"), ci_platforms.FULL)
+        self.assertEqual(self.chosen("--branch", ""), ci_platforms.FULL)
+
+
+@unittest.skipUnless(shutil.which("jq") and shutil.which("bash"), "The gate runs on Linux, with jq")
+class GateTests(unittest.TestCase):
+    """The first step of ci-ok, on the results GitHub gives it."""
+
+    def setUp(self):
+        gate = CI.read_text(encoding="utf-8").split("\n  ci-ok:\n")[1]
+        self.step = textwrap.dedent(gate.split("        run: |\n")[1].split("\n      - ")[0])
+        self.jobs = gate.split("needs: [")[1].split("]")[0].split(", ")
+
+    def passes(self, os=ci_platforms.FULL, event="pull_request", catalogue="true", **results):
+        needs = {job: {"result": results.get(job.replace("-", "_"), "success"), "outputs": {}} for job in self.jobs}
+        needs["platforms"]["outputs"] = {"os": json.dumps(os), "catalogue": catalogue} if os else {}
+        run = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", self.step],
+                             env={"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "EVENT": event,
+                                  "NEEDS": json.dumps(needs)}, capture_output=True, text=True)
+        return run.returncode == 0
+
+    def test_every_other_job_is_needed(self):
+        jobs = set(re.findall(r"(?m)^  ([\w-]+):$", CI.read_text(encoding="utf-8").split("\njobs:\n")[1]))
+        self.assertEqual(jobs - {"ci-ok"}, set(self.jobs))
+
+    def test_only_success_passes(self):
+        self.assertTrue(self.passes())
+        for job in self.jobs:
+            for result in ("failure", "cancelled", "skipped"):
+                with self.subTest(job=job, result=result):
+                    self.assertFalse(self.passes(**{job.replace("-", "_"): result}))
+
+    def test_a_job_may_be_skipped_only_for_its_reason(self):
+        platforms = dict(package_linux_arm64="skipped", macos_binaries="skipped", package_macos="skipped")
+        self.assertTrue(self.passes(os=ci_platforms.LINUX, **platforms))
+        self.assertFalse(self.passes(os=ci_platforms.FULL, **platforms))
+        self.assertFalse(self.passes(os=None, **platforms))
+        self.assertFalse(self.passes(os=ci_platforms.LINUX, **{**platforms, "package_macos": "failure"}))
+        self.assertFalse(self.passes(os=ci_platforms.LINUX, tests="skipped", **platforms))
+        self.assertTrue(self.passes(catalogue="false", site="skipped"))
+        self.assertTrue(self.passes(event="push", site="skipped"))
+        self.assertFalse(self.passes(event="workflow_dispatch", site="skipped"))
 
 
 if __name__ == "__main__":

@@ -40,8 +40,9 @@ def bare(path):
     return {"path": path, "args": (), "needs": None}
 
 
-# Mirrors the libraries job in kscript-libraries .github/workflows/libraries.yml.
-# unlisted() reports any script that workflow gains and this list lacks.
+# Mirrors the libraries job in kscript-libraries .github/workflows/libraries.yml
+# and the tools/test_*.sh lists it runs. unlisted() reports any script that they
+# gain and this list lacks.
 SCRIPTS = [
     *(bare(f"tests/{name}.py") for name in ("builds", "catalog", "compiler_range", "orm_sql", "releases")),
     bare("tools/releases.py"),
@@ -267,8 +268,8 @@ def main(argv=None):
         (logs / f"{name}.log").write_text(text, encoding="utf-8", errors="replace")
 
     results = run_all(context, logs=keep)
-    workflow = libraries / ".github/workflows/libraries.yml"
-    missing = unlisted(workflow.read_text(encoding="utf-8")) if workflow.is_file() else []
+    lists = [libraries / ".github/workflows/libraries.yml", *sorted((libraries / "tools").glob("test_*.sh"))]
+    missing = unlisted("\n".join(path.read_text(encoding="utf-8") for path in lists if path.is_file()))
     meta = {"compiler": git_revision(args.compiler_dir), "libraries": git_revision(libraries),
             "platform": args.platform}
     (args.output / "ecosystem.json").write_text(

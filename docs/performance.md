@@ -96,7 +96,7 @@ The last route still requires a linear scan. Host load varied substantially, so 
 
 ## Pull request profiles
 
-Open the **profile** job in [CI](../.github/workflows/ci.yml) for the comparison with the pull request's target commit. The candidate is the proposed merge. A merge group uses its base commit, a direct main push uses the previous tip and a release candidate uses the original main commit. One Linux x64 runner builds both CLIs with the candidate's Rust toolchain, release optimisations and debug line tables. The shipped binaries keep their usual stripping settings.
+Open the **profile** job in [CI](../.github/workflows/ci.yml) for the comparison with the pull request's target commit. The candidate is the proposed merge. A merge group uses its base commit, a direct main push uses the previous tip, a release candidate uses the original main commit and a run by hand uses the commit where the branch left main. One Linux x64 runner builds both CLIs with the candidate's Rust toolchain, release optimisations and debug line tables. The shipped binaries keep their usual stripping settings.
 
 The [profiler](../tools/pr_profile.py) runs `check` and `run` on the same [mixed interpolation](../examples/bench/mixed.kscript) and [validated types](../benchmarks/types/main.kscript) inputs with each binary. It verifies the JSON responses and reconciles the per-function Cachegrind instruction counts with each process total. Missing results, incorrect output, timeouts and incomplete profiles fail the job.
 

@@ -1,3 +1,7 @@
+# tools/failed_tests.py reads this report to name the failed tests in CI.
+[profile.default.junit]
+path = "junit.xml"
+
 # A provider must start within 500 ms here, so this test runs with nothing else.
 [[profile.default.overrides]]
 filter = "test(=service::tests::timeout_discards_channel_without_replay)"
