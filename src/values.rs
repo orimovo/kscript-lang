@@ -1031,6 +1031,12 @@ impl Val {
             return Ok(());
         }
         match self {
+            // Reading short text as characters checks it, and a size needs none.
+            Str(s) | Uuid(s) | Handle(s) | Email(s) | Path(s) if out.secrets == Secrets::Count => {
+                let size = s.as_bytes().len();
+                out.remaining = out.remaining.checked_sub(size).ok_or(LIMIT)?;
+                Ok(())
+            }
             Str(s) | Uuid(s) | Handle(s) | Email(s) | Path(s) => out.push(s),
             Native(n) => out.format(format_args!("{n}")),
             Bool(b) => out.push(if *b { "true" } else { "false" }),
