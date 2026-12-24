@@ -123,6 +123,7 @@ class Serve(unittest.TestCase):
                              ("/docs/guide/unknown", "/docs/guide/"), ("/docs/reference/methods/int", "/docs/reference/types/"),
                              ("/docs/reference/ai", "/docs/lib/ai/"), ("/docs/reference/core", "/docs/reference/"),
                              ("/docs/cli/make", "/docs/reference/cli/"), ("/docs/web/", "/docs/guide/web"),
+                             ("/docs/guide.html", "/docs/guide/"), ("/docs/reference.html", "/docs/reference/"),
                              ("/docs/latest/guide/web", "/docs/guide/web"), ("/docs/fr/guide/web", "/docs/guide/web"),
                              ("/docs/0.71.0/guide/web", "/docs/guide/web"), ("/docs/0.65.3/fr/guide/web", "/docs/fr/guide/web")):
             self.assert_moves(path, target)
