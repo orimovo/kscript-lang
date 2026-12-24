@@ -99,8 +99,9 @@ pub(crate) fn load_open(
     dev: bool,
     names: Spelled<'_>,
 ) -> Result<Vec<Module>> {
-    let app = application(path)?;
+    let (app, library) = application(path)?;
     let mut graph = Graph::new(&app, app.selection(false)?, dev, partial);
+    graph.within(library);
     graph.visit(&app, app.entry.clone(), 0)?;
     graph.open();
     let mut modules = graph.modules;
@@ -111,47 +112,13 @@ pub(crate) fn load_open(
 }
 
 /// Whether the project still fits its lock. A member that only the open file
-/// names is not in the lock yet. Its package has a pin, and the bytes of any
-/// file the lock does hold must match.
+/// names is not in the lock yet.
 fn locked(modules: &[Module]) -> Result<()> {
     let mut plain = modules.to_vec();
     for module in plain.iter_mut().filter(|m| m.local) {
         module.imports.retain(|alias, _| !member_alias(alias));
     }
-    let plain = reached(plain);
-    let covered = lock_covers(&plain, false, false).map(|_| ());
-    let name = lock_name(modules);
-    let path = modules[0].path.with_file_name(name);
-    if !lock_exists(&path)? {
-        return covered;
-    }
-    let text = read(&path, &mut (4 * 1024 * 1024))?;
-    let mut stored: Value =
-        serde_json::from_str(&text).map_err(|_| error("KS_LOCK", "Invalid lockfile"))?;
-    let (all, _) = lock_data(modules)?;
-    let old = &stored["files"];
-    for (path, file) in all["files"].as_object().into_iter().flatten() {
-        if old
-            .get(path)
-            .is_some_and(|old| old["sha256"] != file["sha256"])
-        {
-            return Err(drift(name, Some((path, "package-changed")), ""));
-        }
-    }
-    if covered.is_ok() {
-        return covered;
-    }
-    let (expected, _) = lock_data(&plain)?;
-    let Some(files) = stored["files"].as_object_mut() else {
-        return covered;
-    };
-    for file in files.values_mut().filter(|f| f.get("sha256").is_none()) {
-        if let Some(imports) = file["imports"].as_object_mut() {
-            imports.retain(|alias, _| !member_alias(alias));
-        }
-    }
-    files.retain(|path, _| expected["files"].get(path).is_some());
-    if stored == expected { Ok(()) } else { covered }
+    locks::verify_open(modules, &reached(plain))
 }
 
 /// The modules that the entry reaches, with their places updated.

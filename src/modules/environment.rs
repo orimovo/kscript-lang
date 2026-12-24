@@ -256,7 +256,8 @@ fn project(script: Option<&str>) -> Result<PathBuf> {
         .and_then(Path::parent)
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    dir.canonicalize().map_err(|_| super::denied())
+    let dir = dir.canonicalize().map_err(|_| super::denied())?;
+    Ok(super::project_root(&dir)?.unwrap_or(&dir).to_owned())
 }
 
 /// The checked manifest of a project folder, without loading its packages.
@@ -268,24 +269,24 @@ fn manifest(root: &Path) -> Result<Option<Value>> {
     Ok(app.manifest.as_deref().cloned())
 }
 
-/// Choose for a program that starts now, unless `launch` already did.
-pub(crate) fn start(script: &Path, manifest: Option<&Value>) -> Result<Chosen> {
-    let root = script.parent().unwrap_or(Path::new(".")).to_owned();
+/// Choose for a program of the project at `root` that starts now, unless
+/// `launch` already did.
+pub(crate) fn start(root: &Path, manifest: Option<&Value>) -> Result<Chosen> {
     let (mode, asked, known) = STATE.with_borrow(|s| {
-        let known = s.chosen.as_ref().filter(|(at, _)| *at == root);
+        let known = s.chosen.as_ref().filter(|(at, _)| at == root);
         (s.mode, s.asked.clone(), known.map(|(_, c)| c.clone()))
     });
     if let Some(known) = known {
         return Ok(known);
     }
-    let (name, reason) = pick(&root, mode, asked, manifest)?;
+    let (name, reason) = pick(root, mode, asked, manifest)?;
     let chosen = Chosen {
         name,
         reason,
         ..Chosen::default()
     };
     if mode != Mode::Check {
-        decided(&root, chosen.clone());
+        decided(root, chosen.clone());
     }
     Ok(chosen)
 }
@@ -344,8 +345,8 @@ fn pick(
 pub(crate) fn sources(entry: &Module) -> Result<Sources> {
     let manifest = entry.manifest.as_deref();
     let mode = STATE.with_borrow(|s| s.mode);
-    let chosen = start(&entry.path, manifest)?;
-    let root = entry.path.parent().unwrap_or(Path::new("."));
+    let root = &entry.project.root;
+    let chosen = start(root, manifest)?;
     open(root, mode, &chosen)?;
     let mut layers = vec![];
     let mut others = vec![];
@@ -416,7 +417,7 @@ fn open(root: &Path, mode: Mode, chosen: &Chosen) -> Result<()> {
 
 /// Every environment of the project, and what is there of each.
 pub(crate) fn all(entry: &Module) -> Result<Value> {
-    let root = entry.path.parent().unwrap_or(Path::new("."));
+    let root = &entry.project.root;
     let mut found: BTreeMap<String, Value> = BTreeMap::new();
     let setups = STATE.with_borrow(|s| s.setups.clone());
     for setup in setups.as_array().into_iter().flatten() {
@@ -451,7 +452,7 @@ pub(crate) fn unreadable(name: &str) -> Option<(String, usize)> {
 /// A digest of every local file the settings can come from, so that a site
 /// notices a change. Never written anywhere.
 pub(crate) fn stamp(entry: &Module) -> String {
-    let root = entry.path.parent().unwrap_or(Path::new("."));
+    let root = &entry.project.root;
     let mut text = String::new();
     let named = STATE.with_borrow(|s| {
         let (_, chosen) = s.chosen.as_ref()?;

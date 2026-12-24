@@ -1064,7 +1064,9 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands) 
         OptionalField(k) => format!("runtime::optional_field(s.pop()?,{})?", string(k)),
         Cast(k) => format!("runtime::cast(s.pop()?,{},&s.rules)?", string(k)),
         Unary(k) => format!("s.pop()?.unary({})?", string(k)),
-        Binary(k) => format!("{{let r=s.pop()?;s.pop()?.binary({},r)?}}", string(k)),
+        Binary(k) | Compare(k) => {
+            format!("{{let r=s.pop()?;s.pop()?.binary({},r)?}}", string(k))
+        }
         AddInt | SubInt | MulInt => {
             let method = checked_method(op);
             format!(

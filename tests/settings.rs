@@ -958,3 +958,88 @@ fn every_setting_can_be_listed_without_its_secret() {
     );
     assert_eq!(staging[1], (json!("missing"), Value::Null, Value::Null));
 }
+
+#[test]
+fn programs_in_folders_have_the_files_and_the_lock_of_their_project() {
+    let project = Project::new("folders", "settings App { port: int = 1 }\necho App.port");
+    let tool =
+        "import \"acme/settings\" as settings\nsettings Tool { name: string }\necho Tool.name\n";
+    project.write("scripts/tool.kscript", tool);
+    project.write(".env", "NAME=root\n");
+    project.write("scripts/.env", "NAME=beside\n");
+    project.lock();
+    printed(&project.cli(&["lock", "scripts/tool.kscript"]));
+    let strict = |file: &str| project.cli(&[file, "--locked"]);
+    assert_eq!(printed(&strict("scripts/tool.kscript")), ["root"]);
+    assert_eq!(printed(&strict("main.kscript")), ["1"]);
+    let lock = fs::read(project.0.join("kscript.lock")).unwrap();
+    let lock: Value = serde_json::from_slice(&lock).unwrap();
+    let variable = |program: &str| lock["settings"][program][0]["variable"].clone();
+    assert_eq!(variable("main.kscript"), "PORT");
+    assert_eq!(variable("scripts/tool.kscript"), "NAME");
+    // Each program answers for its own names.
+    project.write("scripts/tool.kscript", &tool.replace("name", "label"));
+    let refused = failure(&strict("scripts/tool.kscript"));
+    assert_eq!(refused["code"], "KS_LOCK_DRIFT");
+    assert_eq!(printed(&strict("main.kscript")), ["1"]);
+}
+
+#[cfg(feature = "testing")]
+#[test]
+fn a_test_gets_a_variable_that_its_run_allows() {
+    let project = Project::new("allowed", "");
+    let test = "import \"acme/settings\" as settings\nsettings App { name: string = \"none\" }\n\
+        fn testName() { assert(App.name == \"shell\") }\n";
+    project.write("main.test.kscript", test);
+    printed(&project.cli(&["lock", "main.kscript", "--env", "dev"]));
+    printed(&project.cli(&["lock", "--tests"]));
+    let passes = |args: &[&str]| {
+        let mut command = project.command(env!("CARGO_BIN_EXE_kscript"));
+        let command = command.arg("test").args(args).env("NAME", "shell");
+        command.output().unwrap().status.success()
+    };
+    assert!(!passes(&[]));
+    assert!(passes(&["--read-env", "NAME"]));
+}
+
+#[cfg(feature = "testing")]
+#[test]
+fn the_program_that_a_test_asks_has_the_settings_of_tests() {
+    let main = "import \"./own.kscript\" as own\nimport \"acme/web\" as web\n\
+        web.next()\nweb.reply(own.App.name)";
+    let project = Project::new("asked", main);
+    let own = "import \"acme/settings\" as settings\n\
+        export settings App { name: string, port: int = 1 }\n";
+    project.write("own.kscript", own);
+    for (name, source) in [
+        (
+            "acme/web",
+            "export fn next(): string => hostReceive(\"\\r\\n\\r\\n\")\n\
+             export fn reply(text: string): bool => \
+             hostSend(\"HTTP/1.1 200 X\\r\\nContent-Length: 5\\r\\n\\r\\n\" + text)\n",
+        ),
+        (
+            "kscript/test-app",
+            "export fn get(): map => hostTestRequest(\"GET / HTTP/1.1\\r\\nHost: test\\r\\n\\r\\n\")\n",
+        ),
+    ] {
+        project.write(&format!("{name}/kscript.json"), &library(name));
+        project.write(&format!("{name}/index.kscript"), source);
+    }
+    project.manifest(json!({"main":"main.kscript","dependencies":{
+        "acme/settings":{"path":"settings","host":["settings"]},
+        "acme/web":{"path":"acme/web","host":["listen"]},
+        "kscript/test-app":{"path":"kscript/test-app"}}}));
+    project.write(".env", "NAME=wrong\n");
+    project.write(".env.test", "NAME=probe\n");
+    let test = "import \"./own.kscript\" as own\nimport \"acme/settings\" as settings\n\
+        import \"kscript/test-app\" as app\nfn testAsk() {\n    \
+        settings.override(own.App, {port: 9})\n    \
+        assert(app.get().body->utf8Text() == \"probe\")\n    \
+        assert(own.App.port == 9)\n}\n";
+    project.write("main.test.kscript", test);
+    printed(&project.cli(&["lock", "--env", "dev"]));
+    printed(&project.cli(&["lock", "--tests"]));
+    let output = project.cli(&["test"]);
+    assert!(output.status.success(), "{output:?}");
+}

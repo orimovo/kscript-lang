@@ -68,6 +68,8 @@ pub(crate) fn expand(args: &mut Vec<String>) -> Result<()> {
     ) {
         match args.get(1).map(String::as_str) {
             Some("--help" | "-h") => {}
+            // The tests of the project, which need no main program.
+            Some("--tests") if args[0] == "lock" => {}
             Some(name) if !name.starts_with('-') => {
                 if !name.ends_with(".kscript") && Path::new(name).is_dir() {
                     args[1] = resolve(Path::new(name), false)?.ok_or_else(missing)?;

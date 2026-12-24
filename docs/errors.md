@@ -135,7 +135,7 @@ echo totals->first() ?? 0
 
 ## Uncaught errors
 
-An uncaught `throw` ends the program with `KS_THROW` and exit code 3. The report points at the `throw` line. It does not print your message, so catch and `echo` it if you need to see it.
+An uncaught `throw` ends the program with `KS_THROW` and exit code 3. The report points at the `throw` line. It does not print your message, so catch and `echo` it if you need to see it. [`kscript test`](testing.md#when-a-test-fails) does show it.
 
 An application whose [settings](settings.md#when-a-setting-is-missing) are missing or wrong ends with `KS_SETTING` before its first line. That one does name every setting.
 

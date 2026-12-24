@@ -409,7 +409,10 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
             let files = catalogue.as_ref().map(|(_, data)| &data["files"]);
             files.is_none_or(|files| files[format!("kscript-{name}/kscript.json")].is_null())
         };
-        if NEXT.iter().any(|name| imports.contains(*name) && waits(name)) {
+        if NEXT
+            .iter()
+            .any(|name| imports.contains(*name) && waits(name))
+        {
             continue;
         }
         let dir = std::env::temp_dir().join(format!(

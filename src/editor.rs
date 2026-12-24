@@ -1474,7 +1474,8 @@ fn project(path: &Path, decls: &[Stmt], dev: bool, _names: Spelled<'_>) -> Optio
     {
         return modules::open::load_open(path, Some(decls.to_vec()), dev, _names).ok();
     }
-    modules::lock_covers(&graph, false, false).ok()?;
+    let test = modules::is_test_source(path);
+    modules::verify(&graph, test, modules::Mode::Check, modules::Demand::Rights).ok()?;
     compiler::signatures(&graph).ok()?;
     Some(graph)
 }

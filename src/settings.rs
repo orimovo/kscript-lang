@@ -51,9 +51,12 @@ pub fn clear() {
 
 /// The files the next program reads.
 pub fn files(files: Vec<(String, Lines)>) {
-    *own(&FILES) = files;
+    let same = std::mem::replace(&mut *own(&FILES), files.clone()) == files;
     TOLD.store(false, Ordering::Relaxed);
-    clear();
+    // A test asks the program of its project in the middle of a case.
+    if !same || !TESTING.load(Ordering::Relaxed) {
+        clear();
+    }
 }
 
 /// What a site read, to go on with it when a change is refused.

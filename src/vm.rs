@@ -38,6 +38,8 @@ pub enum Op {
     Method(usize, usize),
     Unary(usize),
     Binary(usize),
+    /// The comparison directly inside an `assert`, which reports both sides.
+    Compare(usize),
     AddInt,
     SubInt,
     MulInt,
@@ -390,6 +392,8 @@ impl Program {
             ($value:expr,$code:expr) => {{
                 let exception = $value;
                 let Some((depth, height, dest)) = guards.pop() else {
+                    #[cfg(feature = "testing")]
+                    crate::checked::threw(&exception);
                     return Err($code.into());
                 };
                 // The handler may re-enter a loop this exception interrupted.
@@ -633,6 +637,10 @@ impl Program {
                 Binary(k) => {
                     let right = pop!();
                     pop!().binary(&strings[k], right)?
+                }
+                Compare(k) => {
+                    let right = pop!();
+                    crate::checked::compare(pop!(), &strings[k], right)?
                 }
                 Handle(k) => Val::Handle((&strings[k]).into()),
                 Refine(k, nullable, choice) => {

@@ -1,0 +1,1064 @@
+//! The locks of a project, beside its kscript.json. `kscript.lock` holds what
+//! its programs reach in production, `kscript.dev.lock` what they and its
+//! tests reach in development.
+//!
+//! A package has one record, with its digest and its rights. Each program has
+//! a list of the packages it reaches, and holds the rights of those only. A
+//! lock with one program is schema version 1, whose files are that list.
+use super::*;
+use serde_json::Map;
+use std::path::Component;
+
+type Names = BTreeSet<String>;
+type Files = Map<String, Value>;
+
+/// Holds the `http` values among the `rights` of a program.
+const APPLICATION: &str = "the application";
+const LIMIT: usize = 4 * 1024 * 1024;
+
+/// What a check of a lock may do about a difference.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Mode {
+    /// The lock must be exact for this program.
+    Locked,
+    /// Another program may use what the lock lists for the main one.
+    Check,
+    /// As `Check`, and the developer's own edits refresh the lock.
+    Refresh,
+}
+
+/// When a lock that does not exist is a fault.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Demand {
+    Always,
+    /// The program reaches a package that may use the host or listen.
+    Rights,
+    /// An example has no file of its own and gets no host access.
+    #[cfg(feature = "testing")]
+    Never,
+}
+
+/// What a program or the tests reach.
+#[derive(Default)]
+pub(crate) struct Reached {
+    /// The application's own files that import a package, and its manifest.
+    own: Files,
+    packages: Files,
+    names: Names,
+    /// The settings the program declares. Names, never a value.
+    settings: Value,
+    /// Every one of the application's own files.
+    local: Names,
+}
+
+struct Lock {
+    /// The program whose own files are listed.
+    entry: String,
+    programs: BTreeMap<String, Names>,
+    tests: Option<Names>,
+    /// The settings each program declares, if any.
+    settings: BTreeMap<String, Value>,
+    files: Files,
+    dev: bool,
+}
+
+/// Whose list a graph is checked against.
+#[derive(Clone, Copy, PartialEq)]
+enum List<'a> {
+    Program(&'a str),
+    Tests,
+}
+
+fn file_name(dev: bool) -> &'static str {
+    if dev {
+        "kscript.dev.lock"
+    } else {
+        "kscript.lock"
+    }
+}
+
+pub(super) fn lock_path(root: &Path, p: &Path) -> Result<String> {
+    p.strip_prefix(root)
+        .ok()
+        .and_then(Path::to_str)
+        .map(|s| s.replace('\\', "/"))
+        .ok_or_else(denied)
+}
+
+impl Reached {
+    /// The lock pins what a dependency review covers: the app manifest, every
+    /// package file with its digest, and each app file's imports of packages.
+    /// The app's own sources and its internal imports stay editable. The entry
+    /// is always listed so the app manifest (dependencies, grants) is pinned.
+    pub(crate) fn of(modules: &[Module]) -> Result<Self> {
+        let root = &modules[0].project.root;
+        let mut found = Self::default();
+        #[cfg(feature = "host")]
+        {
+            found.settings = crate::compiler::settings_lock(modules)?;
+        }
+        for (i, m) in modules.iter().enumerate() {
+            let path = lock_path(root, &m.path)?;
+            let mut edges = BTreeMap::new();
+            for (alias, id) in &m.imports {
+                if m.package || modules[*id].package {
+                    edges.insert(alias, lock_path(root, &modules[*id].path)?);
+                }
+            }
+            let listed = i == 0 || !edges.is_empty();
+            let mut file = json!({"imports":edges,"manifest":m.pinned_manifest()});
+            if !m.members.is_empty() {
+                file["exports"] = m.offers();
+            }
+            if m.package {
+                file["sha256"] = json!(digest(&m.source));
+                let name = file["manifest"]["name"].as_str();
+                found.names.extend(name.map(str::to_owned));
+                found.packages.insert(path, file);
+                continue;
+            }
+            if m.local && listed {
+                found.own.insert(path.clone(), file);
+            }
+            found.local.insert(path);
+        }
+        Ok(found)
+    }
+
+    /// Adds what another test reaches.
+    #[cfg(feature = "testing")]
+    pub(crate) fn join(&mut self, other: Self) {
+        self.packages.extend(other.packages);
+        self.names.extend(other.names);
+    }
+
+    /// The lock of this program alone.
+    fn data(&self, program: &str, dev: bool) -> Value {
+        let mut files = self.own.clone();
+        files.extend(self.packages.clone());
+        version_one(program, files, &self.settings, dev)
+    }
+}
+
+fn version_one(entry: &str, files: Files, settings: &Value, dev: bool) -> Value {
+    let mut data = json!({"schemaVersion":1,"entry":entry,"files":files});
+    if dev {
+        data["environment"] = json!("dev");
+    }
+    if !settings.is_null() {
+        data["settings"] = settings.clone();
+    }
+    data
+}
+
+fn canonical(data: &Value) -> String {
+    serde_json::to_string_pretty(data).unwrap() + "\n"
+}
+
+/// The files of one package.
+fn records<'a>(files: &'a Files, name: &'a str) -> impl Iterator<Item = (&'a String, &'a Value)> {
+    files.iter().filter(move |(_, file)| {
+        file.get("sha256").is_some() && file["manifest"]["name"].as_str() == Some(name)
+    })
+}
+
+impl Lock {
+    /// Reads a lock this tool wrote. A stub, a minified copy, a foreign file,
+    /// one from another environment or a later schema is not a review.
+    fn parse(text: &str, project: &Project, dev: bool) -> Option<Self> {
+        let data: Value = serde_json::from_str(text).ok()?;
+        let entry = data["entry"].as_str()?.to_owned();
+        let files = data["files"].as_object()?.clone();
+        let names = |list: &Value| -> Option<Names> {
+            let list = list.as_array()?.iter();
+            list.map(|name| name.as_str().map(str::to_owned)).collect()
+        };
+        let mut lock = Self {
+            entry,
+            programs: BTreeMap::new(),
+            tests: None,
+            settings: BTreeMap::new(),
+            files,
+            dev,
+        };
+        if data["schemaVersion"] == 1 {
+            let all = lock.files.values().filter_map(|file| lock.package(file));
+            let all = all.map(str::to_owned).collect();
+            lock.programs.insert(lock.entry.clone(), all);
+            lock.set(&lock.entry.clone(), &data["settings"]);
+        } else {
+            for (program, list) in data["programs"].as_object()? {
+                lock.programs.insert(program.clone(), names(list)?);
+            }
+            if let Some(list) = data.get("tests") {
+                lock.tests = Some(names(list)?);
+            }
+            for (program, settings) in data["settings"].as_object().into_iter().flatten() {
+                lock.set(program, settings);
+            }
+        }
+        let listed: BTreeSet<&str> = lock.lists().flatten().map(String::as_str).collect();
+        let recorded = lock.files.values().filter_map(|file| lock.package(file));
+        let sound = listed == recorded.collect()
+            && lock.programs.contains_key(&lock.entry) == lock.files.contains_key(&lock.entry)
+            && lock.settings.keys().all(|program| lock.programs.contains_key(program))
+            // Production holds nothing that only development may load.
+            && (dev || lock.tests.is_none() && !project.dev.iter().any(|n| listed.contains(&**n)));
+        (sound && lock.text() == text).then_some(lock)
+    }
+
+    /// One program alone is schema version 1, which older commands read. They
+    /// refuse version 2 and never rewrite it on a run.
+    fn text(&self) -> String {
+        if self.tests.is_none() && self.programs.len() == 1 {
+            let settings = self.declares(&self.entry);
+            return canonical(&version_one(
+                &self.entry,
+                self.files.clone(),
+                settings,
+                self.dev,
+            ));
+        }
+        let mut data = version_one(&self.entry, self.files.clone(), &Value::Null, self.dev);
+        data["schemaVersion"] = json!(2);
+        data["programs"] = json!(self.programs);
+        if let Some(tests) = &self.tests {
+            data["tests"] = json!(tests);
+        }
+        if !self.settings.is_empty() {
+            data["settings"] = json!(self.settings);
+        }
+        canonical(&data)
+    }
+
+    /// The settings of one program.
+    fn declares(&self, program: &str) -> &Value {
+        self.settings.get(program).unwrap_or(&Value::Null)
+    }
+
+    fn set(&mut self, program: &str, settings: &Value) {
+        if settings.is_null() {
+            self.settings.remove(program);
+        } else {
+            self.settings.insert(program.to_owned(), settings.clone());
+        }
+    }
+
+    /// The package a recorded file is from. Locks written before the app's
+    /// files left them carry a digest for those too, under the app's name.
+    fn package<'a>(&self, file: &'a Value) -> Option<&'a str> {
+        file.get("sha256")?;
+        let name = &file["manifest"]["name"];
+        let app = self.files.get(&self.entry).map(|e| &e["manifest"]["name"]);
+        name.as_str().filter(|_| app != Some(name))
+    }
+
+    fn lists(&self) -> impl Iterator<Item = &Names> {
+        self.programs.values().chain(&self.tests)
+    }
+
+    /// Whether a list other than this one has the package.
+    fn shared(&self, name: &str, list: List) -> bool {
+        self.programs
+            .iter()
+            .any(|(program, names)| list != List::Program(program) && names.contains(name))
+            || list != List::Tests
+                && self
+                    .tests
+                    .as_ref()
+                    .is_some_and(|names| names.contains(name))
+    }
+
+    /// The program that leads the project: the one `kscript run` starts, or in
+    /// a project without a main program the one the lock was written for.
+    fn main<'a>(&'a self, project: &'a Project) -> &'a str {
+        project.main().unwrap_or(&self.entry)
+    }
+
+    /// The application's records, as the graph would write them. Locks from
+    /// before app files left the lock carry a digest for each of them and the
+    /// imports between them. Exactly those are dropped, for paths the resolver
+    /// itself placed in the application, so an old lock still verifies.
+    fn own(&self, found: &Reached) -> Files {
+        let mut own = self.files.clone();
+        own.retain(|path, file| {
+            if self.package(file).is_some() {
+                return false;
+            }
+            if !found.local.contains(path) {
+                return true;
+            }
+            if let Some(file) = file.as_object_mut() {
+                file.remove("sha256");
+                if let Some(imports) = file.get_mut("imports").and_then(Value::as_object_mut) {
+                    let local = |to: &Value| to.as_str().is_some_and(|t| found.local.contains(t));
+                    imports.retain(|_, to| !local(to));
+                }
+            }
+            found.own.contains_key(path)
+        });
+        own
+    }
+
+    /// The `http` values of the application manifest in the lock, if it holds
+    /// one. A lock written for the tests alone does not.
+    fn policy(&self) -> Option<&Value> {
+        Some(&self.files.get(&self.entry)?["manifest"]["httpPolicy"])
+    }
+
+    /// The records a program with this list may rely on.
+    fn view(&self, list: &Names) -> Files {
+        let kept = |file: &Value| self.package(file).is_some_and(|name| list.contains(name));
+        let files = self.files.iter();
+        let files = files.filter(|(path, file)| **path == self.entry || kept(file));
+        files.map(|(p, f)| (p.clone(), f.clone())).collect()
+    }
+
+    /// Drops files by their package, which is none for the application's own.
+    fn retain(&mut self, kept: impl Fn(Option<&str>) -> bool) {
+        // The entry tells the app's own name, so decide before removing any.
+        let files = self.files.iter();
+        let gone: Vec<String> = files
+            .filter(|(_, file)| !kept(self.package(file)))
+            .map(|(path, _)| path.clone())
+            .collect();
+        for path in gone {
+            self.files.remove(&path);
+        }
+    }
+
+    /// Takes over the reached packages, and drops the ones nothing lists.
+    fn record(&mut self, found: &Reached) {
+        let listed: Names = self.lists().flatten().cloned().collect();
+        self.retain(|name| {
+            name.is_none_or(|name| listed.contains(name) && !found.names.contains(name))
+        });
+        self.files.extend(found.packages.clone());
+    }
+
+    /// Whose command reads every list again, asked for by `list`. `kscript
+    /// lock` alone starts from the main program, so without one it is the
+    /// program that leads the lock, while that is there.
+    fn first<'a>(&'a self, project: &Project, list: List<'a>) -> List<'a> {
+        if project.main().is_some() || self.entry.is_empty() {
+            List::Program("")
+        } else if project.root.join(&self.entry).symlink_metadata().is_ok() {
+            List::Program(&self.entry)
+        } else {
+            list
+        }
+    }
+
+    /// Makes a program the one whose own files are listed.
+    fn lead(&mut self, program: &str, found: &Reached) {
+        self.retain(|name| name.is_some());
+        self.files.extend(found.own.clone());
+        program.clone_into(&mut self.entry);
+    }
+
+    fn write(&self, path: &Path) -> Result<()> {
+        let text = self.text();
+        if text.len() > LIMIT {
+            return Err(error("KS_LOCK", "Lockfile too large"));
+        }
+        commit_lock(path, &text)
+    }
+}
+
+/// The command that accepts what a list lacks.
+fn command(list: List, dev: bool) -> String {
+    let mut text = "kscript lock".to_owned();
+    match list {
+        List::Tests => return text + " --tests",
+        List::Program(program) if !program.is_empty() => {
+            text.push(' ');
+            text.push_str(program);
+        }
+        List::Program(_) => {}
+    }
+    if dev {
+        // Without the flag it writes the other lock, and this one still differs.
+        text.push_str(" --env dev");
+    }
+    text
+}
+
+/// A lock that does not cover the graph: the package at fault, the kind of
+/// change and the command that accepts it after a review.
+fn drift(dev: bool, list: List, blocked: Option<(&str, &str)>, gained: &str) -> Value {
+    let mut e = error(
+        "KS_LOCK_DRIFT",
+        &format!(
+            "Dependency graph or content changed. Review before regenerating {}",
+            file_name(dev)
+        ),
+    );
+    let help = match blocked {
+        Some((_, "package-changed")) => {
+            "A package differs from the lock. Review it, then run kscript lib add NAME or"
+        }
+        Some((_, "grant-widened")) => {
+            ". Remove the grant from kscript.json or, to accept the new authority, run"
+        }
+        Some(_) => "The lock does not list this package for the program. To accept it, run",
+        None => {
+            "The project changed since the lock was written, or the lock does not list this program. To review and rewrite it, run"
+        }
+    };
+    if let Some((package, fix)) = blocked {
+        e["package"] = json!(package);
+        e["fix"] = json!(fix);
+    }
+    e["help"] = json!(format!("{gained}{help} {}", command(list, dev)));
+    e
+}
+
+/// The rights each package holds in a lock, as `{name: {right: true}}`. A
+/// package without any is null.
+fn rights(files: &Files) -> Value {
+    let mut all = json!({});
+    for file in files.values() {
+        let m = &file["manifest"];
+        #[cfg(feature = "host")]
+        for (key, values) in m["httpPolicy"].as_object().into_iter().flatten() {
+            for value in values.as_array().into_iter().flatten() {
+                let value = value.as_str().unwrap_or_default();
+                all[APPLICATION][format!("http.{key}:{value}")] = json!(true);
+            }
+        }
+        let Some(name) = m["name"].as_str() else {
+            continue;
+        };
+        let held = &mut all[name];
+        for host in m["hostDelegated"].as_array().into_iter().flatten() {
+            held[format!("host:{}", host.as_str().unwrap_or_default())] = json!(true);
+        }
+        for (key, label) in [
+            ("serviceDelegated", "service"),
+            ("listenDelegated", "listen"),
+        ] {
+            if m[key] == true {
+                held[label] = json!(true);
+            }
+        }
+    }
+    all
+}
+
+/// The rights in `has` that `had` lacks.
+fn wider<'a>(had: &Value, has: &'a Value) -> Vec<&'a str> {
+    let held = has.as_object().into_iter().flatten();
+    held.map(|(right, _)| right.as_str())
+        .filter(|right| had.get(right).is_none())
+        .collect()
+}
+
+/// The same files at the same paths with the same digests. Moving a package or
+/// changing a byte is a change underneath the developer, not an edit by them.
+fn changed(old: &Files, new: &Files, name: &str) -> Option<String> {
+    let same = |a: &Value, b: &Value| {
+        let (x, y) = (&a["manifest"], &b["manifest"]);
+        a["sha256"] == b["sha256"]
+            && a["exports"] == b["exports"]
+            && ["name", "version", "sha256", "parts"]
+                .iter()
+                .all(|key| x[key] == y[key])
+    };
+    records(old, name).next()?;
+    let moved = |(path, file): (&String, &Value), others: &Files| {
+        (!others.get(path).is_some_and(|other| same(other, file))).then(|| path.clone())
+    };
+    records(new, name)
+        .find_map(|file| moved(file, old))
+        .or_else(|| records(old, name).find_map(|file| moved(file, new)))
+}
+
+/// Whether a program that a lock names is still in the project. A lock is
+/// text, so its path may lead out, and a folder can be another project by now.
+fn holds(project: &Project, program: &str) -> Result<bool> {
+    let path = project.root.join(program);
+    let mut parts = Path::new(program).components();
+    Ok(parts.all(|part| matches!(part, Component::Normal(_)))
+        && path.symlink_metadata().is_ok()
+        && super::in_project(&project.root, &path)?)
+}
+
+/// Tells once about a lock beside a program of a project further up. It was
+/// that program's own before the project had one lock.
+fn stray(modules: &[Module]) {
+    static SAID: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+    let entry = &modules[0];
+    let Some(dir) = entry.path.parent().filter(|dir| *dir != entry.project.root) else {
+        return;
+    };
+    for name in [file_name(false), file_name(true)] {
+        let path = dir.join(name);
+        if path.symlink_metadata().is_err() {
+            continue;
+        }
+        let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+        if !said.contains(&path) {
+            eprintln!(
+                "{}",
+                json!({"schemaVersion":1,"notice":"KS_LOCK_STRAY","file":path})
+            );
+            said.push(path);
+        }
+    }
+}
+
+/// Checks a program against the project's lock, from the bytes that were
+/// parsed and not a second read of files that may have changed. Gives the lock
+/// of this program alone, or null when the project has none and needs none.
+pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand) -> Result<Value> {
+    let (project, dev) = (&*modules[0].project, modules[0].dev);
+    let path = project.root.join(file_name(dev));
+    let program = lock_path(&project.root, &modules[0].path)?;
+    // The tests of a library are not the project's, so its list has nothing
+    // of them. One that needs a review is locked as a program is.
+    let aside = test && project.library;
+    let list = if test && !aside {
+        List::Tests
+    } else {
+        List::Program(&program)
+    };
+    if mode == Mode::Refresh {
+        stray(modules);
+    }
+    if !lock_exists(&path)? {
+        #[cfg(feature = "host")]
+        let rights = modules.iter().any(|m| m.grants.any() || m.listen_access);
+        #[cfg(not(feature = "host"))]
+        let rights = false;
+        if demand == Demand::Always || demand == Demand::Rights && rights {
+            let name = file_name(dev);
+            let mut e = error("KS_LOCK_MISSING", &format!("The project has no {name}"));
+            let main = project.main() == Some(&program);
+            let list = if main { List::Program("") } else { list };
+            e["help"] = json!(format!("Review it after {}", command(list, dev)));
+            return Err(e);
+        }
+        return Ok(Value::Null);
+    }
+    let found = Reached::of(modules)?;
+    let main = |lock: &Lock| lock.main(project) == program;
+    let Some(mut lock) = Lock::parse(&read(&path, &mut (LIMIT as u64))?, project, dev) else {
+        return Err(drift(dev, List::Program(""), None, ""));
+    };
+    // Its own list, or the lists that it may share.
+    let own = (!test).then(|| lock.programs.get(&program)).flatten();
+    let recorded = own.is_some();
+    let base = own.cloned().unwrap_or_else(|| {
+        let leads = |p: &str| p == lock.main(project) && p != program;
+        let programs = lock.programs.iter();
+        let shared = programs.filter(|(p, _)| leads(p) || test && is_test_source(Path::new(p)));
+        let tests = lock.tests.iter().filter(|_| test);
+        shared
+            .map(|(_, names)| names)
+            .chain(tests)
+            .flatten()
+            .cloned()
+            .collect()
+    });
+    // `kscript lock` alone rewrites a record that another list relies on.
+    let writer = |name: Option<&str>| {
+        if main(&lock) || name.is_some_and(|name| lock.shared(name, list)) {
+            lock.first(project, list)
+        } else {
+            list
+        }
+    };
+    let new: Vec<&String> = found.names.difference(&base).collect();
+    let stale: Vec<&String> = found
+        .names
+        .iter()
+        .filter(|name| !records(&found.packages, name).eq(records(&lock.files, name)))
+        .collect();
+    let leads = lock.entry == program;
+    let edited = recorded
+        && (leads && lock.own(&found) != found.own || *lock.declares(&program) != found.settings);
+    let data = found.data(&program, dev);
+    let policy = {
+        let manifest = modules[0].manifest.as_deref();
+        manifest.map_or(Value::Null, |m| m["httpPolicy"].clone())
+    };
+    let policy = leads || lock.policy().is_none_or(|held| *held == policy);
+    let listed = recorded || mode != Mode::Locked || test;
+    if listed
+        && policy
+        && !edited
+        && new.is_empty()
+        && stale.is_empty()
+        && (!recorded || base.len() == found.names.len())
+    {
+        return Ok(data);
+    }
+    // Name the first package file that differs, so the fix is clear.
+    for name in &found.names {
+        if let Some(path) = changed(&lock.files, &found.packages, name) {
+            let list = writer(Some(name));
+            return Err(drift(dev, list, Some((&path, "package-changed")), ""));
+        }
+    }
+    #[cfg(feature = "testing")]
+    if aside && demand == Demand::Never {
+        // Its examples can use no right, and are no file to lock.
+        return Ok(data);
+    }
+    let refused = |name: Option<&str>| {
+        let blocked = name.map(|name| (name, "package-unlisted"));
+        Err(drift(dev, writer(name), blocked, ""))
+    };
+    if mode == Mode::Locked || recorded && mode == Mode::Check {
+        return refused(new.first().filter(|_| test).map(|name| name.as_str()));
+    }
+    // Accepting more authority is always an explicit act: a widened or new
+    // grant stops here and is taken only by `kscript lock`.
+    let mut files = found.packages.clone();
+    files.extend(
+        found
+            .own
+            .get(&program)
+            .map(|e| (program.clone(), e.clone())),
+    );
+    let (had, has) = (rights(&lock.view(&base)), rights(&files));
+    for (name, held) in has.as_object().into_iter().flatten() {
+        if name == APPLICATION && lock.policy().is_none() {
+            continue;
+        }
+        let wider = wider(&had[name.as_str()], held);
+        if !wider.is_empty() {
+            let gained = format!("{name} gained {}", wider.join(", "));
+            let list = if name == APPLICATION && !leads {
+                // Only the program that leads the lock records these.
+                lock.first(project, list)
+            } else if base.contains(name) {
+                writer(Some(name))
+            } else if main(&lock) {
+                lock.first(project, list)
+            } else {
+                list
+            };
+            let mut e = drift(dev, list, Some((name, "grant-widened")), &gained);
+            e["grant"] = json!(wider);
+            return Err(e);
+        }
+    }
+    // Less authority waits for the main program or its own command. A test
+    // file never gets a list of its own.
+    let kept = !main(&lock) && (!policy || stale.iter().any(|name| lock.shared(name, list)));
+    let unlisted = new.first().map(|name| name.as_str());
+    if kept {
+        return Err(drift(dev, lock.first(project, list), None, ""));
+    }
+    if mode == Mode::Check || !test && !recorded && is_test_source(&modules[0].path) {
+        return refused(unlisted);
+    }
+    if aside {
+        return Ok(data);
+    }
+    let before = rights(&lock.view(&base));
+    let removed: Vec<String> = if recorded {
+        base.difference(&found.names).cloned().collect()
+    } else {
+        vec![]
+    };
+    let grants: Vec<&String> = has
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(name, held)| found.names.contains(*name) && before.get(name) != Some(held))
+        .map(|(name, _)| name)
+        .collect();
+    let notice = json!({"schemaVersion":1,"notice":"KS_LOCK_UPDATED",
+        "program":if test { "tests" } else { &program },
+        "added":new,"removed":removed,"grants":grants});
+    let said = !grants.is_empty() || !removed.is_empty();
+    let leads = leads || main(&lock);
+    if test {
+        let names = found.names.difference(&base).cloned();
+        lock.tests.get_or_insert_default().extend(names);
+    } else {
+        lock.programs.insert(program.clone(), found.names.clone());
+        lock.set(&program, &found.settings);
+    }
+    if leads && !test {
+        lock.lead(&program, &found);
+    }
+    lock.record(&found);
+    // A read-only checkout leaves the difference as it was found.
+    if lock.write(&path).is_err() {
+        return Err(drift(dev, lock.first(project, list), None, ""));
+    }
+    if said {
+        eprintln!("{notice}");
+    }
+    Ok(data)
+}
+
+/// Checks the program that an editor has open. `all` holds every member of the
+/// bundles its files import, and `plain` none that those files name. A member
+/// that is named only now is not in the lock yet. Its package has a pin, and
+/// the bytes of any file the lock does hold must match.
+#[cfg(feature = "lsp")]
+pub(super) fn verify_open(all: &[Module], plain: &[Module]) -> Result<()> {
+    let (project, dev) = (&*all[0].project, all[0].dev);
+    let test = is_test_source(&all[0].path);
+    let covered = verify(plain, test, Mode::Check, Demand::Rights).map(|_| ());
+    let path = project.root.join(file_name(dev));
+    if !lock_exists(&path)? {
+        return covered;
+    }
+    let Some(lock) = Lock::parse(&read(&path, &mut (LIMIT as u64))?, project, dev) else {
+        return covered;
+    };
+    for (path, file) in &Reached::of(all)?.packages {
+        let held = lock.files.get(path);
+        if held.is_some_and(|held| held["sha256"] != file["sha256"]) {
+            let list = lock.first(project, List::Tests);
+            return Err(drift(dev, list, Some((path, "package-changed")), ""));
+        }
+    }
+    let program = lock_path(&project.root, &all[0].path)?;
+    let Some(names) = lock.programs.get(&program).filter(|_| covered.is_err()) else {
+        return covered;
+    };
+    // The list and the files of the program may hold members that it names.
+    let found = Reached::of(plain)?;
+    let same = found.names.is_subset(names)
+        && (found.names.iter())
+            .all(|name| records(&found.packages, name).eq(records(&lock.files, name)));
+    let mut own = lock.own(&found);
+    own.retain(|path, _| found.own.contains_key(path));
+    for file in own.values_mut() {
+        if let Some(imports) = file["imports"].as_object_mut() {
+            imports.retain(|alias, _| !open::member_alias(alias));
+        }
+    }
+    let manifest = plain[0].manifest.as_deref();
+    let policy = manifest.map_or(&Value::Null, |m| &m["httpPolicy"]);
+    let fits = if lock.entry == program {
+        own == found.own
+    } else {
+        lock.policy().is_none_or(|held| held == policy)
+    };
+    if same && fits { Ok(()) } else { covered }
+}
+
+/// The programs that the development lock of a project lists.
+#[cfg(feature = "lsp")]
+pub(crate) fn recorded(root: &Path) -> Vec<PathBuf> {
+    let lock = || {
+        let app = Package::load(root.to_owned(), None, PathBuf::new()).ok()?;
+        let text = read(&root.join(file_name(true)), &mut (LIMIT as u64)).ok()?;
+        Lock::parse(&text, &Project::of(&app), true)
+    };
+    let programs = lock().map(|lock| lock.programs).unwrap_or_default();
+    let programs = programs.into_keys().filter(|path| local_path(path));
+    programs.map(|path| root.join(path)).collect()
+}
+
+/// Checks the lock for a command that uses a program. `--locked` fails on any
+/// difference. Without it the developer's own edits refresh the lock.
+pub fn lock_auto(modules: &[Module], locked: bool) -> Result<Value> {
+    if locked {
+        verify(modules, false, Mode::Locked, Demand::Always)
+    } else {
+        verify(modules, false, Mode::Refresh, Demand::Rights)
+    }
+}
+
+/// What `kscript lock` changed for one program or the tests.
+fn report(
+    program: &str,
+    old: Option<&Lock>,
+    was: Option<&Names>,
+    now: Option<(&Lock, &Names)>,
+) -> Option<Value> {
+    let none = Names::new();
+    let (was, names) = (was.unwrap_or(&none), now.map_or(&none, |(_, names)| names));
+    let had = old.map_or(Value::Null, |lock| rights(&lock.view(was)));
+    let has = now.map_or(Value::Null, |(lock, names)| rights(&lock.view(names)));
+    let moved = |from: &Value, to: &Value| {
+        let mut moved = json!({});
+        for (name, held) in to.as_object().into_iter().flatten() {
+            let more = wider(&from[name.as_str()], held);
+            if !more.is_empty() {
+                moved[name] = json!(more);
+            }
+        }
+        moved
+    };
+    let mut line = json!({"program":program});
+    for (key, value) in [
+        ("added", json!(names.difference(was).collect::<Vec<_>>())),
+        ("removed", json!(was.difference(names).collect::<Vec<_>>())),
+        ("rights", moved(&had, &has)),
+        ("rightsRemoved", moved(&has, &had)),
+    ] {
+        if value != json!([]) && value != json!({}) {
+            line[key] = value;
+        }
+    }
+    if now.is_none() {
+        line["missing"] = json!(true);
+    }
+    (now.is_none() || line.as_object().is_some_and(|line| line.len() > 1)).then_some(line)
+}
+
+/// Writes the lock after a review.
+///
+/// The main program re-reads every recorded program and the tests, and may
+/// change any record. Another program or the tests (`test`) change their own
+/// list only, and stop when that would change a record another list relies on.
+/// A program whose file is gone leaves the lock.
+fn relock(
+    project: &Project,
+    dev: bool,
+    program: &str,
+    test: bool,
+    found: &Reached,
+) -> Result<Value> {
+    let path = project.root.join(file_name(dev));
+    let old = if lock_exists(&path)? {
+        let text = read(&path, &mut (LIMIT as u64))?;
+        Some(Lock::parse(&text, project, dev))
+    } else {
+        None
+    };
+    let garbled = matches!(old, Some(None));
+    let old = old.flatten();
+    let leads = !test
+        && match project.main() {
+            Some(main) => main == program,
+            None => old
+                .as_ref()
+                .is_none_or(|lock| lock.entry == program || lock.entry.is_empty()),
+        };
+    if garbled && !leads {
+        // Its lists may be another program's, so this one does not drop them.
+        return Err(drift(dev, List::Program(""), None, ""));
+    }
+    let mut lock = Lock {
+        entry: old.as_ref().map_or(program, |lock| &lock.entry).to_owned(),
+        programs: BTreeMap::new(),
+        tests: None,
+        settings: BTreeMap::new(),
+        files: Files::new(),
+        dev,
+    };
+    let list = if test {
+        List::Tests
+    } else {
+        List::Program(program)
+    };
+    let mut gone = vec![];
+    if let Some(old) = &old {
+        for (other, names) in &old.programs {
+            if other == program || holds(project, other)? {
+                lock.programs.insert(other.clone(), names.clone());
+                lock.set(other, old.declares(other));
+            } else {
+                gone.push(other.clone());
+            }
+        }
+        lock.tests.clone_from(&old.tests);
+        lock.files.clone_from(&old.files);
+        if !leads {
+            for name in &found.names {
+                if !lock.shared(name, list)
+                    || records(&found.packages, name).eq(records(&old.files, name))
+                {
+                    continue;
+                }
+                let path = changed(&old.files, &found.packages, name);
+                let blocked = match &path {
+                    Some(path) => (path.as_str(), "package-changed"),
+                    None => (name.as_str(), "grant-widened"),
+                };
+                return Err(drift(dev, old.first(project, list), Some(blocked), ""));
+            }
+        }
+    }
+    if test {
+        lock.tests = Some(found.names.clone());
+    } else {
+        lock.programs
+            .insert(program.to_owned(), found.names.clone());
+        lock.set(program, &found.settings);
+    }
+    if leads {
+        // Everything else is read again as it is now.
+        lock.files = found.own.clone();
+        program.clone_into(&mut lock.entry);
+        let others: Vec<String> = lock
+            .programs
+            .keys()
+            .filter(|p| *p != program)
+            .cloned()
+            .collect();
+        let mut fresh = vec![];
+        for other in others {
+            let graph = load(&project.root.join(&other), dev)?;
+            let reached = Reached::of(&graph)?;
+            lock.set(&other, &reached.settings);
+            lock.programs.insert(other, reached.names.clone());
+            fresh.push(reached);
+        }
+        #[cfg(feature = "testing")]
+        if lock.tests.is_some() {
+            let reached = crate::test_runner::reached(&project.root)?;
+            lock.tests = Some(reached.names.clone());
+            fresh.push(reached);
+        }
+        // Without the test runner their list stays as it was reviewed.
+        #[cfg(not(feature = "testing"))]
+        if let (Some(tests), Some(old)) = (&lock.tests, &old) {
+            for name in tests {
+                let files = records(&old.files, name);
+                lock.files
+                    .extend(files.map(|(p, f)| (p.clone(), f.clone())));
+            }
+        }
+        for reached in fresh {
+            lock.record(&reached);
+        }
+    } else if !test && (lock.entry == program || !lock.programs.contains_key(&lock.entry)) {
+        lock.lead(program, found);
+    } else if !lock.programs.contains_key(&lock.entry) {
+        // The program that led the lock is gone, and the tests have no files
+        // of their own in it.
+        lock.lead(project.main().unwrap_or_default(), &Reached::default());
+    }
+    lock.record(found);
+    lock.write(&path)?;
+    let mut lines = vec![];
+    for program in &gone {
+        let was = old.as_ref().and_then(|old| old.programs.get(program));
+        lines.extend(report(program, old.as_ref(), was, None));
+    }
+    for (program, names) in &lock.programs {
+        let was = old.as_ref().and_then(|old| old.programs.get(program));
+        lines.extend(report(program, old.as_ref(), was, Some((&lock, names))));
+    }
+    if let Some(names) = &lock.tests {
+        let was = old.as_ref().and_then(|old| old.tests.as_ref());
+        lines.extend(report("tests", old.as_ref(), was, Some((&lock, names))));
+    }
+    Ok(json!(lines))
+}
+
+/// `kscript lock` for the main program and `kscript lock FILE` for another.
+pub fn lock_program(modules: &[Module]) -> Result<Value> {
+    let (project, dev) = (&*modules[0].project, modules[0].dev);
+    let found = Reached::of(modules)?;
+    let program = lock_path(&project.root, &modules[0].path)?;
+    let lines = relock(project, dev, &program, false, &found)?;
+    let mut data = found.data(&program, dev);
+    data["programs"] = lines;
+    Ok(data)
+}
+
+/// `kscript lock --tests`: what every test file and example of the project
+/// reaches, in kscript.dev.lock.
+#[cfg(feature = "testing")]
+pub fn lock_tests(dir: &Path) -> Result<Value> {
+    let dir = dir.canonicalize().map_err(|_| denied())?;
+    let root = project_root(&dir)?.unwrap_or(&dir).to_owned();
+    let found = crate::test_runner::reached(&root)?;
+    let app = Package::load(root, None, PathBuf::new())?;
+    let lines = relock(&Project::of(&app), true, "", true, &found)?;
+    Ok(json!({"tests":found.names,"programs":lines}))
+}
+
+/// Follow the graph generated from the parsed sources only after comparing
+/// the entire lock. No paths or hashes are taken from an untrusted lockfile.
+pub fn why(modules: &[Module], package: &str) -> Result<Value> {
+    let data = verify(modules, false, Mode::Locked, Demand::Always)?;
+    if package != MCP && !identity(package) {
+        return Err(error(
+            "KS_PACKAGE_ID",
+            "Use a qualified name such as acme/math",
+        ));
+    }
+    let files = data["files"].as_object().unwrap();
+    let missing = || {
+        error(
+            "KS_PACKAGE_NOT_FOUND",
+            "No reachable dependency with that name",
+        )
+    };
+    let name = |m: &Module| {
+        m.manifest
+            .as_ref()
+            .map_or(Value::Null, |v| v["name"].clone())
+    };
+    if name(&modules[0]) == package {
+        return Err(missing());
+    }
+
+    // Breadth-first traversal with sorted aliases gives one stable shortest
+    // explanation even for shared modules with many possible import chains.
+    // Walk the parsed graph: the lock no longer lists the app's own imports,
+    // and the comparison above already pinned every package edge in it.
+    let mut parents = BTreeMap::new();
+    let mut seen = BTreeSet::from([0]);
+    let mut queue = VecDeque::from([0]);
+    let found = loop {
+        let id = queue.pop_front().ok_or_else(missing)?;
+        if name(&modules[id]) == package {
+            break id;
+        }
+        for (alias, &child) in &modules[id].imports {
+            if seen.insert(child) {
+                parents.insert(child, (id, alias));
+                queue.push_back(child);
+            }
+        }
+    };
+    let root = &modules[0].project.root;
+    let entry = lock_path(root, &modules[found].path)?;
+    let entry = files.get_key_value(&entry).ok_or_else(missing)?.0.as_str();
+    let mut chain = Vec::new();
+    let mut to = found;
+    while let Some(&(from, alias)) = parents.get(&to) {
+        let mut edge = json!({
+            "from":lock_path(root, &modules[from].path)?, "alias":alias,
+            "to":lock_path(root, &modules[to].path)?, "package":name(&modules[to])
+        });
+        // The bundle that offers a member. It is no importer of it.
+        let bundle = alias
+            .rsplit_once('.')
+            .and_then(|(bundle, _)| modules[from].imports.get(bundle));
+        if let Some(&bundle) = bundle {
+            edge["via"] = name(&modules[bundle]);
+        }
+        chain.push(edge);
+        to = from;
+    }
+    chain.reverse();
+    let manifest = &files[entry]["manifest"];
+    let sources = files
+        .iter()
+        .filter(|(_, file)| file["manifest"]["name"] == package);
+    let sources = ordered(sources.map(|(path, file)| (path, &file["sha256"])));
+    let mut detail = json!({
+        "package":package, "version":manifest["version"], "origin":"local",
+        "entry":entry, "manifestSha256":manifest["sha256"], "sourceSha256":sources,
+        "effectiveGrants":[], "chain":chain
+    });
+    if let Some(parts) = manifest.get("parts") {
+        detail["contractSha256"] = parts.clone();
+    }
+    #[cfg(feature = "host")]
+    if let Some(grants) = manifest.get("hostDelegated") {
+        detail["effectiveGrants"] = grants.clone();
+    }
+    if manifest["serviceDelegated"] == true {
+        detail["serviceDelegated"] = json!(true);
+    }
+    if manifest["listenDelegated"] == true {
+        detail["listenDelegated"] = json!(true);
+    }
+    Ok(detail)
+}
