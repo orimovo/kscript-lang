@@ -3,7 +3,8 @@ use crate::{COMMANDS, Result};
 use serde_json::json;
 const OVERVIEW: &str = r#"
 Usage
-  kscript FILE.kscript               Run a script and print its output
+  kscript FILE.kscript [WORDS]       Run a script and print its output
+  kscript FILE.kscript --help        Show the words a script takes
   kscript COMMAND [OPTIONS]          Run a command
   kscript help COMMAND               Show options and examples
 
@@ -57,8 +58,12 @@ const FOOTER: &str = "\nTry 'kscript help build' or 'kscript lib --help'.\n";
 
 macro_rules! run_usage {
     () => {
-        r#"kscript run FILE [--gc-stats] [--locked]
-  kscript FILE.kscript
+        r#"kscript run FILE [WORDS] [--gc-stats] [--locked]
+  kscript FILE.kscript [WORDS]
+
+Words for the script's main function
+  VALUE, --NAME VALUE  Fill a parameter. 'kscript FILE --help' lists them
+  --                   Every word after this is for the script
 
 Named environments (developer CLI with kscript/run)
   kscript run [--env NAME] [--list | --plan]

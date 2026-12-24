@@ -150,8 +150,10 @@ pub fn warnings(graph: &[Module]) -> Vec<Value> {
     };
     lint.statements(&entry.stmts);
     redundant_types(entry, &mut lint.found);
-    lint.found
-        .sort_by_key(|w| (w["start"].as_u64(), w["end"].as_u64()));
+    fn place(w: &Value) -> (Option<u64>, Option<u64>) {
+        (w["start"].as_u64(), w["end"].as_u64())
+    }
+    crate::sort(&mut lint.found, |a, b| place(a).cmp(&place(b)));
     // Shared class handlers are copied into every method.
     lint.found.dedup();
     lint.found

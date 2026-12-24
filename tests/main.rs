@@ -115,6 +115,7 @@ mod resource_routes;
 mod route_literals;
 mod rule_match;
 mod scope;
+mod script_arguments;
 mod sealed;
 mod seeded_random;
 mod service_workers;

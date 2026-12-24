@@ -851,6 +851,75 @@ echo "{summary.heading} ({summary.estimate})"
 
 The check is conservative: what it cannot prove, it refuses. A callback written in place, such as `items->map(fn(x) => x + 1)`, is allowed. `parallel` is contextual: it stays an ordinary name elsewhere, and an import named `parallel` keeps its library block.
 
+## Script arguments
+
+A script's `main` receives the words typed after the file's name. Its parameters say what each word must be.
+
+```kscript
+enum Style { plain, loud }
+
+fn main(name: string, times: int = 1, style: Style = plain) {
+    for i in 0..times {
+        echo style == Style.loud ? name->upper() : name
+    }
+}
+```
+
+```sh
+kscript hello.kscript Joan                      # Joan
+kscript hello.kscript Joan --times 2            # Joan, two times
+kscript hello.kscript --style=loud --name Joan  # JOAN
+kscript hello.kscript --help                    # what the script takes
+```
+
+The words are the same for `kscript run hello.kscript Joan`, the production command and a program from `kscript build`: `./hello Joan --times 2`.
+
+| Parameter | How to give it |
+| --- | --- |
+| Any | By name: `--times 2` or `--times=2` |
+| `name: string`, must be given | Also in order, without its name |
+| `out?: string` or `out: string?`, may be left out | Also in order, after all that must be given. `null` when left out |
+| `times: int = 1`, has a default | By name only |
+| `loud: bool = false` | A flag: `--loud`, or `--loud=false`. It never takes the next word. A `bool` that must be given can also stand in order as `true` or `false` |
+| `files: list<string>` | Every word that is left, or by name once for each item. It stands after the other parameters without a default. One that must be given needs at least one item, and the optional ones are then by name only |
+| `(email: email \| phone: string)` | By name, one of them |
+| `style: Style`, an enum | The case's name |
+| `seats: Seats`, a refined type | Its text, checked by its rules |
+| `wait: duration`, `price: money`, `to: email` and other native types | As [`->to…()`](native-types.md) reads it: `90s`, `GBP12.50`, `a@b.co` |
+| `any`, `map`, `bytes`, a struct, a union, a tagged enum, a function or a sealed type | `KS_SIGNATURE` while compiling |
+
+| Rule | Detail |
+| --- | --- |
+| Checks | All words are checked before any code runs, also before the statements above `main`. A wrong one stops the program with `KS_USAGE` and exit code 2. The JSON has `reason`, `argument` and `needs` |
+| A value with a dash | `-5` and `-` are values. For others write `--name=-x`, or put the word after `--` |
+| `--` | Every word after it is a value without a name, whatever it looks like |
+| Options of KScript | `--read`, `--exec`, `--env` and the others in `kscript help run` keep their meaning wherever they stand before `--`, in a built program too. The script cannot see them. A parameter with the name of one is `KS_SIGNATURE`, so `readEnv` is refused as well |
+| A name nobody declared | Always `KS_USAGE`, with the nearest name. `--raed data` never becomes a word of the script |
+| No `main`, or one without parameters | The script takes no words, and one is `KS_USAGE` |
+| Size | At most 10,000 words and 1 MiB together. They must be UTF-8 |
+| `hidden` | Never repeated in a message or in the help, but [other programs can see it](security.md#script-arguments). Prefer an environment variable |
+| Not the entry | An imported `main`, tests, exported commands and requests to a web entry receive no words |
+
+### Exit code
+
+A `main` that returns `int` chooses the exit code of the program.
+
+```kscript
+fn main(): int {
+    let failed = 2
+    echo "{failed} checks failed"
+    return failed > 0 ? 1 : 0
+}
+```
+
+| `main` returns | Exit code |
+| --- | --- |
+| `int` from 0 to 255 | That number. The JSON result of `kscript run` has it as `exitCode` when it is not 0 |
+| Another `int` | `KS_EXIT`, with exit code 3 |
+| `null` from an `int?`, or a `main` that does not declare `int` | 0 |
+
+KScript itself ends with 2 for wrong usage and 3 for an error, so 1 and 4 upwards are free for your own meaning. A service that answers requests ignores the number.
+
 ## Expressions and control flow
 
 `if … else` is an expression when each branch is a single value in braces. It needs an `else`. Keep the ternary for one-line cases. An `else if` chain is a flat list of branches, so its length is limited only by the source size.
@@ -886,7 +955,7 @@ A range counts up. A reversed range such as `3..0` is empty, in a loop and as a 
 | Case | What happens |
 | --- | --- |
 | When | The first line goes out at once. Others are gathered and written at 8 KiB, after 50 ms even while the program computes (checked every 1,024 steps), before any call to the host (a request, a process, a file) and at the end |
-| Failure | What was printed before it is there. The code goes to standard error, with exit code 3. For `kscript FILE` without a terminal that is the JSON document with `diagnostics`. When nothing was printed, that document is the output |
+| Failure | What was printed before it is there. The code goes to standard error, with exit code 3, and the [message of an uncaught `throw`](errors.md#uncaught-errors). For `kscript FILE` without a terminal that is the JSON document with `diagnostics`. When nothing was printed, that document is the output |
 | Nobody reads any more (`app \| head -1`) | `KS_IO`, which ends the program unless it catches it. A service goes on. At most 256 KiB waits for its reader, and requests wait a second for one that is too slow. Then output is dropped until the reader has caught up. Only what it reads, at 4 MiB a second, earns more time. The same holds for its log on standard error |
 | `--workers` | Every worker prints. A write holds whole lines |
 | `kscript serve` | Standard output, as above. Not with `--json` |
@@ -899,7 +968,7 @@ Double-quoted strings interpolate `{expression}`. Their escapes are `\"`, `\\`, 
 
 ## Exceptions
 
-A `catch` can select a failure by type and bind it with `as`. A capitalised word filters by type, so `catch Custom { }` handles only `Custom`. A lowercase word binds every failure under that name, so `catch failure { }` handles all of them. `kscript check` reports `KS_CATCH` when a lowercase word matches a thrown or declared type apart from case, such as `catch custom` for `Custom`. `throw` always needs the capitalised type. Use `cause` to preserve the original failure when reporting a more specific one. A bare `throw` in a handler rethrows the caught failure. A `finally` block runs on the way out, including on `return`, `break` and `continue`.
+A `catch` can select a failure by type and bind it with `as`. A capitalised word filters by type, so `catch Custom { }` handles only `Custom`. A lowercase word binds every failure under that name, so `catch failure { }` handles all of them. `kscript check` reports `KS_CATCH` when a lowercase word matches a thrown or declared type apart from case, such as `catch custom` for `Custom`. `throw Name "message"` needs the capitalised type. `throw "message"` alone has the type `Error`. Use `cause` to preserve the original failure when reporting a more specific one. A bare `throw` in a handler rethrows the caught failure. A `finally` block runs on the way out, including on `return`, `break` and `continue`.
 
 ```kscript
 fn age(text: string): int {
@@ -947,7 +1016,7 @@ The output is `ab after 3: Issue missing`, then `cd`.
 | Forged failures | A thrown map that only claims the name is checked where it is caught: a mismatch is a fatal `KS_TYPE` or `KS_FIELD` and no handler runs. Two modules that declare the same error name share one `type`, so catch the one you mean by its qualified name |
 | Enums in a payload | A tagged enum field needs a constructed or decoded variant, so a value that crossed JSON must go through `Enum.decode` before it is thrown |
 | Editor | `describe` lists the declaration with `kind: "error"`, and completion after `e.` offers the payload fields. `throw` and `catch` complete declared error names, and `throw Name` completes its unused fields. Hover, definition and rename reach the name after `throw` and `catch` |
-| Not changed | Natives, the host and workers throw `Type`, `Validation` and the library types as before, and fatal codes stay fatal. A payload never appears in a diagnostic |
+| Not changed | Natives, the host and workers throw `Type`, `Validation` and the library types as before, and fatal codes stay fatal. A payload's fields never appear in a diagnostic. The `message` appears in one place: [what a person sees](errors.md#uncaught-errors) when nothing catches it |
 
 ### Lists and generic functions
 
@@ -1026,16 +1095,17 @@ The output is `1`. The function-level handler returns its value.
 
 ### Fatal failures
 
-Only three failures are catchable: a `throw` with text `type` and `message`, `KS_TYPE` from a method call such as `"x"->toInt()`, and a [typed binding with a catch](#catchable-typed-boundary). The last two are caught as type `Type`. Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the program stops with that code. For example `echo (1 / 0) catch => 5` fails with `KS_DIV_ZERO`. The [language tests](../tests/language.rs) check that this list covers every code the VM and host services return.
+Only three failures are catchable: a `throw` of text or of a value with text `type` and `message`, `KS_TYPE` from a method call such as `"x"->toInt()`, and a [typed binding with a catch](#catchable-typed-boundary). The last two are caught as type `Type`. Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the program stops with that code. For example `echo (1 / 0) catch => 5` fails with `KS_DIV_ZERO`. The [language tests](../tests/language.rs) check that this list covers every code the VM and host services return.
 
 | Area | Fatal codes |
 | --- | --- |
 | Arithmetic | `KS_DIV_ZERO`, `KS_OVERFLOW`, `KS_OPERATOR`, `KS_COMPARE`, `KS_NUMBER`, `KS_DECIMAL` |
 | Access | `KS_INDEX`, `KS_FIELD`, `KS_KEY`, `KS_METHOD`, `KS_MISSING`, `KS_ARGUMENT`, `KS_CALL` for a function value from another execution, `KS_GROUP_CONFLICT`, `KS_EXPECT_BOOL`, `KS_BLOCK_METHOD` |
 | Values | `KS_TYPE` outside a method call or a catchable typed boundary, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_ENUM`, `KS_REFINEMENT`, `KS_HIDDEN`, `KS_PRIVATE` (a private field, catchable at a typed boundary) |
-| Failures | `KS_THROW` for an uncaught failure or a thrown value without text `type` and `message`, `KS_ASSERT` |
+| Failures | `KS_THROW` for an uncaught failure or a thrown value that is neither text nor has text `type` and `message`, `KS_ASSERT` |
 | Limits | `KS_VALUE_LIMIT`, `KS_RESOURCE_LIMIT`, `KS_MEMORY`, `KS_STEP_LIMIT`, `KS_TIMEOUT`, `KS_PROCESS_TIMEOUT`, `KS_CANCELLED` |
 | Host services | `KS_GRANT`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_READ_ONLY`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION` |
+| Entry | `KS_EXIT` for an [exit code](#exit-code) that is not from 0 to 255 |
 | Internal | `KS_STACK`, `KS_INSTRUCTION`, and `KS_OUTPUT` or `KS_RETURN` from a tool handler |
 
 **Open question.** Should arithmetic and access faults such as `KS_DIV_ZERO`, `KS_OVERFLOW` and `KS_INDEX` become catchable types? Today a guard such as `if divisor == 0` or `list->first()` avoids them. Decide before relying on either behaviour.

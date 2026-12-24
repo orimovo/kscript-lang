@@ -2023,7 +2023,8 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
                         .all(|&b| b.is_ascii() && set[b as usize]),
                 ))
             } else {
-                let set: std::collections::BTreeSet<_> = allowed.chars().collect();
+                let mut set = BTreeSet::new();
+                set.extend(allowed.chars());
                 Ok(Bool(s.chars().all(|c| set.contains(&c))))
             }
         }
@@ -2228,7 +2229,8 @@ fn grouped(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
     match name {
         "common" => groups.sort_by_key(|(_, n)| std::cmp::Reverse(*n)),
         "difference" | "intersect" => {
-            let held: BTreeSet<_> = other.iter().filter(|_| ordered).map(key).collect();
+            let mut held = BTreeSet::new();
+            held.extend(other.iter().filter(|_| ordered).map(key));
             groups.retain(|(item, _)| {
                 let found = if ordered {
                     held.contains(&key(item))

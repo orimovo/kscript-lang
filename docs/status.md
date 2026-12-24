@@ -59,7 +59,7 @@ The [language example](../examples/language.kscript) exercises functions, recurs
 
 | Command | Current behaviour |
 | --- | --- |
-| `run FILE` | Resolve and compile, then execute the in-memory instruction stream |
+| `run FILE [WORDS]` | Resolve and compile, then execute the in-memory instruction stream. The words go to the script's [`main`](language.md#script-arguments) |
 | `run FILE --gc-stats` | Report list and map lifetimes on success and checked runtime failures. [Collection guide](compiler.md#automatic-memory-reclamation) |
 | `check FILE` | Parse and check every reachable module without executing it. Dynamically resolved operations still require runtime checks. |
 | `build FILE --out PATH` | Generate direct Rust functions, then invoke rustc on this host. Choose a fresh output path. |
@@ -77,7 +77,7 @@ The [language example](../examples/language.kscript) exercises functions, recurs
 | `make lib NAME DIR`, `lock FILE` | Create a source library or deliberately refresh its consumer’s dependency lock |
 | `bench FILE` | One warmup and nine executions of the same compiled VM program, with output checks |
 
-Direct invocation of a `.kscript` file prints plain output. Append `--json` for structured results ([output](language.md#output)). Explicit subcommands such as `run` use JSON. Exit codes are 0 for success, 2 for invocation or input errors and 3 for diagnostics. Spans use zero-based UTF-8 bytes with exclusive ends. `describe` and the read-only `mcp` stdio resource `kscript://language/calls` share catalogue metadata. Run `cargo run --locked --` before a command when developing from source. A trailing `--locked` on KScript execution requires the application's lock. The Cargo option applies to the Rust toolchain dependencies.
+Direct invocation of a `.kscript` file prints plain output. Append `--json` for structured results ([output](language.md#output)). Explicit subcommands such as `run` use JSON. Exit codes are 0 for success, 2 for invocation or input errors and 3 for diagnostics. A `main` that returns `int` [chooses its own](language.md#exit-code). Spans use zero-based UTF-8 bytes with exclusive ends. `describe` and the read-only `mcp` stdio resource `kscript://language/calls` share catalogue metadata. Run `cargo run --locked --` before a command when developing from source. A trailing `--locked` on KScript execution requires the application's lock. The Cargo option applies to the Rust toolchain dependencies.
 
 User-defined [native refinements](native-types.md#declare-a-native-refinement-today) support integer, handle and string bases. Use `describe FILE` to inspect their canonical rules. The [example](../examples/refinements.kscript) and [tests](../tests/refinements.rs) cover literal folding, dynamic inputs, reuse and transformations.
 
@@ -153,7 +153,7 @@ The comparisons below are pinned to their original commits. Use this table for t
 
 | Area | Native verification | Still open |
 | --- | --- | --- |
-| Entry point | [Discovery](../tests/discovery.rs), [compiler checks](../tests/entry.rs) and debugger coverage for the root function, top-level setup, imports and denied repeats | CLI arguments, exit values and configurable entry function |
+| Entry point | [Discovery](../tests/discovery.rs), [compiler checks](../tests/entry.rs) and debugger coverage for the root function, top-level setup, imports and denied repeats. [Typed arguments, exit codes and uncaught errors](../tests/script_arguments.rs) on the VM and in built programs | Configurable entry function |
 | Generation | [38 checked templates](../tests/make.rs) including guards and middleware, dry runs, batch generation, project overrides and [four working starters](../tests/projects.rs) | Interactive CLI wizard, project-wide template packs and automatic route registration |
 | Application code | [Source audit](#migration-size-check) measures 21 pairs with a 110% ceiling. [Typed blocks](../tests/typed_blocks.rs) call a library export with the usual argument checks. | Remaining samples, exact large integers, equivalent whole-site behaviour and measured cost of shared helpers |
 | Host access | [Local package delegations](../tests/package_authority.rs) cover six operation groups, lock drift and denied transitive calls. [HTTP serving](security.md#serving-http) starts on loopback without a certificate. | Per-package runtime resources, separate provider operations and externally audited deployment policies |

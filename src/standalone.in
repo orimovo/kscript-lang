@@ -109,36 +109,51 @@ impl State {
     }
 }
 
-type Execution = Result<(), (String, (usize, usize))>;
+type Execution = Result<(), Stopped>;
+// The code, where the program stood, and what an uncaught exception says.
+type Stopped = (String, (usize, usize), Option<(String, Vec<runtime::Place>)>);
 
 fn execute(slots: usize) -> Execution {
     // Before the run begins: they stay when it ends.
-    RULES.get_or_init(rules);
+    let rules = RULES.get_or_init(rules);
     let _memory = memory::enter(false);
-    let mut state = State::new(vec![Val::Null; slots]);
-    state.output = runtime::Output::new();
-    let result = f0(&mut state, 0).map_err(|code| (memory::cause(code), state.location));
-    // Also what it printed before it failed.
-    let sent = state.output.send().map_err(|code| (code, state.location));
-    result?;
-    sent?;
-    check_run().map_err(|code| (code.into(), state.location))
+    let mut at = (0, 0);
+    let result = words::locals(rules, slots).and_then(|locals| {
+        let mut state = State::new(locals);
+        state.output = runtime::Output::new();
+        let result = f0(&mut state, 0).and_then(|()| runtime::exit(state.stack.pop()));
+        at = state.location;
+        // Also what it printed before it failed.
+        let sent = state.output.send();
+        result.map_err(memory::cause).and(sent)
+    });
+    // Also when it ends well: a caught exception does not outlive its run.
+    let thrown = runtime::uncaught(result.as_ref().err().map_or("", String::as_str));
+    let result = result.and_then(|()| check_run().map_err(String::from));
+    result.map_err(|code| (code, at, thrown))
 }
 
-fn launch(slots: usize) {
+fn launch(slots: usize, options: &[String]) {
     runtime::printing(runtime::Printing::Live);
-    let result = if std::env::args_os().nth(1).is_some_and(|arg| arg == "--gc-stats") {
-        let (result, stats) = gc::measure(|| dispatch(slots));
+    let result = if options.first().is_some_and(|flag| flag == "--gc-stats") {
+        let (result, stats) = gc::measure(|| dispatch(slots, options));
         eprintln!(
             r#"{{"gc":{{"strategy":"referenceCounting","created":{},"reclaimed":{},"peakLive":{},"live":{}}}}}"#,
             stats.created, stats.reclaimed, stats.peak_live, stats.live()
         );
         result
     } else {
-        dispatch(slots)
+        dispatch(slots, options)
     };
-    if let Err((code, (function, pc))) = result {
-        eprintln!("{code} (function {function}, instruction {pc})");
-        std::process::exit(3)
+    let code = match result {
+        Ok(()) => runtime::exit_code().into(),
+        Err((code, at, thrown)) => {
+            let (message, places) = thrown.map_or((None, vec![at]), |(m, places)| (Some(m), places));
+            eprintln!("{}", words::stopped(RULES.get_or_init(rules), &code, message.as_deref(), &places));
+            3
+        }
+    };
+    if code != 0 {
+        std::process::exit(code)
     }
 }

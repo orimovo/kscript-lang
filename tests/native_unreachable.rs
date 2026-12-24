@@ -92,8 +92,10 @@ impl Project {
 }
 
 fn stopped(output: &Output) -> String {
-    assert_eq!(output.status.code(), Some(3), "{output:?}");
-    String::from_utf8(output.stderr.clone()).unwrap()
+    let text = String::from_utf8(output.stderr.clone()).unwrap();
+    let code = if text.starts_with("KS_USAGE") { 2 } else { 3 };
+    assert_eq!(output.status.code(), Some(code), "{output:?}");
+    text
 }
 
 fn printed(output: &Output) -> &str {
@@ -216,7 +218,8 @@ fn fallback(): string => \"none\"
     assert_eq!(printed(&output).trim_end(), expected);
 }
 
-/// A program without host calls takes `--memory` and ignores the rest.
+/// A program without host calls takes `--memory` and ignores the other
+/// options of KScript. A word the script does not take is refused.
 #[test]
 fn a_program_without_host_calls_reads_the_same_flags() {
     let project = Project::new(
@@ -224,11 +227,17 @@ fn a_program_without_host_calls_reads_the_same_flags() {
         &[("main.kscript", "fn unused(): int => 1\necho 'on'\n")],
     );
     project.build();
-    for args in [&[][..], &["--unknown"], &["--memory", "64MB"]] {
+    for args in [&[][..], &["--read", "data"], &["--memory", "64MB"]] {
         assert_eq!(printed(&project.start(args)).trim_end(), "on", "{args:?}");
     }
-    let refused = stopped(&project.start(&["--memory", "1KB"]));
-    assert!(refused.starts_with("KS_"), "{refused}");
+    for (args, code) in [
+        (&["--memory", "1KB"][..], "KS_"),
+        (&["--unknown"], "KS_USAGE"),
+        (&["word"], "KS_USAGE"),
+    ] {
+        let refused = stopped(&project.start(args));
+        assert!(refused.starts_with(code), "{refused}");
+    }
 }
 
 #[cfg(feature = "host")]
@@ -328,7 +337,7 @@ export fn both(): string {
         for (args, code) in [
             (&["--deadline", "60", "--steps", "100"][..], "KS_STEP_LIMIT"),
             (&["--steps", "100"], "KS_GRANT"),
-            (&["--unknown", "1"], "KS_GRANT"),
+            (&["--unknown", "1"], "KS_USAGE"),
             (&["--exec", "missing"], "KS_"),
             (&["--service", "missing"], "KS_"),
             (&["--connect", "nowhere"], "KS_"),

@@ -3,7 +3,7 @@ use crate::gc::Shared;
 use crate::values::{JOIN_BYTES, MAX_BYTES, Text, TextOutput, Val, copy_fragment, ordered};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -607,6 +607,13 @@ pub fn advance(locals: &mut [Val], counter: usize, bound: usize) -> Result<bool,
 }
 
 pub fn exception(value: Val) -> Result<Val, String> {
+    // `throw "text"` is an exception of the plainest kind.
+    if matches!(value, Val::Str(_)) {
+        return Ok(Val::Map(Shared::new(BTreeMap::from([
+            ("type".into(), Val::Str("Error".into())),
+            ("message".into(), value),
+        ]))));
+    }
     if !matches!(value, Val::Map(_))
         || !matches!(value.field("type")?, Val::Str(_))
         || !matches!(value.field("message")?, Val::Str(_))
@@ -614,6 +621,107 @@ pub fn exception(value: Val) -> Result<Val, String> {
         return Err("KS_THROW".into());
     }
     Ok(value)
+}
+
+/// One instruction of one function.
+pub type Place = (usize, usize);
+
+/// How much of a thrown message a person is told.
+const MESSAGE: usize = 1000;
+
+/// How many callers an exception remembers, so deep recursion costs no more.
+const CALLERS: usize = 256;
+
+thread_local! {
+    /// The exception on its way, where it was thrown, and each caller, the
+    /// nearest first.
+    static THROWN: RefCell<Option<(Val, Vec<Place>)>> = const { RefCell::new(None) };
+    /// Whether `THROWN` was used. Asking this costs a run no allocation.
+    static RAISED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// What `throw` raises. An exception that a handler passes on keeps its place.
+pub fn raise(value: Val, places: impl Iterator<Item = Place>) -> Result<Val, String> {
+    RAISED.set(true);
+    THROWN.with_borrow_mut(|thrown| {
+        let value = exception(value).inspect_err(|_| *thrown = None)?;
+        if !thrown
+            .as_ref()
+            .is_some_and(|(last, _)| last.same_object(&value))
+        {
+            *thrown = Some((value.clone(), places.take(CALLERS).collect()));
+        }
+        Ok(value)
+    })
+}
+
+/// Notes a caller that an exception leaves. The VM knows them all at once.
+#[allow(dead_code)]
+#[cold]
+pub fn called(code: String, place: Place) -> String {
+    THROWN.with_borrow_mut(|thrown| {
+        if let Some((_, places)) = thrown
+            && places.len() < CALLERS
+        {
+            places.push(place);
+        }
+    });
+    code
+}
+
+/// The message and places of the exception that ended a run. Nobody is told
+/// what a service threw: its visitors must not see it.
+pub fn uncaught(code: &str) -> Option<(String, Vec<Place>)> {
+    if !RAISED.replace(false) {
+        return None;
+    }
+    let (value, places) = THROWN.take()?;
+    match value.field("message") {
+        Ok(Val::Str(text)) if code == "KS_THROW" && !LOG.lock().on => {
+            Some((shown(&text, MESSAGE), places))
+        }
+        _ => None,
+    }
+}
+
+/// One bounded line that a terminal shows and never obeys.
+pub fn shown(text: &str, most: usize) -> String {
+    let mut line: String = text
+        .chars()
+        .take(most)
+        .map(|c| match c {
+            '\n' | '\r' | '\t' | '\u{2028}' | '\u{2029}' => ' ',
+            '\u{61c}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}' => '\u{fffd}',
+            c if c.is_control() => '\u{fffd}',
+            c => c,
+        })
+        .collect();
+    if text.chars().nth(most).is_some() {
+        line.push('…');
+    }
+    line
+}
+
+/// The exit code that `main` chose.
+static EXIT: AtomicU8 = AtomicU8::new(0);
+
+/// Takes what `main` returned, when it returns an `int`. A service runs its
+/// program for each request, so there it is no exit code.
+pub fn exit(result: Option<Val>) -> Result<(), String> {
+    let code = match result {
+        Some(Val::Int(code)) if !LOG.lock().on => u8::try_from(code).map_err(|_| "KS_EXIT")?,
+        _ => 0,
+    };
+    EXIT.store(code, Ordering::Relaxed);
+    Ok(())
+}
+
+pub fn exit_code() -> u8 {
+    EXIT.load(Ordering::Relaxed)
 }
 
 pub fn type_error() -> Val {
@@ -910,7 +1018,10 @@ fn written(value: Val, table: &str, rules: &[crate::refinement::Rule]) -> Result
 
 // Methods are private metadata on a map handle. Reading, rendering and
 // serialising fields cannot expose captures or manufacture an entry point.
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 #[derive(Clone, Default)]
 pub struct Methods(Option<Rc<BTreeMap<usize, Rc<Callback>>>>);

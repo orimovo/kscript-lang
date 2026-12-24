@@ -75,6 +75,7 @@ KS_ENVIRONMENT	Unsupported environment or invalid launch setup	Environments are 
 KS_ENV_CYCLE	Circular environment inheritance	Environments may inherit from a parent only in a chain that has no loop and is at most 16 levels deep.	Remove the loop or shorten the parent chain in the environment definitions.
 KS_ENV_MISSING	Required variable missing or empty	A command that was granted an environment variable needs it to be set to a non-empty value.	Set the variable in the environment, or its env config, before running the command.
 KS_EXISTS	Destination file already exists	Writes that must not overwrite refuse to replace an existing file.	Choose a different destination path or remove the existing file first.
+KS_EXIT	Exit code out of range	The int that a script's main returns is the exit code of the program, from 0 to 255.	Return a number from 0 to 255, or declare another result.
 KS_EXPECTED	Missing expected token	The call or declaration syntax requires a specific token at this position.	Add the missing token that the message names, then reparse.
 KS_EXPECT_BOOL	Boolean expected	Conditions and logical operators require a bool, not another type.	Make the expression a bool, for example with an explicit comparison.
 KS_EXPERIMENTAL	Use of an experimental API	Experimental members may change or be removed without notice.	Avoid the experimental member in production code, or accept the risk and pin your kscript version.
@@ -170,7 +171,7 @@ KS_SEMVER	Invalid version number	Versions must be semantic versions such as 1.2.
 KS_SEMVER_RANGE	Invalid version or selector	Package versions and selectors must be valid semantic versions or ranges.	Use a valid version such as 1.2.3 or a range such as ^1.2.
 KS_SERVE	Entry did not handle the request	kscript serve needs the entry to receive an HTTP request and respond.	Make the entry an HTTP handler that calls http.receive().
 KS_SERVICE	Service call failed	A host service call must complete its input and output exchange without error.	Check that the granted service is running and reachable, then retry.
-KS_SIGNATURE	Invalid command signature	A command export must be public, typed, with required parameters, a string selector and an explicit result type.	Declare the command as public with typed parameters and a result type.
+KS_SIGNATURE	Invalid command or main signature	A command export must be public, typed, with required parameters, a string selector and an explicit result type. A script's main takes what words can give.	Declare the command as public with typed parameters and a result type.
 KS_SKIPPED	Model field left out of the response	A field of an exposed model that holds an unexposed model is never sent.	Mark the inner model exposed to send it, or keep the field out on purpose.
 KS_SLUG	Invalid slug value	A slug uses lowercase letters, digits and single dashes only.	Use only lowercase letters, digits and single dashes, without leading or trailing dashes.
 KS_SOURCE	Source not allowed	A copy source must be an existing real directory and not a link or file.	Point the source at an existing directory that is not a symbolic link.

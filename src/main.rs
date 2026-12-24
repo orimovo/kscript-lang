@@ -88,6 +88,7 @@ mod views;
 mod vm;
 #[cfg(feature = "host")]
 mod web_starter;
+mod words;
 
 use frontend::catalog;
 use kscript_meter as meter;
@@ -141,6 +142,11 @@ type Result<T> = std::result::Result<T, Value>;
 #[inline(never)]
 fn diagnostic(code: &str, message: &str) -> Value {
     json!({"code":code,"message":message})
+}
+
+/// Sorts in one copy of the sort: each new comparison would add 5 KB of code.
+fn sort(values: &mut [Value], order: fn(&Value, &Value) -> std::cmp::Ordering) {
+    values.sort_by(order);
 }
 
 #[cold]
@@ -362,6 +368,7 @@ fn command(
     }
     // Isolate the existing host-call experiment. It is never available in imported code.
     if host_call(&modules[0]) {
+        let extra = &[extra, &words::given()].concat();
         let call = frontend::parse(&modules[0].source)?;
         return match action {
             "check" => Ok(json!({"diagnostics":[]})),
@@ -373,10 +380,6 @@ fn command(
             _ => Err(usage()),
         };
     }
-    #[cfg_attr(
-        not(any(feature = "host", feature = "parallel-exec")),
-        allow(unused_mut)
-    )]
     let mut compiled = compiler::compile(&modules)?;
     #[cfg(feature = "parallel-exec")]
     if action == "run" {
@@ -387,11 +390,24 @@ fn command(
         compiled.program.arm_reads();
         compiled.program.lend();
     }
+    if action == "emit-rust" {
+        compiled.trace(&modules[0].path, false);
+    }
     #[cfg(feature = "lsp")]
     if matches!(action, "check" | "explain" | "describe")
         && let Some(error) = doc::errors(&modules[0], &modules).into_iter().next()
     {
         return Err(error);
+    }
+    if action == "run" && extra.iter().any(|flag| flag == "--help" || flag == "-h") {
+        let text = words::help(&compiled.program.rules, &format!("kscript {file}"));
+        return Ok(match plain {
+            true => Value::String(text),
+            false => json!({"help":text}),
+        });
+    }
+    if runnable || action == "bench" {
+        words::check(&compiled.program.rules).map_err(misfit)?;
     }
     // A web entry whose manifest delegates `listen` runs like `kscript serve`:
     // the same loopback listener and announcement, no wider grant. A program
@@ -478,7 +494,7 @@ fn command(
         };
         #[cfg(not(feature = "host"))]
         let result = execute();
-        result.map_err(|fault| compiled.diagnostic(fault))
+        result.map_err(|fault| compiled.report(fault))
     };
     #[cfg(all(feature = "host", feature = "ide"))]
     let run = || match lifecycle.as_ref() {
@@ -489,6 +505,9 @@ fn command(
         let mut result = json!({"output":text.strip_suffix('\n').unwrap_or_default()});
         if omitted.get() > 0 {
             result["omittedBytes"] = json!(omitted.get());
+        }
+        if runtime::exit_code() != 0 {
+            result["exitCode"] = json!(runtime::exit_code());
         }
         result
     };
@@ -621,12 +640,14 @@ fn command(
             for _ in 0..9 {
                 let t = std::time::Instant::now();
                 let output = run()?;
-                samples.push(t.elapsed().as_nanos());
+                samples.push(t.elapsed().as_nanos() as usize);
                 if output != expected {
                     return Err(failure("KS_NONDETERMINISTIC"));
                 }
             }
-            samples.sort_unstable();
+            samples.sort();
+            // The program's own code is not what became of the benchmark.
+            runtime::exit(None).map_err(|code| failure(&code))?;
             Ok(
                 json!({"heap":heap,"medianNs":samples[4],"samplesNs":samples,"output":expected,"modules":modules.len()}),
             )
@@ -672,10 +693,10 @@ fn build_session(
             backend::build(&source, target, musl, false).map_err(error)?;
             false
         } else {
-            #[allow(unused_mut)]
             let mut compiled = compiler::compile(&modules)?;
             #[cfg(feature = "host")]
             compiled.program.arm_reads();
+            compiled.trace(&modules[0].path, false);
             let (image, entry) = native::split(&compiled.program)?;
             session.build(&image, &entry, target).map_err(error)?
         };
@@ -724,7 +745,9 @@ fn fast_build(
             bytes: vec![copy.recursive.into()],
         }
     } else {
-        let mut program = compiler::compile(modules)?.program;
+        let mut compiled = compiler::compile(modules)?;
+        compiled.trace(&modules[0].path, true);
+        let mut program = compiled.program;
         program.prune();
         #[cfg(feature = "host")]
         program.arm_reads();
@@ -1043,11 +1066,11 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
                 frontend::parse(&loaded[0].source)?.lower()?.rust_source()
             } else {
                 {
-                    #[allow(unused_mut)]
-                    let mut program = compiler::compile(&loaded)?.program;
+                    let mut compiled = compiler::compile(&loaded)?;
                     #[cfg(feature = "host")]
-                    program.arm_reads();
-                    native::emit(&program)?
+                    compiled.program.arm_reads();
+                    compiled.trace(&loaded[0].path, false);
+                    native::emit(&compiled.program)?
                 }
             };
             backend::build(&code, Path::new(out), musl, release)
@@ -1261,10 +1284,10 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         if !output.is_empty() && !runtime::stuck() {
             print!("{output}");
         }
-        return Ok(ExitCode::SUCCESS);
+    } else {
+        terminal::result(&args, &data, human);
     }
-    terminal::result(&args, &data, human);
-    Ok(ExitCode::SUCCESS)
+    Ok(ExitCode::from(runtime::exit_code()))
 }
 
 // A description never shows a hidden field, or the values a hidden type lists.
@@ -1291,10 +1314,53 @@ fn omit_hidden(descriptor: &mut Value) {
     }
 }
 
+/// Why the words after a script's name do not fit it.
+#[cold]
+fn misfit(problem: words::Problem) -> Value {
+    let mut error = json!({"code":"KS_USAGE","message":problem.to_string(),"reason":problem.reason,"help":"Add --help after the file's name to see what the script takes."});
+    for (key, text) in [("argument", problem.argument), ("needs", problem.needs)] {
+        if !text.is_empty() {
+            error[key] = json!(text);
+        }
+    }
+    error
+}
+
+/// Puts the words of a script aside, so that all that follows sees only
+/// options of KScript: `kscript FILE` and `kscript run FILE` take them.
+fn script_words(mut args: Vec<String>) -> std::result::Result<Vec<String>, words::Problem> {
+    let first = args.first().map_or("", String::as_str);
+    let file = match first {
+        "run" => args.get(1).is_some_and(|file| !file.starts_with('-')),
+        file => file.ends_with(".kscript") && !file.starts_with('-'),
+    };
+    if first != "run" && !file {
+        return Ok(args);
+    }
+    let rest = args.split_off(1 + usize::from(first == "run" && file));
+    let (options, words) = words::split(rest)?;
+    if !file && !words.is_empty() {
+        return Err(words::Problem {
+            reason: "file",
+            ..Default::default()
+        });
+    }
+    words::give(words);
+    args.extend(options);
+    Ok(args)
+}
+
 fn main() -> ExitCode {
-    let args = env::args().skip(1).collect::<Vec<_>>();
-    let human = terminal::interactive(&args);
-    match dispatch(args) {
+    let mut human = env::args_os()
+        .next_back()
+        .is_none_or(|last| last != "--json")
+        && terminal::interactive(&[]);
+    let args = words::typed().and_then(script_words).map_err(misfit);
+    let result = args.and_then(|args| {
+        human = terminal::interactive(&args);
+        dispatch(args)
+    });
+    match result {
         Ok(status) => status,
         Err(mut error) => {
             codes::enrich(&mut error);

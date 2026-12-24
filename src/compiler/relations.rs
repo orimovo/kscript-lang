@@ -29,7 +29,7 @@ pub(super) struct Links {
 /// The name a library gives the hidden table: both columns, in order.
 fn table(one: &str, other: &str) -> String {
     let mut names = [column(one), column(other)];
-    names.sort_unstable();
+    names.sort();
     names.join("_")
 }
 

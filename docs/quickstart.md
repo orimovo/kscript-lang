@@ -17,6 +17,7 @@ A compact guide for people and coding agents. `kscript docs --quickstart` prints
 | `type Seats with [int] { min: 1 }` | A refined type checks every value that enters it |
 | `enum Period { monthly, yearly }` | A named set of values. A typed parameter accepts `monthly` |
 | `throw Billing "Unpaid"` / `catch Billing as e` | Named errors. Calls fail instead of returning an error value |
+| `fn main(name: string, loud: bool = false) { }` | Takes the words typed after the file's name, checked by type: `kscript hello.kscript Joan --loud`. Returning an `int` sets the exit code |
 | `import "./pricing.kscript" as pricing` | Imports need an alias. Use `export` to share a declaration |
 | `GBP12.50`, `"a@b.co"` as `email` | Native types for money, email, uuid, ip, semver and more |
 

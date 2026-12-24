@@ -45,7 +45,7 @@ kscript make app tracker --issues
 
 ## Set the application entry
 
-An application can combine top-level statements with one zero-argument `fn main()`. The top-level statements run first. The runtime calls the root function once. Leave out the function for a short script.
+An application can combine top-level statements with one `fn main()`. The top-level statements run first. The runtime calls the root function once, with [the words typed after the file's name](language.md#script-arguments) if it has parameters. Leave out the function for a short script.
 
 ```kscript
 fn main() {

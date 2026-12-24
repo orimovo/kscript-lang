@@ -79,6 +79,28 @@ kscript build main.kscript --out invoice --locked
 
 On Windows use `--out invoice.exe` and run `.\invoice.exe`. The executable includes the application runtime. The destination needs the same operating system and processor architecture. This example needs no service process, Rust installation or KScript CLI on the destination.
 
+## Take arguments
+
+A `main` function receives the words you type after the file's name. Save this as `price.kscript`.
+
+```kscript
+type Seats with [int] { min: 1, max: 1000 }
+
+fn main(seats: Seats, yearly: bool = false) {
+    let months = yearly ? 12 : 1
+    echo GBP12.50 * seats * months
+}
+```
+
+| Type | You see |
+| --- | --- |
+| `kscript price.kscript 3` | `GBP37.50` |
+| `kscript price.kscript 3 --yearly` | `GBP450.00` |
+| `kscript price.kscript 0` | `--seats needs a whole number from 1 to 1000` |
+| `kscript price.kscript --help` | What the script takes |
+
+A program built from it takes the same words. The rules are under [script arguments](language.md#script-arguments).
+
 ## Next steps
 
 - [Create a web application](packages.md#web-starter) with a local-only listener and a file read grant.

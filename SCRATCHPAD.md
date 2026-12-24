@@ -406,3 +406,16 @@ Pre-existing on `main` (6db49c78), not from this change: `a_run_is_charged_for_w
 | `head` and `body` cannot end early, repeat or sit in a branch | `document` in `src/views.rs`, `a_page_is_the_whole_view_and_its_parts_come_once` |
 | Only the library's own type reaches `page` | `Markup::Page` in `src/compiler/markup.rs`, `the_value_of_a_page_is_the_librarys_page` |
 | `let` lines before the fence give no other way to make `Html` | `lower_fence_function` in `src/modules.rs`, `let_lines_before_the_fence_are_locals_of_the_view` |
+
+### ARGS-1 · Script arguments and the message of an uncaught throw, security review · Open
+
+24 December · Compiler maintainers. Branch `feat/script-arguments`. The author's tests pass. An independent review is outstanding. See [the rules](docs/language.md#script-arguments) and [the guards](docs/security.md#script-arguments).
+
+| Reviewer checks | Where |
+| --- | --- |
+| No word reaches the option readers, and no option reaches `main`, in the CLI, a built program and generated Rust | `split` in `src/words.rs`, `script_words` in `src/main.rs`, `begin` in `src/words.rs` |
+| A new option of KScript must be added to `TAKES` or `PLAIN` in `src/words.rs` | `every_option_in_the_help_is_kept_from_scripts` |
+| A refusal never holds what was typed | `Problem` in `src/words.rs` |
+| The message of a `throw` is not told by a service, its workers or a built server | `uncaught` in `src/runtime.rs`, `vm_and_standalone_serve_each_connection_with_a_fresh_handler` in `tests/io.rs` |
+| Hidden values stay covered and control characters are replaced | `shown` in `src/runtime.rs` |
+| A built program holds no path of the computer that built it | `trace` in `src/compiler/entry.rs` |

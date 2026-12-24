@@ -249,6 +249,16 @@ The runtime that built programs carry follows the same rule since 23 December. I
 
 Use `ordered` for a new map from an iterator of pairs. Both keep the last value of a repeated key.
 
+24 December, base `91cddc70`. Each row is a local musl build with `rust-lld` of that change alone.
+
+| Change | Bytes | Why it was there | Evidence |
+| --- | ---: | --- | --- |
+| Pack the error registry ([codes.tsv](../src/codes.tsv)) as the runtime sources already are | −25,920 | 43 KB of plain text. It is unpacked once, when an error is reported or `kscript explain` runs | `the_packed_registry_is_the_file` |
+| One copy of a sort for each item type | −24,608 | Every type, comparison and kind of sort (stable or not) adds about 5 KB. `collect` into a `BTreeSet` sorts too. The decoder of packed sources counts lengths and needs no sort | Same order: text, numbers and places have no equal items that differ |
+| Pack `standalone.in` and `vm/cycle.rs` with the other runtime sources | −7,840 | They were added as plain text | `standalone_runtime_sources_match_the_stripped_files` |
+
+[Script arguments, exit codes and uncaught messages](language.md#script-arguments) use about 52,000 of these bytes. On main at `2d5735e5` the CLI goes from 2,992,152 to 2,985,784. Sort `serde_json` values with `crate::sort`, and use `sort` rather than `sort_unstable` for text and `usize`.
+
 | Not adopted | Bytes | Reason |
 | --- | ---: | --- |
 | Packed relocations (`--pack-dyn-relocs=relr`) | −114,880 | The musl 1.2.3 in Rust 1.91.1 cannot apply them: the binary crashes at start. Retry when the pinned Rust ships musl 1.2.4 or later |

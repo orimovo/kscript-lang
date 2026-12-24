@@ -16,11 +16,11 @@ A way round does not close a row (decided 24 December). When a library cannot do
 
 | Area | Features | Works | Partly | Missing | Dropped | High priority left |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [Language](language.md) | 129 | 68 | 47 | 12 | 2 | 15 |
+| [Language](language.md) | 129 | 72 | 44 | 11 | 2 | 12 |
 | [Types and values](types-values.md) | 122 | 73 | 35 | 13 | 1 | 11 |
 | [Text and lists](text-collections.md) | 109 | 73 | 27 | 9 | 0 | 7 |
 | [Graphs and maths](graphs-math.md) | 70 | 32 | 26 | 12 | 0 | 6 |
-| [Terminal, files and network](terminal-io-net.md) | 76 | 17 | 49 | 10 | 0 | 19 |
+| [Terminal, files and network](terminal-io-net.md) | 76 | 18 | 48 | 10 | 0 | 18 |
 | [Web server and pages](http-web.md) | 134 | 50 | 71 | 13 | 0 | 25 |
 | [Components and styles](components-style.md) | 86 | 37 | 27 | 21 | 1 | 5 |
 | [Sign-in](auth.md) | 85 | 39 | 32 | 14 | 0 | 18 |
@@ -29,10 +29,10 @@ A way round does not close a row (decided 24 December). When a library cannot do
 | [Mail, AI and MCP](mail-ai-mcp.md) | 56 | 19 | 31 | 5 | 1 | 9 |
 | [Documents](documents.md) | 81 | 11 | 60 | 9 | 1 | 11 |
 | [Desktop](desktop.md) | 74 | 0 | 43 | 31 | 0 | 25 |
-| [Tests, debugging and errors](devtools.md) | 150 | 47 | 68 | 34 | 1 | 23 |
-| [Commands and projects](cli-projects.md) | 198 | 63 | 98 | 36 | 1 | 45 |
+| [Tests, debugging and errors](devtools.md) | 150 | 48 | 67 | 34 | 1 | 22 |
+| [Commands and projects](cli-projects.md) | 198 | 65 | 96 | 36 | 1 | 43 |
 | [Found at the end](critic.md) | 23 | 9 | 6 | 8 | 0 | 3 |
-| **Total** | **1627** | **627** | **754** | **238** | **8** | **265** |
+| **Total** | **1627** | **635** | **747** | **237** | **8** | **258** |
 
 Rows for dates, numbers and money, desktop windows, component looks and defaults in typed literals already include what merged on 24 December, after 0.16.0.
 
@@ -54,7 +54,6 @@ Rows for dates, numbers and money, desktop windows, component looks and defaults
 | Bug | Row |
 | --- | --- |
 | A capital letter in `view`, `orm` and `policy` names is reported as a naming mistake | |
-| An uncaught `throw` does not show its message | 01-052 |
 | `kscript fmt` removes blank lines and joins wrapped lines | 14-091 |
 | A second script beside `main.kscript` fails with `KS_LOCK_DRIFT`, and the suggested fix breaks the first | 15-006 |
 | `kscript test` fails for root test files once `kscript.dev.lock` exists | 15-006 |

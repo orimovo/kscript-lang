@@ -6,6 +6,7 @@ use crate::{
     lsp, modules, stdio,
     values::Val,
     vm::{Frame, Program},
+    words,
 };
 use serde_json::{Value, json};
 use std::{
@@ -188,8 +189,7 @@ fn page(args: &Value, offset: &str, count: &str, limit: usize) -> Option<(usize,
 
 impl Session {
     fn launch(args: &Value) -> Result<(Self, Program), Value> {
-        let invalid =
-            || json!({"code":"Expected an absolute .kscript program and boolean launch flags"});
+        let invalid = || json!({"code":"Expected an absolute .kscript program, boolean launch flags and args as a list of text"});
         let path = args["program"]
             .as_str()
             .filter(|s| s.len() <= 4096)
@@ -201,6 +201,10 @@ impl Session {
         let flag = |name: &str| {
             args.get(name)
                 .map_or(Ok(false), |v| v.as_bool().ok_or_else(invalid))
+        };
+        let words = match args.get("args") {
+            None => vec![],
+            Some(words) => serde_json::from_value(words.clone()).map_err(|_| invalid())?,
         };
         let on_entry = flag("stopOnEntry")?;
         let locked = flag("locked")?;
@@ -219,6 +223,10 @@ impl Session {
         {
             return Err(json!({"code":"KS_DEBUG_HOST"}));
         }
+        // They are the script's words, all of them: no option of KScript is read here.
+        words::give(words);
+        words::check(&compiled.program.rules)
+            .map_err(|problem| json!({"code":format!("KS_USAGE {problem}")}))?;
         let mut sources = Vec::new();
         for (index, module) in modules.into_iter().enumerate() {
             let file = if index == 0 { path } else { &module.path };
@@ -474,7 +482,7 @@ impl Session {
         }
         io.output("stdout", &output.text[self.printed..])?;
         let code = match result {
-            Ok(()) => 0,
+            Ok(()) => crate::runtime::exit_code(),
             Err(fault) => {
                 let body = &self.bodies[fault.body];
                 let source = &self.sources[body.module];
@@ -484,10 +492,11 @@ impl Session {
                     .rev()
                     .find(|&&(pc, _)| pc <= fault.pc)
                     .map_or(0, |&(_, byte)| byte);
-                io.output(
-                    "stderr",
-                    &format!("{}:{}: {}\n", source.path, source.line(byte), fault.code),
-                )?;
+                let mut text = format!("{}:{}: {}", source.path, source.line(byte), fault.code);
+                if let Some(message) = fault.message {
+                    text += &format!(" {message}");
+                }
+                io.output("stderr", &(text + "\n"))?;
                 3
             }
         };

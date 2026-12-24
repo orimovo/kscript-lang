@@ -31,7 +31,7 @@ pub fn lib_list(root: &Path, global: bool) -> Result<Value> {
     for info in commands::registrations(root, global, None)? {
         items.push(json!({"package":info["package"],"version":info["version"],"command":info["command"],"status":"installed"}));
     }
-    items.sort_by(|a, b| {
+    crate::sort(&mut items, |a, b| {
         a["package"]
             .as_str()
             .cmp(&b["package"].as_str())
