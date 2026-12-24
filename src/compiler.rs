@@ -2444,7 +2444,8 @@ struct Compiler<'a, 'b> {
     // depth of inline local functions.
     facts: Facts,
     assigned: Vec<usize>,
-    // Record literals already held to their type: module, span and rule.
+    // Record literals already held to their type: module, span and rule, in
+    // order. A literal compiled for a second type keeps the last one.
     checked: std::cell::RefCell<Vec<(usize, Span, usize)>>,
     expanding: usize,
     /// The function an add-on's `next()` runs.
@@ -3592,7 +3593,7 @@ impl Compiler<'_, '_> {
         let gid = self.cx.base_of(id);
         let home = self.cx.owner_of(gid) == self.module;
         // A constructor's literal is made by the compiler, with no key spans.
-        if keys.is_empty() {
+        if keys.len() != items.len() {
             let name = &self.cx.declarations[gid].name;
             return Ok(home && self.function.is_some_and(|f| f.name == *name));
         }
@@ -3669,6 +3670,17 @@ impl Compiler<'_, '_> {
             } else {
                 let kind = ids.and_then(|id| self.cx.program.rules[id].fields.get(key).cloned());
                 self.with_ids(item, kind.as_deref().unwrap_or("any"))?;
+            }
+        }
+        // An untyped literal in a typed place is built whole, checked later.
+        if let Some(id) = interface.or_else(|| self.record_at((self.module, self.at))) {
+            for (key, from, default) in self.left_out(id, &keys, interface.is_some()) {
+                let k = self.key(key);
+                self.emit(Op::String(k));
+                let kind = self.cx.program.rules[id].fields[key].clone();
+                self.default_argument(from, &kind, default)?;
+                keys.insert(key);
+                kept += 1;
             }
         }
         if let Some(id) = interface {
@@ -4899,6 +4911,15 @@ impl Compiler<'_, '_> {
                 // `list->join()` writes text, which bytes never is.
                 if name == "join" && base.ends_with("[]") && is_bytes(&base) {
                     return Err(bytes_error(span(v)));
+                }
+                // On its own line this stores a list of the same items.
+                if matches!(name.as_str(), "push" | "prepend" | "insert" | "replaceAt")
+                    && let Some(item) = item_rule(&base)
+                    && self.dropped.contains_key(&updates::node(e))
+                {
+                    for a in args {
+                        self.literal(&a.value, &format!("#{item}"), false)?;
+                    }
                 }
                 let arity = self.builtin_args(&base, name, args)?;
                 let kind = if receiver(&base) == "any" {

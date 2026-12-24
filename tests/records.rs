@@ -434,10 +434,10 @@ echo Price(count: 3).count
         "interface S { title: string }\necho S(title: 'x', nope: 1).title",
         "KS_LABEL",
     );
-    // A constructor default never fills a field of a source literal.
-    fails(
+    // It fills a source literal too. `tests/literal_defaults.rs` has the rest.
+    parity(
         "interface S { closed: bool = false }\nlet s: S = {}\necho s.closed",
-        "KS_FIELD",
+        "false",
     );
 }
 
@@ -609,9 +609,10 @@ fn a_misspelt_literal_key_fails_at_the_key_with_a_suggestion() {
 
 #[test]
 fn a_literal_still_needs_every_required_field() {
+    // `tests/literal_defaults.rs` covers the ones with a default.
     for literal in ["let s: S = {title: 't'}", "let l: list<S> = [{title: 't'}]"] {
         fails(
-            &format!("interface S {{ title: string, closed: bool = false }}\n{literal}"),
+            &format!("interface S {{ title: string, closed: bool }}\n{literal}"),
             "KS_FIELD",
         );
     }

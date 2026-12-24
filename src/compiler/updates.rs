@@ -99,7 +99,7 @@ pub(super) struct Dropped {
 /// Dropped calls by the address of their node, which outlives the statement.
 pub(super) type Drops = HashMap<usize, Dropped>;
 
-fn node(e: &Expr) -> usize {
+pub(super) fn node(e: &Expr) -> usize {
     std::ptr::from_ref(e) as usize
 }
 

@@ -677,7 +677,7 @@ echo (find(2) ?? "unknown")->upper()
 | `x != null and ...`, `x == null or ...`, `x != null ? ... : ...` | In the right side or branch |
 | `x = value` with a non-null value | Until the next assignment |
 | `x ?? throw ...` | The result has the type of `x` without `?` |
-| `record ?? { ... }` | The literal must have every required field (`KS_FIELD`) |
+| `record ?? { ... }` | The literal must have every required field that has no default (`KS_FIELD`) |
 
 Assigning a nullable value ends the narrowing, also inside a loop or a local function. A function stored as a value copies the declared type, so check again inside it. `any` is not checked. Interpolating a null value prints `null`. A recovery binding such as `let n: int = x catch => 0` checks `x` at run time.
 
@@ -1297,6 +1297,32 @@ let u: User = {name: 'ann', actve: false}    // KS_FIELD. Did you mean active?
 
 To drop keys on purpose, bind the wider value first. A literal in a list, branch or arm must also have every required field, which was a run-time `KS_FIELD` before. Check: `cargo test --locked --test it records::`.
 
+#### Literals take defaults
+
+A literal may leave out a field that has a default, wherever it is checked above.
+
+```kscript
+struct Recipe {
+    title: string
+    likes: int = 0
+}
+let recipe: Recipe = {title: "Pancakes"}
+echo recipe->toJson()
+```
+
+This prints `{"likes":0,"title":"Pancakes"}`.
+
+| Left out | Result |
+| --- | --- |
+| A field with a default, in a `struct`, component or model | The default, as the declaring file means it. An optional field (`note?: string = "none"`) takes it too |
+| A required field without one | `KS_FIELD` |
+| A label such as `kind: "cat"` | `KS_FIELD`. It says which struct this is, so write it. In a union it picks the struct whose defaults are used |
+| A `private` or `private set` field with a default | The default in the declaring file, for a literal that is the whole value or a field of one. `KS_FIELD` in another file, a list or a branch: call the constructor |
+| Any field of parsed data, a bound map or `merge` | `KS_FIELD` when required. Data is never filled |
+| A field an `action` or `Self.Partial` does not name | Unchanged. These name only what changes |
+
+Check: `cargo test --locked --test it literal_defaults::`.
+
 An exported record with methods or defaults also exports its constructor. A plain exported data shape exports only its type. Every `catch` level works in a record: a handler after the closing brace, a handler after a method, and `catch` on a function, block, expression, lambda or typed boundary.
 
 ### `struct`, the second spelling
@@ -1340,7 +1366,7 @@ Tests: `contract` in `tests/records.rs`, `tests/generics.rs` and `tests/completi
 
 `interface User with [Authable] { name: string }` composes the interfaces in the list, the same `with [...]` as `type X with [string]`. Each must be an exported interface in a direct import, or a local one. The composing type gets their fields, so a literal needs them (`KS_FIELD` when missing). It also gets their methods: `user->verify(pw)` calls the method declared by `Authable`. Everything is resolved while compiling, so no method appears at run time unless the declaration names its interface.
 
-The composing constructor keeps every composed default. A default is resolved where its interface declares it, so a constant or enum member there never picks up a same-named one in the composing module. A default the declaring module cannot resolve is `KS_DEFAULT`. Defaults still fill constructor calls only, never a literal. When composed interfaces give one field different defaults it is `KS_DUPLICATE`, unless the type declares the field itself or one interface composes the other, whose default it then overrides. A field one interface requires and an unrelated one defaults stays required, whatever order `with` lists them; the composing one wins over the composed. Check: `cargo test --locked --test it records::`.
+The composing constructor keeps every composed default. A default is resolved where its interface declares it, so a constant or enum member there never picks up a same-named one in the composing module. A default the declaring module cannot resolve is `KS_DEFAULT`. They fill a [literal](#literals-take-defaults) too. When composed interfaces give one field different defaults it is `KS_DUPLICATE`, unless the type declares the field itself or one interface composes the other, whose default it then overrides. A field one interface requires and an unrelated one defaults stays required, whatever order `with` lists them; the composing one wins over the composed. Check: `cargo test --locked --test it records::`.
 
 A composed method may name what it needs from its receiver with `requires`. A requirement adds no field and no constructor parameter. The composing type must have a field of that name and exactly that type, its own or composed. Otherwise `KS_FIELD` lands on the composing declaration, with `related` giving the requirement's span, `relatedFile` its file and `requirement` its name. A record with a requirement has no constructor, so it cannot be built alone. A composing type that declares its own `requires` is checked against itself, so the requirement must be met by its own or its composed fields (`KS_FIELD` otherwise, so it fails closed). Reading a host field without `requires` still works. Not built: `requires fn …` for methods.
 
