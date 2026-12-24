@@ -26,10 +26,8 @@ const MAX_PROCESS_MS: u64 = MAX_RUN_SECONDS * 1000;
 // The largest step budget an operator can set.
 const MAX_RUN_STEPS: u64 = 4_000_000_000;
 const DENIED: &str = "KS_GRANT";
-/// Never seen by a program: its run ends, and begins again when the body of
-/// its request is in.
-const WAITS: &str = "KS_WAITS";
-// A helper thread was told to stop. No program sees this.
+// A helper thread was told to stop, or this run ends here and another begins
+// once all of its request is in. No program sees this.
 const STOPPED: &str = "KS_CANCELLED";
 const LIMIT: &str = "KS_VALUE_LIMIT";
 const MISSING: &str = "KS_FILE_MISSING";
@@ -492,7 +490,7 @@ fn worker<T, E>(
         let told = std::mem::replace(&mut waiting, !handled) && !handled;
         if let Err(error) = result
             && !told
-            && error_code(&error) != WAITS
+            && error_code(&error) != STOPPED
         {
             crate::runtime::report(format_args!("Request failed: {}", error_code(&error)));
         }
@@ -885,12 +883,11 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                 }))
             })
         }
-        ("hostBodyBytes", [Val::Int(part), Val::Int(from), Val::Int(length)]) => {
-            BODY.with_borrow_mut(|body| {
+        ("hostBodyBytes", [Val::Int(part), Val::Int(from), Val::Int(length)]) => BODY
+            .with_borrow_mut(|body| {
                 let body = body.as_mut().ok_or("KS_STREAM")?;
                 body.bytes(*part, *from, *length, deadline).map(Val::Bytes)
-            })
-        }
+            }),
         ("hostBodySave", [Val::Int(part), Val::Str(file)]) => {
             BODY.with_borrow_mut(|body| {
                 let body = body.as_mut().ok_or("KS_STREAM")?;
@@ -1014,12 +1011,11 @@ pub(crate) fn open_text(
 /// Some disks keep none.
 pub(crate) fn changed(meta: &fs::Metadata) -> i64 {
     let ms = |time: Duration| i64::try_from(time.as_millis());
-    meta.modified().map_or(0, |at| {
-        match at.duration_since(UNIX_EPOCH) {
+    meta.modified()
+        .map_or(0, |at| match at.duration_since(UNIX_EPOCH) {
             Ok(after) => ms(after).unwrap_or(i64::MAX),
             Err(before) => ms(before.duration()).map_or(i64::MIN, |ms| -ms),
-        }
-    })
+        })
 }
 
 pub(crate) fn existing(
@@ -1237,7 +1233,8 @@ fn place(from: &Path, to: &Path) -> Checked<()> {
 /// The name of a file that the host has not finished. No program reaches one,
 /// whatever disk tells capitals apart.
 pub(crate) fn unfinished(part: &str) -> bool {
-    let is = |found: Option<&str>, name| found.is_some_and(|found| found.eq_ignore_ascii_case(name));
+    let is =
+        |found: Option<&str>, name| found.is_some_and(|found| found.eq_ignore_ascii_case(name));
     is(part.get(..9), ".kscript-") && is(part.get(part.len().saturating_sub(4)..), ".tmp")
 }
 
@@ -1326,7 +1323,11 @@ impl Host {
         let mut left = Vec::new();
         for bytes in parts {
             // After what the client did not take there is no use in trying.
-            let sent = if left.is_empty() { push(&stream, bytes)? } else { 0 };
+            let sent = if left.is_empty() {
+                push(&stream, bytes)?
+            } else {
+                0
+            };
             left.extend_from_slice(&bytes[sent..]);
         }
         let sockets = self.sockets.clone();
@@ -1730,7 +1731,7 @@ impl Host {
             incoming,
         };
         let Some(back) = self.sockets.receive(upload)? else {
-            return Err(WAITS);
+            return Err(STOPPED);
         };
         self.stream = Some(Connection {
             socket: back.stream,

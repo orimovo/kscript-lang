@@ -33,7 +33,12 @@ impl Context<'_> {
                 _ => None,
             }
         });
-        Some(lines.min().unwrap_or(crate::values::MAX_BYTES as i64).max(0))
+        Some(
+            lines
+                .min()
+                .unwrap_or(crate::values::MAX_BYTES as i64)
+                .max(0),
+        )
     }
 }
 use crate::syntax::Param;

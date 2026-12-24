@@ -145,7 +145,10 @@ fn unfinished_files_of_the_host_cannot_be_reached() {
         format!("files.bytes(\"{left}\")"),
         format!("files.size(\"{left}\")"),
         format!("files.delete(\"{left}\")"),
-        format!("files.replace(\"{}\", \"x\"->toBytes())", left.to_uppercase()),
+        format!(
+            "files.replace(\"{}\", \"x\"->toBytes())",
+            left.to_uppercase()
+        ),
         format!("files.append(\"{left}/x\", \"x\"->toBytes())"),
     ] {
         project.main(&format!("let done = {call}"));
@@ -159,7 +162,10 @@ fn unfinished_files_of_the_host_cannot_be_reached() {
 #[test]
 fn reading_bytes_is_a_read_and_text_is_not_bytes() {
     let project = project("types");
-    project.write("main.kscript", "import \"acme/files\" as files\nfiles.go()\n");
+    project.write(
+        "main.kscript",
+        "import \"acme/files\" as files\nfiles.go()\n",
+    );
     project.write(
         "files/index.kscript",
         "export fn go(): any => hostReadBytes(\"a\", 0, null)\n",
@@ -211,7 +217,9 @@ echo both.second->toBase64()"#,
 fn a_fast_build_has_the_same_files() {
     let project = project("fast");
     project.main("files.create(\"b\", files.bytes(\"a\", 1))\necho files.size(\"b\")");
-    let app = project.0.join(format!("app{}", std::env::consts::EXE_SUFFIX));
+    let app = project
+        .0
+        .join(format!("app{}", std::env::consts::EXE_SUFFIX));
     let out = app.to_str().unwrap();
     let mut args = vec!["build", "main.kscript", "--out", out, "--fast"];
     if cfg!(fast_musl) {

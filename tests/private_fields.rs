@@ -296,8 +296,14 @@ fn a_value_becomes_a_struct_that_composes_its_type() {
     };
     assert_eq!(refused("t.sell(9)"), "/KS_REFINEMENT");
     // Data, a changed copy and a type that only looks the same do not pass.
-    assert_eq!(refused("{row: 2, seat: 4}"), "row,seat/KS_PRIVATE,KS_PRIVATE");
-    assert_eq!(refused("t.sell(2)->set(\"ro\" + \"w\", 1)"), "row,seat/KS_PRIVATE,KS_PRIVATE");
+    assert_eq!(
+        refused("{row: 2, seat: 4}"),
+        "row,seat/KS_PRIVATE,KS_PRIVATE"
+    );
+    assert_eq!(
+        refused("t.sell(2)->set(\"ro\" + \"w\", 1)"),
+        "row,seat/KS_PRIVATE,KS_PRIVATE"
+    );
     // The other way, and a type with a private field of its own, stay refused.
     for body in [
         "struct Front with [t.Ticket] {}\nlet seat: Front = t.sell(2)\nlet raw: any = seat\nlet back: t.Ticket = raw",

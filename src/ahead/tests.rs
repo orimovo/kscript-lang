@@ -334,10 +334,7 @@ fn a_helper_is_lent_reads_and_nothing_else() {
             ("hostTerminal", vec![]),
             ("hostAsk", vec![text("?")]),
             ("hostRead", vec![text("a.txt")]),
-            (
-                "hostReadBytes",
-                vec![text("a.txt"), Val::Int(0), Val::Null],
-            ),
+            ("hostReadBytes", vec![text("a.txt"), Val::Int(0), Val::Null]),
             ("hostByteLength", vec![text("é")]),
         ] {
             let result = crate::system::call(name, &mut { args }).map(|value| format!("{value:?}"));

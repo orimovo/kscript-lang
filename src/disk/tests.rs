@@ -158,7 +158,15 @@ fn a_link_that_takes_the_place_of_a_checked_file_is_not_followed() {
         let result = run(name, &args);
         crate::system::CHECKED.set(|_| {});
         assert!(!inside.join("link").exists(), "{name}");
-        if ["hostRead", "hostReadBytes", "hostCopy", "hostReplace", "hostAppend"].contains(&name) {
+        if [
+            "hostRead",
+            "hostReadBytes",
+            "hostCopy",
+            "hostReplace",
+            "hostAppend",
+        ]
+        .contains(&name)
+        {
             assert_eq!(result, Err(DENIED.into()), "{name}");
         }
         assert_eq!(fs::read(&outside).unwrap(), b"outside", "{name}");

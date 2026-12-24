@@ -3272,9 +3272,11 @@ impl Context<'_> {
             loop {
                 let known = needing.len();
                 for (id, &(_, body, _)) in bodies.iter().enumerate() {
-                    if body.ops.iter().any(|op| {
-                        itself(op) || reached(op).is_some_and(|id| needing.contains(&id))
-                    }) {
+                    if body
+                        .ops
+                        .iter()
+                        .any(|op| itself(op) || reached(op).is_some_and(|id| needing.contains(&id)))
+                    {
                         needing.insert(id);
                     }
                 }

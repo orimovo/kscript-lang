@@ -336,7 +336,10 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub fn run(_: &std::path::Path, _: &crate::values::Val, _:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
         };
         writeln!(source, "mod process {{\n{process}\n}}").unwrap();
-        let files = if ["hostFileInfo", "hostSendFile", "hostSendRange"].map(uses).contains(&true) {
+        let files = if ["hostFileInfo", "hostSendFile", "hostSendRange"]
+            .map(uses)
+            .contains(&true)
+        {
             runtime_source(include_str!("files.rs"))
         } else {
             r#"use std::{fs::File, path::Path, time::{Duration, Instant}};

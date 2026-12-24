@@ -219,9 +219,7 @@ impl Rule {
     fn vouched(&self, items: &Shared<BTreeMap<String, Val>, crate::runtime::Methods>) -> bool {
         let (mark, _) = self.mark();
         let proof = items.proof();
-        mark != 0
-            && proof > 1
-            && (proof == mark || self.numbers[1..].contains(&i64::from(proof)))
+        mark != 0 && proof > 1 && (proof == mark || self.numbers[1..].contains(&i64::from(proof)))
     }
 
     /// `Some(true)` for a `private` field, `Some(false)` for `private set`.

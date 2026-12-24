@@ -95,11 +95,10 @@ const MAX_HEAD_BYTES: usize = 64 * 1024;
 const MAX_REFUSED: usize = 32;
 // Many systems let a process have 1024 descriptors. A reply can hold a file
 // too, and the program needs some of its own.
-const _: () =
-    assert!(
-        MAX_HEADS + MAX_PARKED + 2 * (MAX_REPLIES + MAX_UPLOADS) + MAX_SOCKETS + MAX_REFUSED
-            <= 1024 - 96
-    );
+const _: () = assert!(
+    MAX_HEADS + MAX_PARKED + 2 * (MAX_REPLIES + MAX_UPLOADS) + MAX_SOCKETS + MAX_REFUSED
+        <= 1024 - 96
+);
 const REFUSED_FOR: Duration = Duration::from_secs(2);
 // Timers: a floor so a timer cannot become a busy loop, a ceiling for sanity,
 // and a few per socket.

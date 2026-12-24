@@ -802,7 +802,10 @@ fn a_form_is_read_and_saved_by_the_number_of_its_part() {
         panic!("a part is a record");
     };
     assert_eq!(part["head"], text("a: 1"));
-    assert_eq!((&part["size"], &part["text"]), (&Val::Int(5), &Val::Bool(false)));
+    assert_eq!(
+        (&part["size"], &part["text"]),
+        (&Val::Int(5), &Val::Bool(false))
+    );
     let file = Val::Bytes(b"\x89PNG\0".as_slice().into());
     assert_eq!(ask("hostBodyBytes", &first), Ok(file));
     let save = |name: &str| ask("hostBodySave", &[Val::Int(0), text(name)]);

@@ -55,9 +55,7 @@ pub fn call(name: &str, args: &[Val], folders: &Folders, deadline: Instant) -> C
         ("hostReplace", [Val::Str(name), data]) => {
             replace(edit()?, name, contents(data)?, deadline)
         }
-        ("hostAppend", [Val::Str(name), data]) => {
-            append(edit()?, name, contents(data)?, deadline)
-        }
+        ("hostAppend", [Val::Str(name), data]) => append(edit()?, name, contents(data)?, deadline),
         ("hostMove", [Val::Str(from), Val::Str(to)]) => {
             rename(edit()?, from, to, &granted, deadline)
         }
