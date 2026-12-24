@@ -5,7 +5,10 @@
 //! program from swapping a folder on that path before the call that follows.
 use crate::{
     gc::Shared,
-    system::{Checked, Folders, check, metadata, open, plain, regular, resolve, send},
+    system::{
+        Checked, Folders, changed, check, contents, metadata, open, plain, regular, resolve, send,
+        unfinished,
+    },
     values::{MAX_BYTES, MAX_ITEMS, Val},
 };
 use std::{
@@ -49,8 +52,12 @@ pub fn call(name: &str, args: &[Val], folders: &Folders, deadline: Instant) -> C
         ("hostList", [Val::Str(name), Val::Bool(deep)]) => list(read, name, *deep, deadline),
         ("hostCreateFolder", [Val::Str(name)]) => create_folder(write, name, deadline),
         ("hostCopy", [Val::Str(from), Val::Str(to)]) => copy(read, from, write, to, deadline),
-        ("hostReplace", [Val::Str(name), Val::Str(text)]) => replace(edit()?, name, text, deadline),
-        ("hostAppend", [Val::Str(name), Val::Str(text)]) => append(edit()?, name, text, deadline),
+        ("hostReplace", [Val::Str(name), data]) => {
+            replace(edit()?, name, contents(data)?, deadline)
+        }
+        ("hostAppend", [Val::Str(name), data]) => {
+            append(edit()?, name, contents(data)?, deadline)
+        }
         ("hostMove", [Val::Str(from), Val::Str(to)]) => {
             rename(edit()?, from, to, &granted, deadline)
         }
@@ -74,13 +81,6 @@ fn usable(meta: &fs::Metadata) -> bool {
 }
 
 fn entry(name: &str, meta: &fs::Metadata) -> Val {
-    // Milliseconds since 1970, as `hostClock` counts. Some disks keep none.
-    let changed = meta
-        .modified()
-        .map_or(0, |at| match at.duration_since(UNIX_EPOCH) {
-            Ok(after) => i64::try_from(after.as_millis()).unwrap_or(i64::MAX),
-            Err(before) => i64::try_from(before.duration().as_millis()).map_or(i64::MIN, |ms| -ms),
-        });
     let size = if meta.is_dir() { 0 } else { meta.len() };
     Val::Map(Shared::new(BTreeMap::from([
         ("name".into(), Val::Str(name.into())),
@@ -89,7 +89,7 @@ fn entry(name: &str, meta: &fs::Metadata) -> Val {
             "size".into(),
             Val::Int(i64::try_from(size).unwrap_or(i64::MAX)),
         ),
-        ("changed".into(), Val::Int(changed)),
+        ("changed".into(), Val::Int(changed(meta))),
     ])))
 }
 
@@ -154,6 +154,10 @@ impl Listing {
         names.sort_unstable();
         for name in names {
             check(deadline)?;
+            // The host's own, and gone when it is done.
+            if name.to_str().is_some_and(unfinished) {
+                continue;
+            }
             let meta = metadata(&path.join(&name)).ok().filter(usable);
             let name = name.to_str().filter(|name| plain(name));
             let (Some(name), Some(meta)) = (name, meta) else {
@@ -269,9 +273,9 @@ fn current(path: &Path) -> Checked<Option<fs::Metadata>> {
     }
 }
 
-/// Writes the whole text beside the file, then gives it the file's name in one
-/// step. Whoever looks finds the old text or the new.
-fn replace(root: &Root, name: &str, text: &str, deadline: Instant) -> Checked<Val> {
+/// Writes all of it beside the file, then gives it the file's name in one
+/// step. Whoever looks finds the old contents or the new.
+fn replace(root: &Root, name: &str, data: &[u8], deadline: Instant) -> Checked<Val> {
     let path = resolve(root, name, deadline)?;
     let old = current(&path)?;
     // A new name would get round a file this user may not write.
@@ -284,11 +288,11 @@ fn replace(root: &Root, name: &str, text: &str, deadline: Instant) -> Checked<Va
     let beside = path.with_file_name(format!(".kscript-{}-{unique}.tmp", std::process::id()));
     let file = new(old.is_some()).open(&beside).map_err(|_| IO)?;
     let fill = || {
-        send(&file, text.as_bytes(), deadline)?;
+        send(&file, data, deadline)?;
         if let Some(old) = &old {
             allow(&file, old)?;
         }
-        // Without this a power cut can keep the new name and lose the text.
+        // Without this a power cut can keep the new name and lose the contents.
         file.sync_all().map_err(|_| IO)?;
         check(deadline)?;
         fs::rename(&beside, &path).map_err(|_| IO)
@@ -297,14 +301,14 @@ fn replace(root: &Root, name: &str, text: &str, deadline: Instant) -> Checked<Va
 }
 
 /// Adds to the end of a file, or creates it. Not one step: a full disk can
-/// keep the first part of the text.
-fn append(root: &Root, name: &str, text: &str, deadline: Instant) -> Checked<Val> {
+/// keep the first part.
+fn append(root: &Root, name: &str, data: &[u8], deadline: Instant) -> Checked<Val> {
     let path = resolve(root, name, deadline)?;
     let file = match current(&path)? {
         Some(old) => open(&path, fs::OpenOptions::new().append(true), &old)?,
         None => new(false).open(&path).map_err(exists)?,
     };
-    send(file, text.as_bytes(), deadline)?;
+    send(file, data, deadline)?;
     Ok(Val::Bool(true))
 }
 

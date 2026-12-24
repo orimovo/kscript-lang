@@ -800,6 +800,7 @@ impl<'a> Context<'a> {
                                 | "hostSocket"
                                 | "hostSend"
                                 | "hostSendFile"
+                                | "hostSendRange"
                         ) =>
                     {
                         reason[id].get_or_insert(

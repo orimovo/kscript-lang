@@ -1279,7 +1279,11 @@ impl Table {
             active = true;
         }
         'replies: for mut reply in std::mem::take(&mut self.replies) {
-            let mut ended = now > reply.until;
+            // A file of any size: who falls behind ends now, not when all of
+            // it would have been due.
+            let steady = reply.rest.as_ref().is_some_and(|rest| rest.steady());
+            let late = steady && reply.behind(now) > crate::files::STALL;
+            let mut ended = late || now > reply.until;
             for _ in 0..16 {
                 if ended {
                     break;
@@ -2200,7 +2204,11 @@ impl Sockets {
             bytes,
             rest,
         } = unsent;
-        let size = bytes.len() as u64 + rest.as_ref().map_or(0, |rest| rest.left());
+        let size = bytes.len() as u64;
+        let allowance = match &rest {
+            Some(rest) => rest.allowance(size),
+            None => crate::files::allowance(size),
+        };
         crate::memory::sent(bytes.capacity());
         // The table gives the place back from here on.
         let ip = claim.as_ref().map(|claim| claim.ip);
@@ -2216,7 +2224,7 @@ impl Sockets {
             taken: 0,
             rest,
             since: now,
-            until: now + crate::files::allowance(size),
+            until: now + allowance,
             progress: now,
         });
         drop(table);

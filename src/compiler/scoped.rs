@@ -3238,51 +3238,43 @@ impl Context<'_> {
             .collect()
     }
 
-    /// The bodies that can ask the person who runs the program. Any package may
-    /// use the reviewed `kscript/terminal` to print. A question in somebody
-    /// else's name could be for a password, so that needs the `ask` right.
-    pub(super) fn check_asking(&self, sources: &[(String, Vec<Span>)]) -> Result<HashSet<usize>> {
-        let question = |name: &str| matches!(name, "hostAsk" | "hostAskHidden");
-        let mut asking = HashSet::new();
-        if !self.program.strings.iter().any(|name| question(name)) {
-            return Ok(asking);
-        }
+    /// For each right in `RIGHTS`, the bodies that need it. Any package may use
+    /// a reviewed adapter it was given, except for these calls of it.
+    pub(super) fn check_rights(&self, sources: &[(String, Vec<Span>)]) -> Result<Needed> {
+        let mut needed = Needed::default();
         let bodies = self.bodies(sources);
-        let asks = |op: &Op| matches!(*op, Op::Host(k) if question(&self.program.strings[k]));
-        let reached = |op: &Op| match *op {
-            Op::Call(id, _)
-            | Op::Closure(id, _, _)
-            | Op::Attach(_, id, _)
-            | Op::Invoke(id, _, _) => Some(id),
-            _ => None,
-        };
-        loop {
-            let known = asking.len();
-            for (id, &(_, body, _)) in bodies.iter().enumerate() {
-                if body
-                    .ops
-                    .iter()
-                    .any(|op| asks(op) || reached(op).is_some_and(|id| asking.contains(&id)))
-                {
-                    asking.insert(id);
-                }
-            }
-            if asking.len() == known {
-                break;
-            }
-        }
-        for &(module, body, spans) in &bodies {
-            let caller = &self.modules[module];
-            if self.application(module) || caller.grants.asks() || caller.host_adapter() {
+        for (right, needing) in RIGHTS.iter().zip(&mut needed) {
+            let calls = |name: &str| right.calls.contains(&name);
+            if !self.program.strings.iter().any(|name| calls(name)) {
                 continue;
             }
-            for (op, &at) in body.ops.iter().zip(spans) {
-                if reached(op).is_some_and(|id| asking.contains(&id)) {
-                    return Err(in_module(caller, may_not_ask(at)));
+            let itself = |op: &Op| matches!(*op, Op::Host(k) if calls(&self.program.strings[k]));
+            loop {
+                let known = needing.len();
+                for (id, &(_, body, _)) in bodies.iter().enumerate() {
+                    if body.ops.iter().any(|op| {
+                        itself(op) || reached(op).is_some_and(|id| needing.contains(&id))
+                    }) {
+                        needing.insert(id);
+                    }
+                }
+                if needing.len() == known {
+                    break;
+                }
+            }
+            for &(module, body, spans) in &bodies {
+                let caller = &self.modules[module];
+                if self.application(module) || (right.held)(caller) || caller.host_adapter() {
+                    continue;
+                }
+                for (op, &at) in body.ops.iter().zip(spans) {
+                    if reached(op).is_some_and(|id| needing.contains(&id)) {
+                        return Err(in_module(caller, right.refused(at)));
+                    }
                 }
             }
         }
-        Ok(asking)
+        Ok(needed)
     }
 
     // A library can invoke any implementation of a signature that flows
@@ -3291,7 +3283,7 @@ impl Context<'_> {
     pub(super) fn check_deferred_grants(
         &self,
         sources: &[(String, Vec<Span>)],
-        asking: &HashSet<usize>,
+        needed: &Needed,
     ) -> Result<()> {
         if self.deferred.is_empty() {
             return Ok(());
@@ -3337,8 +3329,10 @@ impl Context<'_> {
                 self.check_grants(caller, owner, at)
                     .map_err(|e| in_module(&self.modules[caller], e))?;
                 let invoker = &self.modules[caller];
-                if asking.contains(&id) && !invoker.grants.asks() {
-                    return Err(in_module(invoker, may_not_ask(at)));
+                for (right, needing) in RIGHTS.iter().zip(needed) {
+                    if needing.contains(&id) && !(right.held)(invoker) {
+                        return Err(in_module(invoker, right.refused(at)));
+                    }
                 }
                 // Non-root libraries have already checked their callees
                 // against their own grants. The application has no such
@@ -3372,13 +3366,51 @@ impl Context<'_> {
     }
 }
 
+/// Calls of a reviewed adapter that need a right of their own.
 #[cfg(feature = "host")]
-fn may_not_ask(at: Span) -> Value {
-    err(
-        "KS_GRANT",
-        at,
-        "Only the application may ask the person who runs it. Its manifest can allow a package to",
-    )
+struct Right {
+    calls: &'static [&'static str],
+    held: fn(&Module) -> bool,
+    refused: &'static str,
+}
+
+#[cfg(feature = "host")]
+const RIGHTS: [Right; 2] = [
+    // A question in somebody else's name could be for a password.
+    Right {
+        calls: &["hostAsk", "hostAskHidden"],
+        held: |module| module.grants.asks(),
+        refused: "Only the application may ask the person who runs it. Its manifest can allow a package to",
+    },
+    // Whoever may answer requests could send a visitor any file that the
+    // program reads, so choosing one is not part of that.
+    Right {
+        calls: &["hostStat"],
+        held: |module| module.grants.reads(),
+        refused: "Only the application may choose a file. Its manifest can allow a package to read",
+    },
+];
+
+/// The bodies that need each of `RIGHTS`.
+#[cfg(feature = "host")]
+pub(super) type Needed = [HashSet<usize>; RIGHTS.len()];
+
+#[cfg(feature = "host")]
+impl Right {
+    fn refused(&self, at: Span) -> Value {
+        err("KS_GRANT", at, self.refused)
+    }
+}
+
+/// The function that this operation can run.
+#[cfg(feature = "host")]
+fn reached(op: &Op) -> Option<usize> {
+    match *op {
+        Op::Call(id, _) | Op::Closure(id, _, _) | Op::Attach(_, id, _) | Op::Invoke(id, _, _) => {
+            Some(id)
+        }
+        _ => None,
+    }
 }
 
 /// The first argument when it is an unlabelled literal path, `Some("")` for

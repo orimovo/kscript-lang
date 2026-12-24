@@ -326,7 +326,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub fn run(_: &std::path::Path, _: &crate::values::Val, _:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
         };
         writeln!(source, "mod process {{\n{process}\n}}").unwrap();
-        let files = if uses("hostFileInfo") || uses("hostSendFile") {
+        let files = if ["hostFileInfo", "hostSendFile", "hostSendRange"].map(uses).contains(&true) {
             runtime_source(include_str!("files.rs"))
         } else {
             r#"use std::{fs::File, path::Path, time::{Duration, Instant}};
@@ -338,10 +338,13 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub const STALL: Duration = Duration::from_secs(5);
             pub const MIN_RATE: u64 = 128 * 1024;
             pub fn allowance(bytes: u64) -> Duration { STALL + Duration::from_secs(bytes / MIN_RATE) }
+            pub fn part(_:&Option<std::path::PathBuf>,_:&str,_:(i64,i64),_:(i64,i64),_:Instant)->Option<Rest>{None}
             pub struct Rest;
             impl Rest {
                 pub fn new(_: File, _: ()) -> Self { Rest }
                 pub fn left(&self) -> u64 { 0 }
+                pub fn steady(&self) -> bool { false }
+                pub fn allowance(&self, _: u64) -> Duration { STALL }
                 pub fn next(&mut self, _: &mut Vec<u8>) -> Result<bool, &'static str> { Ok(false) }
             }"#
         };

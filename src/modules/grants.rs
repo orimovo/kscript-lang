@@ -64,6 +64,10 @@ impl Grants {
         self.has("ask")
     }
 
+    pub(crate) fn reads(&self) -> bool {
+        self.has("read")
+    }
+
     pub(crate) fn any(&self) -> bool {
         self.bits != 0 || !self.env.is_empty()
     }
@@ -82,7 +86,7 @@ impl Grants {
 
     pub(crate) fn allows(&self, primitive: &str) -> bool {
         match primitive {
-            "hostRead" | "hostStat" | "hostList" => self.has("read"),
+            "hostRead" | "hostReadBytes" | "hostStat" | "hostList" => self.has("read"),
             "hostWrite" | "hostCreateFolder" => self.has("write"),
             // What it creates is a copy of what it reads.
             "hostCopy" => self.has("read") && self.has("write"),

@@ -325,7 +325,7 @@ fn a_helper_is_lent_reads_and_nothing_else() {
             ("hostService", vec![list("sql.query")]),
             ("hostProcess", vec![list("a"), Val::Duration(1000)]),
             ("hostEnv", vec![text("HOME")]),
-            ("hostSend", vec![text("a")]),
+            ("hostSend", vec![text("a"), text("")]),
             ("hostReceive", vec![text("a")]),
             ("hostClock", vec![]),
             ("hostStat", vec![text("a.txt")]),
@@ -334,6 +334,10 @@ fn a_helper_is_lent_reads_and_nothing_else() {
             ("hostTerminal", vec![]),
             ("hostAsk", vec![text("?")]),
             ("hostRead", vec![text("a.txt")]),
+            (
+                "hostReadBytes",
+                vec![text("a.txt"), Val::Int(0), Val::Null],
+            ),
             ("hostByteLength", vec![text("é")]),
         ] {
             let result = crate::system::call(name, &mut { args }).map(|value| format!("{value:?}"));
@@ -362,10 +366,11 @@ fn a_helper_is_lent_reads_and_nothing_else() {
     finish();
     crate::system::configure(&[]).unwrap();
     let seen = std::mem::take(&mut *SEEN.lock().unwrap());
-    assert_eq!(seen.len(), 15);
+    assert_eq!(seen.len(), 16);
     for (name, result) in seen {
         match name {
             "hostRead" => assert_eq!(result, Ok(format!("{:?}", Val::Str("a".into())))),
+            "hostReadBytes" => assert_eq!(result, Ok(format!("{:?}", Val::Bytes([b'a'].into())))),
             "hostByteLength" => assert_eq!(result, Ok(format!("{:?}", Val::Int(2)))),
             "hostAsk" => assert_eq!(result, Err("KS_ASK".into())),
             _ => assert_eq!(result, Err("KS_GRANT".into()), "{name}"),

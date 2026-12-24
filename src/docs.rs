@@ -243,7 +243,7 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                 #[cfg(feature = "host")]
                 Op::Host(k) => {
                     found.insert(match &*program.strings[*k] {
-                        "hostRead" | "hostStat" | "hostList" => "read",
+                        "hostRead" | "hostReadBytes" | "hostStat" | "hostList" => "read",
                         "hostWrite" | "hostCreateFolder" => "write",
                         "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => "edit",
                         "hostAsk" | "hostAskHidden" => "ask",
@@ -920,6 +920,7 @@ mod tests {
     fn a_host_operation_requires_its_own_grant() {
         for (name, grant) in [
             ("hostRead", &["read"][..]),
+            ("hostReadBytes", &["read"]),
             ("hostWrite", &["write"]),
             ("hostExchange", &["connect"]),
             ("hostRedisRead", &["connect"]),

@@ -57,6 +57,7 @@ fn run(name: &str, args: &[Val]) -> Result<Val, String> {
 fn reaching(name: &str) -> Vec<(&'static str, Vec<Val>)> {
     vec![
         ("hostRead", vec![text(name)]),
+        ("hostReadBytes", vec![text(name), Val::Int(0), Val::Null]),
         ("hostStat", vec![text(name)]),
         ("hostList", vec![text(name), Val::Bool(true)]),
         ("hostCopy", vec![text(name), text("new")]),
@@ -157,7 +158,7 @@ fn a_link_that_takes_the_place_of_a_checked_file_is_not_followed() {
         let result = run(name, &args);
         crate::system::CHECKED.set(|_| {});
         assert!(!inside.join("link").exists(), "{name}");
-        if ["hostRead", "hostCopy", "hostReplace", "hostAppend"].contains(&name) {
+        if ["hostRead", "hostReadBytes", "hostCopy", "hostReplace", "hostAppend"].contains(&name) {
             assert_eq!(result, Err(DENIED.into()), "{name}");
         }
         assert_eq!(fs::read(&outside).unwrap(), b"outside", "{name}");
@@ -232,10 +233,11 @@ fn a_call_past_its_deadline_changes_nothing() {
     };
     let past = Instant::now();
     std::thread::sleep(Duration::from_millis(1));
+    // The first two are not in this file.
     for (name, args) in reaching("a/file")
         .into_iter()
-        .skip(1)
-        .chain(reaching("a").into_iter().skip(1))
+        .skip(2)
+        .chain(reaching("a").into_iter().skip(2))
         .chain([
             ("hostList", vec![text(""), Val::Bool(true)]),
             ("hostCreateFolder", vec![text("new")]),

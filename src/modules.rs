@@ -130,7 +130,7 @@ impl Module {
         match target.manifest.as_ref().and_then(|m| m["name"].as_str()) {
             Some("kscript/service") => self.service_access,
             Some("kscript/http" | "kscript/socket") => self.listen_access,
-            // Only its questions need a right: see `check_asking`.
+            // Only its questions need a right: see `RIGHTS`.
             Some("kscript/terminal") => true,
             _ => false,
         }
@@ -246,6 +246,8 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
                 digest(source).as_str(),
                 "dcc7f7df6518a2bb2eb853d1b62ca09441eeabf8c9c9324f03818c07dfa153a7"
                     | "94076a7220ef74fc26a48cb7adf5c86eb7f3e37269102b09de94e656331d157a"
+                    // 0.3.0 reads and writes bytes.
+                    | "24296f8b7e39a85e4f5558ad08f97c13f1d3955997551afcaa8aa3798bf43cba"
             );
         }
         // 0.1.0-rc.1 has no host operation, so it needs no review.

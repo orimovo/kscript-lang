@@ -325,8 +325,15 @@ fn request(name: &str, args: &[Val]) -> Option<Request> {
         Val::Str(text) => Some(text.to_string()),
         _ => None,
     };
+    let number = |value: &Val| match value {
+        Val::Int(number) => Some(number.to_string()),
+        Val::Null => Some(String::new()),
+        _ => None,
+    };
     let args = match args {
         [Val::List(fields)] => fields.iter().map(text).collect::<Option<_>>()?,
+        // Part of a file.
+        [file, from, length] => vec![text(file)?, number(from)?, number(length)?],
         [value] => vec![text(value)?],
         _ => return None,
     };

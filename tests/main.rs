@@ -12,6 +12,7 @@ mod app_omitted;
 mod asking;
 mod assertions;
 mod bare_updates;
+mod binary_files;
 mod block_editor;
 mod blocks;
 mod bootstrap_folders;

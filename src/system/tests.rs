@@ -7,6 +7,10 @@ fn text(value: &str) -> Val {
 fn invoke(name: &str, args: &[&str]) -> Result<Val, String> {
     let mut stack = vec![Val::Null];
     stack.extend(args.iter().map(|s| text(s)));
+    // The compiler adds the empty body.
+    if name == "hostSend" {
+        stack.push(text(""));
+    }
     let result = call(name, &mut stack);
     assert_eq!(stack, [Val::Null]);
     result
@@ -628,7 +632,7 @@ fn host_calls_refuse_hidden_values_before_anything_else() {
     let nested = Val::List(crate::gc::Shared::new(vec![hidden.clone()]));
     for (name, args) in [
         ("hostRead", vec![hidden.clone()]),
-        ("hostSend", vec![nested.clone()]),
+        ("hostSend", vec![nested.clone(), text("")]),
         ("hostService", vec![nested.clone()]),
         ("hostServiceRead", vec![nested.clone()]),
         ("hostRedisRead", vec![nested]),

@@ -1,19 +1,20 @@
-// Static files under the --public grant, shared by the VM and generated
-// programs. The reviewed HTTP adapter owns types and caching. This module only
-// confines a name, hashes the file and streams it, cutting the reply short if
-// the file is rewritten before the last frame.
+// Static files under the --public grant, and files that the program chose under
+// --read, shared by the VM and generated programs. The reviewed HTTP adapter
+// owns types and caching. This module only confines a name, hashes a static
+// file and streams either, cutting the reply short if the file is rewritten
+// before the last frame.
 // As with other grants the tree must be trusted: a directory swapped during a
 // request cannot be prevented with path checks.
 use crate::{
     gc::Shared,
     sha256,
-    system::{metadata, resolve},
+    system::{changed, existing, metadata, resolve},
     values::Val,
 };
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
-    io::Read,
+    io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -126,7 +127,37 @@ impl Files {
 
 // The longest a transfer of this size may take.
 pub(crate) fn allowance(size: u64) -> Duration {
-    CEILING.min(STALL + Duration::from_secs(size / MIN_RATE))
+    CEILING.min(steady(size))
+}
+
+fn steady(size: u64) -> Duration {
+    STALL + Duration::from_secs(size / MIN_RATE)
+}
+
+/// `length` bytes of a file below the --read folder, unless it is no longer of
+/// this size and age.
+pub(crate) fn part(
+    root: &Option<PathBuf>,
+    name: &str,
+    (from, length): (i64, i64),
+    seen: (i64, i64),
+    deadline: Instant,
+) -> Option<Rest> {
+    let (path, meta) = existing(root, name, deadline).ok()?;
+    let mut file = crate::system::open(&path, fs::OpenOptions::new().read(true), &meta).ok()?;
+    let meta = file.metadata().ok()?;
+    let same = (i64::try_from(meta.len()).ok()?, changed(&meta)) == seen;
+    let (from, left) = (u64::try_from(from).ok()?, u64::try_from(length).ok()?);
+    if !same || from.checked_add(left)? > meta.len() {
+        return None;
+    }
+    file.seek(SeekFrom::Start(from)).ok()?;
+    Some(Rest {
+        file,
+        seen: stamp(&meta),
+        left,
+        steady: true,
+    })
 }
 
 /// The part of a file that is not read yet. A rewrite seen before the last
@@ -135,6 +166,8 @@ pub(crate) struct Rest {
     file: fs::File,
     seen: Stamp,
     left: u64,
+    /// Of any size, for a client that keeps up all the time.
+    steady: bool,
 }
 
 impl Rest {
@@ -143,7 +176,18 @@ impl Rest {
             file,
             seen,
             left: seen.0,
+            steady: false,
         }
+    }
+
+    pub fn steady(&self) -> bool {
+        self.steady
+    }
+
+    /// The longest this and `more` bytes before it may take.
+    pub fn allowance(&self, more: u64) -> Duration {
+        let limit = if self.steady { steady } else { allowance };
+        limit(self.left + more)
     }
 
     pub fn left(&self) -> u64 {
