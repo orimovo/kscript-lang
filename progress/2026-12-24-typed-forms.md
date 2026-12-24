@@ -1,6 +1,6 @@
 # Forms are read by their declared types
 
-Closes 06-034 and 06-042 of the [old feature table](../plans/parity/http-web.md). The rules are in [Read a form](../docs/language.md#read-a-form) and [A page for a refused form](../docs/language.md#a-page-for-a-refused-form).
+Closes 06-034 and 06-042 of the [old feature table](../plans/parity/http-web.md), and 09-028 with [forms that ask the database](#forms-that-ask-the-database). The rules are in [Read a form](../docs/language.md#read-a-form) and [A page for a refused form](../docs/language.md#a-page-for-a-refused-form).
 
 | Before | Now |
 | --- | --- |
@@ -33,7 +33,6 @@ Closes 06-034 and 06-042 of the [old feature table](../plans/parity/http-web.md)
 
 | What | Why |
 | --- | --- |
-| Rules that ask the database (09-028) | A second change. Its codes `free`, `exists` and `limit` have room in `errors` |
 | Uploaded files | `feat/binary-data`. A value that is not text already goes to the type check untouched |
 | `bind` on a checkbox, radio group or multiple select | The view compiler refuses them (07-022) |
 | Nested names such as `address.city`, numbers written with a comma | Not part of the design |
@@ -48,9 +47,40 @@ Closes 06-034 and 06-042 of the [old feature table](../plans/parity/http-web.md)
 | Production CLI in that run, x64 musl | 2,742,592 bytes. main has 2,730,304 |
 | [Library tests with this compiler](https://github.com/orimovo/kscript-libraries/actions/runs/51616536285) | Passed |
 
+## Forms that ask the database
+
+`ask email free in User.email` and `ask team exists in Team` are lines of a `struct`. [The rules](../docs/language.md#ask-a-model-about-a-field) and [the guard](../docs/security.md#forms-that-ask-the-database). It reverses "No database queries in validation" of the [plan](../plans/plan-language.md#cross-field-rules), which now says how.
+
+| Before | Now |
+| --- | --- |
+| A form showed "taken" only after the save, alone | Beside every other problem, in one reply |
+| A missing team was a constraint error or a lookup by hand | An `ask` line |
+| Nothing limited a guest who tries emails | The route names a budget, or it does not compile |
+
+| Part | Where |
+| --- | --- |
+| Reading the line, checking it against the model | `src/syntax/rules.rs`, `src/compiler/asks.rs` |
+| Which fields passed, and the entries of a "no" | `planned` and `answered` in `src/form.rs`, for the VM and built programs |
+| The order: policy, budget, one call for each line, the reply | `src/compiler/scoped/asks.rs` |
+| Completion, definition, `describe` | `src/editor/asks.rs`, `src/lsp/analysis.rs` |
+| The queries, the 429 and the words | `kscript/orm`, `kscript/routes` and `kscript/web`, branch `feat/typed-forms` |
+
+| Decided while building | Why |
+| --- | --- |
+| An `ask` line in a struct inside the body, or in one struct of a union body, is `KS_TYPE` | Nobody would run it |
+| The nearest budget counts, not every one | One call for a request |
+| The record that is being edited must come from a literal path segment or a provider | A value of the query would let the client choose what `free` leaves out |
+| The body is bound after the other parameters | That record has to be known first |
+| The policy of the handler is asked before the questions and again by the function | A caller it refuses must not learn what is taken |
+
+| Not built | Why |
+| --- | --- |
+| Asking outside a typed handler, two fields together, a scope such as "in this team", a live "is it free" address | Not part of the design |
+| Inputs of a component action | They are single values, not a struct |
+
 ## Independent review
 
-24 December, by a reviewer who wrote none of it, on macOS. Both regressions run on the VM and as built programs.
+Part one, 24 December, by a reviewer who wrote none of it, on macOS. Both regressions run on the VM and as built programs.
 
 | Found | Fixed with |
 | --- | --- |
