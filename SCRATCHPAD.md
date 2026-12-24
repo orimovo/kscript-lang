@@ -590,6 +590,29 @@ Four of the last 66 merged PRs reached main outside the queue, merged by hand wi
 
 Next owner: the repository owner decides whether agents may merge with `--admin`. The 62 merges by Mergify match the tree that was tested.
 
+### ASKS-1 · Forms that ask the database, security review · Reviewed
+
+24 December · Compiler maintainers, branch `feat/typed-forms`. Guests start queries before any sign-in. [Rules](docs/language.md#ask-a-model-about-a-field), [guard](docs/security.md#forms-that-ask-the-database), [progress](progress/2026-12-24-typed-forms.md#forms-that-ask-the-database).
+
+| Trace | Where, and the test |
+| --- | --- |
+| A route that asks without a budget does not compile, and a budget is a declared function | `body_questions` and `budget` in `src/compiler/scoped/asks.rs`, `asks::a_route_that_asks_names_one_budget` |
+| Order: guards, body, policy, budget, questions. A caller who is refused asks nothing | `ask_body` there, `asks::a_store_that_is_down_fails_the_request_and_a_refused_caller_asks_nothing` |
+| A field is asked only when no entry names it and it passes its own rules again, read as the whole body was | `planned` in `src/form.rs`, `asks::an_absent_field_a_list_and_a_field_of_a_broken_rule` |
+| `free` leaves out the record of the handler, never one the body or the query names | `ask_last` in `src/compiler/scoped/asks.rs`, `asks::the_record_being_edited_is_left_out` |
+| A question that throws leaves through `fail` | The same test for the store, and `tests/form_asks.py` of kscript-libraries over HTTP |
+| The model is called from the application, with the grants of its library | `ask_model` there. The routes package has no service grant in `tests/form_asks.py` |
+
+Reviewed on 24 December by someone who wrote none of it. [What was tried](progress/2026-12-24-typed-forms.md#independent-review-of-the-ask-lines).
+
+| Found | Severity | Test |
+| --- | --- | --- |
+| A hidden value from a block library skipped its question, and the handler ran. No library does this today | Low | `asks::a_hidden_value_is_refused_and_not_passed_over` |
+| A typed path segment that no parameter reads was checked after the questions, or never when only the budget reads it and nothing was asked | Low | `asks::a_path_that_does_not_fit_asks_nothing` |
+| The documented budget counted one address. 120 addresses made 240 reads | Medium | `/news` in `tests/form_asks.py` of kscript-libraries |
+
+Accepted: a client that writes `X-Real-IP` itself, because no proxy sets it, has as many tries as it wants up to the limit for everyone. The compiler cannot know which header is true.
+
 ### BUNDLE-1 · One import for several libraries, security review · Reviewed
 
 24 December · Compiler maintainers, branch `feat/library-bundles`, base `af8ce2db`. An independent review of the loader, the lock, `lib add`, `lib remove` and the editor. Tests: [tests/library_bundles.rs](tests/library_bundles.rs), on the VM and standalone. [Rules](docs/packages.md#decision-one-import-for-several-libraries), [guard](docs/security.md#members-of-a-bundle).

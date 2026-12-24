@@ -57,7 +57,7 @@ The verbs are `get`, `head`, `post`, `put`, `patch`, `delete`, `options`, `any` 
 | --- | --- | --- |
 | A name in the path, such as `id` | The path segment | 404 |
 | A scalar with a default or `?` | The query string | 422 |
-| A struct | A JSON object or a form body, with [files](#files) if the struct names any | 422, or 400 for broken JSON |
+| A struct | A JSON object, or a form [read by the declared types](web.md#forms), with [files](#files) if the struct names any | 422, or 400 for broken JSON |
 | `http.Request` | The raw request | |
 | `auth.User` or `oidc.Account` | The signed-in person | 401 |
 
@@ -161,6 +161,55 @@ For a redirect to another site, use `routes.external("https://...")`. List that 
 ## Errors
 
 `throw NotFound "..."` answers 404, `Forbidden` 403 and `Validation` 422. Any other error answers 500 with an empty body. The message is never sent to the client.
+
+`web.refuse("title", "That title is taken")` ends a handler with 422 and names the field. The client gets your words in the JSON, or the person gets [the form back](web.md#show-a-refused-form-again).
+
+## Ask the database about a form
+
+`->asks(budget)` lets the declared type of the body ask a model: is this email free, does this team exist. The client gets those problems together with all others.
+
+```kscript fragment
+import "kscript/http" as http
+import "kscript/orm" as orm
+import "kscript/routes" as routes
+import "kscript/shared" as shared
+
+orm Team { id: orm.Id, name: string }
+orm User { id: orm.Id, email: email(unique), team: Team.Id }
+
+struct Signup {
+    id: int
+    email: email
+    team: Team.Id
+    ask email free in User.email
+    ask team exists in Team
+}
+
+fn budget(request: http.Request): bool {
+    let who = request->header("X-Real-IP") ?? "unknown"
+    // One address first, then everyone together.
+    return shared.take("asks:{who}", limit: 20, per: 1m).allowed and shared.take("asks", limit: 600, per: 1m).allowed
+}
+
+fn signup(input: Signup): string {
+    User->create(input)->orRefuse()
+    return "Saved {input.email}"
+}
+
+routes {
+    post("/users", signup)->asks(budget)
+}
+```
+
+| Case | Answer |
+| --- | --- |
+| The email is taken and the team is missing | 422 with both, or the page of [`->refused(page)`](web.md#show-a-refused-form-again) |
+| The budget is spent | 429, and the handler does not run |
+| The database does not answer | 500 without a body |
+
+⚠️ Count each address and everyone together, as here. A guest can have many addresses. While the second limit is spent, nobody can send the form, so set it well above a busy minute.
+
+A route that asks must name a budget. The [language reference](language.md#ask-a-model-about-a-field) has every rule. Needs `kscript/routes` 0.6.0-rc.7, `kscript/orm` 0.1.0-rc.19 and a KScript after 0.16.0.
 
 ## Guards and groups
 

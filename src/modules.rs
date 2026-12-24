@@ -4675,6 +4675,7 @@ fn lower_component(
             private: vec![],
             mapping: None,
             rules: vec![],
+            asked: None,
             error: false,
         })
     };
@@ -4994,7 +4995,7 @@ fn component_param(name: &str, ty: &str, start: usize, end: usize) -> syntax::Pa
 /// closed and holds only declared actions. Each action's inputs arrive as the
 /// map `input` and cross a typed boundary. A missing, mistyped or undeclared
 /// input is a `Validation` failure that lists each one in `errors`, and the
-/// action never runs. Text for an `int` is read as one ([`syntax::Markup`]).
+/// action never runs. Text is read by the declared type ([`syntax::Markup`]).
 #[cfg(feature = "host")]
 fn lower_apply(name: &str, actions: &[&syntax::Child], start: usize, end: usize) -> Vec<Stmt> {
     use syntax::{Arg, E, Expr, Refinement};
@@ -5075,37 +5076,16 @@ fn lower_apply(name: &str, actions: &[&syntax::Child], start: usize, end: usize)
                 private: vec![],
                 mapping: None,
                 rules: vec![],
+                asked: None,
                 error: false,
             })));
+            let sent = Box::new(local("input"));
             arm.push(stmt(S::Bind {
-                mode: "var".into(),
+                mode: "let".into(),
                 name: "#sent".into(),
                 ty: None,
-                value: local("input"),
+                value: expr(E::Markup(syntax::Markup::Input, input.clone(), sent)),
             }));
-            for p in method.params.iter().filter(|p| p.ty != "string") {
-                // By key: `.length` on a map is its size.
-                let key = expr(E::Str(p.name.clone()));
-                let sent = expr(E::Index(Box::new(local("#sent")), Box::new(key)));
-                let read = E::Markup(syntax::Markup::Input, p.ty.clone(), Box::new(sent));
-                arm.push(stmt(S::If(
-                    vec![(
-                        binary(expr(E::Str(p.name.clone())), "in", local("input")),
-                        vec![stmt(S::Assign {
-                            name: "#sent".into(),
-                            path: vec![],
-                            op: "=".into(),
-                            value: expr(E::Method(
-                                Box::new(local("#sent")),
-                                "set".into(),
-                                vec![arg(expr(E::Str(p.name.clone()))), arg(expr(read))],
-                                start,
-                            )),
-                        })],
-                    )],
-                    vec![],
-                )));
-            }
             arm.push(stmt(S::Bind {
                 mode: "let".into(),
                 name: "args".into(),
@@ -5367,6 +5347,7 @@ pub(crate) fn block_type(
         private: vec![],
         mapping: None,
         rules: vec![],
+        asked: None,
     };
     for child in children {
         if let Some((start, ty)) = &child.property
@@ -5549,6 +5530,7 @@ fn header_list(name: &str, export: bool, arg: &syntax::Arg) -> Option<syntax::Re
         private: vec![],
         mapping: None,
         rules: vec![],
+        asked: None,
     })
 }
 

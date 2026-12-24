@@ -477,6 +477,27 @@ A struct's `rule` lines compile to a term list that the check evaluates over tha
 
 A `rule match` is the same term list with three more terms, evaluated line by line and still one pass. A test with a literal the field can never hold is refused at build time, since the `refuse` behind it would never run. It fails closed: no line applying, an unknown test result or forged terms all fail the check. A failure names fields only. `describe` omits it when a line tests a `hidden` field, but may list a hidden field as required. The build's coverage check stops at a fixed number of steps (`KS_LIMIT`), since source is untrusted. Regression: [`tests/rule_match.rs`](../tests/rule_match.rs).
 
+## Forms that ask the database
+
+An [`ask` line](language.md#ask-a-model-about-a-field) lets a request start a query before the handler runs, often before any sign-in.
+
+| Threat | Rule |
+| --- | --- |
+| Someone lists the emails that are taken | A route that asks does not compile without a budget. It is asked before the first question, and a request over it gets 429 without any query |
+| ⚠️ One guest with many addresses | The compiler cannot see it. A budget should count each address and then everyone, as the [example](http.md#ask-the-database-about-a-form) does: `take` for the address first, so that one without tries takes none from the others |
+| A path that does not fit its declared types | Refused before the first question, also for a segment that only the budget reads or nothing reads |
+| A library that hands over a hidden value | `KS_HIDDEN` for that field. A question that cannot be asked is never a pass |
+| A flood of queries | At most 8 lines for a struct, one query each, at most 100 values in a list. Only for a field that passed its own rules, so broken input costs none |
+| A reply that says more than taken or missing | `errors` has the word, the path and the declared type, never a value. A hidden or private field cannot be asked about, on either side. The library makes the same query for a taken and a free value |
+| A form that names the record to leave out | `free` leaves out the key of the record the handler holds, from a literal path segment or a provider. A record from the query is refused at build |
+| ⚠️ A route without a guard on that record | Whoever may send the form learns whether the value belongs to the record in the path. Put `->use` or `->can` on it, as for the change itself |
+| A database that is down, slow or not granted | A failure of the server. It never passes and never says "taken" |
+| A caller the policy refuses | Asks nothing, and spends no try |
+| A library that gets more access | The application calls the model. `kscript/routes` learns only that the budget said no |
+| Two requests at once | Both may find a value free. The unique index decides when the record is saved |
+
+The budget sees what a guard sees. `X-Real-IP` is only true behind a proxy that sets it, so count by something the client cannot choose. Regression: [`tests/asks.rs`](../tests/asks.rs), and `tests/form_asks.py` of kscript-libraries over HTTP.
+
 ## Private fields are set by their own file
 
 `balance: private set int` is read anywhere and written only by the file that declares it. `secret: private string` is neither read nor written elsewhere and is never written to JSON ([rules](language.md#private-fields)).
@@ -505,6 +526,24 @@ Regression: [`tests/private_fields.rs`](../tests/private_fields.rs) and [`tests/
 [`json Name for Type`](language.md#json-mappings) renames keys and chooses what happens to unknown ones. `parseJson(Name)` builds a new map of declared fields and hands it to the struct's ordinary data check, so it adds no way to build a value: a supplied private field is still `KS_PRIVATE`, and failures carry keys, types and codes, never values. Like a typed request body it decodes nested tagged enums. `toJson(Name)` writes declared fields only and leaves `hidden` and `private` ones out; it is refused for a struct whose own `toJson` could leave more out. Regression: [`tests/json_mapping.rs`](../tests/json_mapping.rs).
 
 `...field` keeps unknown keys inside one `map` field, never beside the declared fields, so none of them can set a field. A declared field's name or key is never kept, and `toJson(Name)` applies the same filter again, so a map filled by code cannot replace or pose as a declared, `hidden` or `private` field. Kept values are unchecked data: check them before use. A `#tag` among them is data like any other and does not make a tagged enum. `strict` failures carry the unknown key itself (cut at 128 characters, 64 entries), never its value, so treat `path` as untrusted text. Both are bounded by the ordinary `parseJson` limits.
+
+## Forms read by their type
+
+[`T.fromForm`](language.md#read-a-form), a typed handler and a component action read the text of a form by the declared types. Everything in the form is untrusted.
+
+| Threat | Rule |
+| --- | --- |
+| A field nobody declared, such as `role=admin` | Dropped. A `private` field that is sent is `KS_PRIVATE` |
+| Text that reads as another number or truth value | Only canonical decimals and six words for a tick box. JSON, queries and plain bindings convert nothing |
+| A secret that comes back in the page | `err.showable` lists the fields that may be shown. It is made from the declaration, after the failure, and holds no `hidden`, `private` or nested field, and no list of a hidden type. It overrides a list of the same name in a thrown failure |
+| A value in an error | `errors` has the path, the code and the declared type. A name that was not declared is not repeated |
+| A page that acts for someone else | A page of `->refused` runs after the guards, takes no body and is called once. The library decides whether to call it, and answers for it |
+| A post from another site | It reaches the page as it reaches a handler, before any check in the handler. The page shows its text escaped and nothing of an account, unless it checks the session proof itself |
+| Words in a thrown `Validation` | They are the application's. The library shows `message` only from an entry with an empty `code`, and at most 64 entries |
+
+⚠️ The map that a form library decodes holds passwords as plain text until the type is checked. Libraries drop it once the form is refused. An application must not log it.
+
+Tests: `typed_forms::`. Reviewed independently on 24 December. The [progress note](../progress/2026-12-24-typed-forms.md#independent-review) says what was run.
 
 ## Derived fields and nested structs
 

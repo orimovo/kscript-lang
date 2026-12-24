@@ -14,6 +14,7 @@ type Result<T> = std::result::Result<T, Value>;
 type Span = (usize, usize);
 mod add_ons;
 mod arguments;
+mod asks;
 mod derived;
 #[cfg(feature = "docs")]
 pub(crate) use add_ons::describe as describe_add_on;
@@ -29,7 +30,6 @@ mod entry;
 pub(crate) use builders::compile_builder;
 mod exceptions;
 mod exposure;
-#[cfg(feature = "lsp")]
 pub(crate) use exposure::library as model_library;
 mod index;
 mod instances;
@@ -50,7 +50,9 @@ mod updates;
 use exceptions::Exit;
 use nullability::{Facts, accepts_null, exits, merge, non_null, nullable, present};
 pub(crate) use relations::{PLAIN, column as snake_case};
-pub(crate) use scoped::{receiver_hook, scope_child, scope_fields, scope_hook, scope_member};
+pub(crate) use scoped::{
+    PAGE_MODIFIER, page_hook, receiver_hook, scope_child, scope_fields, scope_hook, scope_member,
+};
 fn err(code: &str, span: Span, message: &str) -> Value {
     crate::syntax::diagnostic_at(code, message, span.0, span.1)
 }
@@ -121,6 +123,22 @@ pub(crate) fn receiver(t: &str) -> &str {
         "list"
     } else {
         base
+    }
+}
+/// The first name of `a.b.c`.
+fn root(e: &Expr) -> Option<&str> {
+    match &e.kind {
+        E::Name(name) => Some(name),
+        E::Property(owner, _, false, _) => root(owner),
+        _ => None,
+    }
+}
+/// `models.Book.New` as the text of a type.
+fn spelled(e: &Expr) -> Option<String> {
+    match &e.kind {
+        E::Name(name) => Some(name.clone()),
+        E::Property(owner, name, false, _) => Some(format!("{}.{name}", spelled(owner)?)),
+        _ => None,
     }
 }
 /// `bytes` never becomes text implicitly, so the checker refuses it where a
@@ -558,6 +576,7 @@ static SIGNATURE: Refinement = Refinement {
     private: Vec::new(),
     mapping: None,
     rules: vec![],
+    asked: None,
     requires: Vec::new(),
     params: Vec::new(),
     contract: Vec::new(),
@@ -895,6 +914,7 @@ impl<'a> Context<'a> {
         }
         cx.finish_instances()?;
         cx.finish_checks(first)?;
+        cx.finish_asks(first)?;
         cx.finish_mappings(first)?;
         for rule in signatures {
             cx.declarations.push(&SIGNATURE);
@@ -1564,6 +1584,31 @@ impl<'a> Context<'a> {
         rule_id(kind)
             .and_then(|id| self.declarations.get(id))
             .is_some_and(|d| d.base == "json")
+    }
+    /// The struct, or union of structs, that `T` or `models.T` names.
+    fn form_type(&self, owner: usize, target: &Expr) -> Result<Option<usize>> {
+        let Some(name) = spelled(target) else {
+            return Ok(None);
+        };
+        let structs = |id: usize| {
+            let decl = self.declarations[id];
+            matches!(decl.base.as_str(), "interface" | UNION)
+                && !decl.error
+                && !self.generic_declaration(id)
+        };
+        let id = type_owner(self.modules, owner, &name)
+            .and_then(|(module, name)| self.type_ids[module].get(name).copied());
+        let Some(id) = id.filter(|&id| structs(id)) else {
+            return Ok(None);
+        };
+        if self.lookup(owner, &name).is_none() {
+            return Err(err(
+                "KS_PRIVATE",
+                span(target),
+                "Type is private to its module",
+            ));
+        }
+        Ok(Some(id))
     }
     /// The tagged enum a variant expression names, if it names one.
     fn tagged_type(&self, owner: usize, target: &Expr) -> Result<Option<usize>> {
@@ -2272,6 +2317,14 @@ fn compile_with_root(
                     let cross = cx.cross_field_rules(id);
                     if !cross.is_empty() {
                         descriptor["crossFieldRules"] = json!(cross);
+                    }
+                    let asks = cx.described_asks(id);
+                    if !asks.is_empty() {
+                        descriptor["asks"] = json!(asks);
+                    }
+                    if !decl.error && decl.params.is_empty() {
+                        // The struct read from the text of a form.
+                        descriptor["fromForm"] = json!({"fields":"map?","result":name});
                     }
                     let optional: Vec<_> = decl
                         .optional
@@ -3900,6 +3953,45 @@ impl Compiler<'_, '_> {
         self.spans[pc] = span(call);
         Ok(format!("#{id}"))
     }
+    /// `T.fromForm(fields)`: a struct read from the text of a form, by the
+    /// rules of a typed handler. A failure is a catchable `Type`.
+    fn form_call(&mut self, id: usize, args: &[Arg], call: &Expr) -> Result<String> {
+        let [arg] = args else {
+            return Err(err(
+                "KS_ARGUMENT",
+                span(call),
+                "fromForm takes the fields of a form",
+            ));
+        };
+        if arg.label.is_some() {
+            return Err(err(
+                "KS_ARGUMENT",
+                (arg.start, arg.end),
+                "fromForm takes the fields without a name",
+            ));
+        }
+        let kind = self.expr(&arg.value)?;
+        if is_hidden(&kind) {
+            return Err(err(
+                "KS_HIDDEN",
+                span(&arg.value),
+                "A form's fields are not a hidden value",
+            ));
+        }
+        if !matches!(kind.trim_end_matches('?'), "map" | "any") {
+            return Err(err(
+                "KS_TYPE",
+                span(&arg.value),
+                "fromForm reads a map of the sent fields",
+            ));
+        }
+        let ty = format!("#{id}");
+        self.cx.decodable(&ty, span(call))?;
+        let key = self.key(&format!("&{ty}"));
+        let pc = self.emit(Op::Boundary(key));
+        self.spans[pc] = span(call);
+        Ok(ty)
+    }
     /// The `json` mapping an argument names, unless a binding shadows it.
     fn json_mapping(&self, e: &Expr) -> Option<usize> {
         let spelled = match &e.kind {
@@ -5030,6 +5122,14 @@ impl Compiler<'_, '_> {
                     && let Some(id) = self.cx.tagged_type(self.module, v)?
                 {
                     return self.decode_variant(id, args, e);
+                }
+                if let E::Property(v, member, false, _) = &target.kind
+                    && member == "fromForm"
+                    && !root(v).is_some_and(|name| self.scopes.iter().any(|s| s.contains_key(name)))
+                    && let Some(id) = self.cx.form_type(self.module, v)?
+                    && self.record_model(id).is_none()
+                {
+                    return self.form_call(id, args, e);
                 }
                 return self.call(target, args);
             }

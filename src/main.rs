@@ -39,6 +39,7 @@ mod embedded;
 mod entry;
 #[cfg(feature = "host")]
 mod files;
+mod form;
 mod frontend;
 mod gc;
 mod help;
