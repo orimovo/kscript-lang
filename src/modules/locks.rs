@@ -556,6 +556,7 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
             return Err(drift(dev, list, Some((&path, "package-changed")), ""));
         }
     }
+    #[cfg(feature = "testing")]
     if aside && demand == Demand::Never {
         // Its examples can use no right, and are no file to lock.
         return Ok(data);
