@@ -311,6 +311,22 @@ fn refuse_symlinks_hardlinks_and_special_files() {
 }
 
 #[test]
+fn a_delimiter_is_found_where_it_first_begins() {
+    for (bytes, delimiter, at) in [
+        ("", "\n", None),
+        ("a\nb\n", "\n", Some(1)),
+        ("\r\n\r\n", "\r\n\r\n", Some(0)),
+        ("a\r\r\n\r\r\n\r\nb", "\r\n\r\n", Some(5)),
+        ("a\r\n\r", "\r\n\r\n", None),
+        ("aaab", "aab", Some(1)),
+        ("é|", "|", Some(2)),
+    ] {
+        let found = find(bytes.as_bytes(), delimiter.as_bytes());
+        assert_eq!(found, at, "{bytes:?}");
+    }
+}
+
+#[test]
 fn frame_includes_split_delimiter_and_respects_byte_limit() {
     let deadline = Instant::now() + TIMEOUT;
     let read = |bytes: &[u8]| read_text(bytes, Some(b"\r\n"), deadline).map(|(text, _)| text);

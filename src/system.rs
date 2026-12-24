@@ -2004,7 +2004,7 @@ pub(crate) fn read_string(
         // Include delimiters split across reads without rescanning the prefix.
         if let Some(end) = delimiter {
             let start = old.saturating_sub(end.len() - 1);
-            if let Some(i) = bytes[start..].windows(end.len()).position(|s| s == end) {
+            if let Some(i) = find(&bytes[start..], end) {
                 remainder = bytes.split_off(start + i + end.len());
                 break;
             }
@@ -2015,6 +2015,14 @@ pub(crate) fn read_string(
     }
     let text = String::from_utf8(bytes).map_err(|_| "KS_UTF8")?;
     Ok((text, remainder))
+}
+
+/// Where the first `delimiter` begins, which is not empty.
+pub(crate) fn find(bytes: &[u8], delimiter: &[u8]) -> Option<usize> {
+    // Few bytes are its first, so few need the whole comparison.
+    let first = delimiter[0];
+    let begins = |(at, byte): (usize, &u8)| *byte == first && bytes[at..].starts_with(delimiter);
+    bytes.iter().enumerate().position(begins)
 }
 
 // A close with unread input can reset the connection on macOS and discard
