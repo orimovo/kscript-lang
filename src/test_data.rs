@@ -31,11 +31,15 @@ fn failed(_: impl std::fmt::Display) -> serde_json::Value {
 }
 
 /// Nobody else may look into it, and it may not be there yet.
+#[cfg(unix)]
 fn private(dir: &Path) -> std::io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(dir)
+    std::os::unix::fs::DirBuilderExt::mode(&mut fs::DirBuilder::new(), 0o700).create(dir)
+}
+
+/// The temporary folder of a Windows account is its own.
+#[cfg(not(unix))]
+fn private(dir: &Path) -> std::io::Result<()> {
+    fs::create_dir(dir)
 }
 
 /// Removes a folder, or says that it is still there.

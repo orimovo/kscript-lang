@@ -1,5 +1,7 @@
 //! What `kscript test` tells about a case that failed.
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(feature = "testing")]
+use serde_json::json;
 use std::{
     fs,
     path::PathBuf,

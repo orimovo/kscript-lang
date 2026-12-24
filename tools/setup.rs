@@ -217,9 +217,13 @@ fn verify(stage: &Path) -> Result<Option<String>> {
     }
     let sample = "smoke.kscript";
     fs::write(stage.join(sample), "echo 21+21")?;
+    // A project of its own, or it would belong to the user's one around it.
+    let project = stage.join("kscript.json");
+    fs::write(&project, r#"{"schemaVersion":1}"#)?;
     if probe(stage, CLI, sample, "prod")?.trim() != "42" {
         return Err("Unexpected KScript script result".into());
     }
+    fs::remove_file(project)?;
     #[cfg(not(production))]
     if probe(stage, FORMATTER, sample, "dev")
         .map_err(|e| format!("Verifying formatter failed: {e}"))?
