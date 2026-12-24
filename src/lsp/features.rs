@@ -516,8 +516,9 @@ impl Server {
         let mut budget = MAX_BYTES / 2;
         for (uri, doc) in self.snapshots() {
             let analysis = Analysis::new(doc);
-            for s in analysis.symbols.iter().filter(|s| {
+            for (_, s) in analysis.symbols.iter().enumerate().filter(|&(id, s)| {
                 s.parent.is_none()
+                    && !analysis.constructor(id)
                     && !matches!(s.kind, "slot" | "action")
                     && s.name.to_lowercase().contains(&query)
             }) {
@@ -691,7 +692,7 @@ impl Server {
 }
 
 // Words that are keywords only where a declaration puts them.
-fn contextual_keyword(tokens: &[(usize, &str)], at: usize) -> bool {
+pub(super) fn contextual_keyword(tokens: &[(usize, &str)], at: usize) -> bool {
     let Ok(k) = tokens.binary_search_by_key(&at, |&(i, _)| i) else {
         return false;
     };

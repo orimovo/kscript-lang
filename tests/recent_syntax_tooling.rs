@@ -94,6 +94,29 @@ fn declared_names_complete_where_only_they_fit() {
 }
 
 #[test]
+fn payload_fields_complete_at_a_throw() {
+    let local = "error Gone { id: int, why: string }\n";
+    let both = json!(["id: ", "why: "]);
+    for (tail, items) in [
+        ("throw Gone \"m\" { ▏", both.clone()),
+        ("throw Gone \"m\" { ▏ }", both.clone()),
+        ("throw Gone \"m\" { id: 1, ▏", json!(["why: "])),
+        (
+            "fn f() {\n    throw Gone \"m\" {\n        ▏\n    }\n}",
+            both.clone(),
+        ),
+        ("throw Gone(▏", json!(["message: ", "id: ", "why: "])),
+        ("throw Gone(message: \"m\", id: 1, ▏", json!(["why: "])),
+        ("throw Gone({▏", json!([])),
+        ("throw Gone \"m\" { id: ▏", json!([])),
+    ] {
+        assert_eq!(complete(&format!("{local}{tail}")), items, "{tail}");
+    }
+    let source = "import './lib.kscript' as lib\nthrow lib.Missing \"m\" { ▏";
+    assert_eq!(complete(source), json!(["id: "]));
+}
+
+#[test]
 fn imported_names_complete_under_their_alias() {
     for (tail, items) in [
         ("let u = \"\"->parseJson(▏)", json!(["lib.MemberApi"])),

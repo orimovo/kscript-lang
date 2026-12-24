@@ -87,11 +87,66 @@ pub(super) fn documentation() -> Vec<Value> {
     items
 }
 
+/// The words that shape a declaration: the word, its form and what it does.
+const KEYWORDS: &[(&str, &str, &str)] = &[
+    (
+        "struct",
+        "struct Name { field: Type }",
+        "Concrete data with named fields and methods.",
+    ),
+    (
+        "json",
+        "json Name for Type { field: \"key\" }",
+        "Names the JSON keys of a struct, for parseJson and toJson.",
+    ),
+    (
+        "strict",
+        "json Name for Type strict { }",
+        "Refuses input with a key the mapping does not name.",
+    ),
+    (
+        "error",
+        "error Name { field: Type }",
+        "A failure with a checked payload, for throw and catch.",
+    ),
+    (
+        "private",
+        "field: private Type",
+        "Only constructor calls and literals in this file set or read the field.",
+    ),
+    (
+        "set",
+        "field: private set Type",
+        "Anyone reads the field. Only this file sets it.",
+    ),
+    (
+        "can",
+        "fn name(...): Type->can(policy)",
+        "A guard: the policy must allow the call before the function runs.",
+    ),
+];
+
 struct Call<'a> {
     name: &'a str,
     receiver: Option<&'a str>,
     position: usize,
     label: Option<&'a str>,
+}
+
+/// The type of `name` in a record spelled `{ a: int, b: string }`, which is
+/// how the compiler names a `parallel` result.
+fn record_field<'a>(record: &'a str, name: &str) -> Option<&'a str> {
+    let body = record.strip_prefix("{ ")?.strip_suffix(" }")?;
+    let mut depth = 0usize;
+    body.split(|c| {
+        match c {
+            '(' | '<' | '[' => depth += 1,
+            ')' | '>' | ']' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        c == ',' && depth == 0
+    })
+    .find_map(|field| field.trim().strip_prefix(name)?.strip_prefix(": "))
 }
 
 fn active_call<'a>(tokens: &[&'a str]) -> Option<Call<'a>> {
@@ -543,6 +598,8 @@ impl Analysis<'_> {
                         d["signature"].as_str().unwrap(),
                         d["description"].as_str().unwrap(),
                     );
+                } else if let Some(ty) = record_field(recv, name).filter(|_| *op == ".") {
+                    detail = rich_item(label, category, &format!("{name}: {ty}"), "");
                 } else {
                     detail = rich_item(label, category, &key, "");
                 }
@@ -669,6 +726,44 @@ impl Analysis<'_> {
         json!({"name":s.name,"detail":s.signature,"category":s.kind,"range":self.range(&s.span),"selectionRange":self.range(&s.selection)})
     }
 
+    /// A struct declares a type and a constructor at one name. An outline
+    /// lists the type.
+    pub(super) fn constructor(&self, id: usize) -> bool {
+        let s = &self.symbols[id];
+        s.kind == "function"
+            && self
+                .types
+                .get(&s.name)
+                .is_some_and(|&ty| self.symbols[ty].selection == s.selection)
+    }
+
+    /// Hover over a word that has no declaration to show: a field of a
+    /// `parallel` result, or a keyword a declaration is written with.
+    fn described(&self, at: usize) -> Option<Value> {
+        let inside = |span: &Span| span.start <= at && at <= span.end;
+        if let Some((span, text)) = self.fields.iter().find(|(span, _)| inside(span)) {
+            return Some(json!({"range":self.range(span),"text":text}));
+        }
+        let tokens: Vec<_> = self
+            .tokens
+            .iter()
+            .copied()
+            .filter(|(_, t)| !super::analysis::comment(t))
+            .collect();
+        let k = tokens.partition_point(|&(i, _)| i <= at).checked_sub(1)?;
+        let (start, word) = tokens[k];
+        let span = start..start + word.len();
+        let declares = word == "struct"
+            && tokens
+                .get(k + 1)
+                .is_some_and(|(_, t)| t.starts_with(char::is_alphabetic));
+        if !inside(&span) || !(declares || super::features::contextual_keyword(&tokens, start)) {
+            return None;
+        }
+        let (_, signature, description) = KEYWORDS.iter().find(|k| k.0 == word)?;
+        Some(json!({"range":self.range(&span),"text":format!("{signature}\n\n{description}")}))
+    }
+
     pub fn outline(&self) -> Value {
         let mut outline = vec![];
         let mut children: HashMap<usize, Vec<Value>> = HashMap::new();
@@ -683,6 +778,7 @@ impl Analysis<'_> {
             .take(512)
             .enumerate()
             .filter(|(_, s)| s.parent.is_none() && !matches!(s.kind, "slot" | "action"))
+            .filter(|&(id, _)| !self.constructor(id))
         {
             let mut symbol = self.symbol(s);
             if let Some(items) = children.remove(&id) {
@@ -722,6 +818,11 @@ impl Analysis<'_> {
             return Some(json!([half(open), half(close)]));
         }
         let Some(u) = self.selected(at) else {
+            if method == "textDocument/hover"
+                && let Some(answer) = self.described(at)
+            {
+                return Some(answer);
+            }
             if matches!(method, "textDocument/hover" | "kscript/docsAt")
                 && let Some((span, name)) = self
                     .builtin
