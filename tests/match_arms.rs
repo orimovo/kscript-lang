@@ -189,8 +189,8 @@ fn the_documented_arms_run() {
 
 #[test]
 fn completion_knows_the_names_of_a_block() {
-    let source = "let n = 1\nlet x = match n {\n    1 => {\n        let county = 2\n        coun\n    }\n    any => 0\n}";
-    let caret = source.find("coun\n").unwrap() + 4;
+    let source = "let n = 1\nlet x = match n {\n    1 => {\n        let county = 'a'\n        county->tit\n    }\n    any => 0\n}";
+    let caret = source.find("->tit").unwrap() + 5;
     let found = Program::new(source).invoke("complete", &[&caret.to_string()], 0);
-    assert!(found["items"].to_string().contains("county"), "{found}");
+    assert_eq!(found["items"], serde_json::json!(["title()"]));
 }
