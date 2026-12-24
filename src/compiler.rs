@@ -839,7 +839,7 @@ impl<'a> Context<'a> {
             if owner < first {
                 continue;
             }
-            let mut local = maps::BTreeMap::new();
+            let mut local = HashMap::new();
             for (index, stmt) in module.stmts.iter().enumerate() {
                 let S::Type(decl) = &stmt.kind else { continue };
                 let name = decl.name.as_str();
@@ -863,7 +863,7 @@ impl<'a> Context<'a> {
                     ));
                 }
             }
-            for (name, (decl, at, index)) in local {
+            for (name, (decl, at, index)) in ordered(local) {
                 cx.type_ids[owner].insert(name, rules.len());
                 cx.declarations.push(decl);
                 rules.push((owner, decl, at, index));

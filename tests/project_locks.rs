@@ -278,6 +278,20 @@ fn a_program_without_rights_joins_the_lock_on_its_own() {
     );
 }
 
+/// A lock is text that anybody can write. The order of its names must not
+/// decide how long it takes to refuse it.
+#[test]
+fn a_lock_with_very_many_names_in_falling_order_is_refused_at_once() {
+    let p = Project::new();
+    let names: Vec<String> = (0..450_000).rev().map(|n| format!("{n:06}")).collect();
+    let lock = json!({"schemaVersion":2,"entry":"main.kscript","files":{},
+        "programs":{"main.kscript":names}});
+    p.write(LOCK, &lock.to_string());
+    let start = std::time::Instant::now();
+    assert_eq!(p.run(&["check", "main.kscript"]).code(), "KS_LOCK_DRIFT");
+    assert!(start.elapsed().as_secs() < 20);
+}
+
 #[test]
 fn a_program_that_uses_only_the_main_ones_packages_writes_nothing() {
     let p = Project::new();

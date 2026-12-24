@@ -229,13 +229,6 @@ macro_rules! map {
                 $Entry { map: self, key, at }
             }
         }
-        impl<K: $($bound)+, V> Extend<(K, V)> for $Map<K, V> {
-            fn extend<I: IntoIterator<Item = (K, V)>>(&mut self, items: I) {
-                for (key, value) in items {
-                    self.insert(key, value);
-                }
-            }
-        }
         impl<K: $($bound)+, V> FromIterator<(K, V)> for $Map<K, V> {
             fn from_iter<I: IntoIterator<Item = (K, V)>>(items: I) -> Self {
                 let mut map = Self::default();
@@ -359,9 +352,7 @@ macro_rules! map {
         }
         impl<K: $($bound)+> Extend<K> for $Set<K> {
             fn extend<I: IntoIterator<Item = K>>(&mut self, items: I) {
-                for key in items {
-                    self.insert(key);
-                }
+                self.0.extend(items.into_iter().map(|key| (key, ())));
             }
         }
         impl<K: $($bound)+> FromIterator<K> for $Set<K> {
@@ -459,6 +450,14 @@ impl<K: Hash + Eq, V> HashMap<K, V> {
     }
 }
 
+impl<K: Hash + Eq, V> Extend<(K, V)> for HashMap<K, V> {
+    fn extend<I: IntoIterator<Item = (K, V)>>(&mut self, items: I) {
+        for (key, value) in items {
+            self.insert(key, value);
+        }
+    }
+}
+
 /// In the order of the keys.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BTreeMap<K, V> {
@@ -536,6 +535,35 @@ impl<K: Ord, V> BTreeMap<K, V> {
     }
 }
 
+impl<K: Ord, V> Extend<(K, V)> for BTreeMap<K, V> {
+    fn extend<I: IntoIterator<Item = (K, V)>>(&mut self, items: I) {
+        let sorted = self.items.len();
+        self.items.extend(items);
+        self.settle(sorted);
+    }
+}
+
+impl<K: Ord, V> BTreeMap<K, V> {
+    /// Entries stand behind the `sorted` first ones. All go to their places at
+    /// once: one by one, each would move what comes after it, and a lock file
+    /// can hold 600,000 names in falling order.
+    #[inline(never)]
+    fn settle(&mut self, sorted: usize) {
+        let items = &mut self.items;
+        if (sorted.max(1)..items.len()).all(|at| items[at - 1].0 < items[at].0) {
+            return;
+        }
+        arrange(items, &|a, b| a.0.cmp(&b.0));
+        items.dedup_by(|later, first| {
+            let again = later.0 == first.0;
+            if again {
+                std::mem::swap(&mut later.1, &mut first.1);
+            }
+            again
+        });
+    }
+}
+
 impl<K: Ord> BTreeSet<K> {
     pub fn range(&self, range: impl RangeBounds<K>) -> impl DoubleEndedIterator<Item = &K> {
         self.0.range(range).map(|(key, ())| key)
@@ -551,14 +579,38 @@ pub fn distinct<K: Ord>(items: impl IntoIterator<Item = K>) -> BTreeSet<K> {
     items.into_iter().collect()
 }
 
-/// Sorts a short list, or one that is mostly in order. The sort of the standard
-/// library has about 4 KB of machine code for every type of item.
+/// Sorts a list. The sort of the standard library has about 4 KB of machine
+/// code for every type of item.
 pub fn sort<T: Ord>(items: &mut [T]) {
-    for end in 1..items.len() {
-        let (sorted, rest) = items.split_at(end);
-        let at = sorted.partition_point(|item| *item <= rest[0]);
-        items[at..=end].rotate_right(1);
+    arrange(items, &|a, b| a.cmp(b));
+}
+
+/// Puts the items in order. Equal ones keep theirs.
+fn arrange<T>(items: &mut [T], order: &dyn Fn(&T, &T) -> Ordering) {
+    let mut places = places(items.len(), &|a, b| order(&items[a], &items[b]));
+    for at in 0..places.len() {
+        // Every swap puts one item in its last place.
+        while places[at] != at {
+            let place = places[at];
+            items.swap(at, place);
+            places.swap(at, place);
+        }
     }
+}
+
+/// The place that each item goes to, or nothing when they are in order.
+#[inline(never)]
+fn places(len: usize, order: &dyn Fn(usize, usize) -> Ordering) -> Vec<usize> {
+    if (1..len).all(|at| order(at - 1, at).is_le()) {
+        return vec![];
+    }
+    let mut sorted: Vec<usize> = (0..len).collect();
+    sorted.sort_by(|&a, &b| order(a, b));
+    let mut places = vec![0; len];
+    for (place, &at) in sorted.iter().enumerate() {
+        places[at] = place;
+    }
+    places
 }
 
 #[cfg(test)]
