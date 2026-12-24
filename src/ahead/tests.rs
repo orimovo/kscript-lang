@@ -340,6 +340,7 @@ fn a_helper_is_lent_reads_and_nothing_else() {
             ("hostRead", vec![text("a.txt")]),
             ("hostReadBytes", vec![text("a.txt"), Val::Int(0), Val::Null]),
             ("hostByteLength", vec![text("é")]),
+            ("hostInRequest", vec![]),
         ] {
             let result = crate::system::call(name, &mut { args }).map(|value| format!("{value:?}"));
             SEEN.lock().unwrap().push((name, result));
@@ -367,12 +368,13 @@ fn a_helper_is_lent_reads_and_nothing_else() {
     finish();
     crate::system::configure(&[]).unwrap();
     let seen = std::mem::take(&mut *SEEN.lock().unwrap());
-    assert_eq!(seen.len(), 17);
+    assert_eq!(seen.len(), 18);
     for (name, result) in seen {
         match name {
             "hostRead" => assert_eq!(result, Ok(format!("{:?}", Val::Str("a".into())))),
             "hostReadBytes" => assert_eq!(result, Ok(format!("{:?}", Val::Bytes([b'a'].into())))),
             "hostByteLength" => assert_eq!(result, Ok(format!("{:?}", Val::Int(2)))),
+            "hostInRequest" => assert_eq!(result, Ok(format!("{:?}", Val::Bool(false)))),
             "hostAsk" => assert_eq!(result, Err("KS_ASK".into())),
             _ => assert_eq!(result, Err("KS_GRANT".into()), "{name}"),
         }

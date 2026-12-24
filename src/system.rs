@@ -871,7 +871,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         | "hostPrintError" => 1,
         "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete"
         | "hostNote" => 2,
-        "hostClock" | "hostTerminal" | "hostPeer" => 0,
+        "hostClock" | "hostTerminal" | "hostPeer" | "hostInRequest" => 0,
         #[cfg(feature = "testing")]
         crate::test_app::CALL => 1,
         _ => return Err(DENIED.into()),
@@ -908,6 +908,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             name,
             "hostReceive"
                 | "hostByteLength"
+                | "hostInRequest"
                 | "hostClock"
                 | "hostEnv"
                 | "hostTerminal"
@@ -940,7 +941,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     }
     // A helper thread is lent reads only. The compiler admits nothing else in
     // an entry, and this holds even if it did.
-    if crate::ahead::helping() && name != "hostByteLength" {
+    if crate::ahead::helping() && !matches!(name, "hostByteLength" | "hostInRequest") {
         return Err(DENIED.into());
     }
     HOST.with_borrow_mut(|host| match (name, args.as_slice()) {
@@ -1081,6 +1082,8 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                 }
             })
         }
+        // Whether the few seconds of a request are all there is.
+        ("hostInRequest", []) => Ok(Val::Bool(host.deadline.is_some())),
         ("hostByteLength", [Val::Str(text)]) => Ok(Val::Int(text.len() as i64)),
         ("hostFileInfo", [Val::Str(file)]) => {
             let root = host.assets.as_deref().ok_or(DENIED)?;

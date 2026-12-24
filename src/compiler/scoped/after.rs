@@ -177,8 +177,10 @@ impl Compiler<'_, '_> {
                     },
                 });
                 let made = self.call(function, &args).map_err(|e| {
-                    let same = matches!(e["code"].as_str(), Some("KS_CALL" | "KS_ARGUMENT"));
-                    if same { shape() } else { e }
+                    // A name that is not there says so itself.
+                    let named = matches!(function.kind, E::Name(_) | E::Property(..));
+                    let shapes = matches!(e["code"].as_str(), Some("KS_CALL" | "KS_ARGUMENT"));
+                    if shapes && !named { shape() } else { e }
                 })?;
                 if made != answered {
                     return Err(shape());

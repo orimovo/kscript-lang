@@ -6,6 +6,7 @@ mod support;
 mod add_on_slots;
 mod add_ons;
 mod agents;
+mod answer_functions;
 mod app_bootstrap;
 mod app_file_grants;
 mod app_omitted;

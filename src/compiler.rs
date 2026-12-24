@@ -5144,6 +5144,7 @@ impl Compiler<'_, '_> {
                     "hostReadBytes" => (3, "bytes"),
                     "hostReceiveBytes" => (1, "string?"),
                     "hostByteLength" => (1, "int"),
+                    "hostInRequest" => (0, "bool"),
                     "hostClock" => (0, "int"),
                     "hostEnv" => (1, "string?"),
                     "hostExchange" => (2, "string"),

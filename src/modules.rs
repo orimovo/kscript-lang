@@ -446,7 +446,7 @@ pub(crate) fn policy_lines(root: &Module) -> String {
 // Adapters that apply `http.sessionSameSite`. An older one would ignore the
 // key and send Lax cookies, so the application is refused instead.
 #[cfg(feature = "host")]
-const SESSION_POLICY_ADAPTERS: [&str; 4] = [
+const SESSION_POLICY_ADAPTERS: [&str; 5] = [
     // 0.3.0-rc.3
     "d7746bc847c72dbb25fccc2880dc87dcbbf8cd9cb494966cf042dc43256f2f4e",
     // 0.3.0-rc.4
@@ -458,7 +458,7 @@ const SESSION_POLICY_ADAPTERS: [&str; 4] = [
     HTTP_ADAPTER,
 ];
 
-/// 0.3.0-rc.6 also has headers for every answer, other sites and body limits.
+/// 0.3.0-rc.7 also has headers for every answer, other sites and body limits.
 #[cfg(feature = "host")]
 const HTTP_ADAPTER: &str = "32cce0f3f2772c286a7b7674a3aa6e479111e6782d8ab00a3aa8b7360d26fb6e";
 #[cfg(feature = "host")]
@@ -482,7 +482,7 @@ fn session_policy(modules: &[Module]) -> Result<()> {
     if let Some(key) = newest.filter(|_| ignored(&[HTTP_ADAPTER])) {
         return Err(error(
             "KS_MANIFEST",
-            &format!("http.{key} needs kscript/http 0.3.0-rc.6 or later"),
+            &format!("http.{key} needs kscript/http 0.3.0-rc.7 or later"),
         ));
     }
     if declared("sessionSameSite") && ignored(&SESSION_POLICY_ADAPTERS) {
@@ -516,8 +516,12 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
                 if types == "a7588c26065cf1a83ad2bab20408b451d6ae960804a0d3949238c0b044d93c2c" =>
             {
                 (
-                    // 0.1.0-rc.4 carries bytes.
-                    &["4847959d7c2752f93ec971aafc26fc0a554fb06b32814bba4e91aef2b344f9b7"],
+                    &[
+                        // 0.1.0-rc.4 carries bytes.
+                        "4847959d7c2752f93ec971aafc26fc0a554fb06b32814bba4e91aef2b344f9b7",
+                        // 0.1.0-rc.5 adds `inRequest`.
+                        "1de79e5f26580eeccf6f5a41f23d59c0cd02a45968f4f466d33648bb3651f7e0",
+                    ],
                     types,
                 )
             }
