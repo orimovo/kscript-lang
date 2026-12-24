@@ -1,8 +1,8 @@
 //! Checked at binding time. These are permissions to generate specific host
 //! operations, never paths, connections or runtime authority.
 use super::{Result, manifest_error};
+use crate::maps::BTreeSet;
 use serde_json::Value;
-use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Grants {

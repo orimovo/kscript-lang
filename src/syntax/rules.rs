@@ -1,7 +1,7 @@
 //! `rule` lines of a struct, checked after its fields.
 use super::{Expr, Parser, Result};
-use serde_json::json;
-use std::collections::HashSet;
+use crate::json::json;
+use crate::maps::HashSet;
 
 pub type Named = (String, (usize, usize));
 

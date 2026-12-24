@@ -5,12 +5,13 @@ use super::{
     Document, Server,
     analysis::{Analysis, Span, Symbol, comment},
 };
+use crate::json::json;
 use crate::{
     compiler,
     syntax::{self, E, Expr, S},
     values::TYPES,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,

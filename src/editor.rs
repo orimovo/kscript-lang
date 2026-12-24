@@ -1,16 +1,15 @@
+use crate::json::json;
 #[cfg(feature = "lsp")]
 use crate::modules::Member;
 use crate::{
     compiler::{self, Extension},
+    maps::{BTreeMap, HashMap},
     modules::{self, Module},
     syntax::{self, E, Expr, Refinement, S, Stmt},
     values::FIELDS,
 };
-use serde_json::{Value, json};
-use std::{
-    collections::{BTreeMap, HashMap},
-    path::Path,
-};
+use serde_json::Value;
+use std::path::Path;
 
 #[cfg(feature = "lsp")]
 mod bundles;
@@ -1395,7 +1394,7 @@ fn shared_fields<'a>(
         });
     }
     let mut names: Vec<_> = shared.unwrap_or_default().iter().map(|f| f.0).collect();
-    names.sort_unstable();
+    crate::maps::sort(&mut names);
     names.dedup();
     names
 }

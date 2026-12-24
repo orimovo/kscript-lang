@@ -11,7 +11,7 @@ use crate::syntax::Child;
 const FLAG: &str = "exposed";
 
 /// `Model.field` and the unexposed model it holds, by rule and field.
-type Skipped = BTreeMap<(usize, String), (String, String)>;
+type Skipped = maps::BTreeMap<(usize, String), (String, String)>;
 
 /// The declared type a field, a list or a nullable one holds.
 fn held(ty: &str) -> Option<usize> {
@@ -21,7 +21,7 @@ fn held(ty: &str) -> Option<usize> {
 
 /// The same type, naming the copy of a rule that has one. A list of lists has
 /// no element rule, so it cannot lose a field.
-fn renamed(ty: &str, copies: &BTreeMap<usize, usize>, at: Span) -> Result<String> {
+fn renamed(ty: &str, copies: &maps::BTreeMap<usize, usize>, at: Span) -> Result<String> {
     let Some((id, copy)) = held(ty).and_then(|id| Some((id, copies.get(&id)?))) else {
         return Ok(ty.into());
     };
@@ -193,7 +193,7 @@ impl Compiler<'_, '_> {
         if reply || !self.cx.modules.iter().any(opted_in) {
             return Ok(());
         }
-        let mut skipped = BTreeMap::new();
+        let mut skipped = Skipped::new();
         let mut seen = HashSet::new();
         self.visible(actual, at, &mut seen, &mut skipped)?;
         if skipped.is_empty() {
@@ -202,7 +202,7 @@ impl Compiler<'_, '_> {
         self.project(actual, at, &seen, &skipped)?;
         let names = |n: fn(&(String, String)) -> &str| {
             let mut found: Vec<_> = skipped.values().map(n).collect();
-            found.sort();
+            maps::sort(&mut found);
             found.dedup();
             found.join(", ")
         };
@@ -225,7 +225,7 @@ impl Compiler<'_, '_> {
     pub(super) fn renderable(&self, actual: &str, at: Span) -> Result<()> {
         let item = actual.trim_end_matches('?').trim_end_matches("[]");
         if rule_id(item).is_some_and(|id| self.unexposed(id).is_some()) {
-            return self.visible(item, at, &mut HashSet::new(), &mut BTreeMap::new());
+            return self.visible(item, at, &mut HashSet::new(), &mut Skipped::new());
         }
         Ok(())
     }

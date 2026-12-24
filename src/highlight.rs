@@ -4,7 +4,8 @@
 //! lazy repeats, `\b`, `$`, `^` and lookahead. Nothing here runs code, and a
 //! step budget bounds every match, so hostile input cannot hang a build.
 
-use serde_json::{Value, json};
+use crate::json::json;
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 const STEP_BUDGET: usize = 200_000;

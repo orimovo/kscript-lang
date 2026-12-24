@@ -1,0 +1,11 @@
+import "kscript/terminal" as terminal
+import "./recipe-card.kscript" { Recipe, RecipeCard }
+
+let pancakes: Recipe = {
+    title: "Pancakes",
+    tag: "Breakfast",
+    steps: ["Whisk flour, eggs and milk", "Rest the batter for 10 minutes", "Fry in a hot buttered pan"],
+}
+
+let card: RecipeCard = { recipe: pancakes, servings: 4 }
+terminal.print(RecipeCard.terminal(card))

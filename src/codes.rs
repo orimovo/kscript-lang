@@ -1,7 +1,8 @@
 // One registry for every diagnostic code: title, why and help. The CLI, JSON
 // output and `kscript explain CODE` read the same text. Entries are constant
 // plain text; runtime values travel in structured fields, never in them.
-use serde_json::{Value, json};
+use crate::json::json;
+use serde_json::Value;
 use std::{fs, io::Read, sync::OnceLock};
 
 /// `codes.tsv`, packed by build.rs and unpacked once an error needs it.

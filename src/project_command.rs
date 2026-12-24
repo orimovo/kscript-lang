@@ -2,6 +2,7 @@
 //! Only explicit CLI grants can send that plan to a child process.
 use super::*;
 use crate::{compiler, values::Val};
+use std::collections::{BTreeMap, BTreeSet};
 #[cfg(any(feature = "host", test))]
 #[path = "command_env.rs"]
 mod command_env;

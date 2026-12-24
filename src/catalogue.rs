@@ -1,9 +1,9 @@
 //! A release catalogue is installed data. Never open a package from the
 //! current directory as a CLI service, or use an entry name as a file path.
 use crate::Result;
-use serde_json::Value;
 #[cfg(any(feature = "ide", test))]
-use serde_json::json;
+use crate::json::json;
+use serde_json::Value;
 use std::{env, fs, path::PathBuf};
 
 const FILE: &str = "kscript-libraries-v1.json";

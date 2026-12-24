@@ -1,6 +1,7 @@
 //! Index only sources reached by the package resolver from explicitly granted
 //! entry points. Client URIs and unsaved imports never become filesystem paths.
 use super::{Document, Server};
+use crate::json::json;
 use crate::{
     compiler,
     modules::{
@@ -10,7 +11,6 @@ use crate::{
     syntax::{self, S, Stmt},
     values::MAX_BYTES,
 };
-use serde_json::json;
 use std::{
     collections::HashMap,
     fmt::Write,
