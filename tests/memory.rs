@@ -208,6 +208,27 @@ fn a_budget_that_cannot_work_is_refused_before_anything_runs() {
     assert_eq!(echoed(&project.run("16MB")), "zq9marker");
 }
 
+// Past what there is, the system would end the process at some later moment.
+// Only Linux says how much a machine has without a call to the system. The
+// limit of a container is held by `tools/soak.py`.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_budget_above_the_machine_is_refused() {
+    // Something to work out: `--fast` keeps no budget for a fixed text.
+    let source = "let made = [1, 2]->map(fn(n) => \"zq9marker{n}\")\necho made[0]\n";
+    let project = Project::new("machine", source);
+    let ends = |output: Output| {
+        assert_eq!(code(&output), "KS_MEMORY_BUDGET");
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("zq9marker"));
+    };
+    // The largest size the flag takes at all.
+    ends(project.run("1024GB"));
+    for program in project.builds() {
+        ends(start(&program, &["--memory", "1024GB"]));
+        assert!(start(&program, &["--memory", "16MB"]).status.success());
+    }
+}
+
 /// Each call keeps sixty lists.
 fn endless() -> String {
     let lists: String = (0..60)

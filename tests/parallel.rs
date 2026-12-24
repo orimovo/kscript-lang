@@ -340,3 +340,39 @@ fn a_deeply_shared_result_type_stays_small() {
     assert_eq!(error["code"], "KS_TYPE");
     assert!(error["message"].as_str().unwrap().len() < 400, "{error}");
 }
+
+// Entries may run on threads of their own, so what they use and return is
+// copied. A copy without its cover would print the password.
+#[test]
+fn a_hidden_value_stays_hidden_into_and_out_of_a_block() {
+    succeeds(
+        r#"
+struct Login { name: string, password: hidden string }
+fn work(n: int): int {
+    var total = 0
+    for i in 0..n {
+        if i > total { total += 1 }
+    }
+    return total
+}
+fn covered(login: Login): bool => work(20000) > 0 and login.password->isHidden()
+fn same(login: Login): Login => work(20000) > 0 ? login : login
+fn made(text: string): any => work(20000) > 0 ? text->hide() : null
+let login: Login = {name: "ann", password: "s3cret-pw"}
+let r = parallel {
+    covered: covered(login),
+    login: same(login),
+    made: made("s3cret-tk"),
+    all: [made("s3cret-tk")]
+}
+echo r.covered
+echo r.login
+echo r.made
+echo r.all
+echo r->toJson()
+echo r.login.password->reveal()
+"#,
+        "true\n{name: ann, password: <hidden>}\n<hidden>\n[<hidden>]\n\
+         {\"all\":[null],\"covered\":true,\"login\":{\"name\":\"ann\"}}\ns3cret-pw",
+    );
+}

@@ -7,6 +7,9 @@ it is: the queue updates it, which starts a new run. Until then a plain source
 change runs on Linux only. Paths or code that can behave differently per
 platform, and any unknown diff, still select every platform.
 Mergify queue PRs (`mergify/*` head branches) and pushes always use the full list.
+
+`--libraries` answers another question: can the tests of kscript-libraries feel
+this change? They only run the command that this tree builds.
 """
 import argparse
 import json
@@ -44,6 +47,19 @@ CONTENT_RULES = {
     ".yml": SHELL,
     ".yaml": SHELL,
 }
+
+
+# Not part of the command, or nothing that a library meets in it.
+UNFELT = re.compile(
+    r"(docs|progress|evidence|benchmarks|plans|site|tests|tools|\.github|\.config)/"
+    r"|(src|meter)/(.*/)?tests(\.rs$|/)|[^/]+\.md$|(un)?install\.(sh|ps1)$")
+# These run the library tests, so a change to them tries itself.
+LIBRARY_RUN = {".github/workflows/ci.yml", ".github/workflows/compatibility.yml", "tools/ecosystem.py"}
+
+
+def felt(paths):
+    """Whether the library tests can come out differently. An empty diff cannot tell."""
+    return not paths or any(path in LIBRARY_RUN or not UNFELT.match(path) for path in paths)
 
 
 def sensitive_path(path):
@@ -96,23 +112,31 @@ def read_git(rev, path):
         return None
 
 
+def changed(base, head):
+    return [path for path in git("diff", "--name-only", "--no-renames", base, head).split("\n") if path]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base")
     parser.add_argument("--head")
     parser.add_argument("--branch", help="The pull request's own commit. --head is its merge into --base")
     parser.add_argument("--full", action="store_true")
+    parser.add_argument("--libraries", action="store_true", help="Print whether the library tests are needed, true or false")
     args = parser.parse_args()
-    if args.full or not (args.base and args.head and args.branch):
+    if args.libraries:
+        try:
+            result = felt(changed(args.base, args.head))
+        except (subprocess.CalledProcessError, OSError, TypeError):
+            result = True
+    elif args.full or not (args.base and args.head and args.branch):
         result = list(FULL)
     else:
         try:
             if holds_base(args.head, args.branch):
                 result = list(FULL)
             else:
-                paths = git("diff", "--name-only", "--no-renames", args.base, args.head).split("\n")
-                paths = [p for p in paths if p]
-                result = platforms(paths, read_git, args.base, args.head)
+                result = platforms(changed(args.base, args.head), read_git, args.base, args.head)
         except (subprocess.CalledProcessError, OSError):
             result = list(FULL)
     print(json.dumps(result))

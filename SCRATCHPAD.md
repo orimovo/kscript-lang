@@ -573,3 +573,23 @@ Next owner: the repository owner decides whether agents may merge with `--admin`
 | `lib add` and `lib remove` killed at 60 random moments each: `kscript.json` always whole. A killed run can leave `libraries/.add-PID` or a folder nothing declares. Nothing reads them, and the next `lib add` uses a whole folder or names a broken one | Run, macOS |
 
 Not run: Windows and Linux.
+
+### TESTGAPS-1 · Tests that notice a wrong change · Open, decisions owed
+
+24 December · Reviewer of `test/close-gaps` · [what was proven](progress/2026-12-24-test-gaps.md#review-every-wrong-change-put-back). Each row was read in the source unless it says run.
+
+| Finding | Evidence | Owed |
+| --- | --- | --- |
+| The installer with `wget` 2 and no curl downloads nothing | Run, Ubuntu 24.04, Wget2 2.1.0: `Unknown option 'use_proxy'`, exit 2. Without the three `-e` options it downloads | Another way to refuse a redirect to plain HTTP there, and a test with `wget2` |
+| BusyBox `wget` and `install.ps1` | Not run | A test of each |
+| A PR decides its own gate: `tools/ci_platforms.py`, `ci.yml` and `check.py` are read from the PR | Read. The ruleset asks for `ci-ok` and no approval | A required review for `.github/` and `tools/`, or the gate's files read from main |
+| Files that count as "no library run needed" but shape the build | Read: `tools/debian12.sh`, `tests/fixtures/kscript.tmLanguage.json`, `docs/*.md` and `README.md` that the CLI embeds, `install.ps1` | Decide per file |
+| The library job passes with one check | Read: `passed >= 1` | A lowest count, or the list of expected checks |
+| `isPrivate` is false for NAT64, 6to4 and `::a.b.c.d` forms of a private IPv4 address, `0.0.0.0/8` other than `0.0.0.0`, `198.18.0.0/15` and `192.0.0.0/24` | Read, `src/domain.rs` | Decide which count as private |
+| `in`, `contains` and `==` compare an address as written: `::ffff:10.0.0.1` is not in `10.0.0.0/8` | Read | Decide. A deny list written with IPv4 ranges misses the IPv6 form |
+| Terminal output keeps characters that change the reading direction, such as U+202E | Read, `src/terminal.rs` uses `is_control` | Decide |
+| `emit-rust` prints source text as it is | Read | Decide |
+| An accepted socket on macOS can be inherited by a program started at that moment | Read. The start lock covers pipes, not `accept` | Measure |
+| A start that hangs in `spawn` holds every other start on macOS | Read | Accepted or a deadline |
+| `written` in `src/runtime.rs` and lists of lists in `src/compiler/exposure.rs` have no test that fails | Run: both wrong changes pass the whole suite | A program that reaches them, or remove the second check |
+
