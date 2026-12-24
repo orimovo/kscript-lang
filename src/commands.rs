@@ -78,6 +78,101 @@ fn store(path: &Path, bytes: &[u8]) -> Result<()> {
         .map_err(|_| error("KS_WRITE", "Cannot save package"))
 }
 
+/// The files and folders one command has made. Dropped before `keep`, it
+/// removes those and nothing else: a folder only when it is empty.
+#[derive(Default)]
+struct Made(Vec<PathBuf>);
+
+impl Made {
+    fn dir(&mut self, parent: &Path, name: &str) -> Result<PathBuf> {
+        let new = matches!(parent.join(name).symlink_metadata(),
+            Err(e) if e.kind() == ErrorKind::NotFound);
+        let path = dir(parent, name)?;
+        if new {
+            self.0.push(path.clone());
+        }
+        Ok(path)
+    }
+    fn store(&mut self, path: PathBuf, bytes: &[u8]) -> Result<()> {
+        // `store` creates the file, so a failure after that leaves ours.
+        let new = matches!(path.symlink_metadata(),
+            Err(e) if e.kind() == ErrorKind::NotFound);
+        let saved = store(&path, bytes);
+        if new {
+            self.0.push(path);
+        }
+        saved
+    }
+    /// Follows a folder of ours to its new name.
+    fn rename(&mut self, from: &Path, to: &Path) -> Result<()> {
+        fs::rename(from, to).map_err(|_| denied())?;
+        for path in &mut self.0 {
+            if let Ok(rest) = path.strip_prefix(from) {
+                // Joining an empty path would add a slash.
+                *path = to.components().chain(rest.components()).collect();
+            }
+        }
+        Ok(())
+    }
+    fn keep(mut self) {
+        self.0.clear();
+    }
+}
+
+impl Drop for Made {
+    fn drop(&mut self) {
+        for path in self.0.iter().rev() {
+            // One of the two applies. Neither follows a link.
+            if fs::remove_file(path).is_err() {
+                let _ = fs::remove_dir(path);
+            }
+        }
+    }
+}
+
+/// Names the shared packages a failed add needs and the project lacks. The
+/// file at fault went with the package, so the reply points at no source.
+fn explain_missing(e: Value, app: &Package, name: &str, manifest: Option<&str>) -> Value {
+    let manifest: Value = manifest
+        .and_then(|text| serde_json::from_str(text).ok())
+        .unwrap_or_default();
+    let missing: Vec<_> = manifest["dependencies"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(id, dep)| dep["shared"] == true && !app.dependencies.contains_key(*id))
+        .map(|(id, _)| id.as_str())
+        .collect();
+    if e["code"] != "KS_IMPORT" || missing.is_empty() {
+        return e;
+    }
+    let mut e = error(
+        "KS_IMPORT",
+        "The package uses one this project does not have",
+    );
+    // `add` takes a prerelease only when asked for one.
+    let libraries = Catalogue::load().ok();
+    let preview = |id: &str| {
+        let (manifest, _) = libraries.as_ref()?.package(id).ok()?;
+        let manifest: Value = serde_json::from_str(manifest).ok()?;
+        permitted(manifest["version"].as_str()?, "preview").ok()
+    };
+    let adds: Vec<_> = missing
+        .iter()
+        .map(|id| match preview(id) {
+            Some(true) => format!("kscript lib add {id}@preview"),
+            _ => format!("kscript lib add {id}"),
+        })
+        .collect();
+    e["help"] = json!(format!(
+        "{name} uses {}. Run {}, then add {name} again.",
+        missing.join(", "),
+        adds.join(" and ")
+    ));
+    e["missing"] = json!(missing);
+    e
+}
+
 // Copy the reviewed package without fetching a repository or running any hook.
 // Existing files and existing dependency declarations are never overwritten.
 struct SourcePackage<'a> {
@@ -112,6 +207,8 @@ fn dependency(
     if existing.is_some_and(|dep| dep.path.as_ref() != files.as_ref().map(|_| &relative)) {
         return Err(mismatch());
     }
+    let mut made = Made::default();
+    let text = files.as_ref().map(|files| files.manifest);
     let declaration = if let Some(SourcePackage {
         manifest,
         source,
@@ -123,7 +220,7 @@ fn dependency(
         if names.len() != parts.len() {
             return Err(manifest_error());
         }
-        let libs = dir(root, "libraries")?;
+        let libs = made.dir(root, "libraries")?;
         let package = libs.join(&slug);
         if package.try_exists().map_err(|_| denied())? {
             if !regular(&package)?.is_dir()
@@ -139,15 +236,17 @@ fn dependency(
                 }
             }
         } else {
-            let stage = dir(&libs, &format!(".add-{}", std::process::id()))?;
+            let stage = made.dir(&libs, &format!(".add-{}", std::process::id()))?;
             let temp = stage.join(&slug);
             fs::create_dir(&temp).map_err(|_| denied())?;
-            store(&temp.join(MANIFEST), manifest.as_bytes())?;
-            store(&dir(&temp, "src")?.join("index.kscript"), source.as_bytes())?;
+            made.0.push(temp.clone());
+            made.store(temp.join(MANIFEST), manifest.as_bytes())?;
+            let src = made.dir(&temp, "src")?;
+            made.store(src.join("index.kscript"), source.as_bytes())?;
             for (name, part) in names.iter().zip(parts) {
-                store(&temp.join(name), part.as_bytes())?;
+                made.store(temp.join(name), part.as_bytes())?;
             }
-            fs::rename(&temp, &package).map_err(|_| denied())?;
+            made.rename(&temp, &package)?;
             let _ = fs::remove_dir(&stage);
         }
         let mut dep = json!({"path":relative,"pin":{"version":version["version"],"sourceSha256":package_digest(source,parts),"manifestSha256":digest(manifest)}});
@@ -184,11 +283,12 @@ fn dependency(
                 Some(previous) => commit_lock(&path, &previous)?,
                 None => fs::remove_file(path).map_err(|_| denied())?,
             }
-            return Err(e);
+            return Err(explain_missing(e, &app, name, text));
         }
     } else {
-        lib_get(root, &omit)?;
+        lib_get(root, &omit).map_err(|e| explain_missing(e, &app, name, text))?;
     }
+    made.keep();
     Ok(())
 }
 
