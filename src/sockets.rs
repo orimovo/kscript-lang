@@ -1059,9 +1059,13 @@ impl Table {
     }
 
     fn drain_refused(&mut self) {
+        if self.refused.is_empty() {
+            return;
+        }
         let now = self.now;
+        // Not on the stack, where the thread would keep the room for good.
+        let mut buf = vec![0; 16 * 1024];
         self.refused.retain_mut(|(stream, since)| {
-            let mut buf = [0u8; 16 * 1024];
             for _ in 0..8 {
                 match Read::read(stream, &mut buf) {
                     Ok(0) => return false,
