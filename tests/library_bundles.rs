@@ -1244,6 +1244,8 @@ fn describe_and_the_agent_index_list_the_members() {
     p.fails(&["check", MAIN], "KS_DOC_LINK");
 }
 
+// The production CLI refuses it too, without the hint.
+#[cfg(feature = "lsp")]
 #[test]
 fn a_member_without_its_bundle_is_unknown_and_says_how_to_write_it() {
     let p = Project::site();
