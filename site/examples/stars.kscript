@@ -1,0 +1,13 @@
+import "kscript/client" as client
+
+struct Repo {
+    name: string
+    stars: int
+}
+json GitHub for Repo { stars: "stargazers_count" }
+
+let url = "https://api.github.com/repos/orimovo/kscript"
+let reply = client.get(url)
+if not reply.ok => throw Refused "GitHub said {reply.status}"
+let repo: Repo = reply.body->parseJson(GitHub)
+echo "{repo.name} has {repo.stars} stars"

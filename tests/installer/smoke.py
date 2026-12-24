@@ -67,10 +67,14 @@ class InstallSmoke(unittest.TestCase):
     def verify(self, prod):
         self.assertEqual(self.invoke(self.cli, "--version"), f"kscript {dist.VERSION}")
         self.assertIn("kscript update", self.invoke(self.cli, "help", "update"))
-        self.assertEqual({p.name for p in self.bin.iterdir()},
-                         {*dist.binaries(prod), ".kscript-install"})
+        expected = set(dist.binaries(prod))
+        # Setup keeps a signed index only when the CLI has a publisher key to
+        # check it with. A build from source has none.
+        if not prod and not self.invoke(self.cli, "--verify-libraries"):
+            expected -= {dist.INDEX.name, dist.SIGNATURE.name}
+        self.assertEqual({p.name for p in self.bin.iterdir()}, {*expected, ".kscript-install"})
         with ZipFile(DIST / dist.archive_name(prod)) as bundle:
-            for name in dist.binaries(prod):
+            for name in expected:
                 self.assertEqual((self.bin / name).read_bytes(), bundle.read(name))
         tools = json.loads(self.invoke(self.cli, "context"))["result"]["toolLibraries"]
         for name in ("mcp", "lsp", "ide", "debug"):
@@ -347,6 +351,11 @@ function Get-KScriptAsset($Name, $Limit) {
         pinned = re.search(r"pinned_?[Ss]ha256 ?= ?'?([0-9a-f]{64})", text)[1]
         return text.replace(pinned, self.pinned or sha256(catalog.read_bytes()).hexdigest())
 
+    @staticmethod
+    def libraries():
+        signed = (dist.INDEX, dist.SIGNATURE) if dist.signed_catalogue() else ()
+        return (dist.CATALOG, dist.EXTENSION, *signed)
+
     def release(self, directory, *assets):
         folder = self.home / directory
         folder.mkdir(exist_ok=True)
@@ -413,7 +422,7 @@ function Get-KScriptAsset($Name, $Limit) {
     @unittest.skipIf(os.name == "nt", "POSIX startup files")
     def test_zsh_developer_bootstrap_persists_once_without_sourcing(self):
         self.release("lang", self.asset(False))
-        self.release("libraries", dist.CATALOG, dist.EXTENSION)
+        self.release("libraries", *self.libraries())
         dot = self.home / "zsh settings"
         dot.mkdir()
         self.env.update(SHELL="/bin/zsh", ZDOTDIR=str(dot),
@@ -544,18 +553,19 @@ if ($key.Writes -ne 1) { throw 'Duplicate expanded entry' }
 
     def test_bootstrap_development(self):
         self.release("lang", self.asset(False))
-        self.release("libraries", dist.CATALOG, dist.EXTENSION)
+        self.release("libraries", *self.libraries())
         base = "https://github.com/orimovo/kscript-libraries/releases"
 
         pinned = re.search(r"pinned_tag=(\S+)", (REPO / "install.sh").read_text())[1]
         default = "download/" + pinned
 
-        def expected(channel):
+        def expected(channel, signed=False):
+            index = (("kscript-registry-v1.json", 16384), ("kscript-registry-v1.sig", 64))
             return [f"{base}/{channel}/{name} {limit}" for name, limit in
                     (("SHA256SUMS", 65536), ("kscript-libraries-v1.json", 4194304),
-                     ("kscript-ide.vsix", 131072))]
+                     ("kscript-ide.vsix", 131072), *(index if signed else ()))]
 
-        self.assertEqual(self.bootstrap()[2:], expected(default))
+        self.assertEqual(self.bootstrap()[2:], expected(default, signed=dist.signed_catalogue()))
         self.verify(False)
 
         # Publish a newer package and a distinct VSIX in the mock release.
@@ -573,6 +583,11 @@ if ($key.Writes -ne 1) { throw 'Duplicate expanded entry' }
         data["ideSha256"] = sha256(editor.read_bytes()).hexdigest()
         catalog.write_bytes(json.dumps(data).encode())
         self.release("libraries", catalog, editor)
+        if self.invoke(self.cli, "--verify-libraries"):
+            # Only the publisher can sign the changed release.
+            self.bootstrap(ok=False, error="--verify-libraries")
+            self.verify(False)
+            return
         self.env["KSCRIPT_CODE"] = str(self.editor_stub())
         self.assertEqual(self.bootstrap("--developer")[2:], expected(default))
         self.assertEqual((self.root / "tools/seen.vsix").read_bytes(), editor.read_bytes())
