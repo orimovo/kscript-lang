@@ -66,6 +66,8 @@ mod pack_codec;
 mod packed;
 #[cfg(feature = "host")]
 mod process;
+#[cfg(all(feature = "host", feature = "ide"))]
+mod program_command;
 mod prune;
 mod refinement;
 mod runtime;
@@ -985,6 +987,13 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         .is_some_and(|s| s.ends_with(".kscript") && !s.starts_with('-'));
     if script {
         args.insert(0, "run".to_owned());
+    }
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if let [name, rest @ ..] = args.as_slice()
+        && modules::commands::candidate(name)
+        && let Some(status) = program_command::run(name, rest, human)?
+    {
+        return Ok(status);
     }
     // A project's command can own --env as a target selector. Check the
     // ambient runtime policy separately and never promote a production CLI.

@@ -86,6 +86,36 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
     Ok(Some(result))
 }
 
+/// The library and the function of a command that runs as a program.
+#[cfg(feature = "host")]
+pub(crate) fn program(command: &str) -> Result<Option<(String, String)>> {
+    let root = &env::current_dir().map_err(|_| denied())?;
+    if !has_manifest(root)? {
+        return Ok(None);
+    }
+    let app = Rc::new(Package::load(root.to_owned(), None, PathBuf::new())?);
+    let found = providers(&app, &app.selection(false)?, command)?;
+    let programs = found.iter().filter_map(|(library, spec)| {
+        let function = spec["program"].as_str()?;
+        Some((library.clone(), function.to_owned()))
+    });
+    let Some(program) = programs.last() else {
+        return Ok(None);
+    };
+    if env::var_os("KSCRIPT_ENV").is_some() && crate::environment(&mut vec![])? == "prod" {
+        return Err(error(
+            "KS_TOOL_ENVIRONMENT",
+            "Developer commands are disabled in production",
+        ));
+    }
+    let mut others = available(Some(command))?;
+    if found.len() > 1 || !others.is_empty() {
+        others.extend(found.keys().map(|id| json!({"package":id})));
+        return Err(tools_registry::conflict(&others));
+    }
+    Ok(Some(program))
+}
+
 struct Options<'a> {
     selector: Option<&'a str>,
     list: bool,
@@ -441,7 +471,7 @@ fn providers(app: &Package, omit: &Labels, command: &str) -> Result<BTreeMap<Str
     let mut selected = BTreeMap::new();
     let mut budget = MAX_BYTES;
     for (name, dep) in &app.dependencies {
-        let (Some(pin), Some(path)) = (&dep.pin, &dep.path) else {
+        let Some(path) = &dep.path else {
             continue;
         };
         if !dep.labels.is_disjoint(omit) || command.contains('/') && command != name {
@@ -449,13 +479,24 @@ fn providers(app: &Package, omit: &Labels, command: &str) -> Result<BTreeMap<Str
         }
         let package = resolve_path(app, root, path, true)?;
         let manifest = read(&package.join(MANIFEST), &mut budget)?;
-        if digest(&manifest) != pin["manifestSha256"] {
+        let changed = |pin: &Value| digest(&manifest) != pin["manifestSha256"];
+        if dep.pin.as_ref().is_some_and(changed) {
             return Err(error(
                 "KS_LOCK_DRIFT",
                 "Review the installed command manifest",
             ));
         }
         let data: Value = serde_json::from_str(&manifest).map_err(|_| manifest_error())?;
+        // A library in the project's own folder has no pin. Its programs run
+        // like the project itself, and its other commands need installing.
+        let program = |spec: &Value| spec["program"].is_string();
+        if dep.pin.is_none()
+            && !data["commands"]
+                .as_object()
+                .is_some_and(|all| all.iter().any(|(name, spec)| name == command && program(spec)))
+        {
+            continue;
+        }
         if command == name {
             let Some(entries) = data["commands"].as_object() else {
                 continue;
