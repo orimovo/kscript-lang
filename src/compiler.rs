@@ -22,6 +22,7 @@ mod builders;
 mod closures;
 mod contracts;
 mod crossfield;
+mod entry;
 #[cfg(feature = "ide")]
 pub(crate) use builders::compile_builder;
 mod exceptions;
@@ -288,6 +289,8 @@ pub struct Compiled {
     sources: Vec<(String, Vec<Span>)>,
     // Whether each body belongs to the application rather than a package.
     own: Vec<bool>,
+    // The function that starts a script.
+    entry: Option<usize>,
 }
 impl Compiled {
     pub fn disassemble(&self) -> Value {
@@ -676,7 +679,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         }
     }
     compose(cx, owner, decl, at, &mut rule)?;
-    rule.variants.sort_unstable();
+    rule.variants.sort();
     for item in &decl.choices {
         let value = rule_literal(item, blocks)
             .ok_or_else(|| err("KS_REFINEMENT", span(item), "Expected a literal rule value"))?
@@ -699,7 +702,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
             _ => return Err(err("KS_TYPE", span(item), "Invalid rule value")),
         }
     }
-    rule.text.sort_unstable();
+    rule.text.sort();
     rule.text.dedup();
     rule.numbers.sort_unstable();
     rule.numbers.dedup();
@@ -1431,7 +1434,7 @@ impl<'a> Context<'a> {
             }
         }
         if !rule.text.is_empty() {
-            rule.text.sort_unstable();
+            rule.text.sort();
             rule.text.dedup();
             rule.numbers = vec![gid as i64];
         }
@@ -2445,6 +2448,7 @@ fn compile_with_root(
         cx.program.bodies.push(deferred.body);
     }
     Ok(Compiled {
+        entry: cx.entry,
         program: cx.program,
         notes: cx.notes,
         sources,
@@ -2576,13 +2580,7 @@ impl Compiler<'_, '_> {
         if let Some(&id) = self.cx.names[0].get("main")
             && !crate::modules::is_test_source(&root.path)
         {
-            if let Some(p) = self.cx.functions[id - 1].1.params.first() {
-                return Err(err(
-                    "KS_SIGNATURE",
-                    (p.start, p.end),
-                    "Expected fn main() with no parameters",
-                ));
-            }
+            self.arguments(self.cx.functions[id - 1].1)?;
             self.cx.entry = Some(id);
         }
         self.statements(&root.stmts)?;
@@ -2599,9 +2597,7 @@ impl Compiler<'_, '_> {
             if let Some(info) = &mut self.debug {
                 info.statements.push((self.body.ops.len(), stmt.start));
             }
-            let layout = self.layout(vec![]);
-            self.emit(Op::Call(id, layout));
-            self.emit(Op::Pop);
+            self.call_main(id)?;
         }
         self.emit(Op::Halt);
         Ok(())

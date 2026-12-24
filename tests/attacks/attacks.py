@@ -693,9 +693,12 @@ def grants(launch):
     """A built program holds no right that its command line leaves out."""
     program, folder, _ = launch
     for flags in [["--serve"], ["--listen", "0.0.0.0:0", "--serve"], ["--listen", "192.0.2.1:0", "--serve"],
-                  ["--listen", "127.0.0.1:0", "--serve", "--public", "up"], ["--listen", "127.0.0.1:0", "--unknown", "x"],
+                  ["--listen", "127.0.0.1:0", "--serve", "--public", "up"],
                   ["--listen", "127.0.0.1:0", "--serve", "--public", "public", "--write", "public"]]:
         command([program[0], *flags], folder, "KS_GRANT")
+    # A name it does not know is refused before anything starts.
+    command([program[0], "--listen", "127.0.0.1:0", "--serve", "--unknown", "x"], folder, "KS_USAGE")
+    command([program[0], "--listen", "127.0.0.1:0", "--unknown", "x"], folder, "KS_USAGE")
 
 
 # Database and sign-in

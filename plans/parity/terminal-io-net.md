@@ -1,6 +1,6 @@
 # Terminal, files and network: old KScript against native
 
-[All areas](README.md). 32 of 76 work.
+[All areas](README.md). 33 of 76 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -11,7 +11,7 @@
 | 05-005 | Numbered menu: pick one or several from a list or map, and get the position | ✅ Works |  | `choose` and `chooseMany` show a numbered menu. `options->indexOf(choice)` gives the position Test: tests/terminal.py in kscript-libraries |  |  |
 | 05-006 | Ask for a file or folder path until it exists | 🔨 Partly | low | A loop over `terminal.ask` and `io.exists` for names in a folder that you allow | No question for a path, and a folder outside `--read` cannot be picked | Decided 24 December: `terminal.ask` needs no flag in your own script. Refused in web servers and tests, and for packages the application does not allow |
 | 05-007 | Wait for a key press | 🔨 Partly | low | stty and dd through --exec /bin/sh | No pause. KScript has no call of its own for this. Works only at a real terminal (piped input is never read), on macOS and Linux, and uses up the one --exec program of the run. A program run by process.run waits at most 15 minutes. | Follows terminal input |
-| 05-008 | Read the words typed after the script's name | 🔨 Partly | high | Only a command registered by a library gets a list of words (docs/packages.md#library-commands-and-imported-methods). That code may not import or use host grants. docs/status.md lists CLI arguments as open. A value can also be passed as an environment variable: --read-env NAME and a small local package that is delegated env:NAME (docs/security.md#clock-and-environment) | fn main(args) is refused, so an ordinary script or a built program cannot take arguments. The environment route needs a package, a manifest entry, a lock and a flag for each name | Decided 24 December: Typed `main` parameters read the words after the script's name |
+| 05-008 | Read the words typed after the script's name | ✅ Works |  | fn main(name: string, files: list<string>), with kscript FILE, kscript run and a built program (docs/language.md#script-arguments) Test: tests/script_arguments.rs |  |  |
 | 05-009 | Coloured, bold, dim, italic and underlined text | ✅ Works |  | `terminal.style("Done", colour: "green", bold)`, also `dim`, `italic` and `underline`. A pipe or a file gets plain text Test: tests/terminal.py in kscript-libraries |  |  |
 | 05-010 | Know if a person is at the terminal, and how wide it is | ✅ Works |  | `terminal.interactive()` and `terminal.width()` Test: tests/terminal.py in kscript-libraries |  |  |
 | 05-011 | Labelled lines, headings, dotted name and value lines, bullet lists | ✅ Works |  | One-line functions with echo, repeat and escape codes. No ready-made library, and colours have the pipe problem of the styling row |  |  |

@@ -35,10 +35,9 @@ pub fn sides() -> Option<Sides> {
     SIDES.take()
 }
 
-/// What an exception that ended a test said.
+/// What the exception that ended a test compared.
 #[cfg(feature = "testing")]
 pub struct Thrown {
-    pub message: String,
     /// The type that the helpers of `kscript/test` throw.
     pub failure: bool,
     pub expected: Option<String>,
@@ -54,16 +53,12 @@ thread_local! {
 #[cfg(feature = "testing")]
 #[cold]
 pub fn threw(value: &Val) {
-    let Ok(Val::Str(message)) = value.field("message") else {
-        return;
-    };
     let failure = matches!(value.field("type"), Ok(Val::Str(name)) if &*name == "TestFailure");
     let side = |name| {
         let Val::Map(fields) = value else { return None };
         fields.get(name).filter(|_| failure).map(literal)
     };
     THROWN.set(Some(Thrown {
-        message: reason(&message),
         failure,
         expected: side("expected"),
         actual: side("actual"),
@@ -74,22 +69,6 @@ pub fn threw(value: &Val) {
 #[cfg(feature = "testing")]
 pub fn thrown() -> Option<Thrown> {
     THROWN.take()
-}
-
-/// One line of at most 1,000 characters that a terminal shows and never obeys.
-#[cfg(feature = "testing")]
-fn reason(text: &str) -> String {
-    const MOST: usize = 1000;
-    let shown = |c: char| match c {
-        '\n' | '\r' | '\t' | '\u{2028}' | '\u{2029}' => ' ',
-        c if c.is_control() || turns(c) => '\u{fffd}',
-        c => c,
-    };
-    let mut line: String = text.chars().take(MOST).map(shown).collect();
-    if text.chars().nth(MOST).is_some() {
-        line.push('…');
-    }
-    line
 }
 
 /// Whether a character turns the direction of a terminal's text.

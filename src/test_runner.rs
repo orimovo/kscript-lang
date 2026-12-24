@@ -63,11 +63,10 @@ fn execute(graph: &[modules::Module]) -> Outcome {
     );
     #[cfg(feature = "host")]
     crate::ahead::finish();
-    let mut failure = result.err().map(|fault| code.diagnostic(fault));
+    let mut failure = result.err().map(|fault| code.report(fault));
     if let (Some(e), Some(thrown)) = (&mut failure, crate::checked::thrown())
         && e["code"] == "KS_THROW"
     {
-        e["message"] = json!(thrown.message);
         for (key, value) in [("expected", thrown.expected), ("actual", thrown.actual)] {
             if let Some(value) = value {
                 e[key] = json!(value);
@@ -413,8 +412,14 @@ fn suite(
             start,
             end,
         });
-        report(&name, execute(&graph));
+        let mut outcome = execute(&graph);
         graph[0].stmts.pop();
+        // The call above is the runner's, not one of the test.
+        let calls = outcome.failure.as_mut().and_then(|e| e.get_mut("calls"));
+        if let Some(calls) = calls.and_then(Value::as_array_mut) {
+            calls.retain(|c| c["function"] != "" || c["start"] != start || c["end"] != end);
+        }
+        report(&name, outcome);
     }
     Ok(())
 }
