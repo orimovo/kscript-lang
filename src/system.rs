@@ -483,6 +483,14 @@ pub fn configure(flags: &[String]) -> Result<(), String> {
     configure_host(flags, false)
 }
 
+/// The rights a person gives to the tests of one file. Nobody is there to ask.
+#[cfg(feature = "testing")]
+pub fn configure_test(flags: &[String]) -> Result<(), String> {
+    configure_host(flags, false)?;
+    HOST.with_borrow_mut(|host| host.ask = false);
+    Ok(())
+}
+
 // The serve subcommand, or a plain run of an entry whose locked manifest
 // delegates listen, grants the default loopback listener.
 // A run or standalone program still needs both --serve and a listener.

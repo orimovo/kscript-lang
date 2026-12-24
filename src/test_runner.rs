@@ -15,6 +15,19 @@ use std::{
 /// The most of what a failed case printed that its report keeps.
 const PRINTED: usize = 64 * 1024;
 
+/// The rights of a run that a test may get, in the words of `kscript run`.
+/// None opens a listener or starts another program.
+const GRANTS: [&str; 5] = ["--read", "--write", "--edit", "--read-env", "--service"];
+
+/// What a person asked of `kscript test`.
+pub(crate) struct Run<'a> {
+    path: &'a Path,
+    filter: Option<&'a str>,
+    /// The rights every test file gets, as flags.
+    grants: &'a [String],
+    locked: bool,
+}
+
 /// What became of one case, and what it printed until then.
 struct Outcome {
     output: String,
@@ -42,10 +55,33 @@ fn execute(graph: &[modules::Module]) -> Outcome {
         #[cfg(feature = "debug")]
         None,
     );
+    #[cfg(feature = "host")]
+    crate::ahead::finish();
+    let failure = result.err().map(|fault| {
+        let mut e = code.diagnostic(fault);
+        if e["code"] == "KS_GRANT" {
+            e["help"] = json!(
+                "Give the right when you start the tests: --read DIR, --write DIR, --edit DIR, --read-env NAME or --service FILE. A test gets no listener, connection or other program."
+            );
+        }
+        e
+    });
     Outcome {
         output: output.text,
-        failure: result.err().map(|fault| code.diagnostic(fault)),
+        failure,
     }
+}
+
+/// Starts a test file with the rights of the run, and nothing the file before
+/// it left open.
+fn grant(flags: &[String]) -> Result<()> {
+    #[cfg(feature = "host")]
+    crate::system::configure_test(flags).map_err(|code| json!({"code":code}))?;
+    #[cfg(not(feature = "host"))]
+    if !flags.is_empty() {
+        return Err(crate::usage());
+    }
+    Ok(())
 }
 
 /// The end of a long text, which is nearest the failure, from the start of a
@@ -241,13 +277,11 @@ fn locked(graph: &[modules::Module], locked: bool, example: bool) -> Result<()> 
     modules::verify(graph, true, mode, demand).map(|_| ())
 }
 
-fn suite(
-    file: &Path,
-    filter: Option<&str>,
-    strict: bool,
-    mut report: impl FnMut(&str, Outcome),
-) -> Result<()> {
+fn suite(file: &Path, run: &Run, mut report: impl FnMut(&str, Outcome)) -> Result<()> {
+    let (filter, strict) = (run.filter, run.locked);
     if !modules::is_test_source(file) {
+        // Text in a comment of the code never acts on this machine.
+        grant(&[])?;
         return examples(file, filter, |name, start, source| {
             let mut outcome = modules::load_beside(file, source)
                 .and_then(|graph| {
@@ -264,6 +298,7 @@ fn suite(
     }
     let mut graph = modules::load(file, true)?;
     locked(&graph, strict, false)?;
+    grant(run.grants)?;
     let mut cases = Vec::new();
     for stmt in &graph[0].stmts {
         if let S::Fn(f) = &stmt.kind
@@ -339,12 +374,64 @@ fn show(out: &mut impl Write, file: &Path, case: &Value) -> std::io::Result<()> 
     Ok(())
 }
 
-pub(crate) fn run(
-    human: bool,
-    path: &Path,
-    filter: Option<&str>,
-    strict: bool,
-) -> Result<std::process::ExitCode> {
+impl<'a> Run<'a> {
+    /// `[PATH] [--filter NAME] [RIGHT]... [--locked]`, in this order.
+    pub(crate) fn parse(args: &'a [String]) -> Result<Self> {
+        let (args, locked) = match args {
+            [rest @ .., last] if last == "--locked" => (rest, true),
+            _ => (args, false),
+        };
+        let (path, args) = match args {
+            [path, rest @ ..] if !path.starts_with("--") => (path.as_str(), rest),
+            _ => (".", args),
+        };
+        let (filter, grants) = match args {
+            [flag, name, rest @ ..] if flag == "--filter" && !name.is_empty() => {
+                (Some(name.as_str()), rest)
+            }
+            _ => (None, args),
+        };
+        let given = |pair: &[String]| {
+            matches!(pair, [flag, value] if GRANTS.contains(&flag.as_str())
+                && !value.is_empty() && !value.starts_with('-'))
+        };
+        if !grants.chunks(2).all(given) {
+            return Err(crate::usage());
+        }
+        Ok(Self {
+            path: Path::new(path),
+            filter,
+            grants,
+            locked,
+        })
+    }
+
+    /// The rights by kind. A variable is named, and its value never shown.
+    fn given(&self) -> Value {
+        let mut given = json!({});
+        for pair in self.grants.chunks(2) {
+            let kind = pair[0].trim_start_matches("--");
+            if kind == "read-env" {
+                if given["env"].is_null() {
+                    given["env"] = json!([]);
+                }
+                given["env"].as_array_mut().unwrap().push(json!(pair[1]));
+            } else {
+                given[kind] = json!(pair[1]);
+            }
+        }
+        given
+    }
+
+    pub(crate) fn start(&self, human: bool) -> Result<std::process::ExitCode> {
+        // A folder that is not there stops the run, not every case of it.
+        grant(self.grants)?;
+        run(self, human)
+    }
+}
+
+fn run(asked: &Run, human: bool) -> Result<std::process::ExitCode> {
+    let path = asked.path;
     let files = Discovery::of(path)?;
     if files.is_empty() {
         return Err(json!({"code":"KS_TEST_EMPTY","file":path}));
@@ -390,7 +477,7 @@ pub(crate) fn run(
             };
             broken |= written.is_err();
         };
-        if let Err(e) = suite(&file, filter, strict, &mut report) {
+        if let Err(e) = suite(&file, asked, &mut report) {
             report("suite", e.into());
         }
         if broken {
@@ -412,7 +499,12 @@ pub(crate) fn run(
     if human {
         writeln!(out, "\n{passed} passed, {failed} failed").map_err(io)?;
     } else {
-        writeln!(out, "],\"passed\":{passed},\"failed\":{failed}}}}}").map_err(io)?;
+        let grants = if asked.grants.is_empty() {
+            String::new()
+        } else {
+            format!(",\"grants\":{}", asked.given())
+        };
+        writeln!(out, "],\"passed\":{passed},\"failed\":{failed}{grants}}}}}").map_err(io)?;
     }
     out.flush().map_err(io)?;
     Ok(std::process::ExitCode::from(u8::from(failed > 0)))

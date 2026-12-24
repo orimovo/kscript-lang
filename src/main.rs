@@ -1075,20 +1075,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             return Err(failure("KS_TEST_ENVIRONMENT"));
         }
         modules::check_tool(&tool_root()?, "kscript/test", "KS_TEST_OMITTED")?;
-        let locked = args.last().is_some_and(|s| s == "--locked");
-        if locked {
-            args.pop();
-        }
-        let (path, filter) = match args.as_slice() {
-            [_] => (".", None),
-            [_, path] if path != "--filter" => (path.as_str(), None),
-            [_, flag, name] if flag == "--filter" && !name.is_empty() => (".", Some(name.as_str())),
-            [_, path, flag, name] if flag == "--filter" && !name.is_empty() => {
-                (path.as_str(), Some(name.as_str()))
-            }
-            _ => return Err(usage()),
-        };
-        return test_runner::run(human, Path::new(path), filter, locked);
+        return test_runner::Run::parse(&args[1..])?.start(human);
     }
     if args
         .first()

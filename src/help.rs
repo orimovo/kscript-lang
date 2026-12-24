@@ -220,7 +220,20 @@ Generators never install dependencies or grant permissions."#
         "make" => "kscript make app DIR\n  kscript make lib NAME DIR\n\nChoose a new directory.",
         #[cfg(feature = "testing")]
         "test" => {
-            "kscript test [FILE|DIR] [--filter NAME] [--env dev|local|ci]\n\nRun every test, or select a function by its exact name."
+            r#"kscript test [FILE|DIR] [--filter NAME] [RIGHT...] [--locked] [--env dev|local|ci]
+
+Run every test, or select a function by its exact name.
+
+Rights, for every test of this run
+  --read DIR        Read files in DIR
+  --write DIR       Create files in DIR
+  --edit DIR        Create and change files in DIR
+  --read-env NAME   Read one variable. Repeat it for more
+  --service FILE    Use the service program FILE
+
+Nothing in a project gives a test a right. Examples in the code get none.
+--locked stops when the lock of the tests is missing or old. Write it with
+kscript lock --tests."#
         }
         #[cfg(not(feature = "testing"))]
         "test" => {
@@ -230,7 +243,14 @@ Generators never install dependencies or grant permissions."#
             "kscript check FILE [--locked]\n\nCheck source and imports without executing the program."
         }
         "lock" => {
-            "kscript lock FILE\n\nWrite the dependency lock. Use --locked on subsequent checks."
+            r#"kscript lock [FILE] [--env dev|local|ci|prod]
+  kscript lock --tests
+
+Write the dependency lock beside kscript.json. Use --locked on later checks.
+
+Without FILE     Every program of the project
+FILE             This program only
+--tests          The tests, in the development lock only"#
         }
         "migrate" => {
             "kscript migrate FILE --dry-run\n\nList the edits that rename legacy `interface` records to `struct`, with each file's SHA-256, and the declarations that need manual review. Nothing is written."
