@@ -3,7 +3,7 @@ from pathlib import Path
 import unittest
 
 from check import (check_catalogue_pins, check_doc, check_feature_tests, check_gate_names, check_rust_cache,
-                   check_shared_tests, check_suggestions, check_test_modules, check_test_filters)
+                   check_shared_tests, check_suggestions, check_test_modules, check_test_filters, check_workspace_tests)
 
 
 class MarkdownChecks(unittest.TestCase):
@@ -65,6 +65,25 @@ class FeatureTestChecks(unittest.TestCase):
                 workflow.write_text(offline + step + broken + "\n", encoding="utf-8")
                 with self.subTest(broken), self.assertRaises(ValueError):
                     check_feature_tests(workflow)
+
+
+class WorkspaceTestChecks(unittest.TestCase):
+    def test_every_crate_with_tests_has_a_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest, workflow = root / "Cargo.toml", root / "tests.yml"
+            manifest.write_text('[workspace]\nmembers = ["plain", "tested"]\n', encoding="utf-8")
+            for crate, source in (("plain", "fn a() {}"), ("tested", "#[test]\nfn a() {}")):
+                (root / crate / "src").mkdir(parents=True)
+                (root / crate / "Cargo.toml").write_text(f'[package]\nname = "x-{crate}"\n', encoding="utf-8")
+                (root / crate / "src/lib.rs").write_text(source, encoding="utf-8")
+            step = "      - run: cargo nextest run --locked"
+            workflow.write_text(step + " -p x-tested\n", encoding="utf-8")
+            check_workspace_tests(manifest, workflow)
+            for broken in ("", " -p x-tested -E 'test(a)'", " -p x-tested-too", " -p x-plain"):
+                workflow.write_text(step + broken + "\n", encoding="utf-8")
+                with self.subTest(broken), self.assertRaises(ValueError):
+                    check_workspace_tests(manifest, workflow)
 
 
 class SharedTestChecks(unittest.TestCase):

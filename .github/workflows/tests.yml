@@ -117,6 +117,10 @@ jobs:
       # nextest runs the test binaries in parallel. There are no doctests.
       - if: inputs.only == ''
         run: cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/${{ inputs.of }}
+      # The other crates with tests. Cargo leaves them out unless they are named, so
+      # tools/check.py asks for each of them.
+      - if: matrix.shard == 2 && inputs.only == ''
+        run: cargo nextest run --locked --no-fail-fast -p kscript-meter
       - name: Run the catalogue tests offline with the stand-ins each test builds
         if: inputs.only == ''
         shell: bash

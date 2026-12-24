@@ -96,6 +96,22 @@ def check_feature_tests(workflow):
         raise ValueError(f"{workflow.name} must end a run with the host features and --bins --tests, unfiltered")
 
 
+def check_workspace_tests(manifest, workflow):
+    """A step runs the tests of every other crate of the workspace.
+
+    Cargo runs only the crates in default-members unless a command names one.
+    """
+    runs = re.findall(r"(?m)cargo nextest run([^\n]*)$", workflow.read_text(encoding="utf-8"))
+    for member in re.search(r"(?m)^members = \[(.*)\]$", manifest.read_text(encoding="utf-8"))[1].split(","):
+        folder = manifest.parent / member.strip().strip('"')
+        if not any("#[test]" in path.read_text(encoding="utf-8") for path in folder.rglob("*.rs")):
+            continue
+        name = re.search(r'(?m)^name = "(.+)"$', (folder / "Cargo.toml").read_text(encoding="utf-8"))[1]
+        # Nothing may follow the name: a filter would leave tests out.
+        if not any(run.endswith(f" -p {name}") for run in runs):
+            raise ValueError(f"{workflow.name} must end a run with -p {name}, or its tests never run")
+
+
 def check_shared_tests(workflows):
     """ci.yml and branch.yml run the tests of tests.yml, each of them once.
 
@@ -208,6 +224,7 @@ def main():
         return 1
     check_catalogue_pins(ROOT / ".github/workflows")
     check_feature_tests(ROOT / ".github/workflows/tests.yml")
+    check_workspace_tests(ROOT / "Cargo.toml", ROOT / ".github/workflows/tests.yml")
     check_shared_tests(ROOT / ".github/workflows")
     check_gate_names(ROOT / ".github/workflows")
     check_rust_cache(ROOT / ".github/workflows")
