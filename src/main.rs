@@ -96,6 +96,7 @@ mod test_app;
 mod test_data;
 #[cfg(feature = "testing")]
 mod test_runner;
+mod title;
 mod update;
 mod values;
 mod version;

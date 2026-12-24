@@ -29,6 +29,22 @@ Use `n->divFloor(divisor)` for exact integer division rounded towards negative i
 
 Use `value->containsOnly(allowed)` to check that every Unicode scalar in a string belongs to a set of allowed characters. It is case sensitive. Empty text passes, so a required digit sequence needs `value != "" and value->containsOnly("0123456789")`.
 
+`text->title()` starts each word with a capital and makes the rest small.
+
+```kscript
+echo "the TEA party"->title()       // The Tea Party
+echo "mary-jane o'brien"->title()   // Mary-Jane O'brien
+echo "3rd place"->title()           // 3rd Place
+```
+
+| Part | Rule |
+| --- | --- |
+| Word | A run of letters, digits and their accents. An apostrophe before a letter stays in the word: `don't` gives `Don't` |
+| Names in capitals | Become small too: `NASA report` gives `Nasa Report` |
+| `ß`, `ﬁ` | Have no single capital, so they stay |
+| Scripts without capitals | Stay as they are |
+| Receiver | Text only. An `email`, `handle` or `uuid` has no title form |
+
 On the development CLI, replace positional booleans with the option names below. For example, `"a/b/c"->indexOf("/", false, true)` becomes `"a/b/c"->indexOf("/", last)`. Existing positional calls still work.
 
 | Receiver and method | Options |

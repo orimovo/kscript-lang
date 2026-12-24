@@ -45,6 +45,7 @@ mod slots;
 mod sockets;
 #[cfg(feature = "host")]
 mod system;
+mod title;
 mod values;
 mod version;
 mod vm;

@@ -173,6 +173,7 @@ fn main() {
             "src/form.rs",
             "src/mapped.rs",
             "src/problems.rs",
+            "src/title.rs",
             "src/runtime.rs",
             "src/codec.rs",
             "src/assign.rs",

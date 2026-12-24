@@ -146,6 +146,7 @@ mod test_app;
 mod test_grants;
 mod test_reports;
 mod test_runner;
+mod title;
 mod typed_blocks;
 mod typed_errors;
 mod typed_forms;
