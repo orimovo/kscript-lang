@@ -311,6 +311,22 @@ fn refuse_symlinks_hardlinks_and_special_files() {
 }
 
 #[test]
+fn a_delimiter_is_found_where_it_first_begins() {
+    for (bytes, delimiter, at) in [
+        ("", "\n", None),
+        ("a\nb\n", "\n", Some(1)),
+        ("\r\n\r\n", "\r\n\r\n", Some(0)),
+        ("a\r\r\n\r\r\n\r\nb", "\r\n\r\n", Some(5)),
+        ("a\r\n\r", "\r\n\r\n", None),
+        ("aaab", "aab", Some(1)),
+        ("é|", "|", Some(2)),
+    ] {
+        let found = find(bytes.as_bytes(), delimiter.as_bytes());
+        assert_eq!(found, at, "{bytes:?}");
+    }
+}
+
+#[test]
 fn frame_includes_split_delimiter_and_respects_byte_limit() {
     let deadline = Instant::now() + TIMEOUT;
     let read = |bytes: &[u8]| read_text(bytes, Some(b"\r\n"), deadline).map(|(text, _)| text);
@@ -438,16 +454,22 @@ fn a_reply_without_room_leaves_its_worker_soon() {
 #[test]
 fn finishing_a_reply_does_not_wait_for_the_peer_to_close() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-    client.set_read_timeout(Some(TIMEOUT)).unwrap();
-    let (mut server, _) = listener.accept().unwrap();
-    server.set_read_timeout(Some(TIMEOUT)).unwrap();
-    client.write_all(b"extra").unwrap();
-    server.write_all(b"ok").unwrap();
-    end(&server).unwrap();
-    let mut reply = Vec::new();
-    client.read_to_end(&mut reply).unwrap();
-    assert_eq!(reply, b"ok");
+    // Some clients send more than one read takes.
+    for extra in [0, 5, 64, 65, 20_000] {
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        client.set_read_timeout(Some(TIMEOUT)).unwrap();
+        let (mut server, _) = listener.accept().unwrap();
+        server.set_read_timeout(Some(TIMEOUT)).unwrap();
+        client.write_all(&vec![b'x'; extra]).unwrap();
+        while extra > 0 && server.peek(&mut vec![0; extra]).unwrap() < extra {}
+        server.write_all(b"ok").unwrap();
+        end(&server).unwrap();
+        // Nothing is left that would turn the close into a reset.
+        assert!(!matches!(server.peek(&mut [0]), Ok(1..)));
+        let mut reply = Vec::new();
+        client.read_to_end(&mut reply).unwrap();
+        assert_eq!(reply, b"ok");
+    }
 }
 
 #[test]

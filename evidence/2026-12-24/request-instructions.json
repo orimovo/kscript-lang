@@ -1,0 +1,413 @@
+{
+ "unit": "instructions for one request, from tools/deployed.py; startup is for the start",
+ "application": "kscript build (fast) of the web starter (health, page) and the issues benchmark (html, template, json)",
+ "ci x86-64": [
+  {
+   "revision": "aa410fa9",
+   "what": "#260",
+   "health": 201608,
+   "page": 428634,
+   "html": 336731,
+   "template": 981682,
+   "json": 271039
+  },
+  {
+   "revision": "7660d733",
+   "what": "#263",
+   "health": 197357,
+   "page": 429800,
+   "html": 330047,
+   "template": 988278,
+   "json": 263896
+  },
+  {
+   "revision": "85aa0316",
+   "what": "#259 and #266",
+   "health": 204970,
+   "page": 444788,
+   "html": 344563,
+   "template": 1024148,
+   "json": 274771
+  },
+  {
+   "revision": "962f77f5",
+   "what": "#281",
+   "health": 204969,
+   "page": 444792,
+   "html": 344560,
+   "template": 1024152,
+   "json": 274772
+  },
+  {
+   "revision": "bbd2956b",
+   "what": "#267",
+   "health": 222774,
+   "page": 462493,
+   "html": 360889,
+   "template": 1044858,
+   "json": 289526
+  },
+  {
+   "revision": "bb59d5e8",
+   "what": "catalogue 473.1",
+   "health": 224100,
+   "page": 401355,
+   "html": 369136,
+   "template": 900536,
+   "json": 291097
+  },
+  {
+   "revision": "a8550d99",
+   "what": "#335",
+   "health": 221602,
+   "page": 403629,
+   "html": 371766,
+   "template": 918958,
+   "json": 296411
+  },
+  {
+   "revision": "45845f40",
+   "what": "#336",
+   "health": 223694,
+   "page": 401467,
+   "html": 370005,
+   "template": 901447,
+   "json": 296804
+  },
+  {
+   "revision": "56678a44",
+   "what": "#343",
+   "health": 224103,
+   "page": 402357,
+   "html": 371036,
+   "template": 903948,
+   "json": 292152
+  },
+  {
+   "revision": "ce99e992",
+   "what": "typed forms, run 51670736006",
+   "health": 224820,
+   "page": 402203,
+   "html": 370808,
+   "template": 903325,
+   "json": 292160
+  },
+  {
+   "revision": "a2365d75",
+   "what": "this change, run 51678173691",
+   "health": 185849,
+   "page": 361276,
+   "html": 330203,
+   "template": 854865,
+   "json": 251121
+  }
+ ],
+ "lab": "the same counting in Docker on an Apple computer: Debian, glibc, arm64, Rust 1.91.1, thin link step as in CI",
+ "lab arm64": [
+  {
+   "revision": "962f77f5",
+   "what": "before #267",
+   "health": 191418,
+   "startup": 832094,
+   "echo64k": 2136164,
+   "page": 422172,
+   "html": 332607,
+   "template": 1008009,
+   "json": 263397
+  },
+  {
+   "revision": "bbd2956b",
+   "what": "#267",
+   "health": 198125,
+   "startup": 842255,
+   "echo64k": 2246132,
+   "page": 428781,
+   "html": 337811,
+   "template": 1012915,
+   "json": 266878
+  },
+  {
+   "revision": "ce99e992",
+   "what": "typed forms",
+   "health": 200936,
+   "startup": 726352,
+   "echo64k": 2150843,
+   "page": 373609,
+   "html": 347368,
+   "template": 880733,
+   "json": 273755
+  },
+  {
+   "revision": "cb4b4063",
+   "what": "alphabet",
+   "health": 195139,
+   "startup": 724432,
+   "echo64k": 2112617,
+   "page": 367731,
+   "html": 341371,
+   "template": 873640,
+   "json": 267432
+  },
+  {
+   "revision": "2a9b2672",
+   "what": "read buffer",
+   "health": 192651,
+   "startup": 742450,
+   "echo64k": 2075071,
+   "page": 365055,
+   "html": 340555,
+   "template": 872915,
+   "json": 268717
+  },
+  {
+   "revision": "4ec769be",
+   "what": "end of a head",
+   "health": 191848,
+   "startup": 723907,
+   "echo64k": 2075816,
+   "page": 364066,
+   "html": 336926,
+   "template": 867867,
+   "json": 262158
+  },
+  {
+   "revision": "06271283",
+   "what": "hidden search",
+   "health": 187838,
+   "startup": 723915,
+   "echo64k": 2053931,
+   "page": 359150,
+   "html": 333999,
+   "template": 859694,
+   "json": 260574
+  },
+  {
+   "revision": "81f6e60d",
+   "what": "size of text",
+   "health": 185031,
+   "startup": 741196,
+   "echo64k": 2050253,
+   "page": 355279,
+   "html": 328378,
+   "template": 855997,
+   "json": 255824
+  }
+ ],
+ "lab repeats of health and startup": {
+  "ce99e992": [
+   [
+    201632,
+    723312
+   ],
+   [
+    201659,
+    722813
+   ],
+   [
+    201671,
+    721523
+   ]
+  ],
+  "81f6e60d": [
+   [
+    186191,
+    723291
+   ],
+   [
+    185591,
+    725713
+   ],
+   [
+    185800,
+    736987
+   ]
+  ]
+ },
+ "x86-64 profile of health at ce99e992": {
+  "total": 224077,
+  "worker thread": 199339,
+  "timer thread": 718,
+  "thread that reads requests": 24020,
+  "memset": 20550
+ },
+ "review, arm64, counted again": [
+  {
+   "revision": "ce99e992",
+   "health": 200879,
+   "startup": 737961,
+   "echo64k": 2166163,
+   "page": 373507,
+   "html": 348145,
+   "template": 879513,
+   "json": 273917
+  },
+  {
+   "revision": "a2365d75",
+   "health": 185533,
+   "startup": 738508,
+   "echo64k": 2058707,
+   "page": 356607,
+   "html": 329587,
+   "template": 855954,
+   "json": 254839
+  }
+ ],
+ "review, arm64, server processor time for one request in microseconds, median and lowest round": {
+  "14 rounds": {
+   "health": {
+    "ce99e992": [
+     43.9,
+     36.4
+    ],
+    "a2365d75": [
+     53.9,
+     33.7
+    ]
+   },
+   "page": {
+    "ce99e992": [
+     92.2,
+     64.3
+    ],
+    "a2365d75": [
+     108.3,
+     62.6
+    ]
+   },
+   "html": {
+    "ce99e992": [
+     61.4,
+     45.3
+    ],
+    "a2365d75": [
+     56.8,
+     40.3
+    ]
+   },
+   "template": {
+    "ce99e992": [
+     86.9,
+     69.7
+    ],
+    "a2365d75": [
+     85.2,
+     63.7
+    ]
+   },
+   "json": {
+    "ce99e992": [
+     51.7,
+     38.5
+    ],
+    "a2365d75": [
+     49.7,
+     37.1
+    ]
+   }
+  },
+  "30 rounds": {
+   "health": {
+    "ce99e992": [
+     56.5,
+     36.8
+    ],
+    "a2365d75": [
+     54.1,
+     37.8
+    ]
+   },
+   "page": {
+    "ce99e992": [
+     130.0,
+     85.7
+    ],
+    "a2365d75": [
+     139.0,
+     87.9
+    ]
+   },
+   "html": {
+    "ce99e992": [
+     70.1,
+     45.3
+    ],
+    "a2365d75": [
+     67.5,
+     43.1
+    ]
+   },
+   "template": {
+    "ce99e992": [
+     97.1,
+     72.1
+    ],
+    "a2365d75": [
+     95.8,
+     79.0
+    ]
+   },
+   "json": {
+    "ce99e992": [
+     60.2,
+     43.3
+    ],
+    "a2365d75": [
+     56.8,
+     38.3
+    ]
+   }
+  },
+  "30 rounds again": {
+   "health": {
+    "ce99e992": [
+     59.9,
+     35.0
+    ],
+    "a2365d75": [
+     58.8,
+     37.5
+    ]
+   },
+   "page": {
+    "ce99e992": [
+     148.0,
+     77.4
+    ],
+    "a2365d75": [
+     143.1,
+     74.8
+    ]
+   },
+   "html": {
+    "ce99e992": [
+     73.2,
+     44.5
+    ],
+    "a2365d75": [
+     73.9,
+     41.2
+    ]
+   },
+   "template": {
+    "ce99e992": [
+     107.1,
+     68.8
+    ],
+    "a2365d75": [
+     97.1,
+     69.8
+    ]
+   },
+   "json": {
+    "ce99e992": [
+     65.0,
+     41.0
+    ],
+    "a2365d75": [
+     66.6,
+     39.5
+    ]
+   }
+  }
+ }
+}
