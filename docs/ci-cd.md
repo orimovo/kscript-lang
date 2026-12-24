@@ -47,6 +47,7 @@ gh run view RUN_ID                                                         # nam
 | A PR that conflicts with main | GitHub starts no CI run for it, so the branch run tests it |
 | A new push | Cancels the older run of the same branch and kind |
 | Left out | `main`, `mergify/*` and `release/*`. Documents are not left out, because tests read them |
+| Before you queue a PR | Merge main into the branch and wait for its CI run. That run covers every OS, and the queue merges on it if main has not moved. A PR behind main meets Windows and macOS for the first time in the queue, and a failure there throws it out |
 | Is a quick run enough to merge | No. It reports no `ci-ok`, and [tools/check.py](../tools/check.py) keeps that name to `ci.yml` |
 | `ci-ok` of a run by hand | It counts for a PR with the same commit until the PR's own run reports. It tests the branch, the PR's run tests the branch merged into main |
 
@@ -60,7 +61,7 @@ gh workflow run branch.yml -R orimovo/kscript-libraries -f compiler=BRANCH
 
 ### What the merge queue tests
 
-Mergify tests one PR at a time on the PR's own branch. When main has moved, it merges main into the branch and waits for the new `ci-ok`. A PR whose branch already holds the tip of main merges at once on the run that it has. Main therefore becomes exactly the tree that was tested, also when several PRs wait.
+Mergify tests one PR at a time on the PR's own branch. When main has moved, it merges main into the branch and waits for the new `ci-ok`. A PR whose branch already holds the tip of main merges at once on the run that it has. Main therefore becomes exactly the tree that was tested, also when several PRs wait. A manual run of `ci.yml` cannot stand in for a PR's failed run: Mergify reads a required check [per workflow and event](https://docs.mergify.com/configuration/conditions/checks).
 
 | PR branch | Can the queue merge it as it is | Its CI run |
 | --- | --- | --- |
@@ -68,6 +69,8 @@ Mergify tests one PR at a time on the PR's own branch. When main has moved, it m
 | Behind main | No, the update starts a new run | Linux, or every OS for a sensitive change |
 
 The rule is in [ci_platforms.py](../tools/ci_platforms.py). If it cannot tell, every OS runs.
+
+⚠️ A merge by hand with admin rights skips the queue and `ci-ok`. Of the last 66 merged PRs, 62 match their tested tree and four were merged by hand: #298, #299 and #300 before their CI run ended, and #305 behind main.
 
 ⚠️ Do not add Mergify [scopes](https://docs.mergify.com/configuration/scopes) while this rule is in place. With scopes Mergify may merge a PR that is behind main without a new run.
 

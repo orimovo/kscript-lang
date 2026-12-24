@@ -121,10 +121,15 @@ def check_gate_names(workflows):
     GitHub and the queue find a check by its name. A smaller workflow with a job
     of that name could let a commit through that was hardly tested.
     """
+    # GitHub also runs .yaml files, which no check here reads.
+    for path in sorted(workflows.glob("*.yaml")):
+        raise ValueError(f"{path.name} must end in .yml")
     for path in sorted(workflows.glob("*.yml")):
         text = path.read_text(encoding="utf-8")
         names = re.findall(r"(?m)^  ['\"]?([\w-]+)['\"]? *:", text) + re.findall(r"(?m)^    name: *(.*?) *$", text)
-        gates = [name for name in names if re.search(r"\b(ci-ok|required)\b", name) or path.name != "ci.yml" and "${{" in name]
+        # A name that is computed, or written on the lines below it, cannot be read here.
+        hidden = lambda name: path.name != "ci.yml" and ("${{" in name or name[:1] in (">", "|", ""))
+        gates = [name for name in names if re.search(r"\b(ci-ok|required)\b", name) or hidden(name)]
         if gates != (["ci-ok"] if path.name == "ci.yml" else []):
             raise ValueError(f"{path.name} must not name a job {gates or 'other than ci-ok'}")
 

@@ -406,3 +406,11 @@ Pre-existing on `main` (6db49c78), not from this change: `a_run_is_charged_for_w
 | `head` and `body` cannot end early, repeat or sit in a branch | `document` in `src/views.rs`, `a_page_is_the_whole_view_and_its_parts_come_once` |
 | Only the library's own type reaches `page` | `Markup::Page` in `src/compiler/markup.rs`, `the_value_of_a_page_is_the_librarys_page` |
 | `let` lines before the fence give no other way to make `Html` | `lower_fence_function` in `src/modules.rs`, `let_lines_before_the_fence_are_locals_of_the_view` |
+
+### CI-BYPASS-1 · Merge gate · Open
+
+24 December · CI reviewer · base `caaa27ed` on `ci/branch-tests`. No file can fix this: it is a repository setting.
+
+Four of the last 66 merged PRs reached main outside the queue, merged by hand with admin rights: #298, #299 and #300 before their CI run ended (their `ci-ok` then reported cancelled), and #305 behind main. Reproduce: compare `gh api repos/orimovo/kscript-lang/pulls/N --jq .merged_by.login,.merged_at` with `gh api repos/orimovo/kscript-lang/commits/HEAD_SHA/check-runs?check_name=ci-ok`.
+
+Next owner: the repository owner decides whether agents may merge with `--admin`. The 62 merges by Mergify match the tree that was tested.

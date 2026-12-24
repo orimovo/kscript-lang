@@ -40,4 +40,7 @@ The last row needs a merged change to `.mergify.yml`.
 
 - Six of 85 runs on main failed since 22 December. Each had passed on the same tree before the merge, so more coverage would not have stopped them. The tests or measurements do not always give the same answer.
 - A language change can break the libraries without failing `ci-ok`. #318 did: `tests/storage.py` in kscript-libraries fails with `KS_FIELD`. Try a language branch with `gh workflow run branch.yml -R orimovo/kscript-libraries -f compiler=BRANCH`.
+- Four of the last 66 merged PRs were merged by hand with admin rights, outside the queue: #298, #299 and #300 before their CI run ended, and #305 behind main. No workflow can stop that.
+- A PR opened within minutes of a push is tested by both runs once, about 23 Linux runner minutes. A CI run by hand is not cancelled when its PR closes.
+- Review: the quick run, the full run and main ran the same 939, 127, 1,679, 9 and 345 Linux tests per step. `tools/check.py` now refuses a `.yaml` workflow and a job name it cannot read.
 - Checks: `python3 -B tools/check.py` and `actionlint`. No Rust test ran outside CI.

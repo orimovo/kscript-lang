@@ -104,11 +104,18 @@ class GateNameChecks(unittest.TestCase):
             branch.write_text(other, encoding="utf-8")
             check_gate_names(Path(tmp))
             for broken in (gate, "jobs:\n  'ci-ok':\n", "jobs:\n  required:\n", other.replace("quick", "ci-ok"),
-                           other.replace("quick", "'ci-ok'"), other.replace("quick", "${{ inputs.name }}")):
+                           other.replace("quick", "'ci-ok'"), other.replace("quick", "${{ inputs.name }}"),
+                           other.replace("quick", ">-\n      ci-ok"), other.replace("quick", "")):
                 branch.write_text(broken, encoding="utf-8")
                 with self.subTest(broken), self.assertRaises(ValueError):
                     check_gate_names(Path(tmp))
             branch.write_text(other, encoding="utf-8")
+            hidden = Path(tmp) / "more.yaml"
+            hidden.write_text(gate, encoding="utf-8")
+            with self.assertRaises(ValueError):
+                check_gate_names(Path(tmp))
+            hidden.unlink()
+            check_gate_names(Path(tmp))
             ci.write_text(other, encoding="utf-8")
             with self.assertRaises(ValueError):
                 check_gate_names(Path(tmp))
