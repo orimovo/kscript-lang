@@ -24,7 +24,7 @@ import "kscript/view" as view
 
 view Hello(name: string) {
     ```html
-<p>Hello {name}</p>
+    <p>Hello {name}</p>
     ```
 }
 
@@ -47,10 +47,10 @@ import "kscript/view" as view
 
 view Books(titles: list<string>, note: string? = null) {
     ```html
-<h1 title={note}>Books</h1>
-<k:if (titles.length == 0)><p>No books yet.</p><k:else />
-<ul><k:for title in titles><li>{title}</li></k:for></ul>
-</k:if>
+    <h1 title={note}>Books</h1>
+    <k:if (titles.length == 0)><p>No books yet.</p><k:else />
+    <ul><k:for title in titles><li>{title}</li></k:for></ul>
+    </k:if>
     ```
 }
 
@@ -80,16 +80,16 @@ import "kscript/view" as view
 
 view Site(title: string, content: view.Html) {
     ```html
-<k:page view.Page(title: title, lang: "en", styles: ["/static/app.css"])>
-  <body><main><h1>{title}</h1>{content}</main></body>
-</k:page>
+    <k:page view.Page(title: title, lang: "en", styles: ["/static/app.css"])>
+      <body><main><h1>{title}</h1>{content}</main></body>
+    </k:page>
     ```
 }
 
 view About() {
     ```html
-<k:layout Site(title: "About") />
-<p>A small site.</p>
+    <k:layout Site(title: "About") />
+    <p>A small site.</p>
     ```
 }
 
@@ -118,7 +118,7 @@ import "kscript/view" as view
 
 view Bad(name: string) {
     ```html
-<button onclick="{name}">Go</button>
+    <button onclick="{name}">Go</button>
     ```
 }
 ````
@@ -135,10 +135,10 @@ struct NewBook { title: string }
 
 view Form() {
     ```html
-<form method="post" action="/books">
-  <label>Title <input name="title" required></label>
-  <button>Add</button>
-</form>
+    <form method="post" action="/books">
+      <label>Title <input name="title" required></label>
+      <button>Add</button>
+    </form>
     ```
 }
 
