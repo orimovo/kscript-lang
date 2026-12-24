@@ -787,10 +787,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                 io::ErrorKind::AlreadyExists => "KS_EXISTS",
                 _ => "KS_IO",
             })?;
-            if let Err(code) = send(file, bytes, deadline) {
-                fs::remove_file(path).map_err(|_| "KS_CLEANUP")?;
-                return Err(code);
-            }
+            send(file, bytes, deadline)?;
             Ok(Val::Bool(true))
         }
         ("hostSocket", [Val::Map(request)]) => host.socket(request, deadline),
@@ -859,7 +856,7 @@ pub(crate) fn metadata(path: &Path) -> Checked<fs::Metadata> {
     {
         use std::os::windows::fs::MetadataExt;
         if meta.file_attributes() & 0x400 != 0 {
-            return Err(DENIED);
+            return path.metadata().map_err(|_| DENIED);
         }
     }
     if meta.is_symlink() {

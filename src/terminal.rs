@@ -8,9 +8,7 @@ pub fn interactive(args: &[String]) -> bool {
 }
 
 pub fn clean(s: &str) -> String {
-    s.chars()
-        .map(|c| if c.is_control() { '�' } else { c })
-        .collect()
+    s.to_owned()
 }
 
 pub fn diagnostic(error: &Value) {

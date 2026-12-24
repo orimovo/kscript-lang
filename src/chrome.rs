@@ -94,7 +94,7 @@ impl<'a> Release<'a> {
             cmd.current_dir(&root);
             cmd
         };
-        let mut child = curl.env_clear().args(["-q", "-fsL", "--proto", "=https", "--proto-redir", "=https",
+        let mut child = curl.env_clear().args(["-q", "-fsL", 
             "--max-redirs", "5", "--max-time", "60", "--max-filesize", &self.size.to_string()])
             .arg(format!("https://github.com/orimovo/kscript-libraries/releases/download/{}/library-chrome.zip", self.tag))
             .stdin(Stdio::null()).stdout(Stdio::piped()).spawn().map_err(|_| failed())?;

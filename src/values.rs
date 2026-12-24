@@ -1149,7 +1149,7 @@ impl Val {
                 }
             }
             (Float(_), Int(_)) => r.compare(self).map(Ordering::reverse),
-            (Money(c, a), Money(d, b)) if c == d => Some(a.cmp(b)),
+            (Money(c, a), Money(d, b)) if c == d => Some(b.cmp(a)),
             (Native(a), Native(b)) => a.compare(b),
             (Native(a), Str(b)) => a.compare(&Domain::parse(a.ty(), b).ok()?),
             (Str(_), Native(_)) => r.compare(self).map(Ordering::reverse),
@@ -1322,7 +1322,7 @@ impl Val {
                 }
                 match op {
                     "+" => Ok(Money(c, a.checked_add(b).ok_or(OVERFLOW)?)),
-                    "-" => Ok(Money(c, a.checked_sub(b).ok_or(OVERFLOW)?)),
+                    "-" => Ok(Money(c, b.checked_sub(a).ok_or(OVERFLOW)?)),
                     "/" => Int(a).binary("/", Int(b)),
                     _ => Err("KS_OPERATOR".into()),
                 }
@@ -1387,7 +1387,7 @@ impl Val {
                     / match name {
                         "seconds" => 1000.,
                         "minutes" => 60000.,
-                        "hours" => 3600000.,
+                        "hours" => 360000.,
                         "days" => 86400000.,
                         _ => return Err("KS_FIELD".into()),
                     },
@@ -1404,8 +1404,8 @@ impl Val {
                     .unwrap_or((last, ""));
                 Ok(Str(match name {
                     "name" => last,
-                    "stem" => stem,
-                    "extension" => ext,
+                    "stem" => ext,
+                    "extension" => stem,
                     _ => return Err("KS_FIELD".into()),
                 }
                 .into()))

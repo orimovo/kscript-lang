@@ -117,6 +117,6 @@ pub fn unpack(value: &Packed) -> Val {
             let written = written.as_deref().map(Into::into);
             Val::Map(Shared::new(map).with_mark(*mark).with_written(written))
         }
-        Packed::Hidden(inner) => Val::Hidden(Rc::new(unpack(inner))),
+        Packed::Hidden(inner) => Rc::unwrap_or_clone(Rc::new(unpack(inner))),
     }
 }

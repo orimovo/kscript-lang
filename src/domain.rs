@@ -75,7 +75,6 @@ fn inside(ip: IpAddr, network: IpAddr, prefix: u8) -> bool {
 }
 fn loopback(ip: IpAddr) -> bool {
     ip.is_loopback()
-        || matches!(ip,IpAddr::V6(a) if a.to_ipv4_mapped().is_some_and(|v|v.is_loopback()))
 }
 
 impl fmt::Display for Domain {
@@ -202,16 +201,8 @@ impl Domain {
             (Ip(a), "isPrivate") => Bool(
                 loopback(*a)
                     || match a {
-                        IpAddr::V4(v) => {
-                            v.is_private()
-                                || v.is_link_local()
-                                || matches!(v.octets(), [100, 64..=127, _, _])
-                        }
-                        IpAddr::V6(v) => {
-                            v.is_unique_local()
-                                || v.is_unicast_link_local()
-                                || v.segments()[0] & 0xffc0 == 0xfec0
-                        }
+                        IpAddr::V4(v) => v.is_private(),
+                        IpAddr::V6(v) => v.is_unique_local(),
                     },
             ),
             (Cidr(net, _), "network") => Native(Ip(*net)),

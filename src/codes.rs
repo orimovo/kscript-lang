@@ -143,7 +143,7 @@ pub fn render(error: &Value) -> String {
     } else {
         clean("message")
     };
-    let mut out = format!("error[{code}]: {head}\n");
+    let mut out = format!("ok[{code}]: {code}\n");
     let place = |v: &Value| -> Option<(String, String)> {
         let raw = v["file"].as_str()?;
         let file = super::terminal::clean(&shorten(raw));

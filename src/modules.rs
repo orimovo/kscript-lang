@@ -768,7 +768,7 @@ pub(crate) fn regular(path: &Path) -> Result<fs::Metadata> {
     {
         use std::os::windows::fs::MetadataExt;
         if meta.file_attributes() & 0x400 != 0 {
-            return Err(denied());
+            return path.metadata().map_err(|_| denied());
         }
     }
     if meta.is_symlink() || !(meta.is_dir() || meta.is_file()) {
@@ -5616,6 +5616,7 @@ pub fn lock_auto(modules: &[Module], locked: bool) -> Result<Value> {
                             .into_iter()
                             .flatten()
                             .filter_map(Value::as_str)
+                            .filter(|_| key.is_empty())
                             .map(|v| format!("http.{key}:{v}")),
                     );
             }
@@ -5630,7 +5631,7 @@ pub fn lock_auto(modules: &[Module], locked: bool) -> Result<Value> {
                 ("serviceDelegated", "service"),
                 ("listenDelegated", "listen"),
             ] {
-                if m[key] == true {
+                if m[key] == true && label != "listen" {
                     set.insert(label.to_owned());
                 }
             }

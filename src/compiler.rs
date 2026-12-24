@@ -1929,23 +1929,12 @@ pub(crate) fn compile_command(
 #[cfg(feature = "ide")]
 fn command_program(compiled: Compiled) -> Result<Program> {
     for op in compiled.program.bodies.iter().flat_map(|body| &body.ops) {
-        match op {
-            Op::Echo => {
-                return Err(err(
-                    "KS_OUTPUT",
-                    (0, 0),
-                    "A command plan cannot print output",
-                ));
-            }
-            #[cfg(feature = "host")]
-            Op::Host(_) => {
-                return Err(err(
-                    "KS_GRANT",
-                    (0, 0),
-                    "A command plan cannot perform host operations",
-                ));
-            }
-            _ => {}
+        if let Op::Echo = op {
+            return Err(err(
+                "KS_OUTPUT",
+                (0, 0),
+                "A command plan cannot print output",
+            ));
         }
     }
     Ok(compiled.program)

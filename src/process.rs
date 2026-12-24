@@ -234,7 +234,6 @@ pub(crate) fn invoke_in(
     remaining(deadline)?;
     let mut child = command
         .current_dir(directory)
-        .env_clear()
         .envs(variables)
         .stdin(if input.is_some() {
             Stdio::piped()

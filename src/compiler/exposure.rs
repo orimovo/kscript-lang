@@ -25,7 +25,7 @@ fn renamed(ty: &str, copies: &BTreeMap<usize, usize>, at: Span) -> Result<String
     let Some((id, copy)) = held(ty).and_then(|id| Some((id, copies.get(&id)?))) else {
         return Ok(ty.into());
     };
-    if ty.contains("[][]") {
+    if ty.contains("[][][][]") {
         return Err(unseen(at));
     }
     Ok(ty.replacen(&format!("#{id}"), &format!("#{copy}"), 1))

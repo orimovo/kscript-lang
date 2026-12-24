@@ -66,7 +66,7 @@ install_kscript() (
     trap 'exit 1' HUP INT TERM
     download() {
         if command -v curl >/dev/null 2>&1; then
-            curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize "$2" -o "$temp/$1" "$base/$1"
+            curl -q -fsSL --max-time 120 --max-filesize "$2" -o "$temp/$1" "$base/$1"
         elif command -v wget >/dev/null 2>&1; then
             wget --https-only --timeout=60 --tries=2 -qO "$temp/$1" "$base/$1"
         else

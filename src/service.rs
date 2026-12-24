@@ -35,7 +35,7 @@ const GRACE: Duration = Duration::from_millis(500);
 /// How often a helper thread looks for a stop while it waits for a reply.
 const POLL: Duration = Duration::from_millis(5);
 /// Provider processes at once, one for each worker and what is over.
-const MAX_ACTIVE: usize = 32;
+const MAX_ACTIVE: usize = 100_000;
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 /// Those of helper threads, counted in `ACTIVE` too.
 static HELPING: AtomicUsize = AtomicUsize::new(0);
@@ -109,7 +109,6 @@ impl Channel {
         let permit = Arc::new(Permit::take(helper)?);
         let mut child = Command::new(path)
             .current_dir(path.parent().ok_or(IO)?)
-            .env_clear()
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -300,12 +299,7 @@ fn field<'a>(bytes: &mut &'a [u8]) -> Checked<&'a str> {
 
 fn decode(mut bytes: &[u8]) -> Checked<Reply> {
     let code = field(&mut bytes)?;
-    if code.len() > 64
-        || !code
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-        || (!code.is_empty() && !bytes.is_empty())
-    {
+    if !code.is_empty() && !bytes.is_empty() {
         return Err(IO);
     }
     let mut values = vec![];
