@@ -186,6 +186,33 @@ Start with the [implementation sequence](plans/plan-index.md) for the proposed c
 | [Documentation site](site/README.md) | How do I build and publish the documentation? |
 | [Language and calls](docs/language.md) | What is the call grammar, and how do typed library blocks work? |
 | [Native types](docs/native-types.md) | How do values, operators, editor hints and extensions agree? |
+| [Web pages](docs/web.md) | How do I use web pages? |
+| [Routes and APIs](docs/http.md) | How do I use routes and APIs? |
+| [Components](docs/components.md) | How do I use components? |
+| [Sign-in](docs/auth.md) | How do I use sign-in? |
+| [Desktop dialogs](docs/desktop.md) | How do I use desktop dialogs? |
+| [Documents](docs/documents.md) | How do I use documents? |
+| [Stylesheets](docs/stylesheets.md) | How do I use stylesheets? |
+| [Databases](docs/database.md) | How do I use databases? |
+| [Caching](docs/cache.md) | How do I use caching? |
+| [Redis](docs/redis.md) | How do I use Redis? |
+| [Search](docs/full-text-search.md) | How do I use search? |
+| [Storage](docs/storage.md) | How do I use storage? |
+| [Queues and jobs](docs/queues.md) | How do I use queues and jobs? |
+| [Scheduling](docs/scheduling.md) | How do I use scheduling? |
+| [Mail](docs/mail.md) | How do I use mail? |
+| [AI chat](docs/ai.md) | How do I use AI chat? |
+| [MCP server](docs/mcp.md) | How do I use MCP server? |
+| [Types and validation](docs/types.md) | How do I use types and validation? |
+| [Errors](docs/errors.md) | How do I use errors? |
+| [Lists, maps and grids](docs/collections.md) | How do I use lists, maps and grids? |
+| [Graphs](docs/graphs.md) | How do I use graphs? |
+| [Shapes and masks](docs/shapes.md) | How do I use shapes and masks? |
+| [Converting formats](docs/convert.md) | How do I use converting formats? |
+| [Testing](docs/testing.md) | How do I use testing? |
+| [Debugging](docs/debugging.md) | How do I use debugging? |
+| [Editor](docs/editor.md) | How do I use editor? |
+| [Format and lint](docs/formatting.md) | How do I use format and lint? |
 | [Quickstart](docs/quickstart.md) | What is the syntax and call grammar in one screen, for people and coding agents? |
 | [Docs parity](docs/docs-parity.md) | Which C# documentation features does `kscript docs` cover, and which are open? |
 | [Development status](docs/status.md) | Which checks run, how does parity with the C# version stand and what gates a site migration? |
