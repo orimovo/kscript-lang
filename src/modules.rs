@@ -972,7 +972,7 @@ fn catalogue_visit(
     }
     let dependencies = manifest["dependencies"]
         .as_object()
-        .map(|o| o.keys().cloned().collect::<BTreeSet<_>>())
+        .map(|o| distinct(o.keys().cloned()))
         .unwrap_or_default();
     let shared = |id: &str| dependencies.contains(id);
     let entry = part_starts.first().map_or(stmts.len(), |p| p.0);
@@ -1508,11 +1508,9 @@ impl Package {
             .validate(&text, expected)
             .map_err(|e| match e.get("start") {
                 None if e["code"] == "KS_MANIFEST" && e.get("reason").is_none() => {
-                    let check = |text: &str| {
-                        let mut again = Self::empty(package.root.clone(), package.entry.clone());
-                        again.validate(text, expected)
-                    };
-                    manifest::explain(&text, expected.is_some(), check)
+                    let again = || Self::empty(package.root.clone(), package.entry.clone());
+                    let check = |text: &str| again().validate(text, expected);
+                    manifest::explain(&text, expected.is_some(), &check)
                 }
                 _ => e,
             })
@@ -1531,28 +1529,7 @@ impl Package {
             ));
         }
         if data["schemaVersion"] != 1
-            || fields.keys().any(|k| {
-                !matches!(
-                    k.as_str(),
-                    "schemaVersion"
-                        | "name"
-                        | "version"
-                        | "kind"
-                        | "main"
-                        | "paths"
-                        | "folders"
-                        | "exports"
-                        | "parts"
-                        | "dependencies"
-                        | "devDependencies"
-                        | "capabilities"
-                        | "commands"
-                        | "http"
-                        | "settings"
-                        | "environments"
-                        | "kscript"
-                )
-            })
+            || !fields.keys().all(|key| manifest::known(key))
             || member_count(text) != member_count(&data.to_string())
             || ["http", "settings", "environments"]
                 .iter()
@@ -2805,7 +2782,7 @@ fn library_environment(owner: &Path, manifest: &Value, entry: &Path) -> Result<O
             .map(|d| d.keys().cloned().collect())
             .unwrap_or_default()
     };
-    let mut allowed: BTreeSet<String> = declared(manifest).into_iter().collect();
+    let mut allowed = distinct(declared(manifest));
     if allowed.len() >= LIMIT {
         return Err(error("KS_MODULE_LIMIT", "Too many example dependencies"));
     }

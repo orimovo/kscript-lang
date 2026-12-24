@@ -170,6 +170,28 @@ fn the_reason_of_a_failed_test_is_told() {
 
 #[cfg(feature = "testing")]
 #[test]
+fn a_failed_test_names_what_called_the_throw_but_not_the_runner() {
+    let p = Project::new();
+    p.write(
+        "calls.test.kscript",
+        "fn best(scores: list<int>): int {\n    if scores.length == 0 => throw \"None\"\n    return scores[0]\n}\nfn testCalls() {\n    assert(best([]) == 1)\n}\nfn testDirect() {\n    throw \"Straight\"\n}\n",
+    );
+    let report = p.json(&["test", "calls.test.kscript"]);
+    let cases = report["result"]["cases"].as_array().unwrap();
+    let error = &cases[0]["diagnostic"];
+    assert_eq!(error["span"]["line"], 2, "{error}");
+    let calls = error["calls"].as_array().unwrap();
+    assert_eq!(calls.len(), 1, "{error}");
+    assert_eq!(calls[0]["function"], "testCalls");
+    assert_eq!(calls[0]["span"]["line"], 6);
+    // Only the runner called this one.
+    let error = &cases[1]["diagnostic"];
+    assert_eq!(error["span"]["line"], 9, "{error}");
+    assert_eq!(error["calls"].as_array().map(Vec::len), Some(0), "{error}");
+}
+
+#[cfg(feature = "testing")]
+#[test]
 fn a_test_failure_carries_both_values() {
     let p = Project::new();
     let case = |thrown: &str| {

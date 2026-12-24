@@ -3,7 +3,7 @@ use crate::{
     modules::Module,
     refinement::{Rule, rule_id},
     syntax::{Arg, E, Expr, Function, Refinement, S, Stmt, UNION},
-    values::{FIELDS, TYPES, Val, distinct, ordered},
+    values::{FIELDS, TYPES, Val, distinct, in_order, ordered},
     vm::{Body, Fault, Op, Program},
 };
 use serde_json::{Value, json};
@@ -22,6 +22,7 @@ mod builders;
 mod closures;
 mod contracts;
 mod crossfield;
+mod entry;
 #[cfg(feature = "ide")]
 pub(crate) use builders::compile_builder;
 mod exceptions;
@@ -292,6 +293,8 @@ pub struct Compiled {
     sources: Vec<(String, Vec<Span>)>,
     // Whether each body belongs to the application rather than a package.
     own: Vec<bool>,
+    // The function that starts a script.
+    entry: Option<usize>,
 }
 impl Compiled {
     pub fn disassemble(&self) -> Value {
@@ -310,7 +313,7 @@ impl Compiled {
         let mut diag = err(&f.code, spans[f.pc], "Execution failed");
         diag["file"] = json!(path);
         #[cfg(feature = "host")]
-        if f.code == "KS_SETTING" || f.code == "KS_THROW" && self.reads_settings(f.body) {
+        if f.code == "KS_SETTING" || f.code == "KS_THROW" && self.reads_settings(&f) {
             settings::describe(&mut diag);
         }
         if let Some(sides) = crate::checked::sides()
@@ -687,7 +690,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         }
     }
     compose(cx, owner, decl, at, &mut rule)?;
-    rule.variants.sort_unstable();
+    rule.variants = in_order(rule.variants);
     for item in &decl.choices {
         let value = rule_literal(item, blocks)
             .ok_or_else(|| err("KS_REFINEMENT", span(item), "Expected a literal rule value"))?
@@ -710,8 +713,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
             _ => return Err(err("KS_TYPE", span(item), "Invalid rule value")),
         }
     }
-    rule.text.sort_unstable();
-    rule.text.dedup();
+    rule.text = in_order(rule.text);
     rule.numbers.sort_unstable();
     rule.numbers.dedup();
     Ok(rule)
@@ -1444,8 +1446,7 @@ impl<'a> Context<'a> {
             }
         }
         if !rule.text.is_empty() {
-            rule.text.sort_unstable();
-            rule.text.dedup();
+            rule.text = in_order(std::mem::take(&mut rule.text));
             rule.numbers = vec![gid as i64];
         }
         Ok(())
@@ -2477,6 +2478,7 @@ fn compile_with_root(
         cx.program.bodies.push(deferred.body);
     }
     Ok(Compiled {
+        entry: cx.entry,
         program: cx.program,
         notes: cx.notes,
         sources,
@@ -2625,13 +2627,7 @@ impl Compiler<'_, '_> {
         if let Some(&id) = self.cx.names[0].get("main")
             && !crate::modules::is_test_source(&root.path)
         {
-            if let Some(p) = self.cx.functions[id - 1].1.params.first() {
-                return Err(err(
-                    "KS_SIGNATURE",
-                    (p.start, p.end),
-                    "Expected fn main() with no parameters",
-                ));
-            }
+            self.arguments(self.cx.functions[id - 1].1)?;
             self.cx.entry = Some(id);
         }
         #[cfg(feature = "host")]
@@ -2650,9 +2646,7 @@ impl Compiler<'_, '_> {
             if let Some(info) = &mut self.debug {
                 info.statements.push((self.body.ops.len(), stmt.start));
             }
-            let layout = self.layout(vec![]);
-            self.emit(Op::Call(id, layout));
-            self.emit(Op::Pop);
+            self.call_main(id)?;
         }
         self.emit(Op::Halt);
         Ok(())

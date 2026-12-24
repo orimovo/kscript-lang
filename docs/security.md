@@ -548,6 +548,36 @@ An add-on without a body is refused where it is used, never dropped in silence. 
 
 An exposed model cannot compose an unexposed one with `with [...]`. ⚠️ An exposed model or a struct that declares the same fields itself, or derives them with `from`, still accepts an unexposed model's value and sends those fields: types are matched by shape, and the written fields are the author's decision to publish them.
 
+## Script arguments
+
+The words for a [script's `main`](language.md#script-arguments) are untrusted text. They pass the same type and refinement checks as other typed input, before any code runs.
+
+| Guard | Effect |
+| --- | --- |
+| No grant from a word | The words are taken apart from KScript's own options first. A parameter cannot have an option's name (`KS_SIGNATURE`), a script cannot read which options it was started with, and a word after `--` is never an option |
+| No option by accident | Every unknown `--name` is `KS_USAGE`, so a mistyped `--read` stops the run. `--read=dir` is refused too |
+| Never code or a path to KScript | A word is a value. The script still needs a grant to open a path it was given |
+| Limits | 10,000 words and 1 MiB together (`KS_USAGE`) |
+| No value in a message | A refusal names the parameter and what it needs, never what was typed. When `main` has a hidden parameter, an unknown name is not repeated either, nor what its type lists under `oneOf` and `not` |
+
+⚠️ **Put words you did not write after `--`.** A program that starts a script with somebody else's text must write `kscript tool.kscript --read data -- "$text"`, and the same for a built program. Before `--` such a word can be an option, so `--exec` followed by a path would be a grant.
+
+⚠️ **A hidden parameter is not secret from the computer.** Whatever is typed after a command stands in the process list, which other users and programs can read, and often in the shell's history. KScript allows such a parameter, never prints its value, and says so in the generated help. For a password or key prefer an [environment variable](#clock-and-environment) with `--read-env NAME`.
+
+## The message of an uncaught throw
+
+A `throw` that nothing catches shows its `message` to the person who started the program: in the terminal, in the JSON of `kscript FILE` and `kscript run`, in the debugger, and on standard error of a built program. [What it looks like](errors.md#uncaught-errors).
+
+| Guard | Effect |
+| --- | --- |
+| A service never tells it | `kscript serve`, `--serve` and their workers keep the code only. A visitor gets a status with an empty body, and the log has no message. A run that answers one request (`--listen` without `--serve`) tells the person who started it, not the visitor |
+| Hidden values | They are `<hidden>` in the message |
+| Only `message` | The other fields of a payload, and its `cause`, are not shown |
+| Control characters | Replaced, as are the characters that turn text around, so a message cannot move the cursor or hide text. It is one line of at most 1,000 characters |
+| Places in a built program | The program holds the file names, function names and lines of its `throw` statements and calls, relative to the project. It holds no path of the computer that built it. A program that answers requests holds none |
+
+⚠️ Do not put a secret in a message as plain text: declare it `hidden`. Regression: [`tests/script_arguments.rs`](../tests/script_arguments.rs).
+
 ## Records given to a model library
 
 A verb that takes [`Self`](language.md#query-fields) gets a record the compiler checked: the model's fields and nothing else, relations removed, hidden values still covered, every rule passed. The library's code does not run for a record that fails.
@@ -566,7 +596,7 @@ Regressions: [`tests/model_records.rs`](../tests/model_records.rs) and [`tests/m
 
 ## Declared errors: the payload is checked at the handler
 
-`catch Name as e` for an `error Name { ... }` checks the caught failure against the declaration before it types `e`, so a map that only claims `type: "Name"` (built apart from a throw, decoded from JSON or thrown by another module with the same name) cannot give a handler a field of the wrong type. A mismatch is fatal (`KS_TYPE` or `KS_FIELD`) and no handler runs. A bare `throw` in that handler rethrows the checked copy, so undeclared keys of a forged map do not reach an outer untyped `catch`. A private error is not nameable from another module. A tagged enum in a payload is rejected unless it was constructed or decoded, and a payload never appears in a diagnostic. Do not use an error's payload as proof of identity: the `type` is only a name.
+`catch Name as e` for an `error Name { ... }` checks the caught failure against the declaration before it types `e`, so a map that only claims `type: "Name"` (built apart from a throw, decoded from JSON or thrown by another module with the same name) cannot give a handler a field of the wrong type. A mismatch is fatal (`KS_TYPE` or `KS_FIELD`) and no handler runs. A bare `throw` in that handler rethrows the checked copy, so undeclared keys of a forged map do not reach an outer untyped `catch`. A private error is not nameable from another module. A tagged enum in a payload is rejected unless it was constructed or decoded, and a payload's own fields never appear in a diagnostic. Its `message` does in [one case](#the-message-of-an-uncaught-throw). Do not use an error's payload as proof of identity: the `type` is only a name.
 
 ## HTML from `view` declarations
 

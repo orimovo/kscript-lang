@@ -91,9 +91,14 @@ pub(crate) fn building() -> bool {
     STATE.with_borrow(|s| s.mode == Mode::Build)
 }
 
+/// One folder has two spellings on Windows, and through a link anywhere.
+fn real(root: &Path) -> PathBuf {
+    root.canonicalize().unwrap_or_else(|_| root.to_owned())
+}
+
 /// `launch` evaluated a declared run environment.
 pub(crate) fn decided(root: &Path, chosen: Chosen) {
-    STATE.with_borrow_mut(|s| s.chosen = Some((root.to_owned(), chosen)));
+    STATE.with_borrow_mut(|s| s.chosen = Some((real(root), chosen)));
 }
 
 /// What a person reads about a reason code.
@@ -273,7 +278,7 @@ fn manifest(root: &Path) -> Result<Option<Value>> {
 /// `launch` already did.
 pub(crate) fn start(root: &Path, manifest: Option<&Value>) -> Result<Chosen> {
     let (mode, asked, known) = STATE.with_borrow(|s| {
-        let known = s.chosen.as_ref().filter(|(at, _)| at == root);
+        let known = s.chosen.as_ref().filter(|(at, _)| *at == real(root));
         (s.mode, s.asked.clone(), known.map(|(_, c)| c.clone()))
     });
     if let Some(known) = known {
@@ -585,4 +590,24 @@ fn a_dotenv_file_is_data_and_never_reaches_the_shell() {
         .collect();
     assert_eq!(found, expected);
     assert_eq!(broken, [("G".to_owned(), 8), ("H".to_owned(), 9)]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_folder_keeps_its_environment_in_every_spelling() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let staging = Chosen {
+            name: Some("staging".into()),
+            reason: "flag",
+            ..Chosen::default()
+        };
+        mode(Mode::Run);
+        // Windows has C:\ and \\?\C:\ for the same folder.
+        decided(&root.join("src").join(".."), staging);
+        let found = start(&root.canonicalize().unwrap(), None).unwrap();
+        assert_eq!(found.name.as_deref(), Some("staging"));
+    }
 }

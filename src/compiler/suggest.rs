@@ -55,7 +55,10 @@ impl Compiler<'_, '_> {
         let named = || crate::domain::methods().filter(|m| accepts_receiver(m.0, base));
         let shown = self.cx.spell_kind(t);
         if named().any(|m| m.1 == name) {
-            let mut counts: Vec<_> = named().filter(|m| m.1 == name).map(|m| m.2).collect();
+            let mut counts: Vec<_> = named()
+                .filter(|m| m.1 == name)
+                .map(|m| m.2 as i64)
+                .collect();
             counts.sort_unstable();
             let text = format!("Wrong argument count for {name} on {shown}");
             let mut error = err("KS_METHOD", place, &text);

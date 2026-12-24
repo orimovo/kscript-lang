@@ -45,6 +45,7 @@ mod system;
 mod values;
 mod version;
 mod vm;
+mod words;
 
 mod image_codec;
 use image_codec::instructions;
@@ -178,23 +179,19 @@ pub fn start(bytes: &'static [u8]) {
     let program = Input(bytes).program().unwrap_or_else(|| invalid());
     #[cfg(feature = "host")]
     let program = lent(bytes);
+    let options = words::begin::<{ words::ANYTHING }>(&program.rules);
     #[cfg(not(feature = "host"))]
-    launch(|| {
-        memory::arguments().map_err(|code| vm::Fault {
-            code: code.into(),
-            body: 0,
-            pc: 0,
-            callers: Vec::new(),
-        })?;
+    launch(&options, &program.rules, || {
+        memory::arguments(&options).map_err(|code| fault(code.into(), 0))?;
         program.run()
     });
     #[cfg(feature = "host")]
     {
-        if let Err(code) = system::configure(&std::env::args().skip(1).collect::<Vec<_>>()) {
+        if let Err(code) = system::configure(&options) {
             eprintln!("{code}");
             std::process::exit(3);
         }
-        launch(|| {
+        launch(&options, &program.rules, || {
             system::run(
                 || program.run(),
                 || {
@@ -204,6 +201,16 @@ pub fn start(bytes: &'static [u8]) {
                 |fault| &fault.code,
             )
         });
+    }
+}
+
+fn fault(code: String, pc: usize) -> vm::Fault {
+    vm::Fault {
+        code,
+        body: 0,
+        pc,
+        callers: Vec::new(),
+        message: None,
     }
 }
 
@@ -251,13 +258,8 @@ fn invalid() -> ! {
 pub fn print_scalars(bytes: &'static [u8]) {
     use values::{Text, Val};
     let mut input = Input(bytes);
-    let fault = |code, pc| vm::Fault {
-        code,
-        body: 0,
-        pc,
-        callers: Vec::new(),
-    };
-    launch(|| {
+    let options = words::begin::<{ words::NOTHING }>(&[]);
+    launch(&options, &[], || {
         let mut output = runtime::Output::new();
         let mut i = 0;
         while !input.0.is_empty() {
@@ -278,13 +280,10 @@ pub fn print_scalars(bytes: &'static [u8]) {
     })
 }
 
-fn launch(run: impl FnOnce() -> Result<String, vm::Fault>) {
+fn launch(options: &[String], rules: &[Rule], run: impl FnOnce() -> Result<String, vm::Fault>) {
     runtime::printing(runtime::Printing::Live);
     // Match standalone.in, including collection telemetry on failed runs.
-    let result = if std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == "--gc-stats")
-    {
+    let result = if options.first().is_some_and(|flag| flag == "--gc-stats") {
         let (result, stats) = gc::measure(run);
         eprintln!(
             r#"{{"gc":{{"strategy":"referenceCounting","created":{},"reclaimed":{},"peakLive":{},"live":{}}}}}"#,
@@ -297,8 +296,20 @@ fn launch(run: impl FnOnce() -> Result<String, vm::Fault>) {
     } else {
         run()
     };
-    if let Err(e) = result {
-        eprintln!("{} (function {}, instruction {})", e.code, e.body, e.pc);
-        std::process::exit(3)
+    let code = match result {
+        Ok(_) => runtime::exit_code().into(),
+        Err(e) => {
+            let mut places = vec![(e.body, e.pc)];
+            places.extend(e.callers.iter().rev());
+            let text = match &e.message {
+                Some(message) => words::uncaught(rules, message, &places),
+                None => words::stopped(&e.code, places[0]),
+            };
+            eprintln!("{text}");
+            3
+        }
+    };
+    if code != 0 {
+        std::process::exit(code)
     }
 }

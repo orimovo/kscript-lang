@@ -347,7 +347,9 @@ if not http.respond(request, request.status, request.body) => throw Response "Se
             client.read_to_string(&mut reply).unwrap();
             assert!(reply.starts_with(status), "{reply}");
             assert_eq!(reply.is_empty(), status.is_empty(), "{reply}");
+            assert!(!reply.contains("Deliberate"), "{reply}");
         }
+        // The person who runs a script sees its message. A visitor and the log do not.
         assert_eq!(server.log_line(), "Request failed: KS_THROW");
         server.assert_response("bad\r\n\r\n", 400, "400 Bad Request");
         let mut socket = server.connect();

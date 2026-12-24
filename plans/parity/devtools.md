@@ -1,6 +1,6 @@
 # Tests, debugging and errors: old KScript against native
 
-[All areas](README.md). 55 of 150 work.
+[All areas](README.md). 56 of 150 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -122,7 +122,7 @@
 | 14-117 | The list of fields every error has | ✅ Works, written differently |  | page heading. Native lists them in docs/language.md#typed-payloads |  |  |
 | 14-118 | Know the file, line and column an error came from in code | ❌ Missing | medium | Only an error nobody catches reports its place | A caught error has type, message, cause and your own fields. A log written in catch cannot say where the error happened | Add err.file and err.line, or an opaque err->where()? Same question as 01-046 |
 | 14-119 | See the calls an error came through | ❌ Missing | high | One callSite when a library fails | A failure deep in your own functions shows only the last line, not who called it, and there is no --stack-trace | Decided 24 December: Show the message, file, line and calls to the person running the script, never to a web visitor |
-| 14-120 | Read the message of an error nobody caught | 🔨 Partly | high | KS_THROW with the file, the line and, on a terminal, the source line, and a general explanation | The type and message you wrote in throw are not shown, on a terminal or in JSON, so the reader does not learn what went wrong (01-052) | Decided 24 December: Show the message, file, line and calls to the person running the script, never to a web visitor |
+| 14-120 | Read the message of an error nobody caught | ✅ Works |  | The message, the file, the line and up to 16 calls, on a terminal, as JSON and in a built program. The type is not shown (docs/errors.md#uncaught-errors) Test: tests/script_arguments.rs::an_uncaught_throw_tells_its_message_place_and_callers |  |  |
 | 14-121 | Give an error an HTTP status | 🔨 Partly | medium | Add status: int to your own error and use it yourself | Built-in names carry no status, and a route ignores a status field on a thrown error | plans/plan-web.md:101 records that named errors choose the status. Still open: where an own error states it (01-048) |
 | 14-122 | Families of errors: catching IO also catches FileNotFound | 🔨 Partly | medium | List the names: catch FileNotFound \| Permission as e. Or keep the family in one function: catch err when isStock(err.type), which lets other errors pass on | error A extends B is refused, and there is no built-in tree. Every family is a list to keep up to date (01-044) | Inheritance, or a named group of errors? |
 | 14-123 | Errors a route turns into 404, 403 and 422 | ✅ Works |  | throw NotFound, Forbidden or Validation in a handler (kscript/routes fail) Test: kscript-libraries tests/router.py |  |  |

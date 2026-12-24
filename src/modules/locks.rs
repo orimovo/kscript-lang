@@ -170,8 +170,11 @@ impl Lock {
         let entry = data["entry"].as_str()?.to_owned();
         let files = data["files"].as_object()?.clone();
         let names = |list: &Value| -> Option<Names> {
-            let list = list.as_array()?.iter();
-            list.map(|name| name.as_str().map(str::to_owned)).collect()
+            let mut names = Names::new();
+            for name in list.as_array()? {
+                names.insert(name.as_str()?.to_owned());
+            }
+            Some(names)
         };
         let mut lock = Self {
             entry,
@@ -183,7 +186,7 @@ impl Lock {
         };
         if data["schemaVersion"] == 1 {
             let all = lock.files.values().filter_map(|file| lock.package(file));
-            let all = all.map(str::to_owned).collect();
+            let all = distinct(all.map(str::to_owned));
             lock.programs.insert(lock.entry.clone(), all);
             lock.set(&lock.entry.clone(), &data["settings"]);
         } else {
@@ -197,9 +200,9 @@ impl Lock {
                 lock.set(program, settings);
             }
         }
-        let listed: BTreeSet<&str> = lock.lists().flatten().map(String::as_str).collect();
+        let listed = distinct(lock.lists().flatten().map(String::as_str));
         let recorded = lock.files.values().filter_map(|file| lock.package(file));
-        let sound = listed == recorded.collect()
+        let sound = listed == distinct(recorded)
             && lock.programs.contains_key(&lock.entry) == lock.files.contains_key(&lock.entry)
             && lock.settings.keys().all(|program| lock.programs.contains_key(program))
             // Production holds nothing that only development may load.
@@ -311,7 +314,9 @@ impl Lock {
         let kept = |file: &Value| self.package(file).is_some_and(|name| list.contains(name));
         let files = self.files.iter();
         let files = files.filter(|(path, file)| **path == self.entry || kept(file));
-        files.map(|(p, f)| (p.clone(), f.clone())).collect()
+        let mut view = Files::new();
+        view.extend(files.map(|(p, f)| (p.clone(), f.clone())));
+        view
     }
 
     /// Drops files by their package, which is none for the application's own.
@@ -329,7 +334,7 @@ impl Lock {
 
     /// Takes over the reached packages, and drops the ones nothing lists.
     fn record(&mut self, found: &Reached) {
-        let listed: Names = self.lists().flatten().cloned().collect();
+        let listed = distinct(self.lists().flatten().cloned());
         self.retain(|name| {
             name.is_none_or(|name| listed.contains(name) && !found.names.contains(name))
         });
@@ -553,12 +558,8 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
         let programs = lock.programs.iter();
         let shared = programs.filter(|(p, _)| leads(p) || test && is_test_source(Path::new(p)));
         let tests = lock.tests.iter().filter(|_| test);
-        shared
-            .map(|(_, names)| names)
-            .chain(tests)
-            .flatten()
-            .cloned()
-            .collect()
+        let lists = shared.map(|(_, names)| names).chain(tests);
+        distinct(lists.flatten().cloned())
     });
     // `kscript lock` alone rewrites a record that another list relies on.
     let writer = |name: Option<&str>| {

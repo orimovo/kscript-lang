@@ -583,7 +583,7 @@ impl<'a> Context<'a> {
                     let mut found = problem((0, 0), "unknownKey", &full, &text);
                     found["key"] = pointer;
                     if let Some(near) = near {
-                        found["suggest"] = json!(near);
+                        found["suggestion"] = json!(near);
                     }
                     return Err(found);
                 }
@@ -730,11 +730,13 @@ pub(super) fn describe(found: &mut Value) {
 }
 
 impl super::Compiled {
-    /// Whether this body is the function that reads a block.
-    pub(super) fn reads_settings(&self, body: usize) -> bool {
+    /// Whether the function that reads a block stopped here, or one it called.
+    pub(super) fn reads_settings(&self, f: &crate::vm::Fault) -> bool {
         let keeps =
             |op: &Op| matches!(*op, Op::Host(k) if &*self.program.strings[k] == "hostSettingKeep");
-        self.program.bodies[body].ops.iter().any(keeps)
+        let bodies = std::iter::once(f.body).chain(f.callers.iter().map(|at| at.0));
+        let mut ops = bodies.flat_map(|body| &self.program.bodies[body].ops);
+        ops.any(keeps)
     }
 
     /// Read the settings alone, before a launch step or a service starts.
@@ -974,7 +976,7 @@ impl Compiler<'_, '_> {
                 let text = format!("No setting is named {key}");
                 let mut found = problem(at, "unknownKey", key, &text);
                 if let Some(near) = crate::modules::nearest(key, names()) {
-                    found["suggest"] = json!(near);
+                    found["suggestion"] = json!(near);
                 }
                 return Err(found);
             }

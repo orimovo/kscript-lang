@@ -135,7 +135,38 @@ echo totals->first() ?? 0
 
 ## Uncaught errors
 
-An uncaught `throw` ends the program with `KS_THROW` and exit code 3. The report points at the `throw` line. It does not print your message, so catch and `echo` it if you need to see it. [`kscript test`](testing.md#when-a-test-fails) does show it.
+An uncaught `throw` ends the program with `KS_THROW` and exit code 3. The person who runs it sees the message, the line, and what called it.
+
+```kscript
+fn best(scores: list<int>): int {
+    if scores.length == 0 => throw "No scores yet"
+    return scores[0]
+}
+
+echo best([])
+```
+
+```text
+error[KS_THROW]: No scores yet
+  --> scores.kscript:2:30
+  |
+2 |     if scores.length == 0 => throw "No scores yet"
+  |                              ^^^^^^^^^^^^^^^^^^^^^
+  = called at: scores.kscript:6:6
+```
+
+| Where | What it shows |
+| --- | --- |
+| A terminal | As above |
+| JSON (`--json`, or output that is not a terminal) | `message`, the place, and `calls`: up to 16 places with `file`, `function` and `span`, the nearest first |
+| A program from `kscript build` | The message, then `file:line in function` for the `throw` and each call |
+| A web visitor, and the log of a service | Never the message. The visitor gets a status only, as [HTTP errors](http.md) describes |
+| `kscript test` | The same as above, with [what the test printed](testing.md#when-a-test-fails) |
+| A [library command](packages.md#library-commands-and-imported-methods) | The code only |
+
+Only `message` is shown, never the type or other fields. It is one line of at most 1,000 characters, and control characters are replaced. A [hidden value](language.md#hidden-fields) in it stays `<hidden>`. A failure that is thrown again keeps the place of its first `throw`, unless another one was thrown in between.
+
+`throw "No scores yet"` has the type `Error`, so `catch Error` and a plain `catch` handle it.
 
 An application whose [settings](settings.md#when-a-setting-is-missing) are missing or wrong ends with `KS_SETTING` before its first line. That one does name every setting.
 

@@ -1079,6 +1079,22 @@ environment test(extends: local) { fn build(setup: Setup) => setup->without([myS
         p.invoke(&["main.kscript", "--env", "test"], true)["output"],
         "main"
     );
+    // The file can also come after the environment, then with its own words.
+    assert_eq!(
+        p.invoke(&["run", "--env", "test", "main.kscript"], true)["output"],
+        "main"
+    );
+    fs::write(
+        p.0.join("hi.kscript"),
+        "fn main(name: string) { echo name }",
+    )
+    .unwrap();
+    for args in [
+        ["run", "--env", "test", "hi.kscript", "Joan"],
+        ["run", "hi.kscript", "Joan", "--env", "test"],
+    ] {
+        assert_eq!(p.invoke(&args, true)["output"], "Joan");
+    }
     assert_eq!(
         p.invoke(&["run", "--env", "test", "--env", "dev"], false),
         "KS_USAGE"

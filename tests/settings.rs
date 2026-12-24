@@ -337,7 +337,7 @@ fn a_committed_file_holds_only_declared_values_of_their_type() {
         "/settings/mail/form",
         "unknownKey",
     );
-    assert_eq!(near["suggest"], "from");
+    assert_eq!(near["suggestion"], "from");
     refused(
         json!({"settings":{"mail":SECRET}}),
         "/settings/mail",
@@ -647,7 +647,7 @@ fn a_wrong_manifest_says_where_and_what_was_meant() {
         let error = project.fails(&["check", "main.kscript", "--json"]);
         assert_eq!(error["code"], "KS_MANIFEST", "{error}");
         assert_eq!([&error["key"], &error["reason"]], [key, reason], "{error}");
-        assert_eq!(error["suggest"].as_str(), suggest, "{error}");
+        assert_eq!(error["suggestion"].as_str(), suggest, "{error}");
         assert_eq!(error["span"]["line"], error["line"], "{error}");
         error["line"].as_u64().unwrap()
     };
@@ -687,6 +687,15 @@ fn a_wrong_manifest_says_where_and_what_was_meant() {
         None,
     );
     wrong(&at("  \"kind\": \"thing\""), "/kind", "value", None);
+    wrong("{\"schemaVersion\": 2}", "/schemaVersion", "value", None);
+    // Beside a setting only the place is told, not the line.
+    let text =
+        format!("{{\"schemaVersion\": 1, \"settings\": {{\"a\": \"{SECRET}\"}}, \"mian\": 1}}");
+    project.write("kscript.json", &text);
+    let output = project.cli(&["check", "main.kscript"]);
+    let said = [output.stdout, output.stderr].concat();
+    let said = String::from_utf8(said).unwrap();
+    assert!(said.contains("KS_MANIFEST") && !said.contains(SECRET));
 }
 
 #[cfg(feature = "ide")]

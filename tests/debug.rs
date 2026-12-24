@@ -219,6 +219,31 @@ mod protocol {
     }
 
     #[test]
+    fn launch_arguments_are_the_words_of_the_script() {
+        let mut client = Client::start(
+            "fn main(name: string, code: int = 0): int {\n    echo name\n    if code == 0 { throw \"no {name}\" }\n    return code\n}\n",
+        );
+        let with = |args: Value| json!({"program":client.file, "args":args});
+        let refused = [
+            with(json!("Joan")),
+            with(json!([1])),
+            with(json!([])),
+            with(json!(["Joan", "--code", "x"])),
+            // An option of KScript in a launch grants nothing either.
+            with(json!(["Joan", "--read", "."])),
+        ];
+        let good = with(json!(["Joan", "--code=9"]));
+        for args in refused {
+            client.send("launch", args, false);
+        }
+        client.request("launch", good);
+        client.event("initialized");
+        client.request("configurationDone", json!({}));
+        assert_eq!(client.event("output")["output"], "Joan\n");
+        client.exit(9);
+    }
+
+    #[test]
     fn block_methods_launch_and_stop_with_their_own_frame_name() {
         let mut client = Client::start(include_str!("../examples/blocks/main.kscript"));
         fs::write(
@@ -493,12 +518,9 @@ mod protocol {
         assert_eq!(client.event("output")["output"], "first\n");
         let error = client.event("output");
         assert_eq!(error["category"], "stderr");
-        assert!(
-            error["output"]
-                .as_str()
-                .unwrap()
-                .ends_with(":2: KS_THROW\n")
-        );
+        let told = error["output"].as_str().unwrap();
+        assert!(told.contains(":2: KS_THROW"), "{told}");
+        assert!(told.contains("Debug failure"), "{told}");
         client.exit(3);
     }
 

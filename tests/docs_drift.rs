@@ -136,22 +136,21 @@ fn every_environment_variable_in_the_source_is_documented_and_the_reverse() {
 
 #[test]
 fn manifest_settings_match_the_validator() {
-    let text = fs::read_to_string(root().join("src/modules.rs")).unwrap();
-    let start = text.find("fn validate(&mut self, text: &str").unwrap();
-    let block = &text[start..start + text[start..].find("member_count(text)").unwrap()];
-    let accepted: BTreeSet<String> = block
-        .split('"')
-        .skip(1)
-        .step_by(2)
-        .filter(|s| s.bytes().all(|b| b.is_ascii_alphabetic()))
-        .map(str::to_owned)
+    let text = fs::read_to_string(root().join("src/modules/manifest.rs")).unwrap();
+    let table = text.split("const KEYS: &str = \"").nth(1).unwrap();
+    let table = table.split('"').next().unwrap().replace('\\', " ");
+    // An entry is a type, who may set the key, and the key.
+    let accepted: BTreeSet<String> = table
+        .split_ascii_whitespace()
+        .map(|entry| entry[2..].to_owned())
         .collect();
     assert!(accepted.len() > 8, "{accepted:?}");
     assert_eq!(names(&reference()["settings"], "name"), accepted);
 }
 
 /// Names the prose uses that are not commands or flags of this build. Each
-/// is a planned command, a feature-gated tool or an example's own command.
+/// is a planned command, a feature-gated tool or an example's own command or
+/// argument.
 const PLANNED: &[&str] = &[
     "ide",
     "chrome",
@@ -169,6 +168,12 @@ const PLANNED: &[&str] = &[
     "--offline",
     "--release",
     "--compiler",
+    "--loud",
+    "--name",
+    "--seats",
+    "--style",
+    "--times",
+    "--yearly",
 ];
 
 /// Design records and the delivery plan describe what is not built yet.
