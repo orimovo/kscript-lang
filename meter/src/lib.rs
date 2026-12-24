@@ -229,8 +229,10 @@ pub fn buffers(_: i32, _: usize) {}
 /// print one. These answer that there are no frames, which leaves both out.
 /// The panic message, its place and the exit status stay the same.
 ///
-/// All are needed: with one missing, the linker takes the original file and
-/// stops at the names it finds twice.
+/// The list has what the standard library names on x86-64 and ARM64, and the
+/// two that only `panic_unwind` adds. With one missing, the linker takes the
+/// original file and stops at names it finds twice, which are all in the list
+/// already. docs/performance.md shows how to find the missing one.
 #[cfg(all(target_env = "musl", panic = "abort", not(debug_assertions)))]
 mod unwind {
     use std::ffi::{c_int, c_void};
