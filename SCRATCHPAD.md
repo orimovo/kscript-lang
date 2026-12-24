@@ -87,7 +87,8 @@ Independent review, 24 December, on macOS. The problems were all in the librarie
 | Migrations edited, out of order, stopped, six at once, undone twice at once, in production | Run | Two undone at once went too far. Fixed |
 | Drops, rebuilds, renames, foreign keys, cycles, existing rows that break a key | Run | Three ways to lose data on SQLite. Fixed |
 | `held` and `done` beside the byte frames of main | Run | `cargo test --features host --bin kscript service::` |
-| `projectBlocks`, the rights of a library command, the files it returns | Read only | Nothing found |
+| A library command: paths out of its folder, links as file, folder and parent, existing files, two names that differ in case, names of built-in commands, rights without a flag, a changed library, production | Run | Each refused, and nothing was written |
+| `projectBlocks` beyond its own tests, Windows and Linux paths | Read only | Nothing found |
 
 ### LOCKS-1 · Second program and failed add · Reviewed, other platforms owed
 
