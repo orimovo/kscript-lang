@@ -1,0 +1,130 @@
+name: Coverage measurement
+# Which lines the Rust tests run, with every kscript that the tests start. It
+# gates nothing and never runs for a push or a pull request: most mistakes a test
+# misses are in lines that do run. Read its summary for refusals no test reaches.
+on:
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coverage-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+  KSCRIPT_FAST_TARGET: x86_64-unknown-linux-musl
+  KSCRIPT_TEST_NO_OPT: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  RUSTC_WORKSPACE_WRAPPER: ${{ github.workspace }}/tools/coverage/rustc.sh
+
+jobs:
+  # A test that fails here is not reported: the counters make every program
+  # slower. ci.yml says whether the tests pass.
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, attacks]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          rustup target add x86_64-unknown-linux-musl
+          rustup component add llvm-tools-preview
+          mkdir -p "$RUNNER_TEMP/profiles"
+          echo "PROFILES=$RUNNER_TEMP/profiles" >> "$GITHUB_ENV"
+      - run: python3 -B tools/catalogue.py fetch --output target
+      - run: python3 -B tools/nextest.py
+      - name: Build with the host features and keep the binaries
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-run --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests --message-format json |
+            python3 -B tools/coverage/binaries.py "$PROFILES/bin-full" "$PROFILES/full.binaries"
+          mkdir -p "$PROFILES/full"
+      - name: Run the tests with the host features
+        if: matrix.shard != 'attacks'
+        continue-on-error: true
+        env:
+          KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
+        run: |
+          export LLVM_PROFILE_FILE="$PROFILES/full/%4m%c.profraw"
+          cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/8 --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
+      - name: Run the catalogue tests offline
+        if: matrix.shard != 'attacks'
+        continue-on-error: true
+        run: |
+          unset KSCRIPT_CATALOG
+          export LLVM_PROFILE_FILE="$PROFILES/full/%4m%c.profraw"
+          cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/8 --features host,lsp,mcp,fmt,debug,ide,fast-build --test it -E 'test(/^(catalogue|projects|update|lsp|mcp|debug|commands)::/)'
+      - name: Attack suite, migration and first guide
+        if: matrix.shard == 'attacks'
+        continue-on-error: true
+        run: |
+          export LLVM_PROFILE_FILE="$PROFILES/full/%4m%c.profraw"
+          mkdir -p tool && cp "$PROFILES/bin-full/cli-kscript" tool/kscript
+          for check in "attacks/attacks.py tool/kscript --targets build,vm" "compatibility/migration.py --kscript tool/kscript" "installer/guide.py tool/kscript"; do
+            # shellcheck disable=SC2086
+            python3 -B tests/$check || echo "::warning::$check failed"
+          done
+      - run: bash tools/coverage/export.sh full
+      - name: Run the tests without features
+        if: matrix.shard != 'attacks'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-run --message-format json |
+            python3 -B tools/coverage/binaries.py "$PROFILES/bin-none" "$PROFILES/none.binaries"
+          mkdir -p "$PROFILES/none"
+          export LLVM_PROFILE_FILE="$PROFILES/none/%4m%c.profraw"
+          cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/8
+      - if: matrix.shard != 'attacks'
+        run: bash tools/coverage/export.sh none
+      - name: Run the tests of the parallel feature
+        if: matrix.shard == 8
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-run --features parallel-exec,host --bin kscript --test it --message-format json |
+            python3 -B tools/coverage/binaries.py "$PROFILES/bin-parallel" "$PROFILES/parallel.binaries"
+          mkdir -p "$PROFILES/parallel"
+          export LLVM_PROFILE_FILE="$PROFILES/parallel/%4m%c.profraw"
+          cargo nextest run --locked --no-fail-fast --features parallel-exec,host --bin kscript --test it -E 'kind(bin) | test(/^(parallel|parallel_reads)::/)'
+      - if: matrix.shard == 8
+        run: bash tools/coverage/export.sh parallel
+      - run: gzip coverage-out/*.lcov
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: coverage-${{ matrix.shard }}
+          path: coverage-out/
+          if-no-files-found: error
+          retention-days: 3
+
+  report:
+    needs: measure
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: coverage-*
+          path: parts
+      - run: find parts -name '*.lcov.gz' -print0 | xargs -0 python3 -B tools/coverage/merge.py coverage.json
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: coverage-by-line
+          path: coverage.json
+          if-no-files-found: error
+          retention-days: 90

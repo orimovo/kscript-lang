@@ -36,6 +36,18 @@ echo "{address} {port}"
 
 The [domain tests](../tests/native.rs) check static and runtime diagnostics, completion and both execution paths. Semantic versions compare numeric components and prereleases, ignoring build metadata for loose equality. Components and hex conversion must fit checked signed 64-bit integers. IP addresses are pure values. They grant no network access. CIDR normalises host bits, supports both IP families and reports network, last address, prefix and size. IP subtraction checks family and distance. `bump` takes the word `major`, `minor` or `patch`, which the compiler checks. Only a CIDR has members: `subnet->contains(visitor)` and `visitor in subnet`. Every other checked type, including email, handle and UUID, searches its canonical text with `->includes(text)`. Ports range from 1 to 65535. Slugs use lowercase ASCII words or digits separated by single hyphens. The MAC parser accepts 12 hexadecimal digits with optional separators.
 
+`isPrivate` says whether a connection to an address stays on this machine or a private network:
+
+| Address | `isPrivate` | `isLoopback` | A connection reaches |
+| --- | --- | --- | --- |
+| `127.0.0.1`, `::1` | `true` | `true` | This machine |
+| `0.0.0.0`, `::` | `true` | `false` | This machine on macOS and Linux, nothing on Windows. To listen on, they mean every interface |
+| `10.0.0.1`, `169.254.169.254`, `100.64.0.1`, `fd00::1`, `fe80::1` | `true` | `false` | A private or link-local network |
+| `::ffff:10.0.0.1` | As `10.0.0.1` | As `10.0.0.1` | The IPv4 address written in it |
+| Any other, also `64:ff9b::a00:1`, the NAT64 form of `10.0.0.1` | `false` | `false` | The internet, or what your network turns it into |
+
+To refuse internal targets, ask this of the address you connect to. A name can lead to another address the next time. `in`, `->contains` and `==` compare an address as written, so `::ffff:10.0.0.1` is not in `10.0.0.0/8`.
+
 Use typed strings for these values. Unquoted forms, all upstream native list operations and CIDR iteration remain open. The [paired examples](../examples/compatibility/cases.json) cover a subset of the upstream APIs.
 
 ## Declare a native refinement today

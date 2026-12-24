@@ -6,9 +6,10 @@ name: Catalogue compatibility
 # A failure blocks a release, not a PR. This workflow only reads: the issue and
 # the catalogue PR come from compatibility-publish.yml, so the release path can
 # call it with read-only permissions.
-# The ecosystem job also runs on every push to main and nightly, never on PRs:
-# it runs every kscript-libraries test and example against this compiler and
-# names each broken package, the failing check and its first diagnostic code.
+# The ecosystem job runs every kscript-libraries test and example against this
+# compiler and names each broken package, the failing check and its first
+# diagnostic code. It runs on every push to main and nightly. ci.yml calls it
+# before a merge with the CLI it has built, when the libraries can feel the change.
 on:
   push:
     branches: [main]
@@ -23,17 +24,25 @@ on:
       pinned-only:
         type: boolean
         default: false
+      cli:
+        description: The artifact of the calling run with the Linux developer tools. Runs the library tests with them, and nothing else
+        type: string
+        default: ''
+    outputs:
+      passed:
+        description: How many library checks passed. Empty when none ran
+        value: ${{ jobs.ecosystem.outputs.passed }}
 
 permissions:
   contents: read
 
 concurrency:
-  group: compatibility-${{ inputs.ref || (github.event_name == 'push' && github.ref) || github.sha }}-${{ inputs.pinned-only || false }}
+  group: compatibility-${{ inputs.cli && github.run_id || inputs.ref || (github.event_name == 'push' && github.ref) || github.sha }}-${{ inputs.pinned-only || false }}
   cancel-in-progress: false
 
 jobs:
   sources:
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && !inputs.cli
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     outputs:
@@ -113,15 +122,17 @@ jobs:
         run: python3 -B tests/installer/guide.py target/debug/kscript
 
   # Every libraries test and example against this compiler, run to the end so
-  # the report is complete. Push: ubuntu only. Nightly and manual: all three.
+  # the report is complete. Push and ci.yml: ubuntu only. Nightly and manual: all three.
   ecosystem:
-    if: inputs.ref == '' && !inputs.pinned-only
+    if: inputs.cli || inputs.ref == '' && !inputs.pinned-only
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-15","windows-2022"]') }}
+        os: ${{ fromJSON((inputs.cli || github.event_name == 'push') && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-15","windows-2022"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ inputs.cli && 15 || 60 }}
+    outputs:
+      passed: ${{ steps.libraries.outputs.passed }}
     defaults:
       run:
         shell: bash
@@ -131,13 +142,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: orimovo/kscript-libraries
           ref: main
           path: target/libraries-main
-          fetch-depth: 0
           persist-credentials: false
       - name: Build a catalogue from libraries main for this compiler
         run: |
@@ -157,41 +168,53 @@ jobs:
             --compiler "$compiler" --output "$RUNNER_TEMP/catalog"
           cp "$RUNNER_TEMP/catalog/kscript-libraries-v1.json" "$RUNNER_TEMP/catalog/kscript-ide.vsix" target/
       - name: Build the host from this commit
+        if: ${{ !inputs.cli }}
         run: cargo build --locked --release --features host,debug,ide,mcp,fast-build --bins
-      - name: Build the native service the libraries test against
+      - name: Take the host the calling run has built
+        if: inputs.cli
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ inputs.cli }}
+          path: target/release
+      # Artifacts drop the executable bit.
+      - if: inputs.cli
+        run: chmod +x target/release/*
+      # Two minutes of work, and always the same for the same sources. Only main
+      # saves it, so a pull request never chooses what another one runs.
+      - name: Name the native service by its sources
         if: runner.os == 'Linux'
+        id: service
+        run: echo "key=library-service-1.91.1-$(git -C target/libraries-main rev-parse HEAD:services)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: runner.os == 'Linux'
+        id: built
+        with:
+          path: target/native/release/kscript-services
+          key: ${{ steps.service.outputs.key }}
+      - name: Build the native service the libraries test against
+        if: runner.os == 'Linux' && steps.built.outputs.cache-hit != 'true'
         env:
           RUSTUP_TOOLCHAIN: 1.91.1
           CARGO_TARGET_DIR: ${{ github.workspace }}/target/native
         run: |
           rustup toolchain install 1.91.1 --profile minimal
           cargo build --locked --release --manifest-path target/libraries-main/services/Cargo.toml
-      - name: Start a private PostgreSQL on a Unix socket
-        if: runner.os == 'Linux'
-        run: |
-          set -euo pipefail
-          bindir=$(pg_config --bindir)
-          export PATH="$bindir:$PATH"
-          dir="$RUNNER_TEMP/pg"
-          mkdir -p "$dir"
-          initdb --auth-local=trust --auth-host=reject -D "$dir/data"
-          pg_ctl -D "$dir/data" -o "-k $dir -h ''" -l "$dir/log" -w start
-          createdb -h "$dir" kscript_test
-          socket=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1],safe=""))' "$dir")
-          echo "ECOSYSTEM_POSTGRES=postgresql://$(id -un)@$socket/kscript_test?sslmode=disable" >> "$GITHUB_ENV"
-          echo "PATH=$PATH" >> "$GITHUB_ENV"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: runner.os == 'Linux' && steps.built.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: target/native/release/kscript-services
+          key: ${{ steps.service.outputs.key }}
       - name: Run every library test and example
+        id: libraries
         run: |
           set -euo pipefail
           py=python3; ext=""; if [[ "$RUNNER_OS" == Windows ]]; then py=python; ext=.exe; fi
-          args=(--libraries target/libraries-main --kscript "target/release/kscript$ext"
-                --catalog "$KSCRIPT_CATALOG" --output target/ecosystem --platform "$RUNNER_OS")
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            args+=(--service target/native/release/kscript-services --postgres "$ECOSYSTEM_POSTGRES")
-          fi
+          args=(--libraries target/libraries-main --kscript "target/release/kscript$ext" --output target/ecosystem)
+          if [[ "$RUNNER_OS" == Linux ]]; then args+=(--service target/native/release/kscript-services); fi
           $py -B tools/ecosystem.py run "${args[@]}"
+      # ci.yml has a job of its own for this, without the database.
       - name: Send hostile traffic to a built application with a database and sign-in
-        if: always() && runner.os == 'Linux'
+        if: always() && runner.os == 'Linux' && !inputs.cli
         run: >-
           python3 -B tests/attacks/attacks.py target/release/kscript --targets build,native,vm
           --service target/native/release/kscript-services
