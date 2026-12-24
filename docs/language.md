@@ -640,7 +640,7 @@ A path has at most 16 steps and 256 bytes. An empty step, a first step that is a
 | --- | --- |
 | Keys | A field the mapping leaves out keeps its own name. Two fields under one key are `KS_DUPLICATE`, as is a key that is a `private set` field's name. An unknown field is `KS_FIELD` |
 | `parseJson(Name)` | Reads the mapped keys, then checks the struct, nested tagged enums decoded. Every other key is dropped, a mapped field's own name included |
-| `strict` | Written before `{`. Every unknown key, also in an object that a path goes through (`owner.id`), is a `KS_FIELD` failure in [`errors`](#catchable-typed-boundary), with the field failures. `path` is the key, cut at 128 characters, and `errors` holds at most 64 entries. A mapped field's own name is unknown |
+| `strict` | Written before `{`. Every unknown key, also in an object that a path goes through (`owner.id`), is a `KS_FIELD` failure in [`errors`](#catchable-typed-boundary), with the field failures. `path` is the key, cut at 128 characters, `expected` is empty, and `errors` holds at most 64 entries. A mapped field's own name is unknown |
 | `...field` | Unknown keys and their values, unchecked, are kept in `field`, those beside a path under their parents (`{"owner":{"id":1}}`): a `map` field that is not `hidden`, `private` or `private set` and has no key. It is empty when there are none. A declared field's name or key is never kept |
 | `...field` on `toJson(Name)` | Writes the kept keys beside the declared ones. An entry under a declared field's name or key is left out, however it got into the map |
 | Both | `strict` with `...field` is `KS_TYPE`, and so is `strict` with a position in a path. What a list holds beside a position is not kept. A nested mapping has its own `strict` and `...field` |
@@ -1614,6 +1614,7 @@ This prints `{"settings":{},"title":"Home","todos":[]}` and `0`. Each value has 
 | Rule | Detail |
 | --- | --- |
 | Where | A field of a struct or a component, and a parameter of a function, also an optional or hidden one |
+| `any` | Takes both |
 | `[]` for a map, `{}` for a list or a struct | `KS_TYPE` |
 | `[1]` or `{a: 1}` | Built again [each time it is needed](#defaults-that-run) |
 | A column of a model, an argument of an add-on, a query value of a route | Not taken |
@@ -2048,7 +2049,7 @@ Use lower camelCase for method and modifier names. The compiler rejects `OnLazyL
 
 An exported declaration makes a zero-argument factory. For example, a separate `policies.kscript` file can contain the following check.
 
-```kscript fragment
+```kscript service
 import "kscript/http" as http
 import "kscript/policy" as policy
 

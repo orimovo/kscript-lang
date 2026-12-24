@@ -300,8 +300,8 @@ let two: Member? = b->parseJson(Strict) catch Type => report(err)"##,
     )
     .parity(concat!(
         r#"{"email_address":"a@b.co","name":"Ann"}"#,
-        "\nKS_FIELD admin\nadmin KS_FIELD Member\nemail KS_FIELD Member\n",
-        "KS_EMAIL email_address\nemail_address KS_EMAIL email\n#tag KS_FIELD Member"
+        "\nKS_FIELD admin\nadmin KS_FIELD \nemail KS_FIELD \n",
+        "KS_EMAIL email_address\nemail_address KS_EMAIL email\n#tag KS_FIELD "
     ));
     Project::new(
         "struct A { id: int }\njson Api for A strict { }\nlet a = '{\"id\":1,\"x\":\"sk-zq9-never-shown\"}'->parseJson(Api)\n",

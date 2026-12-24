@@ -190,7 +190,7 @@ error[KS_THROW]: No scores yet
 | `kscript test` | The same as above, with [what the test printed](testing.md#when-a-test-fails) |
 | A [library command](packages.md#library-commands-and-imported-methods) | The code only |
 
-A `Validation` with a list in `errors`, or a document that does not fit its type, also says what is wrong with it, one line for each place:
+A `Validation` with a list in `errors` also says what is wrong, one line for each place. So does JSON that [a mapping](language.md#json-mappings) reads, and [a form](language.md#read-a-form):
 
 ```text
 error[KS_THROW]: The order is not valid
@@ -205,6 +205,7 @@ error[KS_THROW]: The order is not valid
 | JSON | `problems`, up to 64: `path` and `code`, and `expected`, `message` and `fields` if there are any. `problemsLeftOut` counts the rest |
 | A value | Never shown, also not one that the failure holds. Each text is one line of at most 256 characters, and a hidden one is left out |
 | A service | Tells nobody |
+| `let order: Order = text->parseJson()` | ⚠️ Without a mapping only the code is shown, such as `KS_TYPE`. `parseJson() catch Type => throw Validation(message: "The order is not valid", errors: err.errors)` gives the list |
 
 Of any other exception only `message` is shown, never the type or other fields. It is one line of at most 1,000 characters, and control characters are replaced. A [hidden value](language.md#hidden-fields) in it stays `<hidden>`. A failure that is thrown again keeps the place of its first `throw`, unless another one was thrown in between.
 

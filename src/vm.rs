@@ -425,6 +425,7 @@ impl Program {
                     crate::problems::note(&exception, &code);
                     return Err(code);
                 };
+                crate::problems::forget();
                 // The handler may re-enter a loop this exception interrupted.
                 ranges.cycle = Default::default();
                 while frames.len() > depth {

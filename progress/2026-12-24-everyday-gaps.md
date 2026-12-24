@@ -1,6 +1,6 @@
 # Everyday gaps
 
-Closes 01-128, 01-048, 14-124, 06-051, 01-052, 03-018 and 17-004 of the [old feature table](../plans/parity/README.md), and gives lists and maps an empty default.
+Closes 01-048, 14-121, 14-124, 06-051, 03-018 and 17-004 and most of 01-128, 01-052 and 06-052 of the [old feature table](../plans/parity/README.md), and gives lists and maps an empty default.
 
 | Before | Now |
 | --- | --- |
@@ -8,7 +8,7 @@ Closes 01-128, 01-048, 14-124, 06-051, 01-052, 03-018 and 17-004 of the [old fea
 | A route read its body only under the names of the struct | `post("/repos", store)->reads(RepoApi)`. A wrong body is 422 under the names that were sent |
 | An own error in a handler was 500 | `error SeatTaken(status: 409, exposed) { seat: string }`. Also `BadRequest`, `Unauthorized`, `Conflict`, `TooManyRequests` and `Unavailable`, with `retryAfter` |
 | An error thrown in a guard closed the connection without an answer | Answered like one of the handler |
-| An uncaught `Validation` showed only its message | Each problem with its path, never a value: [Uncaught errors](../docs/errors.md#uncaught-errors) |
+| An uncaught `Validation`, or JSON read through a mapping, showed no problems | Each problem with its path, never a value: [Uncaught errors](../docs/errors.md#uncaught-errors) |
 | No capitals per word | `text->title()` |
 | `todos: list<string> = []` was refused | Allowed for fields of a struct or component, and for parameters |
 | `throw NotFuond` passed the check and answered 500 | A warning, `KS_ERROR_NAME` |
@@ -45,6 +45,9 @@ Closes 01-128, 01-048, 14-124, 06-051, 01-052, 03-018 and 17-004 of the [old fea
 | --- | --- |
 | Message templates, `abort()`, error pages, headers of an error, a log line of the message | Not part of the design |
 | `->reads` for a list, a union or a result | Later |
+| A type made from a sample file (01-128) | Not part of the design |
+| JSON for 403, 404, 405 and 500 on API routes (06-052) | They stay plain text. An `exposed` error is JSON |
+| The problems of an uncaught `parseJson()` without a mapping (01-052) | Only the code is shown. [Errors](../docs/errors.md#uncaught-errors) has the line that lists them |
 | What the server log may say about a failed request | A question for the owner. It says only the code |
 
 ## Checks
@@ -56,6 +59,19 @@ Closes 01-128, 01-048, 14-124, 06-051, 01-052, 03-018 and 17-004 of the [old fea
 | `cargo clippy --locked --all-targets --all-features -- -D warnings` | Passed |
 | `python3 -B tools/check.py` | Passed |
 | kscript-libraries `tests/error_answers.py`, on the VM and as a built program with real requests | Passed |
-| Production CLI, macOS arm64 | 2,411,216 to 2,444,368 bytes |
+| Production CLI, macOS arm64 | 2,411,216 to 2,444,368 bytes, the same after the review |
 
-An independent security review is still to do: the answer of an error, thrown guards, the problems of an uncaught failure and the digest of kscript/http.
+## Independent review
+
+Every row has a regression that fails without its fix.
+
+| Found | Now | Test |
+| --- | --- | --- |
+| A failure caught outside `parallel` gave its problems to a later, unrelated failure on the VM | Forgotten when it is caught | `uncaught_problems` |
+| A null in a `hidden` field reached the visitor of an `exposed` error, with the field's name | The runtime removes every `hidden` field before the library sees the error | `error_status`, kscript-libraries `tests/error_answers.py` |
+| A key that a `strict` mapping refuses was told as a missing field, with the name of the struct | `expected` is empty, and kscript/web has its own sentence | `json_mapping`, `uncaught_problems`, `tests/error_answers.py` |
+| `any = []` was refused, though `any = 1` was not | Allowed | `empty_defaults` |
+| `retryAfter` with a duration below zero sent `Retry-After: 0` | Left out | `tests/error_answers.py` |
+| The checked examples of `docs/http.md` failed with the released libraries, in CI only | One needs the new kscript/routes and is a `fragment` until the catalogue is raised, and an older fragment is checked now. One lacked its `service` mark | `docs_drift` |
+
+Left, and older than this work: `f() catch Taken => 1` is `KS_DUPLICATE` when `Taken` was imported by name. `try { } catch Taken { }` works.
