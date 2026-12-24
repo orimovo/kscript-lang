@@ -10,4 +10,4 @@
 
 **Measured on macOS:** 1,012 pairs of programs started together, each child looking for a pipe that nobody gave it. 29 children held one.
 
-**Open:** the same can happen in the product on macOS when two threads start a program. It changes the host, so it goes with a security review in a change of its own.
+The product had the same fault. It is [fixed](2026-12-24-test-gaps.md): on macOS programs start one after another.
