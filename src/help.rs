@@ -31,7 +31,7 @@ Libraries
 
 Developer tools
   test        Run .test.kscript files
-  fmt         Format a source file
+  fmt         Format files in place
   css         Compile .ks.css and .ks.scss stylesheets
   ide         Install the VS Code extension
   lsp         Start the language server
@@ -253,7 +253,7 @@ kscript lock --tests."#
             "kscript test [FILE|DIR] [--env dev|local|ci]\n\nDiscover and run .test.kscript files."
         }
         "check" => {
-            "kscript check FILE [--locked]\n\nCheck source and imports without executing the program."
+            "kscript check FILE [--locked]\n\nList every mistake in a program and its imports without executing it."
         }
         "lock" => {
             r#"kscript lock [FILE] [--env dev|local|ci|prod]
@@ -273,13 +273,18 @@ FILE             This program only
             "kscript css [FILE|DIR]... [--out DIR] [--var name=value]\n\nFill the {$name} slots of .ks.css and .ks.scss files and write the CSS."
         }
         "fmt" => {
-            "kscript fmt FILE --env dev\n\nPrint formatted source without overwriting the file."
+            r#"kscript fmt [--check | --stdout] [FILE or FOLDER ...]
+
+Format files in place, or the whole project without a path.
+
+--check    Write nothing, list the untidy files and exit with 1
+--stdout   Print one file and leave it as it is"#
         }
         "debug" => {
             "kscript debug --env dev\n\nServe the debug adapter protocol over standard input and output."
         }
         "lsp" => {
-            "kscript lsp [--workspace DIR] --env dev\n\nServe editor requests over stdio. Use --workspace to index checked scripts and their imports under DIR."
+            "kscript lsp [--workspace DIR]... --env dev\n\nServe editor requests over stdio. Each of up to 8 --workspace folders lets it read the scripts under DIR."
         }
         "mcp" => {
             "kscript mcp --env local\n\nServe the language catalogue over standard input and output."
@@ -373,7 +378,7 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
     }
     #[cfg(feature = "ide")]
     if name.is_none() {
-        text = text.replace("  fmt         Format a source file\n", "");
+        text = text.replace("  fmt         Format files in place\n", "");
         let commands = crate::modules::commands::discovery();
         // A library command owns its name, so the core line would list it twice.
         if commands.iter().any(|c| c["command"] == "ide") {

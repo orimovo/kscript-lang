@@ -85,7 +85,7 @@ KS_EXPOSE	Model is not exposed	A route handler returns only an exposed model, or
 KS_FAST_UNAVAILABLE	Fast build is not available	The --fast build path is included only in the developer CLI.	Install the developer CLI, or build without --fast.
 KS_FIELD	Missing or invalid field	A value of a refined type must provide every required field and no unknown fields.	Add the missing field, or mark it optional in the type declaration.
 KS_FILE_MISSING	No such file or folder	Nothing in the granted folder has this name.	Check the name. For a file that may be missing use readTextOrNull or exists of kscript/io.
-KS_FMT_ENVIRONMENT	Formatter is not available in this environment	The formatter is a developer tool and is disabled in prod.	Run kscript fmt with --env dev, local or ci.
+KS_FMT_ENVIRONMENT	Formatter is not available in this environment	The formatter is a developer tool and is disabled in prod.	Run kscript fmt without --env prod.
 KS_FMT_OMITTED	Formatter library is omitted	The fmt command needs the kscript/fmt library, and the current library selection excludes it.	Remove kscript/fmt from the omitted libraries, or add it with kscript lib add kscript/fmt.
 KS_FMT_UNAVAILABLE	Formatter not installed	Formatting needs the separate kscript-fmt executable built with the fmt feature.	Install the CLI together with kscript-fmt and the fmt feature.
 KS_FOLDER	Invalid library folder mapping	Library folders must be declared by an imported library and stay inside the project root.	Fix the paths entry in kscript.json to name a folder an imported library declares, inside the project.
