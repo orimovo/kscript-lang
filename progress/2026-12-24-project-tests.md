@@ -32,4 +32,4 @@ Unreleased. Security-relevant: how a project's folder and lock are found, rights
 
 Checks: `cargo test --features host,ide,fast-build --test it -- test_ project_locks:: project_root:: packages:: lsp::`. The same with a real service program: tables made in one test file are gone in the next, and the app of the project reads what the test stored.
 
-An independent review followed on the same day. It found and fixed eight problems, each with a test: [findings](../SCRATCHPAD.md).
+An independent review followed on the same day. It found and fixed ten problems, each with a test: [findings](../SCRATCHPAD.md).

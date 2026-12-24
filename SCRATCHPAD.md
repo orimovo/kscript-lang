@@ -494,6 +494,8 @@ Reproduce with `cargo test --locked --features host,ide,fast-build --test it -- 
 | A project further down with a missing package stopped `kscript lock --tests` | `project_locks::tests::a_project_further_down_does_not_stop_the_lock_of_the_tests` |
 | The tests of a package ran with the rights of the run when `kscript.json` spelled its folder in another letter case (macOS, Windows) | `test_grants::the_tests_of_a_package_get_no_rights_from_a_run_of_the_project` |
 | Another letter case of a program's name made a second list in the lock | `project_locks::a_program_is_in_the_lock_once_under_any_spelling` |
+| With a lock in the project, the test or example of a library that imports a package with a right was refused, and the advised command did not help. 0.16.0 ran the example | `project_locks::tests::the_tests_of_a_library_are_locked_by_their_own_file` |
+| Without a main program, the advised `kscript lock` failed with `KS_ENTRY` | `project_locks::a_project_without_a_main_program_is_told_a_command_that_works` |
 | What the app printed was in the report without a bound | `test_app::what_an_app_printed_is_kept_to_the_end_of_it` |
 | Ctrl-C left the data of the tests behind | `test_grants::a_run_that_is_stopped_leaves_no_data` |
 

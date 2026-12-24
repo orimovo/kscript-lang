@@ -294,6 +294,19 @@ impl Lock {
         self.files.extend(found.packages.clone());
     }
 
+    /// Whose command reads every list again, asked for by `list`. `kscript
+    /// lock` alone starts from the main program, so without one it is the
+    /// program that leads the lock, while that is there.
+    fn first<'a>(&'a self, project: &Project, list: List<'a>) -> List<'a> {
+        if project.main().is_some() || self.entry.is_empty() {
+            List::Program("")
+        } else if project.root.join(&self.entry).symlink_metadata().is_ok() {
+            List::Program(&self.entry)
+        } else {
+            list
+        }
+    }
+
     /// Makes a program the one whose own files are listed.
     fn lead(&mut self, program: &str, found: &Reached) {
         self.retain(|name| name.is_some());
@@ -458,7 +471,10 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
     let (project, dev) = (&*modules[0].project, modules[0].dev);
     let path = project.root.join(file_name(dev));
     let program = lock_path(&project.root, &modules[0].path)?;
-    let list = if test {
+    // The tests of a library are not the project's, so its list has nothing
+    // of them. One that needs a review is locked as a program is.
+    let aside = test && project.library;
+    let list = if test && !aside {
         List::Tests
     } else {
         List::Program(&program)
@@ -504,7 +520,7 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
     // `kscript lock` alone rewrites a record that another list relies on.
     let writer = |name: Option<&str>| {
         if main(&lock) || name.is_some_and(|name| lock.shared(name, list)) {
-            List::Program("")
+            lock.first(project, list)
         } else {
             list
         }
@@ -540,6 +556,10 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
             return Err(drift(dev, list, Some((&path, "package-changed")), ""));
         }
     }
+    if aside && demand == Demand::Never {
+        // Its examples can use no right, and are no file to lock.
+        return Ok(data);
+    }
     let refused = |name: Option<&str>| {
         let blocked = name.map(|name| (name, "package-unlisted"));
         Err(drift(dev, writer(name), blocked, ""))
@@ -566,11 +586,11 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
             let gained = format!("{name} gained {}", wider.join(", "));
             let list = if name == APPLICATION && !leads {
                 // Only the program that leads the lock records these.
-                List::Program("")
+                lock.first(project, list)
             } else if base.contains(name) {
                 writer(Some(name))
             } else if main(&lock) {
-                List::Program("")
+                lock.first(project, list)
             } else {
                 list
             };
@@ -584,10 +604,13 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
     let kept = !main(&lock) && (!policy || stale.iter().any(|name| lock.shared(name, list)));
     let unlisted = new.first().map(|name| name.as_str());
     if kept {
-        return Err(drift(dev, List::Program(""), None, ""));
+        return Err(drift(dev, lock.first(project, list), None, ""));
     }
     if mode == Mode::Check || !test && !recorded && is_test_source(&modules[0].path) {
         return refused(unlisted);
+    }
+    if aside {
+        return Ok(data);
     }
     let before = rights(&lock.view(&base));
     let removed: Vec<String> = if recorded {
@@ -619,7 +642,7 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
     lock.record(&found);
     // A read-only checkout leaves the difference as it was found.
     if lock.write(&path).is_err() {
-        return Err(drift(dev, List::Program(""), None, ""));
+        return Err(drift(dev, lock.first(project, list), None, ""));
     }
     if said {
         eprintln!("{notice}");
@@ -756,7 +779,7 @@ fn relock(
                     Some(path) => (path.as_str(), "package-changed"),
                     None => (name.as_str(), "grant-widened"),
                 };
-                return Err(drift(dev, List::Program(""), Some(blocked), ""));
+                return Err(drift(dev, old.first(project, list), Some(blocked), ""));
             }
         }
     }

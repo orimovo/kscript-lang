@@ -124,7 +124,7 @@ impl Project {
     /// The command that a refusal names, as arguments.
     fn advised(fault: &Value) -> Vec<String> {
         let help = fault["help"].as_str().unwrap();
-        let (_, rest) = help.rsplit_once("kscript ").unwrap();
+        let (_, rest) = help.rsplit_once(" kscript ").unwrap();
         rest.split_whitespace().map(str::to_owned).collect()
     }
 
@@ -489,6 +489,40 @@ fn a_missing_lock_is_not_made_by_a_run() {
     assert_eq!(Project::advised(answer.fault()), ["lock"]);
 }
 
+// `kscript lock` alone starts from the main program.
+#[test]
+fn a_project_without_a_main_program_is_told_a_command_that_works() {
+    let p = Project::new();
+    p.write("tool.kscript", &p.text("main.kscript"));
+    fs::remove_file(p.0.join("main.kscript")).unwrap();
+    p.run(&["lock", "tool.kscript"]).ok();
+    p.run(&["lock", "scripts/import.kscript"]).ok();
+    p.write("tool.kscript", DISK);
+    let answer = p.run(&["run", "tool.kscript"]);
+    assert_eq!(answer.fault()["fix"], "grant-widened");
+    p.follow(answer.fault());
+    p.run(&["run", "tool.kscript", "--locked"]).ok();
+    // One that both use is for the first program to accept.
+    p.write("libs/disk/index.kscript", "export fn one(): int => 4\n");
+    for args in [
+        ["run", "scripts/import.kscript"],
+        ["lock", "scripts/import.kscript"],
+    ] {
+        let answer = p.run(&args);
+        assert_eq!(answer.fault()["fix"], "package-changed", "{args:?}");
+        assert_eq!(Project::advised(answer.fault()), ["lock", "tool.kscript"]);
+    }
+    p.run(&["lock", "tool.kscript"]).ok();
+    p.run(&["run", "scripts/import.kscript", "--locked"]).ok();
+    // Without that one, each is told its own.
+    fs::remove_file(p.0.join("tool.kscript")).unwrap();
+    p.write("libs/disk/index.kscript", "export fn one(): int => 5\n");
+    let answer = p.run(&["run", "scripts/import.kscript"]);
+    assert_eq!(answer.fault()["fix"], "package-changed");
+    p.follow(answer.fault());
+    p.run(&["run", "scripts/import.kscript", "--locked"]).ok();
+}
+
 #[test]
 fn a_lock_left_in_a_folder_is_named_and_not_used() {
     let p = Project::new();
@@ -764,6 +798,59 @@ mod tests {
             assert_eq!(answer.code(), "KS_LOCK_DRIFT", "{file}");
         }
         assert_eq!(p.text(DEV), before);
+    }
+
+    // They are the library's own, so `kscript lock --tests` leaves them out.
+    // A command that is advised has to help all the same.
+    #[test]
+    fn the_tests_of_a_library_are_locked_by_their_own_file() {
+        let p = Project::new();
+        let mut manifest: Value = serde_json::from_str(&p.text("kscript.json")).unwrap();
+        manifest["dependencies"]["acme/part"] = json!({"path":"libs/part"});
+        p.write("kscript.json", &manifest.to_string());
+        p.write(
+            "libs/part/kscript.json",
+            &json!({"schemaVersion":1,"name":"acme/part","kind":"library","version":"1.0.0",
+                "exports":{".":"index.kscript"},
+                "dependencies":{"acme/disk":{"shared":true},"acme/other":{"shared":true}}})
+            .to_string(),
+        );
+        p.write(
+            "libs/part/index.kscript",
+            "import \"acme/disk\" as disk\n@example {\n    assert(part.two() == 2)\n}\nexport fn two(): int => 2\n",
+        );
+        p.run(&["lock", "--env", "dev"]).ok();
+        let before = p.text(DEV);
+        // An example has no access to this machine, whatever it imports.
+        p.passed(&["test", "libs/part"]);
+        p.passed(&["test", "libs/part", "--locked"]);
+        assert_eq!(p.text(DEV), before);
+        // A test may use the rights of the run. It is on no list of the project.
+        p.write("libs/part/a.test.kscript", TEST);
+        p.passed(&["test", "libs/part"]);
+        assert_eq!(p.text(DEV), before);
+        let fault = p.refused(&["test", "libs/part/a.test.kscript", "--locked"]);
+        assert_eq!(fault["code"], "KS_LOCK_DRIFT", "{fault}");
+        p.follow(&fault);
+        p.passed(&["test", "libs/part", "--locked"]);
+        let file = "libs/part/b.test.kscript";
+        p.write(
+            file,
+            "import \"acme/disk\" as disk\nfn testThree() { assert(disk.one() == 3) }\n",
+        );
+        let fault = p.refused(&["test", file]);
+        assert_eq!(fault["fix"], "grant-widened", "{fault}");
+        p.follow(&fault);
+        // The project's own commands keep it.
+        for args in [&["lock", "--env", "dev"][..], &["lock", "--tests"]] {
+            p.run(args).ok();
+            p.passed(&["test", "libs/part", "--locked"]);
+        }
+        fs::remove_file(p.0.join(DEV)).unwrap();
+        let fault = p.refused(&["test", file]);
+        assert_eq!(fault["code"], "KS_LOCK_MISSING", "{fault}");
+        p.follow(&fault);
+        p.passed(&["test", file, "--locked"]);
     }
 
     #[test]

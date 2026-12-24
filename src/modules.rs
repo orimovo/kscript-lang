@@ -38,7 +38,6 @@ pub(crate) struct Project {
     dev: Vec<String>,
     /// The program is a test of a library, and the project is the one around
     /// that library. Such a test sees nothing else of it.
-    #[cfg(all(feature = "host", feature = "testing"))]
     pub(crate) library: bool,
 }
 
@@ -49,7 +48,6 @@ impl Project {
             root: app.root.clone(),
             main: app.main.clone(),
             dev: labelled.map(|(name, _)| name.clone()).collect(),
-            #[cfg(all(feature = "host", feature = "testing"))]
             library: false,
         }
     }
@@ -1687,7 +1685,6 @@ impl<'a> Graph<'a> {
 
     /// Makes the program a test or an example of `library`, if there is one.
     fn within(&mut self, library: Option<PathBuf>) {
-        #[cfg(all(feature = "host", feature = "testing"))]
         if library.is_some() {
             self.project = Rc::new(Project {
                 library: true,
