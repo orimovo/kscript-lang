@@ -3053,9 +3053,10 @@ impl Compiler<'_, '_> {
 
     /// The expression that names a model's value where a handler is bound, and
     /// the module that reads it: `Book` in the declaring module or
-    /// `models.Book()` through an import of it. That is the file of the block
-    /// or the file of the handler, `owner`, which already names the model. It
-    /// must import the model's library, with `bind(self, key: string): Self?`.
+    /// `models.Book()` through an import of it. That is the file of the block,
+    /// the file of the handler, `owner`, or the application's file that
+    /// declares the model. It must import the model's library, with
+    /// `bind(self, key: string): Self?`.
     fn model_binder(
         &self,
         module: usize,
@@ -3092,11 +3093,12 @@ impl Compiler<'_, '_> {
                 .export
                 .then(|| node(E::Call(factory, vec![])))
         };
-        let from = if binds(self.module) && named(self.module).is_some() {
-            self.module
-        } else {
-            owner
-        };
+        // A file of the application that declares a model imports its library,
+        // and all of them share one set of rights.
+        let declaring = self.cx.modules[module].is_local().then_some(module);
+        let files = [self.module, owner].into_iter().chain(declaring);
+        let from = files.filter(|&f| named(f).is_some());
+        let from = from.into_iter().find(|&f| binds(f)).unwrap_or(owner);
         let text = match named(from) {
             Some(model) if binds(from) => return Ok((from, model)),
             None if binds(from) => "Import the module that exports this model",
