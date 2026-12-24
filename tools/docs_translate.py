@@ -511,31 +511,15 @@ def run(args, provider, environ, out=sys.stdout):
     saved = rejected = 0
     refused = set()
     attempts = state["attempts"]
-    for round_number in range(RETRIES + 1):
-        # Only what is still missing, and only what has not used up its resubmission.
-        cache = load_locales(args.locales)
-        _, todo = plan(pieces, langs, cache, denied)
-        pending = {k for items in todo.values() for k in items if attempts.get(k, 0) <= RETRIES}
-        if not pending:
-            break
-        lines, manifest = [], {}
-        for number, (lang, items) in enumerate(chunks(todo, pending)):
-            custom = f"{round_number}-{number}"
-            manifest[custom] = {"lang": lang, "items": [list(x) for x in items]}
-            lines.append(request_line(custom, lang, items))
-        existing = state["batches"].get(str(round_number))
-        if existing and not (isinstance(existing.get("id"), str) and re.fullmatch(r"batch_[A-Za-z0-9]{8,64}", existing["id"])):
-            existing = None
-        if existing and existing["manifest"] == manifest:
-            batch = existing["id"]  # A rerun waits for the batch it already paid for.
-        else:
-            batch = provider.submit(lines)
-            for entry in manifest.values():
-                for k, *_ in entry["items"]:
-                    attempts[k] = attempts.get(k, 0) + 1
-            state["batches"][str(round_number)] = {"id": batch, "manifest": manifest}
+
+    def save_state():
         state_path.parent.mkdir(parents=True, exist_ok=True)
         state_path.write_text(json.dumps(state), encoding="utf-8")
+
+    def collect(entry):
+        """Waits for a submitted batch, writes what passes and marks it read."""
+        nonlocal saved, rejected
+        batch, manifest = entry["id"], entry["manifest"]
         deadline = time.monotonic() + 24 * 3600 + 600
         while True:
             status, _info = provider.status(batch)
@@ -546,8 +530,8 @@ def run(args, provider, environ, out=sys.stdout):
             time.sleep(max(args.poll, 0))
         replies = provider.results(batch) if status in ("completed", "expired", "cancelled") else {}
         by_file = {}
-        for custom, entry in manifest.items():
-            lang, items = entry["lang"], entry["items"]
+        for custom, request in manifest.items():
+            lang, items = request["lang"], request["items"]
             parsed = parse_reply(replies.get(custom) or "", len(items))
             for i, (k, kind, source, group) in enumerate(items):
                 done, _why = acceptable(lang, kind, source, parsed.get(i))
@@ -563,6 +547,40 @@ def run(args, provider, environ, out=sys.stdout):
                 saved += 1
         for (lang, group), entries in sorted(by_file.items()):
             write_locale(args.locales, lang, group, entries)
+        entry["collected"] = True
+        save_state()
+
+    # An earlier run may have stopped while a paid batch was still running. Read it before anything new is sent.
+    for _, entry in sorted(state["batches"].items()):
+        if not (isinstance(entry, dict) and not entry.get("collected") and isinstance(entry.get("manifest"), dict)
+                and isinstance(entry.get("id"), str) and re.fullmatch(r"batch_[A-Za-z0-9]{8,64}", entry["id"])):
+            continue
+        try:
+            collect(entry)
+        except Stop as stop:
+            if str(stop) != "KS_TRANSLATE_HTTP_404":  # Its files were deleted when it was read.
+                raise
+            entry["collected"] = True
+            save_state()
+    for round_number in range(RETRIES + 1):
+        # Only what is still missing, and only what has not used up its resubmission.
+        cache = load_locales(args.locales)
+        _, todo = plan(pieces, langs, cache, denied)
+        pending = {k for items in todo.values() for k in items if attempts.get(k, 0) <= RETRIES}
+        if not pending:
+            break
+        lines, manifest = [], {}
+        for number, (lang, items) in enumerate(chunks(todo, pending)):
+            custom = f"{round_number}-{number}"
+            manifest[custom] = {"lang": lang, "items": [list(x) for x in items]}
+            lines.append(request_line(custom, lang, items))
+        batch = provider.submit(lines)
+        for entry in manifest.values():
+            for k, *_ in entry["items"]:
+                attempts[k] = attempts.get(k, 0) + 1
+        state["batches"][str(round_number)] = {"id": batch, "manifest": manifest}
+        save_state()
+        collect(state["batches"][str(round_number)])
     cache = load_locales(args.locales)
     _, todo = plan(pieces, langs, cache, denied)
     # What the model answered badly on both tries is not paid for again until the model or prompt changes.
