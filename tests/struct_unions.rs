@@ -761,7 +761,7 @@ fn the_formatter_keeps_a_union_on_one_line() {
         let found: Value = serde_json::from_slice(&out.stdout).unwrap();
         found["result"]["formatted"].as_str().unwrap().to_owned()
     };
-    let tidy = "type Pet = Cat | lib.Dog";
+    let tidy = "type Pet = Cat | lib.Dog\n";
     assert_eq!(output("type Pet=Cat|lib.Dog\n"), tidy);
     assert_eq!(output("type Pet =\n    Cat\n    | lib.Dog\n"), tidy);
     assert_eq!(output(tidy), tidy);

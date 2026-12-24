@@ -594,7 +594,7 @@ Use lower camelCase for bindings, constants, labels, enum values, methods and fu
 | Name | Rule | Diagnostic |
 | --- | --- | --- |
 | `type`, `class`, `enum` or `interface` name | Starts with a capital letter, since [`catch`](#exceptions) reads a capitalised word as a type | `KS_NAMING` error |
-| Type name with `_` | PascalCase | `KS_NAMING` warning |
+| Type name with `_`, and the same for a `view`, model or policy name | PascalCase | `KS_NAMING` warning |
 | `let`, `var`, `const`, `for` and `catch` bindings, functions, methods, parameters and enum members | Lower camelCase. `_` alone is allowed | `KS_NAMING` warning |
 | Import aliases, map keys, record and interface fields, named arguments, library block hooks, and enum members written entirely in capitals and digits, such as `GET` or `HTTP2` | External spellings keep their form | None |
 
@@ -2051,6 +2051,7 @@ fn greeting(name: string) => ```html
 | Another result type, such as `string` | The fence's text, unchanged, for templates a library fills in |
 | No typed `view` import | The fence's text, a `string` |
 | `let` lines before the `return`, and the result type `view.Html` | A typed view with [locals](#locals-of-a-view). The type is needed here |
+| A function inside another one, or a function value such as `fn(row) => …` | The same rules. Its slots may also use the names around it |
 | Other statements before the `return`, or a generic function | An ordinary function: the fence is text |
 
 ### Typed views

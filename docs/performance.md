@@ -96,7 +96,7 @@ The last route still requires a linear scan. Host load varied substantially, so 
 
 ## Pull request profiles
 
-Open the **profile** job in [CI](../.github/workflows/ci.yml) for the comparison with the pull request's target commit. The candidate is the proposed merge. A merge group uses its base commit, a direct main push uses the previous tip and a release candidate uses the original main commit. One Linux x64 runner builds both CLIs with the candidate's Rust toolchain, release optimisations and debug line tables. The shipped binaries keep their usual stripping settings.
+Open the **profile** job in [CI](../.github/workflows/ci.yml) for the comparison with the pull request's target commit. The candidate is the proposed merge. A merge group uses its base commit, a direct main push uses the previous tip, a release candidate uses the original main commit and a run by hand uses the commit where the branch left main. One Linux x64 runner builds both CLIs with the candidate's Rust toolchain, release optimisations and debug line tables. The shipped binaries keep their usual stripping settings.
 
 The [profiler](../tools/pr_profile.py) runs `check` and `run` on the same [mixed interpolation](../examples/bench/mixed.kscript) and [validated types](../benchmarks/types/main.kscript) inputs with each binary. It verifies the JSON responses and reconciles the per-function Cachegrind instruction counts with each process total. Missing results, incorrect output, timeouts and incomplete profiles fail the job.
 
@@ -231,6 +231,7 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 | 21 December | Inline field rules and every-field errors (plan step 14 part 1) | 2,548,440 to 2,556,632 (+8,192 bytes; 2,568,920 before trimming) | Rule parsing, the rule substitution, the all-failures walk and `describe` rules. Trimmed two sort instantiations. main had 1,560 bytes spare. | 2,550,000 to 3,000,000 | Approved by the user, 21 December; size review at step 13 before 1.0 |
 | 22 December | Trim: unwind tables and map sorts | 2,966,296 to 2,675,400 (−290,896 bytes) | See [below](#trimming-the-cli-without-slowing-it) | Unchanged | None needed |
 | 23 December | Memory budget | 2,894,928 to 2,917,200 (+22,272; +53,760 before trimming) | The allocator methods are not inlined, and the allocator says how large a freed block is, so thousands of call sites pass one argument less. glibc builds drop unwind tables too | Unchanged | None needed |
+| 24 December | Trim: the crash-trace reader | 2,995,088 to 2,734,400 (−260,688 bytes) | See [below](#trimming-the-cli-without-slowing-it) | Unchanged | None needed |
 
 `cli_bytes` is fixed at 3,000,000 (approved by the user, 21 December). Step PRs do not raise it. Step 13 reviews the size before 1.0: duplicate generic code and a `cargo bloat` pass on musl.
 
@@ -246,6 +247,16 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 23 December: glibc release builds discard `.eh_frame` too, unless they carry debug information (the `profile` job, or `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only` for a profiler). Linux arm64 production CLI with the [memory budget](security.md#memory-budget): 2,626,376 to 2,495,288 bytes.
 
 The runtime that built programs carry follows the same rule since 23 December. It also has the few functions it needs of `libgcc_s` instead of loading it, and decodes the program into lists of their exact size. The peak of the web starter fell from 2,984 to 2,824 KiB on Linux arm64 with glibc. A static `libm` is no option on x86-64: it needs private symbols of glibc.
+
+24 December: musl release builds leave out the standard library's unwinder and its reader of debug information. A trace after a panic was already empty, because the tables it needs are discarded. `meter` answers "no frames" in their place, so the linker drops 205 functions (names without their hash) and none of KScript's own. A local build went from 2,992,152 to 2,728,968 bytes. The panic message, its place and the exit status are the same with `RUST_BACKTRACE` unset, `1` and `full`, in a thread and after a stack overflow. Programs from `build --fast` for musl change in the same way. `--native` programs do not: they unwind, so they keep the unwinder and their trace.
+
+If a later Rust needs another of these functions, the link fails with names that are defined twice. All of those are in the list already, and the missing one is not named. This prints what the standard library uses. Add what the list in [`meter`](../meter/src/lib.rs) lacks:
+
+```sh
+nm -u "$(rustc --print target-libdir --target x86_64-unknown-linux-musl)"/libstd-*.rlib 2>/dev/null | grep -o '_Unwind_[A-Za-z_]*' | sort -u
+```
+
+⚠️ Do not share one `--target-dir` between two worktrees when you compare sizes. Cargo takes the other tree's `kscript-meter` for current.
 
 Use `ordered` for a new map from an iterator of pairs. Both keep the last value of a repeated key.
 
@@ -305,11 +316,11 @@ The 2,093,768 baseline is main at `9d9c8da`. Main `d826163` measures 2,101,448 b
 
 **Local and CI bytes differ.** CI measures with `rustup target add x86_64-unknown-linux-musl && python3 -B tools/performance.py --target x86_64-unknown-linux-musl`, which runs `cargo build --locked --release --target x86_64-unknown-linux-musl --no-default-features` on Ubuntu with the default `cc` linker and reads `target/x86_64-unknown-linux-musl/release/kscript`. Local macOS numbers here set `CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld`, which lays out and garbage-collects sections differently. Observed gaps: CI 2,097,880 vs local 2,093,768 at `9d9c8da` (+4,112), and CI 2,110,168 vs local 2,098,888 at `b8e8fdf` (+11,280). The gap is not constant, so use local figures only to compare two builds. Take the budget number from the CI `performance (x86_64-unknown-linux-musl)` job or a Linux host with `cc`.
 
-**Unwinding audit.** Nothing in `src` calls `catch_unwind`, `resume_unwind` or `set_hook`, and no `.join()` result is checked for a panic. `tests/connect.rs` uses `catch_unwind`, but cargo always builds tests with unwinding. The scoped `--serve` workers in [system.rs](../src/system.rs) ignore a worker's result, so a panic there used to end one worker and now ends the process. Production servers run as standalone images, which already abort; the production CLI has no `serve`.
+**Unwinding audit.** Nothing in `src` calls `resume_unwind` or `set_hook`. Since 22 December [ahead.rs](../src/ahead.rs) calls `catch_unwind` around the work of a helper thread, and [parallel.rs](../src/vm/parallel.rs) checks a `.join()`. Both only help where a panic unwinds: tests, debug builds and `--native` programs. Elsewhere such a panic ends the process like any other. `tests/connect.rs` uses `catch_unwind`, but cargo always builds tests with unwinding. The scoped `--serve` workers in [system.rs](../src/system.rs) ignore a worker's result, so a panic there used to end one worker and now ends the process. Production servers run as standalone images, which already abort; the production CLI has no `serve`.
 
 Native standalone programs are built by `rustc` from emitted source, so the CLI profile does not change them (identical bytes, timings within noise).
 
-⚠️ A panic now aborts the process. Before, a panic in one `--serve` worker thread unwound that thread only. Nothing in `src` calls `catch_unwind`, and standalone programs (`profile.image`) already abort.
+⚠️ A panic now aborts the process. Before, a panic in one `--serve` worker thread unwound that thread only. Standalone programs (`profile.image`) already abort.
 
 Not measured: HTTP requests per second. `hostReceive` runs only on Linux, so the [HTTP benchmark](../benchmarks/http/bench.py) cannot run on this host. Repeat it on Linux before treating request latency as unchanged. The VM `interpolate`, `mixed` and `types` cases exercise the same hot path.
 

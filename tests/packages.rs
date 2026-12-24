@@ -643,3 +643,183 @@ fn stub_and_reformatted_locks_are_not_refreshed() {
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
     }
 }
+
+/// Runs a command on any file of the project. Gives the exit code, the reply
+/// and what it said on stderr.
+fn on(project: &Project, args: &[&str]) -> (Option<i32>, Value, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .current_dir(&project.0)
+        .env_remove("KSCRIPT_ENV")
+        .args(args)
+        .output()
+        .unwrap();
+    (
+        out.status.code(),
+        serde_json::from_slice(&out.stdout).unwrap_or(Value::Null),
+        String::from_utf8(out.stderr).unwrap(),
+    )
+}
+
+/// A project with a lock for `main.kscript` and a second program beside it.
+fn second_program() -> (Project, String) {
+    let project = Project::new();
+    unused_package(&project);
+    fs::write(
+        project.0.join("other.kscript"),
+        "import \"acme/shop\" as shop\necho 'other'",
+    )
+    .unwrap();
+    project.lock();
+    let lock = fs::read_to_string(project.0.join("kscript.lock")).unwrap();
+    (project, lock)
+}
+
+// The lock covers the packages, so a second program may use the ones it lists.
+// It never becomes the lock's program.
+#[test]
+fn a_second_program_uses_the_lock_of_the_first_and_leaves_it_alone() {
+    let (project, lock) = second_program();
+    for command in ["check", "run"] {
+        let (status, data, said) = on(&project, &[command, "other.kscript"]);
+        assert_eq!((status, said.as_str()), (Some(0), ""), "{data}");
+    }
+    // An edit of the shared manifest does not matter to it either.
+    let manifest = project.0.join("kscript.json");
+    let text = fs::read_to_string(&manifest).unwrap();
+    fs::write(&manifest, text.replace("acme/app", "acme/renamed")).unwrap();
+    assert_eq!(on(&project, &["check", "other.kscript"]).0, Some(0));
+    fs::write(&manifest, text).unwrap();
+    let path = project.0.join("kscript.lock");
+    assert_eq!(fs::read_to_string(&path).unwrap(), lock);
+    // `--locked` is no looser: the lock is not this program's.
+    let (_, data, _) = on(&project, &["check", "other.kscript", "--locked"]);
+    assert_eq!(data["diagnostics"][0]["code"], "KS_LOCK_DRIFT");
+    // The fix every refusal names is the main program's lock, not this one's.
+    let help = data["diagnostics"][0]["help"].as_str().unwrap();
+    assert!(!help.contains("other.kscript") && !help.contains("FILE"));
+    #[cfg(feature = "host")]
+    assert_eq!(on(&project, &["lock"]).0, Some(0));
+    assert_eq!(fs::read_to_string(&path).unwrap(), lock);
+    assert_eq!(
+        on(&project, &["check", "main.kscript", "--locked"]).0,
+        Some(0)
+    );
+}
+
+#[test]
+fn a_second_program_never_runs_a_package_the_lock_does_not_list() {
+    for (file, before, after, package, fix) in [
+        (
+            "other.kscript",
+            "echo 'other'",
+            "import \"acme/unused\" as unused",
+            "acme/unused",
+            "package-unlisted",
+        ),
+        (HELPER, "42", "43", HELPER, "package-changed"),
+        (MANIFEST, "1.2.3", "1.2.4", HELPER, "package-changed"),
+    ] {
+        let (project, lock) = second_program();
+        let path = project.0.join(file);
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, text.replace(before, after)).unwrap();
+        for command in ["check", "run"] {
+            let (_, data, _) = on(&project, &[command, "other.kscript"]);
+            let found = &data["diagnostics"][0];
+            assert_eq!(found["code"], "KS_LOCK_DRIFT", "{data}");
+            assert_eq!(found["package"], package, "{data}");
+            assert_eq!(found["fix"], fix, "{data}");
+            assert!(!found["help"].as_str().unwrap().contains("other.kscript"));
+        }
+        let kept = fs::read_to_string(project.0.join("kscript.lock")).unwrap();
+        assert_eq!(kept, lock, "{file}");
+    }
+}
+
+// The same package at another path is not the one that was reviewed, and only
+// a lock this tool wrote for the same environment is a review at all.
+#[test]
+fn a_second_program_needs_a_canonical_lock_of_its_environment() {
+    let (project, lock) = second_program();
+    let path = project.0.join("kscript.lock");
+    let data: Value = serde_json::from_str(&lock).unwrap();
+    let mut unlisted = data.clone();
+    unlisted["files"]
+        .as_object_mut()
+        .unwrap()
+        .remove("main.kscript");
+    let mut dev = data.clone();
+    dev["environment"] = json!("dev");
+    let mut rewired = data.clone();
+    rewired["files"]["shop/index.kscript"]["imports"]["rates"] = json!(HELPER);
+    let mut old = data.clone();
+    old["schemaVersion"] = json!(0);
+    let mut texts = vec!["{}".to_owned(), data.to_string(), format!("{data:#}")];
+    for wrong in [unlisted, dev, rewired, old] {
+        texts.push(format!("{wrong:#}\n"));
+    }
+    for text in texts {
+        fs::write(&path, &text).unwrap();
+        let (_, data, _) = on(&project, &["check", "other.kscript"]);
+        assert_eq!(data["diagnostics"][0]["code"], "KS_LOCK_DRIFT", "{text}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    }
+    fs::write(&path, &lock).unwrap();
+    assert_eq!(on(&project, &["check", "other.kscript"]).0, Some(0));
+}
+
+// The command a refusal advises has to write the lock that refused.
+#[cfg(feature = "host")]
+#[test]
+fn the_advice_for_a_lock_rewrites_that_lock() {
+    for env in ["prod", "dev"] {
+        let (project, _) = second_program();
+        let check = |file: &str| on(&project, &["check", file, "--env", env]).1;
+        let (status, _, _) = on(&project, &["lock", "--env", env]);
+        assert_eq!(status, Some(0));
+        fs::write(project.0.join(HELPER), "export fn value() => 43").unwrap();
+        for file in ["main.kscript", "other.kscript"] {
+            let found = check(file)["diagnostics"][0].clone();
+            assert_eq!(found["fix"], "package-changed", "{found}");
+            let help = found["help"].as_str().unwrap();
+            let (_, rest) = help.split_once("kscript lock").unwrap();
+            let advised: Vec<_> = match rest.trim_start().strip_prefix("--env ") {
+                Some(rest) => vec!["lock", "--env", rest.split(' ').next().unwrap()],
+                None => vec!["lock"],
+            };
+            assert_eq!(on(&project, &advised).0, Some(0), "{advised:?}");
+            assert_eq!(check(file)["diagnostics"], Value::Null, "{env} {file}");
+            fs::write(project.0.join(HELPER), "export fn value() => 42").unwrap();
+        }
+    }
+}
+
+#[cfg(feature = "testing")]
+#[test]
+fn a_test_file_beside_the_main_program_runs_with_its_dev_lock() {
+    let (project, _) = second_program();
+    fs::write(
+        project.0.join("shop.test.kscript"),
+        "import \"acme/shop\" as shop\nfn testOne() { assert(1 == 1) }",
+    )
+    .unwrap();
+    // An example is a program of its own too.
+    fs::write(
+        project.0.join("sum.kscript"),
+        "@example {\n    assert(app.next(1) == 2)\n}\nexport fn next(n: int): int => n + 1\n",
+    )
+    .unwrap();
+    let (status, _, _) = on(&project, &["lock", "main.kscript", "--env", "dev"]);
+    assert_eq!(status, Some(0));
+    let path = project.0.join("kscript.dev.lock");
+    let lock = fs::read_to_string(&path).unwrap();
+    let (status, data, _) = on(&project, &["test"]);
+    assert_eq!(status, Some(0), "{data}");
+    assert_eq!(data["result"]["failed"], 0, "{data}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), lock);
+    // A changed package still stops them.
+    let helper = project.0.join(HELPER);
+    fs::write(&helper, "export fn value() => 43").unwrap();
+    assert_ne!(on(&project, &["test"]).0, Some(0));
+    assert_eq!(fs::read_to_string(&path).unwrap(), lock);
+}

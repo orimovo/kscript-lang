@@ -19,6 +19,28 @@ Observation and reproduction command
 Evidence, remaining checks and next owner
 ```
 
+### LOCKS-1 · Second program and failed add · Reviewed, other platforms owed
+
+24 December · Compiler maintainers · `fix/everyday-bugs`. Files: `src/modules.rs` (`lock_covers`, `rights`), `src/commands.rs` (`Made`), `src/main.rs` (`managed_site`).
+
+| Change to review | Rule it must keep |
+| --- | --- |
+| Without `--locked`, another file in the folder runs on the main program's lock | Same package bytes, versions, paths, imports and grants as the lock. An unlisted package is refused and the lock is never written |
+| A failed `kscript lib add` deletes what it copied | Only paths that command created. A folder that is not empty stays |
+
+Reproduce with `cargo test --locked --features host,ide,fast-build --test it -- packages:: package_authority:: commands::`. Linux and Windows are untested.
+
+Independent review, 24 December, on macOS. No way past the lock was found.
+
+| Checked | How | Result |
+| --- | --- | --- |
+| Changed bytes, version, manifest, path or import. Grants added, removed or swapped. Links, renamed files, edited locks, `--locked`, dev locks, standalone builds | Run | Refused, or covered where the rules say so. A second program never wrote the lock |
+| Failed adds with existing folders, links in their place and read-only folders | Run | Nothing of the user's was removed or followed |
+| 60 adds stopped with Ctrl+C | Run | The next add worked. Some left a hidden `libraries/.add-PID` folder, as before this change. Open |
+| A project that lost two library folders | Run | Each add removed its own copy again. Fixed: `commands::lost_library_folders_come_back_one_add_at_a_time` |
+| Advice for a dev lock | Run | It named the command for the other lock. Fixed: `packages::the_advice_for_a_lock_rewrites_that_lock` |
+| `managed_site`, `src/agents.rs`, `src/debug.rs` | Read only | Agents still require an exact lock |
+
 ### PLAN-1 · Record construction and projection · Open
 
 19 December · Compiler and library maintainers · base `9faf20f`. The [language plan](plans/plan-language.md) owns proposed semantics. On the development CLI save each case separately as `main.kscript` and run `kscript main.kscript`.
@@ -405,4 +427,12 @@ Pre-existing on `main` (6db49c78), not from this change: `a_run_is_charged_for_w
 | The library joins the document as text in the module that owns `Html` | `page` in `kscript/view`, `tests/view_page.py` in kscript-libraries |
 | `head` and `body` cannot end early, repeat or sit in a branch | `document` in `src/views.rs`, `a_page_is_the_whole_view_and_its_parts_come_once` |
 | Only the library's own type reaches `page` | `Markup::Page` in `src/compiler/markup.rs`, `the_value_of_a_page_is_the_librarys_page` |
-| `let` lines before the fence give no other way to make `Html` | `lower_fence_function` in `src/modules.rs`, `let_lines_before_the_fence_are_locals_of_the_view` |
+| `let` lines before the fence give no other way to make `Html` | `Fences` in `src/modules.rs`, `let_lines_before_the_fence_are_locals_of_the_view` |
+
+### CI-BYPASS-1 · Merge gate · Open
+
+24 December · CI reviewer · base `caaa27ed` on `ci/branch-tests`. No file can fix this: it is a repository setting.
+
+Four of the last 66 merged PRs reached main outside the queue, merged by hand with admin rights: #298, #299 and #300 before their CI run ended (their `ci-ok` then reported cancelled), and #305 behind main. Reproduce: compare `gh api repos/orimovo/kscript-lang/pulls/N --jq .merged_by.login,.merged_at` with `gh api repos/orimovo/kscript-lang/commits/HEAD_SHA/check-runs?check_name=ci-ok`.
+
+Next owner: the repository owner decides whether agents may merge with `--admin`. The 62 merges by Mergify match the tree that was tested.
