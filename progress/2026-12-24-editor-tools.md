@@ -115,6 +115,7 @@ By an agent that wrote none of it, on `6aea26f1`. Each test failed before its fi
 | A wrong `throw` in `if a == null { throw totl }` also reported `a` as null after it | Only the first is listed | `what_follows_from_a_mistake_is_not_listed` |
 | The editor checked every key by itself. With 2,000 lines and 200 mistakes one check takes 4.5 seconds in an optimised build, so typing ran far ahead | Keys that came during a check are checked together | `keys_typed_during_a_check_are_checked_once` |
 | The new text was readable by others for a moment, also for a file of mode 600 | Only its owner reads it until it has its rights | Read only |
+| A test paused before the first call and failed on a fast runner | It pauses again until it is inside | `a_loop_without_statements_pauses_and_a_client_that_leaves_ends_it` |
 | Rows 14-047 and 14-058 said Works | Partly | |
 
 | Tried without a fault | How |

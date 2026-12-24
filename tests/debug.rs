@@ -1148,9 +1148,14 @@ echo total(orders, 3, null)
         );
         client.launch(false);
         client.go();
-        client.request("pause", json!({"threadId":1}));
-        assert_eq!(client.stack("pause")[0]["name"], "spin");
-        client.on();
+        // The first pause can come before the first call.
+        let inside = (0..100).any(|_| {
+            client.request("pause", json!({"threadId":1}));
+            let frames = client.stack("pause");
+            client.on();
+            frames[0]["name"] == "spin"
+        });
+        assert!(inside);
         drop(client.child.stdin.take());
         assert!(client.child.wait().unwrap().success());
     }
