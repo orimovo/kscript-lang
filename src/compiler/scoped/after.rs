@@ -266,7 +266,7 @@ impl Compiler<'_, '_> {
         // is the sign-in page.
         let own = c.handler.is_some_and(|own| {
             let mut all = vec![];
-            self.sent_to(c, c.tree, c.home, &mut all);
+            self.sent_to(c.tree, c.home, &mut all);
             let itself = || {
                 look(&Wanted {
                     function: own,
@@ -364,13 +364,7 @@ impl Compiler<'_, '_> {
     }
 
     /// Every function that a `to:` names.
-    fn sent_to(
-        &self,
-        c: &Contract,
-        children: &[Child],
-        module: usize,
-        all: &mut Vec<(usize, usize)>,
-    ) {
+    fn sent_to(&self, children: &[Child], module: usize, all: &mut Vec<(usize, usize)>) {
         for child in children {
             let module = match child.args.first().map(|a| &a.value.kind) {
                 Some(E::Int(m)) if child.name == APP_MODULE => *m as usize,
@@ -382,7 +376,7 @@ impl Compiler<'_, '_> {
                     all.extend(self.declared_in(module, &arg.value));
                 }
             }
-            self.sent_to(c, &Self::nested(child), module, all);
+            self.sent_to(&Self::nested(child), module, all);
         }
     }
 }
