@@ -28,9 +28,9 @@ pub(crate) use builders::compile_builder;
 mod exceptions;
 #[cfg(feature = "host")]
 mod settings;
-#[cfg(feature = "host")]
-#[cfg(feature = "ide")]
+#[cfg(all(feature = "host", feature = "ide"))]
 pub(crate) use settings::settings_plan;
+#[cfg(feature = "host")]
 pub(crate) use settings::{is_settings, settings_lock, settings_report};
 mod exposure;
 #[cfg(feature = "lsp")]
