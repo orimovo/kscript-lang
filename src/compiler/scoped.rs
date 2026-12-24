@@ -4,6 +4,8 @@ use super::*;
 use crate::syntax::{Child, FIELD_TYPE};
 #[cfg(feature = "host")]
 mod inject;
+#[cfg(feature = "host")]
+mod refused;
 
 pub(crate) fn scope_member(name: &str, prefix: &str) -> Option<String> {
     let suffix = name.strip_prefix(prefix)?;
@@ -134,6 +136,9 @@ struct Contract<'a> {
     // The record the block declares through its name, which a method hook's
     // `Self` parameter stands for.
     record: Option<String>,
+    // `->refused(page)` of the current leaf.
+    #[cfg(feature = "host")]
+    page: Option<refused::Page>,
 }
 
 #[derive(Clone, Copy)]
@@ -343,6 +348,8 @@ impl Compiler<'_, '_> {
             paths: vec![],
             keyed: None,
             leaf: None,
+            #[cfg(feature = "host")]
+            page: None,
             record: args
                 .first()
                 .and_then(|arg| arg.implicit_name())
@@ -1179,7 +1186,17 @@ impl Compiler<'_, '_> {
                 .collect::<Option<Vec<_>>>()
                 .map(|p| p.concat())
         });
-        for (name, record) in self.guard_models(&checks, &modules, lead) {
+        #[cfg_attr(not(feature = "host"), allow(unused_mut))]
+        let mut binding = (checks.clone(), modules.clone());
+        #[cfg(feature = "host")]
+        if selection {
+            c.page = self.refused_page(c, child, reference)?;
+            if let Some(page) = &mut c.page {
+                binding.0.push(self.reserve_page(page)?);
+                binding.1.push(self.module);
+            }
+        }
+        for (name, record) in self.guard_models(&binding.0, &binding.1, lead) {
             let slot = self.slot()?;
             c.shared.push((name, record, slot));
         }
@@ -1213,6 +1230,10 @@ impl Compiler<'_, '_> {
                     ));
                 }
                 self.lazy_guard(c, hook, &check.value, rest)?;
+                continue;
+            }
+            #[cfg(feature = "host")]
+            if c.page.is_some() && self.shows_again(c, m) {
                 continue;
             }
             let id =
@@ -1323,9 +1344,13 @@ impl Compiler<'_, '_> {
             if first < self.body.slots {
                 self.emit(Op::Clear(first, self.body.slots));
             }
+            #[cfg(feature = "host")]
+            self.thrown_validation(c, s);
             self.emit(Op::Call(fail, s.two));
             c.exits.push(self.emit(Op::Jump(0)));
         }
+        #[cfg(feature = "host")]
+        self.page_tail(c, s)?;
         self.patch(next);
         self.clear_from(base);
         self.live = base;

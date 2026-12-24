@@ -416,3 +416,301 @@ echo post(base()->merge({extra: "1"}))
         ]
     );
 }
+
+const HTTP: &str = "export interface Request { path: string, token: string }\n";
+
+const AUTH: &str = r#"import './http.kscript' as http
+export interface User { name: string }
+export fn provide(request: http.Request): User? {
+    echo "provide"
+    return request.token == "" ? null : {name: request.token}
+}
+"#;
+
+/// A block library with the hooks of a form. It says which hook answered.
+const ROUTES: &str = r#"import './http.kscript' as http
+export interface State { path: string, url: string, token: string, sent: map?, json: map?, browser: bool, denied: int }
+export interface Form { values: map?, shown: map, errors: list }
+export fn block(url: string, sent: map? = null, json: map? = null, token: string = "", browser: bool = true): State {
+    return {path: "", url: url, token: token, sent: sent, json: json, browser: browser, denied: 0}
+}
+export fn post(self: State, path: string): State => {path: path, url: self.url, token: self.token, sent: self.sent, json: self.json, browser: self.browser, denied: self.denied}
+fn split(path: string): list => path->split("/")
+export fn matches(self: State): bool => self.denied == 0 and split(self.path)[1] == split(self.url)[1] and split(self.path).length == split(self.url).length
+export fn request(self: State): http.Request => {path: self.url, token: self.token}
+export fn form(self: State): map? => self.sent
+export fn input(self: State): map? => self.json
+export fn param(self: State, name: string): string? => pathParam(self, name)
+export fn pathParam(self: State, name: string): string? {
+    let names = split(self.path)
+    for at in 0..names.length { if names[at] == ":" + name { return split(self.url)[at] } }
+    return null
+}
+export fn guardUse(self: State, allowed: bool): State {
+    if allowed or not matches(self) => return self
+    return {path: self.path, url: self.url, token: self.token, sent: self.sent, json: self.json, browser: self.browser, denied: 403}
+}
+export fn reject(self: State, name: string): string => "reject " + name
+export fn unauthorized(self: State, name: string): string => "401 " + name
+fn told(err: map): string {
+    let each = err.errors->map(fn(e) => "{e.path}:{e.code}:{e.expected}")->join(" ")
+    return each + " | " + err.showable->join(",")
+}
+export fn invalid(self: State, err: map): string => "422 " + told(err)
+export fn refusal(self: State, err: map?): Form? {
+    if not self.browser => return null
+    if err == null => return {values: null, shown: {}, errors: []}
+    var shown = {}
+    let sent = self.sent ?? self.json ?? {}
+    for name in err.showable { if sent->has(name) { shown = shown->set(name, sent[name]) } }
+    return {values: null, shown: shown, errors: err.errors}
+}
+export fn handle(self: State, value: string): string => value
+export fn handleHtml(self: State, value: string): string => "html " + value
+export fn handleRefused(self: State, form: Form, page: string): string => "again " + page
+export fn finish(self: State): string => self.denied > 0 ? "denied {self.denied}" : "miss"
+export fn fail(self: State, err: map): string => "fail " + err.type
+"#;
+
+const VIEW: &str = r#"export sealed type Html with [string] {}
+export fn escapeValue(value: any): string => "{value}"->replace("<", "&lt;")
+export fn escapeUrl(value: any, attribute: string, next: string): string => "{value}"
+export fn escapePath(value: any): string => "{value}"
+"#;
+
+const APP: &str = r#"import './http.kscript' as http
+import './auth.kscript' as auth
+import './routes.kscript' as routes
+import './view.kscript' as view
+struct NewBook { title: string with { min: 2 }, pages: int, tags: list<string>, password?: hidden string }
+view Page(form: routes.Form, by: string) {
+    ```html
+<p>{by} {form.shown->toJson()} {form.errors->map(fn(e) => "{e.path}:{e.code}")->join(" ")}</p>
+    ```
+}
+fn store(input: NewBook): string {
+    if input.title == "Taken" => throw {type: "Validation", message: "x", showable: ["password"], errors: [{code: "", path: "title", expected: "", message: "Taken"}]}
+    if input.title == "Bare" => throw Validation "x"
+    if input.title == "Other" => throw Other "x"
+    return "{input.title} {input.pages} {input.tags}"
+}
+fn page(form: routes.Form): view.Html => Page(form, "-")
+fn broken(form: routes.Form): view.Html {
+    throw {type: "Validation", message: "x", errors: []}
+}
+fn owned(user: auth.User, id: int, input: NewBook): string => user.name + " " + store(input) + " {id}"
+fn ownPage(form: routes.Form, request: http.Request, id: int, user: auth.User): view.Html => Page(form, "{user.name} {request.path} {id}")
+fn known(user: auth.User): bool => user.name != "eve"
+"#;
+
+fn application() -> Project {
+    let p = Project::new();
+    p.put("http.kscript", HTTP);
+    p.put("auth.kscript", AUTH);
+    p.put("routes.kscript", ROUTES);
+    p.put("view.kscript", VIEW);
+    p
+}
+
+#[test]
+fn a_typed_handler_reads_a_form_by_type_and_json_strictly() {
+    let p = application();
+    let source = format!(
+        r#"{APP}
+fn sent(form: map): string => routes("/books", sent: form, browser: false) {{ post("/books", store) }}
+fn json(body: map): string => routes("/books", json: body, browser: false) {{ post("/books", store) }}
+echo sent({{title: "Dune", pages: "412", tags: "a"}})
+echo sent({{title: "Dune", pages: "412"}})
+echo sent({{title: "D", pages: "4.0", tags: ["a"], password: "p"}})
+echo json({{title: "Dune", pages: 412, tags: ["a"]}})
+echo json({{title: "Dune", pages: "412", tags: "a"}})
+echo json({{title: "Dune", pages: 412}})
+echo routes("/books") {{ post("/books", store) }}
+"#
+    );
+    assert_eq!(
+        p.lines(&source),
+        [
+            "Dune 412 [a]",
+            "Dune 412 []",
+            "422 pages:KS_TYPE:int title:KS_REFINEMENT:string | pages,tags,title",
+            "Dune 412 [a]",
+            "422 pages:KS_TYPE:int tags:KS_TYPE:list<string> | pages,tags,title",
+            "422 tags:KS_FIELD:list<string> | pages,tags,title",
+            "reject body",
+        ]
+    );
+}
+
+#[test]
+fn a_refused_form_is_shown_by_the_applications_page() {
+    let p = application();
+    let source = format!(
+        r#"{APP}
+fn sent(form: map?, browser: bool = true): string => routes("/books", sent: form, browser: browser) {{ post("/books", store)->refused(page) }}
+fn json(body: map): string => routes("/books", json: body) {{ post("/books", store)->refused(page) }}
+echo sent({{title: "Dune", pages: "412"}})
+echo sent({{title: "<", pages: "x", tags: "a", password: "secret"}})
+echo sent({{title: "Taken", pages: "1", password: "secret"}})
+echo sent({{title: "Bare", pages: "1"}})
+echo sent({{title: "Other", pages: "1"}})
+echo sent(null)
+echo sent({{title: "D", pages: "1"}}, false)
+echo sent({{title: "Taken", pages: "1"}}, false)
+echo sent(null, false)
+echo json({{title: "Dune", pages: "1", tags: []}})
+echo routes("/books", sent: {{title: "D", pages: "1"}}) {{ post("/books", store)->refused(broken) }}
+echo routes("/books", sent: {{title: "D", pages: "1"}}) {{ post("/books", store)->refused(broken)->use(fn() => false) }}
+echo routes("/none") {{ post("/books", store)->refused(page) }}
+"#
+    );
+    let lines = p.lines(&source);
+    let again = |shown: &str, errors: &str| format!("again <p>- {shown} {errors}</p>");
+    assert_eq!(lines[0], "Dune 412 []");
+    // The hidden field is never shown, and neither is it when a handler says so.
+    assert_eq!(
+        lines[1],
+        again(
+            r#"{"pages":"x","tags":"a","title":"&lt;"}"#,
+            "pages:KS_TYPE title:KS_REFINEMENT"
+        )
+    );
+    assert_eq!(
+        lines[2],
+        again(r#"{"pages":"1","title":"Taken"}"#, "title:")
+    );
+    // Without a list of fields the failure is answered as before.
+    assert_eq!(lines[3], "fail Validation");
+    assert_eq!(lines[4], "fail Other");
+    assert_eq!(lines[5], again("{}", ""));
+    // A client that is no browser gets the answer of a route without a page.
+    assert!(lines[6].starts_with("422 title:KS_REFINEMENT:string |"));
+    assert_eq!(lines[7], "fail Validation");
+    assert_eq!(lines[8], "reject body");
+    assert_eq!(
+        lines[9],
+        again(r#"{"pages":"1","tags":[],"title":"Dune"}"#, "pages:KS_TYPE")
+    );
+    // A page that fails is not shown a second time.
+    assert_eq!(lines[10], "fail Validation");
+    assert_eq!(lines[11], "denied 403");
+    assert_eq!(lines[12], "miss");
+}
+
+#[test]
+fn the_page_takes_what_a_guard_takes_and_asks_once() {
+    let p = application();
+    let route = r#"post("/books/:id", owned)->use(known)->refused(ownPage)"#;
+    let source = format!(
+        r#"{APP}
+fn sent(url: string, token: string, form: map): string => routes(url, sent: form, token: token) {{ {route} }}
+echo sent("/books/7", "ann", {{title: "Dune", pages: "1"}})
+echo sent("/books/7", "ann", {{title: "D", pages: "1"}})
+echo sent("/books/7", "eve", {{title: "D", pages: "1"}})
+echo sent("/books/x", "ann", {{title: "D", pages: "1"}})
+echo sent("/books/7", "", {{title: "D", pages: "1"}})
+"#
+    );
+    assert_eq!(
+        p.lines(&source),
+        [
+            "provide",
+            "ann Dune 1 [] 7",
+            "provide",
+            r#"again <p>ann /books/7 7 {"pages":"1","title":"D"} title:KS_REFINEMENT</p>"#,
+            "provide",
+            "denied 403",
+            "provide",
+            "reject id",
+            "provide",
+            "401 user",
+        ]
+    );
+}
+
+#[test]
+fn a_page_that_cannot_answer_is_refused_where_it_is_named() {
+    let p = application();
+    let app = |more: &str, route: &str| {
+        format!("{APP}{more}\necho routes(\"/books\") {{\n    {route}\n}}\n")
+    };
+    let leaf = |modifiers: &str| format!("post(\"/books\", store){modifiers}");
+    for (more, route, code, at) in [
+        (
+            "",
+            leaf("->refused(page)->refused(ownPage)"),
+            "KS_DUPLICATE",
+            "refused",
+        ),
+        ("", leaf("->refused()"), "KS_MISSING", "refused"),
+        ("", leaf("->refused(page: page)"), "KS_LABEL", "page: page"),
+        ("", leaf("->refused(page, page)"), "KS_ARGUMENT", "page"),
+        (
+            "fn two(form: routes.Form, input: NewBook): view.Html => Page(form, \"\")",
+            leaf("->refused(two)"),
+            "KS_ROUTE_PARAM",
+            "two",
+        ),
+        (
+            "fn none(request: http.Request): view.Html => page({values: null, shown: {}, errors: []})",
+            leaf("->refused(none)"),
+            "KS_SIGNATURE",
+            "none",
+        ),
+        (
+            "fn text(form: routes.Form): string => \"<b>\"",
+            leaf("->refused(text)"),
+            "KS_SIGNATURE",
+            "text",
+        ),
+        (
+            "fn maybe(form: routes.Form): view.Html? => null",
+            leaf("->refused(maybe)"),
+            "KS_SIGNATURE",
+            "maybe",
+        ),
+        (
+            "fn keyed(form: routes.Form, id: int): view.Html => page(form)",
+            leaf("->refused(keyed)"),
+            "KS_ROUTE_PARAM",
+            "keyed",
+        ),
+        (
+            "fn bodiless(request: http.Request): string => \"x\"",
+            "post(\"/books\", bodiless)->refused(page)".into(),
+            "KS_ROUTE_PARAM",
+            "refused",
+        ),
+        (
+            "",
+            "post(\"/books\")->refused(page) { return \"x\" }".into(),
+            "KS_ROUTE_PARAM",
+            "refused",
+        ),
+    ] {
+        p.refuses(&app(more, &route), code, at);
+    }
+    // The library must have both hooks, with the shapes the compiler calls.
+    let source = app("", &leaf("->refused(page)"));
+    for (from, to) in [
+        ("export fn refusal(", "fn refusal("),
+        ("export fn handleRefused(", "fn handleRefused("),
+        (
+            "refusal(self: State, err: map?): Form?",
+            "refusal(self: State, err: map): Form?",
+        ),
+        (
+            "handleRefused(self: State, form: Form,",
+            "handleRefused(self: State, form: map,",
+        ),
+    ] {
+        assert!(ROUTES.contains(from));
+        p.put("routes.kscript", &ROUTES.replace(from, to));
+        p.refuses(&source, "KS_SIGNATURE", "refused");
+    }
+    p.put(
+        "routes.kscript",
+        &ROUTES.replace("export fn form(self: State): map?", "export fn form(self: State): map"),
+    );
+    p.refuses(&source, "KS_SIGNATURE", "store");
+}

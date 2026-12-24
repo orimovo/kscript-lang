@@ -135,6 +135,7 @@ impl Compiler<'_, '_> {
         first: usize,
         hook: usize,
         name: &str,
+        page: bool,
     ) -> Result<()> {
         self.deferred_policy(c, self.at)?;
         if s.guarded {
@@ -144,6 +145,11 @@ impl Compiler<'_, '_> {
             self.emit(Op::Load(s.slot));
         }
         self.clear_from(first);
+        if page && c.page.is_some() {
+            self.emit(Op::Null);
+            self.show_again(c, s.slot, s.two);
+            self.emit(Op::Pop);
+        }
         let key = self.key(name);
         self.emit(Op::String(key));
         self.emit(Op::Call(hook, s.two));
@@ -312,7 +318,7 @@ impl Compiler<'_, '_> {
         if nullable {
             self.emit(Op::Null);
         } else {
-            self.reject_tail(c, s, first, denied, &p.name)?;
+            self.reject_tail(c, s, first, denied, &p.name, false)?;
         }
         self.patch(present);
         if let Some(reuse) = reuse {
@@ -325,6 +331,24 @@ impl Compiler<'_, '_> {
         }
         args.push(self.hidden(p));
         Ok(())
+    }
+
+    /// `form(self): map?`: the fields of a posted form, or null for another
+    /// kind of body. A child of the block may have that name too.
+    fn form_hook(&self, c: &Contract) -> Result<Option<usize>> {
+        let named = self.cx.names[c.owner].get("form").copied();
+        let hook = named.filter(|&id| {
+            let f = self.cx.functions[id - 1].1;
+            receiver_hook(c.block, f) && f.result != c.block.result
+        });
+        let Some(id) = hook else {
+            return Ok(None);
+        };
+        self.fixed_hook(c, "form", 1)?;
+        match self.cx.functions[id - 1].1.result.as_deref() {
+            Some("map?") => Ok(Some(id)),
+            _ => Err(err("KS_SIGNATURE", self.at, "Expected form(self): map?")),
+        }
     }
 
     /// A validated request body. Absent or undecodable input rejects. A value
@@ -397,32 +421,58 @@ impl Compiler<'_, '_> {
         {
             return Err(err("KS_SIGNATURE", at, "Invalid block hook"));
         }
+        // A library with this hook tells a form from JSON. A form is read by
+        // the declared types, and JSON as strictly as any other data.
+        let form = self.form_hook(c)?;
         let base = ty.trim_end_matches('?');
         let hidden = format!("#{}", p.name);
         let slot = self.declare(&hidden, base.to_owned(), false)?;
         let errslot = self.declare(&format!("#body:{}", p.name), "map".into(), false)?;
+        self.cx.decodable(base, at)?;
         let guard = self.emit(Op::Guard(0));
+        let filled = form.map(|form| {
+            self.emit(Op::Load(s.slot));
+            self.emit(Op::Call(form, s.one));
+            self.emit(Op::KeepValue(0))
+        });
         self.emit(Op::Load(s.slot));
         self.emit(Op::Call(input, s.one));
         let have = self.emit(Op::KeepValue(0));
         self.emit(Op::Unguard);
-        self.reject_tail(c, s, first, reject, "body")?;
+        self.reject_tail(c, s, first, reject, "body", true)?;
         self.patch(have);
-        self.cx.decodable(base, at)?;
-        // `~` converts decoded request text to the declared field types.
-        let key = self.key(&format!("~{base}"));
-        let boundary = self.emit(Op::Boundary(key));
-        self.spans[boundary] = at;
+        // `&` reads a form and `%` is strict. `~` converts the text of either
+        // for a library that cannot tell them apart.
+        let read = |this: &mut Self, how: char| {
+            let key = this.key(&format!("{how}{base}"));
+            let boundary = this.emit(Op::Boundary(key));
+            this.spans[boundary] = at;
+        };
+        match filled {
+            None => read(self, '~'),
+            Some(filled) => {
+                read(self, '%');
+                let strict = self.emit(Op::Jump(0));
+                self.patch(filled);
+                read(self, '&');
+                self.patch(strict);
+            }
+        }
         self.emit(Op::Unguard);
         let ok = self.emit(Op::Jump(0));
         self.patch(guard);
         self.emit(Op::Store(errslot));
+        if form.is_some() || c.page.is_some() {
+            let names = crate::form::showable(base, &self.cx.program.rules);
+            self.mark_showable(errslot, &names);
+        }
         self.deferred_policy(c, at)?;
         if s.guarded {
             self.emit(Op::Unguard);
         }
         self.emit(Op::Load(errslot));
         self.clear_from(first);
+        self.show_again(c, s.slot, s.two);
         self.emit(Op::Call(invalid, s.two));
         c.exits.push(self.emit(Op::Jump(0)));
         self.patch(ok);
