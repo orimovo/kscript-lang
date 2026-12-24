@@ -3412,6 +3412,84 @@ echo plain";
         c.finish();
     }
 
+    #[test]
+    fn declared_names_and_declaration_words_answer_hover() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let uri = "untitled:hover";
+        let source = "struct User {\n    a: private set int = 0\n}\njson Api for User strict {}\nerror Gone { id: int }\nfn ok(): bool => true\nfn f(): int->can(ok) => 1\ntry { f() } catch Gone as e { echo e }\nlet x = f() catch Gone => 2\nthrow Gone \"m\" { id: x }\n";
+        assert_eq!(c.open(uri, source), json!([]));
+        for (needle, occurrence, length) in [
+            ("struct", 0, 6),
+            ("private", 0, 7),
+            ("set", 0, 3),
+            ("json", 0, 4),
+            ("strict", 0, 6),
+            ("error", 0, 5),
+            ("can", 0, 3),
+            ("User strict", 0, 4),
+            ("Gone as", 0, 4),
+            ("Gone =>", 0, 4),
+            ("Gone \"m", 0, 4),
+        ] {
+            let (line, col) = find(source, needle, occurrence, 1);
+            let hover = c.request("textDocument/hover", point(uri, line, col));
+            assert_eq!(
+                hover["range"],
+                span(line, col - 1, col - 1 + length),
+                "{needle} {hover}"
+            );
+        }
+        // A thrown or caught name leads to its declaration.
+        for needle in ["Gone as", "Gone =>", "Gone \"m"] {
+            let (line, col) = find(source, needle, 0, 1);
+            let found = c.request("textDocument/definition", point(uri, line, col));
+            assert_eq!(found["range"], span(4, 6, 10), "{needle}");
+        }
+        c.finish();
+    }
+
+    #[test]
+    fn a_struct_is_listed_once_in_the_outline() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let uri = "untitled:outline";
+        assert_eq!(c.open(uri, "struct User {\n    id: int\n}\n"), json!([]));
+        let symbols = c.request(
+            "textDocument/documentSymbol",
+            json!({"textDocument":{"uri":uri}}),
+        );
+        assert_eq!(symbols.as_array().unwrap().len(), 1, "{symbols}");
+        let found = c.request("workspace/symbol", json!({"query":"User"}));
+        assert_eq!(found.as_array().unwrap().len(), 1, "{found}");
+        c.finish();
+    }
+
+    #[test]
+    fn a_parallel_field_shows_its_type() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let uri = "untitled:fields";
+        let source = "let r = parallel { a: 1, b: \"x\" }\necho r.a\necho r.b\n";
+        assert_eq!(c.open(uri, source), json!([]));
+        for (line, text) in [(1, "a: int"), (2, "b: string")] {
+            let hover = c.request("textDocument/hover", point(uri, line, 7));
+            assert_eq!(hover["contents"]["value"], text);
+        }
+        let items = c.request("textDocument/completion", point(uri, 1, 7));
+        let details: Vec<_> = items["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["detail"].clone())
+            .collect();
+        assert_eq!(details, [json!("a: int"), json!("b: string")], "{items}");
+        c.finish();
+    }
+
     // A `parallel` result has a type with no declaration behind it.
     #[test]
     fn a_parallel_result_answers_hover_completion_and_methods() {

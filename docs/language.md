@@ -946,7 +946,7 @@ The output is `ab after 3: Issue missing`, then `cd`.
 | Other modules | Write `lib.NotFound` in `throw` and `catch` for an exported error. A private or unknown one is `KS_TYPE` (Unknown or private type), as for a type. The failure's `type` stays `NotFound` |
 | Forged failures | A thrown map that only claims the name is checked where it is caught: a mismatch is a fatal `KS_TYPE` or `KS_FIELD` and no handler runs. Two modules that declare the same error name share one `type`, so catch the one you mean by its qualified name |
 | Enums in a payload | A tagged enum field needs a constructed or decoded variant, so a value that crossed JSON must go through `Enum.decode` before it is thrown |
-| Editor | `describe` lists the declaration with `kind: "error"`, and completion after `e.` offers the payload fields. `throw` and `catch` complete declared error names |
+| Editor | `describe` lists the declaration with `kind: "error"`, and completion after `e.` offers the payload fields. `throw` and `catch` complete declared error names, and `throw Name` completes its unused fields. Hover, definition and rename reach the name after `throw` and `catch` |
 | Not changed | Natives, the host and workers throw `Type`, `Validation` and the library types as before, and fatal codes stay fatal. A payload never appears in a diagnostic |
 
 ### Lists and generic functions

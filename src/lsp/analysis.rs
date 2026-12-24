@@ -183,6 +183,9 @@ pub(super) struct Analysis<'a> {
     pub listed: HashMap<String, Rc<str>>,
     /// Typed route literals and what reads their segments.
     pub routing: super::routes::Routing,
+    /// Hover text for a field of a result with no declaration behind it, such
+    /// as that of `parallel`.
+    pub fields: Vec<(Span, String)>,
 }
 
 pub(crate) fn doc_comment(source: &str, at: usize) -> String {
@@ -274,6 +277,7 @@ impl<'a> Analysis<'a> {
             parent: None,
             listed: HashMap::new(),
             routing: Default::default(),
+            fields: vec![],
         };
         let tree = syntax::parse(source).unwrap_or_else(|_| prefix(source));
         this.declarations(&tree);
@@ -893,6 +897,10 @@ impl<'a> Analysis<'a> {
                 // The struct around a nested one has read its types already.
                 S::Type(_) if nested_name(&s.kind).is_some() => {}
                 S::Type(t) if t.base == "interface" => self.annotations(s.start, s.end),
+                S::Type(t) if t.mapping.is_some() => {
+                    let (_, start, end) = &t.mapping.as_ref().unwrap().target;
+                    self.type_names(*start, *end, true);
+                }
                 // Each struct follows the `=` or a `|`.
                 S::Type(t) if t.base == syntax::UNION => {
                     let text = &self.source[s.start..s.end];
@@ -1013,16 +1021,35 @@ impl<'a> Analysis<'a> {
                             .or_else(|| catch.body.first().map(|s| s.start))
                             .unwrap_or(previous);
                         let last = catch.body.last().map_or(first, |s| s.end);
+                        if catch.kind.is_some() {
+                            self.type_names(catch.kind_at.0, catch.kind_at.1, true);
+                        }
+                        // One declared error gives the binding its fields.
+                        let declared = catch.kind.as_deref().filter(|k| {
+                            self.types
+                                .get(*k)
+                                .is_some_and(|id| self.members.contains_key(id))
+                        });
                         if previous <= first
-                            && let Some(selection) =
-                                name_span(self.source, previous..first, &catch.name)
+                            && let Some(selection) = name_span(
+                                self.source,
+                                if catch.kind.is_some() {
+                                    catch.kind_at.1..first
+                                } else {
+                                    previous..first
+                                },
+                                &catch.name,
+                            )
                         {
                             let id = self.declare(
                                 selection.clone(),
                                 selection,
                                 "variable",
-                                "map",
-                                format!("catch {}", catch.name),
+                                declared.unwrap_or("map"),
+                                declared.map_or_else(
+                                    || format!("catch {}", catch.name),
+                                    |kind| format!("catch {kind} as {}", catch.name),
+                                ),
                             );
                             self.symbols[id].visible = first..last;
                             self.scopes
@@ -1819,6 +1846,39 @@ impl<'a> Analysis<'a> {
         self.links.insert((e.start, e.end), link);
     }
 
+    /// The declared error in `throw Name` or `throw alias.Name`, which the
+    /// parser reads as the `type` of a map.
+    fn thrown_name(&mut self, item: &Expr) {
+        if let E::Map(fields, _) = &item.kind
+            && let Some((key, value)) = fields.first()
+            && key == "type"
+            && let E::Str(name) = &value.kind
+            && name.starts_with(char::is_alphabetic)
+            && self.source.get(value.start..value.end) == Some(name)
+        {
+            self.type_names(value.start, value.end, true);
+        }
+    }
+
+    /// The name in `value catch Name => other`, written between the two.
+    fn catch_kind(&mut self, start: usize, end: usize) {
+        let Some(between) = self.source.get(start..end) else {
+            return;
+        };
+        let mut tokens = syntax::editor_tokens(between)
+            .filter(|(_, t)| !comment(t))
+            .skip_while(|(_, t)| *t != "catch")
+            .skip(1)
+            .take_while(|(_, t)| *t != "=>");
+        let Some((from, first)) = tokens.next() else {
+            return;
+        };
+        let to = tokens
+            .last()
+            .map_or(from + first.len(), |(i, t)| i + t.len());
+        self.type_names(start + from, start + to, true);
+    }
+
     fn expr(&mut self, e: &Expr) -> String {
         let span = e.start..e.end;
         let mut ty = "any".to_owned();
@@ -1859,11 +1919,18 @@ impl<'a> Analysis<'a> {
                     self.expr(fallback);
                 }
             }
-            E::Catch(input, _, fallback) => {
+            E::Catch(input, kind, fallback) => {
                 self.expr(input);
+                if kind.is_some() {
+                    self.catch_kind(input.end, fallback.start);
+                }
                 self.expr(fallback);
             }
-            E::Throw(Some(item)) | E::Unary(_, item) | E::Parallel(item) => {
+            E::Throw(Some(item)) => {
+                self.thrown_name(item);
+                self.expr(item);
+            }
+            E::Unary(_, item) | E::Parallel(item) => {
                 self.expr(item);
             }
             E::Binary(left, _, right) | E::Index(left, right) => {
@@ -2009,6 +2076,10 @@ impl<'a> Analysis<'a> {
                     {
                         self.record(at, id, false);
                         ty = self.symbols[id].ty.clone();
+                    } else if !method && base.starts_with('{') {
+                        if let Some(read) = self.doc.types.values.get(&(e.start, e.end)) {
+                            self.fields.push((at, format!("{name}: {read}")));
+                        }
                     } else {
                         let qualified = format!("{kind}{}{name}", if method { "->" } else { "." });
                         self.builtin.insert(at.start, (at, qualified));
