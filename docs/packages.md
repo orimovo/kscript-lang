@@ -373,7 +373,7 @@ Each simple command uses one self-contained export. Imports, executable hooks an
 { "folders": ["database/migrations"], "commands": { "db": { "program": "command" } } }
 ```
 
-```kscript fragment
+```text
 import "kscript/orm" as orm
 fn files(): list<map> => projectBlocks("migrations")
 fn models(): list<map> => projectBlocks("kscript/orm")
