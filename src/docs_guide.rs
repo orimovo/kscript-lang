@@ -319,7 +319,8 @@ fn errors() -> Vec<Value> {
 
 fn flags() -> Vec<String> {
     let mut found = std::collections::BTreeSet::new();
-    for command in crate::COMMANDS {
+    // `fmt` is a program of its own in the complete build.
+    for command in crate::COMMANDS.iter().chain(&["fmt"]) {
         for word in crate::help::topic(command)
             .unwrap_or("")
             .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))

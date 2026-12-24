@@ -31,11 +31,11 @@ Libraries
 
 Developer tools
   test        Run .test.kscript files
-  fmt         Format a source file
+  fmt         Format files in place
   css         Compile .ks.css and .ks.scss stylesheets
   ide         Install the VS Code extension
   lsp         Start the language server
-  debug       Start the debug adapter
+  debug       Stop, step and look inside a running file
   mcp         Start the Model Context Protocol server
 
 Inspect
@@ -253,7 +253,11 @@ kscript lock --tests."#
             "kscript test [FILE|DIR] [--env dev|local|ci]\n\nDiscover and run .test.kscript files."
         }
         "check" => {
-            "kscript check FILE [--locked]\n\nCheck source and imports without executing the program."
+            r#"kscript check FILE [--fix] [--locked]
+
+List every mistake in a program and its imports without executing it.
+
+--fix      Correct what is certain in the files of the project first"#
         }
         "lock" => {
             r#"kscript lock [FILE] [--env dev|local|ci|prod]
@@ -273,13 +277,44 @@ FILE             This program only
             "kscript css [FILE|DIR]... [--out DIR] [--var name=value]\n\nFill the {$name} slots of .ks.css and .ks.scss files and write the CSS."
         }
         "fmt" => {
-            "kscript fmt FILE --env dev\n\nPrint formatted source without overwriting the file."
+            r#"kscript fmt [--check | --stdout] [FILE or FOLDER ...]
+
+Format files in place, or the whole project without a path.
+
+--check    Write nothing, list the untidy files and exit with 1
+--stdout   Print one file and leave it as it is"#
         }
         "debug" => {
-            "kscript debug --env dev\n\nServe the debug adapter protocol over standard input and output."
+            #[cfg(not(feature = "debug"))]
+            {
+                "kscript debug FILE [WORDS]\n\nRun a file and stop, step and look in the terminal. Needs the developer CLI."
+            }
+            #[cfg(feature = "debug")]
+            r#"kscript debug FILE [WORDS] [--break LINE]... [RIGHTS]
+  kscript debug --env dev [RIGHTS]
+
+With a file, run it and stop at its first statement, or at each --break 12 or
+--break lib/a.kscript:3. Then type what to do:
+
+break 12          Stop at line 12. Also: break lib/a.kscript:3, break 12 if n > 5
+continue          Go on to the next stop
+step, next, out   Go to the next statement: into a function, over it, out of it
+print total       Show a value, or what comes of an expression
+names, where      Show the names here, or the calls that led here
+list              Show the lines around this one
+help, quit
+
+Without a file, serve the debug adapter protocol for an editor. A launch
+request cannot give a right. Name each one here, as for kscript run:
+
+--read, --write, --edit DIR    Files below DIR
+--read-env NAME                An environment variable
+--connect HOST:PORT            One address
+--service, --exec PROGRAM      One program, by its absolute path
+--listen 127.0.0.1:PORT        Web requests from this computer"#
         }
         "lsp" => {
-            "kscript lsp [--workspace DIR] --env dev\n\nServe editor requests over stdio. Use --workspace to index checked scripts and their imports under DIR."
+            "kscript lsp [--workspace DIR]... --env dev\n\nServe editor requests over stdio. Each of up to 8 --workspace folders lets it read the scripts under DIR."
         }
         #[cfg(feature = "mcp")]
         "mcp" => {
@@ -386,7 +421,7 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
     }
     #[cfg(feature = "ide")]
     if name.is_none() {
-        text = text.replace("  fmt         Format a source file\n", "");
+        text = text.replace("  fmt         Format files in place\n", "");
         let commands = crate::modules::commands::discovery();
         // A library command owns its name, so the core line would list it twice.
         if commands.iter().any(|c| c["command"] == "ide") {

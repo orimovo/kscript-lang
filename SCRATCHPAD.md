@@ -741,3 +741,43 @@ Not run: Windows and Linux.
 The production command has 2,361,536 bytes on this Mac with and without this branch.
 
 Left: a server that is killed during a run leaves its folder in the temporary folder, and the script ends after 5 seconds. Not run: Windows and Linux by hand, Cursor, VS Code and Claude Code.
+
+### EDITOR-1 · Folders of a trusted window, and formatting in place · Reviewed, other platforms owed
+
+24 December · Compiler maintainers, branch `feat/editor-tools` here and in kscript-libraries, base `45845f40`. [What changed](progress/2026-12-24-editor-tools.md). Tests: [projects.rs](tests/lsp/protocol/projects.rs), [formatter.rs](tests/formatter.rs), `tests/ide/check.js` in kscript-libraries.
+
+| Rule to review | Where |
+| --- | --- |
+| Only `--workspace DIR`, up to 8 times, lets the server read. No message, setting of a workspace, import, link or event adds a folder | `path`, `readable`, `project`, `refresh` in `src/lsp/workspace.rs`, `stays_inside` in `src/modules/buffers.rs` |
+| An editor check loads through the real loader, with the text of open files in place of the file on disk. It writes nothing, runs nothing and never writes a lock | `check` in `src/lsp/checks.rs`, `Reads` in `src/modules/buffers.rs` |
+| The extension reads a window only when it is trusted, and `kscript.project.auto` counts in user settings only | `folders`, `folderOf` in `project.js` |
+| The client answers one request of the server, which names patterns and no folder | `receive` in `lsp.js`, `watchFiles` in `project.js` |
+| `kscript fmt` never writes through a link, into a library, or over a file that changed since it was read. The new file gets the permissions of the old one | `src/bin/kscript-fmt.rs`, `src/in_place.rs` |
+| `kscript check --fix` writes only edits marked `certain`, only in the project of the program, and never in a pinned library or through a link | `src/mend.rs`, `src/fixes.rs`, each `certain` in `src/` |
+| Mistakes come from compiling a smaller program. Nothing is ever built, locked or run from it | `src/modules/mistakes.rs` |
+
+[Independent review](progress/2026-12-24-editor-tools.md#independent-review), 24 December: no way to more rights or to a file outside the folders. Fixed: a named link to a folder was followed, any named file was rewritten, and each key in a file with many mistakes was checked by itself.
+
+[Second independent review](progress/2026-12-24-editor-tools.md#second-independent-review), 24 December: no write outside the project but through a named link, now refused. Fixed: `kscript fmt` rewrote installed libraries when a `kscript.json` could not be read, and four kinds of edit were called certain and were not.
+
+Not run: Windows, Linux, a real VS Code window, the library tests with this branch.
+
+### EDITOR-2 · Rights and questions of the debugger · Reviewed, other platforms owed
+
+24 December · Compiler maintainers, branch `feat/editor-tools` here and in kscript-libraries. [What changed](progress/2026-12-24-editor-tools.md#the-debugger). Tests: [debug.rs](tests/debug.rs), `debugRights` in `tests/ide/check.js` in kscript-libraries.
+
+| Rule to review | Where |
+| --- | --- |
+| Rights come from the command line of `kscript debug` only. A `launch` with one is refused | `Launch::read`, `rights` in `src/debug.rs`, `configure_debug` in `src/system.rs` |
+| A launch configuration only asks. A person answers in a modal dialog with full paths. A remembered answer fits one folder, program and list of rights | `rights`, `agree`, `prepare` in `debugger.js` |
+| `env` reaches `hostEnv` after its check, and no started program | `given` in `src/system.rs` |
+| A question reaches no host and changes nothing. It calls a function of the program only when no body it can reach acts | `parse`, `pure`, `acts` in `src/compiler/inspect.rs`, `run` in `src/debug/ask.rs`, `function` in `src/runtime.rs` |
+| `kscript debug FILE` is a client of the same server. Its rights are those of the command line | `src/debug/talk.rs`, `script_words` in `src/main.rs` |
+| Nothing hidden is shown, compared or measured, also behind `any` | `tests` in `src/debug/ask.rs`, `variable` in `src/debug/view.rs` |
+| Paused time moves the deadlines and nothing else | `Clocks` in `src/system.rs` |
+| An editor that leaves ends the program, at the latest after two seconds | `give` in `src/debug/wire.rs` |
+| None of it is in the production command | `#[cfg(feature = "debug")]` in `src/vm.rs`, `src/runtime.rs`, `src/system.rs` |
+
+[Independent review](progress/2026-12-24-editor-tools.md#independent-review), 24 December: no question acted or showed a hidden value, and no launch got a right. Fixed: a program that prints outlived an editor that had stopped reading.
+
+[Second independent review](progress/2026-12-24-editor-tools.md#second-independent-review), 24 December: no function called by a question acted, showed a hidden value or changed one. Fixed: a question that threw replaced the error that the program was stopped at.

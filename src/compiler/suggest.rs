@@ -34,6 +34,23 @@ const WORDS: &[(&str, &str)] = &[
     ("uppercase", "upper"),
 ];
 
+/// Those of `WORDS` that mean just the same, so that a tool can write them.
+const SAME: &[&str] = &[
+    "append",
+    "count",
+    "includes",
+    "len",
+    "length",
+    "lowercase",
+    "size",
+    "str",
+    "string",
+    "strip",
+    "toLowerCase",
+    "toUpperCase",
+    "uppercase",
+];
+
 // Source is untrusted and a name can be long.
 pub(super) const LONGEST: usize = 64;
 
@@ -71,6 +88,26 @@ impl Compiler<'_, '_> {
         error["method"] = json!(name);
         error["import"] = json!(from);
         Err(error)
+    }
+
+    #[cold]
+    pub(super) fn unknown_name(&self, name: &str) -> Value {
+        let text = format!("Unknown name {name}");
+        let near = |known: &&String| {
+            !known.contains(['#', '@', '.']) && near_miss(name.as_bytes(), known.as_bytes())
+        };
+        let known = self.scopes.iter().flat_map(|scope| scope.keys());
+        let near = known.filter(near).min().filter(|_| name.len() <= LONGEST);
+        let Some(near) = near else {
+            return err("KS_NAME", self.at, &text);
+        };
+        let text = format!("{text}. Did you mean {near}?");
+        let mut error = err("KS_NAME", self.at, &text);
+        // The place can be the statement around the name.
+        if self.at.1 - self.at.0 == name.len() {
+            error["fix"] = json!(near);
+        }
+        error
     }
 
     /// `value->name(..)` where the type has no such built-in.
@@ -142,6 +179,15 @@ impl Compiler<'_, '_> {
         error["method"] = json!(name);
         error["suggestion"] = json!(suggestion);
         if exact {
+            let takes = || named().any(|m| m.1 == better && m.2 == args.len());
+            let same = SAME.contains(&name.as_str()) && (field || takes());
+            // A comment between the brackets would go with them.
+            let source = &self.cx.modules[self.module].source;
+            let empty = || {
+                let brackets = source.get(*at + name.len()..call.end);
+                brackets.is_some_and(|text| text.split_whitespace().collect::<String>() == "()")
+            };
+            error["certain"] = json!((own || same) && (!field || empty()));
             error["fix"] = json!(better);
         }
         error
@@ -205,6 +251,17 @@ impl Compiler<'_, '_> {
                 let mut error = err("KS_CALL", at, &text);
                 error["suggestion"] = json!(call);
                 if let Some(fix) = fix {
+                    // The brackets hold the value and no comment, and no
+                    // record has a field of this name for something else.
+                    let source = &self.cx.modules[self.module].source;
+                    let written = source.get(at.0..at.1).unwrap_or_default();
+                    let written: String = written.split_whitespace().collect();
+                    let value = fix.strip_suffix(&call).unwrap_or_default();
+                    let mut rules = self.cx.program.rules.iter();
+                    let field = better.strip_prefix('.');
+                    let other = field.is_some_and(|f| rules.any(|r| r.fields.contains_key(f)));
+                    let plain = written == format!("{name}({value})");
+                    error["certain"] = json!(SAME.contains(&name) && plain && !other);
                     error["fix"] = json!(fix);
                 }
                 error

@@ -91,6 +91,7 @@ mod mcp;
 mod mcp_http;
 mod memory;
 mod methods;
+mod mistakes;
 mod model_binding;
 mod model_exposure;
 mod model_filters;

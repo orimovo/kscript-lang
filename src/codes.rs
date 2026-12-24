@@ -55,10 +55,6 @@ pub fn read(file: &str) -> Option<String> {
     Some(text)
 }
 
-fn span(file: &str, start: usize, end: usize) -> Option<Value> {
-    Some(span_in(&read(file)?, start, end))
-}
-
 pub fn span_in(text: &str, start: usize, end: usize) -> Value {
     let (line, column) = position(text, start);
     let (end_line, end_column) = position(text, end.max(start));
@@ -92,10 +88,15 @@ pub fn enrich(error: &mut Value) {
 }
 
 fn locate(target: &mut Value) {
-    if let (Some(file), Some(start)) = (target["file"].as_str(), target["start"].as_u64()) {
+    if let (Some(file), Some(start)) = (target["file"].as_str(), target["start"].as_u64())
+        && let Some(text) = read(file)
+    {
         let end = target["end"].as_u64().unwrap_or(start) as usize;
-        if let Some(found) = span(file, start as usize, end) {
-            target["span"] = found;
+        let edit = crate::fixes::edit(&text, target);
+        target["span"] = span_in(&text, start as usize, end);
+        if let Some(edit) = edit {
+            target["edits"] = json!([edit.json()]);
+            target["certain"] = json!(target["certain"] == true);
         }
     }
 }
@@ -127,7 +128,7 @@ fn snippet(out: &mut String, file: &str, at: &Value) {
 }
 
 /// A path relative to the working directory when it lies beneath it.
-fn shorten(file: &str) -> String {
+pub(crate) fn shorten(file: &str) -> String {
     std::env::current_dir()
         .and_then(|cwd| cwd.canonicalize())
         .ok()

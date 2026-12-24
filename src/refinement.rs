@@ -26,7 +26,7 @@ impl Pat {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Rule {
     pub base: &'static str,
     pub min: Option<i64>,
