@@ -958,6 +958,43 @@ fn listed_alias<'a>(decls: &'a [Stmt], name: &str) -> Option<&'a str> {
 
 type Names = Vec<(String, &'static str)>;
 
+/// The `throw Name` whose payload holds the caret: the error, its import's
+/// alias, the bracket the fields are written in, and whether that is the call
+/// form `throw Name(…)`.
+fn thrown_payload<'a>(tokens: &[&'a str]) -> Option<(&'a str, Option<&'a str>, usize, bool)> {
+    let mut depth = 0usize;
+    let mut open = None;
+    for (at, token) in tokens.iter().enumerate().rev() {
+        match *token {
+            "}" | ")" | "]" => depth += 1,
+            "{" | "(" | "[" if depth > 0 => depth -= 1,
+            "{" | "(" => {
+                open = Some(at);
+                break;
+            }
+            "[" => return None,
+            _ => {}
+        }
+    }
+    let open = open?;
+    let before = &tokens[..open];
+    let throw = before.iter().rposition(|t| *t == "throw")?;
+    let (name, alias, rest) = match &before[throw + 1..] {
+        [alias, ".", name, rest @ ..] => (*name, Some(*alias), rest),
+        [name, rest @ ..] => (*name, None, rest),
+        [] => return None,
+    };
+    let call = tokens[open] == "(";
+    // The call form follows the name. The other follows the message.
+    let fits = if call {
+        rest.is_empty()
+    } else {
+        rest.first().is_some_and(|t| *t != "(")
+            && !rest.iter().any(|t| matches!(*t, "{" | "}" | ";"))
+    };
+    (fits && name.starts_with(char::is_uppercase)).then_some((name, alias, open, call))
+}
+
 // Positions where only a declared name can be written: a mapping, its struct
 // and keys, a `->can` policy and an error after `throw` or `catch`.
 fn declared_names(
@@ -981,6 +1018,9 @@ fn declared_names(
         Error,
         Policy(usize),
         Keys(&'a str, usize),
+        // The payload of `throw Name`: its error, the bracket that holds the
+        // fields, and whether `message` is one of them.
+        Payload(&'a str, Option<&'a str>, usize, bool),
     }
     let want = match head {
         [.., "->", "parseJson", "("] => Want::Mapping,
@@ -993,6 +1033,15 @@ fn declared_names(
                 .iter()
                 .rposition(|t| matches!(*t, "fn" | "{" | "}" | "=>" | "=" | ";"))?;
             (head[open] == "fn").then_some(Want::Policy(open))?
+        }
+        _ if thrown_payload(tokens).is_some() => {
+            let (name, alias, open, call) = thrown_payload(tokens)?;
+            let line = s[..start].trim_end_matches([' ', '\t']);
+            let last = tokens.last();
+            if !(matches!(last, Some(&",")) || open + 1 == tokens.len() || line.ends_with('\n')) {
+                return None;
+            }
+            Want::Payload(name, alias, open, call)
         }
         _ => {
             let open = head.iter().rposition(|t| matches!(*t, "{" | "}"))?;
@@ -1024,6 +1073,20 @@ fn declared_names(
                 .iter()
                 .filter(|(n, _)| rule.access(n) != Some(true) && !used(n))
                 .map(|(n, _)| (n.clone(), ": "))
+                .collect(),
+        );
+    }
+    if let Want::Payload(name, alias, open, call) = want {
+        let ty = alias.map_or_else(|| name.to_owned(), |alias| format!("{alias}.{name}"));
+        let error = declaration(tree, graph.as_deref(), 0, &ty).filter(|d| d.error)?;
+        let used = |name: &str| tokens[open..].windows(2).any(|w| w == [name, ":"]);
+        let fields = error.members.iter().map(|(name, _)| name.as_str());
+        return Some(
+            call.then_some("message")
+                .into_iter()
+                .chain(fields.filter(|n| !matches!(*n, "type" | "message" | "cause")))
+                .filter(|n| !used(n))
+                .map(|n| (n.to_owned(), ": "))
                 .collect(),
         );
     }
