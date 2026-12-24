@@ -230,6 +230,15 @@ fn files_that_come_and_go_are_followed() {
     fs::remove_file(folder.0.join("lib/newer.kscript")).unwrap();
     c.send(json!({"method":"workspace/didDeleteFiles","params":{"files":[{"uri":renamed}]}}));
     assert_eq!(codes(&c.problems(&main)), ["KS_IMPORT_PATH"]);
+    // Back again, the names lead to it before anything is typed.
+    folder.write("lib/newer.kscript", "\nexport fn one(): string => \"\"\n");
+    c.events(&[&renamed]);
+    assert_eq!(c.problems(&main), json!([]));
+    let definition = c.request("textDocument/definition", point(&main, 1, 21));
+    assert_eq!(definition, json!({"uri":renamed,"range":span(1, 10, 13)}));
+    fs::remove_file(folder.0.join("lib/newer.kscript")).unwrap();
+    c.events(&[&renamed]);
+    assert_eq!(codes(&c.problems(&main)), ["KS_IMPORT_PATH"]);
     // Many changes at once read the project again.
     folder.write("lib/newer.kscript", "export fn one(): string => \"\"\n");
     let names: Vec<_> = (0..300).map(|n| folder.uri(&format!("lib/x{n}.kscript"))).collect();

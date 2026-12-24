@@ -25,28 +25,29 @@ pub fn diagnostics(report: &Value) {
 #[cold]
 pub fn mistakes(report: &Value) -> String {
     let text = |error: &Value, key: &str| clean(error[key].as_str().unwrap_or_default());
-    let mut rows: Vec<_> = report["diagnostics"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|e| {
-            let at = |key: &str| e["span"][key].as_u64().unwrap_or_default();
-            let file = clean(&crate::codes::shorten(e["file"].as_str().unwrap_or_default()));
-            ((file, at("line"), at("column")), text(e, "code"), text(e, "message"))
-        })
-        .collect();
-    rows.sort();
-    let place = |(file, line, column): &(String, u64, u64)| format!("{file}:{line}:{column}");
-    let wide = rows.iter().map(|(at, ..)| place(at).len()).max().unwrap_or_default();
-    let codes = rows.iter().map(|(_, code, _)| code.len()).max().unwrap_or_default();
+    let file = |e: &Value| clean(&crate::codes::shorten(e["file"].as_str().unwrap_or_default()));
+    let at = |e: &Value, key: &str| e["span"][key].as_u64().unwrap_or_default();
+    let place = |e: &Value| format!("{}:{}:{}", file(e), at(e, "line"), at(e, "column"));
+    let mut all = report["diagnostics"].as_array().cloned().unwrap_or_default();
+    crate::modules::sort_values(&mut all, &mut |a, b| {
+        let place = file(a).cmp(&file(b));
+        place.then_with(|| (at(a, "line"), at(a, "column")).cmp(&(at(b, "line"), at(b, "column"))))
+    });
+    let wide = all.iter().map(|e| place(e).len()).max().unwrap_or_default();
+    let codes = all.iter().map(|e| text(e, "code").len()).max().unwrap_or_default();
     let (mut out, mut files, mut last) = (String::new(), 0, None);
-    for (at, code, message) in &rows {
-        files += usize::from(last.replace(&at.0) != Some(&at.0));
-        out += &format!("{:<wide$}  {code:<codes$}  {message}\n", place(at));
+    for e in &all {
+        files += usize::from(last.replace(file(e)) != Some(file(e)));
+        out += &format!(
+            "{:<wide$}  {:<codes$}  {}\n",
+            place(e),
+            text(e, "code"),
+            text(e, "message")
+        );
     }
     let more = report["more"].as_u64().map_or(String::new(), |n| format!(", and {n} more"));
     let plural = if files == 1 { "" } else { "s" };
-    out + &format!("{} mistakes in {files} file{plural}{more}\n", rows.len())
+    out + &format!("{} mistakes in {files} file{plural}{more}\n", all.len())
 }
 
 pub fn result(args: &[String], value: &Value, human: bool) {

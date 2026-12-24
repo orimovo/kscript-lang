@@ -114,6 +114,18 @@ Evaluate escape analysis, unboxed scalars, specialised collections and inlining 
 
 Prototype structured tasks using `spawn`, `await`, parallel blocks and bounded channels. Define cancellation propagation, deadlines, child completion, backpressure and error aggregation. A request must not leak work after cancellation. Long-lived activities use explicit jobs.
 
+### How every mistake is found
+
+The compiler still stops at its first mistake. [One module](../src/modules/mistakes.rs) then takes out the statement that holds it, with everything that depends on it, and compiles again until nothing else is wrong. The [list](formatting.md#find-mistakes) is the same in every command and in the editor.
+
+| Question | Answer |
+| --- | --- |
+| What depends on a mistake | The names its statement declares, an import that failed, a parameter of an unknown type, and the result of a function that failed without a written result type. Whatever uses one of these is taken out too |
+| Why not go on inside the compiler | A correct program never runs this code, so it compiles as before. The part in the production command stays small |
+| What it costs | One more pass for each mistake, only when there is one. It stops after reading 32 MiB of source or after 500 passes, and counts the rest |
+| When it is not sure | It reports nothing. A list can miss a mistake until the others are corrected, and never holds one that is not there |
+| Syntax | The parser goes on at the next line that starts at the depth of the failed statement. After an open bracket or text it stops |
+
 ## Platform contract
 
 | OS | x64 | ARM64 | Special cases |

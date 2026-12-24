@@ -267,7 +267,8 @@ impl Server {
             };
             let mut new = Document::new(old.version, old.text.clone(), old.test_source);
             self.check(&uri, &mut new);
-            self.documents.insert(uri, new);
+            self.documents.insert(uri.clone(), new);
+            self.relearn(&uri);
         }
     }
 
