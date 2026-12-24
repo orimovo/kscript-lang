@@ -335,23 +335,7 @@ echo Payment(method: "card", country: "US", zip: "90210").zip
 
 **Experiment, `host` builds run it.** Some answers are only in the database: an email is free, a team exists. An `ask` line of the `struct` says which. Only the body of a [typed handler](#handlers-by-kind) asks, and the answer is in the same report as every other problem of the form.
 
-```kscript fragment
-orm Team { id: orm.Id, name: string }
-orm User { id: orm.Id, email: email(unique), team: Team.Id, password: hidden string }
-
-struct Signup {
-    id: int
-    email: email
-    team: Team.Id
-    password: hidden string with { min: 15 }
-    ask email free in User.email
-    ask team exists in Team
-}
-
-routes {
-    post("/users", signup)->asks(budget)
-}
-```
+The [HTTP chapter](http.md#ask-the-database-about-a-form) has a whole example. The lines stand in the `struct`, after its fields:
 
 | Part | Meaning |
 | --- | --- |
@@ -728,11 +712,16 @@ Check: `cargo test --locked --features host --test it typed_forms::`.
 
 A declaration is private to its file unless it is exported, either at the declaration (`export fn`, `export type`, `export view`) or by name in a list.
 
-```kscript fragment
-export { total, Price, Card }
+```kscript
+enum Currency { gbp, eur }
+struct Price { amount: int, currency: Currency }
+
+fn total(prices: list<Price>): int => prices->map(.amount)->sum()
+fn cheapest(prices: list<Price>): Price? => prices->sortBy(.amount)->first()
+
+export { total, Price, Currency }
 export {
-    Currency,
-    checkout,
+    cheapest,
 }
 ```
 
