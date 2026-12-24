@@ -323,7 +323,8 @@ For a new non-`kscript/` package, the application can [delegate specific operati
 | `exec` | `hostProcess` | One absolute executable |
 | `service` | `hostService`, `hostServiceRead`, `hostServiceBytes`, and `hostServiceSave` and `hostServiceReplace` with `write` and `edit` | Every operation enabled on the chosen provider. `hostServiceRead` sends listed reads only |
 | `clock` | `hostClock` | None. The delegation is the whole grant |
-| `env:NAME` | `hostEnv("NAME")` | `--read-env NAME` for each variable |
+| `env:NAME` | `hostEnv("NAME")` | `--read-env NAME` for each variable of the shell |
+| `settings` | `hostSettings` and the calls of [`kscript/settings`](#settings-of-the-application) | None for the project's own files. `--read-env NAME` for each variable of the shell |
 
 Each entry with delegated operations can also measure UTF-8 length through `hostByteLength`, look at the terminal through `hostTerminal` and print a line on standard error through `hostPrintError`. Treat delegated packages as trusted with their entire runtime resource. Different packages granted the same operation share the same resource. Avoid granting an interpreter or general command runner. Isolate providers with different privileges. The separate `"service": true` wrapper grant continues to authorise calls through the reviewed service library only. `"write": true` and `"edit": true` are the same for [keeping files](#files-from-outside): they open what a reviewed adapter does and no raw operation.
 
@@ -333,7 +334,31 @@ Each entry with delegated operations can also measure UTF-8 length through `host
 
 `hostEnv("NAME")` returns `string?`. It is `null` when the variable is unset. The name must be a literal, so `check` rejects a name the package was not delegated (`KS_GRANT`). One `env:NAME` entry covers one name. Names are 1 to 64 uppercase letters, digits or underscores, starting with a letter, at most 16 per dependency. There is no wildcard or listing. Reviewed adapters get neither operation implicitly.
 
-The run also needs `--read-env NAME`, on the VM and on a built program. The value is read at the call and is not stored in the lock, image, emitted Rust or executable. Over 16 KiB is `KS_VALUE_LIMIT`; non-UTF-8 is `KS_UTF8`. Diagnostics carry the code only. ⚠️ A package that holds a secret can echo, send or write it with its other grants. Review it as you would the secret. The [tests](../tests/clock_env.rs) cover these cases.
+The run also needs `--read-env NAME` for a variable of the shell, on the VM and on a built program. `env(set:)` and the project's [`.env` files](settings.md#env-files) give a delegated name without it. The value is read at the call and is not stored in the lock, image, emitted Rust or executable. Over 16 KiB is `KS_VALUE_LIMIT`; non-UTF-8 is `KS_UTF8`. Diagnostics carry the code only. ⚠️ A package that holds a secret can echo, send or write it with its other grants. Review it as you would the secret. The [tests](../tests/clock_env.rs) cover these cases.
+
+#### Settings of the application
+
+A [`settings` block](settings.md) names every value a program may get.
+
+| Rule | Enforced by |
+| --- | --- |
+| Only the application declares settings. A block in a package is `KS_SETTING` | The compiler |
+| Only the reviewed source of `kscript/settings` has the host calls, or a package the application gives `"host": ["settings"]`. A changed copy is `KS_CATALOG_INCOMPATIBLE` | The compiler, by digest |
+| A name the source does not declare is never looked up, and never listed or counted | The compiler gives the host the declared names. The host checks each lookup |
+| The shell is read only for a name with `--read-env` | The host |
+| A `.env` file is read for a run on this machine only: not by a built program, and by `kscript test` only `.env.test`. The debugger reads the same files, and nothing of the shell | The CLI |
+| `${NAME}` in a `.env` file never reaches the shell. A link, or a file outside the project, is refused | The parser of the file |
+| A `hidden` field takes no value from `kscript.json`, `config({..})`, `env(set:)` or a default in the source, also inside a list | The check, before anything runs |
+| A hidden value is hidden from the lookup on. No message, `--json`, plan, lock, log, build or debugger has it | The host and [hidden fields](language.md#hidden-fields) |
+| A value of a `.env` file or the shell that is not hidden shows in `kscript env` as `set` | `kscript env` |
+| A run never chooses production without its name, also when it is the only environment or marked default | The CLI |
+| A program carries only the committed values its own settings declare. The rest of `kscript.json` and `config({..})` stays out of the bytecode and the executable | The compiler |
+| An error about `kscript.json` never shows a line that holds a setting, a syntax error or the value of an unknown key. It names the key, line and column | The CLI |
+| A deployment plan names the settings that go along and the ones the server must have, and has no value of a `.env` file or the shell | The CLI |
+| A value of `env(set:)` or a required name that a target cannot hand over stops the plan | [`kscript/run`](settings.md#what-a-deployment-hands-over) and the target |
+| `settings.override` works in a `.test.kscript` file only | The compiler and the host |
+
+The [tests](../tests/settings.rs) cover these cases with a made-up secret that no output may repeat. ⚠️ A setting that is not `hidden` is ordinary data, so the program may print it. Mark a password, key or connection text `hidden`.
 
 ### Serving HTTP
 
@@ -383,7 +408,7 @@ The [preview libraries](https://github.com/orimovo/kscript-libraries/tree/e57a13
 * The HTTP adapter sends generic server failures and suppresses cookies on those failures. HTML templates reject slots in executable contexts. Treat layout markup and inserted component fragments as trusted code. Bind user input to text or an allowed attribute.
 * [Route middleware](https://github.com/orimovo/kscript-libraries/tree/e57a134/libraries/kscript-middleware) checks a verified identity. Use the same subject in the database predicate. A rejected context has no route name or parameters. Return on denial before accessing private records or performing mutations. Guard arguments evaluate eagerly.
 * The [identity provider](https://github.com/orimovo/kscript-libraries/blob/e57a134/services/README.md#limit-password-attempts) limits password attempts by address. The default allows five in a rolling 60 seconds. The database reserves attempts before password verification. This limits account attempts across worker processes. Apply connection and source limits separately at ingress.
-* Stable catalogue publication requires a verified [signature](https://github.com/orimovo/kscript-libraries/tree/e57a134/registry). A preview can be unsigned when no signing settings are present. The default installer checks compatibility and digests. Operators who require publisher authentication and rollback protection must verify the signed index with a separately trusted key before using the files.
+* Every library catalogue release requires a verified [signature](https://github.com/orimovo/kscript-libraries/tree/main/registry), previews included. A released developer CLI carries the publisher's public key and refuses any other catalogue, and setup refuses a lower signed tag. [One test](../tests/signed_catalogue.py) builds the CLI with a throwaway key and gives it unsigned, foreign and changed catalogues. The signature protects against a changed library release. It does not protect the KScript program, which setup checks by SHA-256, and a leaked key can sign for older installations until they update.
 
 ### Loosening HTTP defaults
 

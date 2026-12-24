@@ -73,7 +73,8 @@ KS_EMAIL_UNICODE_UNSUPPORTED	Unicode email addresses are unsupported	Email value
 KS_ENTRY	No application entry found	Commands that act on an application need an entry script to load.	Run kscript make app NAME, or set "main" in kscript.json to your entry file, or pass the file: kscript FILE.kscript.
 KS_ENTRY_CALL	Entry function called directly	main() is run automatically by KScript and cannot be called from code.	Remove the call, or move shared logic into another function that main() also calls.
 KS_ENUM	Unknown enum member	An enum value must be one of the members declared for that enum.	Use a declared member name, or add the member to the enum declaration.
-KS_ENVIRONMENT	Unsupported environment or invalid launch setup	Environments are limited to prod, dev, local and ci, and launch setup must be well formed.	Pass --env with prod, dev, local or ci, and fix the entry in the launch setup to a local .kscript path.
+KS_ENVIRONMENT	Unknown environment or invalid launch setup	An environment is prod, dev, local, ci or one that the project declares, and launch setup must be well formed.	Pass one of the names in the message to --env, or declare the environment under "environments" in kscript.json.
+KS_ENV_CHOICE	Several environments, and none is the default	The project has more than one environment to choose from, so KScript cannot tell which one you mean. Production runs only when you name it.	Run it with --env NAME, put KSCRIPT_ENV=NAME in .env, or mark one environment as the default in kscript.json.
 KS_ENV_CYCLE	Circular environment inheritance	Environments may inherit from a parent only in a chain that has no loop and is at most 16 levels deep.	Remove the loop or shorten the parent chain in the environment definitions.
 KS_ENV_MISSING	Required variable missing or empty	A command that was granted an environment variable needs it to be set to a non-empty value.	Set the variable in the environment, or its env config, before running the command.
 KS_ERROR_NAME	Misspelt error name	Any capitalised word can name an error, so a slip is not refused: no catch takes it, and a visitor gets 500 instead of 404.	Correct the name, or declare it with error Name if you mean a new error.
@@ -178,6 +179,7 @@ KS_SEMVER	Invalid version number	Versions must be semantic versions such as 1.2.
 KS_SEMVER_RANGE	Invalid version or selector	Package versions and selectors must be valid semantic versions or ranges.	Use a valid version such as 1.2.3 or a range such as ^1.2.
 KS_SERVE	Entry did not handle the request	kscript serve needs the entry to receive an HTTP request and respond.	Make the entry an HTTP handler that calls http.receive().
 KS_SERVICE	Service call failed	A host service call must complete its input and output exchange without error.	Check that the granted service is running and reachable, then retry.
+KS_SETTING	A setting is missing or wrong	Every setting an application declares needs a value of its type before the program starts. A hidden setting takes none from a file other people read.	The message names each setting, its variable and where the value came from. Run kscript env FILE to see all of them.
 KS_SIGNATURE	Invalid command or main signature	A command export must be public, typed, with required parameters, a string selector and an explicit result type. A script's main takes what words can give.	Declare the command as public with typed parameters and a result type.
 KS_SKIPPED	Model field left out of the response	A field of an exposed model that holds an unexposed model is never sent.	Mark the inner model exposed to send it, or keep the field out on purpose.
 KS_SLUG	Invalid slug value	A slug uses lowercase letters, digits and single dashes only.	Use only lowercase letters, digits and single dashes, without leading or trailing dashes.
@@ -195,7 +197,7 @@ KS_TEST_EMPTY	No tests found	kscript test needs at least one test case in the se
 KS_TEST_ENVIRONMENT	Tests cannot run in production	The test command refuses an explicit prod environment.	Run kscript test with --env dev, local or ci.
 KS_TEST_LIMIT	Test discovery limit exceeded	Test discovery is capped on directory depth and file count.	Run kscript test on a narrower directory or file.
 KS_TEST_OMITTED	Test library is excluded by library selection	The project's selected library labels exclude the kscript/test developer tool.	Remove the omitting label from your library selection, for example rerun kscript lib get without --omit=dev.
-KS_TEST_ONLY	Test module imported outside a test	Only .test.kscript files may import test modules or use test-only features.	Move the code into a .test.kscript file or stop importing the test module.
+KS_TEST_ONLY	Test feature used outside a test	Only .test.kscript files may import test modules or give a setting another value for a test.	Move the code into a .test.kscript file.
 KS_TEST_PATH	Invalid test path	The test path must exist and be a readable file or directory.	Pass an existing file or directory to kscript test.
 KS_THROW	Uncaught thrown error	A thrown error must be caught, and a bare throw is only valid inside a catch.	Wrap the call in a try and catch, or throw an error value outside of catch.
 KS_THROWS	Thrown type not listed in @throws	A function's documented throws must list every error type it can throw.	Add the missing type to the function's @throws doc tag.

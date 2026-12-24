@@ -1,0 +1,44 @@
+import "kscript/component" as component
+import "kscript/desktop" as ui
+import "kscript/terminal" as terminal
+import "kscript/view" as view
+
+export struct Recipe {
+    title: string
+    tag: string
+    steps: list<string>
+}
+
+export component RecipeCard {
+    recipe: Recipe
+    servings: int = 2
+    open: bool = true
+
+    action toggle() => { open: not open }
+
+    ```html
+    <article>
+      <small>{recipe.tag}</small>
+      <h3>{recipe.title}</h3>
+      <p>Serves {servings}</p>
+      <details open={open}><summary>Method</summary>
+        <ol><k:for step in recipe.steps><li>{step}</li></k:for></ol>
+      </details>
+    </article>
+    ```
+
+    look ui {
+        let steps = open ? recipe.steps : []
+        return ui.column([
+            ui.text(recipe.title, size: 18, bold),
+            ui.button("Method", toggle),
+            ui.column(steps->map(fn(step) => ui.text(step))),
+        ])
+    }
+
+    look terminal {
+        let title = "{recipe.title}, serves {servings}"
+        let steps = recipe.steps->map(fn(step) => "  - {step}")
+        return terminal.text(title + "\n" + steps->join("\n"))
+    }
+}

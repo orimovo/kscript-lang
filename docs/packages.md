@@ -140,7 +140,7 @@ A `kscript/` package never takes that list. What it may do through a reviewed ad
 | `"write": true` | [Keep files](security.md#files-from-outside) that a visitor or another server sent, below `--write` |
 | `"edit": true` | The same over a file that is there, below `--edit` |
 
-The same list delegates the [clock and named environment variables](security.md#clock-and-environment), as in `"host":["clock","env:API_KEY"]`. Adding a name needs `kscript lock` again. Run with `--read-env API_KEY`.
+The same list delegates the [clock and named environment variables](security.md#clock-and-environment), as in `"host":["clock","env:API_KEY"]`. Adding a name needs `kscript lock` again. Put the value in `.env`, or allow the one of your shell with `--read-env API_KEY`.
 
 Import it in `main.kscript`.
 
@@ -415,7 +415,29 @@ kscript run --env test
 
 The first plan selects `local` and lists `mailpit`. The child inherits the setup, removes the provider and selects `checks.kscript`. Neither plan starts a service. Review the declarations and dependencies before creating the shared command lock. The last two commands print `Local application` and `Test application` respectively. A changed declaration requires a new review and `kscript deploy --lock`. Use the separate application lock to pin script imports.
 
-An explicit `--env` selects the target ahead of `KSCRIPT_ENV`. Otherwise the CLI checks `KSCRIPT_ENV` in the project’s `.env`, then matching `.env.NAME` files. Use `--env none` to bypass setup. An ambient `KSCRIPT_ENV=prod` disables developer selection. The host checks required variables without exposing the environment file to the script. An explicit script runs once and skips automatic steps, services and reloads. Use an explicit deployment grant for container destinations. With multiple targets, mark one `default` or select a name. Unknown parents and inheritance cycles fail discovery or planning. Explicit script paths take precedence over the configured entry. To run a site, use `setup->run(as: site, port: 8080)` with a web entry point. See [kscript/run](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-run) for settings and required variables.
+An explicit `--env` selects the target ahead of `KSCRIPT_ENV`. Otherwise the CLI checks `KSCRIPT_ENV` in the project’s `.env`, then matching `.env.NAME` files. `kscript env` says [which one runs and why](settings.md#choose-an-environment). Use `--env none` to bypass setup. An ambient `KSCRIPT_ENV=prod` disables developer selection. The host checks required variables. A script gets a value only when [its own settings](#a-script-gets-the-values-it-asks-for) name it. An explicit script, also one in a folder of the project, gets the environment too. It runs once and skips automatic steps, services and reloads. `kscript FILE` prints what the script prints, and `kscript run FILE` a JSON result. The names `prod`, `dev`, `local` and `ci` only choose the packages when no block has that name. Use an explicit deployment grant for container destinations. With multiple targets, mark one `default` or select a name. A run takes `production` only by its name, also when it is marked. Deployment takes the marked one. Unknown parents and inheritance cycles fail discovery or planning. Explicit script paths take precedence over the configured entry. To run a site, use `setup->run(as: site, port: 8080)` with a web entry point. See [kscript/run](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-run) for settings and required variables.
+
+### A script gets the values it asks for
+
+A script has no automatic access to the values of an environment. It gets one value when three things agree.
+
+| | Who | How |
+| --- | --- | --- |
+| 1 | The source asks for it by name | A field of a [`settings` block](settings.md) in a file of the application |
+| 2 | The project gives it | `env(set:)`, `config({..})`, `kscript.json`, `.env.NAME` or `.env` |
+| 3 | You allow what is outside the project | `--read-env NAME` for a variable of your shell |
+
+- A package gets a variable only when the application delegates it by name with `"host": ["env:NAME"]`. It then reads the same sources.
+- Nothing lists the names or values that no one declared.
+
+### Environments in the lock
+
+| File | Holds | Never holds |
+| --- | --- | --- |
+| `kscript.lock` | For each program: the block, field, variable and type of each setting, and whether it is hidden or required | A value |
+| `kscript.command-deploy.lock` | The digest of `environments.kscript`, so a change of `env(set:)` or `config({..})` needs a new lock | Anything of a `.env` file |
+
+`kscript.json` is in each lock by its digest, without `settings`, `environments` and the `port` of `http`. You change a value there without a new lock. A new or changed field of a `settings` block needs one with `--locked`.
 
 ### Steps, reloads and local services
 
@@ -431,7 +453,7 @@ kscript run --step-exec /opt/tools/record --locked
 
 The local site runs `record` once before launch and once on shutdown. Edit the response to `/ping` and request it again. With `reload: true` a single worker checks the source graph on incoming requests, at most once every 100 ms. A failed compile or lock check keeps the previous program serving. Refresh the application lock after reviewing changes to locked imports. Restart for setup changes. Stop with Ctrl+C or SIGTERM.
 
-Use a separate `--step-exec` for each executable basename. Steps run in the project directory with a cleared environment. String commands split on whitespace. Use argument lists for spaces. Steps receive declared setup variables and required names only with a matching `--pass-env KEY` for each. Values come from the setup, process, selected file and base `.env`, in that order. The script has no automatic access to these values.
+Use a separate `--step-exec` for each executable basename. Steps run in the project directory with a cleared environment. String commands split on whitespace. Use argument lists for spaces. Steps receive declared setup variables and required names only with a matching `--pass-env KEY` for each. Values come from the setup, process, selected file and base `.env`, in that order.
 
 Without image pins, `provide` configures existing services. To provision Mailpit, replace the placeholder digest, review and refresh the command lock, then add `--env mail --docker /usr/bin/docker` to the run command. Linux clients read container values from standard input via `/dev/stdin`. Grant each required service variable by name. See [provider requirements](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-run#local-services-and-steps). Docker publishes ports on loopback and keeps named data volumes across launches.
 
@@ -554,7 +576,7 @@ See the [notebook](https://github.com/orimovo/kscript-libraries/tree/main/exampl
 | B · Compatibility job | [compatibility.yml](../.github/workflows/compatibility.yml) runs nightly and on demand against the pinned tag, the newest `catalog/*` release and a catalogue built from libraries main. It runs the catalogue tests with `KSCRIPT_REQUIRE_RELEASED_CATALOGUE=1`, so a marked case fails instead of skipping, and the first application guide. A failure opens or updates one issue. A release calls it for the pinned tag |
 | C · Catalogue by release tag | [tools/catalogue.py](../tools/catalogue.py) `fetch` downloads the pinned tag and checks the catalogue digest, the editor digest, `SHA256SUMS`, artifact tags and a signed index's tag. A mismatch fails CI, the docs site and the release. A release refuses a catalogue older than the previous release's. When B passes, the job opens a PR that raises `catalogue.json`. It never pushes to main |
 | D · Library CI on kscript-lang main | A library manifest may declare `"kscript": ">=0.5.0"`. Loading the package or `kscript lib add` fails with `KS_PACKAGE_VERSION` and reports `required` and `compiler`. kscript-libraries `catalog.py --compiler VERSION` leaves out packages that version cannot load |
-| Signing | A developer CLI built with `KSCRIPT_CATALOGUE_PUBLIC_KEY` requires the Ed25519-signed `kscript-registry-v1.json` index beside the catalogue. It fails with `KS_CATALOG_SIGNATURE` on a missing, invalid or foreign signature, a tampered tag or a digest mismatch. The installer runs that check through the staged CLI and refuses a lower signed tag or an unsigned replacement. Without a key, unsigned catalogues still install, as before |
+| Signing | A developer CLI built with `KSCRIPT_CATALOGUE_PUBLIC_KEY` requires the Ed25519-signed `kscript-registry-v1.json` index beside the catalogue. It fails with `KS_CATALOG_SIGNATURE` on a missing, invalid or foreign signature, a tampered tag or a digest mismatch. The installer runs that check through the staged CLI and refuses a lower signed tag or an unsigned replacement. A build from source has no key and still accepts an unsigned catalogue |
 
 ### What is kept
 
@@ -579,7 +601,7 @@ See the [notebook](https://github.com/orimovo/kscript-libraries/tree/main/exampl
 
 | Question | Decision |
 | --- | --- |
-| Catalogue signing | Verified in the CLI and installer once a publisher key is provisioned. Provisioning is pending. See [security](security.md) |
+| Catalogue signing | Required since 24 December. A release stops before it builds when no publisher key is set or the pinned catalogue is unsigned, and every released developer CLI checks the signature. The library repository publishes nothing unsigned. See [security](security.md) |
 | A feature that spans both repositories | Land the compiler first. The library's `"kscript"` range keeps it out of a catalogue release until a compiler that meets the range ships |
 | How the CLI reads `"kscript"` ranges | `KS_PACKAGE_VERSION` with `required` and `compiler` fields |
 | Who owns a compatibility failure | The author of the change that broke it. Otherwise the release owner |

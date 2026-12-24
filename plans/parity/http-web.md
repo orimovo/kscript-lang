@@ -1,6 +1,6 @@
 # Web server and pages: old KScript against native
 
-[All areas](README.md). 56 of 134 work.
+[All areas](README.md). 58 of 134 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -132,8 +132,8 @@
 | 06-126 | A message shown once after a redirect | ✅ Works |  | routes.redirect(name)->asResponse()->addCookie({name: "flash", …}), and the next page shows it and deletes it with maxAge: 0 |  |  |
 | 06-127 | The session's form token | ✅ Works |  | auth.browser(request, origin).csrf, for guests too Test: kscript-libraries/tests/browser_auth.py |  |  |
 | 06-128 | A new session id after signing in | ✅ Works |  | browserLogin gives a new cookie; browserRotate does it on request Test: kscript-libraries/tests/browser_auth.py |  |  |
-| 06-129 | Settings of the app: read, default, required, all | 🔨 Partly | high | A typed settings.kscript that reads JSON and environment values through a small package of your own | No $config. An app cannot read an environment variable itself: it needs its own package with a manifest, a host entry for each name, and a --read-env for each on every run. No library does this. | A kscript/config library that reads kscript.json, .env and the environment into a struct? |
-| 06-130 | Settings per environment, reading them again, and seeing where they came from | 🔨 Partly | medium | A package of your own reads APP_ENV and lays settings.staging.json over settings.json with map->merge | Written by hand, about eight lines and a package with its rights. Code cannot ask for the --env name. merge replaces a nested part whole. No list of where a value came from. |  |
+| 06-129 | Settings of the app: read, default, required, all | ✅ Works, written differently |  | A settings block: App.port, a default, a required field, and settings.sources(App) for all of them Test: tests/settings.rs |  |  |
+| 06-130 | Settings per environment, reading them again, and seeing where they came from | ✅ Works, written differently |  | environments.NAME.settings in kscript.json is laid over settings, key by key. settings.sources(App) says where each value came from. kscript serve takes a changed file and keeps the old values when it is wrong. Another program reads them once, at its start Test: tests/settings.rs |  |  |
 | 06-131 | Run the same checks on every route of the app, and name a set of checks | ✅ Works |  | One function that joins the checks, named with use: on each line of bootstrap. A new route file without use: is not covered |  |  |
 | 06-132 | Load slow data, such as a parsed file, once and keep it between requests | ✅ Works |  | The same add-on as 06-028 on the function that reads it: fn people(): map->cache(1h). The entry itself starts anew for every request, so a const or let is not kept. A changed file shows after the time is over |  |  |
 | 06-133 | Keep values for one open socket (socket.data), and send to sockets from an ordinary route | 🔨 Partly | low | Keep the value in kscript/shared under the socket number, and call socket.sendTo(name, text) in any handler | The value is text, lives in the services provider and must be removed on close by hand. Sending reaches one name at a time (06-064). |  |

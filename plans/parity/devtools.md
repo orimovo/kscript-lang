@@ -1,6 +1,6 @@
 # Tests, debugging and errors: old KScript against native
 
-[All areas](README.md). 55 of 150 work.
+[All areas](README.md). 57 of 150 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -23,7 +23,7 @@
 | 14-017 | Run a whole script in a test and look at its output and result | 🔨 Partly | medium | process.run("kscript", args: ["run", FILE]) gives code, output and errors, in a check file started with kscript run FILE --exec /path/to/kscript | Refused under kscript test. Paths must be absolute, the script gets no input or environment, and no arguments of its own (05-008) |  |
 | 14-018 | Check a script for mistakes from a test | 🔨 Partly | low | The same way: process.run with check FILE, then look for the code in the output | Refused under kscript test, and the code must be in a file. JSON has to be read by hand |  |
 | 14-019 | Fix the date and time in a test | 🔨 Partly | medium | Pass a small interface with a clock in, and give the test a fixed one (docs/testing.md on main, Replace a dependency with a fake) | Code that reads the clock itself, also inside a library, cannot be tested at a chosen time | docs/testing.md on main records passing a clock in. Is a test clock in the host wanted as well? |
-| 14-020 | Set environment variables or settings for one test | 🔨 Partly | medium | Pass the settings in as a struct, and give the test its own values | Code that reads an environment variable itself cannot be given another value in a test |  |
+| 14-020 | Set environment variables or settings for one test | ✅ Works, written differently |  | settings.override(App, {port: 9000}) for one case. .env.test for all of them Test: tests/settings.rs |  |  |
 | 14-021 | Test code that reads files or uses a service | ✅ Works |  | kscript test takes --read, --write, --edit, --read-env and --service from the person who runs it (docs/testing.md, Use files, variables or a service) Test: tests/test_grants.rs |  |  |
 | 14-022 | Give each test file its own database that is rolled back | ✅ Works |  | kscript test --service FILE --temp-data: a fresh database, account store, queue and shared state for each file, deleted afterwards. The cases of one file share it Test: tests/test_grants.rs |  |  |
 | 14-023 | Test a web page or API route without starting a server | 🔨 Partly | high | The host runs the main program of the project for a made-up request and gives the status, headers and body, with no listener (docs/security.md, Asking the app of a test). A routes block answers too Test: tests/test_app.rs | The package that a test imports for it, kscript/test-app, is not in kscript-libraries yet |  |
@@ -139,7 +139,7 @@
 | 14-134 | A call to a language model that failed | 🔨 Partly | medium | The Reply has ok and a short code: input, denied, timeout, http or protocol (libraries/kscript-ai/README.md:44) | Every HTTP error is just http, without its status or message, and a declined question is protocol, so a wrong key, a wrong model name and a rate limit look the same (11-031) |  |
 | 14-135 | A queued job that failed or ran too long | 🔨 Partly | low | The dead-letter record holds code, attempts and the error's type (libraries/kscript-worker/README.md:19-31) | A job that runs too long is not stopped or reported as such (10-044) |  |
 | 14-136 | Mistakes found while the script runs: unknown names, bad arguments, changing a const, bad imports, bad syntax | ✅ Works, written differently |  | Found before anything runs, each with a KS_ code (docs/compiler.md; kscript explain CODE). There is nothing left to catch Test: tests/diagnostics.rs::every_emitted_code_has_a_complete_registry_entry |  |  |
-| 14-137 | A bad or missing setting | 🔨 Partly | low | KS_MANIFEST for kscript.json, before anything runs. kscript/run throws Validation for a bad value in environments.kscript | No Config error to catch by name, and the message does not name the field |  |
+| 14-137 | A bad or missing setting | ✅ Works |  | KS_SETTING before anything runs, with every name, variable and reason. catch settings.Invalid in a test. KS_MANIFEST names the key and its line Test: tests/settings.rs |  |  |
 | 14-138 | A stopped script, input that cannot be read, or an unsupported system | 🔨 Partly | low | Fatal codes KS_CANCELLED, KS_INPUT and KS_UNSUPPORTED | None of these can be caught |  |
 | 14-139 | A document that refers to something it does not have | 🔨 Partly | low | Checking the text yourself: about fifteen lines number the sections and throw for an unknown id (12-043). kscript/latex refuses broken commands only | Nothing built in checks that a reference in a document has a target |  |
 | 14-140 | A failed check in a test | ✅ Works, written differently |  | KS_ASSERT for assert, TestFailure for kscript/test (docs/language.md#test-assertions). assert is refused outside tests Test: tests/test_runner.rs::discovers_sorted_suites_isolates_cases_and_rejects_empty_discovery |  |  |

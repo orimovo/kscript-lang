@@ -1,17 +1,6 @@
 import "./window.kscript" as window
 import "kscript/html" as html
 
-fn invoiceTest(): string {
-    let source = ```html
-<span class="hl-kw">fn</span> <span class="hl-kw">testInvoice</span>() {
-    <span class="hl-kw">let</span> price = <span class="hl-num">GBP12.50</span>
-    <span class="hl-kw">let</span> seats = <span class="hl-num">3</span>
-    <span class="hl-fn">assert</span>(price * seats == <span class="hl-num">GBP37.50</span>)
-}
-```
-    return window.render("tests/invoice.test.kscript", source->trim())
-}
-
 export fn render(): string {
     let page = ```html
 <section class="band why">
@@ -61,22 +50,22 @@ export fn render(): string {
       <p>The core language is always there. Everything else is a package a script imports, and a terminal script never loads the web server.</p>
     </div>
     <ul class="pkg-grid">
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-http"><code>kscript/http</code><span>HTTP requests and responses, starting from one plain-text route</span></a></li>
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-web"><code>kscript/web</code><span>Request handling and routing, with the entry point owning the listener</span></a></li>
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-html"><code>kscript/html</code><span>HTML components in normal files, with escaped text and typed values</span></a></li>
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-io"><code>kscript/io</code><span>File reads and writes, with each directory granted explicitly</span></a></li>
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-auth"><code>kscript/auth</code><span>Accounts and sessions with browser cookies or opaque bearer tokens</span></a></li>
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-orm"><code>kscript/orm</code><span>Models with a trusted table, a field map and a primary key</span></a></li>
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-sql"><code>kscript/sql</code><span>Queries and migrations on SQLite and PostgreSQL, with prepared statements</span></a></li>
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-queue"><code>kscript/queue</code><span>Background jobs kept in a database separate from the application's</span></a></li>
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-crypto"><code>kscript/crypto</code><span>Cryptographic operations through the trusted provider</span></a></li>
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-desktop"><code>kscript/desktop</code><span>Alerts and confirmations on a local Linux display</span></a></li>
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-csv"><code>kscript/csv</code><span>Small rectangular CSV tables, read and written in memory</span></a></li>
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-calendar"><code>kscript/calendar</code><span>Civil dates, deadlines and fixed UTC offsets, with no host permissions</span></a></li>
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-client"><code>kscript/client</code><span>Outbound HTTP requests through the provider</span></a></li>
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-test"><code>kscript/test</code><span>Application tests in .test.kscript files, run by kscript test</span></a></li>
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-i18n"><code>kscript/i18n</code><span>Page language, local links and translated messages</span></a></li>
-      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-latex"><code>kscript/latex</code><span>Check the structure of small LaTeX fragments</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-terminal"><code>kscript/terminal</code><span>Prompts, menus, confirmations and colours</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-io"><code>kscript/io</code><span>Files, folders and paths</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-client"><code>kscript/client</code><span>HTTP requests, to the addresses you allow</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-routes"><code>kscript/routes</code><span>Routes, guards and typed parameters</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-view"><code>kscript/view</code><span>Pages and layouts, with every value escaped</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-component"><code>kscript/component</code><span>Components with typed state and actions</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-orm"><code>kscript/orm</code><span>Models and queries on SQLite and PostgreSQL</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-auth"><code>kscript/auth</code><span>Accounts, passwords and sessions</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-desktop"><code>kscript/desktop</code><span>Native desktop windows</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-ai"><code>kscript/ai</code><span>Language models, over HTTP</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-queue"><code>kscript/queue</code><span>Background jobs with retries</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-mail"><code>kscript/mail</code><span>Email, queued or now</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-math"><code>kscript/math</code><span>Angles, logarithms, roots and rounding</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-markdown"><code>kscript/markdown</code><span>Markdown to HTML</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-cache"><code>kscript/cache</code><span>A cache in memory, with expiry and tags</span></a></li>
+      <li><a class="pkg" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-test"><code>kscript/test</code><span>Tests for kscript test</span></a></li>
     </ul>
   </div>
 </section>
@@ -86,10 +75,10 @@ export fn render(): string {
     <div>
       <div class="section-head">
         <h2>Everything else is built in</h2>
-        <p>Generators, a test runner, a checker, a formatter, a server and a compiler all come with the developer <code>kscript</code>. Tests are KScript too.</p>
+        <p>Generators, a test runner, a checker, a formatter, a server and a compiler all come with <code>kscript</code>. Tests are KScript too.</p>
       </div>
       <div class="show-media">
-        {{>invoiceTest}}
+        {{>greeting}}
         <span class="show-art" style="--left: 76%; --top: 86%; --size: 28%; --fade: 0.85; --spread: 12%">
           <img src="/assets/art/tests.webp" alt="" width="640" height="640" loading="lazy">
         </span>
@@ -105,7 +94,7 @@ export fn render(): string {
           <div><dt><code><span aria-hidden="true">$ </span>kscript serve</code></dt><dd>Run your site on your computer</dd></div>
           <div><dt><code><span aria-hidden="true">$ </span>kscript test</code></dt><dd>Run the tests</dd></div>
           <div><dt><code><span aria-hidden="true">$ </span>kscript check main.kscript</code></dt><dd>Report problems in a script and its imports, for CI</dd></div>
-          <div><dt><code><span aria-hidden="true">$ </span>kscript fmt main.kscript</code></dt><dd>Tidy a script</dd></div>
+          <div><dt><code><span aria-hidden="true">$ </span>kscript fmt main.kscript --env dev</code></dt><dd>Print a script in the standard style</dd></div>
           <div><dt><code><span aria-hidden="true">$ </span>kscript build main.kscript --out demo</code></dt><dd>A program for your platform that runs without kscript</dd></div>
           <div><dt><code><span aria-hidden="true">$ </span>kscript ide install</code></dt><dd>Add the extension to VS Code</dd></div>
           <div><dt><code><span aria-hidden="true">$ </span>kscript docs</code></dt><dd>These docs, offline, with examples you can run</dd></div>
@@ -133,5 +122,7 @@ export fn render(): string {
   </div>
 </section>
 ```
-    return html.compose(page, {}, {invoiceTest: invoiceTest()})
+    return html.compose(page, {}, {
+        greeting: window.render("greeting.test.kscript", [], title: "tests/greeting.test.kscript")
+    })
 }
