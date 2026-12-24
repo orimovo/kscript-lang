@@ -194,6 +194,12 @@ type Title with [string] {{ min: 2, max: 40 }}
 struct Signup {{ name: string, titles: list<Title>, password: hidden string with {{ min: 15 }} }}
 struct Book {{ title: Title, pages: int with {{ min: 1 }}, mail: email, lent: bool, ids?: list<int>, one?: int }}
 struct Shelf {{ owner: string, rows: list<list<int>>, extra: map, any: any, code?: private string, seen?: private set int, inner: Signup? }}
+type Backup with [string] {{ min: 4, hidden: true }}
+struct Recovery {{ name: string with {{ min: 2 }}, codes: list<Backup> }}
+fn recovery(fields: map): string {{
+    let read: Recovery = Recovery.fromForm(fields) catch Type => return told(err)
+    return "ok"
+}}
 fn sent(): map => {{title: "Dune", pages: "4", mail: "a@example.test"}}
 fn signup(fields: map): string {{
     let read: Signup = Signup.fromForm(fields) catch Type => return told(err)
@@ -217,6 +223,7 @@ for text in ["012", "+3", "-0", "3.0", "3e0", " 3", "3 ", "0x3", "92233720368547
 echo shelf({{owner: "a", code: "x", seen: "1"}})
 echo shelf(null)
 echo shelf("owner=a")
+echo recovery({{name: "a", codes: ["4711", "47"]}})
 "#
     );
     let lines = p.lines(&source);
@@ -238,6 +245,11 @@ echo shelf("owner=a")
     assert!(lines[15].ends_with(" | owner"), "{}", lines[15]);
     assert_eq!(lines[16], "KS_TYPE | :KS_TYPE:Shelf | owner");
     assert_eq!(lines[17], lines[16]);
+    // A list whose items are of a hidden type is not shown either.
+    assert_eq!(
+        lines[18],
+        "KS_REFINEMENT | codes[1]:KS_REFINEMENT:Backup name:KS_REFINEMENT:string | name"
+    );
 }
 
 #[test]
@@ -773,6 +785,29 @@ fn completion_and_describe_know_form_reading_and_the_page() {
     let named = |name: &str| types.iter().find(|t| t["name"] == name).unwrap();
     assert_eq!(named("Book")["fromForm"]["result"], "Book");
     assert!(named("Page").get("fromForm").is_none());
+}
+
+#[test]
+fn a_librarys_own_function_named_form_is_no_hook() {
+    let p = application();
+    let source = format!(
+        r#"{APP}
+fn json(body: map): string => routes("/books", json: body) {{ post("/books", store) }}
+echo json({{title: "Dune", pages: "412", tags: ["a"]}})
+"#
+    );
+    // It takes more than the block, so the library is read as in 0.16.0, which
+    // converts the text of either kind of body.
+    let hook = "export fn form(self: State): map? => self.sent";
+    assert!(ROUTES.contains(hook));
+    p.put(
+        "routes.kscript",
+        &ROUTES.replace(
+            hook,
+            "export fn form(self: State, name: string): string => name",
+        ),
+    );
+    assert_eq!(p.lines(&source), ["Dune 412 [a]"]);
 }
 
 #[test]

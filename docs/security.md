@@ -426,14 +426,15 @@ Regression: [`tests/private_fields.rs`](../tests/private_fields.rs) and [`tests/
 | --- | --- |
 | A field nobody declared, such as `role=admin` | Dropped. A `private` field that is sent is `KS_PRIVATE` |
 | Text that reads as another number or truth value | Only canonical decimals and six words for a tick box. JSON, queries and plain bindings convert nothing |
-| A secret that comes back in the page | `err.showable` lists the fields that may be shown. It is made from the declaration, after the failure, and holds no `hidden`, `private` or nested field. It overrides a list of the same name in a thrown failure |
+| A secret that comes back in the page | `err.showable` lists the fields that may be shown. It is made from the declaration, after the failure, and holds no `hidden`, `private` or nested field, and no list of a hidden type. It overrides a list of the same name in a thrown failure |
 | A value in an error | `errors` has the path, the code and the declared type. A name that was not declared is not repeated |
 | A page that acts for someone else | A page of `->refused` runs after the guards, takes no body and is called once. The library decides whether to call it, and answers for it |
+| A post from another site | It reaches the page as it reaches a handler, before any check in the handler. The page shows its text escaped and nothing of an account, unless it checks the session proof itself |
 | Words in a thrown `Validation` | They are the application's. The library shows `message` only from an entry with an empty `code`, and at most 64 entries |
 
 ⚠️ The map that a form library decodes holds passwords as plain text until the type is checked. Libraries drop it once the form is refused. An application must not log it.
 
-Tests: `typed_forms::`. An independent review is owed.
+Tests: `typed_forms::`. Reviewed independently on 24 December. The [progress note](../progress/2026-12-24-typed-forms.md#independent-review) says what was run.
 
 ## Derived fields and nested structs
 

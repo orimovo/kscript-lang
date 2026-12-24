@@ -334,12 +334,13 @@ impl Compiler<'_, '_> {
     }
 
     /// `form(self): map?`: the fields of a posted form, or null for another
-    /// kind of body. A child of the block may have that name too.
+    /// kind of body. A child of the block may have that name too, and so may a
+    /// function of the library that takes more than the block.
     fn form_hook(&self, c: &Contract) -> Result<Option<usize>> {
         let named = self.cx.names[c.owner].get("form").copied();
         let hook = named.filter(|&id| {
             let f = self.cx.functions[id - 1].1;
-            receiver_hook(c.block, f) && f.result != c.block.result
+            receiver_hook(c.block, f) && f.params.len() == 1 && f.result != c.block.result
         });
         let Some(id) = hook else {
             return Ok(None);
