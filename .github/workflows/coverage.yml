@@ -1,0 +1,138 @@
+name: Coverage measurement
+# Temporary. Line coverage of the Rust tests, with every kscript the tests start.
+on:
+  push:
+    branches: [ci/measure-coverage]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coverage-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+  KSCRIPT_FAST_TARGET: x86_64-unknown-linux-musl
+  KSCRIPT_TEST_NO_OPT: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  RUSTC_WORKSPACE_WRAPPER: ${{ github.workspace }}/tools/coverage/rustc.sh
+
+jobs:
+  measure:
+    if: contains(github.event.head_commit.message, '[coverage]')
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, attacks]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          rustup target add x86_64-unknown-linux-musl
+          rustup component add llvm-tools-preview
+          mkdir -p "$RUNNER_TEMP/profiles"
+          echo "PROFILES=$RUNNER_TEMP/profiles" >> "$GITHUB_ENV"
+      - run: python3 -B tools/catalogue.py fetch --output target
+      - run: python3 -B tools/nextest.py
+      - name: Build with the host features and keep the binaries
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-run --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests --message-format json |
+            python3 -B tools/coverage/binaries.py "$PROFILES/bin-full" "$PROFILES/full.binaries"
+      - name: Does a killed program leave its lines behind
+        if: matrix.shard == 1
+        run: |
+          set -euo pipefail
+          mkdir -p "$PROFILES/probe" "$RUNNER_TEMP/probe"
+          export LLVM_PROFILE_FILE="$PROFILES/probe/%4m%c.profraw"
+          bin=$(dirname "$(find "$(rustc --print sysroot)" -name llvm-profdata | head -1)")
+          printf 'for i in 0..2000000000 {\n    let x = i\n}\n' > "$RUNNER_TEMP/probe/a.kscript"
+          "$PROFILES/bin-full/cli-kscript" run "$RUNNER_TEMP/probe/a.kscript" & pid=$!
+          sleep 1
+          kill -9 "$pid" && echo "killed while running"
+          ls -la "$PROFILES/probe"
+          "$bin/llvm-profdata" merge -sparse "$PROFILES"/probe/*.profraw -o "$RUNNER_TEMP/probe/p.profdata"
+          "$bin/llvm-cov" report --instr-profile="$RUNNER_TEMP/probe/p.profdata" "$PROFILES/bin-full/cli-kscript" | tail -3
+      - name: Run the tests with the host features
+        if: matrix.shard != 'attacks'
+        continue-on-error: true
+        env:
+          KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
+        run: |
+          mkdir -p "$PROFILES/full"
+          export LLVM_PROFILE_FILE="$PROFILES/full/%4m%c.profraw"
+          cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/8 --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
+      - name: Run the catalogue tests offline
+        if: matrix.shard != 'attacks'
+        continue-on-error: true
+        run: |
+          unset KSCRIPT_CATALOG
+          mkdir -p "$PROFILES/full"
+          export LLVM_PROFILE_FILE="$PROFILES/full/%4m%c.profraw"
+          cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/8 --features host,lsp,mcp,fmt,debug,ide,fast-build --test it -E 'test(/^(catalogue|projects|update|lsp|mcp|debug|commands)::/)'
+      - name: Attack suite, migration and first guide with the instrumented command
+        if: matrix.shard == 'attacks'
+        continue-on-error: true
+        run: |
+          mkdir -p "$PROFILES/full" tool
+          export LLVM_PROFILE_FILE="$PROFILES/full/%4m%c.profraw"
+          cp "$PROFILES/bin-full/cli-kscript" tool/kscript
+          python3 -B tests/attacks/attacks.py tool/kscript --targets build,vm || echo "ATTACKS FAILED"
+          python3 -B tests/compatibility/migration.py --kscript tool/kscript || echo "MIGRATION FAILED"
+          python3 -B tests/installer/guide.py tool/kscript || echo "GUIDE FAILED"
+      - run: bash tools/coverage/export.sh full
+      - name: Build and run without features
+        if: matrix.shard != 'attacks'
+        continue-on-error: true
+        run: |
+          cargo test --locked --no-run --message-format json |
+            python3 -B tools/coverage/binaries.py "$PROFILES/bin-none" "$PROFILES/none.binaries"
+          mkdir -p "$PROFILES/none"
+          export LLVM_PROFILE_FILE="$PROFILES/none/%4m%c.profraw"
+          cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/8
+      - if: matrix.shard != 'attacks'
+        run: bash tools/coverage/export.sh none
+      - name: Build and run the parallel feature
+        if: matrix.shard == 8
+        continue-on-error: true
+        run: |
+          cargo test --locked --no-run --features parallel-exec,host --bin kscript --test it --message-format json |
+            python3 -B tools/coverage/binaries.py "$PROFILES/bin-parallel" "$PROFILES/parallel.binaries"
+          mkdir -p "$PROFILES/parallel"
+          export LLVM_PROFILE_FILE="$PROFILES/parallel/%4m%c.profraw"
+          cargo nextest run --locked --no-fail-fast --features parallel-exec,host --bin kscript --test it -E 'kind(bin) | test(/^(parallel|parallel_reads)::/)'
+      - if: matrix.shard == 8
+        run: bash tools/coverage/export.sh parallel
+      - run: gzip coverage-out/*.lcov
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: coverage-${{ matrix.shard }}
+          path: coverage-out/
+          retention-days: 7
+
+  merge:
+    needs: measure
+    if: always() && contains(github.event.head_commit.message, '[coverage]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: coverage-*
+          path: parts
+      - run: python3 -B tools/coverage/merge.py coverage.json $(find parts -name '*.lcov.gz')
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: merged
+          path: coverage.json
+          retention-days: 30
