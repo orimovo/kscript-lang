@@ -115,7 +115,7 @@ kscript make app tracker --issues
 
 Actions are plain functions. Call `apply` and assert on the result.
 
-```
+````
 import "kscript/component" as component
 import "kscript/html" as html
 import "kscript/http" as http
@@ -138,7 +138,7 @@ fn testAdd() {
     let next = Counter.apply({count: 1}, Counter.Action.add, {by: "4"})
     assert(next.count == 5)
 }
-```
+````
 
 Save it as `counter.test.kscript` and run `kscript test`.
 

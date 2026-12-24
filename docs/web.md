@@ -18,7 +18,7 @@ kscript serve --locked
 
 Save this as `main.kscript` and open `http://127.0.0.1:8000/`.
 
-```
+````
 import "kscript/routes" as routes
 import "kscript/view" as view
 
@@ -33,7 +33,7 @@ fn home(name: string = "you"): view.Html => Hello(name)
 routes {
     get("/", home)
 }
-```
+````
 
 A handler that returns `view.Html` answers 200 as `text/html`. `?name=Ada` fills the parameter. A name of `<b>` shows as text.
 
@@ -41,7 +41,7 @@ A handler that returns `view.Html` answers 200 as `text/html`. `?name=Ada` fills
 
 A view name starts with a capital letter. You can check a view on its own, without a server.
 
-```
+````
 import "kscript/html" as html
 import "kscript/view" as view
 
@@ -56,7 +56,7 @@ view Books(titles: list<string>, note: string? = null) {
 
 let page: view.Html = Books(["Dune", "<script>"])
 echo page
-```
+````
 
 | Write | Meaning |
 | --- | --- |
@@ -74,7 +74,7 @@ The full rules are in [typed views](language.md#typed-views).
 
 A layout is a view with a `content: view.Html` parameter. `<k:layout>` goes first in the fence, and the rest becomes `content`. `<k:page>` writes the doctype, `<head>` and `<body>` from a typed value.
 
-```
+````
 import "kscript/html" as html
 import "kscript/view" as view
 
@@ -94,7 +94,7 @@ view About() {
 }
 
 echo About()
-```
+````
 
 `view.Page` also takes `description`, `url`, `image`, `alternates`, `icon`, `light`, `dark` and `scripts`. To share a part, call one view inside another: `{Card(book)}`. Export it with `export view` and import its file.
 
@@ -127,7 +127,7 @@ view Bad(name: string) {
 
 A form posts to a route. A handler parameter typed as a struct receives the checked fields.
 
-```
+````
 import "kscript/routes" as routes
 import "kscript/view" as view
 
@@ -153,7 +153,7 @@ routes {
     get("/books", form)->name(books)
     post("/books", create)
 }
-```
+````
 
 A post with a missing field answers 422. A redirect after a post stops a reload from posting twice.
 
