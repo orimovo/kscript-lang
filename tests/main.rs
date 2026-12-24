@@ -125,6 +125,7 @@ mod queries;
 mod recent_syntax_tooling;
 mod records;
 mod refinements;
+mod regex;
 mod resource_routes;
 mod route_literals;
 mod rule_match;

@@ -1,6 +1,7 @@
 // Built-in options are lowered to the existing positional ABI. This table is
 // also used by completion. A leading required argument is never a flag.
 use super::*;
+use patterns::Given;
 
 pub(crate) fn method_flags(kind: &str, name: &str) -> Option<(usize, &'static [&'static str])> {
     match (receiver(kind), name) {
@@ -119,7 +120,7 @@ impl Compiler<'_, '_> {
         })
     }
 
-    pub(super) fn builtin_args(&mut self, base: &str, name: &str, args: &[Arg]) -> Result<usize> {
+    pub(super) fn builtin_args(&mut self, base: &str, name: &str, args: &[Arg]) -> Result<Given> {
         // Positions that store or compare a value can take null, as can a
         // conversion fallback. Index and key positions cannot.
         let kind = receiver(base);
@@ -148,8 +149,29 @@ impl Compiler<'_, '_> {
                     self.operand(&a.value, required(i))?;
                 }
             }
-            return Ok(args.len());
+            return Ok(Given {
+                count: args.len(),
+                ..Given::default()
+            });
         }
+        // The first argument can be a pattern, which decides the rest.
+        let first = |cx: &mut Self, value: &Expr| -> Result<(Option<String>, Option<Given>)> {
+            let kind = cx.operand(value, required(0))?;
+            if name == "replace"
+                && matches!(receiver(base), "string" | "any")
+                && cx.cx.underlying(&kind) == "regex"
+            {
+                return Ok((None, Some(cx.replace_pattern(&kind, args)?)));
+            }
+            if name == "replace"
+                && let Some(E::Fn(_)) = args.get(1).map(|with| &with.value.kind)
+            {
+                let text = "A function needs a pattern to call it for: /[a-z]+/";
+                return Err(err("KS_TYPE", span(value), text));
+            }
+            Ok((cx.first_argument(base, name, &kind, value)?, None))
+        };
+        let mut result = None;
         let Some((offset, flags)) = method_flags(base, name) else {
             if args.iter().any(|a| a.label.is_some()) {
                 return Err(err(
@@ -159,9 +181,21 @@ impl Compiler<'_, '_> {
                 ));
             }
             for (i, a) in args.iter().enumerate() {
-                self.operand(&a.value, required(i))?;
+                if i > 0 {
+                    self.operand(&a.value, required(i))?;
+                    continue;
+                }
+                let (kind, given) = first(self, &a.value)?;
+                if let Some(given) = given {
+                    return Ok(given);
+                }
+                result = kind;
             }
-            return Ok(args.len());
+            return Ok(Given {
+                count: args.len(),
+                kind: result.filter(|_| args.len() == 1),
+                done: false,
+            });
         };
         let mut used = [None; 2];
         let mut positional = 0;
@@ -173,7 +207,11 @@ impl Compiler<'_, '_> {
                 if a.label.is_some() {
                     return Err(err("KS_LABEL", at, "Expected a positional value"));
                 }
-                self.operand(&a.value, required(i))?;
+                if i > 0 {
+                    self.operand(&a.value, required(i))?;
+                } else if let (_, Some(given)) = first(self, &a.value)? {
+                    return Ok(given);
+                }
                 continue;
             }
             let pos = i - offset;
@@ -244,6 +282,9 @@ impl Compiler<'_, '_> {
         }
         self.clear_from(start);
         self.live = start;
-        Ok(offset.min(args.len()) + count)
+        Ok(Given {
+            count: offset.min(args.len()) + count,
+            ..Given::default()
+        })
     }
 }

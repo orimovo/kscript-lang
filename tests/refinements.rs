@@ -618,7 +618,7 @@ fn pattern_is_a_full_match_after_mapping_on_both_backends() {
 }
 
 #[test]
-fn bad_patterns_are_compile_errors_at_the_literal() {
+fn bad_patterns_are_compile_errors_in_the_literal() {
     // Single quotes keep `{m,n}` and backslashes out of interpolation.
     for pattern in [
         "(a",
@@ -626,17 +626,18 @@ fn bad_patterns_are_compile_errors_at_the_literal() {
         "[a",
         "*a",
         "a{2,1}",
-        "a{101}",
+        "a{1001}",
         "\\q",
         "[z-a]",
-        "é",
-        "(((((((((((((((((a)))))))))))))))))",
-        "a{100}{100}",
+        "(((((((((((((((((((((((((a)))))))))))))))))))))))))",
         "((a{50}){50}){50}",
+        "^*a",
     ] {
-        let literal = format!("'{pattern}'");
-        let source = format!("type A with [string] {{ pattern: {literal} }}");
-        Script::new(&source).invalid_literal("main.test.kscript", &literal);
+        let source = format!("type A with [string] {{ pattern: '{pattern}' }}");
+        let error = Script::new(&source).invoke("check", &[], 3);
+        assert_eq!(error["code"], "KS_REGEX", "{source}");
+        let at = source.find('\'').unwrap()..source.len() - 2;
+        assert!(at.contains(&(error["start"].as_u64().unwrap() as usize)));
     }
     Script::new("type A with [int] { pattern: \"a\" }").invoke("check", &[], 3);
     Script::new("type A with [string] { pattern: \"a\", pattern: \"b\" }").invoke("check", &[], 3);
@@ -644,7 +645,7 @@ fn bad_patterns_are_compile_errors_at_the_literal() {
 }
 
 #[test]
-fn escaped_punctuation_in_classes_is_literal_and_anchors_are_rejected() {
+fn escaped_punctuation_in_classes_is_literal_and_anchors_are_places() {
     let deny = "type Safe with [string] { pattern: '[^\\./]+' }\nfn safe(v: string): Safe => v\n";
     Script::new(&format!("{deny}echo safe(\"a\\\\b\")")).parity(Ok("a\\b"));
     Script::new(&format!("{deny}echo safe(\"a.b\")")).parity(Err("KS_REFINEMENT"));
@@ -657,11 +658,10 @@ fn escaped_punctuation_in_classes_is_literal_and_anchors_are_rejected() {
     let money = "type Tag with [string] { pattern: 'a\\$' }\nfn tag(v: string): Tag => v\n";
     Script::new(&format!("{money}echo tag(\"a$\")")).parity(Ok("a$"));
     Script::new(&format!("{money}echo tag(\"a\")")).parity(Err("KS_REFINEMENT"));
-    for bad in [
-        "'a^b'", "'a$b'", "'(^a)'", "'(a$)'", "'a|^b'", "'^^a'", "'a$$'",
-    ] {
-        Script::new(&format!("type A with [string] {{ pattern: {bad} }}"))
-            .invalid_literal("main.test.kscript", bad);
+    // Each place is a place, so these can never match a whole text.
+    for never in ["a^b", "a$b"] {
+        let never = format!("type A with [string] {{ pattern: /{never}/ }}\nfn f(v: string): A => v\n");
+        Script::new(&format!("{never}echo f(\"ab\")")).parity(Err("KS_REFINEMENT"));
     }
 }
 

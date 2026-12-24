@@ -447,6 +447,14 @@ impl Program {
                 }
             }};
         }
+        // Matching a pattern costs steps too. See regex.rs.
+        macro_rules! matched {
+            ($value:expr) => {{
+                let value = $value;
+                charge!(crate::regex::spent());
+                value
+            }};
+        }
         while remaining > 0 {
             remaining -= 1;
             if remaining <= next_check {
@@ -636,7 +644,7 @@ impl Program {
                         Err(code) if code == "KS_TYPE" => {
                             raise!(runtime::type_error(), "KS_TYPE")
                         }
-                        other => other?,
+                        other => matched!(other?),
                     }
                 }
                 Unary(k) => pop!().unary(&strings[k])?,
@@ -670,19 +678,25 @@ impl Program {
                 }
                 Handle(k) => Val::Handle((&strings[k]).into()),
                 Refine(k, nullable, choice) => {
-                    crate::refinement::refine(&self.rules, k, pop!(), nullable, choice)?
+                    matched!(crate::refinement::refine(
+                        &self.rules,
+                        k,
+                        pop!(),
+                        nullable,
+                        choice
+                    )?)
                 }
                 Boundary(k) => match runtime::boundary(pop!(), &strings[k], &self.rules)? {
-                    Ok(value) => value,
+                    Ok(value) => matched!(value),
                     Err(failure) => {
                         let code = runtime::failure_code(&failure);
                         raise!(failure, code)
                     }
                 },
                 CastChoice(k) => runtime::choice(pop!(), &strings[k])?,
-                Parse(k) => runtime::parse_op(pop!(), &strings[k], &self.rules)?,
+                Parse(k) => matched!(runtime::parse_op(pop!(), &strings[k], &self.rules)?),
                 OptionalField(k) => runtime::optional_field(pop!(), &strings[k])?,
-                Cast(k) => runtime::cast(pop!(), &strings[k], &self.rules)?,
+                Cast(k) => matched!(runtime::cast(pop!(), &strings[k], &self.rules)?),
                 Assert => {
                     if !boolean(&pop!())? {
                         return Err("KS_ASSERT".into());

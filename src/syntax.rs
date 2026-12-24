@@ -170,8 +170,8 @@ pub struct Refinement {
     /// Bodyless method signatures of a behaviour contract. The record has no
     /// fields, constructor or storage of its own.
     pub contract: Vec<ContractMethod>,
-    /// `pattern: "…"` with the literal's span.
-    pub pattern: Option<(String, usize, usize)>,
+    /// `pattern: /…/i`, its flags and the literal's span.
+    pub pattern: Option<(String, String, usize, usize)>,
     pub choices: Vec<Expr>,
     /// Member spans for a declaration a block lowered. Empty when parsed.
     pub spans: Vec<(usize, usize)>,
@@ -403,6 +403,8 @@ pub enum E {
     Handle(String),
     Duration(String),
     Money(String),
+    /// A regular expression as written, with its slashes and flags.
+    Regex(String),
     Name(String),
     List(Vec<Expr>),
     /// The second list holds where each key was written, and is empty for a
@@ -849,6 +851,28 @@ struct Token<'a> {
     statement: bool,
     // A route literal such as `/users/:user<int>`, lexed whole.
     route: bool,
+    // A regular expression with its flags, such as `/[a-z]+/i`.
+    pattern: bool,
+}
+
+/// What a `/` is, which the tokens before it decide.
+#[derive(Clone, Copy, PartialEq)]
+enum Slash {
+    Divides,
+    /// Opens a pattern, because a value starts here.
+    Pattern,
+    /// After `(` or `,`: a route if it can be one, else a pattern.
+    Route,
+}
+
+/// How far `->name(` has been read. A `.` or `?.` also makes the next word a
+/// name.
+#[derive(Clone, Copy, PartialEq)]
+enum Chain {
+    No,
+    Dot,
+    Arrow,
+    Method,
 }
 
 impl Token<'_> {
@@ -872,9 +896,66 @@ struct Lexer<'a> {
     /// then opens with `<` or a slot holds markup, not tokens.
     view: u8,
     parens: u32,
-    /// The last token was `(` or `,`, where a `/` cannot divide and so
-    /// starts a route literal.
-    opened: bool,
+    slash: Slash,
+    chain: Chain,
+    /// Inside a `k:` tag, whose `/>` is not a pattern.
+    tag: bool,
+}
+
+/// The words that a value follows.
+const BEFORE_VALUE: [&str; 10] = [
+    "return", "echo", "not", "in", "and", "or", "if", "while", "throw", "assert",
+];
+/// No pattern is this long, so a missing slash is not looked for any further.
+const LONGEST_PATTERN: usize = 2048;
+
+/// Where the pattern that opens at `start` ends, before its flags.
+fn closing_slash(source: &str, start: usize) -> Result<usize> {
+    let mut class = None;
+    let mut chars = source[start + 1..].char_indices();
+    while let Some((i, c)) = chars.next() {
+        let at = start + 1 + i;
+        match c {
+            '\n' | '\r' => break,
+            _ if i > LONGEST_PATTERN => break,
+            '\\' if chars.as_str().starts_with(['\n', '\r']) => break,
+            '\\' => {
+                chars.next();
+            }
+            '[' if class.is_none() => class = Some(at),
+            ']' => class = None,
+            '/' if class.is_none() => return Ok(at),
+            _ => {}
+        }
+    }
+    if let Some(at) = class
+        && source[at..].lines().next().is_some_and(|s| s.contains('/'))
+    {
+        return Err(diagnostic_at(
+            "KS_REGEX",
+            "Close this [ with ]",
+            at,
+            at + 1,
+        ));
+    }
+    Err(diagnostic_at(
+        "KS_SYNTAX",
+        "Close this pattern with /",
+        start,
+        start + 1,
+    ))
+}
+
+/// The pattern and the flags of a literal such as `/[a-z]+/i`.
+pub(crate) fn pattern_parts(text: &str) -> Option<(&str, &str)> {
+    let close = closing_slash(text, 0).ok()?;
+    Some((&text[1..close], &text[close + 1..]))
+}
+
+/// Whether a path such as `/cat/` or `/a/i` reads as a pattern too.
+pub(crate) fn path_pattern(path: &str) -> bool {
+    // A wrong flag from another language is worth its own message.
+    pattern_parts(path).is_some_and(|(_, flags)| flags.bytes().all(|b| b"imsxguy".contains(&b)))
 }
 
 /// The `view` state in which the next text may be markup.
@@ -895,7 +976,9 @@ impl<'a> Lexer<'a> {
             pos,
             view: 0,
             parens: 0,
-            opened: false,
+            slash: Slash::Pattern,
+            chain: Chain::No,
+            tag: false,
         }
     }
     fn rest(&self) -> &'a str {
@@ -962,7 +1045,9 @@ impl<'a> Lexer<'a> {
     fn interpolation(&mut self, level: usize) -> Result<usize> {
         let open = self.pos - 1;
         // Tokens inside a slot say nothing about an enclosing view header.
-        let state = (std::mem::take(&mut self.view), self.parens);
+        let state = (std::mem::take(&mut self.view), self.parens, self.chain);
+        self.slash = Slash::Pattern;
+        self.chain = Chain::No;
         let unclosed = || {
             diagnostic_at(
                 "KS_SYNTAX",
@@ -981,7 +1066,7 @@ impl<'a> Lexer<'a> {
                 "" => return Err(unclosed()),
                 "{" => braces += 1,
                 "}" if braces == 0 => {
-                    (self.view, self.parens) = state;
+                    (self.view, self.parens, self.chain) = state;
                     return Ok(token.start);
                 }
                 "}" => braces -= 1,
@@ -992,6 +1077,7 @@ impl<'a> Lexer<'a> {
     /// The next `>` outside brackets, or `None` when the header has none.
     fn angle(&mut self, level: usize) -> Result<Option<usize>> {
         let mut depth = 0usize;
+        self.tag = true;
         loop {
             let token = self.next(level)?;
             depth = match token.text {
@@ -1026,7 +1112,7 @@ impl<'a> Lexer<'a> {
             self.pos = start + c.len_utf8();
         }
         let ident = |x: char| x.is_alphanumeric() || x == '_';
-        let mut route = false;
+        let (mut route, mut pattern) = (false, false);
         if c == '/' && self.eat("/") {
             self.take(|x| x != '\n' && x != '\r');
         } else if c == '/' && self.eat("*") {
@@ -1034,15 +1120,31 @@ impl<'a> Lexer<'a> {
                 return Err(self.token(start).error("Missing */"));
             };
             self.pos += n + 2;
-        } else if c == '/' && self.opened {
-            route = true;
-            while let Some(x) = self.rest().chars().next() {
-                let comment = self.rest().starts_with("//") || self.rest().starts_with("/*");
-                if comment || !(ident(x) || "-.~/:*<>".contains(x)) {
-                    break;
+        } else if c == '/'
+            && self.slash != Slash::Divides
+            && !(self.tag && self.rest().starts_with('>'))
+        {
+            let path = match self.slash {
+                Slash::Route => self.path_end(start)?,
+                _ => (0, false),
+            };
+            route = path.1;
+            self.pos = match closing_slash(self.source, start) {
+                _ if route => path.0,
+                Ok(close) => {
+                    pattern = true;
+                    self.pos = close + 1;
+                    self.take(ident);
+                    self.pos
                 }
-                self.advance();
-            }
+                // Not a route in any place, but its message says more.
+                Err(error) if path.0 > start + 1 && error["code"] != "KS_REGEX" => {
+                    route = true;
+                    path.0
+                }
+                Err(_) if self.tag => start + 1,
+                Err(error) => return Err(error),
+            };
         } else if c == '`' && self.eat("``") {
             // Keep the optional label and raw data together, without interpolation.
             self.take(|x| x.is_ascii_alphanumeric() || matches!(x, '_' | '-' | '.'));
@@ -1123,13 +1225,69 @@ impl<'a> Lexer<'a> {
         let token = Token {
             newline: self.source[from..start].contains(['\r', '\n']),
             route,
+            pattern,
             ..self.token(start)
         };
         if !token.comment() {
-            self.opened = matches!(token.text, "(" | ",");
+            self.follow(token);
             self.track(token);
         }
         Ok(token)
+    }
+
+    /// The end of the path that starts here, and whether nothing but the end
+    /// of an argument or of the line comes after it.
+    fn path_end(&mut self, start: usize) -> Result<(usize, bool)> {
+        let comment = |text: &str| text.starts_with("//") || text.starts_with("/*");
+        while let Some(x) = self.rest().chars().next() {
+            if comment(self.rest()) || !(x.is_alphanumeric() || "_-.~/:*<>".contains(x)) {
+                break;
+            }
+            self.advance();
+        }
+        let rest = self.rest();
+        // `/,\s*/` would be the route `/` and then nonsense.
+        if self.pos == start + 1
+            && let Some(more) = rest.strip_prefix(',')
+            && (more.starts_with("/)")
+                || more.starts_with("/,")
+                || more.trim_start().starts_with(['\\', '+', '*', '?', '|']))
+        {
+            return Err(self.token(start).error(
+                "Write \\, for a comma that starts a pattern, or name the pattern with let",
+            ));
+        }
+        let after = rest.trim_start_matches([' ', '\t']);
+        let ends = after.is_empty() || after.starts_with([',', ')', '\r', '\n']);
+        Ok((self.pos, ends || comment(after)))
+    }
+
+    /// Says what a `/` after this token is.
+    fn follow(&mut self, token: Token<'a>) {
+        let chain = self.chain;
+        self.chain = match token.text {
+            "->" => Chain::Arrow,
+            "." | "?." => Chain::Dot,
+            _ if token.word() && chain == Chain::Arrow => Chain::Method,
+            _ => Chain::No,
+        };
+        self.slash = match token.text {
+            "(" if chain == Chain::Method => Slash::Pattern,
+            "(" | "," => Slash::Route,
+            ")" | "]" | "}" => Slash::Divides,
+            _ if token.route || token.pattern => Slash::Divides,
+            text if token.word() => {
+                if chain == Chain::No && BEFORE_VALUE.contains(&text) {
+                    Slash::Pattern
+                } else {
+                    Slash::Divides
+                }
+            }
+            text if text.starts_with(|c: char| c.is_ascii_digit() || "\"'`@".contains(c)) => {
+                Slash::Divides
+            }
+            _ => Slash::Pattern,
+        };
     }
 
     /// Follow `view Name(…) {` through the tokens.
@@ -3282,14 +3440,18 @@ impl<'a> Parser<'a> {
                 "pattern" => {
                     self.need(":")?;
                     let t = self.bump();
-                    let text = if t.text.starts_with(['\'', '"'])
+                    let (text, flags) = if t.pattern
+                        && let Some((text, flags)) = pattern_parts(t.text)
+                    {
+                        (text.to_owned(), flags.to_owned())
+                    } else if t.text.starts_with(['\'', '"'])
                         && let E::Str(text) = self.string(t)?
                     {
-                        text
+                        (text, String::new())
                     } else {
-                        return Err(t.error("Expected a literal pattern"));
+                        return Err(t.error("Write a pattern: /[a-z]+/"));
                     };
-                    pattern = Some((text, t.start, t.end));
+                    pattern = Some((text, flags, t.start, t.end));
                 }
                 "trim" | "lower" | "upper" => {
                     let bit = match rule.text {
@@ -4429,9 +4591,17 @@ impl<'a> Parser<'a> {
             return Ok(E::Name(IMPLICIT.into()));
         }
         let t = self.peek();
+        if t.pattern {
+            self.bump();
+            return Ok(E::Regex(t.text.into()));
+        }
         if t.route {
             self.bump();
-            return route(t.text, t.start);
+            // `/a*/` is no path, so it can only be a pattern.
+            return match route(t.text, t.start) {
+                Err(_) if path_pattern(t.text) => Ok(E::Regex(t.text.into())),
+                other => other,
+            };
         }
         match t.text {
             "if" => self.if_expression(),

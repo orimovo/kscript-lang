@@ -16,18 +16,25 @@ const WORDS: &[(&str, &str)] = &[
     ("float", "toNumber"),
     ("includes", "contains"),
     ("int", "toInt"),
+    ("isMatch", "matches"),
     ("len", ".length"),
     ("length", ".length"),
     ("lowercase", "lower"),
+    ("match", "find"),
+    ("matchAll", "findAll"),
+    ("match_all", "findAll"),
     ("number", "toNumber"),
     ("parseInt", "toInt"),
     ("put", "set"),
+    ("replaceAll", "replace"),
+    ("search", "find"),
     ("size", ".length"),
     ("sort", "sortBy"),
     ("str", "toString"),
     ("string", "toString"),
     ("strip", "trim"),
     ("substring", "slice"),
+    ("test", "matches"),
     ("toLowerCase", "lower"),
     ("toUpperCase", "upper"),
     ("unshift", "prepend"),
@@ -54,6 +61,10 @@ impl Compiler<'_, '_> {
         }
         let named = || crate::domain::methods().filter(|m| accepts_receiver(m.0, base));
         let shown = self.cx.spell_kind(t);
+        if base == "regex" && name != "toString" {
+            let text = self.on_pattern(target, name, args);
+            return err("KS_METHOD", place, &text);
+        }
         if named().any(|m| m.1 == name) {
             let mut counts: Vec<_> = named().filter(|m| m.1 == name).map(|m| m.2).collect();
             maps::sort(&mut counts);

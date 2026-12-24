@@ -863,7 +863,7 @@ schedule(task)
 schedule(task, after: 30m)
 ```
 
-The desired shorthand `folder->copy(to: /dir, recursive)` needs a grammar test against division, regex literals, spaces and Windows paths. Keep quoted paths portable. Today's file API includes `->copy_to(path)`. The folder example proposes a new API, beyond a case rename.
+The desired shorthand `folder->copy(to: /dir, recursive)` is refused: `/dir` in a value is the start of a [pattern](#a-slash), and a path can hold spaces and backslashes. Keep quoted paths portable. Today's file API includes `->copy_to(path)`. The folder example proposes a new API, beyond a case rename.
 
 **Boolean flags and local variables.** If an in-scope variable has the same name as the boolean parameter at its positional slot, the call reads the variable. For example, `authorize(permitted)` passes false when the local value is false. After a named argument, in a choice group or at a different position, spell out a colliding name as `recursive: recursive` or `recursive: true`. Ambiguous shorthand produces `KS_ARGUMENT`. Unshadowed flags retain their usual shorthand.
 
@@ -1115,6 +1115,17 @@ A range counts up. A reversed range such as `3..0` is empty, in a loop and as a 
 
 Double-quoted strings interpolate `{expression}`. Their escapes are `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`, `\uXXXX` (with surrogate pairs), `\u{X}` with one to six hexadecimal digits, and `\{` and `\}` for literal braces. Any other escape reports `KS_SYNTAX`. An interpolation that never closes, such as `"a {{ b"`, reports `KS_SYNTAX` at its opening brace. Single-quoted strings never interpolate and only escape `\'` and `\\`.
 
+### A slash
+
+| Where | A `/` is |
+| --- | --- |
+| After a name, a number, text, `)`, `]` or `}`, also on the next line | Division: `total / n / 2` |
+| Where a value starts: after an operator, `(`, `[`, `,`, `:`, `=>`, `return`, `echo`, `not`, `in`, `and`, `or`, `if`, `while` | A [pattern](native-types.md#regular-expressions): `let word = /^[a-z]+$/i` |
+| In a call that is no method, when it runs up to `,`, `)` or the end of the line | A [route](#typed-route-literals): `get(/users/:id<int>, show)`. `/cat/` and `/cat/i` are patterns where no route is expected |
+| Anywhere else | `//` and `/*` start a comment |
+
+A pattern ends at the first `/` on its line that is not `\/` and not inside `[ ]`. Text in it is never filled in. In a plain call, write a pattern that starts with a comma as `/\,\s*/`, because `/,` is the route `/` there. Write a long pattern as text and `->toRegex("x")`.
+
 ## Exceptions
 
 A `catch` can select a failure by type and bind it with `as`. A capitalised word filters by type, so `catch Custom { }` handles only `Custom`. A lowercase word binds every failure under that name, so `catch failure { }` handles all of them. `kscript check` reports `KS_CATCH` when a lowercase word matches a thrown or declared type apart from case, such as `catch custom` for `Custom`. `throw Name "message"` needs the capitalised type. `throw "message"` alone has the type `Error`. Use `cause` to preserve the original failure when reporting a more specific one. A bare `throw` in a handler rethrows the caught failure. A `finally` block runs on the way out, including on `return`, `break` and `continue`.
@@ -1251,7 +1262,7 @@ Only three failures are catchable: a `throw` of text or of a value with text `ty
 | --- | --- |
 | Arithmetic | `KS_DIV_ZERO`, `KS_OVERFLOW`, `KS_OPERATOR`, `KS_COMPARE`, `KS_NUMBER`, `KS_DECIMAL` |
 | Access | `KS_INDEX`, `KS_FIELD`, `KS_KEY`, `KS_METHOD`, `KS_MISSING`, `KS_ARGUMENT`, `KS_CALL` for a function value from another execution, `KS_GROUP_CONFLICT`, `KS_EXPECT_BOOL`, `KS_BLOCK_METHOD` |
-| Values | `KS_TYPE` outside a method call or a catchable typed boundary, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_ENUM`, `KS_REFINEMENT`, `KS_HIDDEN`, `KS_PRIVATE` (a private field, catchable at a typed boundary) |
+| Values | `KS_TYPE` outside a method call or a catchable typed boundary, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_REGEX`, `KS_ENUM`, `KS_REFINEMENT`, `KS_HIDDEN`, `KS_PRIVATE` (a private field, catchable at a typed boundary) |
 | Failures | `KS_THROW` for an uncaught failure or a thrown value that is neither text nor has text `type` and `message`, `KS_ASSERT` |
 | Limits | `KS_VALUE_LIMIT`, `KS_RESOURCE_LIMIT`, `KS_MEMORY`, `KS_STEP_LIMIT`, `KS_TIMEOUT`, `KS_PROCESS_TIMEOUT`, `KS_CANCELLED` |
 | Host services | `KS_GRANT`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_FILE_MISSING`, `KS_EDIT`, `KS_NOT_EMPTY`, `KS_ASK`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_READ_ONLY`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION` |
@@ -1765,9 +1776,9 @@ An unknown named field is `KS_LABEL`, beside a record too, an unknown `.word` is
 | Piece | Behaviour |
 | --- | --- |
 | `trim`, `lower`, `upper` | Rules on `type … with [string]` |
-| `pattern: '…'` | Bounded matcher, no backtracking |
+| `pattern: /…/` | A [regular expression](native-types.md#regular-expressions) that the whole text must match |
 | Field flags | `username: Username(unique)`. Each flag is an optional `bool` member of the library's `FieldType`. Unknown flag `KS_ARGUMENT`, repeat `KS_DUPLICATE` |
-| Rule data | `FieldType.rule` carries `[min, max, oneOf, fold, pattern, ...]` for `CHECK` |
+| Rule data | `FieldType.rule` carries `[min, max, oneOf, fold, pattern, ...]` for `CHECK`. A pattern with flags is written `/…/i` |
 | Errors | A duplicate on a non-key `unique` field is 422 `{path, code: "unique"}`. A duplicate key is 409. The storage service never reports SQL text |
 
 ## Other proposals to prototype

@@ -178,6 +178,7 @@ fn main() {
             "src/slots.rs",
             "src/memory.rs",
             "src/words.rs",
+            "src/regex.rs",
             "meter/src/lib.rs",
             "src/vm/cycle.rs",
             "src/standalone.in",

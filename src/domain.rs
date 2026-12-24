@@ -1,6 +1,7 @@
 // Checked, pure domain values. Neither backend resolves names or opens sockets.
 use crate::{
     gc::Shared,
+    regex::Regex,
     values::{MAX_BYTES, Text, Val},
     version::Version,
 };
@@ -11,7 +12,7 @@ use std::{
     rc::Rc,
 };
 
-pub const TYPES: &[&str] = &["ip", "cidr", "mac", "port", "semver", "hex", "slug"];
+pub const TYPES: &[&str] = &["ip", "cidr", "mac", "port", "semver", "hex", "slug", "regex"];
 pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("ip", "in", 1, "bool"),
     ("cidr", "contains", 1, "bool"),
@@ -30,6 +31,7 @@ pub enum Domain {
     Semver(Rc<Version>),
     Hex(Rc<str>),
     Slug(Rc<str>),
+    Regex(Rc<Regex>),
 }
 
 use Domain::*;
@@ -103,6 +105,7 @@ impl fmt::Display for Domain {
             Port(port) => write!(out, "{port}"),
             Hex(text) | Slug(text) => out.write_str(text),
             Semver(version) => out.write_str(&version.text),
+            Self::Regex(regex) => out.write_str(&regex.text()),
         }
     }
 }
@@ -165,6 +168,7 @@ impl Domain {
                 Ok(Slug(s.into()))
             }
             "semver" => Ok(Semver(Rc::new(Version::parse(s)?))),
+            "regex" => crate::regex::read(s).map(Self::Regex).ok_or("KS_REGEX"),
             _ => Err("KS_TYPE"),
         }
     }
@@ -186,6 +190,7 @@ impl Domain {
             Hex(_) => "hex",
             Slug(_) => "slug",
             Semver(_) => "semver",
+            Self::Regex(_) => "regex",
         }
     }
 
@@ -237,6 +242,8 @@ impl Domain {
             (Semver(v), "minor") => Int(v.parts[1]),
             (Semver(v), "patch") => Int(v.parts[2]),
             (Semver(v), "prerelease") => Str(v.pre.as_str().into()),
+            (Self::Regex(r), "pattern") => Str(r.pattern.as_str().into()),
+            (Self::Regex(r), "flags") => Str(r.flags.as_str().into()),
             _ => return Err("KS_FIELD".into()),
         })
     }
@@ -263,7 +270,7 @@ impl Domain {
         }
         // A text search reads the canonical text. Only a CIDR has members.
         if matches!(name, "startsWith" | "endsWith" | "includes" | "split")
-            && !matches!(self, Port(_))
+            && !matches!(self, Port(_) | Self::Regex(_))
             && args.len() == 1
         {
             let name = if name == "includes" { "contains" } else { name };
@@ -334,7 +341,8 @@ pub fn methods() -> impl Iterator<Item = (&'static str, &'static str, usize, &'s
                 ("split", 1, "list"),
             ]
             .into_iter()
-            .filter(move |(name, _, _)| *name == "toString" || kind != "port")
+            // Only `toString`, which comes first, for what is no text to search.
+            .take(if matches!(kind, "port" | "regex") { 1 } else { 5 })
             .map(move |(name, n, result)| (kind, name, n, result))
         }))
 }

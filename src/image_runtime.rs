@@ -34,6 +34,7 @@ mod packed;
 #[cfg(feature = "host")]
 mod process;
 mod refinement;
+mod regex;
 mod runtime;
 #[cfg(feature = "host")]
 mod service;
@@ -138,7 +139,7 @@ impl Input {
                     .ok()
                     .filter(|f| f & 6 != 6 && *f < 8)?,
                 pattern: if r.bool()? {
-                    Some(Box::new(refinement::Pat::new(r.text()?).ok()?))
+                    Some(std::sync::Arc::new(regex::parse(r.text()?)?))
                 } else {
                     None
                 },
@@ -173,6 +174,12 @@ impl Input {
             ahead: Default::default(),
         })
     }
+}
+
+fn check_deadline() -> Result<(), &'static str> {
+    #[cfg(feature = "host")]
+    system::check_deadline()?;
+    Ok(())
 }
 
 pub fn start(bytes: &'static [u8]) {

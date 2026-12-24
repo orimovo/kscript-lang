@@ -126,13 +126,14 @@ fn standalone_runtime_sources_match_the_stripped_files() {
         include_str!("slots.rs"),
         include_str!("memory.rs"),
         include_str!("words.rs"),
+        include_str!("regex.rs"),
         include_str!("../meter/src/lib.rs"),
         include_str!("vm/cycle.rs"),
         include_str!("standalone.in"),
     ]) {
         assert_eq!(*packed, crate::pack_codec::strip(file));
     }
-    assert_eq!(packed.len(), 17);
+    assert_eq!(packed.len(), 18);
 }
 
 /// The operations of service.rs.
@@ -176,6 +177,30 @@ fn calls(program: &Program, name: &str) -> bool {
     ops.any(|op| matches!(*op, Op::Host(k) if program.strings[k].as_ref() == name))
 }
 
+/// Whether a program has a pattern, or a way to make one.
+fn patterns(program: &Program) -> bool {
+    program.rules.iter().any(|rule| {
+        rule.pattern.is_some()
+            || rule.base == "regex"
+            || rule.fields.values().any(|kind| kind.contains("regex"))
+    }) || program.strings.iter().any(|text| {
+        text.starts_with('/')
+            || text.contains("regex")
+            || matches!(&**text, "toRegex" | "escapeRegex")
+    })
+}
+
+const NO_REGEX: &str = r#"#[derive(Clone, Debug, PartialEq)]
+            pub struct Regex { pub pattern: String, pub flags: String }
+            impl Regex {
+                pub fn text(&self) -> String { String::new() }
+                pub fn is_match(&self, _: &str, _: bool) -> Result<bool, &'static str> { Err("KS_METHOD") }
+            }
+            pub fn read(_: &str) -> Option<std::rc::Rc<Regex>> { None }
+            pub fn method(_: &str, _: &str, _: &[crate::values::Val]) -> Result<crate::values::Val, String> {
+                Err("KS_METHOD".into())
+            }"#;
+
 fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String> {
     let mut source = String::from(
         "#![deny(unsafe_code)]\n#![allow(unused_imports,unused_variables,unused_mut,dead_code)]\n",
@@ -196,11 +221,12 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         slots,
         memory,
         words,
+        regex,
         meter,
         cycle,
         standalone,
-    ] = <[&str; 17]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
-        .expect("seventeen packed runtime sources");
+    ] = <[&str; 18]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
+        .expect("eighteen packed runtime sources");
     // A function nothing calls is not written out. The others keep their
     // numbers, which a failure prints.
     let entered = program.reachable();
@@ -230,6 +256,10 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     ] {
         writeln!(source, "pub mod {name} {{\n{code}\n}}").unwrap();
     }
+    // regex.rs ships only with programs that use a pattern.
+    let patterns = patterns(program);
+    let regex = if patterns { runtime_source(regex) } else { NO_REGEX };
+    writeln!(source, "pub mod regex {{\n{regex}\n}}").unwrap();
     // The one module with unsafe code: the audited allocator, as it is, and
     // the terminal calls for a program that asks a person.
     let meter = runtime_source(meter);
@@ -487,8 +517,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             rule.one_of,
             rule.fold,
             rule.pattern.as_ref().map_or("None".to_owned(), |p| format!(
-                "Some(Box::new(refinement::Pat::new({:?}).unwrap()))",
-                p.0
+                "regex::parse({:?}).map(std::sync::Arc::new)",
+                p.text()
             )),
             rule.numbers
         )
@@ -710,6 +740,18 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                     false => String::new(),
                 };
                 instruction(&mut source, program, op, operands, &passed);
+                if patterns
+                    && matches!(
+                        op,
+                        Op::Method(..)
+                            | Op::Refine(..)
+                            | Op::Boundary(_)
+                            | Op::Parse(_)
+                            | Op::Cast(_)
+                    )
+                {
+                    source.push_str("s.charge(regex::spent())?;\n");
+                }
                 pc += 1;
             }
             // What a function takes of the stack grows with its size. It is

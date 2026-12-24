@@ -16,6 +16,7 @@ mod asks;
 mod bundles;
 #[cfg(feature = "lsp")]
 mod models;
+mod patterns;
 
 // cursor() can only return finished top-level statements. Give the parser a
 // complete member and close the surrounding expression and blocks so it can
@@ -369,6 +370,7 @@ fn literal_type<'a>(value: &E, fence: &impl Fn(&str) -> &'a str) -> &'a str {
         E::Money(_) => "money",
         E::Duration(_) => "duration",
         E::Handle(_) => "handle",
+        E::Regex(_) => "regex",
         E::List(_) => "list",
         E::Map(..) | E::Parallel(_) => "map",
         _ => "any",
@@ -2478,6 +2480,12 @@ fn complete_in(
         } else if tokens.last() == Some(&":") {
             return Ok(empty);
         }
+    }
+    if let Some(names) = patterns::names(&tokens) {
+        for name in names {
+            offer(&name, "");
+        }
+        return Ok(json!({"items":items,"start":start,"end":end}));
     }
     if let [.., receiver, op @ ("." | "?." | "->")] = tokens.as_slice() {
         let Some(tree) = member_tree(s, start, &tokens) else {

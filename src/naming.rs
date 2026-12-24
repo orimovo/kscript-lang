@@ -363,6 +363,7 @@ pub(crate) fn expr<'a>(e: &'a Expr, f: &mut dyn FnMut(Item<'a>)) {
         | E::Handle(_)
         | E::Duration(_)
         | E::Money(_)
+        | E::Regex(_)
         | E::Name(_) => {}
     }
 }

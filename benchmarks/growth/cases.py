@@ -170,6 +170,10 @@ CASES = {
         "toBase64Url/0": "toBase64Url()", "toString/0": "toString()",
         "fromBase64Url/0": "toBase64Url()->fromBase64Url()",
         "fromBase64/0": "toBytes()->toBase64()->fromBase64()?.length",
+        "matches/1": "matches(/zz/)", "find/1": "find(/zz/)", "findAll/1": r"findAll(/\d+/)",
+        "escapeRegex/0": "escapeRegex()", "split pattern": r"split(/\s*,\s*/)",
+        "replace pattern": r'replace(/\d+/, "345")',
+        "replace function": r'replace(/\d+/, fn(m) => "{m.start}")',
     }.items()},
     "string.blocks/0": once('let s = "a\\n\\n"->repeat(n)', "s->blocks()"),
     "string.split/0": once("let s = prose(n->divFloor(4))", "s->split()"),
@@ -187,6 +191,11 @@ CASES = {
     "string.equals": once(TEXT + "\nlet o = prose(n)", "s == o"),
     "string.pattern": once('let s = "a1"->repeat(100)\nvar t = 0\n'
                            "for i in 0..n { let w: Word = s\nt += 1 }", "t"),
+    # An engine that goes back never finishes these.
+    **{f"string.pattern {name}": once('let s = "a"->repeat(n * 10)', f"s->{call}") for name, call in {
+        "nested": "matches(/^(a+)+$b/)", "empty": "matches(/(a*)*b/)", "choice": "find(/(a|aa)+$b/)",
+        "lazy": "find(/(.*?a){9}b/)", "far": "slice(0, n)->findAll(/a(?:.*b)?/)",
+    }.items()},
     "string.randomPick/1": once(INTS + '\nlet g = "ab"->repeat(16)->randomGenerator()',
                                 "g->randomPick(xs)"),
     "string.randomShuffle/1": once(INTS + '\nlet g = "ab"->repeat(16)->randomGenerator()',
@@ -241,8 +250,9 @@ SIZES = {name: 2000 for name in ("string.append", "string.append text", "string.
 # A receiver of these types has a fixed or small maximum size, so its cost cannot grow.
 BOUNDED = {"int", "float", "bool", "null", "duration", "handle", "email", "uuid", "ip", "cidr",
            "mac", "port", "hex", "slug", "semver", "function", "any", "money", "filePath"}
-# The receiver is a generator state of fixed length.
-FIXED = {"string.randomGenerator/0", "string.randomNext/0", "string.randomFloat/0",
+# The receiver is a generator state of fixed length, or a pattern of limited length.
+FIXED = {"string.toRegex/0", "string.toRegex/1",
+         "string.randomGenerator/0", "string.randomNext/0", "string.randomFloat/0",
          "string.randomInt/2"}
 # Measured under other names.
 ALIASES = {"string.parseJson/0": "json.parse rows"}

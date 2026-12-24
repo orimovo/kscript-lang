@@ -106,7 +106,7 @@ export type Storage with [string] { oneOf: ["local", "remote"] }
 type Username with [string] { trim, lower, min: 5, max: 200 }
 ```
 
-**Pattern (F21b).** `pattern: '[a-z0-9_]+'` on a `string` refinement must match the whole mapped value. It takes one literal (use single quotes so `{m,n}` and `\` stay literal). The compiler checks the pattern at its literal and rejects a bad one with `KS_REFINEMENT`. The subset is linear time, with no backtracking: literals, `.`, `[...]`, `[^...]`, `\d \w \s`, groups, `|`, `* + ?` and `{m,n}`. A leading `^` and a trailing `$` are accepted and ignored (a pattern always matches the whole value); anywhere else they are `KS_REFINEMENT`, and escaped punctuation such as `\.` is literal, also inside `[...]`. Limits: 256 ASCII pattern bytes, 512 instructions, repeats up to 100, nesting 16, input up to 64K bytes (longer input fails the rule, whatever `max` says). Each class step is constant time. A non-ASCII input character matches only `.` and negated classes. ⚠️ A pattern is a check only. No `CHECK` constraint is generated from it, because SQL regex dialects differ.
+**Pattern (F21b).** `pattern: /[a-z0-9_]+/` on a `string` refinement must match the whole mapped value. It is the literal of a [regular expression](#regular-expressions), with the same flags, engine and errors. `^` and `$` are allowed and change nothing at the ends. Text over 64 KiB fails the rule, whatever `max` says. Quoted text, `pattern: "[a-z]+"`, still works without flags. ⚠️ A pattern is a check only. No `CHECK` constraint is generated from it, because SQL regex dialects differ.
 
 Imported libraries can use their own refinements in function signatures without a core change. Each declaration has a module-specific identity. A caller cannot satisfy another module's rules just by using the same name. The current implementation supports individual and nullable refinements. Lists of refinements, unions containing them, executable validation and custom storage remain planned.
 
@@ -114,7 +114,7 @@ A type name is local to its file unless it is exported. An importer writes an `e
 
 ```kscript
 // postcodes.kscript
-export type GbPostcode with [string] { trim, upper, pattern: '[A-Z]{1,2}[0-9][A-Z0-9]? ?[0-9][A-Z]{2}' }
+export type GbPostcode with [string] { trim, upper, pattern: /[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z]{2}/ }
 ```
 
 ```kscript fragment
@@ -133,6 +133,97 @@ cargo test --locked --test it refinements::
 ```
 
 The first two commands expose the same normalised descriptors. The [tests](../tests/refinements.rs) check rejection, byte offsets, control flow, compiler folding, reuse, module identity and editor replacements. The [matched workload](performance.md#pull-request-profiles) separates build time from execution. Reusing a checked value saves runtime work. Declaring a type alone carries no compile-time speed guarantee.
+
+## Regular expressions
+
+A pattern stands between slashes. Flags follow the last slash.
+
+```kscript
+echo "room 12"->matches(/\d+/)                      // true
+echo "tea, coffee;milk"->split(/\s*[,;]\s*/)        // [tea, coffee, milk]
+echo "too   many"->replace(/\s+/, " ")              // too many
+echo "3 cats"->replace(/\d+/, fn(n) => "{n.text->toInt() * 2}")   // 6 cats
+
+let due = "Due 2026-11"->find(/(?<year>\d{4})-(?<month>\d\d)/)
+if due != null {
+    echo due.text              // 2026-11
+    echo due.groups.month      // 11
+}
+```
+
+| Call on a text | Answer |
+| --- | --- |
+| `matches(p)` | Whether the pattern is anywhere in it. `/^…$/` asks for the whole text |
+| `find(p)` | The first `Match`, or `null` |
+| `findAll(p)` | A list of each `Match`, at most 10,000 |
+| `replace(p, text)` | Each match replaced. The text is put in as written, so `$1` is no group |
+| `replace(p, fn(m) => ...)` | Each match replaced by the text that the function returns |
+| `split(p)` | The parts between the matches. Parts at the ends may be empty |
+| `escapeRegex()` | The text as a pattern of exactly that text |
+| `toRegex()`, `toRegex("i")` | A pattern from text without slashes. A bad one throws `Type` |
+
+| Field of a `Match` | Value |
+| --- | --- |
+| `text` | What matched |
+| `start`, `end` | Its place in characters: `text->slice(m.start, m.end) == m.text` |
+| `groups` | The named groups. `m.groups.year` is checked while compiling, and is `string?` when a match can leave it out |
+| `captures` | A list. `captures[0]` is the whole match and `captures[1]` the first `( )`. One that took no part is `null` |
+
+| Flag | Meaning |
+| --- | --- |
+| `i` | Either case, in all of Unicode. A letter outside ASCII never equals one inside it |
+| `m` | `^` and `$` also match at each line |
+| `s` | `.` also matches a new line |
+| `x` | Spaces and `# comments` in the pattern are left out |
+
+### Keep a pattern
+
+`regex` is a type of its own for a field, a parameter, a list or a `const`. `.pattern` and `.flags` read it back, and its text and JSON form is `/pattern/flags`.
+
+```kscript
+struct Filter { name: string, pattern: regex }
+
+let filter: Filter = '{"name":"tea","pattern":"/te+a/i"}'->parseJson()
+echo filter.pattern.flags                   // i
+echo "Green TEEA"->matches(filter.pattern)  // true
+
+fn search(text: string, words: string): bool {
+    return text->matches("\\b{words->escapeRegex()}\\b"->toRegex("i"))
+}
+echo search("I write C and Go", "go")       // true
+```
+
+The groups of a pattern in a `let`, a `const` or a call are known while compiling. A pattern from a `var`, a parameter, a field or `toRegex` can be any, so its `groups` is a map: `m.groups["year"]`.
+
+### What a pattern may hold
+
+| Part | Written |
+| --- | --- |
+| Characters | `a`, `.`, `[a-z]`, `[^,]`, `\d \w \s` and `\D \W \S`, `\n \r \t`, `\u00E9`, `\u{1F600}` |
+| Letters of every language | `\p{L}` (letters and marks that act as letters), `\p{Lu}` capitals, `\p{Ll}` small, `\p{N}` numbers. `\P{L}` is all the rest. `\d`, `\w`, `\s` and `\b` know only ASCII |
+| Places | `^`, `$`, `\b`, `\B`. `$` is the very end, not before a last new line |
+| Groups | `(…)`, `(?:…)`, `(?<name>…)` |
+| Choices and counts | `a\|b`, `*`, `+`, `?`, `{2}`, `{2,}`, `{2,3}`, and `?` after a count for the fewest |
+
+A slash is written `\/`, or `/` inside `[ ]`. Two limits keep every match quick: no back-reference (`\1`) and no look-around (`(?=…)`). Use a group and code for these.
+
+| Limit | Size |
+| --- | --- |
+| One pattern | 1,024 bytes, 32 groups, a count of 1,000 and 1,024 places after counts are written out |
+| One call | 134,217,728 characters times places, then `KS_RESOURCE_LIMIT`. Every 64 of them are one step of the run |
+
+Matching never goes back in the text. It takes time in proportion to the text for every pattern, so `/^(a+)+$/` is as safe as any other. The first alternative that fits wins, as in Python and Go. When a group repeats and can match nothing, such as `(a*)*`, it holds what Go gives, which is not always what Python gives. [The tests](../tests/regex.rs) run on the VM and as built programs.
+
+### Errors
+
+| Written | Code | Said |
+| --- | --- | --- |
+| `/(\w)\1/`, `/[a-z/`, `/a/g` | `KS_REGEX` at the place | What to write instead |
+| `"x"->matches("[a-z]+")` | `KS_TYPE` | Write it between slashes |
+| `"x"->contains(/x/)` | `KS_TYPE` | Use `matches`, `find` or `findAll` |
+| `m.groups.yaer` | `KS_FIELD` | The names that the pattern has |
+| `->replace(/(\d)/, "$1")` | `KS_REGEX` | The function to write |
+| A hidden text or a hidden pattern | `KS_HIDDEN` | Reveal it first |
 
 ## Sealed types
 
@@ -190,6 +281,7 @@ Every type in this table is implemented. `kscript describe` lists it under `type
 | email, handle, uuid | Domain case, preserved local part, handle normalisation and malformed identifiers |
 | ip, cidr, mac | Canonical round trips, IPv4 and IPv6, malformed ranges, equality and hashing |
 | filePath, slug, semver, hex | Platform separators, encoding failures and representation stability |
+| regex | Flags, the text form, equality and bounded execution |
 | money, duration, port | Minor units, rounding, overflow, directed exchange rates, time boundaries and normalisation |
 
 ## Planned types
@@ -200,7 +292,6 @@ None of these exists yet. A binding such as `let d: date = "2026-01-01"` fails w
 
 | Type | Required cases |
 | --- | --- |
-| `regex` | Flags and bounded execution |
 | `password` | Explicit reveal only, redacted logging, debugger previews, traces, serialisation and validation errors |
 | `url`, `domain` | Canonical round trips, equality and hashing |
 | `slashPath`, `mime`, `base64` | Platform separators, encoding failures and representation stability |

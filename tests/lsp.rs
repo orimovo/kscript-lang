@@ -452,6 +452,35 @@ mod protocol {
     }
 
     #[test]
+    fn a_pattern_has_a_type_a_colour_and_named_groups() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let uri = "untitled:pattern";
+        let text = "let word = /(?<year>\\d+)/i\nlet m = \"a 2026\"->find(word)\nif m != null {\n    echo m.groups.year\n}\n";
+        assert_eq!(c.open(uri, text), json!([]));
+        for (column, line, ty) in [(4, 0, "word: regex"), (4, 1, "m: Match?")] {
+            let hover = c.request("textDocument/hover", point(uri, line, column));
+            assert_eq!(hover["contents"]["value"], format!("let {ty}"));
+        }
+        let tokens = c.request("textDocument/semanticTokens/full", point(uri, 0, 0));
+        // let, word, the pattern.
+        let start = "let word = ".len();
+        let data: Vec<_> = tokens["data"].as_array().unwrap().chunks(5).collect();
+        assert_eq!(data[2][1], start - 4);
+        assert_eq!(data[2][2], "/(?<year>\\d+)/i".len());
+        let items = c.request("textDocument/completion", point(uri, 3, 18));
+        let items = items.get("items").unwrap_or(&items);
+        let labels: Vec<_> = items.as_array().unwrap().iter().map(|i| &i["label"]).collect();
+        assert_eq!(labels, ["year"]);
+        c.send(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"range":span(3,18,22),"text":"yaer"}]}}));
+        let found = &c.read()["params"]["diagnostics"][0];
+        assert_eq!(found["code"], "KS_FIELD");
+        assert_eq!(found["range"], span(3, 18, 22));
+        c.finish();
+    }
+
+    #[test]
     fn compiler_hover_definitions_signature_and_utf16_edits() {
         let Some(mut c) = Client::editor() else {
             return;
