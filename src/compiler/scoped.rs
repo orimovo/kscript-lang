@@ -87,6 +87,7 @@ pub(crate) fn scope_fields(args: &[Arg], brace: usize) -> Result<Vec<Child>> {
             method: None,
             action: false,
             computed: false,
+            look: false,
             modifiers: vec![],
             args: vec![],
             children: None,
@@ -354,6 +355,13 @@ impl Compiler<'_, '_> {
         let at = self.at;
         for child in children {
             self.at = (child.start, child.start + child.name.len());
+            if child.look {
+                return Err(err(
+                    "KS_SIGNATURE",
+                    self.at,
+                    "Only a component such as Card has a look",
+                ));
+            }
             if child.name == "#with" {
                 let own = children.iter().filter(|c| c.property.is_some());
                 let own: Vec<_> = own.map(|c| c.name.as_str()).collect();
