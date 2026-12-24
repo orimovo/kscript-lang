@@ -27,8 +27,10 @@ pub(crate) use builders::compile_builder;
 mod exceptions;
 #[cfg(feature = "host")]
 mod settings;
+#[cfg(all(feature = "host", feature = "lsp"))]
+pub(crate) use settings::is_settings;
 #[cfg(feature = "host")]
-pub(crate) use settings::settings_lock;
+pub(crate) use settings::{settings_lock, settings_report};
 mod exposure;
 mod index;
 mod instances;
@@ -1919,6 +1921,7 @@ pub(crate) fn compile_command(
             let (command, g) = c.command_export(owner, handler, 2)?;
             let expected = c.cx.resolve(owner, &g.params[1].ty);
             let slot = c.slot()?;
+            let guard = c.emit(Op::Guard(0));
             c.emit(Op::Load(slot));
             let actual = if let Some(expr) = block {
                 c.expr(expr)?
@@ -1932,7 +1935,7 @@ pub(crate) fn compile_command(
             c.cast(&actual, &expected, None)?;
             let layout = c.layout(vec![0, 1]);
             c.emit(Op::Call(command, layout));
-            c.emit(Op::Halt);
+            c.end_plan(guard);
             Ok(())
         },
     )?;
@@ -2556,6 +2559,17 @@ impl Compiler<'_, '_> {
 
     // Only a script root gets an implicit call. Embedded exports and command
     // handlers supply their own root frames, and test files run selected cases.
+    /// End a command plan. A plan is a map. A list holds the error that a
+    /// provider threw instead, so that the CLI can say what it said.
+    #[cfg(feature = "ide")]
+    fn end_plan(&mut self, guard: usize) {
+        self.emit(Op::Unguard);
+        self.emit(Op::Halt);
+        self.patch(guard);
+        self.emit(Op::List(1));
+        self.emit(Op::Halt);
+    }
+
     /// Settings need the host, so no block ever has a function to read it.
     #[cfg(not(feature = "host"))]
     fn read_settings(&mut self, _: usize) -> Result<()> {

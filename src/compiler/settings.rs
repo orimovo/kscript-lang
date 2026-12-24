@@ -140,6 +140,19 @@ fn whole(value: &Value) -> Val {
     }
 }
 
+/// Whether `name` of this module is a block of settings, for the editor.
+#[cfg(feature = "lsp")]
+pub(crate) fn is_settings(modules: &[crate::modules::Module], at: usize, name: &str) -> bool {
+    let module = &modules[at];
+    let found = module.stmts.iter().filter_map(declared);
+    found
+        .filter(|(f, ..)| f.name == name)
+        .any(|(_, alias, ..)| {
+            let library = module.imports.get(alias);
+            library.is_some_and(|&library| modules[library].settings_library())
+        })
+}
+
 fn literal(value: &Value, at: Span) -> Expr {
     let kind = match value {
         Value::Null => E::Null,
@@ -549,10 +562,14 @@ impl<'a> Context<'a> {
                         .iter()
                         .filter_map(|(_, name)| name[path.len()..].split('.').next())
                         .collect();
+                    let near = crate::modules::nearest(key, names.into_iter());
+                    if layer.shared && near.is_none() {
+                        continue;
+                    }
                     let text = format!("No setting is named {full}");
                     let mut found = problem((0, 0), "unknownKey", &full, &text);
                     found["key"] = pointer;
-                    if let Some(near) = crate::modules::nearest(key, names.into_iter()) {
+                    if let Some(near) = near {
                         found["suggest"] = json!(near);
                     }
                     return Err(found);
@@ -610,6 +627,78 @@ pub(crate) fn settings_lock(modules: &[crate::modules::Module]) -> Result<Value>
     } else {
         names
     })
+}
+
+/// `kscript env`: the environments of the project, the one that runs, and
+/// where each setting has its value from. A value shows only when a file that
+/// is part of the source gives it.
+pub(crate) fn settings_report(
+    modules: &[crate::modules::Module],
+    flags: &[String],
+) -> Result<Value> {
+    let mut allowed = vec![];
+    for pair in flags.chunks(2) {
+        match pair {
+            [flag, name] if flag == "--read-env" && crate::system::env_name(name) => {
+                allowed.push(name)
+            }
+            _ => return Err(crate::usage()),
+        }
+    }
+    let mut cx = Context::new(modules, 0)?;
+    cx.settings_functions()?;
+    let sources = environment::sources(&modules[0])?;
+    let mut settings = vec![];
+    for block in &cx.settings.blocks {
+        for field in &block.fields {
+            let set = field.variable.as_ref().and_then(|name| {
+                if let Some(value) = sources.chosen.set.get(name) {
+                    return Some(("env(set:)".to_owned(), Some(json!(value))));
+                }
+                let shell = allowed.contains(&name)
+                    && std::env::var_os(name).is_some_and(|value| !value.is_empty());
+                match shell {
+                    true => Some(("process".into(), None)),
+                    false => crate::settings::line(name).map(|(_, file)| (file, None)),
+                }
+            });
+            let path = match &block.prefix {
+                Some(prefix) => format!("/{prefix}/{}", field.path),
+                None => format!("/{}", field.path),
+            };
+            let given = || {
+                let mut layers = sources.layers.iter();
+                let found = |layer: &Layer| {
+                    let value = layer.values.pointer(&path.replace('.', "/"))?;
+                    (!value.is_null()).then(|| (layer.from.clone(), Some(value.clone())))
+                };
+                layers.find_map(found)
+            };
+            let default = || Some(("default".into(), Some(plain(field.default.as_ref()?))));
+            let found = set.or_else(given).or_else(default);
+            let state = match &found {
+                Some(_) => "set",
+                None if field.required => "missing",
+                None => "empty",
+            };
+            let mut line = json!({
+                "block": block.name, "field": field.path, "variable": field.variable,
+                "hidden": field.hidden(), "required": field.required, "state": state,
+            });
+            if let Some((from, value)) = found {
+                line["from"] = json!(from);
+                if let Some(value) = value.filter(|_| !field.hidden()) {
+                    line["value"] = value;
+                }
+            }
+            settings.push(line);
+        }
+    }
+    Ok(json!({
+        "environments": environment::all(&modules[0])?,
+        "environment": sources.chosen.name, "reason": sources.chosen.reason,
+        "settings": settings,
+    }))
 }
 
 /// What a start found wrong, in the diagnostic of the run.

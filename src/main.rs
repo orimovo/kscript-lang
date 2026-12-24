@@ -128,6 +128,8 @@ const COMMANDS: &[&str] = &[
     "run",
     #[cfg(feature = "host")]
     "serve",
+    #[cfg(feature = "host")]
+    "env",
     "emit-rust",
     "build",
     "bench",
@@ -337,7 +339,7 @@ fn command(
     {
         return modules::why(&modules::load(path, dev)?, package);
     }
-    let runnable = action == "run" || cfg!(feature = "host") && action == "serve";
+    let runnable = action == "run" || cfg!(feature = "host") && matches!(action, "serve" | "env");
     if !runnable && !extra.is_empty() {
         return Err(usage());
     }
@@ -371,6 +373,10 @@ fn command(
     };
     if action == "tree" {
         return Ok(json!({"modules":module_info()}));
+    }
+    #[cfg(feature = "host")]
+    if action == "env" {
+        return compiler::settings_report(&modules, extra);
     }
     // Isolate the existing host-call experiment. It is never available in imported code.
     if host_call(&modules[0]) {
@@ -1401,7 +1407,6 @@ fn managed_site(
                     modules::lock(&next, false, true)
                 } else {
                     modules::lock_covers(&next, true, false)
-                        .or_else(|e| modules::only_settings(&next, &graph).ok_or(e))
                 }?;
                 if lock == graph && current == fingerprint(&next) {
                     return Ok(None);

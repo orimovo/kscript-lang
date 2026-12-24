@@ -117,6 +117,35 @@ fn registration(expr: &Expr) -> Option<(&str, &str)> {
     (names.next().is_none() && name.len() <= 128 && identifier_part(name)).then_some((alias, name))
 }
 
+/// What a plan threw, in the words of whoever refused it. The text comes from
+/// a package, so it is one line without control characters.
+fn refused(thrown: &Val) -> Value {
+    let text = |key: &str| match thrown {
+        Val::Map(fields) => match fields.get(key) {
+            Some(Val::Str(text)) => &**text,
+            _ => "",
+        },
+        _ => "",
+    };
+    let (kind, message) = (text("type"), text("message"));
+    let code = match kind {
+        "Type" => crate::runtime::failure_code(thrown),
+        _ => "KS_THROW".into(),
+    };
+    let line = message.trim().chars();
+    let line: String = line
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(1000)
+        .collect();
+    let line = match line.as_str() {
+        "" => "The project or library rejected this command input",
+        line => line,
+    };
+    let mut found = error(&code, line);
+    found["error"] = json!(kind);
+    found
+}
+
 impl<'a> Registry<'a> {
     pub(super) fn discover(
         app: &'a Rc<Package>,
@@ -422,6 +451,11 @@ impl<'a> Registry<'a> {
             state = plan().map_err(|code| {
                 error(&code, "The project or library rejected this command input")
             })?;
+            if let Val::List(thrown) = &state
+                && let [thrown] = thrown.as_slice()
+            {
+                return Err(refused(thrown));
+            }
         }
         stdio::to_json(&state).map_err(|code| error(&code, "Invalid plan"))
     }

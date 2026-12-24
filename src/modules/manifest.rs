@@ -171,6 +171,40 @@ fn places(text: &str) -> Vec<Place> {
     scan.2
 }
 
+/// The text a lock pins: without the values an environment may change, which
+/// are no part of what a review of the packages covers. A lock holds neither
+/// a setting nor its digest.
+#[cfg(feature = "host")]
+pub(super) fn pinned(text: &str, data: &Value) -> String {
+    let mut kept = text.to_owned();
+    let alone = data["http"].as_object().is_some_and(|http| http.len() == 1);
+    let port = if alone { "/http" } else { "/http/port" };
+    let mut cut = vec!["/settings", "/environments"];
+    cut.extend(data.pointer("/http/port").map(|_| port));
+    for pointer in cut {
+        let Some(place) = places(&kept).into_iter().find(|p| p.pointer == pointer) else {
+            continue;
+        };
+        let (mut start, mut end) = (place.name.0, place.value.1);
+        // With the comma that came with it, so that the rest is the file as it
+        // was before somebody added the key.
+        let after = kept[end..].trim_start();
+        if let Some(next) = after.strip_prefix(',') {
+            end = kept.len() - next.trim_start().len();
+        } else if let Some(before) = kept[..start].trim_end().strip_suffix(',') {
+            start = before.len();
+        }
+        kept.replace_range(start..end, "");
+    }
+    kept
+}
+
+/// Without a host there are no such values.
+#[cfg(not(feature = "host"))]
+pub(super) fn pinned<'a>(text: &'a str, _: &Value) -> &'a str {
+    text
+}
+
 /// Where a byte stands, counted from one.
 fn position(text: &str, at: usize) -> (usize, usize) {
     let before = text.get(..at).unwrap_or(text);
@@ -192,11 +226,10 @@ pub(super) fn locate(mut found: Value, text: &str, pointer: &str, value: bool) -
         let shows = all.iter().any(|p| {
             let (first, last) = (position(text, p.name.0).0, position(text, p.value.1).0);
             let parts: Vec<&str> = p.pointer.split('/').skip(1).collect();
-            let setting = match parts[..] {
-                ["settings", _, ..] => true,
-                ["environments", _, "settings", _, ..] => true,
-                _ => false,
-            };
+            let setting = matches!(
+                parts[..],
+                ["settings", _, ..] | ["environments", _, "settings", _, ..]
+            );
             setting && (first..=last).contains(&line)
         });
         if shows {
@@ -354,6 +387,23 @@ pub(super) fn explain(text: &str, library: bool, check: impl Fn(&str) -> Result<
         return manifest_error();
     }
     say(&pointer, "value", None)
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn a_lock_pins_a_manifest_without_its_settings() {
+    let plain = "{\n  \"schemaVersion\": 1,\n  \"dependencies\": {}\n}\n";
+    let same = |text: String| {
+        let data = serde_json::from_str(&text).unwrap();
+        assert_eq!(pinned(&text, &data), plain, "{text}");
+    };
+    same(plain.into());
+    let settings = r#""settings": {"a": "},\"", "b": [1]}"#;
+    let last = |keys: &str| plain.replace("{}\n}", &format!("{{}},\n  {keys}\n}}"));
+    same(last(settings));
+    same(last(&format!("{settings},\n  \"environments\": {{}}")));
+    same(last("\"http\": {\"port\": 1}"));
+    same(plain.replace("  \"dep", &format!("  {settings},\n  \"dep")));
 }
 
 #[test]

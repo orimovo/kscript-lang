@@ -1386,7 +1386,7 @@ impl Package {
         }
         self.name = name.map(str::to_owned);
         #[cfg_attr(not(feature = "host"), allow(unused_mut))]
-        let mut info = json!({"name":name,"version":data["version"],"sha256":digest(text)});
+        let mut info = json!({"name":name,"version":data["version"],"sha256":digest(&manifest::pinned(text, &data))});
         // A build without `host` refuses `http` above as an unknown field.
         #[cfg(feature = "host")]
         if let Some(policy) = fields.get("http") {
@@ -5708,24 +5708,6 @@ pub fn lock_auto(modules: &[Module], locked: bool) -> Result<Value> {
         return lock(modules, false, true);
     }
     lock_covers(modules, false, true)
-}
-
-/// The lock of a program that differs from `before` in the text of its
-/// kscript.json alone, such as a setting. A reload goes on with it. The lock on
-/// disk is refreshed at the next start.
-#[cfg(all(feature = "host", feature = "ide"))]
-pub(crate) fn only_settings(modules: &[Module], before: &Value) -> Option<Value> {
-    let (fresh, _) = lock_data(modules).ok()?;
-    let entry = fresh["entry"].as_str()?.to_owned();
-    let without = |lock: &Value| {
-        let mut lock = lock.clone();
-        if let Some(lock) = lock.as_object_mut() {
-            lock.remove("settings");
-        }
-        lock["files"][&entry]["manifest"]["sha256"] = Value::Null;
-        lock
-    };
-    (without(&fresh) == without(before)).then_some(fresh)
 }
 
 /// Checks the lock beside the program. A lock records one program. Another

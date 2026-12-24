@@ -19,6 +19,14 @@ impl Project {
         self
     }
     fn invoke(&self, args: &[&str], ok: bool) -> Value {
+        let mut reply = self.reply(args, ok);
+        if ok {
+            reply["result"].take()
+        } else {
+            reply["diagnostics"][0]["code"].take()
+        }
+    }
+    fn reply(&self, args: &[&str], ok: bool) -> Value {
         let mut command = Command::new(env!("CARGO_BIN_EXE_kscript"));
         if let Some(catalogue) = &self.1 {
             command.env("KSCRIPT_CATALOG", catalogue);
@@ -32,12 +40,7 @@ impl Project {
             .output()
             .unwrap();
         assert_eq!(output.status.success(), ok, "{args:?} {output:?}");
-        let mut reply: Value = serde_json::from_slice(&output.stdout).unwrap();
-        if ok {
-            reply["result"].take()
-        } else {
-            reply["diagnostics"][0]["code"].take()
-        }
+        serde_json::from_slice(&output.stdout).unwrap()
     }
 }
 impl Drop for Project {
@@ -887,6 +890,10 @@ fn command_blocks_route_across_project_files_without_running_siblings() {
         "machine"
     );
     assert_eq!(p.invoke(&["deploy", "live"], false), "KS_THROW");
+    // Whoever refused the plan says why, on one line.
+    let refused = &p.reply(&["deploy", "live"], false)["diagnostics"][0];
+    assert_eq!(refused["error"], "EnvironmentError");
+    assert_eq!(refused["message"], "Invalid target");
     assert_eq!(
         p.invoke(&["deploy", "staging", "--exec", "machine"], false),
         "KS_LOCK_MISSING"

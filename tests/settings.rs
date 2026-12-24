@@ -22,6 +22,25 @@ impl Drop for Project {
     }
 }
 
+/// A server that stops when its test ends, also when it fails.
+struct Stop(std::process::Child);
+
+impl Drop for Stop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The port that a server says it listens on.
+fn listening(log: &mut impl Iterator<Item = std::io::Result<String>>) -> Option<u16> {
+    log.map_while(Result::ok).find_map(|line| {
+        let port = line.split("127.0.0.1:").nth(1)?;
+        let end = port.find(|c: char| !c.is_ascii_digit());
+        port[..end.unwrap_or(port.len())].parse().ok()
+    })
+}
+
 fn library(name: &str) -> String {
     json!({"schemaVersion":1,"name":name,"kind":"library","version":"1.0.0",
         "exports":{".":"index.kscript"},"capabilities":[],"dependencies":{}})
@@ -585,13 +604,9 @@ fn a_site_listens_where_its_kscript_json_says() {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        let log = BufReader::new(child.stderr.take().unwrap()).lines();
-        let found = log
-            .map_while(Result::ok)
-            .find_map(|line| line.split("127.0.0.1:").nth(1)?.get(..5)?.parse().ok());
-        let _ = child.kill();
-        let _ = child.wait();
-        found
+        let mut log = BufReader::new(child.stderr.take().unwrap()).lines();
+        let _stop = Stop(child);
+        listening(&mut log)
     };
     manifest(json!({"http":{"port":port}}));
     assert_eq!(listens(&[]), Some(port));
@@ -655,4 +670,221 @@ fn a_wrong_manifest_says_where_and_what_was_meant() {
         None,
     );
     wrong(&at("  \"kind\": \"thing\""), "/kind", "value", None);
+}
+
+#[cfg(feature = "ide")]
+#[test]
+fn a_run_environment_gives_its_values_to_the_program() {
+    crate::support::needs_released_catalogue!();
+    let main = format!("{APP}\necho settings.reason()");
+    let project = Project::new("launch", &main);
+    project.manifest(json!({"settings":{"port":2,"name":"json"},"environments":{"plain":{}}}));
+    printed(&project.cli(&["lib", "add", "kscript/run"]));
+    let environments = |build: &str| {
+        let source = format!(
+            "import \"kscript/run\" as environment\nenvironment local(default) {{ fn build(setup: Setup) => setup->run(entry: \"main.kscript\"){build} }}\nenvironment staging {{ fn build(setup: Setup) => setup->run(entry: \"main.kscript\") }}\n"
+        );
+        project.write("environments.kscript", &source);
+        printed(&project.cli(&["deploy", "--lock"]));
+        project.lock();
+    };
+    let runs = |args: &[&str]| {
+        let output = project.cli(&[&["run"], args].concat());
+        assert!(output.status.success(), "{output:?}");
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let text = result["result"]["output"].as_str().unwrap().to_owned();
+        text.lines().map(str::to_owned).collect::<Vec<_>>()
+    };
+    environments("->env(set: {PORT: \"5\"})->config({port: 3, name: \"config\"})");
+    let expected = [
+        "5",
+        "config",
+        "local",
+        "port=env(set:)",
+        "name=config",
+        "default",
+    ];
+    assert_eq!(runs(&[]), expected);
+    // Its own file is weaker than what the environment sets.
+    project.write(".env.local", "PORT=6\nNAME=file\n");
+    let expected = [
+        "5",
+        "file",
+        "local",
+        "port=env(set:)",
+        "name=.env.local",
+        "file",
+    ];
+    assert_eq!(runs(&[]), expected);
+    let staging = runs(&["--env", "staging"]);
+    assert_eq!(staging[..3], ["2", "json", "staging"]);
+    // A name that only kscript.json has needs no launch setup.
+    let plain = runs(&["main.kscript", "--env", "plain"]);
+    assert_eq!([&plain[2], &plain[5]], ["plain", "flag"]);
+    // A program of its own carries what the environment sets, and no file.
+    for app in project.built(&["--env", "local"]) {
+        let all = printed(&project.command(&app).output().unwrap());
+        assert_eq!(all[..3], ["5", "config", "local"]);
+    }
+    let refused = |build: &str| {
+        environments(build);
+        let error = project.fails(&["run", "--env", "local", "--plan"]);
+        assert_eq!(error["code"], "KS_SETTING", "{error}");
+        [error["field"].clone(), error["reason"].clone()]
+    };
+    assert_eq!(refused("->env(set: {PORT: \"x\"})"), ["port", "invalid"]);
+    assert_eq!(refused("->config({prt: 1})"), ["prt", "unknownKey"]);
+    let secret = main.replace("name: string?", "name: hidden string?");
+    project.write(
+        "main.kscript",
+        &format!("import \"acme/settings\" as settings\n{secret}\n"),
+    );
+    let text = fs::read_to_string(project.0.join("kscript.json")).unwrap();
+    // No lock covers the values, so none is written again for one.
+    project.write("kscript.json", &text.replace("\"name\": \"json\",", ""));
+    let set = format!("->env(set: {{NAME: \"{SECRET}\"}})");
+    assert_eq!(refused(&set), ["name", "secretInFile"]);
+}
+
+#[cfg(feature = "ide")]
+#[test]
+fn a_running_site_takes_a_changed_setting_and_refuses_a_wrong_one() {
+    use std::io::{Read, Write};
+    crate::support::needs_released_catalogue!();
+    let main = r#"import "acme/web" { next, reply }
+settings App { port: int = 1 }
+let _ = next()
+let sent = reply("HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nport={App.port}.")"#;
+    let project = Project::new("reload", main);
+    project.write("web/kscript.json", &library("acme/web"));
+    let web = r#"export fn next(): string => hostReceive("\r\n\r\n")
+export fn reply(text: string): bool => hostSend(text)"#;
+    project.write("web/index.kscript", web);
+    project.manifest(json!({"settings":{"port":2},"dependencies":{
+        "acme/settings":{"path":"settings","host":["settings"]},
+        "acme/web":{"path":"web","host":["listen"]}}}));
+    printed(&project.cli(&["lib", "add", "kscript/run"]));
+    let source = "import \"kscript/run\" as environment\nenvironment local(default) { fn build(setup: Setup) => setup->run(as: site, port: 8080, entry: \"main.kscript\", reload: true) }\n";
+    project.write("environments.kscript", source);
+    printed(&project.cli(&["deploy", "--lock"]));
+    project.lock();
+    let manifest = fs::read_to_string(project.0.join("kscript.json")).unwrap();
+    let mut command = project.command(env!("CARGO_BIN_EXE_kscript"));
+    let mut child = command
+        .args(["run", "--listen", "127.0.0.1:0"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut log = BufReader::new(child.stderr.take().unwrap()).lines();
+    let _stop = Stop(child);
+    let address = format!("127.0.0.1:{}", listening(&mut log).unwrap());
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        log.map_while(Result::ok).for_each(|line| {
+            let _ = tell.send(line);
+        })
+    });
+    let answers = || {
+        let mut client = std::net::TcpStream::connect(&address).unwrap();
+        let limit = Some(std::time::Duration::from_secs(5));
+        client.set_read_timeout(limit).unwrap();
+        client.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+        let mut reply = String::new();
+        let _ = client.read_to_string(&mut reply);
+        reply
+    };
+    let becomes = |port: &str| {
+        let expected = format!("port={port}.");
+        let mut all = (0..100).map(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            answers()
+        });
+        assert!(all.any(|reply| reply.ends_with(&expected)), "{port}");
+    };
+    becomes("2");
+    project.write(
+        "kscript.json",
+        &manifest.replace("\"port\": 2", "\"port\": 3"),
+    );
+    becomes("3");
+    project.write(".env.local", "PORT=4\n");
+    becomes("4");
+    // A wrong value never replaces the program that runs.
+    project.write(".env.local", &format!("PORT={SECRET}\n"));
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(answers().ends_with("port=4."));
+    let wait = std::time::Duration::from_secs(20);
+    let mut lines = std::iter::from_fn(|| told.recv_timeout(wait).ok());
+    assert!(lines.any(|line| {
+        assert!(!line.contains(SECRET));
+        line.contains("KS_SETTING")
+    }));
+    assert!(answers().ends_with("port=4."));
+}
+
+#[cfg(feature = "lsp")]
+#[test]
+fn the_editor_knows_the_fields_of_a_block() {
+    let project = Project::new(
+        "editor",
+        "settings App { port: int = 1 }\nfn one() {}\necho App.",
+    );
+    let source = fs::read_to_string(project.0.join("main.kscript")).unwrap();
+    let at = source.rfind("App.").unwrap() + 4;
+    project.write("main.kscript", &source.replace("App.\n", "App\n"));
+    project.lock();
+    project.write("main.kscript", &source);
+    let output = project.cli(&["complete", "main.kscript", &at.to_string()]);
+    assert!(output.status.success(), "{output:?}");
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["result"]["items"], json!(["port"]));
+}
+
+#[test]
+fn every_setting_can_be_listed_without_its_secret() {
+    let project = Project::new("listed", NEEDS);
+    project.manifest(
+        json!({"settings":{"mail":{"from":"a@b.test"}},"environments":{
+        "local":{"default":true},"staging":{"settings":{"port":3}}}}),
+    );
+    project.write(".env.local", &format!("TOKEN={SECRET}\n"));
+    project.lock();
+    let listed = |args: &[&str]| {
+        let output = project.cli(&[&["env", "main.kscript"], args].concat());
+        assert!(output.status.success(), "{output:?}");
+        unseen(&output);
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        result["result"].clone()
+    };
+    let local = listed(&[]);
+    assert_eq!([&local["environment"], &local["reason"]], ["local", "file"]);
+    let names = local["environments"].as_array().unwrap().iter();
+    let names: Vec<_> = names
+        .map(|e| (&e["name"], &e["default"], &e["file"]))
+        .collect();
+    let (yes, no) = (json!(true), json!(false));
+    assert_eq!(
+        names,
+        [(&json!("local"), &yes, &yes), (&json!("staging"), &no, &no)]
+    );
+    let states = |all: &Value| -> Vec<_> {
+        let all = all["settings"].as_array().unwrap().iter();
+        all.map(|s| (s["state"].clone(), s["from"].clone(), s["value"].clone()))
+            .collect()
+    };
+    assert_eq!(
+        states(&local)[..3],
+        [
+            (json!("set"), json!("default"), json!(1)),
+            (json!("set"), json!(".env.local"), Value::Null),
+            (json!("set"), json!("kscript.json"), json!("a@b.test")),
+        ]
+    );
+    let staging = states(&listed(&["--env", "staging"]));
+    assert_eq!(
+        staging[0],
+        (json!("set"), json!("kscript.json staging"), json!(3))
+    );
+    assert_eq!(staging[1], (json!("missing"), Value::Null, Value::Null));
 }

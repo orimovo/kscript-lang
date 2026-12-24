@@ -64,7 +64,7 @@ pub(crate) fn expand(args: &mut Vec<String>) -> Result<()> {
         }
     } else if matches!(
         args[0].as_str(),
-        "run" | "serve" | "check" | "lock" | "build"
+        "run" | "serve" | "check" | "lock" | "build" | "env"
     ) {
         match args.get(1).map(String::as_str) {
             Some("--help" | "-h") => {}

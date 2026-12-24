@@ -39,6 +39,8 @@ pub(crate) struct Chosen {
     pub(crate) set: Lines,
     /// What `config({..})` gives.
     pub(crate) config: Option<Value>,
+    /// The setup starts services, which `config({..})` configures too.
+    pub(crate) services: bool,
     /// The file `env(file:)` names instead of `.env.NAME`.
     pub(crate) file: Option<String>,
 }
@@ -48,6 +50,8 @@ struct State {
     mode: Mode,
     asked: Option<(String, &'static str)>,
     chosen: Option<(PathBuf, Chosen)>,
+    // The launch setups of the project, as `kscript run --list` has them.
+    setups: Value,
     // Lines that cannot be read, by name, with their file and line number.
     broken: BTreeMap<String, (String, usize)>,
 }
@@ -63,6 +67,8 @@ pub(crate) struct Layer {
     /// Where the values sit in kscript.json, or nothing for `config({..})`.
     pub(crate) pointer: Option<String>,
     pub(crate) values: Value,
+    /// It may also hold values for the services the launch setup starts.
+    pub(crate) shared: bool,
 }
 
 #[derive(Default)]
@@ -223,6 +229,12 @@ pub(crate) fn ask(args: &mut Vec<String>, named: &mut bool) -> Result<()> {
 }
 
 #[cfg(feature = "ide")]
+/// Keep the launch setups for whoever asks which environments there are.
+pub(crate) fn setups(list: Value) {
+    STATE.with_borrow_mut(|s| s.setups = list["targets"].clone());
+}
+
+#[cfg(feature = "ide")]
 /// Take a name only kscript.json declares, for a project that also has launch
 /// setups. Says whether it did.
 pub(crate) fn plain(manifest: Option<&Value>, name: &str, reason: &'static str) -> bool {
@@ -337,6 +349,7 @@ pub(crate) fn sources(entry: &Module) -> Result<Sources> {
             from: "config".into(),
             pointer: None,
             values: values.clone(),
+            shared: chosen.services,
         });
     }
     let all = manifest.and_then(|m| m["environments"].as_object());
@@ -348,6 +361,7 @@ pub(crate) fn sources(entry: &Module) -> Result<Sources> {
             from: format!("kscript.json {name}"),
             pointer: Some(format!("/environments/{name}/settings")),
             values: values.clone(),
+            shared: false,
         };
         if chosen.name.as_ref() == Some(name) {
             layers.push(layer);
@@ -360,6 +374,7 @@ pub(crate) fn sources(entry: &Module) -> Result<Sources> {
             from: "kscript.json".into(),
             pointer: Some("/settings".into()),
             values: values.clone(),
+            shared: false,
         });
     }
     Ok(Sources {
@@ -394,6 +409,34 @@ fn open(root: &Path, mode: Mode, chosen: &Chosen) -> Result<()> {
     Ok(())
 }
 
+/// Every environment of the project, and what is there of each.
+pub(crate) fn all(entry: &Module) -> Result<Value> {
+    let root = entry.path.parent().unwrap_or(Path::new("."));
+    let mut found: BTreeMap<String, Value> = BTreeMap::new();
+    let setups = STATE.with_borrow(|s| s.setups.clone());
+    for setup in setups.as_array().into_iter().flatten() {
+        let name = setup["name"].as_str().unwrap_or_default();
+        found.insert(
+            name.into(),
+            json!({"from": setup["file"], "default": setup["default"] == true, "extends": setup["extends"]}),
+        );
+    }
+    let manifest = entry.manifest.as_deref();
+    for name in names(manifest) {
+        let marked = manifest.is_some_and(|m| m["environments"][&name]["default"] == true);
+        found
+            .entry(name)
+            .or_insert_with(|| json!({"from": super::MANIFEST, "default": marked}));
+    }
+    let mut all = vec![];
+    for (name, mut environment) in found {
+        environment["file"] = json!(has_file(root, &name)?);
+        environment["name"] = json!(name);
+        all.push(environment);
+    }
+    Ok(json!(all))
+}
+
 /// The file and line of a declared variable that could not be read.
 pub(crate) fn unreadable(name: &str) -> Option<(String, usize)> {
     STATE.with_borrow(|s| s.broken.get(name).cloned())
@@ -410,7 +453,8 @@ pub(crate) fn stamp(entry: &Module) -> String {
         let file = |name: &String| format!(".env.{name}");
         chosen.file.clone().or(chosen.name.as_ref().map(file))
     });
-    for file in named.into_iter().chain([".env".to_owned()]) {
+    let shown = [".env".to_owned(), super::MANIFEST.to_owned()];
+    for file in named.into_iter().chain(shown) {
         if let Ok(true) = lock_exists(&root.join(&file))
             && let Ok(found) = read(&root.join(&file), &mut { MAX_FILE })
         {

@@ -284,7 +284,15 @@ pub(crate) const SETTINGS: &[(&str, &str)] = &[
     ("capabilities", "Reserved. A package must list none."),
     (
         "http",
-        "HTTP header, cookie domain and redirect origin values the application allows.",
+        "HTTP header, cookie domain and redirect origin values the application allows, and the port it listens on.",
+    ),
+    (
+        "settings",
+        "Values for the settings block of the application. Never a secret.",
+    ),
+    (
+        "environments",
+        "Named environments, each with its own settings, port and default mark.",
     ),
     (
         "commands",

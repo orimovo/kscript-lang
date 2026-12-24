@@ -502,7 +502,7 @@ pub(crate) fn launch(
 ) -> Result<Option<Value>> {
     let first = args.first().map_or("", String::as_str);
     let shorthand = first.ends_with(".kscript") && !first.starts_with('-');
-    if (!shorthand && !matches!(first, "" | "run" | "serve" | "build" | "--env"))
+    if (!shorthand && !matches!(first, "" | "run" | "serve" | "build" | "env" | "--env"))
         || args.iter().any(|s| matches!(s.as_str(), "--help" | "-h"))
         || env::var("KSCRIPT_ENV").as_deref() == Ok("prod")
     {
@@ -569,6 +569,7 @@ pub(crate) fn launch(
         return Ok(None);
     }
     let registry = registry::Registry::discover(&app, &omit, &specs)?;
+    environment::setups(registry.list("run"));
     if args == &["run", "--list"] {
         return Ok(Some(registry.list("run")));
     }
@@ -599,7 +600,8 @@ pub(crate) fn launch(
         return Err(error("KS_COMMAND_TARGET", "Select a named run environment"));
     }
     let preview = args == &["run", "--plan"];
-    registry.verify("deploy", false, !preview)?;
+    let shown = preview || args[0] == "env";
+    registry.verify("deploy", false, !shown)?;
     let setup = registry.evaluate(name, target, false)?;
     let invalid = || error("KS_ENVIRONMENT", "Invalid launch setup");
     let entry = setup["entry"].as_str().ok_or_else(invalid)?;
@@ -652,6 +654,7 @@ pub(crate) fn launch(
                 reason,
                 set: set.collect(),
                 config: config.cloned(),
+                services: setup["providers"].as_array().is_some_and(|p| !p.is_empty()),
                 file: (!file.is_empty()).then(|| file.to_owned()),
             }
         } else {
@@ -702,7 +705,7 @@ pub(crate) fn launch(
             "services":services.keys().collect::<Vec<_>>()
         })));
     }
-    if args[0] == "build" {
+    if matches!(args[0].as_str(), "build" | "env") {
         return Ok(None);
     }
     if setup["runtime"] != "host" {

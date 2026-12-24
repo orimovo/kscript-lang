@@ -87,6 +87,7 @@ pub(crate) fn compile_builder(
             }
             let selector = c.slot()?;
             let parent = c.slot()?;
+            let guard = c.emit(Op::Guard(0));
             if handler.is_some() {
                 c.emit(Op::Load(selector));
                 c.cast("any", "string", None)?;
@@ -110,7 +111,7 @@ pub(crate) fn compile_builder(
                 }
                 c.emit(Op::Call(command, pair));
             }
-            c.emit(Op::Halt);
+            c.end_plan(guard);
             Ok(())
         },
     )?;
