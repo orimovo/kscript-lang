@@ -506,6 +506,8 @@ Reproduce with `cargo test --locked --features host,ide,fast-build --test it -- 
 | Hidden values and control characters in a report | Run |
 | A run that is stopped on Windows, and a folder with an open service program there | Read only |
 
+Merged with BUNDLE-1 afterwards: a program's list holds the bundle members it names, and the editor compares an open file with that list. Tests: `library_bundles::a_second_program_has_the_members_it_names_on_its_own_list`, `a_member_with_a_right_joins_no_list_by_itself`, `completion::a_lock_of_several_programs_still_fits_an_open_file`.
+
 Accepted: `kscript/test-app` is known by its name, not by a reviewed digest, because the call gives nothing that the test lacks. The copy of the service program is run from the temporary folder of the system, from a folder that only the user can open.
 
 ### CI-BYPASS-1 · Merge gate · Open
@@ -515,3 +517,33 @@ Accepted: `kscript/test-app` is known by its name, not by a reviewed digest, bec
 Four of the last 66 merged PRs reached main outside the queue, merged by hand with admin rights: #298, #299 and #300 before their CI run ended (their `ci-ok` then reported cancelled), and #305 behind main. Reproduce: compare `gh api repos/orimovo/kscript-lang/pulls/N --jq .merged_by.login,.merged_at` with `gh api repos/orimovo/kscript-lang/commits/HEAD_SHA/check-runs?check_name=ci-ok`.
 
 Next owner: the repository owner decides whether agents may merge with `--admin`. The 62 merges by Mergify match the tree that was tested.
+
+### BUNDLE-1 · One import for several libraries, security review · Reviewed
+
+24 December · Compiler maintainers, branch `feat/library-bundles`, base `af8ce2db`. An independent review of the loader, the lock, `lib add`, `lib remove` and the editor. Tests: [tests/library_bundles.rs](tests/library_bundles.rs), on the VM and standalone. [Rules](docs/packages.md#decision-one-import-for-several-libraries), [guard](docs/security.md#members-of-a-bundle).
+
+| Trace | Where |
+| --- | --- |
+| `web.member` in source, a type, a slot, a route literal and a block word becomes one alias `web.member`, which no source can declare | `rename`, `chain` and `word` in `src/modules/members.rs`, the `Names` scanner in `src/syntax.rs` |
+| The member is the package the application chose, at its path and pin, and the naming file is the caller | `Loader::member` in `src/modules/members.rs`, `src/modules/grants.rs` |
+| The lock holds the bundle's `exports` and one edge per member. The editor's looser check still compares the bytes of every file the lock holds | `Reached::of` and `verify_open` in `src/modules/locks.rs` |
+| `lib add` writes one manifest or nothing, never a grant, never over an existing folder | `install`, `Made`, `publish` in `src/install.rs` |
+| The needs of a new library come from compiling it alone with grants assumed in memory. Nothing runs and nothing is written | `needs`, `refusal` in `src/install.rs`, `probe` in `src/modules.rs` |
+| `lib remove` deletes only a folder whose bytes match the pin and never through a link | `remove`, `untouched` in `src/install.rs` |
+
+| Found by the review | Fixed, with the test |
+| --- | --- |
+| A member named `bootstrap` took over the language's own block: the listed route files and their guards were never loaded. A bundle update could do it | `only_the_entry_of_a_library_exports_an_import` |
+| `lib remove` failed on a package with a broken manifest, a lost file or a link as its folder, so its permissions stayed | `a_broken_package_can_be_removed_with_its_permissions`, `a_linked_folder_is_neither_followed_nor_taken` |
+| `lib add` over a link or a half-full folder, and with a kept package whose folder is lost, named no package | `an_add_names_the_package_whose_folder_is_incomplete` |
+| `lib remove X X` said that the folder it had deleted was left | `a_package_named_twice_is_removed_once` |
+
+| Checked, no problem | How |
+| --- | --- |
+| Denied and stale grants, a library that imports a bundle, a second program, edited locks, changed members, dev locks | Run |
+| 8,400 altered programs with a bundle against the same with direct imports. None was accepted with a bundle only, and where both ran they printed the same | Run, VM |
+| 483 entries without a bundle (examples, libraries, code in the docs) against `729430ce`: the same locks and the same generated code | Run |
+| 18,000 calls of `lock`, `complete` and `describe` and 6,000 editor requests on broken files: no crash | Run |
+| `lib add` and `lib remove` killed at 60 random moments each: `kscript.json` always whole. A killed run can leave `libraries/.add-PID` or a folder nothing declares. Nothing reads them, and the next `lib add` uses a whole folder or names a broken one | Run, macOS |
+
+Not run: Windows and Linux.

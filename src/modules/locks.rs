@@ -99,6 +99,9 @@ impl Reached {
             }
             let listed = i == 0 || !edges.is_empty();
             let mut file = json!({"imports":edges,"manifest":m.manifest.as_deref()});
+            if !m.members.is_empty() {
+                file["exports"] = m.offers();
+            }
             if m.package {
                 file["sha256"] = json!(digest(&m.source));
                 let name = file["manifest"]["name"].as_str();
@@ -417,6 +420,7 @@ fn changed(old: &Files, new: &Files, name: &str) -> Option<String> {
     let same = |a: &Value, b: &Value| {
         let (x, y) = (&a["manifest"], &b["manifest"]);
         a["sha256"] == b["sha256"]
+            && a["exports"] == b["exports"]
             && ["name", "version", "sha256", "parts"]
                 .iter()
                 .all(|key| x[key] == y[key])
@@ -649,6 +653,55 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
         eprintln!("{notice}");
     }
     Ok(data)
+}
+
+/// Checks the program that an editor has open. `all` holds every member of the
+/// bundles its files import, and `plain` none that those files name. A member
+/// that is named only now is not in the lock yet. Its package has a pin, and
+/// the bytes of any file the lock does hold must match.
+#[cfg(feature = "lsp")]
+pub(super) fn verify_open(all: &[Module], plain: &[Module]) -> Result<()> {
+    let (project, dev) = (&*all[0].project, all[0].dev);
+    let test = is_test_source(&all[0].path);
+    let covered = verify(plain, test, Mode::Check, Demand::Rights).map(|_| ());
+    let path = project.root.join(file_name(dev));
+    if !lock_exists(&path)? {
+        return covered;
+    }
+    let Some(lock) = Lock::parse(&read(&path, &mut (LIMIT as u64))?, project, dev) else {
+        return covered;
+    };
+    for (path, file) in &Reached::of(all)?.packages {
+        let held = lock.files.get(path);
+        if held.is_some_and(|held| held["sha256"] != file["sha256"]) {
+            let list = lock.first(project, List::Tests);
+            return Err(drift(dev, list, Some((path, "package-changed")), ""));
+        }
+    }
+    let program = lock_path(&project.root, &all[0].path)?;
+    let Some(names) = lock.programs.get(&program).filter(|_| covered.is_err()) else {
+        return covered;
+    };
+    // The list and the files of the program may hold members that it names.
+    let found = Reached::of(plain)?;
+    let same = found.names.is_subset(names)
+        && (found.names.iter())
+            .all(|name| records(&found.packages, name).eq(records(&lock.files, name)));
+    let mut own = lock.own(&found);
+    own.retain(|path, _| found.own.contains_key(path));
+    for file in own.values_mut() {
+        if let Some(imports) = file["imports"].as_object_mut() {
+            imports.retain(|alias, _| !open::member_alias(alias));
+        }
+    }
+    let manifest = plain[0].manifest.as_deref();
+    let policy = manifest.map_or(&Value::Null, |m| &m["httpPolicy"]);
+    let fits = if lock.entry == program {
+        own == found.own
+    } else {
+        lock.policy().is_none_or(|held| held == policy)
+    };
+    if same && fits { Ok(()) } else { covered }
 }
 
 /// The programs that the development lock of a project lists.
@@ -924,10 +977,18 @@ pub fn why(modules: &[Module], package: &str) -> Result<Value> {
     let mut chain = Vec::new();
     let mut to = found;
     while let Some(&(from, alias)) = parents.get(&to) {
-        chain.push(json!({
+        let mut edge = json!({
             "from":lock_path(root, &modules[from].path)?, "alias":alias,
             "to":lock_path(root, &modules[to].path)?, "package":name(&modules[to])
-        }));
+        });
+        // The bundle that offers a member. It is no importer of it.
+        let bundle = alias
+            .rsplit_once('.')
+            .and_then(|(bundle, _)| modules[from].imports.get(bundle));
+        if let Some(&bundle) = bundle {
+            edge["via"] = name(&modules[bundle]);
+        }
+        chain.push(edge);
         to = from;
     }
     chain.reverse();

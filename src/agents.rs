@@ -209,7 +209,16 @@ fn indexes(root: &Path, graph: &[Module]) -> Result<(String, String)> {
             if let S::Import { path, alias, .. } = &stmt.kind
                 && !path.starts_with('.')
             {
-                names.insert(module.imports[alias], path);
+                names.insert(module.imports[alias], path.as_str());
+            }
+        }
+        // A member of a bundle is no import statement.
+        for (alias, &id) in &module.imports {
+            if let Some((bundle, member)) = alias.rsplit_once('.')
+                && let Some(&owner) = module.imports.get(bundle)
+                && let Some(member) = graph[owner].member(member)
+            {
+                names.insert(id, &member.id);
             }
         }
     }
@@ -239,7 +248,7 @@ fn indexes(root: &Path, graph: &[Module]) -> Result<(String, String)> {
         if app.contains(&id) {
             for (alias, target) in &module.imports {
                 let name = match names.get(target) {
-                    Some(name) => (*name).clone(),
+                    Some(name) => (*name).to_owned(),
                     None => relative(root, &graph[*target].path)?,
                 };
                 write!(output, "- Imports `{name}`").unwrap();
@@ -251,6 +260,9 @@ fn indexes(root: &Path, graph: &[Module]) -> Result<(String, String)> {
                 }
                 writeln!(output).unwrap();
             }
+        }
+        for member in &module.members {
+            writeln!(output, "- Member `{}` is `{}`", member.name, member.id).unwrap();
         }
         for (i, stmt) in module.stmts.iter().enumerate() {
             if let Some(text) = signature(&module.stmts, &stmt.kind, id == 0) {

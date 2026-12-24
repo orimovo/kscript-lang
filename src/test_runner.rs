@@ -385,7 +385,7 @@ fn suite(
         if !graph[0].stmts.iter().any(|s| {
             !matches!(
                 s.kind,
-                S::Import { .. } | S::Type(_) | S::Constant { .. } | S::Fn(_)
+                S::Import { .. } | S::Reexport { .. } | S::Type(_) | S::Constant { .. } | S::Fn(_)
             )
         }) {
             return Err(json!({"code":"KS_TEST_EMPTY"}));

@@ -579,6 +579,34 @@ import "./cart.kscript" as cart {
 | Fence bodies | A listed name is not visible inside a view or html fence. Use an alias there |
 | Grants and locks | The same as an alias import. Listed names are not recorded in the lock |
 
+### Libraries offered by a library
+
+One import can bring several libraries. After `import "kscript/website" as web`, `web.html` and `web.routes` are the libraries themselves. `kscript/website` comes with the release after 0.16.0.
+
+````text
+import "kscript/website" as web
+
+view Home(name: string) {
+    ```html
+    <h1>Hello, {name}!</h1>
+    ```
+}
+
+fn home(request: web.http.Request): web.view.Html => Home("world")
+
+routes { get("/", home)->name(home) }
+````
+
+| Rule | Behaviour |
+| --- | --- |
+| Offer a library | `export import "owner/name" as member` in the entry file of a library that declares it as shared. Elsewhere `KS_REEXPORT` |
+| Use it | `web.member.name` for functions, types, constants and methods |
+| Blocks | `view`, `component`, `routes` and other block words are written bare. Two libraries with the same word: `KS_MEMBER_AMBIGUOUS` |
+| The alias | Reserved in the file. `web` and `web.html` alone are no values |
+| Cost | A member no code names is not loaded and needs no grant |
+
+See [the decision](packages.md#decision-one-import-for-several-libraries) for locks, permissions and nested bundles.
+
 ## Naming and bindings
 
 | Existing idiom | Proposed spelling |

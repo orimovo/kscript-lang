@@ -3,7 +3,10 @@
 use super::{Document, Server};
 use crate::{
     compiler,
-    modules::{self, Module},
+    modules::{
+        self, Module,
+        open::{Spelled, member_alias},
+    },
     syntax::{self, S, Stmt},
     values::MAX_BYTES,
 };
@@ -218,9 +221,22 @@ impl Workspace {
             if single_file(&path).is_none() {
                 continue;
             }
-            let Ok(graph) = modules::load(&path, true) else {
+            let Ok(mut graph) = modules::load(&path, true) else {
                 continue;
             };
+            let test = modules::is_test_source(&path);
+            let checked =
+                modules::verify(&graph, test, modules::Mode::Check, modules::Demand::Rights);
+            if checked.is_err() || compiler::compile(&graph).is_err() {
+                continue;
+            }
+            // Only the checked graph decides whether the file is indexed. The
+            // members it does not name yet come on top.
+            if graph.iter().any(|m| !m.members.is_empty())
+                && let Ok(open) = modules::open::load_open(&path, None, true, &[])
+            {
+                graph = open;
+            }
             // Reject the complete graph, including imports and contract parts,
             // before publishing any names, paths or hashes from it.
             if graph.iter().any(|m| {
@@ -228,14 +244,7 @@ impl Workspace {
                 !m.path.starts_with(&root)
                     || single_file(&m.path).is_none()
                     || m.parts.iter().any(|(part, _)| single_file(part).is_none())
-            }) || modules::verify(
-                &graph,
-                modules::is_test_source(&path),
-                modules::Mode::Check,
-                modules::Demand::Rights,
-            )
-            .is_err()
-            {
+            }) {
                 continue;
             }
             let size: usize = graph
@@ -247,9 +256,7 @@ impl Workspace {
                 continue;
             }
             budget -= size;
-            if compiler::compile(&graph).is_ok() {
-                workspace.insert(graph);
-            }
+            workspace.insert(graph);
         }
         workspace.root = Some(root);
         Ok(workspace)
@@ -270,6 +277,10 @@ impl Workspace {
             .iter()
             .map(|m| file_uri(&m.path))
             .collect::<Option<Vec<_>>>()?;
+        let packages: Vec<_> = graph
+            .iter()
+            .map(|m| m.package().map(str::to_owned))
+            .collect();
         let mut snapshots = Vec::new();
         for (uri, module) in uris.iter().zip(&mut graph) {
             let mut imports = HashMap::new();
@@ -277,6 +288,13 @@ impl Workspace {
                 if let S::Import { path, alias, .. } = stmt.kind {
                     let target = uris[module.imports[&alias]].clone();
                     imports.insert(alias, (path, target));
+                }
+            }
+            for (alias, &id) in &module.imports {
+                if member_alias(alias)
+                    && let Some(package) = packages[id].clone()
+                {
+                    imports.insert(alias.clone(), (package, uris[id].clone()));
                 }
             }
             // F17: the files an entry's app block lists.
@@ -336,6 +354,15 @@ impl Workspace {
         let (spec, target) = self.files.get(uri)?.imports.get(alias)?;
         (path == spec).then_some(target)
     }
+
+    /// The members of the bundles a file imports: the alias each has in the
+    /// file, and the identity of the library.
+    pub(super) fn members(&self, uri: &str) -> impl Iterator<Item = (&str, &str)> {
+        let imports = self.files.get(uri).into_iter().flat_map(|f| &f.imports);
+        imports
+            .filter(|(alias, _)| member_alias(alias))
+            .map(|(alias, (id, _))| (alias.as_str(), id.as_str()))
+    }
 }
 
 impl Server {
@@ -379,22 +406,21 @@ impl Server {
                     json!({"code":"KS_MODULE_BODY","message":"Expected a type or constant declaration","start":stmt.start,"end":stmt.end}),
                 );
             }
-            let Some(graph) = self.graph(&file.entry, uri, &doc.text, &tree) else {
-                // The rest of an incomplete workspace can contain types
-                // this declaration depends on.
-                return if file.owner != uri {
-                    Ok(())
-                } else {
-                    doc.check()
-                };
-            };
             // Keep the original module identities and authority. In particular
             // a dependency never becomes the entry just because it was opened.
             let here = |found: &serde_json::Value| {
                 let path = found["file"].as_str();
                 path.and_then(|p| file_uri(Path::new(p))).as_deref() == Some(uri)
             };
-            match compiler::compile(&graph) {
+            let graph = match self.graph(&file.entry, uri, &doc.text, &tree) {
+                Some(Err(error)) if here(&error) => return Err(error),
+                Some(graph) => graph,
+                // The rest of an incomplete workspace can contain types
+                // this declaration depends on.
+                None if file.owner != uri => return Ok(()),
+                None => return doc.check(),
+            };
+            match graph.and_then(|graph| compiler::compile(&graph)) {
                 Err(error) if here(&error) => return Err(error),
                 Err(_) => {}
                 Ok(compiled) => {
@@ -406,18 +432,20 @@ impl Server {
         let Some(graph) = self.graph(uri, uri, &doc.text, &tree) else {
             return doc.check();
         };
-        let notes = compiler::check_editor(&graph, &mut doc.types).map_err(|error| {
-            // A dependency's byte offsets have no meaning in the entry buffer.
+        let entry = file.path.to_str();
+        // A dependency's byte offsets have no meaning in the entry buffer.
+        let elsewhere = |error: serde_json::Value| {
             if error["file"]
                 .as_str()
-                .is_some_and(|path| Some(path) != graph[0].path.to_str())
+                .is_some_and(|path| Some(path) != entry)
             {
                 json!({"code":error["code"],"message":"Check the imported module for errors"})
             } else {
                 error
             }
-        })?;
-        let entry = graph[0].path.to_str();
+        };
+        let graph = graph.map_err(elsewhere)?;
+        let notes = compiler::check_editor(&graph, &mut doc.types).map_err(elsewhere)?;
         doc.notes = notes
             .into_iter()
             .filter(|n| n["file"].as_str() == entry)
@@ -435,13 +463,34 @@ impl Server {
         uri: &str,
         source: &str,
         tree: &[Stmt],
+    ) -> Option<crate::Result<Vec<Module>>> {
+        self.rebuild(
+            entry,
+            Some((uri, source, tree)),
+            &HashMap::new(),
+            &mut (4 * MAX_BYTES),
+            None,
+        )
+    }
+
+    /// The graph a completion reads: the open file has every member of its
+    /// bundles, also by the `names` the completion gave them.
+    pub(super) fn open_graph(
+        &self,
+        entry: &str,
+        uri: &str,
+        source: &str,
+        tree: &[Stmt],
+        names: Spelled<'_>,
     ) -> Option<Vec<Module>> {
         self.rebuild(
             entry,
             Some((uri, source, tree)),
             &HashMap::new(),
             &mut (4 * MAX_BYTES),
-        )
+            Some(names),
+        )?
+        .ok()
     }
 
     /// Completion in a module that only an entry imports, such as a view
@@ -453,12 +502,13 @@ impl Server {
         uri: &str,
         source: &str,
         tree: &[Stmt],
+        names: Spelled<'_>,
     ) -> Option<Vec<Module>> {
         let file = self.workspace.files.get(uri)?;
         if file.owner != uri || file.entry == uri {
             return None;
         }
-        let mut graph = self.graph(&file.entry, uri, source, tree)?;
+        let mut graph = self.open_graph(&file.entry, uri, source, tree, names)?;
         let own = graph.iter().position(|m| m.path == file.path)?;
         graph[0] = graph[own].clone();
         Some(graph)
@@ -489,8 +539,11 @@ impl Server {
                         .current(self.documents.contains_key(path))?;
                 }
             }
-            compiler::compile(&self.rebuild(entry, None, &HashMap::new(), &mut before)?).ok()?;
-            compiler::compile(&self.rebuild(entry, None, edits, &mut after)?).ok()?;
+            let none = HashMap::new();
+            for (edits, budget) in [(&none, &mut before), (edits, &mut after)] {
+                let graph = self.rebuild(entry, None, edits, budget, None)?.ok()?;
+                compiler::compile(&graph).ok()?;
+            }
             checked = true;
         }
         checked.then_some(())
@@ -502,7 +555,8 @@ impl Server {
         active: Option<(&str, &str, &[Stmt])>,
         edits: &HashMap<String, String>,
         budget: &mut usize,
-    ) -> Option<Vec<Module>> {
+        open: Option<Spelled<'_>>,
+    ) -> Option<crate::Result<Vec<Module>>> {
         let mut graph = self.workspace.roots.get(entry)?.clone();
         let read = |uri: &str| {
             if let Some((_, source, tree)) = active.filter(|(key, ..)| *key == uri) {
@@ -523,6 +577,7 @@ impl Server {
             module.source = text.into();
             module.stmts = tree;
             let mut remaining = module.imports.clone();
+            remaining.retain(|alias, _| !member_alias(alias));
             for stmt in &module.stmts {
                 if let S::Import { path, alias, .. } = &stmt.kind {
                     self.workspace.imported(&key, alias, path)?;
@@ -530,6 +585,14 @@ impl Server {
                 }
             }
             if !remaining.is_empty() {
+                return None;
+            }
+            // Which libraries a bundle offers was read with the graph.
+            let offered = module.stmts.iter().filter_map(|stmt| match &stmt.kind {
+                S::Reexport { path, member, .. } => Some((member, path)),
+                _ => None,
+            });
+            if !offered.eq(module.members.iter().map(|m| (&m.name, &m.id))) {
                 return None;
             }
             for (index, part) in file.parts.iter().enumerate() {
@@ -543,11 +606,27 @@ impl Server {
                 module.stmts.extend(types);
             }
         }
+        if graph.iter().any(|m| !m.members.is_empty()) {
+            let place = |uri| {
+                let file = self.workspace.files.get(uri)?;
+                graph.iter().position(|m| m.path == file.path)
+            };
+            let open = active.and_then(|(uri, ..)| Some((place(uri)?, open?)));
+            graph = match modules::open::rename_members(graph, open) {
+                Ok(graph) => graph,
+                Err(error) => return Some(Err(error)),
+            };
+        }
         // The loader's rule for an imported module, once each library is read.
         let open = modules::member_libraries(&graph);
         let declares = |module: &Module| {
             module.stmts.iter().all(|stmt| match &stmt.kind {
-                S::Import { .. } | S::Fn(_) | S::Type(_) | S::AddOn(_) | S::Constant { .. } => true,
+                S::Import { .. }
+                | S::Reexport { .. }
+                | S::Fn(_)
+                | S::Type(_)
+                | S::AddOn(_)
+                | S::Constant { .. } => true,
                 kind => modules::declares_block(kind, &module.imports, &open),
             })
         };
@@ -555,6 +634,6 @@ impl Server {
             return None;
         }
         modules::link_factories(&mut graph).ok()?;
-        Some(graph)
+        Some(Ok(graph))
     }
 }
