@@ -1087,6 +1087,7 @@ fn only_throw_and_method_type_failures_are_catchable() {
         "src/values.rs",
         "src/domain.rs",
         "src/refinement.rs",
+        "src/form.rs",
         "src/version.rs",
         "src/native/scalar_text.rs",
         "src/system.rs",

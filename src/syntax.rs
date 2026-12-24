@@ -508,8 +508,8 @@ pub enum Markup {
     Fields,
     /// The value of a `k:page`, which is what the library's `page` takes.
     Page,
-    /// A posted component input. The node's name is the declared type, not a
-    /// view library: text for an `int` is read as one.
+    /// The posted inputs of a component action. The node's name is the record
+    /// that declares them, not a view library.
     #[cfg(feature = "host")]
     Input,
 }

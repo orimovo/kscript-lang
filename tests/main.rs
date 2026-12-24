@@ -127,6 +127,7 @@ mod tagged_enums;
 mod test_runner;
 mod typed_blocks;
 mod typed_errors;
+mod typed_forms;
 mod update;
 mod value_rules;
 mod view_decl;

@@ -532,6 +532,10 @@ pub fn choice(value: Val, expected: &str) -> Result<Val, String> {
 /// answers as null, so the reject hook runs. A wrong shape or type stays
 /// fatal, because that is a defect in the library.
 pub fn parse_op(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Result<Val, String> {
+    // The inputs of a component action: their check follows.
+    if let Some(ty) = ty.strip_prefix('&') {
+        return Ok(crate::form::inputs(value, ty, rules));
+    }
     if let (Val::Map(_), Some(id)) = (&value, crate::refinement::rule_id(ty)) {
         return match rules[id].check(value, false, false, rules) {
             Err(code)
@@ -654,6 +658,10 @@ pub fn boundary(
     if let Some(table) = ty.strip_prefix('=') {
         return read(value, table, rules);
     }
+    // A leading `&` reads a form: see `form`.
+    if let Some(ty) = ty.strip_prefix('&') {
+        return filled(value, ty, rules);
+    }
     // A leading `~` marks decoded request text: each field of the interface
     // is converted from text to its declared scalar type first (F22).
     // A leading `%` is an explicit decode (`Enum.decode`). `~` also decodes,
@@ -705,6 +713,35 @@ pub fn boundary(
             Ok(Err(type_failure(&code, &failures)))
         }
     }
+}
+
+/// The fields of a form as `ty`. A failure also names the fields that a page
+/// may show again.
+fn filled(
+    value: Val,
+    ty: &str,
+    rules: &[crate::refinement::Rule],
+) -> Result<Result<Val, Val>, String> {
+    let read = crate::form::read(value, ty, rules);
+    let code = match cast_in(read.clone(), ty, rules, true) {
+        Ok(value) => return Ok(Ok(value)),
+        Err(code) if code.ends_with("LIMIT") => return Err(code),
+        Err(code) => code,
+    };
+    let mut failures = crate::refinement::locate(read.clone(), ty, rules, true);
+    crate::form::unfilled(&mut failures, &read);
+    let code = match code == "KS_PRIVATE" {
+        true => &code,
+        false => &failures[0].code,
+    };
+    let mut failure = type_failure(code, &failures);
+    if let Val::Map(fields) = &mut failure {
+        let names = crate::form::showable(ty, rules);
+        let names = names.iter().map(|name| Val::Str(name.as_str().into()));
+        let names = Val::List(Shared::new(names.collect()));
+        fields.make_mut().insert("showable".into(), names);
+    }
+    Ok(Err(failure))
 }
 
 fn mapping<'a>(

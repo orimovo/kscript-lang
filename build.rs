@@ -135,6 +135,7 @@ fn main() {
             "src/email.rs",
             "src/gc.rs",
             "src/refinement.rs",
+            "src/form.rs",
             "src/runtime.rs",
             "src/codec.rs",
             "src/assign.rs",

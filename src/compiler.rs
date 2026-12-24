@@ -108,6 +108,22 @@ pub(crate) fn receiver(t: &str) -> &str {
         base
     }
 }
+/// The first name of `a.b.c`.
+fn root(e: &Expr) -> Option<&str> {
+    match &e.kind {
+        E::Name(name) => Some(name),
+        E::Property(owner, _, false, _) => root(owner),
+        _ => None,
+    }
+}
+/// `models.Book.New` as the text of a type.
+fn spelled(e: &Expr) -> Option<String> {
+    match &e.kind {
+        E::Name(name) => Some(name.clone()),
+        E::Property(owner, name, false, _) => Some(format!("{}.{name}", spelled(owner)?)),
+        _ => None,
+    }
+}
 /// `bytes` never becomes text implicitly, so the checker refuses it where a
 /// value is written as text.
 fn is_bytes(t: &str) -> bool {
@@ -1520,6 +1536,31 @@ impl<'a> Context<'a> {
         rule_id(kind)
             .and_then(|id| self.declarations.get(id))
             .is_some_and(|d| d.base == "json")
+    }
+    /// The struct, or union of structs, that `T` or `models.T` names.
+    fn form_type(&self, owner: usize, target: &Expr) -> Result<Option<usize>> {
+        let Some(name) = spelled(target) else {
+            return Ok(None);
+        };
+        let structs = |id: usize| {
+            let decl = self.declarations[id];
+            matches!(decl.base.as_str(), "interface" | UNION)
+                && !decl.error
+                && !self.generic_declaration(id)
+        };
+        let id = type_owner(self.modules, owner, &name)
+            .and_then(|(module, name)| self.type_ids[module].get(name).copied());
+        let Some(id) = id.filter(|&id| structs(id)) else {
+            return Ok(None);
+        };
+        if self.lookup(owner, &name).is_none() {
+            return Err(err(
+                "KS_PRIVATE",
+                span(target),
+                "Type is private to its module",
+            ));
+        }
+        Ok(Some(id))
     }
     /// The tagged enum a variant expression names, if it names one.
     fn tagged_type(&self, owner: usize, target: &Expr) -> Result<Option<usize>> {
@@ -3824,6 +3865,45 @@ impl Compiler<'_, '_> {
         self.spans[pc] = span(call);
         Ok(format!("#{id}"))
     }
+    /// `T.fromForm(fields)`: a struct read from the text of a form, by the
+    /// rules of a typed handler. A failure is a catchable `Type`.
+    fn from_form(&mut self, id: usize, args: &[Arg], call: &Expr) -> Result<String> {
+        let [arg] = args else {
+            return Err(err(
+                "KS_ARGUMENT",
+                span(call),
+                "fromForm takes the fields of a form",
+            ));
+        };
+        if arg.label.is_some() {
+            return Err(err(
+                "KS_ARGUMENT",
+                (arg.start, arg.end),
+                "fromForm takes the fields without a name",
+            ));
+        }
+        let kind = self.expr(&arg.value)?;
+        if is_hidden(&kind) {
+            return Err(err(
+                "KS_HIDDEN",
+                span(&arg.value),
+                "A form's fields are not a hidden value",
+            ));
+        }
+        if !matches!(kind.trim_end_matches('?'), "map" | "any") {
+            return Err(err(
+                "KS_TYPE",
+                span(&arg.value),
+                "fromForm reads a map of the sent fields",
+            ));
+        }
+        let ty = format!("#{id}");
+        self.cx.decodable(&ty, span(call))?;
+        let key = self.key(&format!("&{ty}"));
+        let pc = self.emit(Op::Boundary(key));
+        self.spans[pc] = span(call);
+        Ok(ty)
+    }
     /// The `json` mapping an argument names, unless a binding shadows it.
     fn json_mapping(&self, e: &Expr) -> Option<usize> {
         let spelled = match &e.kind {
@@ -4954,6 +5034,13 @@ impl Compiler<'_, '_> {
                     && let Some(id) = self.cx.tagged_type(self.module, v)?
                 {
                     return self.decode_variant(id, args, e);
+                }
+                if let E::Property(v, member, false, _) = &target.kind
+                    && member == "fromForm"
+                    && !root(v).is_some_and(|name| self.scopes.iter().any(|s| s.contains_key(name)))
+                    && let Some(id) = self.cx.form_type(self.module, v)?
+                {
+                    return self.from_form(id, args, e);
                 }
                 return self.call(target, args);
             }

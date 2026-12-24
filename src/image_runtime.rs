@@ -16,6 +16,7 @@ mod domain;
 mod email;
 #[cfg(feature = "host")]
 mod files;
+mod form;
 mod gc;
 mod host;
 mod memory;
