@@ -115,7 +115,7 @@
   openRelease();
 })();
 
-// Static exports have both installation commands and all four previews locally.
+// Static exports have both installation commands and every preview locally.
 (function () {
   const install = document.querySelector('.install-cmds');
   if (!install) return;
@@ -142,8 +142,8 @@
   switchOs(/Windows/.test(navigator.userAgent) ? 1 : 0);
 
   const demo = document.querySelector('.morph');
-  const views = ['web', 'app', 'term', 'doc'];
   const buttons = [...demo.querySelectorAll('.item-head')];
+  const views = [...demo.querySelectorAll('.call')].map(call => call.className.replace('call call-', ''));
   const play = demo.querySelector('.tab-play');
   let active = 0;
   let timer;
@@ -154,8 +154,10 @@
     active = index;
   }
   function autoplay(on) {
-    clearInterval(timer);
-    timer = on ? setInterval(() => show((active + 1) % views.length), 9000) : null;
+    clearTimeout(timer);
+    // The card comes 2.1 s after its call is typed, and then stays for a while.
+    const typed = parseInt(demo.querySelector('.call-' + views[active]).style.getPropertyValue('--typed'));
+    timer = on ? setTimeout(() => { show((active + 1) % views.length); autoplay(true); }, typed + 4900) : null;
     play.querySelector('span').textContent = on ? 'Pause' : 'Play';
     play.querySelector('svg').innerHTML = on
       ? '<rect x="3" y="2" width="3.5" height="12" rx="1"></rect><rect x="9.5" y="2" width="3.5" height="12" rx="1"></rect>'
