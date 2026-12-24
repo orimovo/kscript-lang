@@ -10,7 +10,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-struct Project(PathBuf);
+pub(crate) struct Project(PathBuf);
 
 impl Drop for Project {
     fn drop(&mut self) {
@@ -19,7 +19,7 @@ impl Drop for Project {
 }
 
 impl Project {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
             "ks-forms-{}-{}",
@@ -29,10 +29,10 @@ impl Project {
         fs::create_dir(&root).unwrap();
         Self(root)
     }
-    fn put(&self, path: &str, source: &str) {
+    pub(crate) fn put(&self, path: &str, source: &str) {
         fs::write(self.0.join(path), source).unwrap();
     }
-    fn run(&self, args: &[&str]) -> (Option<i32>, Value) {
+    pub(crate) fn run(&self, args: &[&str]) -> (Option<i32>, Value) {
         let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
             .current_dir(&self.0)
             .env_remove("KSCRIPT_ENV")
@@ -42,13 +42,13 @@ impl Project {
         let data = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
         (output.status.code(), data)
     }
-    fn ok(&self, args: &[&str]) -> Value {
+    pub(crate) fn ok(&self, args: &[&str]) -> Value {
         let (code, mut data) = self.run(args);
         assert_eq!(code, Some(0), "{args:?} {data}");
         data["result"].take()
     }
     /// The lines `source` prints, the same on the VM and as a built program.
-    fn lines(&self, source: &str) -> Vec<String> {
+    pub(crate) fn lines(&self, source: &str) -> Vec<String> {
         self.put("main.test.kscript", source);
         self.ok(&["lock", "main.test.kscript"]);
         let vm = self.ok(&["run", "main.test.kscript", "--locked"]);
@@ -91,7 +91,7 @@ impl Project {
         code
     }
     /// `check` refuses `source` with `code` at `at`.
-    fn refuses(&self, source: &str, code: &str, at: &str) {
+    pub(crate) fn refuses(&self, source: &str, code: &str, at: &str) {
         self.put("main.test.kscript", source);
         let (status, data) = self.run(&["check", "main.test.kscript"]);
         assert_eq!(status, Some(3), "{data}\n{source}");

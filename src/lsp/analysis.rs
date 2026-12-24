@@ -1000,7 +1000,18 @@ impl<'a> Analysis<'a> {
                 }
                 // The struct around a nested one has read its types already.
                 S::Type(_) if nested_name(&s.kind).is_some() => {}
-                S::Type(t) if t.base == "interface" => self.annotations(s.start, s.end),
+                S::Type(t) if t.base == "interface" => {
+                    self.annotations(s.start, s.end);
+                    for ask in t.asks() {
+                        let (field, at) = &ask.field;
+                        let own = self.types.get(&t.name).and_then(|id| self.members.get(id));
+                        if let Some(&id) = own.and_then(|fields| fields.get(field)) {
+                            self.record(at.0..at.1, id, false);
+                        }
+                        let target = ask.target.iter().map(|(_, at)| at.0..at.1);
+                        self.type_path(&target.collect::<Vec<_>>());
+                    }
+                }
                 S::Type(t) if t.mapping.is_some() => {
                     let (_, start, end) = &t.mapping.as_ref().unwrap().target;
                     self.type_names(*start, *end, true);

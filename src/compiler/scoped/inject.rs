@@ -2,7 +2,7 @@
 //! The raw request, a provider type from an imported library and a validated
 //! body come from block hooks and an application call, never from a function
 //! value the library holds. Host builds only.
-use super::*;
+use super::{asks::Asked, *};
 use crate::syntax::Param;
 
 /// Result hooks by the exact type each one takes.
@@ -430,6 +430,15 @@ impl Compiler<'_, '_> {
         let slot = self.declare(&hidden, base.to_owned(), false)?;
         let errslot = self.declare(&format!("#body:{}", p.name), "map".into(), false)?;
         self.cx.decodable(base, at)?;
+        let questions = self.body_questions(c, base)?;
+        let asked = match questions.is_empty() {
+            true => None,
+            false => Some(Asked {
+                sent: self.slot()?,
+                how: self.slot()?,
+                failure: errslot,
+            }),
+        };
         let guard = self.emit(Op::Guard(0));
         let filled = form.map(|form| {
             self.emit(Op::Load(s.slot));
@@ -445,6 +454,13 @@ impl Compiler<'_, '_> {
         // `&` reads a form and `%` is strict. `~` converts the text of either
         // for a library that cannot tell them apart.
         let read = |this: &mut Self, how: char| {
+            if let Some(asked) = asked {
+                let key = this.key(&how.to_string());
+                this.emit(Op::Store(asked.sent));
+                this.emit(Op::String(key));
+                this.emit(Op::Store(asked.how));
+                this.emit(Op::Load(asked.sent));
+            }
             let key = this.key(&format!("{how}{base}"));
             let boundary = this.emit(Op::Boundary(key));
             this.spans[boundary] = at;
@@ -460,8 +476,29 @@ impl Compiler<'_, '_> {
             }
         }
         self.emit(Op::Unguard);
-        let ok = self.emit(Op::Jump(0));
+        let mut ok = match asked {
+            None => self.emit(Op::Jump(0)),
+            Some(asked) => {
+                let checked = self.key("");
+                self.emit(Op::Store(slot));
+                self.emit(Op::Load(slot));
+                self.emit(Op::Store(asked.sent));
+                self.emit(Op::String(checked));
+                self.emit(Op::Store(asked.how));
+                self.emit(Op::Null);
+                self.emit(Op::Jump(0))
+            }
+        };
         self.patch(guard);
+        if let Some(asked) = asked {
+            self.patch(ok);
+            self.emit(Op::Store(errslot));
+            self.ask_body(c, base, &questions, asked, s, first)?;
+            self.emit(Op::Load(errslot));
+            let refused = self.emit(Op::KeepValue(0));
+            ok = self.emit(Op::Jump(0));
+            self.patch(refused);
+        }
         self.emit(Op::Store(errslot));
         if form.is_some() || c.page.is_some() {
             let names = crate::form::showable(base, &self.cx.program.rules);
@@ -477,7 +514,9 @@ impl Compiler<'_, '_> {
         self.emit(Op::Call(invalid, s.two));
         c.exits.push(self.emit(Op::Jump(0)));
         self.patch(ok);
-        self.emit(Op::Store(slot));
+        if asked.is_none() {
+            self.emit(Op::Store(slot));
+        }
         args.push(self.hidden(p));
         Ok(())
     }

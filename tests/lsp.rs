@@ -3305,6 +3305,20 @@ echo plain";
     }
 
     #[test]
+    fn an_ask_line_navigates() {
+        let orm = "export type Id with [int] { min: 1 }\nexport interface FieldType { name: string, nullable: bool, refinement: string?, default: any }\nexport interface Model { name: string }\nexport fn block(name: string): Model => {name: name}\nexport fn field(self: Model, name: string, type: FieldType): Model => self\nexport fn askFree(self: Model, column: Self.Field?, values: list, except: any): bool => true\n";
+        let source = "import './orm.kscript' as orm\norm User { id: orm.Id, mail: string }\nstruct Signup {\n    address: string\n    ask address free in User.mail\n}\necho \"done\"\n";
+        let Some(mut p) = Project::open("ask", source, &[("orm.kscript", orm)]) else {
+            return;
+        };
+        for (needle, len) in [("address", 7), ("User", 4), ("mail", 4)] {
+            let found = p.ask("textDocument/definition", needle, 1, 1);
+            assert_eq!(found["range"], word(source, needle, 0, len), "{found}");
+        }
+        p.finish();
+    }
+
+    #[test]
     fn a_nested_struct_navigates_and_renames() {
         let source = "struct Wait {\n    email: string\n    struct Api { source: string }\n}\nstruct Other {\n    id: int\n    struct Api { note: string }\n}\nlet e: Wait.Api = Wait.Api(email: \"a\", source: \"b\")\nfn f(x: Wait.Api): Wait.Api => x\nstruct View { source from Wait.Api\n    from_ from Wait.Api.source\n    mail from Wait.email }\necho f(e)->toJson(View, {from_: \"c\"})\nlet o: Other.Api = Other.Api(id: 1, note: \"n\")\n";
         let Some(mut p) = Project::open("nested", source, &[]) else {

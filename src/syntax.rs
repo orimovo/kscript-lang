@@ -8,7 +8,7 @@ mod derive;
 pub(crate) mod rules;
 #[path = "syntax/union.rs"]
 mod union;
-pub use rules::StructRule;
+pub use rules::{Ask, StructRule};
 #[allow(unused_imports)] // The standalone formatter has no compiler.
 pub(crate) use union::{UNION, union_member};
 
@@ -186,7 +186,12 @@ pub struct Refinement {
     pub mapping: Option<Box<JsonMapping>>,
     /// `rule` lines of a struct, checked after its fields.
     pub rules: Vec<StructRule>,
+    /// See `asks()`. Boxed, because few declarations have any.
+    pub asked: Option<Box<Asks>>,
 }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Asks(Vec<Ask>);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct JsonMapping {
@@ -199,6 +204,11 @@ pub struct JsonMapping {
 }
 
 impl Refinement {
+    /// `ask` lines of a struct, for the body of a typed handler.
+    pub(crate) fn asks(&self) -> &[Ask] {
+        self.asked.as_ref().map_or(&[], |asks| &asks.0)
+    }
+
     /// `Some(true)` for a `private` member, `Some(false)` for `private set`.
     pub(crate) fn access(&self, member: &str) -> Option<bool> {
         self.private
@@ -1813,6 +1823,7 @@ impl<'a> Parser<'a> {
         let mut private: Vec<(String, bool)> = vec![];
         let mut requires: Vec<(String, String, usize, usize)> = vec![];
         let mut rules: Vec<StructRule> = vec![];
+        let mut asks: Vec<Ask> = vec![];
         let mut contract: Vec<ContractMethod> = vec![];
         // The rule of each `field: T with { .. }`, declared as `Name#field`.
         let mut inline: Vec<Stmt> = vec![];
@@ -1870,6 +1881,11 @@ impl<'a> Parser<'a> {
                     return Err(token.error("A struct declares at most 32 rules"));
                 }
                 rules.push(rules::rule(self)?);
+            } else if rules::ask_ahead(self) {
+                if keyword_site.0 != "struct" || !type_params.is_empty() {
+                    return Err(token.error("Only a struct without type parameters takes an ask"));
+                }
+                asks.push(rules::ask(self)?);
             } else if self.text() == "fn" {
                 self.bodyless_ok = keyword_site.0 == "interface";
                 self.bodyless = false;
@@ -2202,6 +2218,7 @@ impl<'a> Parser<'a> {
                 private,
                 mapping: None,
                 rules,
+                asked: (!asks.is_empty()).then(|| Box::new(Asks(asks))),
                 spans: vec![],
             }),
         });
@@ -2967,6 +2984,7 @@ impl<'a> Parser<'a> {
             private: vec![],
             mapping: None,
             rules: vec![],
+            asked: None,
             error: true,
             spans,
         })
@@ -3057,6 +3075,7 @@ impl<'a> Parser<'a> {
                 rest,
             })),
             rules: vec![],
+            asked: None,
             error: false,
             spans: vec![],
         })
@@ -3178,6 +3197,7 @@ impl<'a> Parser<'a> {
                             private: vec![],
                             mapping: None,
                             rules: vec![],
+                            asked: None,
                             spans: vec![],
                         }),
                     });
@@ -3206,6 +3226,7 @@ impl<'a> Parser<'a> {
                 private: vec![],
                 mapping: None,
                 rules: vec![],
+                asked: None,
                 spans: vec![],
             });
         }
@@ -3338,6 +3359,7 @@ impl<'a> Parser<'a> {
             private: vec![],
             mapping: None,
             rules: vec![],
+            asked: None,
             spans: vec![],
         })
     }
@@ -6072,6 +6094,7 @@ mod tests {
                 private: vec![],
                 mapping: None,
                 rules: vec![],
+                asked: None,
                 error: false,
                 spans: vec![],
             })

@@ -4,7 +4,8 @@
 //! stays strict: no other text becomes a number.
 use crate::{
     gc::Shared,
-    refinement::{Failure, Rule, name, rule_id},
+    refinement::{Failure, MAX_FAILURES, Rule, name, rule_id},
+    runtime,
     values::{Val, ordered},
 };
 use std::collections::BTreeMap;
@@ -23,7 +24,7 @@ fn rule<'a>(kind: &str, rules: &'a [Rule]) -> Option<&'a Rule> {
 }
 
 /// The type of the items, if `kind` is a list. An untyped `list` holds `any`.
-fn item<'a>(kind: &'a str, rules: &'a [Rule]) -> Option<&'a str> {
+pub(crate) fn item<'a>(kind: &'a str, rules: &'a [Rule]) -> Option<&'a str> {
     if kind == "list" {
         return Some("any");
     }
@@ -213,7 +214,7 @@ fn shown(kind: &str, list: bool, rules: &[Rule]) -> bool {
     }
 }
 
-fn value_type(kind: &str) -> bool {
+pub(crate) fn value_type(kind: &str) -> bool {
     matches!(
         kind,
         "string" | "int" | "float" | "bool" | "uuid" | "email" | "handle" | "money" | "duration"
@@ -254,3 +255,139 @@ pub fn showable(ty: &str, rules: &[Rule]) -> Vec<String> {
 pub fn list_name(item: &str, rules: &[Rule]) -> String {
     format!("list<{}>", name(item, rules))
 }
+
+/// Values one `ask` line may name.
+const ASKED: usize = 100;
+
+/// `failure` and what more is wrong, or null when nothing is.
+fn together(failure: Val, more: &[Failure]) -> Val {
+    match more {
+        [] => failure,
+        [first, ..] if failure == Val::Null => runtime::type_failure(&first.code, more),
+        _ => runtime::with_failures(failure, more),
+    }
+}
+
+/// Whether a failure names `field`, by its path or as part of a broken rule.
+fn named(failures: &[Val], field: &str) -> bool {
+    let is = |value: &Val| matches!(value, Val::Str(text) if &**text == field);
+    failures.iter().any(|failure| {
+        let Val::Map(failure) = failure else {
+            return true;
+        };
+        let path = match failure.get("path") {
+            Some(Val::Str(path)) => path.split(['.', '[']).next() == Some(field),
+            _ => true,
+        };
+        path || matches!(failure.get("fields"), Some(Val::List(names)) if names.iter().any(is))
+    })
+}
+
+/// The type a failure of `field` expects, as every other failure spells it.
+fn declared(record: &Rule, field: &str, rules: &[Rule]) -> String {
+    let kind = record.fields.get(field).map_or("", String::as_str);
+    match record.optional.contains(field) {
+        true => name(kind.trim_end_matches('?'), rules),
+        false => name(kind, rules),
+    }
+}
+
+/// What the `ask` lines of a body may ask. `input` is `[sent, how, failure]`
+/// and `spec` the body's type with the field of each line. The answer is
+/// `[failure, whether anything is asked, values…]`, where a line's values are
+/// a list, or null when its field did not arrive or did not pass its rules.
+/// A field is read again exactly as the whole body was: `how` says how.
+pub fn planned(input: Val, spec: &str, rules: &[Rule]) -> Result<Val, String> {
+    let mut fields = spec.split(' ');
+    let ty = fields.next().unwrap_or_default();
+    let record = rule(ty, rules).ok_or("KS_TYPE")?;
+    let Val::List(parts) = &input else {
+        return Err("KS_TYPE".into());
+    };
+    let [sent, Val::Str(how), failure] = &parts[..] else {
+        return Err("KS_TYPE".into());
+    };
+    let known = match failure {
+        Val::Map(failure) => match failure.get("errors") {
+            Some(Val::List(errors)) => &errors[..],
+            _ => return Err("KS_TYPE".into()),
+        },
+        _ => &[],
+    };
+    let body = match &**how {
+        "&" => read(sent.clone(), ty, rules),
+        "~" => runtime::texts(sent.clone(), ty, rules),
+        _ => sent.clone(),
+    };
+    let passed = |field: &str| {
+        let (Val::Map(body), Some(kind)) = (&body, record.fields.get(field)) else {
+            return None;
+        };
+        // Past the bound a failure may be left out, so nothing is sure.
+        if known.len() >= MAX_FAILURES || named(known, field) {
+            return None;
+        }
+        let value = body.get(field)?.clone();
+        match how.is_empty() {
+            true => Some(value),
+            false => Rule::kind(kind, value, rules, 0, true).ok(),
+        }
+    };
+    let mut wrong: Vec<Failure> = vec![];
+    let mut values = vec![];
+    for field in fields {
+        values.push(match passed(field) {
+            Some(Val::List(items)) if items.len() > ASKED => {
+                if !wrong.iter().any(|w| w.path == field) {
+                    wrong.push(Failure {
+                        path: field.into(),
+                        expected: declared(record, field, rules),
+                        code: "KS_REFINEMENT".into(),
+                        fields: vec![],
+                    });
+                }
+                Val::Null
+            }
+            Some(Val::List(items)) if items.is_empty() => Val::Null,
+            Some(Val::Null | Val::Hidden(_)) | None => Val::Null,
+            Some(list @ Val::List(_)) => list,
+            Some(value) => Val::List(Shared::new(vec![value])),
+        });
+    }
+    let any = values.iter().any(|value| *value != Val::Null);
+    let mut plan = vec![together(failure.clone(), &wrong), Val::Bool(any)];
+    plan.append(&mut values);
+    Ok(Val::List(Shared::new(plan)))
+}
+
+/// `[failure, answers…]` as the failure that all of it makes, or null. `spec`
+/// is the body's type with `field:word` for each line. Without one the body
+/// was not asked about, because too much was asked before.
+pub fn answered(input: Val, spec: &str, rules: &[Rule]) -> Result<Val, String> {
+    let mut lines = spec.split(' ');
+    let fault = |path: &str, expected: String, code: &str| Failure {
+        path: path.into(),
+        expected,
+        code: code.into(),
+        fields: vec![],
+    };
+    let Some(record) = lines.next().and_then(|ty| rule(ty, rules)) else {
+        return Ok(together(Val::Null, &[fault("", String::new(), LIMIT)]));
+    };
+    let Val::List(parts) = &input else {
+        return Err("KS_TYPE".into());
+    };
+    let (failure, answers) = parts.split_first().ok_or("KS_TYPE")?;
+    let refused = lines
+        .zip(answers)
+        .filter(|(_, answer)| **answer != Val::Bool(true))
+        .map(|(line, _)| {
+            let (field, word) = line.split_once(':').unwrap_or((line, ""));
+            fault(field, declared(record, field, rules), word)
+        });
+    let refused: Vec<Failure> = refused.collect();
+    Ok(together(failure.clone(), &refused))
+}
+
+/// The code of a body nobody was asked about.
+const LIMIT: &str = "limit";

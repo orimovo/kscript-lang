@@ -12,6 +12,7 @@ type Result<T> = std::result::Result<T, Value>;
 type Span = (usize, usize);
 mod add_ons;
 mod arguments;
+mod asks;
 mod derived;
 #[cfg(feature = "docs")]
 pub(crate) use add_ons::describe as describe_add_on;
@@ -26,7 +27,6 @@ mod crossfield;
 pub(crate) use builders::compile_builder;
 mod exceptions;
 mod exposure;
-#[cfg(feature = "lsp")]
 pub(crate) use exposure::library as model_library;
 mod index;
 mod instances;
@@ -564,6 +564,7 @@ static SIGNATURE: Refinement = Refinement {
     private: Vec::new(),
     mapping: None,
     rules: vec![],
+    asked: None,
     requires: Vec::new(),
     params: Vec::new(),
     contract: Vec::new(),
@@ -901,6 +902,7 @@ impl<'a> Context<'a> {
         }
         cx.finish_instances()?;
         cx.finish_checks(first)?;
+        cx.finish_asks(first)?;
         cx.finish_mappings(first)?;
         for rule in signatures {
             cx.declarations.push(&SIGNATURE);
@@ -2289,6 +2291,10 @@ fn compile_with_root(
                     let cross = cx.cross_field_rules(id);
                     if !cross.is_empty() {
                         descriptor["crossFieldRules"] = json!(cross);
+                    }
+                    let asks = cx.described_asks(id);
+                    if !asks.is_empty() {
+                        descriptor["asks"] = json!(asks);
                     }
                     if !decl.error && decl.params.is_empty() {
                         // The struct read from the text of a form.

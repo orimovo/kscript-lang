@@ -4466,6 +4466,7 @@ fn lower_component(
             private: vec![],
             mapping: None,
             rules: vec![],
+            asked: None,
             error: false,
         })
     };
@@ -4866,6 +4867,7 @@ fn lower_apply(name: &str, actions: &[&syntax::Child], start: usize, end: usize)
                 private: vec![],
                 mapping: None,
                 rules: vec![],
+                asked: None,
                 error: false,
             })));
             let sent = Box::new(local("input"));
@@ -5136,6 +5138,7 @@ pub(crate) fn block_type(
         private: vec![],
         mapping: None,
         rules: vec![],
+        asked: None,
     };
     for child in children {
         if let Some((start, ty)) = &child.property
@@ -5318,6 +5321,7 @@ fn header_list(name: &str, export: bool, arg: &syntax::Arg) -> Option<syntax::Re
         private: vec![],
         mapping: None,
         rules: vec![],
+        asked: None,
     })
 }
 

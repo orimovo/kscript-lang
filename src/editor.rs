@@ -12,6 +12,7 @@ use std::{
     path::Path,
 };
 
+mod asks;
 #[cfg(feature = "lsp")]
 mod bundles;
 #[cfg(feature = "lsp")]
@@ -42,6 +43,43 @@ fn rule_keys<'a>(tokens: &[&'a str]) -> Option<(&'a str, Vec<&'a str>)> {
     Some((base, tokens[open + 1..].to_vec()))
 }
 
+/// The name of the struct whose body holds the token `at`.
+fn struct_around<'a>(tokens: &[&'a str], at: usize) -> Option<&'a str> {
+    let mut depth = 0usize;
+    let brace = tokens[..at].iter().rposition(|t| {
+        match *t {
+            "}" => depth += 1,
+            "{" if depth == 0 => return true,
+            "{" => depth -= 1,
+            _ => {}
+        }
+        false
+    })?;
+    let head = tokens[..brace].iter().rposition(|t| *t == "struct")?;
+    if tokens[head..brace].iter().any(|t| matches!(*t, "{" | "}")) {
+        return None;
+    }
+    tokens.get(head + 1).copied()
+}
+
+/// The struct `name` and every struct it composes.
+fn composed<'a>(
+    name: &str,
+    find: &impl Fn(&str) -> Option<&'a Refinement>,
+) -> Option<Vec<&'a Refinement>> {
+    let mut structs = vec![find(name)?];
+    let mut next = 0;
+    while let Some(&current) = structs.get(next).filter(|_| next < 32) {
+        next += 1;
+        for part in current.with.iter().filter_map(|name| find(name)) {
+            if !structs.iter().any(|d| std::ptr::eq(*d, part)) {
+                structs.push(part);
+            }
+        }
+    }
+    Some(structs)
+}
+
 /// The words that fit after `rule` in a struct body, or anywhere inside a
 /// `rule match`. `None` when the caret is elsewhere.
 fn struct_rule(
@@ -59,37 +97,14 @@ fn struct_rule(
     {
         return None;
     }
-    // The struct around the rule.
-    let mut depth = 0usize;
-    let brace = tokens[..at].iter().rposition(|t| {
-        match *t {
-            "}" => depth += 1,
-            "{" if depth == 0 => return true,
-            "{" => depth -= 1,
-            _ => {}
-        }
-        false
-    })?;
-    let head = tokens[..brace].iter().rposition(|t| *t == "struct")?;
-    if tokens[head..brace].iter().any(|t| matches!(*t, "{" | "}")) {
-        return None;
-    }
+    let around = struct_around(tokens, at)?;
     // Tokens borrow from the source, so an address gives an offset. Only what
     // is before the rule is read.
     let cut = (tokens[at].as_ptr() as usize).checked_sub(s.as_ptr() as usize)?;
     let tree = recover(s.get(..cut)?, &tokens[..at], "")?;
     let graph = project(&tree);
     let find = |name: &str| declaration(&tree, graph.as_deref(), 0, name);
-    let mut structs = vec![find(tokens.get(head + 1)?)?];
-    let mut next = 0;
-    while let Some(&current) = structs.get(next).filter(|_| next < 32) {
-        next += 1;
-        for part in current.with.iter().filter_map(|name| find(name)) {
-            if !structs.iter().any(|d| std::ptr::eq(*d, part)) {
-                structs.push(part);
-            }
-        }
-    }
+    let structs = composed(around, &find)?;
     let plain = |ty: &str| {
         let ty = ty.strip_prefix("private set ").unwrap_or(ty);
         let ty = ty.strip_prefix("hidden ").unwrap_or(ty);
@@ -2117,7 +2132,8 @@ fn complete_in(
             }
         }
     };
-    if let Some(names) = struct_rule(s, &tokens, &project) {
+    let asked = asks::words(s, start, &tokens, &project);
+    if let Some(names) = asked.or_else(|| struct_rule(s, &tokens, &project)) {
         for name in names {
             offer(&name, "");
         }
