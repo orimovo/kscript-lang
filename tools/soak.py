@@ -101,8 +101,9 @@ class Service:
         """A budget of the container's whole limit leaves nothing for the program
         file and the stacks, so the system would end the process instead."""
         try:
+            # The first of a runner also fetches the image.
             done = subprocess.run(["docker", "run", *self.container, "--memory", f"{self.memory}MB"],
-                                  capture_output=True, text=True, timeout=60)
+                                  capture_output=True, text=True, timeout=300)
             said = done.stdout + done.stderr
         except subprocess.TimeoutExpired:
             said = "still running"
