@@ -448,6 +448,7 @@ fn worker<T, E>(
         crate::ahead::finish();
         let failed = result.is_err();
         let handled = HOST.with_borrow_mut(|host| {
+            host.service.done();
             if !host.serve || host.deadline.take().is_none() {
                 return false;
             }
@@ -1686,6 +1687,7 @@ fn serve_managed(
         // As in `worker`: nothing of a failed block reaches the next request.
         crate::ahead::finish();
         let handled = HOST.with_borrow_mut(|h| {
+            h.service.done();
             h.stream = None;
             h.pending = None;
             h.deadline.take().is_some()
