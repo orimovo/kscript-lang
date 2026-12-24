@@ -25,6 +25,7 @@ out                   o   Go on until this function returns
 print order.total     p   Show a value, or what comes of an expression
 names                     Show every name here and its value
 where                 w   Show the calls that led here
+list                  l   Show the lines around this one
 pause                     Stop a running program where it is
 quit                  q   End the program and the debugger
 Enter alone does step, next or continue again.";
@@ -32,7 +33,16 @@ Enter alone does step, next or continue again.";
 /// Lines that one answer may take, and how deep it opens a value.
 const LINES: usize = 200;
 const DEPTH: usize = 3;
+/// How many lines `list` shows on each side.
+const AROUND: usize = 4;
 const TOLD: &str = "Type help for the words that work here.";
+
+/// Prints a line. Whoever no longer reads ends the debugger, not a panic.
+macro_rules! say {
+    ($($words:tt)*) => {
+        writeln!(io::stdout(), $($words)*)?
+    };
+}
 
 enum Heard {
     Line(String),
@@ -75,6 +85,7 @@ pub(crate) fn run(
     file: &Path,
     words: Vec<String>,
     locked: bool,
+    stops: Vec<String>,
 ) -> io::Result<u8> {
     let (commands, to) = io::pipe()?;
     let (messages, from) = io::pipe()?;
@@ -83,7 +94,8 @@ pub(crate) fn run(
     std::thread::Builder::new().spawn(move || listen(messages, &engine))?;
     std::thread::Builder::new().spawn(move || read(&sender))?;
     let file = file.to_string_lossy().into_owned();
-    let launch = json!({"program":file,"args":words,"stopOnEntry":true,"locked":locked});
+    let launch =
+        json!({"program":file,"args":words,"stopOnEntry":stops.is_empty(),"locked":locked});
     let talk = Talk {
         to,
         heard,
@@ -100,7 +112,7 @@ pub(crate) fn run(
         code: 0,
         over: false,
     };
-    let person = std::thread::Builder::new().spawn(move || talk.hold(launch))?;
+    let person = std::thread::Builder::new().spawn(move || talk.hold(launch, stops))?;
     serve(given, BufReader::new(commands), from)?;
     person
         .join()
@@ -146,17 +158,27 @@ fn refusal(reply: &Value) -> String {
 }
 
 impl Talk {
-    fn hold(mut self, launch: Value) -> io::Result<u8> {
+    fn hold(mut self, launch: Value, stops: Vec<String>) -> io::Result<u8> {
         self.request("initialize", json!({}))?;
         let started = self.request("launch", launch)?;
         if started["success"] != true {
-            eprintln!("{}", refusal(&started));
+            writeln!(io::stderr(), "{}", refusal(&started))?;
             self.leave()?;
             return Ok(3);
         }
         let filters = json!({"filters":["uncaught"]});
         self.request("setExceptionBreakpoints", filters)?;
-        println!("The program is loaded and stands at its first statement. {TOLD}");
+        // With a place to stop at, the program runs until it gets there.
+        for stop in &stops {
+            if !self.stop_at(stop)? {
+                self.leave()?;
+                return Ok(3);
+            }
+        }
+        match stops.is_empty() {
+            true => say!("The program is loaded and stands at its first statement. {TOLD}"),
+            false => say!("{TOLD}"),
+        }
         self.request("configurationDone", json!({}))?;
         while !self.over {
             if let Some(event) = self.events.pop_front() {
@@ -173,7 +195,7 @@ impl Talk {
                     self.leave()?;
                     break;
                 }
-                print!("> ");
+                write!(io::stdout(), "> ")?;
                 io::stdout().flush()?;
             }
             self.hear()?;
@@ -217,24 +239,24 @@ impl Talk {
         match text(event, "event") {
             "output" => match text(body, "category") {
                 "stdout" => {
-                    print!("{}", text(body, "output"));
+                    write!(io::stdout(), "{}", text(body, "output"))?;
                     io::stdout().flush()?;
                 }
-                "stderr" => eprint!("{}", text(body, "output")),
-                _ => println!("{}", clean(text(body, "output").trim_end())),
+                "stderr" => write!(io::stderr(), "{}", text(body, "output"))?,
+                _ => say!("{}", clean(text(body, "output").trim_end())),
             },
             "stopped" => {
                 let stack = self.request("stackTrace", json!({"threadId":1,"levels":256}))?;
                 let frames = stack["body"]["stackFrames"].as_array();
                 self.frames = Some(frames.cloned().unwrap_or_default());
                 for line in text(body, "text").lines() {
-                    println!("{}", clean(line));
+                    say!("{}", clean(line));
                 }
-                self.stands(0);
+                self.stands(0)?;
             }
             "exited" => {
                 self.code = body["exitCode"].as_u64().map_or(3, |code| code as u8);
-                println!("The program has ended with exit code {}.", self.code);
+                say!("The program has ended with exit code {}.", self.code);
             }
             "terminated" => self.leave()?,
             _ => {}
@@ -243,20 +265,35 @@ impl Talk {
     }
 
     /// Where a call stands, with the line of its source.
-    fn stands(&mut self, index: usize) {
+    fn stands(&mut self, index: usize) -> io::Result<()> {
         let Some(frame) = self.frames.as_ref().and_then(|frames| frames.get(index)) else {
-            return;
+            return Ok(());
         };
         let path = text(&frame["source"], "path").to_owned();
         let line = frame["line"].as_u64().unwrap_or_default();
         let name = clean(text(frame, "name"));
-        let source = self.texts.entry(path).or_insert_with_key(|path| {
-            let text = std::fs::read_to_string(path).unwrap_or_default();
-            text.lines().map(|line| clean(line.trim())).collect()
-        });
-        let source = source.get(line as usize - 1).map_or("", String::as_str);
+        let source = lines(&mut self.texts, path);
+        let source = source.get((line as usize).wrapping_sub(1));
+        let source = source.map_or("", |line| line.trim());
         let path = text(&frame["source"], "path");
-        println!("{}:{line}  {name}  {source}", shown(path));
+        say!("{}:{line}  {name}  {source}", shown(path));
+        Ok(())
+    }
+
+    /// The lines around the statement where the program stands.
+    fn list(&mut self) -> io::Result<()> {
+        let Some(frame) = self.frames.as_ref().and_then(|frames| frames.first()) else {
+            return Ok(());
+        };
+        let path = text(&frame["source"], "path").to_owned();
+        let here = frame["line"].as_u64().unwrap_or_default() as usize;
+        let source = lines(&mut self.texts, path);
+        let from = here.saturating_sub(AROUND + 1);
+        for (index, line) in source.iter().enumerate().skip(from).take(2 * AROUND + 1) {
+            let mark = if index + 1 == here { "->" } else { "  " };
+            say!("{mark} {:>5}  {line}", index + 1);
+        }
+        Ok(())
     }
 
     fn word(&mut self, line: &str) -> io::Result<()> {
@@ -266,18 +303,18 @@ impl Talk {
         self.again = "";
         match word {
             "" => {}
-            "help" | "h" | "?" => println!("{HELP}"),
+            "help" | "h" | "?" => say!("{HELP}"),
             "quit" | "q" | "exit" => self.leave()?,
-            "break" | "b" => self.stop_at(rest)?,
+            "break" | "b" => drop(self.stop_at(rest)?),
             "clear" => self.clear(rest)?,
             "pause" if self.frames.is_none() => {
                 self.request("pause", json!({"threadId":1}))?;
             }
             "continue" | "c" | "step" | "s" | "next" | "n" | "out" | "o" | "print" | "p"
-            | "names" | "where" | "w" | "pause"
+            | "names" | "where" | "w" | "list" | "l" | "pause"
                 if self.frames.is_none() =>
             {
-                println!("The program is running. Type pause to stop it.");
+                say!("The program is running. Type pause to stop it.");
             }
             "continue" | "c" => self.go("continue", "continue")?,
             "step" | "s" => self.go("step", "stepIn")?,
@@ -287,11 +324,12 @@ impl Talk {
             "names" => self.names()?,
             "where" | "w" => {
                 for index in 0..self.frames.as_ref().map_or(0, Vec::len) {
-                    self.stands(index);
+                    self.stands(index)?;
                 }
             }
-            "pause" => println!("It is paused already."),
-            _ => println!("There is no word {}. {TOLD}", clean(word)),
+            "list" | "l" => self.list()?,
+            "pause" => say!("It is paused already."),
+            _ => say!("There is no word {}. {TOLD}", clean(word)),
         }
         Ok(())
     }
@@ -337,25 +375,26 @@ impl Talk {
         Ok(set.as_array().cloned().unwrap_or_default())
     }
 
-    fn stop_at(&mut self, rest: &str) -> io::Result<()> {
+    /// Adds a breakpoint, and answers whether the program can stop there.
+    fn stop_at(&mut self, rest: &str) -> io::Result<bool> {
         if rest.is_empty() {
             if self.points.is_empty() {
-                println!("It stops nowhere yet. Type break 12 to stop at line 12.");
+                say!("It stops nowhere yet. Type break 12 to stop at line 12.");
             }
             for point in &self.points {
                 let when = point.condition.as_ref();
                 let when = when.map_or(String::new(), |when| format!(" if {}", clean(when)));
-                println!("{}:{}{when}", shown(&point.path), point.line);
+                say!("{}:{}{when}", shown(&point.path), point.line);
             }
-            return Ok(());
+            return Ok(false);
         }
         let (place, condition) = match rest.split_once(" if ") {
             Some((place, condition)) => (place, Some(condition.trim().to_owned())),
             None => (rest, None),
         };
         let Some((path, line)) = self.place(place) else {
-            println!("Write break 12, break lib/a.kscript:3 or break 12 if n > 5.");
-            return Ok(());
+            say!("Write break 12, break lib/a.kscript:3 or break 12 if n > 5.");
+            return Ok(false);
         };
         let same = |point: &Point| point.path == path && point.line == line;
         self.points.retain(|point| !same(point));
@@ -365,22 +404,24 @@ impl Talk {
             condition,
         });
         let set = self.send(&path)?;
-        match set.last() {
-            Some(point) if point["verified"] == true => {
+        let set = set.last();
+        let verified = set.is_some_and(|point| point["verified"] == true);
+        match set {
+            Some(point) if verified => {
                 let line = point["line"].as_u64().unwrap_or(line);
                 // An empty line stops at the statement after it.
                 if let Some(last) = self.points.last_mut() {
                     last.line = line;
                 }
-                println!("It stops at {}:{line}.", shown(&path));
+                say!("It stops at {}:{line}.", shown(&path));
             }
             set => {
                 self.points.pop();
                 let why = set.map_or("", |point| text(point, "message"));
-                println!("It cannot stop there. {}", clean(why));
+                say!("It cannot stop there. {}", clean(why));
             }
         }
-        Ok(())
+        Ok(verified)
     }
 
     fn clear(&mut self, rest: &str) -> io::Result<()> {
@@ -397,11 +438,11 @@ impl Talk {
             }
         };
         if gone.is_empty() {
-            println!("It does not stop there. Type break to list where it does.");
+            say!("It does not stop there. Type break to list where it does.");
         }
         for point in gone {
             self.send(&point.path)?;
-            println!(
+            say!(
                 "It no longer stops at {}:{}.",
                 shown(&point.path),
                 point.line
@@ -417,16 +458,16 @@ impl Talk {
 
     fn print(&mut self, asked: &str) -> io::Result<()> {
         if asked.is_empty() {
-            println!("Write what to show, as in print total or print items.length.");
+            say!("Write what to show, as in print total or print items.length.");
             return Ok(());
         }
         let args = json!({"expression":asked,"frameId":self.here(),"context":"repl"});
         let reply = self.request("evaluate", args)?;
         if reply["success"] != true {
-            println!("{}", refusal(&reply));
+            say!("{}", refusal(&reply));
             return Ok(());
         }
-        println!("{}", clean(text(&reply["body"], "result")));
+        say!("{}", clean(text(&reply["body"], "result")));
         let mut left = LINES;
         self.inside(&reply["body"]["variablesReference"], 1, &mut left)
     }
@@ -435,7 +476,7 @@ impl Talk {
         let scopes = self.request("scopes", json!({"frameId":self.here()}))?;
         let mut left = LINES;
         for scope in scopes["body"]["scopes"].as_array().into_iter().flatten() {
-            println!("{}", text(scope, "name"));
+            say!("{}", text(scope, "name"));
             self.inside(&scope["variablesReference"], 1, &mut left)?;
         }
         Ok(())
@@ -449,16 +490,26 @@ impl Talk {
         let reply = self.request("variables", json!({"variablesReference":id}))?;
         for each in reply["body"]["variables"].as_array().into_iter().flatten() {
             if *left == 0 {
-                println!("There is more. Ask for a part of it.");
+                say!("There is more. Ask for a part of it.");
                 return Ok(());
             }
             *left -= 1;
             let (name, value) = (clean(text(each, "name")), clean(text(each, "value")));
-            println!("{:indent$}{name} = {value}", "", indent = depth * 2);
+            say!("{:indent$}{name} = {value}", "", indent = depth * 2);
             self.inside(&each["variablesReference"], depth + 1, left)?;
         }
         Ok(())
     }
+}
+
+/// The source of a file as it was when it was first shown.
+fn lines(texts: &mut HashMap<String, Vec<String>>, path: String) -> &Vec<String> {
+    texts.entry(path).or_insert_with_key(|path| {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        text.lines()
+            .map(|line| clean(&line.replace('\t', "    ")))
+            .collect()
+    })
 }
 
 fn shown(path: &str) -> String {

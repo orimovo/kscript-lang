@@ -650,6 +650,7 @@ A launch configuration is a file of the project. It can ask for a right, and onl
 | `env` fills only what `hostEnv` reads | A program that the script starts never gets it |
 | Loopback, one worker | `--listen-public`, `--workers 2`, `prod` and `ci` are refused |
 | A question while paused only reads | It is compiled by the real compiler as a body of its own. Host calls and changes are refused before it runs. A function of the program is called only when nothing it can reach prints, asks the host, keeps a value, runs in parallel or reveals something. The VM runs no function value of another run, and no body that this check did not see |
+| A question leaves the program as it was | An error it throws is apart from the one that the program is stopped at |
 | A question ends | 1,024 bytes, 100,000 steps, one second, and 32 MB beside the memory of the program |
 | Hidden values | They print as `<hidden>`. Comparing, measuring or revealing one is refused, also in a condition, a log message or a function that a question calls |
 

@@ -99,11 +99,12 @@ impl Files {
     }
 
     /// The installed libraries of every project that a named path is in.
-    fn around(&mut self, path: &Path) {
+    fn around(&mut self, path: &Path) -> Result<()> {
         let real = or_here(path).canonicalize().unwrap_or_default();
         for folder in real.ancestors().skip(1).take(DEPTH) {
-            self.installed.extend(installed(folder));
+            self.installed.extend(installed(folder)?);
         }
+        Ok(())
     }
 
     /// Whether an installed library holds this file or folder.
@@ -118,7 +119,7 @@ impl Files {
         if depth > DEPTH {
             return Err(Self::limit(folder));
         }
-        self.installed.extend(installed(folder));
+        self.installed.extend(installed(or_here(folder))?);
         let unreadable = |_| at(failure("KS_INPUT", "Cannot read this folder"), folder);
         let mut names = vec![];
         for entry in fs::read_dir(or_here(folder)).map_err(unreadable)? {
@@ -180,8 +181,11 @@ fn run(mode: Mode, paths: &[PathBuf]) -> Result<Run> {
     let mut files = Files::default();
     let project = paths.is_empty().then(Files::project).transpose()?;
     for path in project.iter().chain(paths) {
-        files.around(path);
-        if mode != Mode::Print && files.pinned(path) {
+        // Printing changes nothing, so it needs no project.
+        if mode != Mode::Print {
+            files.around(path)?;
+        }
+        if files.pinned(path) {
             return Err(at(
                 usage(
                     "This is in an installed library, and its pin holds every byte. Copy the library to a folder of your own to change it.",
@@ -197,7 +201,7 @@ fn run(mode: Mode, paths: &[PathBuf]) -> Result<Run> {
     }
     // The walk is over, so it does not matter which project came first.
     let mut all = std::mem::take(&mut files.found);
-    all.retain(|path| mode == Mode::Print || !files.pinned(path));
+    all.retain(|path| !files.pinned(path));
     let mut run = Run::default();
     for path in all {
         run.checked += 1;

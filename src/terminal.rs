@@ -10,7 +10,10 @@ pub fn interactive(args: &[String]) -> bool {
 
 pub fn clean(s: &str) -> String {
     s.chars()
-        .map(|c| if c.is_control() { '�' } else { c })
+        .map(|c| match c.is_control() || crate::runtime::turns(c) {
+            true => '�',
+            false => c,
+        })
         .collect()
 }
 

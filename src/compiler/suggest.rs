@@ -149,8 +149,16 @@ impl Compiler<'_, '_> {
         error["method"] = json!(name);
         error["suggestion"] = json!(suggestion);
         if exact {
+            let takes = || named().any(|m| m.1 == better && m.2 == args.len());
+            let same = SAME.contains(&name.as_str()) && (field || takes());
+            // A comment between the brackets would go with them.
+            let source = &self.cx.modules[self.module].source;
+            let empty = || {
+                let brackets = source.get(*at + name.len()..call.end);
+                brackets.is_some_and(|text| text.split_whitespace().collect::<String>() == "()")
+            };
+            error["certain"] = json!((own || same) && (!field || empty()));
             error["fix"] = json!(better);
-            error["certain"] = json!(own || SAME.contains(&name.as_str()));
         }
         error
     }
@@ -213,8 +221,18 @@ impl Compiler<'_, '_> {
                 let mut error = err("KS_CALL", at, &text);
                 error["suggestion"] = json!(call);
                 if let Some(fix) = fix {
+                    // The brackets hold the value and no comment, and no
+                    // record has a field of this name for something else.
+                    let source = &self.cx.modules[self.module].source;
+                    let written = source.get(at.0..at.1).unwrap_or_default();
+                    let written: String = written.split_whitespace().collect();
+                    let value = fix.strip_suffix(&call).unwrap_or_default();
+                    let mut rules = self.cx.program.rules.iter();
+                    let field = better.strip_prefix('.');
+                    let other = field.is_some_and(|f| rules.any(|r| r.fields.contains_key(f)));
+                    let plain = written == format!("{name}({value})");
+                    error["certain"] = json!(SAME.contains(&name) && plain && !other);
                     error["fix"] = json!(fix);
-                    error["certain"] = json!(SAME.contains(&name));
                 }
                 error
             }

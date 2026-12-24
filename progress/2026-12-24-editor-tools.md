@@ -161,3 +161,37 @@ The review changed nothing in the production command. The full run on `6aea26f1`
 | The new search against the old, 4,000 randomly broken programs | No invented mistake. Two miss one that the old search told |
 
 Left: a function inside another one and a function value cannot be called in a question. One mistake is told for each struct, `ask` lines aside.
+
+## Second independent review
+
+By another agent that wrote none of it, on `2c7bdac7` with `feat/typed-forms` merged in. Each test failed before its fix.
+
+| Found | Now | Test |
+| --- | --- | --- |
+| `kscript fmt` rewrote installed libraries when a `kscript.json` below or above the started folder could not be read, such as one with conflict markers | It stops with `KS_MANIFEST` | `nothing_is_formatted_while_kscript_json_cannot_be_read` |
+| At an uncaught error, `print other()` that threw replaced the error of the program: the wrong message and line at the end | Each keeps its own | `a_question_leaves_the_error_of_the_program_alone` |
+| `--fix` wrote `web.html` for any unknown `html`, also for a variable that was never declared | Only for a call, `html.page(..)` | `only_a_call_of_a_member_is_corrected_without_asking` |
+| `--fix` called these certain: `->strip("/")` to `->trim("/")`, `->str(2)`, `len(track)` where the record has a field `length`, and an edit that removed a comment | Only suggested | `a_change_that_could_mean_something_else_is_left_to_the_person` |
+| `--fix` wrote at the old place when the file was saved during the check | It writes only to the text that was checked | `a_file_that_changes_during_the_check_is_corrected_where_it_is_wrong` |
+| `--fix LINK` wrote the file behind the link, wherever that is | Refused, as `kscript fmt` does | `a_link_and_a_locked_file_are_left_as_they_are` |
+| 5,000 wrong signatures took 18 seconds in the production command, 5,000 wrong constants 7 | 0.2 and 0.1 seconds. The search has a budget, and `more` is then a lower bound | `thousands_of_mistakes_do_not_take_longer_and_longer` |
+| A value with U+202E could turn a line of the debugger or a diagnostic around | Shown as `\u{fffd}` | `a_value_cannot_turn_the_line_around` |
+| `names` listed the variables of the script inside a function, and `print` did not know them | `print` finds them | `a_variable_of_the_script_is_known_inside_its_functions` |
+| `kscript debug FILE` without the library said only `KS_DEBUG_IO` | The diagnostic of the catalogue, with what to install | `without_its_library_it_says_which_one_to_install` |
+| `kscript debug FILE \| head -1` panicked | It ends | `nobody_who_reads_is_no_panic` |
+| 14-052 had no way to start at a line, or to see the code around it, as the old debugger did | `--break 9`, `list` | `a_line_to_stop_at_can_come_with_the_command` |
+
+| Row | Correction |
+| --- | --- |
+| 02-107 | Works: it is the same as 14-091 |
+| 14-101, 01-117 | Said that there is no `--fix`. Partly: a deprecated function is only suggested |
+
+| Tried without a fault | How |
+| --- | --- |
+| About 30 questions that pass a hidden value to a function, or call one that changes, captures, loops or grows | `kscript debug FILE` |
+| The four merges of the branch, against what each side had | Read, `git show --remerge-diff` |
+| 6,836 pairs of independent changes in 103 programs: each list with an entry that neither change alone gave. Every one looked at was a real mistake | Production command |
+| 500 programs with three changes, production against developer command | The same JSON |
+| 28 hostile sources: deep, long, broken and with thousands of names | Production command, at most 56 MB, exit code 0 or 3 |
+
+Left: 2,000 structs that each need the one before take two seconds to list, and hundreds of files with syntax mistakes a second. A typed line over 64 KiB counts as two. A question that is not UTF-8 ends the session.

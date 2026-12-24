@@ -389,6 +389,30 @@ fn a_large_file_with_many_mistakes_takes_a_few_readings() {
     assert!(many < one * 6, "{one:?} for one, {many:?} for fifty");
 }
 
+/// Looking for the statement of each one read the whole file again: 5,000 such
+/// functions took 18 seconds, and 10 times as many took 100 times as long.
+#[test]
+fn thousands_of_mistakes_do_not_take_longer_and_longer() {
+    let source = |count: usize| {
+        let one = |n: usize| format!("fn f{n}(a: Gone{n}, b: Lost{n}): Away{n} {{ return a }}\n");
+        (0..count).map(one).collect::<String>()
+    };
+    let project = Project::new(&[
+        ("some.kscript", &source(300)),
+        ("many.kscript", &source(3000)),
+    ]);
+    let time = |file: &str| {
+        let start = std::time::Instant::now();
+        let report = project.json(&["check", file]);
+        assert_eq!(listed(&report).len(), 50);
+        assert!(report["more"].as_u64().unwrap() > 0);
+        start.elapsed()
+    };
+    let some = time("some.kscript").min(time("some.kscript"));
+    let many = time("many.kscript").min(time("many.kscript"));
+    assert!(many < some * 30, "{some:?} for 300, {many:?} for 3,000");
+}
+
 /// A script has room for so many variables. Every later line is over it too.
 #[test]
 fn a_file_that_is_too_large_says_so_once() {
@@ -592,9 +616,34 @@ mod fix {
         assert_eq!(project.fix(&["main.kscript"]).0, Some(3));
         assert_eq!(project.text("main.kscript"), bad);
         symlink("real/other.kscript", project.0.join("link.kscript")).unwrap();
-        // The program is the file that the link leads to.
-        project.fix(&["link.kscript"]);
+        // What a link leads to can be any file.
+        let (status, report) = project.fix(&["link.kscript"]);
+        assert_eq!(status, Some(2));
+        assert_eq!(report["diagnostics"][0]["code"], "KS_INPUT");
+        assert_eq!(project.text("real/other.kscript"), bad);
         assert!(project.0.join("link.kscript").is_symlink());
+    }
+
+    /// The compiler offers these too, but a person has to look at them.
+    #[test]
+    fn a_change_that_could_mean_something_else_is_left_to_the_person() {
+        let track = "struct Track { length: int }\nlet t = Track(length: 300)\necho len(t)\n";
+        for source in [
+            "echo \"a/\"->strip(\"/\")\n",
+            "let n = 5\necho n->str(2)\n",
+            "echo \"a\"->length(\n// Why\n)\n",
+            "let a = \"a\"\necho len(/* why */ a)\n",
+            track,
+        ] {
+            let project = Project::new(&[("main.kscript", source)]);
+            let (status, report) = project.fix(&["main.kscript"]);
+            assert_eq!(
+                (status, &report["fixed"]),
+                (Some(3), &json!([])),
+                "{report}"
+            );
+            assert_eq!(project.text("main.kscript"), source);
+        }
     }
 }
 

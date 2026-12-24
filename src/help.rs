@@ -290,16 +290,18 @@ Format files in place, or the whole project without a path.
                 "kscript debug FILE [WORDS]\n\nRun a file and stop, step and look in the terminal. Needs the developer CLI."
             }
             #[cfg(feature = "debug")]
-            r#"kscript debug FILE [WORDS] [RIGHTS]
+            r#"kscript debug FILE [WORDS] [--break LINE]... [RIGHTS]
   kscript debug --env dev [RIGHTS]
 
-With a file, run it and stop at its first statement. Then type what to do:
+With a file, run it and stop at its first statement, or at each --break 12 or
+--break lib/a.kscript:3. Then type what to do:
 
 break 12          Stop at line 12. Also: break lib/a.kscript:3, break 12 if n > 5
 continue          Go on to the next stop
 step, next, out   Go to the next statement: into a function, over it, out of it
 print total       Show a value, or what comes of an expression
 names, where      Show the names here, or the calls that led here
+list              Show the lines around this one
 help, quit
 
 Without a file, serve the debug adapter protocol for an editor. A launch

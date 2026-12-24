@@ -255,7 +255,9 @@ pub(super) fn suggested(modules: &[Module], mut e: Value) -> Value {
             "{name} is a member of {alias}. Write {alias}.{name}."
         ));
         e["fix"] = json!(fix);
-        e["certain"] = json!(bundles.next().is_none());
+        // Only a call says that a library was meant. A plain `html` can be a
+        // variable that was never declared.
+        e["certain"] = json!(e["code"] == "KS_IMPORT" && bundles.next().is_none());
     }
     e
 }

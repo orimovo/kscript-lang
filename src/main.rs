@@ -1192,6 +1192,14 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         {
             let file = args.get(1).filter(|file| !file.starts_with('-'));
             let mut flags = args[1 + usize::from(file.is_some())..].to_vec();
+            let mut stops = vec![];
+            while let Some(at) = flags.iter().position(|flag| flag == "--break")
+                && file.is_some()
+                && at + 1 < flags.len()
+            {
+                stops.push(flags.remove(at + 1));
+                flags.remove(at);
+            }
             let count = flags.len();
             if file.is_some() {
                 flags.retain(|flag| flag != "--locked");
@@ -1215,7 +1223,9 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
                 // As for `kscript run`, every mistake of the program is told.
                 let modules = modules::mistakes::of(modules::load(&path, true), &path, true)?;
                 modules::mistakes::of(compiler::compile(&modules), &path, true)?;
-                let done = debug::talk::run(given, &path, words::given(), locked);
+                // Without it the server stops, and says so to an editor only.
+                catalogue::Catalogue::load()?.package("kscript/debug")?;
+                let done = debug::talk::run(given, &path, words::given(), locked, stops);
                 return Ok(done.map_or_else(broken, ExitCode::from));
             }
             return Ok(debug::serve(
@@ -1460,7 +1470,19 @@ fn script_words(mut args: Vec<String>) -> std::result::Result<Vec<String>, words
     if file {
         args[usize::from(run)..=at].rotate_right(1);
     }
-    let rest = args.split_off(usize::from(run) + usize::from(file));
+    #[allow(unused_mut)]
+    let mut rest = args.split_off(usize::from(run) + usize::from(file));
+    // Only the debugger knows this option, so other scripts can have their own.
+    #[cfg(feature = "debug")]
+    while debug
+        && let Some(at) = rest
+            .iter()
+            .take_while(|arg| *arg != "--")
+            .position(|arg| arg == "--break")
+        && at + 1 < rest.len()
+    {
+        args.extend(rest.splice(at..at + 2, None));
+    }
     let (options, words) = words::split(rest)?;
     if !file && !words.is_empty() {
         return Err(words::Problem {

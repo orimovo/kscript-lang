@@ -152,7 +152,7 @@ impl<'a> Pause<'a> {
     }
 
     /// The names that a frame sees, by whether they are the file's own.
-    fn named(&self, code: &'a Code, index: usize, globals: bool) -> Vec<(&'a str, &'a Val)> {
+    pub fn named(&self, code: &'a Code, index: usize, globals: bool) -> Vec<(&'a str, &'a Val)> {
         let (frame, pc) = self.frames[index];
         let body = &code.bodies[frame.body];
         let mut found: Vec<(&str, &Val)> = vec![];

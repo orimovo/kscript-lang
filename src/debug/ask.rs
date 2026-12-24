@@ -6,6 +6,7 @@ use crate::{
     codes,
     compiler::inspect::{self, Answer, EFFECT, HIDDEN, Nulls, Wants},
     modules::Module,
+    runtime,
     syntax::{self, E, Expr},
     values::Val,
     vm::{Moment, Op},
@@ -133,7 +134,7 @@ impl Asker {
             .as_ref()
             .as_ref()
             .map_err(Value::clone)
-            .and_then(|answer| run(answer, at.values))
+            .and_then(|answer| runtime::beside(|| run(answer, at.values)))
     }
 }
 

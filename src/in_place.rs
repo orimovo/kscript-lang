@@ -12,6 +12,8 @@ type Result<T> = std::result::Result<T, Value>;
 
 const SOURCE: u64 = 4 * 1024 * 1024;
 const MANIFEST: &str = "kscript.json";
+/// As much of it as the compiler reads.
+const PROJECT: u64 = 64 * 1024;
 
 fn failure(code: &str, message: &str) -> Value {
     json!({"code":code,"message":message})
@@ -113,13 +115,28 @@ pub(crate) fn write(path: &Path, before: &str, after: &str, meta: &fs::Metadata)
 
 /// The libraries that `kscript lib add` installed for the project in `folder`.
 /// It pins those. One that is named by its path alone is the project's own.
-pub(crate) fn installed(folder: &Path) -> Vec<PathBuf> {
+/// A `kscript.json` that cannot be read could name some, so it is an error.
+pub(crate) fn installed(folder: &Path) -> Result<Vec<PathBuf>> {
+    let path = folder.join(MANIFEST);
+    if path.symlink_metadata().is_err() {
+        return Ok(vec![]);
+    }
+    let unreadable = || {
+        let mut error = failure(
+            "KS_MANIFEST",
+            "This file cannot be read, and it says which libraries are installed. Correct it first.",
+        );
+        error["file"] = json!(path.to_string_lossy());
+        error
+    };
     let mut text = String::new();
-    let manifest = fs::File::open(folder.join(MANIFEST))
-        .and_then(|file| file.take(64 * 1024).read_to_string(&mut text))
-        .ok()
-        .and_then(|_| serde_json::from_str::<Value>(&text).ok())
-        .unwrap_or_default();
+    let file = fs::File::open(&path).map_err(|_| unreadable())?;
+    file.take(PROJECT + 1)
+        .read_to_string(&mut text)
+        .map_err(|_| unreadable())?;
+    let manifest = serde_json::from_str::<Value>(&text).ok();
+    let manifest = manifest.filter(|m| m.is_object() && text.len() as u64 <= PROJECT);
+    let manifest = manifest.ok_or_else(unreadable)?;
     let mut found = vec![];
     for field in ["dependencies", "devDependencies"] {
         for (_, package) in manifest[field].as_object().into_iter().flatten() {
@@ -128,5 +145,5 @@ pub(crate) fn installed(folder: &Path) -> Vec<PathBuf> {
             }
         }
     }
-    found
+    Ok(found)
 }

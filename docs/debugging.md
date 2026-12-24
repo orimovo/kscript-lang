@@ -45,7 +45,13 @@ main.kscript:9  price  return n * 500
 1500
 ```
 
-It runs the file and stands at the first statement. The script's own words and the rights follow the file, as in `kscript run main.kscript notes.txt --read data`.
+It runs the file and stands at the first statement. To run until a line instead, name it:
+
+```sh
+kscript debug main.kscript --break 9 --break lib/tax.kscript:3
+```
+
+The script's own words and the rights follow the file, as in `kscript run main.kscript notes.txt --read data`.
 
 | Type | Short | It does |
 | --- | --- | --- |
@@ -59,6 +65,7 @@ It runs the file and stands at the first statement. The script's own words and t
 | `print order.total` | `p` | Shows a value, or [what comes of an expression](#ask-while-paused) |
 | `names` | | Shows every name here and its value |
 | `where` | `w` | Shows the calls that led here |
+| `list` | `l` | Shows the lines around this one |
 | `pause` | | Stops a running program |
 | `help`, `quit` | `h`, `q` | |
 
@@ -156,6 +163,7 @@ KS_DEBUG_EFFECT  save calls log, which prints. Only functions that just read are
 | Also refused | What to do |
 | --- | --- |
 | A function inside another one, and a function value of the program such as a parameter `f` | Step into it, or look at its arguments |
+| A variable of the script together with one of the function you are in | Ask for each by itself |
 
 Hidden values print as `<hidden>` in every panel and log message, and bytes as `bytes (3)`. A question has up to 1,024 bytes, 100,000 steps, one second and 32 MB of its own.
 

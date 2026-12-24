@@ -44,7 +44,7 @@ KS_CREATE	Target directory is not fresh	New applications and libraries are only 
 KS_CSS	Stylesheet was not compiled	A .ks.css or .ks.scss file must be well formed, and every {$name} slot needs a value that is safe for its place in the CSS.	Fix the line named in the message, or pass a safe value with --var name=value.
 KS_CSS_UNAVAILABLE	Stylesheet compiler not installed	kscript css needs the separate kscript-css executable built with the css feature.	Install the CLI together with kscript-css and the css feature.
 KS_CURRENCY	Invalid or mismatched currency	Money values must use a known currency code and can be combined only with the same currency.	Use a supported currency code and convert both operands to the same currency first.
-KS_DEBUG_EFFECT	Only reading is allowed while paused	A debugger question calls no function or host and changes nothing.	Step into the function instead.
+KS_DEBUG_EFFECT	Only reading is allowed while paused	A debugger question changes nothing and asks no host. It calls a function only when that just reads.	Step into the function, or look at the values it would get.
 KS_DEBUG_ENVIRONMENT	Debugging requires a dev or local environment	The debug adapter is only served in the dev or local environment, never in production.	Run kscript debug --env dev.
 KS_DEBUG_HIDDEN	Hidden value in a debugger question	Nothing may compare, measure or reveal it.	Compare it in the script.
 KS_DEBUG_IO	Debug server input or output failed	The debug adapter talks to the editor over stdin and stdout, and that stream broke.	Restart the debug session from the editor.

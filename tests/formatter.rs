@@ -381,6 +381,31 @@ echo 'abc'->indexOf('x', not last)";
         }));
     }
 
+    /// It names the installed libraries, which would be formatted as well. The
+    /// command reads only the one of the folder that it is started in.
+    #[test]
+    fn nothing_is_formatted_while_kscript_json_cannot_be_read() {
+        let large = format!("{{\"schemaVersion\":1,\"x\":\"{}\"}}", "x".repeat(70_000));
+        for manifest in [Some("{ <<<<<<< HEAD"), Some("[]"), Some(&large), None] {
+            let project = Project::new();
+            match manifest {
+                Some(text) => drop(project.file("app/kscript.json", text)),
+                None => fs::create_dir_all(project.0.join("app/kscript.json")).unwrap(),
+            }
+            let file = "app/libraries/acme-got/src/index.kscript";
+            let path = project.file(file, UNTIDY);
+            for args in [&[][..], &["app"], &[file], &["--check"]] {
+                let refused = project.fmt("", args, 3);
+                assert_eq!(refused["diagnostics"][0]["code"], "KS_MANIFEST");
+            }
+            assert_eq!(fs::read_to_string(&path).unwrap(), UNTIDY);
+            // Printing changes nothing.
+            let mut print = cli();
+            print.current_dir(&project.0).args(["--stdout", file]);
+            assert!(print.output().unwrap().status.success());
+        }
+    }
+
     /// The project that names a folder can come before it, after it or above
     /// what was named. What is formatted is the same.
     #[test]

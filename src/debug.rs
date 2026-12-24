@@ -752,13 +752,35 @@ impl Session {
         if args["context"] == "hover" && !ask::names(text) {
             return self.wire.fail(req, UNSUPPORTED, None);
         }
-        let (at, pc) = pause.frames[frame];
-        let place = Place {
-            body: at.body,
-            pc,
-            values: pause.values(frame),
+        let mut ask = |frame: usize| {
+            let (at, pc) = pause.frames[frame];
+            let place = Place {
+                body: at.body,
+                pc,
+                values: pause.values(frame),
+            };
+            self.asker.ask(code, place, &[text], Wants::Value)
         };
-        match self.asker.ask(code, place, &[text], Wants::Value) {
+        let mut answer = ask(frame);
+        // A function sees no variable of its script. Whoever asks does: they
+        // are among the names that a pause shows. A name that both have is the
+        // one of the function, so a question with one is not asked again.
+        let locals = pause.named(code, frame, false);
+        let mut words = text.split(|c: char| !c.is_alphanumeric() && c != '_');
+        let own = words.any(|word| locals.iter().any(|(name, _)| *name == word));
+        let script = pause.frames.len() - 1;
+        let of = |frame: usize| code.bodies[pause.frames[frame].0.body].module;
+        if frame != script
+            && !own
+            && of(frame) == of(script)
+            && answer.as_ref().is_err_and(|e| e["code"] == "KS_NAME")
+        {
+            answer = match ask(script) {
+                Err(error) if error["code"] == "KS_NAME" => answer,
+                other => other,
+            };
+        }
+        match answer {
             Ok(value) => {
                 let mut shown = pause.variable("", &value);
                 if let Some(fields) = shown.as_object_mut() {
@@ -780,7 +802,8 @@ impl Session {
         let body = &self.code.bodies[fault.body];
         let source = &self.code.sources[body.module];
         let line = source.line(self.code.statement(fault.body, fault.pc));
-        let mut text = format!("{}:{line}: {}", source.path, fault.code);
+        let path = crate::terminal::clean(&source.path);
+        let mut text = format!("{path}:{line}: {}", fault.code);
         if let Some(message) = fault.message {
             text += &format!(" {message}");
         }

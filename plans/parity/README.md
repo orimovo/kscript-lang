@@ -17,7 +17,7 @@ A way round does not close a row (decided 24 December). When a library cannot do
 | Area | Features | Works | Partly | Missing | Dropped | High priority left |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | [Language](language.md) | 129 | 72 | 44 | 11 | 2 | 12 |
-| [Types and values](types-values.md) | 122 | 75 | 33 | 13 | 1 | 10 |
+| [Types and values](types-values.md) | 122 | 76 | 33 | 12 | 1 | 9 |
 | [Text and lists](text-collections.md) | 109 | 77 | 23 | 9 | 0 | 5 |
 | [Graphs and maths](graphs-math.md) | 70 | 54 | 9 | 7 | 0 | 2 |
 | [Terminal, files and network](terminal-io-net.md) | 76 | 36 | 31 | 9 | 0 | 5 |
@@ -32,7 +32,7 @@ A way round does not close a row (decided 24 December). When a library cannot do
 | [Tests, debugging and errors](devtools.md) | 150 | 70 | 56 | 23 | 1 | 6 |
 | [Commands and projects](cli-projects.md) | 198 | 71 | 91 | 35 | 1 | 38 |
 | [Found at the end](critic.md) | 23 | 9 | 6 | 8 | 0 | 3 |
-| **Total** | **1627** | **768** | **640** | **211** | **8** | **182** |
+| **Total** | **1627** | **769** | **640** | **210** | **8** | **181** |
 
 Rows for dates, numbers and money, desktop windows, component looks, defaults in typed literals, files, questions in a terminal, CSV and YAML, sorting and counting records, queues, Markdown, and tests and second programs of a project already include what merged on 24 December, after 0.16.0. They need the next release of the compiler and of the libraries.
 

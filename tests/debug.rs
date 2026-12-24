@@ -1884,6 +1884,133 @@ fn main(count: int = 2) {
     }
 
     #[test]
+    fn a_line_to_stop_at_can_come_with_the_command() {
+        let folder = Folder::new(&[("main.kscript", MAIN), ("lib/tax.kscript", TAX)]);
+        let args = [
+            "main.kscript",
+            "--break",
+            "lib/tax.kscript:3",
+            "--count",
+            "3",
+            "--break",
+            "7",
+        ];
+        let output = folder.debug(&args, &["list", "c", "c", "print total", "clear all", "c"]);
+        let lines = text(&output.stdout);
+        // It does not stop at the first statement.
+        assert!(!lines.iter().any(|line| line.starts_with("main.kscript:2")));
+        follows(
+            &lines,
+            &[
+                "lib/tax.kscript:3",
+                "1  export fn tax",
+                "->     3      return price * rate",
+                "4  }",
+                "main.kscript:7",
+                "29400",
+                "total 88200",
+            ],
+        );
+        for wrong in ["99", "nothing"] {
+            let output = folder.debug(&["main.kscript", "--break", wrong], &["c"]);
+            assert_eq!(output.status.code(), Some(3), "{output:?}");
+            assert!(
+                !text(&output.stdout)
+                    .iter()
+                    .any(|line| line == "total 58800")
+            );
+        }
+        // Behind `--` it is a word of the script.
+        let source = "fn main(words: list<string>) { echo words.length }\n";
+        let folder = Folder::new(&[("main.kscript", source)]);
+        let output = folder.debug(&["main.kscript", "--", "--break", "1"], &["c"]);
+        assert!(
+            text(&output.stdout).iter().any(|line| line == "2"),
+            "{output:?}"
+        );
+    }
+
+    #[test]
+    fn a_question_leaves_the_error_of_the_program_alone() {
+        let source = "fn other() { throw Other \"other\" }\nfn caught(): int => other() catch Other => 1\nfn go(n: int) {\n    throw Real \"n {n}\"\n}\ngo(5)\n";
+        let folder = Folder::new(&[("main.kscript", source)]);
+        let words = |asked: &[&str]| {
+            let words = [&["continue"][..], asked, &["continue"]].concat();
+            let output = folder.debug(&["main.kscript"], &words);
+            assert_eq!(output.status.code(), Some(3), "{output:?}");
+            text(&output.stderr)
+        };
+        let plain = words(&[]);
+        assert!(plain[0].contains("main.kscript:4"), "{plain:?}");
+        assert_eq!(words(&["print other()"]), plain);
+        assert_eq!(words(&["print caught()"]), plain);
+    }
+
+    #[test]
+    fn a_value_cannot_turn_the_line_around() {
+        let source = "let name = \"a\u{202e}b\u{2066}c\"\necho 1\n";
+        let folder = Folder::new(&[("main.kscript", source)]);
+        let output = folder.debug(&["main.kscript"], &["next", "print name", "names", "list"]);
+        let shown = String::from_utf8(output.stdout).unwrap();
+        assert!(shown.contains("a\u{fffd}b\u{fffd}c"), "{shown}");
+        assert!(!shown.contains(['\u{202e}', '\u{2066}']), "{shown}");
+    }
+
+    /// `names` shows them, so `print` has to know them.
+    #[test]
+    fn a_variable_of_the_script_is_known_inside_its_functions() {
+        let source = "let rate = 7\nfn go(n: int): int {\n    let rest = n\n    return rest\n}\nlet n = 100\necho go(4)\n";
+        let folder = Folder::new(&[("main.kscript", source)]);
+        let args = ["main.kscript", "--break", "4"];
+        let output = folder.debug(&args, &["print rate * 6", "print gone", "print rest"]);
+        follows(
+            &text(&output.stdout),
+            &["main.kscript:4", "42", "KS_NAME", "4"],
+        );
+        // Its own `n` is not taken for the one of the script.
+        for asked in ["print n + rate", "print \"{n} {rate}\""] {
+            let output = folder.debug(&args, &[asked]);
+            follows(&text(&output.stdout), &["main.kscript:4", "KS_NAME"]);
+        }
+    }
+
+    /// `kscript debug main.kscript | head -1` ended in a panic.
+    #[test]
+    fn nobody_who_reads_is_no_panic() {
+        let folder = Folder::new(&[("main.kscript", "echo 1\necho 2\n")]);
+        let mut child = cli()
+            .args(["debug", "main.kscript"])
+            .current_dir(&folder.0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop(child.stdout.take());
+        let mut input = child.stdin.take().unwrap();
+        let _ = input.write_all(b"next\nnext\n");
+        drop(input);
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(3), "{output:?}");
+        assert_eq!(text(&output.stderr), ["KS_DEBUG_IO"]);
+    }
+
+    #[test]
+    fn without_its_library_it_says_which_one_to_install() {
+        let folder = Folder::new(&[("main.kscript", "echo 1\n")]);
+        let output = cli()
+            .args(["debug", "main.kscript"])
+            .current_dir(&folder.0)
+            .env("KSCRIPT_CATALOG", folder.0.join("none.json"))
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(3), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["diagnostics"][0]["code"], "KS_CATALOG");
+    }
+
+    #[test]
     fn the_end_of_the_words_ends_the_debugger() {
         let folder = Folder::new(&[("main.kscript", "echo 1\necho 2\n")]);
         for words in [&["quit"][..], &[], &["step"], &["next", "", "quit"]] {

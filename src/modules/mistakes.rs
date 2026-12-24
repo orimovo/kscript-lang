@@ -22,6 +22,8 @@ const RUN: usize = 200;
 /// Bounds the work by what was read, so every reader stops at the same place.
 const WORK: usize = 32 * 1024 * 1024;
 const PASSES: usize = 500;
+/// Looking through a file for one mistake costs about this part of reading it.
+const LOOK: usize = 8;
 
 /// The code of an import whose file has mistakes of its own.
 const BROKEN: &str = "#broken";
@@ -64,12 +66,14 @@ pub(crate) fn all(first: Value, attempt: &mut dyn FnMut(&mut Mistakes) -> Result
     // One without a place, such as a lock to review, hides none in the source.
     list.push(vec![first]);
     for _ in 0..PASSES {
-        if list.work > WORK {
-            list.more += 1;
-            break;
-        }
         list.grew = false;
         let result = attempt(&mut list);
+        if list.work > WORK {
+            // Those that wait, or whatever else there is.
+            let wait = list.seen.iter().filter(|seen| seen.mistake.is_some());
+            list.more += wait.count().max(usize::from(list.grew || result.is_err()));
+            break;
+        }
         if list.grew {
             continue;
         }
@@ -244,6 +248,10 @@ impl Mistakes {
             if self.seen[index].file != file {
                 continue;
             }
+            self.work += source.len() / LOOK;
+            if self.work > WORK {
+                return;
+            }
             let at = self.seen[index].at;
             if self.seen[index].mistake.is_some() {
                 // What follows from the ones before is gone by now.
@@ -271,7 +279,9 @@ impl Mistakes {
                     || code == "KS_RETURN" && whole(around(at))
                     || code == "KS_NULLABLE"
                         && mask.doubt.iter().any(|&test| around(test) == around(at));
-                if !follows {
+                if self.work > WORK {
+                    self.more += 1;
+                } else if !follows {
                     self.list(mistake);
                 }
                 self.placed = true;
@@ -309,7 +319,9 @@ impl Mistakes {
                     mask.changed = true;
                 }
             }
-            if !std::mem::take(&mut mask.changed) {
+            // Whatever is left in after too much work is never listed.
+            self.work += mask.source.len() / LOOK;
+            if !std::mem::take(&mut mask.changed) || self.work > WORK {
                 break;
             }
             let mut claims: Vec<usize> = vec![];

@@ -50,6 +50,8 @@ With `--json` the result holds `checked` and a list: `changed`, or `unformatted`
 | Every `.kscript` file in a folder, also in a project inside it | Folders that start with a dot, `target` and `node_modules` |
 | A `.kscript` file you name | Installed libraries. One that you name is refused, and `--stdout` still prints its files |
 
+A `kscript.json` that cannot be read stops the command (`KS_MANIFEST`), because it says which libraries are installed.
+
 A walk stops at 10,000 files, at 4,096 names in one folder and at 64 folders deep. A file that changes while it is formatted is left alone and reported. `kscript fmt` works in dev, local and CI, and refuses only `--env prod`.
 
 ## What the formatter does
@@ -88,7 +90,7 @@ Every command that compiles shows this list: `check`, `run`, `serve`, `build` an
 | A name with a written type keeps it | After `let price: int = "a"`, `price` is an `int` |
 | A lock to review comes first and in full, and hides nothing | `kscript run main.kscript --locked` without a lock lists the mistakes too |
 | A file with syntax mistakes lists those first, and no others | Correct them to see the rest |
-| At most 50 for a file and 200 for a run | The last line counts the rest |
+| At most 50 for a file and 200 for a run | The last line counts the rest. With thousands of mistakes the search stops early, and there are more than it says |
 
 The small production command shows the same list as the developer command.
 
@@ -112,13 +114,13 @@ It writes what is certain, checks again, and lists what is left. The exit code i
 | Written by `--fix` | Only suggested |
 | --- | --- |
 | Another word for the same thing: `len(x)`, `->size()`, `->toUpperCase()`, `->str()` | A name that looks alike: `totl` for `total`, `->tirm()` for `->trim()` |
-| Brackets after a property: `user.tags->length()` | A method that works differently: `->sort()` for `->sortBy(..)` |
-| `int[]`, which is `list<int>` | The arms that a `match` leaves out |
+| Brackets after a property: `user.tags->length()` | A method that works differently: `->sort()` for `->sortBy(..)`, or takes other arguments: `->strip("/")` |
+| `int[]`, which is `list<int>` | The arms that a `match` leaves out, and anything with a comment inside its brackets |
 | `html.page(..)` where the import `web` offers `html`, as `web.html.page(..)` | The replacement of a deprecated function |
 
 | It changes | It never changes |
 | --- | --- |
-| Files of the project of the program, also in a folder that `kscript.json` names with `path` | An installed library, a link, a dot folder, `target`, `node_modules`, and files outside the project |
+| Files of the project of the program, also in a folder that `kscript.json` names with `path` | An installed library, a link (one that you name is refused), a dot folder, `target`, `node_modules`, and files outside the project |
 
 With `--json`, a mistake with a known correction has `edits` and `certain`, with or without `--fix`. Offsets are bytes of the file. `fixed` lists what `--fix` wrote.
 

@@ -757,6 +757,22 @@ pub fn uncaught(code: &str) -> Option<(String, Vec<Place>)> {
     }
 }
 
+/// Runs what a debugger asks while an exception of the program is on its way.
+#[cfg(feature = "debug")]
+pub(crate) fn beside<T>(ask: impl FnOnce() -> T) -> T {
+    let (thrown, raised, depth) = (THROWN.take(), RAISED.get(), DEPTH.get());
+    let answer = ask();
+    THROWN.set(thrown);
+    RAISED.set(raised);
+    DEPTH.set(depth);
+    answer
+}
+
+/// Turns the direction of a text around, or marks it, and shows nothing.
+pub fn turns(c: char) -> bool {
+    matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 /// One bounded line that a terminal shows and never obeys.
 pub fn shown(text: &str, most: usize) -> String {
     let mut line: String = text
@@ -764,12 +780,7 @@ pub fn shown(text: &str, most: usize) -> String {
         .take(most)
         .map(|c| match c {
             '\n' | '\r' | '\t' | '\u{2028}' | '\u{2029}' => ' ',
-            '\u{61c}'
-            | '\u{200e}'
-            | '\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2066}'..='\u{2069}' => '\u{fffd}',
-            c if c.is_control() => '\u{fffd}',
+            c if c.is_control() || turns(c) => '\u{fffd}',
             c => c,
         })
         .collect();
