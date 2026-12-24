@@ -118,11 +118,12 @@ class Serve(unittest.TestCase):
         self.assert_serves("/nothing", "html:404.html", 404)
 
     def test_old_docs_addresses_go_to_native_pages(self):
-        for path, target in (("/docs/guide/web", "/docs/lib/web/"), ("/docs/guide/web/routing", "/docs/lib/web/"),
-                             ("/docs/guide/http/views.html", "/docs/lib/http/"), ("/docs/guide/install/updating", "/docs/install/"),
+        for path, target in (("/docs/guide/web", "/docs/web/"), ("/docs/guide/web/routing", "/docs/web/"),
+                             ("/docs/guide/http/views.html", "/docs/http/"), ("/docs/guide/install/updating", "/docs/install/"),
                              ("/docs/guide/unknown", "/docs/guide/"), ("/docs/reference/methods/int", "/docs/reference/types/"),
                              ("/docs/reference/ai", "/docs/lib/ai/"), ("/docs/reference/core", "/docs/reference/"),
                              ("/docs/cli/make", "/docs/reference/cli/"), ("/docs/web/", "/docs/guide/web"),
+                             ("/docs/guide.html", "/docs/guide/"), ("/docs/reference.html", "/docs/reference/"),
                              ("/docs/latest/guide/web", "/docs/guide/web"), ("/docs/fr/guide/web", "/docs/guide/web"),
                              ("/docs/0.71.0/guide/web", "/docs/guide/web"), ("/docs/0.65.3/fr/guide/web", "/docs/fr/guide/web")):
             self.assert_moves(path, target)

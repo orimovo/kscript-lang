@@ -1,0 +1,136 @@
+# Lists, maps, sets, grids and sequences
+
+A list holds values in order and a map holds values under text keys. Sets, grids and sequences are not separate types: you use lists, ranges and nested lists for them.
+
+```kscript
+var basket = ["apple", "plum"]
+basket->push("pear")
+echo basket                  // [apple, plum, pear]
+echo basket[0]               // apple
+
+var prices = {apple: 3, plum: 5}
+prices["pear"] = 4
+echo prices.apple            // 3
+```
+
+## Change a list
+
+Use `var` for a list you want to change. A method such as `->push` on its own line updates that variable. On a `let` it is `KS_IMMUTABLE`. Inside an expression it returns a new list and leaves the original alone.
+
+```kscript
+var queue = [1, 2, 3]
+let copy = queue
+queue->push(4)
+let first = queue->pop()
+echo "{first} {queue}"       // 4 [1, 2, 3]
+echo copy                    // [1, 2, 3]
+queue->prepend(0)
+queue->insert(2, 9)
+queue->removeAt(0)
+queue[0] = 7
+echo queue                   // [7, 9, 2, 3]
+```
+
+`pop` takes the last item and returns it. `remove(value)` takes a value out, `removeAt(index)` takes a position and `replaceAt(index, value)` swaps one item. An index starts at 0. An index outside the list, including a negative one, is `KS_INDEX`.
+
+## Filter, sort and summarise
+
+A dot reads a property and an arrow calls a method. The [language reference](language.md) covers the function forms.
+
+```kscript
+let fruit = [
+    {name: "plum", price: 5, ripe: true},
+    {name: "apple", price: 3, ripe: true},
+    {name: "fig", price: 9, ripe: false},
+]
+echo fruit->filter(.ripe)->sortBy(.price)->map(.name)   // [apple, plum]
+echo fruit->sortBy(.price, descending)->pluck("name")   // [fig, plum, apple]
+echo fruit->map(.price)->sum()                          // 17
+echo fruit->count(fn(f) => f.price > 4)                 // 2
+echo fruit->sortBy(.price)->first()->get("name")        // apple
+```
+
+There is no `min`, `max` or `sort` on a list. Use `sortBy` with `first` or `last`. Other useful methods are `contains`, `indexOf` (-1 when absent), `countOf`, `join`, `reverse`, `take`, `skip`, `slice`, `average`, `product` and `flatten`. `first` and `last` return `null` for an empty list.
+
+## Maps
+
+Map keys are text. Reading a missing key with `map.key` or `map["key"]` is `KS_KEY`, so use `get` with a fallback or check with `has`. A map lists its keys in sorted order.
+
+```kscript
+var stock = {pear: 0, apple: 3}
+echo stock->get("fig", 0)            // 0
+echo stock->has("pear")              // true
+echo stock->keys()                   // [apple, pear]
+echo stock->merge({apple: 5}).apple  // 5
+stock->set("plum", 2)
+stock->remove("pear")
+for name, count in stock { echo "{name}: {count}" }
+```
+
+`values` and `entries` return lists. `entries` gives `{key, value}` records. For records with fixed fields, use a [struct](types.md).
+
+## Sets
+
+Use a list without repeats. `unique` removes repeats, and `union`, `intersect` and `difference` combine two lists. Test membership with `in`.
+
+```kscript
+let mine = ["read", "write", "read"]->unique()
+let yours = ["write", "admin"]
+echo mine->union(yours)        // [read, write, admin]
+echo mine->intersect(yours)    // [write]
+echo mine->difference(yours)   // [read]
+echo "admin" in mine           // false
+```
+
+`common` lists items from most to least frequent. `common(2)` keeps the top two.
+
+## Ranges and sequences
+
+`0..5` is 0 to 4. `0..=5` includes 5. A range also works as a list. Count down or skip with `by` in a `for` loop.
+
+```kscript
+for i in 10..0 by -3 { echo i }          // 10, 7, 4, 1
+echo (0..4)->map(fn(x) => x * x)         // [0, 1, 4, 9]
+echo [1, 2, 3, 4, 5]->chunk(2)           // [[1, 2], [3, 4], [5]]
+echo [1, 2, 3]->window(2)                // [[1, 2], [2, 3]]
+echo [1, 2]->zip(["a", "b"])             // [[1, a], [2, b]]
+echo [1, 2, 3]->rotate(1)                // [2, 3, 1]
+```
+
+Put a range in brackets before calling a method on it. `0..3->map(...)` calls `map` on `3`.
+
+## Grids
+
+A grid is a list of rows. `->grid()` turns drawn text into rows of characters.
+
+```kscript
+var board = "#..\n.#.\n..#"->grid()
+board[0][1] = "#"
+for row in board { echo row->join("") }
+for r in 0..board.length {
+    for c in 0..board[r].length {
+        if board[r][c] == "#" => echo "{r},{c}"
+    }
+}
+```
+
+To find shapes in a grid, see [shapes and masks](shapes.md). For routes, see [graphs](graphs.md).
+
+## More helpers
+
+`kscript/collections` adds `reduce`, `flatMap`, `find`, `any`, `all` and `sortWith` for lists, and padding helpers for text. It needs no permissions. Add it with `kscript lib add kscript/collections`.
+
+```kscript
+import "kscript/collections" as collections
+
+let numbers = [3, 1, 2]
+echo numbers->reduce(fn(total, x) => total + x, 0)   // 6
+echo numbers->sortWith(fn(a, b) => a - b)            // [1, 2, 3]
+echo numbers->find(fn(x) => x > 1)                   // 3
+```
+
+## Limits
+
+A value holds at most 10,000 items and text is limited to 1 MiB. A run has a [step budget and a memory budget](security.md#memory-budget). Building a long list with `push` inside a loop counts against the steps.
+
+Full list of methods: run `kscript describe`, or see the [collections library page](https://kscript.orimovo.co.uk/docs/lib/collections/).

@@ -85,6 +85,83 @@ pub(crate) const CHAPTERS: &[Chapter] = &[
         "Packages and web",
         "docs/packages.md"
     ),
+    chapter!("web", "Build", "Web pages", "docs/web.md"),
+    chapter!("http", "Build", "Routes and APIs", "docs/http.md"),
+    chapter!("components", "Build", "Components", "docs/components.md"),
+    chapter!("auth", "Build", "Sign-in", "docs/auth.md"),
+    chapter!("desktop", "Build", "Desktop dialogs", "docs/desktop.md"),
+    chapter!("documents", "Build", "Documents", "docs/documents.md"),
+    chapter!("stylesheets", "Build", "Stylesheets", "docs/stylesheets.md"),
+    chapter!(
+        "database",
+        "Data and services",
+        "Databases",
+        "docs/database.md"
+    ),
+    chapter!("cache", "Data and services", "Caching", "docs/cache.md"),
+    chapter!("redis", "Data and services", "Redis", "docs/redis.md"),
+    chapter!(
+        "full-text-search",
+        "Data and services",
+        "Search",
+        "docs/full-text-search.md"
+    ),
+    chapter!("storage", "Data and services", "Storage", "docs/storage.md"),
+    chapter!(
+        "queues",
+        "Data and services",
+        "Queues and jobs",
+        "docs/queues.md"
+    ),
+    chapter!(
+        "scheduling",
+        "Data and services",
+        "Scheduling",
+        "docs/scheduling.md"
+    ),
+    chapter!("mail", "Data and services", "Mail", "docs/mail.md"),
+    chapter!("ai", "Data and services", "AI chat", "docs/ai.md"),
+    chapter!("mcp", "Data and services", "MCP server", "docs/mcp.md"),
+    chapter!(
+        "types",
+        "Working with values",
+        "Types and validation",
+        "docs/types.md"
+    ),
+    chapter!("errors", "Working with values", "Errors", "docs/errors.md"),
+    chapter!(
+        "collections",
+        "Working with values",
+        "Lists, maps and grids",
+        "docs/collections.md"
+    ),
+    chapter!("graphs", "Working with values", "Graphs", "docs/graphs.md"),
+    chapter!(
+        "shapes",
+        "Working with values",
+        "Shapes and masks",
+        "docs/shapes.md"
+    ),
+    chapter!(
+        "convert",
+        "Working with values",
+        "Converting formats",
+        "docs/convert.md"
+    ),
+    chapter!("testing", "Test and debug", "Testing", "docs/testing.md"),
+    chapter!(
+        "debugging",
+        "Test and debug",
+        "Debugging",
+        "docs/debugging.md"
+    ),
+    chapter!("editor", "Test and debug", "Editor", "docs/editor.md"),
+    chapter!(
+        "formatting",
+        "Test and debug",
+        "Format and lint",
+        "docs/formatting.md"
+    ),
     chapter!(
         "security",
         "Language and tools",
