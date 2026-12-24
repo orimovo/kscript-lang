@@ -32,6 +32,23 @@ Evidence, remaining checks and next owner
 
 Reproduce with `cargo test --locked --bin kscript -- maps:: json::tests`. Executed: the full run on three systems, and a small program that panics in a glibc release build on ARM64, before and after. Not executed: the same on x86-64.
 
+### OLD-1 · Code for earlier native versions · Review owed
+
+24 December · Compiler maintainers · `perf/drop-old-version-code`. Files: `src/modules.rs` (`REVIEWED`, `session_policy`, `view_plan`), `src/views.rs`, `src/view_html.rs`.
+
+| Change to review | Rule it must keep |
+| --- | --- |
+| Reviewed adapters are one table: package, entry digest, digests of the other files | An adapter passes only with exactly the files of its row |
+| `http.sessionSameSite` needs the reviewed `kscript/http` | Any other one is refused |
+| One scan of the markup: the scan for views kept as data is gone | Everything that a compiled view refused is still refused, and in a component too |
+
+| For another branch | What to do |
+| --- | --- |
+| `feat/settings`, `feat/binary-data` | Add a row to `REVIEWED` for each new adapter, in place of the lists that conflict |
+| `feat/typed-forms` | Once it is merged, remove the `context` hook of a block library: only local tests export one |
+
+Reproduce with `cargo test --locked --all-features --bin kscript -- views:: modules::`.
+
 ### RECORDS-1 · Records for a model library · Reviewed, one decision owed
 
 24 December · Compiler maintainers · `feat/model-records`. Files: `src/compiler/records.rs`, `src/compiler/queries.rs`, `src/compiler/relations.rs` (`returned_instance`), `src/refinement.rs` (`broken`).
