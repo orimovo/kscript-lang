@@ -398,6 +398,30 @@ fn a_policy_parameter_never_comes_from_the_request_body() {
     assert_eq!(data["diagnostics"][0]["code"], "KS_ROUTE_PARAM", "{data}");
 }
 
+// A guard decides before the handler's body is read. One that reads it would
+// let a sender choose what it is judged by.
+#[test]
+fn a_guard_cannot_read_the_request_body() {
+    let p = Project::new("guard-body");
+    let head = APP.split("fn serve(").next().unwrap();
+    let source = |params: &str| {
+        format!(
+            "{head}fn allowed({params}): bool => true\nfn serve(): string {{\n    return routes(\"/b\", \"\", {{title: \"t\"}}, {{}}) {{\n        post(\"/b\", store)->can(allowed)\n    }}\n}}\n"
+        )
+    };
+    for params in [
+        "input: NewBook",
+        "input: NewBook?",
+        "user: auth.User, input: NewBook",
+    ] {
+        p.reject(&source(params), "KS_ROUTE_PARAM", "allowed");
+    }
+    // The handler beside it still reads its body.
+    p.put("main.test.kscript", &source("user: auth.User"));
+    let (status, data) = p.run(&["check", "main.test.kscript"]);
+    assert_eq!(status, Some(0), "{data}");
+}
+
 // The route and the direct call ask the handler's own policy about the same
 // provided user.
 #[test]

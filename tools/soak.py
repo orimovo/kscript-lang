@@ -65,13 +65,16 @@ class Service:
                 raise SystemExit(f"not a file: {file}")
         self.name = f"kscript-soak-{os.getpid()}"
         self.memory = args.memory
+        self.container = [
+            "--name", self.name, "--memory", f"{args.memory}m", "--memory-swap", f"{args.memory}m",
+            "--volume", f"{app}:/app:ro", "--volume", f"{blob}:{BLOB}:ro",
+            # The VM needs the source as well.
+            *(["--volume", f"{app.parent}:/site:ro"] if args.program else []), args.image,
+            "/app", *args.program]
         try:
-            docker("run", "-d", "--name", self.name, "--memory", f"{args.memory}m",
-                   "--memory-swap", f"{args.memory}m", "--publish", "127.0.0.1::8080",
-                   "--volume", f"{app}:/app:ro", "--volume", f"{blob}:{BLOB}:ro",
-                   # The VM needs the source as well.
-                   *(["--volume", f"{app.parent}:/site:ro"] if args.program else []), args.image,
-                   "/app", *args.program, "--serve", "--listen-public", "0.0.0.0:8080",
+            self.refuse_all_of_it()
+            docker("run", "-d", "--publish", "127.0.0.1::8080", *self.container,
+                   "--serve", "--listen-public", "0.0.0.0:8080",
                    # Docker gives every client one address.
                    "--socket-per-ip", "128",
                    "--workers", str(args.workers), "--exec", "/usr/bin/cat")
@@ -93,6 +96,20 @@ class Service:
         except BaseException:
             self.close()
             raise
+
+    def refuse_all_of_it(self):
+        """A budget of the container's whole limit leaves nothing for the program
+        file and the stacks, so the system would end the process instead."""
+        try:
+            # The first of a runner also fetches the image.
+            done = subprocess.run(["docker", "run", *self.container, "--memory", f"{self.memory}MB"],
+                                  capture_output=True, text=True, timeout=300)
+            said = done.stdout + done.stderr
+        except subprocess.TimeoutExpired:
+            said = "still running"
+        self.close()
+        if "KS_MEMORY_BUDGET" not in said:
+            raise SystemExit(f"a budget of the whole container was accepted:\n{said}")
 
     def close(self):
         docker("rm", "-f", self.name, check=False)

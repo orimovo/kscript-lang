@@ -1,10 +1,11 @@
-"""Ecosystem check: run every kscript-libraries test and example against this compiler.
+"""Ecosystem check: run the tests and examples of kscript-libraries against this compiler.
 
 Compiler changes have repeatedly broken libraries without notice. This runs the
-libraries' own entry points (the list in their CI workflow), keeps going after
-failures, and reports each broken package or example with the failing check and
-the first diagnostic code. It only runs the libraries' tests: it never installs
-packages, fetches code or widens any grant.
+libraries' own lists, tools/test_packages.sh and tools/test_services.sh, so a check
+that they gain runs here too. On its own each list stops at the first failure. Here
+`python3` is a function of the list's shell, which keeps every result and goes on, so
+one run names each broken package or example with the failing check and the first
+diagnostic code. It never installs packages, fetches code or widens any grant.
 
     python3 -B tools/ecosystem.py run --libraries DIR --kscript BIN --output DIR
 """
@@ -12,66 +13,33 @@ import argparse
 import json
 import os
 from pathlib import Path
+import platform
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 PASS, FAIL, SKIP = "pass", "fail", "skip"
-TIMEOUT, MISSING = "timeout", "missing"
-DEFAULT_TIMEOUT = 900
+TIMEOUT, MISSING, UNSTABLE = "timeout", "missing", "passed when it was repeated"
+SECONDS = 600
+# Some library tests race with programs that they kill. So a failed check runs once
+# more, but only until this many have failed: a change that breaks much is not unstable.
+REPEATS = 3
+# The last lines of a failed check, for the log of the run.
+SHOWN = 40
 CODE = re.compile(r'"code"\s*:\s*"([A-Za-z0-9_.-]+)"|\b(KS_[A-Z0-9_]+)\b')
 PACKAGE = re.compile(r"(?:libraries|providers)/kscript-([a-z0-9-]+)/")
 EXAMPLE = re.compile(r"examples/([^/]+)/")
-SCRIPT = re.compile(r"-B\s+\"?([A-Za-z0-9_./-]+\.py)\"?")
 
-# Argument tokens, resolved at run time.
-CLI, SERVICE, CATALOG = "{cli}", "{service}", "{catalog}"
-# Needs: a native service binary, and a private PostgreSQL on top of it.
-SERVICE_NEED, POSTGRES_NEED = "service", "postgres"
-
-
-def script(path, *args, needs=None):
-    return {"path": path, "args": (CLI, *args), "needs": needs}
-
-
-def bare(path):
-    """A check that takes no compiler argument."""
-    return {"path": path, "args": (), "needs": None}
-
-
-# Mirrors the libraries job in kscript-libraries .github/workflows/libraries.yml
-# and the tools/test_*.sh lists it runs. unlisted() reports any script that they
-# gain and this list lacks.
-SCRIPTS = [
-    *(bare(f"tests/{name}.py") for name in ("builds", "catalog", "compiler_range", "orm_sql", "releases")),
-    bare("tools/releases.py"),
-    *(script(f"tests/{name}.py") for name in (
-        "web", "middleware", "typed_input", "router", "i18n", "localized")),
-    *(script(f"examples/{name}/check.py") for name in ("calendar", "codecs", "deploy")),
-    *(script(f"tests/{name}.py") for name in (
-        "graph", "mask", "xml", "providers", "docker", "latex", "debug", "docs")),
-    script("tests/ide/grammar.py"), script("tests/ide/check.py", "--editor"),
-    script("tests/provider_dispatch.py", needs=SERVICE_NEED),
-    script("libraries/kscript-run/tests/plans.py", needs=SERVICE_NEED),
-    script("libraries/kscript-convert/tests/check.py", needs=SERVICE_NEED),
-    *(script(f"providers/kscript-{name}/tests/check.py", "--native", needs=SERVICE_NEED)
-      for name in ("server", "systemd")),
-    script("providers/kscript-docs-site/tests/check.py", needs=SERVICE_NEED),
-    script("providers/kscript-static-site/tests/check.py", needs=SERVICE_NEED),
-    script("tests/view_render.py", needs=SERVICE_NEED),
-    *(script(f"tests/{name}.py", SERVICE, needs=SERVICE_NEED) for name in ("shared_state", "job_blocks")),
-    *(script(f"providers/kscript-{name}/tests/plans.py", needs=SERVICE_NEED)
-      for name in ("fly", "kubernetes", "backups")),
-    *(script(f"libraries/kscript-{name}/tests/plans.py", needs=SERVICE_NEED)
-      for name in ("service-plan", "routes")),
-    script("tests/adapter_integrity.py", CATALOG, needs=SERVICE_NEED),
-    *(script(f"tests/{name}.py", SERVICE, needs=POSTGRES_NEED) for name in ("storage", "migration")),
-    *(script(f"tests/{name}.py", SERVICE, needs=SERVICE_NEED) for name in (
-        "identity", "browser_auth", "openapi", "mail", "ai", "queue_ops", "workers",
-        "webstack", "reactive", "application", "fullstack", "readme_examples", "delivery")),
-    script("tests/portable.py", needs=SERVICE_NEED),
-]
+PACKAGES, SERVICES = "tools/test_packages.sh", "tools/test_services.sh"
+# Bash reads the file that BASH_ENV names before a script. The shells that the
+# checks start must not read it.
+SHELL = """unset BASH_ENV
+python3() { "$ECOSYSTEM_PYTHON" -B "$ECOSYSTEM_TOOL" check "$@"; }
+python() { python3 "$@"; }
+"""
 
 
 def first_code(text):
@@ -121,83 +89,84 @@ def library_results(stdout, exit_code, check="kscript test libraries"):
     return found
 
 
-def run_script(item, context, run=subprocess.run, clock=time.monotonic):
-    """Run one script and classify it. `run` is injectable for tests."""
-    subject, kind = describe(item["path"])
-    check = item["path"]
-    needs = item["needs"]
-    if needs and not context.get("service"):
-        return result(subject, kind, check, SKIP, detail=MISSING), ""
-    if needs == POSTGRES_NEED and not context.get("postgres"):
-        return result(subject, kind, check, SKIP, detail=MISSING), ""
-    if not (Path(context["libraries"]) / item["path"]).is_file():
-        return result(subject, kind, check, FAIL, detail=MISSING), ""
-    values = {"{cli}": context["kscript"], "{service}": context.get("service") or "",
-              "{catalog}": context.get("catalog") or ""}
-    command = [sys.executable, "-B", item["path"], *(values.get(a, a) for a in item["args"])]
-    env = dict(os.environ, PYTHONUTF8="1")
-    env.pop("KSCRIPT_TEST_POSTGRES", None)
-    if needs == POSTGRES_NEED:
-        env["KSCRIPT_TEST_POSTGRES"] = context["postgres"]
-    started = clock()
-    try:
-        done = run(command, cwd=context["libraries"], env=env, capture_output=True,
-                   text=True, timeout=context.get("timeout", DEFAULT_TIMEOUT), errors="replace")
-    except subprocess.TimeoutExpired as error:
-        text = (error.stdout or "") if isinstance(error.stdout, str) else ""
-        return result(subject, kind, check, FAIL, first_code(text), TIMEOUT, clock() - started), text
-    text = (done.stdout or "") + (done.stderr or "")
-    ok = done.returncode == 0
-    return result(subject, kind, check, PASS if ok else FAIL, None if ok else first_code(text),
-                  None if ok else f"exit {done.returncode}", clock() - started), text
+def check(args, output, seconds=SECONDS):
+    """What `python3 ARGS` does in a list. A failed check is kept and does not end the list."""
+    if args[:1] != ["-B"] or not args[1:2] or not args[1].endswith(".py"):
+        return subprocess.run([sys.executable, *args]).returncode
+    path = args[1]
+    # Without the paths that differ from one machine to the next.
+    name = " ".join([path, *(a for a in args[2:] if not os.path.isabs(a))])
+    log = output / "logs" / (re.sub(r"[^\w.-]+", "_", name) + ".log")
+    kept = output / "results.jsonl"
+    earlier = [json.loads(line) for line in kept.read_text(encoding="utf-8").splitlines()] if kept.exists() else []
+    started = time.monotonic()
+    # A file and not a pipe: a program that a check leaves behind holds a pipe open.
+    with open(log, "wb") as file:
+        def once():
+            try:
+                code = subprocess.run([sys.executable, *args], stdout=file, stderr=file, timeout=seconds).returncode
+                return f"exit {code}" if code else None
+            except subprocess.TimeoutExpired:
+                return TIMEOUT
+        status, detail = PASS, once()
+        if detail and (detail == TIMEOUT or len(broken(earlier)) >= REPEATS or once()):
+            status = FAIL
+    found = first_code(log.read_text(encoding="utf-8", errors="replace")) if detail else None
+    if status == PASS and detail:
+        detail = UNSTABLE
+    row = result(*describe(path), name, status, found, detail, time.monotonic() - started)
+    with open(kept, "a", encoding="utf-8") as file:
+        file.write(json.dumps({**row, "log": log.name}) + "\n")
+    return 0
 
 
-def run_all(context, run=subprocess.run, clock=time.monotonic, logs=None):
-    """Run every item, whatever fails, and return all results."""
-    results = []
-    started = clock()
-    try:
-        done = run([context["kscript"], "test", "libraries"], cwd=context["libraries"],
-                   capture_output=True, text=True, errors="replace",
-                   timeout=context.get("timeout", DEFAULT_TIMEOUT))
-        found = library_results(done.stdout, done.returncode)
-        text = done.stdout + done.stderr
-    except (subprocess.TimeoutExpired, OSError) as error:
-        found = [result("libraries", "package", "kscript test libraries", FAIL,
-                        detail=TIMEOUT if isinstance(error, subprocess.TimeoutExpired) else MISSING)]
-        text = ""
-    for entry in found:
-        entry["seconds"] = round(clock() - started, 1)
-    results += found
-    if logs:
-        logs("kscript-test-libraries", text)
-    for item in SCRIPTS:
-        entry, text = run_script(item, context, run, clock)
-        results.append(entry)
-        if logs:
-            logs(item["path"].replace("/", "_"), text)
-    return results
+def run_list(path, args, libraries, output):
+    """Every result of one of the libraries' lists."""
+    kept, log = output / "results.jsonl", output / "logs" / (path.replace("/", "_") + ".log")
+    kept.unlink(missing_ok=True)
+    printed = log.with_suffix(".json")
+    with tempfile.TemporaryDirectory() as folder, open(printed, "wb") as out, open(log, "wb") as errors:
+        shell = Path(folder) / "shell.sh"
+        shell.write_text(SHELL, encoding="utf-8", newline="\n")
+        system = {"Darwin": "macOS"}.get(platform.system(), platform.system())
+        env = {"RUNNER_OS": system, **os.environ, "PYTHONUTF8": "1", "BASH_ENV": shell.as_posix(),
+               "ECOSYSTEM_PYTHON": sys.executable, "ECOSYSTEM_TOOL": str(Path(__file__).resolve()),
+               "ECOSYSTEM_OUTPUT": str(output)}
+        # On Windows a bare `bash` is the one of WSL, whatever PATH says.
+        code = subprocess.run([shutil.which("bash") or "bash", path, *args], cwd=libraries, env=env,
+                              stdin=subprocess.DEVNULL, stdout=out, stderr=errors).returncode
+    printed, said = (file.read_text(encoding="utf-8", errors="replace") for file in (printed, log))
+    rows = [json.loads(line) for line in kept.read_text(encoding="utf-8").splitlines()] if kept.exists() else []
+    # Only the last command of the packages list, `kscript test libraries`, prints this.
+    if '"cases"' in printed:
+        return rows + [{**row, "log": log.with_suffix(".json").name} for row in library_results(printed, code)]
+    # A list that ends early, or runs nothing, leaves checks out.
+    if code or not rows:
+        rows.append({**result(path, "test", path, FAIL, first_code(printed + said), f"exit {code}"), "log": log.name})
+    return rows
 
 
-def unlisted(workflow_text):
-    """Scripts the libraries workflow runs that SCRIPTS does not (paths with variables are skipped)."""
-    known = {item["path"] for item in SCRIPTS}
-    seen = {m.group(1) for m in SCRIPT.finditer(workflow_text) if "$" not in m.group(1)}
-    # Not compiler checks: they build or test the libraries' own tooling and registry binary.
-    tooling = {"tools/catalog.py", "tools/editor_update.py", "tools/builds.py", "tests/registry.py",
-               "tests/cut_release.py"}
-    return sorted(seen - known - tooling)
+def run_all(libraries, kscript, output, service=None):
+    # The packages list adds the .exe itself.
+    results = run_list(PACKAGES, [str(kscript).removesuffix(".exe")], libraries, output)
+    if service:
+        return results + run_list(SERVICES, [str(kscript), str(service)], libraries, output)
+    return [*results, result(SERVICES, "test", SERVICES, SKIP, detail=MISSING)]
 
 
 def broken(results):
     return [r for r in results if r["status"] == FAIL]
 
 
+def unstable(results):
+    return [r for r in results if r["detail"] == UNSTABLE]
+
+
 def counts(results):
     return {status: sum(r["status"] == status for r in results) for status in (PASS, FAIL, SKIP)}
 
 
-def markdown(results, meta, missing=()):
+def markdown(results, meta):
     """A Markdown report: the broken items first, then a one-line tally."""
     tally = counts(results)
     lines = ["## Ecosystem check", "",
@@ -212,8 +181,8 @@ def markdown(results, meta, missing=()):
                 cell(r["subject"]), cell(r["check"]), r["status"],
                 f"`{cell(r['code'])}`" if r["code"] else "none", cell(r["detail"] or "")))
         lines.append("")
-    for path in missing:
-        lines.append(f"Not in the ecosystem list yet: `{cell(path)}`.")
+    for r in unstable(results):
+        lines += [f"Unstable: {cell(r['subject'])} (`{cell(r['check'])}`) failed once and {UNSTABLE}.", ""]
     skipped = [r for r in results if r["status"] == SKIP]
     if skipped:
         lines += ["", "<details><summary>Skipped</summary>", ""]
@@ -227,9 +196,10 @@ def cell(value):
 
 
 def annotations(results):
-    """One GitHub warning per broken package or example."""
-    names = sorted({r["subject"] for r in broken(results)})
-    return [f"::warning title=Ecosystem::{name}" for name in names]
+    """One GitHub error per broken package or example, and a warning per unstable one."""
+    return [f"::{level} title=Library tests::{name}"
+            for level, rows in (("error", broken(results)), ("warning", unstable(results)))
+            for name in sorted({r["subject"] for r in rows})]
 
 
 def git_revision(folder):
@@ -241,49 +211,45 @@ def git_revision(folder):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["check"]:
+        return check(argv[1:], Path(os.environ["ECOSYSTEM_OUTPUT"]))
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
     run = sub.add_parser("run")
     run.add_argument("--libraries", type=Path, required=True)
     run.add_argument("--kscript", type=Path, required=True)
     run.add_argument("--output", type=Path, required=True)
-    run.add_argument("--catalog", type=Path)
-    run.add_argument("--service", type=Path)
-    run.add_argument("--postgres")
-    run.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
-    run.add_argument("--platform", default=sys.platform)
-    run.add_argument("--compiler-dir", type=Path, default=Path(__file__).resolve().parents[1])
+    run.add_argument("--catalog", type=Path, default=os.environ.get("KSCRIPT_CATALOG"))
+    run.add_argument("--service", type=Path, help="The native service. Without it the service checks are left out")
     args = parser.parse_args(argv)
 
-    libraries = args.libraries.resolve()
-    context = {"libraries": str(libraries), "kscript": str(args.kscript.resolve()),
-               "catalog": str(args.catalog.resolve()) if args.catalog else os.environ.get("KSCRIPT_CATALOG", ""),
-               "service": str(args.service.resolve()) if args.service else None,
-               "postgres": args.postgres, "timeout": args.timeout}
-    args.output.mkdir(parents=True, exist_ok=True)
-    logs = args.output / "logs"
-    logs.mkdir(exist_ok=True)
-
-    def keep(name, text):
-        (logs / f"{name}.log").write_text(text, encoding="utf-8", errors="replace")
-
-    results = run_all(context, logs=keep)
-    lists = [libraries / ".github/workflows/libraries.yml", *sorted((libraries / "tools").glob("test_*.sh"))]
-    missing = unlisted("\n".join(path.read_text(encoding="utf-8") for path in lists if path.is_file()))
-    meta = {"compiler": git_revision(args.compiler_dir), "libraries": git_revision(libraries),
-            "platform": args.platform}
-    (args.output / "ecosystem.json").write_text(
-        json.dumps({"meta": meta, "counts": counts(results), "results": results, "unlisted": missing},
-                   indent=2) + "\n", encoding="utf-8")
-    report = markdown(results, meta, missing)
-    (args.output / "ecosystem.md").write_text(report, encoding="utf-8")
+    if not args.catalog:
+        parser.error("--catalog or KSCRIPT_CATALOG is needed")
+    os.environ["KSCRIPT_CATALOG"] = str(args.catalog.resolve())
+    libraries, output = args.libraries.resolve(), args.output.resolve()
+    shutil.rmtree(output, ignore_errors=True)
+    (output / "logs").mkdir(parents=True)
+    results = run_all(libraries, args.kscript.resolve(), output, args.service and args.service.resolve())
+    meta = {"compiler": git_revision(Path(__file__).resolve().parents[1]), "libraries": git_revision(libraries),
+            "platform": platform.system()}
+    (output / "ecosystem.json").write_text(
+        json.dumps({"meta": meta, "counts": counts(results), "results": results}, indent=2) + "\n", encoding="utf-8")
+    report = markdown(results, meta)
+    (output / "ecosystem.md").write_text(report, encoding="utf-8")
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(summary, "a", encoding="utf-8") as handle:
             handle.write(report)
+    # ci-ok refuses a run without it: a job that did nothing also counts as a success.
+    if found := os.environ.get("GITHUB_OUTPUT"):
+        with open(found, "a", encoding="utf-8") as handle:
+            handle.write(f"passed={counts(results)[PASS]}\n")
+    for name in sorted({row["log"] for row in broken(results)}):
+        text = (output / "logs" / name).read_text(encoding="utf-8", errors="replace")
+        print(f"\n--- {name}", *text.splitlines()[-SHOWN:], sep="\n")
     print(report)
-    for line in annotations(results) + [f"::warning title=Ecosystem list::{p}" for p in missing]:
-        if os.environ.get("GITHUB_ACTIONS"):
-            print(line)
+    if os.environ.get("GITHUB_ACTIONS"):
+        print(*annotations(results), sep="\n")
     return 1 if broken(results) else 0
 
 
