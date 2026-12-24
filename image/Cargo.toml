@@ -21,4 +21,4 @@ socket2 = { workspace = true, optional = true }
 
 [lints.rust]
 unsafe_code = "forbid"
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("debug", "mcp", "lsp", "ide", "parallel-exec"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("debug", "mcp", "lsp", "ide", "testing", "parallel-exec"))'] }

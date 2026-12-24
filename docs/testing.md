@@ -20,6 +20,31 @@ kscript test
 
 In a terminal you see one `PASS` or `FAIL` line per case, then a total.
 
+## When a test fails
+
+The report shows what the test printed, the line with a caret, and both sides of the comparison.
+
+```text
+FAIL  tests/price.test.kscript  testAnnual
+  | a year costs GBP110.00
+error[KS_ASSERT]: Assertion failed
+  --> tests/price.test.kscript:6:5
+  |
+6 |     assert(year == GBP120.00)
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+  = left:  GBP110.00
+  = right: GBP120.00
+```
+
+| Part | Rule |
+| --- | --- |
+| Both sides | For `assert(A op B)` with `==`, `!=`, `<`, `<=`, `>` or `>=`. Each side runs once. At most 2,000 characters a side |
+| A `hidden` value | Never shown |
+| Inside a package | The caret is on the line of your test. The place in the package comes second |
+| Your own reason | `throw TestFailure "No currency"` shows the text, on one line of at most 1,000 characters. So does any other `throw` that nothing caught |
+| Values in a `TestFailure` | Its fields `expected` and `actual` are shown like both sides. No other field, and no other type |
+| Output | Only of a failed case, and of a passed one in JSON as before. The last 64 KiB |
+
 ## What counts as a test
 
 | Rule | Detail |
@@ -34,15 +59,17 @@ A case passes when it returns. It fails on a failed assertion or any uncaught fa
 
 ## Test code from another file
 
-Import the file under test with a relative path.
+Keep tests beside the code or in `tests/`. Import the file under test with a relative path.
 
 ```kscript fragment
-import "./price.kscript" as price
+import "../lib/price.kscript" as price
 
 fn testAnnual() {
     assert(price.annual(GBP10.00) == GBP120.00)
 }
 ```
+
+A test belongs to the nearest folder above it with a `kscript.json`, and can import any file and any installed package of [that project](packages.md#the-folder-of-a-project).
 
 ## Assertions
 
@@ -68,7 +95,7 @@ fn testHelpers() {
 }
 ```
 
-A failed helper throws `TestFailure`. The report does not print the expected and actual values. See the [library reference](https://kscript.orimovo.co.uk/docs/lib/test/).
+A failed helper throws `TestFailure`. The report shows your line that called it and the reason. The helpers do not pass the two values yet, so use `assert(a == b)` when you want to see them. See the [library reference](https://kscript.orimovo.co.uk/docs/lib/test/).
 
 ## Test failures
 
@@ -130,7 +157,47 @@ kscript test price.test.kscript      # one file
 kscript test --filter testAnnual     # cases with this exact name
 ```
 
-`--filter` matches the whole name, not part of it. Folder search skips hidden folders, `target` and `node_modules`.
+`--filter` matches the whole name, not part of it. Folder search skips hidden folders, `target`, `node_modules` and the folders of the project's dependencies. To test a library, name its folder: `kscript test libraries/text`.
+
+## Use files, variables or a service
+
+A test may touch nothing until the person who runs it says so. The flags are those of `kscript run`, after the path and the filter. They hold for every test of that run.
+
+```sh
+kscript test tests --read fixtures --write /tmp/out
+kscript test --read-env API_URL
+kscript test --service /absolute/kscript-services --temp-data
+```
+
+| Flag | Gives |
+| --- | --- |
+| `--read DIR` | Reading in one folder |
+| `--write DIR` | Creating files in one folder |
+| `--edit DIR` | Creating and [changing files](security.md#changing-files) in one folder |
+| `--read-env NAME` | One variable. Repeat it for more |
+| `--service FILE` | The [service program](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md), with the configuration beside it. What a test stores stays there |
+| `--temp-data` | Fresh data for each test file instead, with `--service` |
+
+| Not possible | Result |
+| --- | --- |
+| A right in `kscript.json`, `.env` or a package | No such setting |
+| A listener, a connection or another program (`--listen`, `--connect`, `--exec`) | `KS_USAGE` |
+| Rights for an `@example` | `KS_GRANT`. It is text in a comment |
+
+### A database for each test file
+
+With `--temp-data` each test file starts with an empty database, and the next one never sees what it stored.
+
+| Rule | Detail |
+| --- | --- |
+| Fresh for each file | `database`, `identity`, `jobs` and `shared`, all SQLite. `crypto` is on |
+| Never there | Your own configuration and data, PostgreSQL, outside addresses (`origins`), `oidc`, `desktop` and `recoveryOutbox` |
+| Cases of one file | Share the data. Nothing is rolled back between them |
+| Where | A folder in the temporary folder of the system that only you can open, with a copy of the program |
+| Afterwards | The program is stopped and the data deleted after each file. A folder that cannot be deleted is named in a `KS_TEST_CLEANUP` notice. Ctrl-C and an ordinary `kill` delete it too. ⚠️ Nothing can after `kill -9` |
+| Without `--service` | `KS_USAGE`. The [releases](https://github.com/orimovo/kscript-libraries/releases) have the program. Nothing is downloaded or searched for |
+
+A package that reads files still needs its [`host` right](security.md#lock-dependencies) in `kscript.json`.
 
 ## Use the results
 
@@ -138,13 +205,15 @@ kscript test --filter testAnnual     # cases with this exact name
 | --- | --- |
 | All pass | Exit code 0 |
 | A case fails or the filter matches nothing | Exit code 1 |
-| Output is piped, or `--json` is last | JSON with `cases`, `passed` and `failed` |
+| Output is piped, or `--json` is last | JSON with `cases`, `passed`, `failed` and, when you gave rights, `grants` with their names |
 
-In CI, run `kscript test --env ci`.
+A failed case has `output` and a `diagnostic` with `code`, `file`, `start`, `end`, `span`, `callSite`, `why`, `help` and, for a comparison, `left`, `right` and `operator`. After a `throw` its `message` is the reason and `calls` lists [what called it](errors.md#uncaught-errors). A `TestFailure` with `expected` and `actual` has those too. One that [asked the app](security.md#asking-the-app-of-a-test) also has `requests`: the last 100 that printed or failed. They share 64 KiB of output, and one that was cut has `outputTruncated`.
+
+In CI, run `kscript test --env ci --locked`. `--locked` stops when `kscript.dev.lock` does not list exactly what the tests use. Write that list with [`kscript lock --tests`](packages.md#one-lock-for-a-project).
 
 ## Limits and permissions
 
-- Tests get no grants. A case that reads a file, opens a connection or runs a program fails with `KS_GRANT`. One that asks a question fails with `KS_ASK`. Test the logic around it with fakes.
+- Without a flag a case that reads a file or a variable fails with `KS_GRANT`. A connection, a listener or another program always does. One that asks a question fails with `KS_ASK`. Test the logic around it with fakes.
 - `kscript test --env prod` is refused with `KS_TEST_ENVIRONMENT`.
 - A search stops at 32 folder levels or 4,096 test files (`KS_TEST_LIMIT`).
 - There are no setup or teardown hooks. Call a helper function at the start of each case.

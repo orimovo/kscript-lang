@@ -2,9 +2,17 @@
 // output and `kscript explain CODE` read the same text. Entries are constant
 // plain text; runtime values travel in structured fields, never in them.
 use serde_json::{Value, json};
-use std::{fs, io::Read};
+use std::{fs, io::Read, sync::OnceLock};
 
-const REGISTRY: &str = include_str!("codes.tsv");
+/// `codes.tsv`, packed by build.rs and unpacked once an error needs it.
+fn registry() -> &'static str {
+    static TEXT: OnceLock<String> = OnceLock::new();
+    TEXT.get_or_init(|| {
+        let packed = include_bytes!(concat!(env!("OUT_DIR"), "/codes.pack"));
+        let text = crate::pack_codec::decode(packed).expect("compiler-owned code registry");
+        String::from_utf8(text).expect("compiler-owned code registry")
+    })
+}
 
 pub struct Entry {
     pub title: &'static str,
@@ -13,7 +21,7 @@ pub struct Entry {
 }
 
 pub fn lookup(code: &str) -> Option<Entry> {
-    REGISTRY.lines().find_map(|line| {
+    registry().lines().find_map(|line| {
         let mut f = line.split('\t');
         (f.next()? == code).then(|| Entry {
             title: f.next().unwrap_or_default(),
@@ -36,7 +44,7 @@ fn position(text: &str, at: usize) -> (usize, usize) {
     (line, column)
 }
 
-fn read(file: &str) -> Option<String> {
+pub fn read(file: &str) -> Option<String> {
     let meta = fs::symlink_metadata(file).ok()?;
     if !meta.is_file() || meta.len() > 4 * 1024 * 1024 {
         return None;
@@ -64,41 +72,26 @@ pub fn enrich(error: &mut Value) {
         error["why"] = json!(entry.why);
         // A site that knows its trigger supplies its own fix; the registry is the fallback.
         if error.get("help").is_none() {
-            // A site that knows its trigger supplies its own fix; the registry is the fallback.
-            if error.get("help").is_none() {
-                error["help"] = json!(entry.help);
-            }
+            error["help"] = json!(entry.help);
         }
         error["explain"] = json!(format!("kscript explain {code}"));
     }
-    for key in ["", "callSite"] {
-        let target = if key.is_empty() {
-            &mut *error
-        } else {
-            match error.get_mut(key) {
-                Some(v) => v,
-                None => continue,
-            }
-        };
-        let (Some(file), Some(start)) = (target["file"].as_str(), target["start"].as_u64()) else {
-            continue;
-        };
+    locate(error);
+    if let Some(site) = error.get_mut("callSite") {
+        locate(site);
+    }
+    // The callers of a throw, and the second place of a refused permission.
+    for key in ["calls", "related"] {
+        let places = error.get_mut(key).and_then(Value::as_array_mut);
+        places.into_iter().flatten().for_each(locate);
+    }
+}
+
+fn locate(target: &mut Value) {
+    if let (Some(file), Some(start)) = (target["file"].as_str(), target["start"].as_u64()) {
         let end = target["end"].as_u64().unwrap_or(start) as usize;
         if let Some(found) = span(file, start as usize, end) {
             target["span"] = found;
-        }
-    }
-    // Only a refused permission has a second place.
-    #[cfg(feature = "host")]
-    let related = error.get_mut("related").and_then(Value::as_array_mut);
-    #[cfg(feature = "host")]
-    for place in related.into_iter().flatten() {
-        let (file, start) = (place["file"].as_str(), place["start"].as_u64());
-        let end = place["end"].as_u64().or(start);
-        if let (Some(file), Some(start), Some(end)) = (file, start, end)
-            && let Some(found) = span(file, start as usize, end as usize)
-        {
-            place["span"] = found;
         }
     }
 }
@@ -132,6 +125,7 @@ fn snippet(out: &mut String, file: &str, at: &Value) {
 /// A path relative to the working directory when it lies beneath it.
 fn shorten(file: &str) -> String {
     std::env::current_dir()
+        .and_then(|cwd| cwd.canonicalize())
         .ok()
         .and_then(|cwd| {
             std::path::Path::new(file)
@@ -151,7 +145,9 @@ pub fn render(error: &Value) -> String {
             .unwrap_or_default()
     };
     let code = clean("code");
-    let head = if error["title"].is_string() {
+    // What a script itself says, and which of its words is wrong, comes first.
+    let told = error["reason"].is_string() || error["calls"].is_array();
+    let head = if error["title"].is_string() && !told {
         clean("title")
     } else {
         clean("message")
@@ -186,6 +182,28 @@ pub fn render(error: &Value) -> String {
         out.push_str(&format!("  = inside: {at}\n"));
         snippet(&mut out, &file, &inner["span"]);
     }
+    // Other codes name two types in fields of these names.
+    let sides: &[_] = match &*code {
+        "KS_ASSERT" => &[("left: ", "left"), ("right:", "right")],
+        "KS_THROW" => &[("expected:", "expected"), ("actual:  ", "actual")],
+        _ => &[],
+    };
+    for (label, key) in sides {
+        if error[key].is_string() {
+            out.push_str(&format!("  = {label} {}\n", clean(key)));
+        }
+    }
+    for call in error["calls"].as_array().into_iter().flatten() {
+        if let Some((_, at)) = place(call)
+            && place(primary).is_none_or(|(_, shown)| shown != at)
+        {
+            out.push_str(&format!("  = called at: {at}"));
+            match call["function"].as_str().unwrap_or_default() {
+                "" => out.push('\n'),
+                name => out.push_str(&format!(" in {}\n", super::terminal::clean(name))),
+            }
+        }
+    }
     for (label, key) in [("note", "message"), ("why", "why"), ("help", "help")] {
         let text = clean(key);
         if !text.is_empty() && !(key == "message" && (text == head || text == "Execution failed")) {
@@ -204,4 +222,9 @@ pub fn explain(code: &str) -> Result<Value, Value> {
         json!({"code":"KS_CODE_UNKNOWN","message":"No such diagnostic code. Run 'kscript explain' with a KS_ code from an error."})
     })?;
     Ok(json!({"code":code,"title":entry.title,"why":entry.why,"help":entry.help}))
+}
+
+#[test]
+fn the_packed_registry_is_the_file() {
+    assert_eq!(registry(), include_str!("codes.tsv"));
 }

@@ -468,13 +468,18 @@ pub(crate) fn run(args: &[String], dev: bool, json_mode: bool, human: bool) -> R
         crate::diagnostic("KS_ENTRY", "No application entry found for agent guides.")
     })?;
     let graph = modules::load(Path::new(&entry), dev)?;
-    modules::lock(&graph, false, false)?;
+    modules::verify(
+        &graph,
+        false,
+        modules::Mode::Locked,
+        modules::Demand::Rights,
+    )?;
     if crate::host_call(&graph[0]) {
         crate::frontend::parse(&graph[0].source)?;
     } else {
         compiler::compile(&graph)?;
     }
-    let root = graph[0].path.parent().ok_or_else(conflict)?;
+    let root = &graph[0].project.root;
     let block = section(&relative(root, &graph[0].path)?);
     if option == "--print" {
         if json_mode {

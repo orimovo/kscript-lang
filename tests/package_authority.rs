@@ -458,5 +458,6 @@ fn a_second_program_never_gains_authority_from_the_lock_of_the_first() {
     a.cli(&["lock", "main.kscript"], "");
     let msg = a.fail(&read);
     assert_eq!(msg["diagnostics"][0]["package"], "acme/reader");
-    assert_eq!(msg["diagnostics"][0]["fix"], "package-unlisted");
+    assert_eq!(msg["diagnostics"][0]["fix"], "grant-widened");
+    assert_eq!(msg["diagnostics"][0]["grant"], json!(["host:read"]));
 }

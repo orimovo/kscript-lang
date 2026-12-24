@@ -275,7 +275,7 @@ pub(super) fn emit(
                 text = true;
                 (Kind::Text, format!("v{i}.trim_start_matches('@')"))
             }
-            Binary(k)
+            Binary(k) | Compare(k)
                 if matches!(name(k), "==" | "!=" | "===" | "!==")
                     && stack.ends_with(&[Kind::Text, Kind::Text]) =>
             {

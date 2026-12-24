@@ -2196,6 +2196,75 @@ echo plain";
     }
 
     #[test]
+    fn workspace_reads_tests_and_locked_programs_in_folders() {
+        use std::fs;
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("ks-lsp-folders-{}", std::process::id()));
+        let write = |file: &str, source: &str| {
+            let path = root.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, source).unwrap();
+        };
+        let library = r#"{"schemaVersion":1,"name":"acme/math","version":"1.0.0","kind":"library","exports":{".":"index.kscript"}}"#;
+        write(
+            "kscript.json",
+            r#"{"schemaVersion":1,"dependencies":{"acme/math":{"path":"math"}}}"#,
+        );
+        write("math/kscript.json", library);
+        write("math/index.kscript", "export fn inLibrary(): int => 1");
+        write("math/own.test.kscript", "fn testNotTheProjects() { }");
+        write("lib/a.kscript", "export fn inTest(): int => 1");
+        write("lib/b.kscript", "export fn inProgram(): int => 1");
+        write("lib/c.kscript", "export fn inNothing(): int => 1");
+        write("main.kscript", "echo 1");
+        write(
+            "tests/a.test.kscript",
+            "import '../lib/a.kscript' as a\nimport 'acme/math' as m\nfn testA() { assert(a.inTest() == m.inLibrary()) }",
+        );
+        write(
+            "scripts/b.kscript",
+            "import '../lib/b.kscript' as b\necho b.inProgram()",
+        );
+        for file in ["main.kscript", "scripts/b.kscript", "--tests"] {
+            if file == "--tests" && !cfg!(feature = "testing") {
+                continue;
+            }
+            let lock = cli()
+                .args(["lock", file, "--env", "dev"])
+                .current_dir(&root)
+                .output()
+                .unwrap();
+            assert!(lock.status.success(), "{lock:?}");
+        }
+        let names = |folder: &str| {
+            let mut c = Client::launch_with(&mut cli(), Some(&root.join(folder)));
+            let supported = c.initialize()["workspaceSymbolProvider"] == true;
+            let found = c.request("workspace/symbol", json!({"query":""}));
+            c.finish();
+            let mut names: Vec<String> = found
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|s| s["name"].as_str().unwrap().to_owned())
+                .collect();
+            names.sort();
+            supported.then_some(names)
+        };
+        if let Some(found) = names(".") {
+            let mut expected = vec!["inProgram"];
+            if cfg!(feature = "testing") {
+                expected = vec!["inLibrary", "inProgram", "inTest", "testA"];
+            }
+            assert_eq!(found, expected);
+            // The project above a folder that was granted stays unread.
+            assert_eq!(names("tests").unwrap(), Vec::<String>::new());
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn workspace_uses_checked_imports_real_part_locations_and_unsaved_overlays() {
         use std::fs;
         let root = std::env::temp_dir()

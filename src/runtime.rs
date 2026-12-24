@@ -5,7 +5,7 @@ use crate::values::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -570,14 +570,22 @@ pub fn parse(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
         return Val::Null;
     };
     let rule = crate::refinement::rule_id(ty).map(|id| &rules[id]);
-    let parsed = match rule.map_or(ty, |r| r.base) {
+    let base = rule.map_or(ty, |r| r.base);
+    let parsed = scalar(&text, base).unwrap_or_else(|| Val::Str(text).coerce(base).ok());
+    parsed
+        .and_then(|v| rule.map_or(Some(v.clone()), |r| r.check(v, false, false, rules).ok()))
+        .unwrap_or(Val::Null)
+}
+/// The number or bool that a text is, or nothing for any other type.
+pub fn scalar(text: &str, base: &str) -> Option<Option<Val>> {
+    Some(match base {
         // Canonical decimal only, so `+7` and `007` cannot alias `7`.
         "int" => text
             .parse()
             .ok()
             .filter(|_| {
-                let digits = text.strip_prefix('-').unwrap_or(&text);
-                !text.starts_with('+') && (!digits.starts_with('0') || &*text == "0")
+                let digits = text.strip_prefix('-').unwrap_or(text);
+                !text.starts_with('+') && (!digits.starts_with('0') || text == "0")
             })
             .map(Val::Int),
         "float" => text
@@ -587,13 +595,10 @@ pub fn parse(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
             .map(Val::Float),
         "bool" => ["false", "true"]
             .iter()
-            .position(|b| **b == *text)
+            .position(|b| *b == text)
             .map(|i| Val::Bool(i == 1)),
-        base => Val::Str(text).coerce(base).ok(),
-    };
-    parsed
-        .and_then(|v| rule.map_or(Some(v.clone()), |r| r.check(v, false, false, rules).ok()))
-        .unwrap_or(Val::Null)
+        _ => return None,
+    })
 }
 pub fn group(locals: &mut [Val], slots: &[usize], required: bool) -> Result<(), String> {
     let mut active = 0;
@@ -625,17 +630,140 @@ pub fn advance(locals: &mut [Val], counter: usize, bound: usize) -> Result<bool,
 }
 
 pub fn exception(value: Val) -> Result<Val, String> {
-    if !matches!(value, Val::Map(_))
-        || !matches!(value.field("type")?, Val::Str(_))
-        || !matches!(value.field("message")?, Val::Str(_))
-    {
+    // `throw "text"` is an exception of the plainest kind.
+    if matches!(value, Val::Str(_)) {
+        return Ok(Val::Map(Shared::new(ordered([
+            ("type".into(), Val::Str("Error".into())),
+            ("message".into(), value),
+        ]))));
+    }
+    if text_of(&value, "type")?.is_none() || text_of(&value, "message")?.is_none() {
         return Err("KS_THROW".into());
     }
     Ok(value)
 }
 
+/// One text of an exception. `Val::field` also knows the fields of every other
+/// type, and a program that only throws would carry them all.
+fn text_of<'a>(value: &'a Val, key: &str) -> Result<Option<&'a Text>, &'static str> {
+    let Val::Map(fields) = value else {
+        return Ok(None);
+    };
+    match fields.get(key).ok_or("KS_KEY")? {
+        Val::Str(text) => Ok(Some(text)),
+        _ => Ok(None),
+    }
+}
+
+/// One instruction of one function.
+pub type Place = (usize, usize);
+
+/// How much of a thrown message a person is told.
+const MESSAGE: usize = 1000;
+
+/// How many callers an exception remembers, so deep recursion costs no more.
+const CALLERS: usize = 256;
+
+thread_local! {
+    /// The exception on its way, where it was thrown, and each caller, the
+    /// nearest first.
+    static THROWN: RefCell<Option<(Val, Vec<Place>)>> = const { RefCell::new(None) };
+    /// Whether `THROWN` was used. Asking this costs a run no allocation.
+    static RAISED: Cell<bool> = const { Cell::new(false) };
+    /// How deep the last caller was that generated Rust noted.
+    static DEPTH: Cell<usize> = const { Cell::new(0) };
+}
+
+/// What `throw` raises. An exception that a handler passes on keeps its place.
+pub fn raise(value: Val, places: impl Iterator<Item = Place>) -> Result<Val, String> {
+    RAISED.set(true);
+    THROWN.with_borrow_mut(|thrown| {
+        let value = exception(value).inspect_err(|_| *thrown = None)?;
+        if !thrown
+            .as_ref()
+            .is_some_and(|(last, _)| last.same_object(&value))
+        {
+            *thrown = Some((value.clone(), places.take(CALLERS).collect()));
+            DEPTH.set(usize::MAX);
+        }
+        Ok(value)
+    })
+}
+
+/// Notes a caller that an exception leaves. The VM knows them all at once.
+/// One that a handler passes on from another function has left some already.
+#[allow(dead_code)]
+#[cold]
+pub fn called(code: String, place: Place, depth: usize) -> String {
+    THROWN.with_borrow_mut(|thrown| {
+        if let Some((_, places)) = thrown
+            && depth < DEPTH.get()
+            && places.len() < CALLERS
+        {
+            DEPTH.set(depth);
+            places.push(place);
+        }
+    });
+    code
+}
+
+/// The message and places of the exception that ended a run. Nobody is told
+/// what a service threw: its visitors must not see it.
+pub fn uncaught(code: &str) -> Option<(String, Vec<Place>)> {
+    if !RAISED.replace(false) {
+        return None;
+    }
+    let (value, places) = THROWN.take()?;
+    match text_of(&value, "message") {
+        Ok(Some(text)) if code == "KS_THROW" && !LOG.lock().on => {
+            Some((shown(text, MESSAGE), places))
+        }
+        _ => None,
+    }
+}
+
+/// One bounded line that a terminal shows and never obeys.
+pub fn shown(text: &str, most: usize) -> String {
+    let mut line: String = text
+        .chars()
+        .take(most)
+        .map(|c| match c {
+            '\n' | '\r' | '\t' | '\u{2028}' | '\u{2029}' => ' ',
+            '\u{61c}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}' => '\u{fffd}',
+            c if c.is_control() => '\u{fffd}',
+            c => c,
+        })
+        .collect();
+    if text.chars().nth(most).is_some() {
+        line.push('…');
+    }
+    line
+}
+
+/// The exit code that `main` chose.
+static EXIT: AtomicU8 = AtomicU8::new(0);
+
+/// Takes what `main` returned, when it returns an `int`. A service runs its
+/// program for each request, so there it is no exit code.
+pub fn exit(result: Option<Val>) -> Result<(), String> {
+    let code = match result {
+        Some(Val::Int(code)) if !LOG.lock().on => u8::try_from(code).map_err(|_| "KS_EXIT")?,
+        _ => 0,
+    };
+    EXIT.store(code, Ordering::Relaxed);
+    Ok(())
+}
+
+pub fn exit_code() -> u8 {
+    EXIT.load(Ordering::Relaxed)
+}
+
 pub fn type_error() -> Val {
-    Val::Map(Shared::new(BTreeMap::from([
+    Val::Map(Shared::new(ordered([
         ("type".into(), Val::Str("Type".into())),
         ("message".into(), Val::Str("Invalid value type".into())),
     ])))
@@ -975,7 +1103,10 @@ fn written(value: Val, table: &str, rules: &[crate::refinement::Rule]) -> Result
 
 // Methods are private metadata on a map handle. Reading, rendering and
 // serialising fields cannot expose captures or manufacture an entry point.
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 #[derive(Clone, Default)]
 pub struct Methods(Option<Rc<BTreeMap<usize, Rc<Callback>>>>);

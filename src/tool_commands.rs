@@ -118,7 +118,9 @@ pub(crate) fn available(filter: Option<&str>) -> Result<Vec<Value>> {
     if filter.is_none_or(|s| s == "fmt" || s == FMT) && cfg!(feature = "fmt") {
         tools.push(json!({"package":FMT,"command":"fmt","version":TOOL_VERSION,"scope":"global"}));
     }
-    tools.sort_by(|a, b| a["package"].as_str().cmp(&b["package"].as_str()));
+    crate::modules::sort_values(&mut tools, &mut |a, b| {
+        a["package"].as_str().cmp(&b["package"].as_str())
+    });
     Ok(tools)
 }
 

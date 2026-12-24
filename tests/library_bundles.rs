@@ -709,41 +709,76 @@ fn changed_bytes_of_a_bundle_or_a_member_are_drift() {
     }
 }
 
-// A second program beside the main one uses the main lock and never writes it.
+// Each program has a list of its own in the lock of the project, and a member
+// that it names is on it.
 #[test]
-fn a_second_program_names_only_the_members_the_lock_lists() {
+fn a_second_program_has_the_members_it_names_on_its_own_list() {
     let p = Project::site();
-    p.main("import \"acme/site\" as web\necho web.html.LIMIT\n");
+    let source = "import \"acme/site\" as web\necho web.html.LIMIT\n";
+    p.main(source);
     p.lock();
-    let lock = fs::read_to_string(p.root.join("kscript.lock")).unwrap();
+    let stored = || -> Value {
+        serde_json::from_str(&fs::read_to_string(p.root.join("kscript.lock")).unwrap()).unwrap()
+    };
+    let main = stored();
     let other = |text: &str| p.put("other.kscript", text);
-    other("import \"acme/site\" as web\necho web.html.LIMIT + 1\n");
-    p.ok(&["check", "other.kscript"]);
-    assert_eq!(p.ok(&["run", "other.kscript"])["output"], "8");
-    // A direct import of a listed member is the same package.
-    other("import \"acme/html\" as html\necho html.LIMIT\n");
-    p.ok(&["check", "other.kscript"]);
-
     other("import \"acme/site\" as web\necho web.view.escapeValue(1)\n");
     for command in ["check", "run"] {
-        let refused = p.fails(&[command, "other.kscript"], "KS_LOCK_DRIFT");
-        assert_eq!(refused["package"], "acme/view");
-        assert_eq!(refused["fix"], "package-unlisted");
+        p.fails(&[command, "other.kscript", "--locked"], "KS_LOCK_DRIFT");
     }
+    assert_eq!(stored(), main);
+    assert_eq!(p.ok(&["run", "other.kscript"])["output"], "1");
+    p.ok(&["check", "other.kscript", "--locked"]);
+    let lock = stored();
     assert_eq!(
-        fs::read_to_string(p.root.join("kscript.lock")).unwrap(),
-        lock
+        lock["programs"],
+        json!({MAIN: ["acme/html", "acme/site"], "other.kscript": ["acme/site", "acme/view"]})
     );
+    for (path, file) in main["files"].as_object().unwrap() {
+        assert_eq!(&lock["files"][path], file, "{path}");
+    }
+    p.ok(&["check", MAIN, "--locked"]);
+    // A direct import of a listed member is the same package.
+    other("import \"acme/view\" as view\necho view.escapeValue(1)\n");
+    p.ok(&["check", "other.kscript"]);
 
     // A lock that says a bundle offers something else is no review of it.
-    other("import \"acme/site\" as web\necho web.html.LIMIT\n");
-    let mut data: Value = serde_json::from_str(&lock).unwrap();
+    other(source);
+    let mut data = main;
     let site = "libraries/acme-site/src/index.kscript";
     assert_eq!(data["files"][site]["exports"]["html"], "acme/html");
     data["files"][site]["exports"]["html"] = json!("acme/view");
     p.put("kscript.lock", &format!("{data:#}\n"));
-    let refused = p.fails(&["check", "other.kscript"], "KS_LOCK_DRIFT");
-    assert_eq!(refused["fix"], "package-changed");
+    for program in ["other.kscript", MAIN] {
+        let refused = p.fails(&["check", program], "KS_LOCK_DRIFT");
+        assert_eq!(refused["fix"], "package-changed", "{program}");
+    }
+}
+
+// The right of a member is accepted for the program that names it.
+#[cfg(feature = "host")]
+#[test]
+fn a_member_with_a_right_joins_no_list_by_itself() {
+    let p = clocked(json!({"host": ["clock"]}));
+    let source = "import \"acme/time\" as time\necho time.clock.now() > 0\n";
+    p.main(source);
+    p.lock();
+    let before = fs::read(p.root.join("kscript.lock")).unwrap();
+    // The main program holds the right of acme/clock, and not of acme/stamp.
+    let text = "import \"acme/time\" as time\necho time.stamp.plain()\n";
+    p.put("other.kscript", text);
+    for file in ["other.kscript", MAIN] {
+        let refused = p.fails(&["run", file], "KS_LOCK_DRIFT");
+        assert_eq!(refused["fix"], "grant-widened", "{file}");
+        assert_eq!(fs::read(p.root.join("kscript.lock")).unwrap(), before);
+        p.main(text);
+    }
+    p.main(source);
+    p.ok(&["lock", "other.kscript"]);
+    p.ok(&["run", "other.kscript", "--locked"]);
+    p.ok(&["run", MAIN, "--locked"]);
+    p.main(text);
+    p.fails(&["run", MAIN], "KS_LOCK_DRIFT");
 }
 
 #[test]
@@ -1309,6 +1344,37 @@ mod completion {
         }
         let answer = complete(&p, "import \"acme/site\" as web\necho web.ht▏ml.tag(\"a\")");
         assert_eq!(answer["items"], json!(["html"]));
+    }
+
+    // The lock lists what each program named when it was written, and an open
+    // file may name another member.
+    #[test]
+    fn a_lock_of_several_programs_still_fits_an_open_file() {
+        let p = Project::site();
+        p.main("import \"acme/site\" as web\necho web.html.LIMIT\n");
+        p.lock();
+        let other = "import \"acme/site\" as web\necho web.view.escapeValue(1)\n";
+        p.put("other.kscript", other);
+        p.ok(&["lock", "other.kscript"]);
+        let items = |file: &str, member: &str| {
+            let text = format!("import \"acme/site\" as web\necho web.{member}.");
+            p.put(file, &text);
+            let answer = p.ok(&["complete", file, &text.len().to_string()]);
+            answer["items"].as_array().unwrap().len()
+        };
+        for file in [MAIN, "other.kscript"] {
+            for member in ["html", "view", "badge", "sql"] {
+                assert_ne!(items(file, member), 0, "{file} {member}");
+            }
+        }
+        // A changed file that the lock holds is not offered to either.
+        let view = "libraries/acme-view/src/index.kscript";
+        p.put(view, &format!("{VIEW}export fn more(): int => 1\n"));
+        for file in [MAIN, "other.kscript"] {
+            for member in ["html", "view", "badge"] {
+                assert_eq!(items(file, member), 0, "{file} {member}");
+            }
+        }
     }
 
     #[test]

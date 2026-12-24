@@ -23,6 +23,7 @@ mod builders;
 mod closures;
 mod contracts;
 mod crossfield;
+mod entry;
 #[cfg(feature = "ide")]
 pub(crate) use builders::compile_builder;
 mod exceptions;
@@ -306,6 +307,8 @@ pub struct Compiled {
     sources: Vec<(String, Vec<Span>)>,
     // Whether each body belongs to the application rather than a package.
     own: Vec<bool>,
+    // The function that starts a script.
+    entry: Option<usize>,
 }
 impl Compiled {
     pub fn disassemble(&self) -> Value {
@@ -323,6 +326,13 @@ impl Compiled {
         let (path, spans) = &self.sources[f.body];
         let mut diag = err(&f.code, spans[f.pc], "Execution failed");
         diag["file"] = json!(path);
+        if let Some(sides) = crate::checked::sides()
+            && f.code == "KS_ASSERT"
+        {
+            diag["left"] = json!(sides.left);
+            diag["right"] = json!(sides.right);
+            diag["operator"] = json!(sides.operator);
+        }
         // The receiver was untyped, so only running found the missing method.
         if f.code == "KS_METHOD"
             && let Some(&Op::Method(name, _)) = self
@@ -688,7 +698,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         }
     }
     compose(cx, owner, decl, at, &mut rule)?;
-    rule.variants.sort_unstable();
+    rule.variants.sort();
     for item in &decl.choices {
         let value = rule_literal(item, blocks)
             .ok_or_else(|| err("KS_REFINEMENT", span(item), "Expected a literal rule value"))?
@@ -711,7 +721,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
             _ => return Err(err("KS_TYPE", span(item), "Invalid rule value")),
         }
     }
-    rule.text.sort_unstable();
+    rule.text.sort();
     rule.text.dedup();
     rule.numbers.sort_unstable();
     rule.numbers.dedup();
@@ -1444,7 +1454,7 @@ impl<'a> Context<'a> {
             }
         }
         if !rule.text.is_empty() {
-            rule.text.sort_unstable();
+            rule.text.sort();
             rule.text.dedup();
             rule.numbers = vec![gid as i64];
         }
@@ -2491,6 +2501,7 @@ fn compile_with_root(
         cx.program.bodies.push(deferred.body);
     }
     Ok(Compiled {
+        entry: cx.entry,
         program: cx.program,
         notes: cx.notes,
         sources,
@@ -2622,13 +2633,7 @@ impl Compiler<'_, '_> {
         if let Some(&id) = self.cx.names[0].get("main")
             && !crate::modules::is_test_source(&root.path)
         {
-            if let Some(p) = self.cx.functions[id - 1].1.params.first() {
-                return Err(err(
-                    "KS_SIGNATURE",
-                    (p.start, p.end),
-                    "Expected fn main() with no parameters",
-                ));
-            }
+            self.arguments(self.cx.functions[id - 1].1)?;
             self.cx.entry = Some(id);
         }
         self.statements(&root.stmts)?;
@@ -2645,9 +2650,7 @@ impl Compiler<'_, '_> {
             if let Some(info) = &mut self.debug {
                 info.statements.push((self.body.ops.len(), stmt.start));
             }
-            let layout = self.layout(vec![]);
-            self.emit(Op::Call(id, layout));
-            self.emit(Op::Pop);
+            self.call_main(id)?;
         }
         self.emit(Op::Halt);
         Ok(())
@@ -5171,6 +5174,26 @@ impl Compiler<'_, '_> {
         }
         let lifted: String;
         let (owner, name) = match &target.kind {
+            // What it runs has the rights of the test and no listener, so the
+            // package needs none.
+            #[cfg(all(feature = "host", feature = "testing"))]
+            E::Name(n)
+                if n == crate::test_app::CALL
+                    && self.module != 0
+                    && self.cx.modules[self.module].asks_app() =>
+            {
+                if !crate::modules::is_test_source(&self.cx.modules[0].path) {
+                    let message = "Only a test may ask the program of the project";
+                    return Err(err("KS_TEST_ONLY", span(target), message));
+                }
+                let [request] = args else {
+                    return Err(err("KS_ARGUMENT", span(target), "Invalid host operands"));
+                };
+                self.expr(&request.value)?;
+                let key = self.key(n);
+                self.emit(Op::Host(key));
+                return Ok("map".into());
+            }
             #[cfg(feature = "host")]
             E::Name(n)
                 if self.module != 0
@@ -5281,6 +5304,16 @@ impl Compiler<'_, '_> {
                     return Err(err("KS_ARGUMENT", self.at, "assert expects one condition"));
                 }
                 self.condition(&args[0].value)?;
+                if matches!(args[0].value.kind, E::Binary(..))
+                    && let Some(op) = self.body.ops.last_mut()
+                    && let Op::Binary(k) = *op
+                    && matches!(
+                        &*self.cx.program.strings[k],
+                        "==" | "!=" | "===" | "!==" | "<" | "<=" | ">" | ">="
+                    )
+                {
+                    *op = Op::Compare(k);
+                }
                 self.emit(Op::Assert);
                 return Ok("null".into());
             }
