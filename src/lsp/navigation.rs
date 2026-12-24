@@ -4,8 +4,9 @@ use super::{
     analysis::{Analysis, Span, Symbol},
     features::{local_file, script_path},
 };
+use crate::json::json;
 use crate::values::MAX_BYTES;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 impl Analysis<'_> {
@@ -13,6 +14,9 @@ impl Analysis<'_> {
     // containing incomplete or duplicate declarations.
     pub(super) fn unique_imports(&self) -> std::collections::HashMap<&str, Option<&str>> {
         let mut aliases = std::collections::HashMap::new();
+        for (alias, path) in &self.bundled {
+            aliases.insert(alias.as_str(), Some(path.as_str()));
+        }
         for (_, path, alias) in &self.imports {
             aliases
                 .entry(alias.as_str())
@@ -227,7 +231,7 @@ impl Server {
         };
         (project && self.workspace.editable(uri) || !project && a.doc.valid)
             && a.symbol_id(s).is_some_and(|id| !a.routing.frozen(id))
-            && !matches!(s.kind, "property" | "enumMember" | "builder")
+            && !matches!(s.kind, "property" | "enumMember" | "builder" | "module")
             && !s.wire
             && !protocol(s)
             && !(s.kind == "parameter"

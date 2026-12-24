@@ -111,7 +111,7 @@ pub(crate) fn analyze(program: &Program, ops: &[Op]) -> Option<Plan> {
                 depth = depth.checked_sub(2)?;
                 Unknown
             }
-            Binary(k)
+            Binary(k) | Compare(k)
                 if matches!(
                     key(k),
                     "==" | "!=" | "===" | "!==" | "<" | "<=" | ">" | ">=" | "%"

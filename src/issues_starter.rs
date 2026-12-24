@@ -1,7 +1,8 @@
 // The issue tracker lives in kscript-libraries. The installed catalogue carries
 // its files, so this only copies them and reports what they need to run.
+use crate::json::json;
 use crate::{Result, catalogue::Catalogue, diagnostic, starters};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::path::Path;
 
 const PREFIX: &str = "_starter/issues/";

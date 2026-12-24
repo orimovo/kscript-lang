@@ -1,13 +1,15 @@
 // Resolve modules, calls and lexical slots once. VM instructions never search package names.
+use crate::json::json;
+use crate::maps::{self, HashMap, HashSet, ordered};
 use crate::{
     modules::Module,
     refinement::{Rule, rule_id},
     syntax::{Arg, E, Expr, Function, Refinement, S, Stmt, UNION},
-    values::{FIELDS, TYPES, Val, ordered},
+    values::{FIELDS, TYPES, Val, distinct},
     vm::{Body, Fault, Op, Program},
 };
-use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 type Result<T> = std::result::Result<T, Value>;
 type Span = (usize, usize);
 mod add_ons;
@@ -22,6 +24,7 @@ mod builders;
 mod closures;
 mod contracts;
 mod crossfield;
+mod entry;
 #[cfg(feature = "ide")]
 pub(crate) use builders::compile_builder;
 mod exceptions;
@@ -32,6 +35,7 @@ mod index;
 mod instances;
 mod iteration;
 mod literals;
+pub(crate) use literals::near_miss;
 mod markup;
 mod nullability;
 mod parallel;
@@ -177,8 +181,8 @@ pub(crate) fn extensions<'a>(
     kind: &str,
     actual: Option<&Refinement>,
     candidates: impl Iterator<Item = (&'a str, usize, &'a Function)>,
-) -> BTreeMap<&'a str, Extension<'a>> {
-    let mut methods = BTreeMap::new();
+) -> maps::BTreeMap<&'a str, Extension<'a>> {
+    let mut methods = maps::BTreeMap::new();
     for (alias, owner, f) in candidates {
         let Some(p) = f.params.first() else { continue };
         if !f.export
@@ -208,7 +212,10 @@ pub(crate) fn extensions<'a>(
         methods
             .entry(name)
             .and_modify(|entry| {
-                if let Extension::Export(first, ..) = entry {
+                // One library may be here twice, also as the member of a bundle.
+                if let Extension::Export(first, known, _) = entry
+                    && *known != owner
+                {
                     *entry = Extension::Conflict(first, alias)
                 }
             })
@@ -284,6 +291,8 @@ pub struct Compiled {
     sources: Vec<(String, Vec<Span>)>,
     // Whether each body belongs to the application rather than a package.
     own: Vec<bool>,
+    // The function that starts a script.
+    entry: Option<usize>,
 }
 impl Compiled {
     pub fn disassemble(&self) -> Value {
@@ -301,6 +310,13 @@ impl Compiled {
         let (path, spans) = &self.sources[f.body];
         let mut diag = err(&f.code, spans[f.pc], "Execution failed");
         diag["file"] = json!(path);
+        if let Some(sides) = crate::checked::sides()
+            && f.code == "KS_ASSERT"
+        {
+            diag["left"] = json!(sides.left);
+            diag["right"] = json!(sides.right);
+            diag["operator"] = json!(sides.operator);
+        }
         // The receiver was untyped, so only running found the missing method.
         if f.code == "KS_METHOD"
             && let Some(&Op::Method(name, _)) = self
@@ -631,7 +647,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         variants: vec![],
         checks: vec![],
         fields: BTreeMap::new(),
-        optional: decl.optional.iter().cloned().collect(),
+        optional: distinct(decl.optional.iter().cloned()),
         // An inline field rule is reported as its base type, never its
         // internal `Name#field` spelling.
         name: match decl.name.contains('#') && base != "map" {
@@ -665,7 +681,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         }
     }
     compose(cx, owner, decl, at, &mut rule)?;
-    rule.variants.sort_unstable();
+    maps::sort(&mut rule.variants);
     for item in &decl.choices {
         let value = rule_literal(item, blocks)
             .ok_or_else(|| err("KS_REFINEMENT", span(item), "Expected a literal rule value"))?
@@ -688,9 +704,9 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
             _ => return Err(err("KS_TYPE", span(item), "Invalid rule value")),
         }
     }
-    rule.text.sort_unstable();
+    maps::sort(&mut rule.text);
     rule.text.dedup();
-    rule.numbers.sort_unstable();
+    maps::sort(&mut rule.numbers);
     rule.numbers.dedup();
     Ok(rule)
 }
@@ -702,14 +718,11 @@ fn type_owner<'a>(graph: &[Module], owner: usize, kind: &'a str) -> Option<(usiz
     let name = kind.trim_end_matches('?');
     let name = name.split_once('<').map_or(name, |(head, _)| head);
     let module = &graph[owner];
-    let split = name.split_once('.');
-    if let Some((alias, rest)) = split
-        && let Some(&target) = module.imports.get(alias)
-    {
-        return Some((target, rest));
+    if let Some(found) = module.qualified(name) {
+        return Some(found);
     }
     // A listed name, or the `Book` of a listed `Book.Field`.
-    let first = split.map_or(name, |(first, _)| first);
+    let first = name.split_once('.').map_or(name, |(first, _)| first);
     match module.named.get(first) {
         Some(alias) => Some((*module.imports.get(alias)?, name)),
         // A block-declared `Book.Field` is a local dotted name.
@@ -826,7 +839,7 @@ impl<'a> Context<'a> {
             if owner < first {
                 continue;
             }
-            let mut local = BTreeMap::new();
+            let mut local = HashMap::new();
             for (index, stmt) in module.stmts.iter().enumerate() {
                 let S::Type(decl) = &stmt.kind else { continue };
                 let name = decl.name.as_str();
@@ -850,7 +863,7 @@ impl<'a> Context<'a> {
                     ));
                 }
             }
-            for (name, (decl, at, index)) in local {
+            for (name, (decl, at, index)) in ordered(local) {
                 cx.type_ids[owner].insert(name, rules.len());
                 cx.declarations.push(decl);
                 rules.push((owner, decl, at, index));
@@ -1423,7 +1436,7 @@ impl<'a> Context<'a> {
             }
         }
         if !rule.text.is_empty() {
-            rule.text.sort_unstable();
+            maps::sort(&mut rule.text);
             rule.text.dedup();
             rule.numbers = vec![gid as i64];
             // A value of a type that this one composes becomes this one: the
@@ -1799,6 +1812,7 @@ pub(crate) fn check_editor(modules: &[Module], types: &mut ExpressionTypes) -> R
         |c| c.script(&modules[0]),
     )
     .map(|compiled| compiled.notes)
+    .map_err(|e| crate::modules::explained(modules, e))
 }
 
 pub fn compile(modules: &[Module]) -> Result<Compiled> {
@@ -1810,11 +1824,13 @@ pub fn compile(modules: &[Module]) -> Result<Compiled> {
         None,
         |c| c.script(&modules[0]),
     )
+    .map_err(|e| crate::modules::explained(modules, e))
 }
 
 #[cfg(feature = "debug")]
 pub(crate) fn compile_debug(modules: &[Module], info: &mut Vec<DebugInfo>) -> Result<Compiled> {
     compile_with_root(modules, Some(info), None, |c| c.script(&modules[0]))
+        .map_err(|e| crate::modules::explained(modules, e))
 }
 
 /// Compile an entry frame for a host call. Its locals are positional arguments
@@ -1906,7 +1922,12 @@ fn command_input(module: &Module, allow_blocks: bool) -> Result<()> {
         }
         !matches!(
             s.kind,
-            S::Import { .. } | S::Fn(_) | S::Type(_) | S::AddOn(_) | S::Constant { .. }
+            S::Import { .. }
+                | S::Reexport { .. }
+                | S::Fn(_)
+                | S::Type(_)
+                | S::AddOn(_)
+                | S::Constant { .. }
         )
     }) {
         return Err(err(
@@ -2443,6 +2464,7 @@ fn compile_with_root(
         cx.program.bodies.push(deferred.body);
     }
     Ok(Compiled {
+        entry: cx.entry,
         program: cx.program,
         notes: cx.notes,
         sources,
@@ -2574,13 +2596,7 @@ impl Compiler<'_, '_> {
         if let Some(&id) = self.cx.names[0].get("main")
             && !crate::modules::is_test_source(&root.path)
         {
-            if let Some(p) = self.cx.functions[id - 1].1.params.first() {
-                return Err(err(
-                    "KS_SIGNATURE",
-                    (p.start, p.end),
-                    "Expected fn main() with no parameters",
-                ));
-            }
+            self.arguments(self.cx.functions[id - 1].1)?;
             self.cx.entry = Some(id);
         }
         self.statements(&root.stmts)?;
@@ -2597,9 +2613,7 @@ impl Compiler<'_, '_> {
             if let Some(info) = &mut self.debug {
                 info.statements.push((self.body.ops.len(), stmt.start));
             }
-            let layout = self.layout(vec![]);
-            self.emit(Op::Call(id, layout));
-            self.emit(Op::Pop);
+            self.call_main(id)?;
         }
         self.emit(Op::Halt);
         Ok(())
@@ -2609,7 +2623,7 @@ impl Compiler<'_, '_> {
         if let Some(builder) = &f.builder {
             self.builder_block(f, &builder.alias)?;
         }
-        let mut groups = BTreeMap::new();
+        let mut groups = maps::BTreeMap::new();
         for (i, p) in f.params.iter().enumerate() {
             self.at = (p.start, p.end);
             if let Some(g) = p.group {
@@ -3290,13 +3304,23 @@ impl Compiler<'_, '_> {
             if let Some(info) = &mut self.debug
                 && !matches!(
                     stmt.kind,
-                    S::Import { .. } | S::Fn(_) | S::Type(_) | S::AddOn(_) | S::Constant { .. }
+                    S::Import { .. }
+                        | S::Reexport { .. }
+                        | S::Fn(_)
+                        | S::Type(_)
+                        | S::AddOn(_)
+                        | S::Constant { .. }
                 )
             {
                 info.statements.push((self.body.ops.len(), stmt.start));
             }
             match &stmt.kind {
-                S::Import { .. } | S::Fn(_) | S::Type(_) | S::AddOn(_) | S::Constant { .. } => {
+                S::Import { .. }
+                | S::Reexport { .. }
+                | S::Fn(_)
+                | S::Type(_)
+                | S::AddOn(_)
+                | S::Constant { .. } => {
                     if self.function.is_some() || self.scopes.len() != 1 {
                         return Err(err(
                             "KS_SCOPE",
@@ -4061,7 +4085,7 @@ impl Compiler<'_, '_> {
         e: &Expr,
     ) -> Result<()> {
         let rule = &self.cx.program.rules[enum_id];
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen = maps::BTreeSet::new();
         for (member, at) in members {
             if let Some(member) = member
                 && !seen.insert(member.as_str())
@@ -5066,6 +5090,26 @@ impl Compiler<'_, '_> {
         }
         let lifted: String;
         let (owner, name) = match &target.kind {
+            // What it runs has the rights of the test and no listener, so the
+            // package needs none.
+            #[cfg(all(feature = "host", feature = "testing"))]
+            E::Name(n)
+                if n == crate::test_app::CALL
+                    && self.module != 0
+                    && self.cx.modules[self.module].asks_app() =>
+            {
+                if !crate::modules::is_test_source(&self.cx.modules[0].path) {
+                    let message = "Only a test may ask the program of the project";
+                    return Err(err("KS_TEST_ONLY", span(target), message));
+                }
+                let [request] = args else {
+                    return Err(err("KS_ARGUMENT", span(target), "Invalid host operands"));
+                };
+                self.expr(&request.value)?;
+                let key = self.key(n);
+                self.emit(Op::Host(key));
+                return Ok("map".into());
+            }
             #[cfg(feature = "host")]
             E::Name(n)
                 if self.module != 0
@@ -5142,11 +5186,17 @@ impl Compiler<'_, '_> {
                             | "hostBodySave"
                     );
                 if !files && (explicit || grants.any()) && !grants.allows(n) {
-                    return Err(err(
+                    let mut refusal = err(
                         "KS_GRANT",
                         span(target),
                         "Application did not delegate this host operation",
-                    ));
+                    );
+                    let short = grants.short(n);
+                    if !short.is_empty() {
+                        let module = &self.cx.modules[self.module];
+                        module.wants(&mut refusal, short, &[]);
+                    }
+                    return Err(refusal);
                 }
                 // A process may also take its time limit, as a duration, and a
                 // reply its body, which can be bytes.
@@ -5169,11 +5219,14 @@ impl Compiler<'_, '_> {
                         ));
                     };
                     if !grants.reads_env(name) {
-                        return Err(err(
+                        let mut refusal = err(
                             "KS_GRANT",
                             span(target),
                             "Application did not delegate this environment variable",
-                        ));
+                        );
+                        let module = &self.cx.modules[self.module];
+                        module.wants(&mut refusal, vec![format!("env:{name}")], &[]);
+                        return Err(refusal);
                     }
                 }
                 for arg in args {
@@ -5200,6 +5253,16 @@ impl Compiler<'_, '_> {
                     return Err(err("KS_ARGUMENT", self.at, "assert expects one condition"));
                 }
                 self.condition(&args[0].value)?;
+                if matches!(args[0].value.kind, E::Binary(..))
+                    && let Some(op) = self.body.ops.last_mut()
+                    && let Op::Binary(k) = *op
+                    && matches!(
+                        &*self.cx.program.strings[k],
+                        "==" | "!=" | "===" | "!==" | "<" | "<=" | ">" | ">="
+                    )
+                {
+                    *op = Op::Compare(k);
+                }
                 self.emit(Op::Assert);
                 return Ok("null".into());
             }

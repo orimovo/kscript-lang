@@ -4,6 +4,7 @@
 //! of each library. The kscript/docs library renders every page. Package
 //! text and rendered output are untrusted data: the host fixes the routes'
 //! file names, content types, headers, sizes and the loopback address.
+use crate::json::json;
 use crate::{
     Result,
     catalogue::Catalogue,
@@ -15,7 +16,7 @@ use crate::{
     values::Val,
     vm::{Op, Program},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -126,6 +127,17 @@ pub(crate) fn describe(catalogue: &Catalogue, name: &str) -> Result<Value> {
             add_ons.push(item);
         }
     }
+    let mut members = Vec::new();
+    for stmt in &root.stmts {
+        if let S::Reexport { path, member, .. } = &stmt.kind {
+            let mut item = json!({"name": member, "package": path});
+            comment(&mut item, &root.source, stmt.start);
+            members.push(item);
+        }
+    }
+    if !members.is_empty() {
+        info["members"] = json!(members);
+    }
     info["functions"] = json!(functions);
     info["addOns"] = json!(add_ons);
     info["types"] = json!(types);
@@ -234,7 +246,7 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                 Op::Host(k)
                     if matches!(
                         &*program.strings[*k],
-                        "hostByteLength" | "hostTerminal" | "hostPrintError"
+                        "hostByteLength" | "hostTerminal" | "hostPrintError" | "hostTestRequest"
                     ) => {}
                 #[cfg(feature = "host")]
                 Op::Host(k) if &*program.strings[*k] == "hostCopy" => {
@@ -952,6 +964,7 @@ mod tests {
             ("hostAskHidden", &["ask"]),
             ("hostTerminal", &[]),
             ("hostPrintError", &[]),
+            ("hostTestRequest", &[]),
         ] {
             let program = super::Program {
                 bodies: vec![crate::vm::Body {

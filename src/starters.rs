@@ -1,7 +1,8 @@
 //! Developer starters use the installed catalogue only. Never search the
 //! destination for templates, run hooks or invoke a shell during creation.
+use crate::json::json;
 use crate::{Result, catalogue::Catalogue, compiler, modules};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{borrow::Cow, fs, io::Write, path::Path};
 
 type Files<'a> = Vec<(String, Cow<'a, str>)>;
@@ -213,7 +214,12 @@ pub(crate) fn write(root: &Path, files: Files<'_>, entry: &str) -> Result<Value>
         let graph = modules::load(&root.join(entry), false)?;
         compiler::compile(&graph)?;
         let web = entry == "web.kscript";
-        modules::lock(&graph, !web, web)?;
+        if web {
+            // Its lock comes with it.
+            modules::lock_auto(&graph, true)?;
+        } else {
+            modules::lock_program(&graph)?;
+        }
         Ok(json!({"directory":root,"entry":entry}))
     })();
     if result.is_err() {

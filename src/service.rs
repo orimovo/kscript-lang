@@ -132,15 +132,15 @@ fn receive(output: &mut impl Read) -> Option<Vec<u8>> {
 impl Channel {
     fn start(path: &Path, helper: Option<usize>) -> Checked<Self> {
         let permit = Arc::new(Permit::take(helper)?);
-        let mut child = Command::new(path)
+        let mut command = Command::new(path);
+        command
             .current_dir(path.parent().ok_or(IO)?)
             .env_clear()
             .envs([crate::system::FRAMES])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| IO)?;
+            .stderr(Stdio::null());
+        let mut child = crate::process::start(&mut command).map_err(|_| IO)?;
         let mut input = child.stdin.take().unwrap();
         let mut output = child.stdout.take().unwrap();
         let (requests, rx) = mpsc::channel::<Vec<u8>>();
@@ -886,6 +886,46 @@ done
         let mut full = Service::default();
         full.help(MAX_ACTIVE);
         assert!(!full.ready(&path, &args("sql.query"), deadline));
+    }
+
+    // A program that a provider leaves behind on its pipe keeps the place, so
+    // a failing provider cannot fill the machine. Its end gives the place back.
+    #[cfg(unix)]
+    #[test]
+    fn what_providers_leave_behind_counts_towards_the_limit() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+        let name = format!("service-places-{}", std::process::id());
+        let root = Stoppable(std::env::temp_dir().join(name));
+        let (hold, provider) = (root.0.join("hold"), root.0.join("provider"));
+        fs::create_dir_all(&hold).unwrap();
+        // It answers its first request only, after the other program started
+        // with both pipes.
+        fs::write(
+            &provider,
+            "#!/bin/sh\necho > hold/$$\nexec 3<&0\nwhile [ -e hold ]; do sleep 0.05; done &\n\
+             read -r ignored\nprintf '\\004\\0\\0\\0\\0\\0\\0\\0'\nread -r ignored\n",
+        )
+        .unwrap();
+        fs::set_permissions(&provider, fs::Permissions::from_mode(0o700)).unwrap();
+        let args = Val::List(Shared::new(vec![Val::Str("x\n".into())]));
+        // Starts one and drops it with a request that it does not answer.
+        let start = || {
+            let mut service = Service::default();
+            service.call(&provider, &args, false, Instant::now() + PATIENT)?;
+            service.channel.unwrap().send(frame(&["x"], &[], None)?)
+        };
+        let started = || fs::read_dir(&hold).unwrap().count();
+        while start() != Err(LIMIT) {
+            assert!(started() <= 32);
+        }
+        // Under `cargo test` the tests beside this one take a few places too.
+        assert!(started() > 24);
+        fs::remove_dir_all(&hold).unwrap();
+        let end = Instant::now() + PATIENT;
+        while start() == Err(LIMIT) {
+            assert!(Instant::now() < end);
+            thread::sleep(POLL);
+        }
     }
 
     #[cfg(unix)]

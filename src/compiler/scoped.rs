@@ -2693,11 +2693,11 @@ impl Compiler<'_, '_> {
         {
             let owner = self.cx.owner_of(id);
             if self.cx.names[owner].contains_key("escapeValue")
-                && self
-                    .cx
-                    .modules
-                    .iter()
-                    .any(|m| m.is_local() && m.imports.get("view") == Some(&owner))
+                && self.cx.modules.iter().any(|m| {
+                    m.is_local()
+                        && crate::modules::word(&m.imports, "view")
+                            .is_some_and(|(_, id)| id == owner)
+                })
             {
                 return Some(None);
             }
@@ -3295,11 +3295,12 @@ impl Context<'_> {
                 || (target.listen_access && !caller.listen_access)
                 || (target.host_adapter() && !caller.allows_adapter(target))
             {
-                return Err(err(
+                let refusal = err(
                     "KS_GRANT",
                     at,
                     "A library must have every host delegation required by the called package",
-                ));
+                );
+                return Err(caller.lacks(target, refusal));
             }
         }
         Ok(())
@@ -3376,7 +3377,7 @@ impl Context<'_> {
                 }
                 for (op, &at) in body.ops.iter().zip(spans) {
                     if reached(op).is_some_and(|id| needing.contains(&id)) {
-                        return Err(in_module(caller, right.refused(at)));
+                        return Err(in_module(caller, right.refused(caller, at)));
                     }
                 }
             }
@@ -3397,7 +3398,7 @@ impl Context<'_> {
         }
         let bodies = self.bodies(sources);
         let mut implementations: HashMap<usize, Vec<usize>> = HashMap::new();
-        let mut invocations = BTreeMap::new();
+        let mut invocations = maps::BTreeMap::new();
         for &(module, body, spans) in &bodies {
             for (&op, &at) in body.ops.iter().zip(spans) {
                 match op {
@@ -3438,7 +3439,7 @@ impl Context<'_> {
                 let invoker = &self.modules[caller];
                 for (right, needing) in RIGHTS.iter().zip(needed) {
                     if needing.contains(&id) && !(right.held)(invoker) {
-                        return Err(in_module(invoker, right.refused(at)));
+                        return Err(in_module(invoker, right.refused(invoker, at)));
                     }
                 }
                 // Non-root libraries have already checked their callees
@@ -3476,6 +3477,7 @@ impl Context<'_> {
 /// Calls of a reviewed adapter that need a right of their own.
 #[cfg(feature = "host")]
 struct Right {
+    name: &'static str,
     calls: &'static [&'static str],
     held: fn(&Module) -> bool,
     refused: &'static str,
@@ -3485,6 +3487,7 @@ struct Right {
 const RIGHTS: [Right; 4] = [
     // A question in somebody else's name could be for a password.
     Right {
+        name: "ask",
         calls: &["hostAsk", "hostAskHidden"],
         held: |module| module.grants.asks(),
         refused: "Only the application may ask the person who runs it. Its manifest can allow a package to",
@@ -3492,17 +3495,20 @@ const RIGHTS: [Right; 4] = [
     // Whoever may answer requests could send a visitor any file that the
     // program reads, so choosing one is not part of that.
     Right {
+        name: "read",
         calls: &["hostStat"],
         held: |module| module.grants.reads(),
         refused: "Only the application may choose a file. Its manifest can allow a package to read",
     },
     // Nor is keeping what a visitor or another server sent.
     Right {
+        name: "write",
         calls: &["hostBodySave", "hostServiceSave"],
         held: |module| module.may_write(),
         refused: "Only the application may save a file. Its manifest can allow a package to write",
     },
     Right {
+        name: "edit",
         calls: &["hostServiceReplace"],
         held: |module| module.may_edit(),
         refused: "Only the application may replace a file. Its manifest can allow a package to edit",
@@ -3515,8 +3521,31 @@ pub(super) type Needed = [HashSet<usize>; RIGHTS.len()];
 
 #[cfg(feature = "host")]
 impl Right {
-    fn refused(&self, at: Span) -> Value {
-        err("KS_GRANT", at, self.refused)
+    fn refused(&self, caller: &Module, at: Span) -> Value {
+        let mut refusal = err("KS_GRANT", at, self.refused);
+        match self.name {
+            // The declaration has a field for these, which gives nothing else.
+            "write" | "edit" => caller.wants(&mut refusal, vec![], &[(self.name, true)]),
+            name => caller.wants(&mut refusal, vec![name.into()], &[]),
+        }
+        refusal
+    }
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn a_refused_right_says_what_to_add_to_the_manifest() {
+    let module = crate::modules::memory_source("", false).unwrap();
+    for right in &RIGHTS {
+        let refusal = right.refused(&module, Span::default());
+        assert_eq!(refusal["needs"], json!([right.name]));
+        // Saving through an adapter must not suggest the raw file operations.
+        let allow = match right.name {
+            "write" => json!({"write": true}),
+            "edit" => json!({"edit": true}),
+            name => json!({"host": [name]}),
+        };
+        assert_eq!(refusal["allow"], allow);
     }
 }
 

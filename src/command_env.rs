@@ -259,7 +259,19 @@ impl Files {
     /// Marks the folder as in use, so another run's `sweep` leaves it.
     pub(crate) fn touch(&self) {
         if let Some(dir) = &self.dir {
-            let _ = fs::File::open(dir).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+            let mut open = fs::OpenOptions::new();
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                // Windows opens a folder only when asked for one
+                // (FILE_FLAG_BACKUP_SEMANTICS), here to change its times
+                // (FILE_WRITE_ATTRIBUTES).
+                open.access_mode(0x100).custom_flags(0x0200_0000);
+            }
+            #[cfg(not(windows))]
+            open.read(true);
+            let now = std::time::SystemTime::now();
+            let _ = open.open(dir).and_then(|f| f.set_modified(now));
         }
     }
 
@@ -489,7 +501,7 @@ pub(crate) fn expand(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use crate::json::json;
 
     fn expand(
         request: &Value,

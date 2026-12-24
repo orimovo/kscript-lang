@@ -215,8 +215,11 @@ struct Host {
     socket_per_ip: Option<u64>,
     // Names granted with --read-env. Values are never stored.
     env: Vec<String>,
-    #[cfg(feature = "ide")]
+    #[cfg(any(feature = "ide", feature = "testing"))]
     pending: Option<(TcpStream, std::net::SocketAddr)>,
+    // A test hands over each connection in `pending`. It never listens.
+    #[cfg(feature = "testing")]
+    private: bool,
     stream: Option<Connection>,
     sockets: crate::sockets::Sockets,
     // The socket whose event this request runs, held back from other workers.
@@ -498,6 +501,9 @@ fn worker<T, E>(
         }
         // Say once that it waits, not at every try.
         let told = std::mem::replace(&mut waiting, !handled) && !handled;
+        // The report of the test says it.
+        #[cfg(feature = "testing")]
+        let told = told || HOST.with_borrow(|host| host.private);
         if let Err(error) = result
             && !told
             && error_code(&error) != STOPPED
@@ -509,6 +515,45 @@ fn worker<T, E>(
 
 pub fn configure(flags: &[String]) -> Result<(), String> {
     configure_host(flags, false)
+}
+
+/// The rights a person gives to the tests of one file. Nobody is there to ask.
+#[cfg(feature = "testing")]
+pub fn configure_test(flags: &[String]) -> Result<(), String> {
+    configure_host(flags, false)?;
+    HOST.with_borrow_mut(|host| host.ask = false);
+    Ok(())
+}
+
+/// Runs a program for each connection that `next` hands over, as `run` does
+/// for those it accepts. The outer error is a right that cannot be given.
+#[cfg(feature = "testing")]
+pub(crate) fn asked<E>(
+    flags: &[String],
+    next: impl Fn() -> Option<TcpStream>,
+    execute: impl Fn() -> Result<(), E>,
+    error_code: fn(&E) -> &str,
+) -> Result<Result<(), E>, String> {
+    configure_test(flags)?;
+    HOST.with_borrow_mut(|host| {
+        host.serve = true;
+        host.private = true;
+        host.listen = Some(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0));
+    });
+    let execute = || {
+        let Some(stream) = next() else {
+            return Ok(());
+        };
+        if let Ok(peer) = stream.peer_addr() {
+            HOST.with_borrow_mut(|host| host.pending = Some((stream, peer)));
+        }
+        execute()
+    };
+    let result = worker(execute, error_code);
+    // The helpers keep a service of their own, with the data of this app.
+    crate::ahead::close();
+    HOST.set(Host::default());
+    Ok(result)
 }
 
 // The serve subcommand, or a plain run of an entry whose locked manifest
@@ -804,6 +849,8 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         | "hostPrintError" => 1,
         "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => 2,
         "hostClock" | "hostTerminal" => 0,
+        #[cfg(feature = "testing")]
+        crate::test_app::CALL => 1,
         _ => return Err(DENIED.into()),
     };
     let start = stack.len().checked_sub(count).ok_or("KS_STACK")?;
@@ -814,6 +861,13 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     }
     if let ("hostAsk" | "hostAskHidden", [Val::Str(question)]) = (name, args.as_slice()) {
         return ask(question, name == "hostAskHidden").map_err(str::to_owned);
+    }
+    #[cfg(feature = "testing")]
+    if name == crate::test_app::CALL {
+        return match args.as_slice() {
+            [Val::Str(request)] => crate::test_app::answer(request),
+            _ => Err("KS_TYPE".into()),
+        };
     }
     // Before the first receive, all workers must follow the same startup path.
     // In particular do not duplicate an effect for every idle worker.
@@ -1474,6 +1528,10 @@ impl Host {
 
     fn listener(&mut self) -> Checked<&TcpListener> {
         let addr = self.listen.ok_or(DENIED)?;
+        #[cfg(feature = "testing")]
+        if self.private {
+            return Err(DENIED);
+        }
         let serve = self.serve;
         self.listener
             .get_or_insert_with(Arc::default)
@@ -1510,11 +1568,11 @@ impl Host {
         if delimiter.len() > FRAME {
             return Err(LIMIT);
         }
+        #[cfg(any(feature = "ide", feature = "testing"))]
+        if let Some((stream, peer)) = self.pending.take() {
+            return self.admit(stream, peer, addr, delimiter, deadline, false);
+        }
         let serve = self.serve;
-        #[cfg(feature = "ide")]
-        let pending = self.pending.take();
-        #[cfg(not(feature = "ide"))]
-        let pending = None;
         let sockets = self.sockets.clone();
         let start = self.start.take();
         let listener = self.listener()?;
@@ -1522,9 +1580,7 @@ impl Host {
             start.arrive();
         }
         // Do not charge idle time to a client.
-        let (stream, peer) = if let Some(pair) = pending {
-            pair
-        } else if serve {
+        let (stream, peer) = if serve {
             sockets.attach(listener, addr.ip().is_loopback(), delimiter)?;
             loop {
                 if let Some(crate::sockets::Next::Http(ready)) = sockets.next(TIMEOUT, false) {
@@ -1598,6 +1654,11 @@ impl Host {
             return Err("KS_STREAM");
         }
         self.release();
+        #[cfg(any(feature = "ide", feature = "testing"))]
+        if let Some((stream, peer)) = self.pending.take() {
+            let head = self.admit(stream, peer, addr, "\r\n\r\n", deadline, true)?;
+            return Ok(crate::sockets::http(head));
+        }
         let serve = self.serve;
         if serve {
             // The host accepts and reads requests, so this worker waits on

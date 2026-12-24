@@ -4,12 +4,13 @@ use super::{
     analysis::{Analysis, Span, Symbol},
     offset,
 };
+use crate::json::json;
 use crate::{
     compiler, domain, frontend,
     syntax::{self, S},
     values::{FIELDS, MAX_BYTES, TYPES},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 fn entry(name: &str, signature: &str, description: &str) -> Value {
@@ -216,8 +217,8 @@ impl Analysis<'_> {
     pub fn block_signature(&self, server: &super::Server, uri: &str, at: usize) -> Option<Value> {
         let (_, tokens) = syntax::cursor(&self.source[..at])?;
         let call = active_call(&tokens)?;
-        let params = crate::editor::block_parameters(self.source, at, &tokens, |tree| {
-            let graph = server.graph(uri, uri, self.source, tree)?;
+        let params = crate::editor::block_parameters(self.source, at, &tokens, |tree, names| {
+            let graph = server.open_graph(uri, uri, self.source, tree, names)?;
             compiler::signatures(&graph).ok()?;
             Some(graph)
         })?;
@@ -522,6 +523,8 @@ impl Analysis<'_> {
         let mut items = Vec::new();
         let mut budget = 120_000usize;
         let mut original = std::mem::take(&mut data["items"]);
+        // What a bundle offers here, which no other entry of the reply holds.
+        let libraries = data.as_object_mut().and_then(|data| data.remove("members"));
         let suffix = if self.source[at..]
             .trim_start_matches(word)
             .trim_start()
@@ -579,7 +582,13 @@ impl Analysis<'_> {
             let label = v.as_str().unwrap();
             let name = label.trim_end_matches("()").trim_end_matches(": ");
             let mut detail = rich_item(label, "parameter", name, "");
-            if let Some((recv, op)) = &member {
+            let library = libraries.as_ref().and_then(Value::as_array);
+            if let Some(library) = library.and_then(|all| all.iter().find(|m| m["name"] == name)) {
+                let text = |key: &str| library[key].as_str().unwrap_or_default();
+                let version = library["version"].as_str().unwrap_or("not installed");
+                let package = format!("{} {version}", text("package"));
+                detail = rich_item(label, "module", &package, text("documentation"));
+            } else if let Some((recv, op)) = &member {
                 let category = if *op == "." { "property" } else { "method" };
                 let key = format!("{recv}{op}{name}");
                 if *op == "."

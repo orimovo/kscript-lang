@@ -73,9 +73,23 @@ fn host_mask(ip: IpAddr, prefix: u8) -> u128 {
 fn inside(ip: IpAddr, network: IpAddr, prefix: u8) -> bool {
     width(ip) == width(network) && bits(ip) & !host_mask(network, prefix) == bits(network)
 }
-fn loopback(ip: IpAddr) -> bool {
+/// Whether a connection to this address stays on this machine or a network of
+/// its own. An IPv4 address written as IPv6 reaches the IPv4 one, and `0.0.0.0`
+/// and `::` reach this machine.
+fn private(ip: IpAddr) -> bool {
+    let ip = ip.to_canonical();
     ip.is_loopback()
-        || matches!(ip,IpAddr::V6(a) if a.to_ipv4_mapped().is_some_and(|v|v.is_loopback()))
+        || ip.is_unspecified()
+        || match ip {
+            IpAddr::V4(v) => {
+                v.is_private() || v.is_link_local() || matches!(v.octets(), [100, 64..=127, _, _])
+            }
+            IpAddr::V6(v) => {
+                v.is_unique_local()
+                    || v.is_unicast_link_local()
+                    || v.segments()[0] & 0xffc0 == 0xfec0
+            }
+        }
 }
 
 impl fmt::Display for Domain {
@@ -198,22 +212,8 @@ impl Domain {
     pub fn field(&self, name: &str) -> ValueResult {
         Ok(match (self, name) {
             (Ip(a), "version") => Int(if a.is_ipv4() { 4 } else { 6 }),
-            (Ip(a), "isLoopback") => Bool(loopback(*a)),
-            (Ip(a), "isPrivate") => Bool(
-                loopback(*a)
-                    || match a {
-                        IpAddr::V4(v) => {
-                            v.is_private()
-                                || v.is_link_local()
-                                || matches!(v.octets(), [100, 64..=127, _, _])
-                        }
-                        IpAddr::V6(v) => {
-                            v.is_unique_local()
-                                || v.is_unicast_link_local()
-                                || v.segments()[0] & 0xffc0 == 0xfec0
-                        }
-                    },
-            ),
+            (Ip(a), "isLoopback") => Bool(a.to_canonical().is_loopback()),
+            (Ip(a), "isPrivate") => Bool(private(*a)),
             (Cidr(net, _), "network") => Native(Ip(*net)),
             (Cidr(net, n), "last") => Native(Ip(address(*net, bits(*net) | host_mask(*net, *n))?)),
             (Cidr(_, n), "prefix") => Int((*n).into()),

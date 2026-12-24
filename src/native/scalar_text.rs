@@ -1,8 +1,8 @@
 // Lower a bounded, straight-line range body to borrowed string slices and
 // checked integers. No slice can escape an iteration. A failed guard abandons
 // the iteration so the ordinary instructions keep the exact error location.
+use crate::maps::{BTreeMap, BTreeSet};
 use crate::vm::{Op, Program};
-use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -275,7 +275,7 @@ pub(super) fn emit(
                 text = true;
                 (Kind::Text, format!("v{i}.trim_start_matches('@')"))
             }
-            Binary(k)
+            Binary(k) | Compare(k)
                 if matches!(name(k), "==" | "!=" | "===" | "!==")
                     && stack.ends_with(&[Kind::Text, Kind::Text]) =>
             {

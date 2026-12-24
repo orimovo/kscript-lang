@@ -1,8 +1,8 @@
 //! Checked at binding time. These are permissions to generate specific host
 //! operations, never paths, connections or runtime authority.
 use super::{Result, manifest_error};
+use crate::maps::BTreeSet;
 use serde_json::Value;
-use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Grants {
@@ -80,6 +80,13 @@ impl Grants {
         self.bits != 0 || !self.env.is_empty()
     }
 
+    /// The rights of `called` that these lack.
+    pub(super) fn lacking(&self, called: &Self) -> Vec<String> {
+        let own = self.names();
+        let names = called.names().into_iter();
+        names.filter(|n| !own.contains(n)).collect()
+    }
+
     pub(crate) fn covers(&self, called: &Self) -> bool {
         self.bits & called.bits == called.bits && called.env.is_subset(&self.env)
     }
@@ -92,24 +99,40 @@ impl Grants {
         self.env.contains(name)
     }
 
-    pub(crate) fn allows(&self, primitive: &str) -> bool {
+    /// The rights a host operation needs, all of them.
+    fn rights(primitive: &str) -> &'static [&'static str] {
         match primitive {
-            "hostRead" | "hostReadBytes" | "hostStat" | "hostList" => self.has("read"),
-            "hostWrite" | "hostCreateFolder" => self.has("write"),
+            "hostRead" | "hostReadBytes" | "hostStat" | "hostList" => &["read"],
+            "hostWrite" | "hostCreateFolder" => &["write"],
             // What it creates is a copy of what it reads.
-            "hostCopy" => self.has("read") && self.has("write"),
-            "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => self.has("edit"),
-            "hostAsk" | "hostAskHidden" => self.has("ask"),
-            "hostExchange" | "hostRedisRead" => self.has("connect"),
-            "hostReceive" | "hostReceiveBytes" | "hostSend" | "hostSocket" => self.has("listen"),
-            "hostProcess" => self.has("exec"),
+            "hostCopy" => &["read", "write"],
+            "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => &["edit"],
+            "hostAsk" | "hostAskHidden" => &["ask"],
+            "hostExchange" | "hostRedisRead" => &["connect"],
+            "hostReceive" | "hostReceiveBytes" | "hostSend" | "hostSocket" => &["listen"],
+            "hostProcess" => &["exec"],
             // `RIGHTS` asks more of who calls the last two.
             "hostService" | "hostServiceRead" | "hostServiceBytes" | "hostServiceSave"
-            | "hostServiceReplace" => self.has("service"),
-            "hostClock" => self.has("clock"),
+            | "hostServiceReplace" => &["service"],
+            "hostClock" => &["clock"],
+            _ => &[],
+        }
+    }
+
+    /// The rights that a host operation needs and these lack.
+    pub(crate) fn short(&self, primitive: &str) -> Vec<String> {
+        let rights = Self::rights(primitive).iter();
+        rights
+            .filter(|right| !self.has(right))
+            .map(|right| right.to_string())
+            .collect()
+    }
+
+    pub(crate) fn allows(&self, primitive: &str) -> bool {
+        match primitive {
             "hostEnv" => !self.env.is_empty(),
             "hostByteLength" | "hostTerminal" | "hostPrintError" => self.any(),
-            _ => false,
+            _ => !Self::rights(primitive).is_empty() && self.short(primitive).is_empty(),
         }
     }
 }

@@ -72,9 +72,9 @@ fn a_run_is_told_when_the_process_holds_too_much() {
     assert!(left() < 0);
     settle();
     assert!(left() > 0);
-    // Only what it took is gone.
-    let net = start - left();
-    assert_eq!(net, 4096 + 2 * BIG + 32);
+    // Only what it took is gone. glibc rounds the large block up to whole pages.
+    let (net, took) = (start - left(), 4096 + 2 * BIG + 32);
+    assert!((took..took + (1 << 16)).contains(&net), "{net}");
     assert_eq!(held().1, net, "flushed");
     drop((small, large));
     ceiling(isize::MAX);

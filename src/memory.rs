@@ -680,16 +680,15 @@ pub fn configure(value: Option<&str>) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// The one flag of a built program without host calls. It ignores the rest.
+/// The one option of a built program without host calls. It ignores the rest.
 #[allow(dead_code)]
-pub fn arguments() -> Result<(), &'static str> {
-    let mut args = std::env::args_os().skip(1).peekable();
-    args.next_if(|flag| flag == "--gc-stats");
-    if args.next().is_none_or(|flag| flag != "--memory") {
+pub fn arguments(options: &[String]) -> Result<(), &'static str> {
+    let mut options = options.iter().peekable();
+    options.next_if(|flag| *flag == "--gc-stats");
+    if options.next().is_none_or(|flag| flag != "--memory") {
         return Ok(());
     }
-    let value = args.next().and_then(|v| v.into_string().ok());
-    configure(Some(value.as_deref().unwrap_or_default()))
+    configure(Some(options.next().map_or("", String::as_str)))
 }
 
 /// How many of `wanted` workers the budget has room for, each with a program

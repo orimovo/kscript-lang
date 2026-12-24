@@ -603,7 +603,7 @@ impl Context<'_> {
 
 fn signature_rule(params: Vec<String>, result: String, sealed: bool, name: String) -> Rule {
     let params = params.into_iter().enumerate();
-    let mut fields = ordered(params.map(|(i, kind)| (i.to_string(), kind)));
+    let mut fields = crate::values::ordered(params.map(|(i, kind)| (i.to_string(), kind)));
     fields.insert(crate::refinement::RESULT.into(), result);
     Rule {
         base: FUNCTION,

@@ -1,11 +1,12 @@
 //! Offline developer guides. Read only the checked application's graph, never
 //! templates, project commands, comments, bodies or literals as instructions.
+use crate::json::json;
 use crate::{
     Result, compiler, entry, help, make,
     modules::{self, Module},
     syntax::{self, S},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
@@ -209,7 +210,16 @@ fn indexes(root: &Path, graph: &[Module]) -> Result<(String, String)> {
             if let S::Import { path, alias, .. } = &stmt.kind
                 && !path.starts_with('.')
             {
-                names.insert(module.imports[alias], path);
+                names.insert(module.imports[alias], path.as_str());
+            }
+        }
+        // A member of a bundle is no import statement.
+        for (alias, &id) in &module.imports {
+            if let Some((bundle, member)) = alias.rsplit_once('.')
+                && let Some(&owner) = module.imports.get(bundle)
+                && let Some(member) = graph[owner].member(member)
+            {
+                names.insert(id, &member.id);
             }
         }
     }
@@ -239,7 +249,7 @@ fn indexes(root: &Path, graph: &[Module]) -> Result<(String, String)> {
         if app.contains(&id) {
             for (alias, target) in &module.imports {
                 let name = match names.get(target) {
-                    Some(name) => (*name).clone(),
+                    Some(name) => (*name).to_owned(),
                     None => relative(root, &graph[*target].path)?,
                 };
                 write!(output, "- Imports `{name}`").unwrap();
@@ -251,6 +261,9 @@ fn indexes(root: &Path, graph: &[Module]) -> Result<(String, String)> {
                 }
                 writeln!(output).unwrap();
             }
+        }
+        for member in &module.members {
+            writeln!(output, "- Member `{}` is `{}`", member.name, member.id).unwrap();
         }
         for (i, stmt) in module.stmts.iter().enumerate() {
             if let Some(text) = signature(&module.stmts, &stmt.kind, id == 0) {
@@ -456,13 +469,18 @@ pub(crate) fn run(args: &[String], dev: bool, json_mode: bool, human: bool) -> R
         crate::diagnostic("KS_ENTRY", "No application entry found for agent guides.")
     })?;
     let graph = modules::load(Path::new(&entry), dev)?;
-    modules::lock(&graph, false, false)?;
+    modules::verify(
+        &graph,
+        false,
+        modules::Mode::Locked,
+        modules::Demand::Rights,
+    )?;
     if crate::host_call(&graph[0]) {
         crate::frontend::parse(&graph[0].source)?;
     } else {
         compiler::compile(&graph)?;
     }
-    let root = graph[0].path.parent().ok_or_else(conflict)?;
+    let root = &graph[0].project.root;
     let block = section(&relative(root, &graph[0].path)?);
     if option == "--print" {
         if json_mode {

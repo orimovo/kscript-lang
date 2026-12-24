@@ -1,7 +1,8 @@
 //! Explicit developer command. No project manifest, package hook or browser profile.
+use crate::json::json;
 use crate::{Result, catalogue::Catalogue, diagnostic, global_root};
 use rawzip::{CompressionMethod, ZipArchive};
-use serde_json::{Value, json};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -26,6 +27,13 @@ fn invalid() -> Value {
     diagnostic(
         "KS_CHROME_INTEGRITY",
         "Invalid Chrome release or archive. Check your developer catalogue.",
+    )
+}
+
+fn failed() -> Value {
+    diagnostic(
+        "KS_CHROME_DOWNLOAD",
+        "Chrome download failed. Check system curl, network access and the library release.",
     )
 }
 
@@ -75,13 +83,9 @@ impl<'a> Release<'a> {
         })
     }
 
-    fn download(&self) -> Result<Vec<u8>> {
-        let failed = || {
-            diagnostic(
-                "KS_CHROME_DOWNLOAD",
-                "Chrome download failed. Check system curl, network access and the library release.",
-            )
-        };
+    /// The system's own curl with nothing of the caller's environment, held to
+    /// HTTPS through every redirect.
+    fn request(&self) -> Result<Command> {
         #[cfg(unix)]
         let mut curl = Command::new("/usr/bin/curl");
         #[cfg(windows)]
@@ -94,10 +98,15 @@ impl<'a> Release<'a> {
             cmd.current_dir(&root);
             cmd
         };
-        let mut child = curl.env_clear().args(["-q", "-fsL", "--proto", "=https", "--proto-redir", "=https",
+        curl.env_clear().args(["-q", "-fsL", "--proto", "=https", "--proto-redir", "=https",
             "--max-redirs", "5", "--max-time", "60", "--max-filesize", &self.size.to_string()])
             .arg(format!("https://github.com/orimovo/kscript-libraries/releases/download/{}/library-chrome.zip", self.tag))
-            .stdin(Stdio::null()).stdout(Stdio::piped()).spawn().map_err(|_| failed())?;
+            .stdin(Stdio::null()).stdout(Stdio::piped());
+        Ok(curl)
+    }
+
+    fn download(&self) -> Result<Vec<u8>> {
+        let mut child = self.request()?.spawn().map_err(|_| failed())?;
         let mut bytes = Vec::new();
         let read = child
             .stdout
@@ -284,6 +293,37 @@ mod tests {
             assert!(Release::pin(Some(&asset)).is_err());
             asset[field] = previous;
         }
+    }
+
+    /// `tests/downloads.rs` holds the installers to the same.
+    #[cfg(unix)]
+    #[test]
+    fn never_leaves_https_on_the_way_to_the_file() {
+        let root = std::env::temp_dir().join(format!("kscript-chrome-get-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("library-chrome.zip"), "archive").unwrap();
+        let request = Release::pin(None).unwrap().request().unwrap();
+        let words = std::iter::once(request.get_program()).chain(request.get_args());
+        let words: Vec<_> = words.map(|word| word.to_str().unwrap()).collect();
+        let run = |downgrade: bool| -> Value {
+            let plan = json!({"command":words, "folder":root, "env":{}, "downgrade":downgrade});
+            let output = Command::new("python3")
+                .args([
+                    "-B",
+                    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/releases.py"),
+                ])
+                .arg(plan.to_string())
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            serde_json::from_slice(&output.stdout).unwrap()
+        };
+        let (direct, plain) = (run(false), run(true));
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(direct["output"], "archive", "{direct}");
+        assert_eq!(direct["http"], json!([]), "{direct}");
+        assert_ne!(plain["code"], 0, "{plain}");
+        assert_eq!(plain["http"], json!([]), "{plain}");
     }
 
     #[test]

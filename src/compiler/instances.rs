@@ -422,7 +422,7 @@ impl<'a> Context<'a> {
     /// Build the rules of instances interned while the context was made.
     pub(super) fn finish_instances(&mut self) -> Result<()> {
         let mut pending = std::mem::take(&mut self.pending);
-        pending.sort_unstable();
+        maps::sort(&mut pending);
         for id in pending {
             let rule = self
                 .instance_rule(id)

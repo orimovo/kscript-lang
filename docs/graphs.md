@@ -13,7 +13,7 @@ A `graph` block has one node or edge per line. `--` is a two-way edge and `->` i
 ````kscript
 import "kscript/graph" as graph
 
-let roads: graph.Graph = ```graph
+let roads = ```graph
 London -- Oxford (57)
 Oxford -- Bath (70)
 London -- Reading (40)

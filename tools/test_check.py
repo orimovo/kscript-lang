@@ -3,7 +3,7 @@ from pathlib import Path
 import unittest
 
 from check import (check_catalogue_pins, check_doc, check_feature_tests, check_gate_names, check_rust_cache,
-                   check_shared_tests, check_suggestions, check_test_modules, check_test_filters)
+                   check_shared_tests, check_suggestions, check_test_modules, check_test_filters, check_workspace_tests)
 
 
 class MarkdownChecks(unittest.TestCase):
@@ -67,6 +67,25 @@ class FeatureTestChecks(unittest.TestCase):
                     check_feature_tests(workflow)
 
 
+class WorkspaceTestChecks(unittest.TestCase):
+    def test_every_crate_with_tests_has_a_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest, workflow = root / "Cargo.toml", root / "tests.yml"
+            manifest.write_text('[workspace]\nmembers = ["plain", "tested"]\n', encoding="utf-8")
+            for crate, source in (("plain", "fn a() {}"), ("tested", "#[test]\nfn a() {}")):
+                (root / crate / "src").mkdir(parents=True)
+                (root / crate / "Cargo.toml").write_text(f'[package]\nname = "x-{crate}"\n', encoding="utf-8")
+                (root / crate / "src/lib.rs").write_text(source, encoding="utf-8")
+            step = "      - run: cargo nextest run --locked"
+            workflow.write_text(step + " -p x-tested\n", encoding="utf-8")
+            check_workspace_tests(manifest, workflow)
+            for broken in ("", " -p x-tested -E 'test(a)'", " -p x-tested-too", " -p x-plain"):
+                workflow.write_text(step + broken + "\n", encoding="utf-8")
+                with self.subTest(broken), self.assertRaises(ValueError):
+                    check_workspace_tests(manifest, workflow)
+
+
 class SharedTestChecks(unittest.TestCase):
     CALL = "jobs:\n  tests:\n    uses: ./.github/workflows/tests.yml\n    with:\n      shards: {}\n      of: {}\n"
 
@@ -109,6 +128,15 @@ class GateNameChecks(unittest.TestCase):
                 branch.write_text(broken, encoding="utf-8")
                 with self.subTest(broken), self.assertRaises(ValueError):
                     check_gate_names(Path(tmp))
+            # Written so that the job is not two spaces in, or its name not after a plain `name:`.
+            for broken in ("jobs:\n    ci-ok:\n        if: always()\n", "jobs: {ci-ok: {runs-on: x}}\n",
+                           other.replace("name: quick", '"name": ci-ok'), other.replace("quick", "CI-OK"),
+                           other.replace("name: quick", '"name": ${{ inputs.name }}'), "jobs:\n\ttests:\n"):
+                branch.write_text(broken, encoding="utf-8")
+                with self.subTest(broken), self.assertRaises(ValueError):
+                    check_gate_names(Path(tmp))
+            branch.write_text("# as ci-ok does\n" + other + "    steps: [] # not ci-ok\n", encoding="utf-8")
+            check_gate_names(Path(tmp))
             branch.write_text(other, encoding="utf-8")
             hidden = Path(tmp) / "more.yaml"
             hidden.write_text(gate, encoding="utf-8")

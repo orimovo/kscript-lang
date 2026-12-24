@@ -1210,9 +1210,54 @@ impl Val {
     }
 
     pub fn binary(self, op: &str, right: Self) -> ValueResult {
-        // A hidden value answers only `??` and a test for `null`.
+        match Part::of(op) {
+            Part::Equality => self.equality(op, right),
+            Part::Order => self.order(op, right),
+            Part::Member => self.member(op, right),
+            Part::Arithmetic => self.arithmetic(op, right),
+        }
+    }
+
+    /// Most operators take no hidden value.
+    fn open(&self, right: &Self) -> Result<(), String> {
+        match (self, right) {
+            (Hidden(_), _) | (_, Hidden(_)) => Err(SECRET.into()),
+            _ => Ok(()),
+        }
+    }
+
+    /// A hidden value answers only `??` and a test for `null`.
+    pub fn equality(self, op: &str, right: Self) -> ValueResult {
+        if self != Null && right != Null && (self.holds_hidden() || right.holds_hidden()) {
+            return Err(SECRET.into());
+        }
+        let eq = if op.len() == 3 {
+            self == right
+        } else {
+            self.equals(&right)
+        };
+        Ok(Bool(eq != op.starts_with('!')))
+    }
+
+    pub fn order(self, op: &str, right: Self) -> ValueResult {
+        self.open(&right)?;
+        let cmp = self.compare(&right).ok_or("KS_COMPARE")?;
+        Ok(Bool(match op {
+            "<" => cmp.is_lt(),
+            ">" => cmp.is_gt(),
+            "<=" => cmp.is_le(),
+            _ => cmp.is_ge(),
+        }))
+    }
+
+    pub fn member(self, _: &str, right: Self) -> ValueResult {
+        self.open(&right)?;
+        crate::domain::call(right, "contains", &[self])
+    }
+
+    pub fn arithmetic(self, op: &str, right: Self) -> ValueResult {
         match op {
-            "??" => {}
+            "??" => return Ok(if self == Null { right } else { self }),
             // A union arm asks for its member's mark. Source cannot write it.
             "#is" => {
                 return Ok(Bool(matches!(
@@ -1220,36 +1265,9 @@ impl Val {
                     (Map(items), Int(tag)) if i64::from(items.member()) == *tag
                 )));
             }
-            "==" | "!=" | "===" | "!==" => {
-                if self != Null && right != Null && (self.holds_hidden() || right.holds_hidden()) {
-                    return Err(SECRET.into());
-                }
-            }
-            _ if matches!(self, Hidden(_)) || matches!(right, Hidden(_)) => {
-                return Err(SECRET.into());
-            }
-            _ => {}
+            _ => self.open(&right)?,
         }
         match op {
-            "==" | "!=" | "===" | "!==" => {
-                let eq = if op.len() == 3 {
-                    self == right
-                } else {
-                    self.equals(&right)
-                };
-                return Ok(Bool(eq != op.starts_with('!')));
-            }
-            "<" | ">" | "<=" | ">=" => {
-                let cmp = self.compare(&right).ok_or("KS_COMPARE")?;
-                return Ok(Bool(match op {
-                    "<" => cmp.is_lt(),
-                    ">" => cmp.is_gt(),
-                    "<=" => cmp.is_le(),
-                    _ => cmp.is_ge(),
-                }));
-            }
-            "??" => return Ok(if self == Null { right } else { self }),
-            "in" => return crate::domain::call(right, "contains", &[self]),
             // Text never converts a number implicitly. Use interpolation.
             "+" if matches!(
                 (&self, &right),
@@ -1299,12 +1317,12 @@ impl Val {
                 .checked_pow(b.try_into().map_err(|_| OVERFLOW)?)
                 .ok_or(OVERFLOW)?)),
             (a @ (Int(_) | Float(_)), _, b @ (Int(_) | Float(_))) => {
-                let Float(a) = a.coerce("float")? else {
-                    unreachable!()
+                let number = |v| match v {
+                    Int(n) => n as f64,
+                    Float(n) => n,
+                    _ => unreachable!(),
                 };
-                let Float(b) = b.coerce("float")? else {
-                    unreachable!()
-                };
+                let (a, b) = (number(a), number(b));
                 finite(match op {
                     "/" | "%" if b == 0.0 => return Err(ZERO.into()),
                     "+" => a + b,
@@ -1323,18 +1341,18 @@ impl Val {
                 match op {
                     "+" => Ok(Money(c, a.checked_add(b).ok_or(OVERFLOW)?)),
                     "-" => Ok(Money(c, a.checked_sub(b).ok_or(OVERFLOW)?)),
-                    "/" => Int(a).binary("/", Int(b)),
+                    "/" => Int(a).arithmetic("/", Int(b)),
                     _ => Err("KS_OPERATOR".into()),
                 }
             }
-            (Duration(a), "/", Duration(b)) => Int(a).binary("/", Int(b)),
+            (Duration(a), "/", Duration(b)) => Int(a).arithmetic("/", Int(b)),
             (Duration(a), "+" | "-" | "%", Duration(b)) => {
-                let Int(n) = Int(a).binary(op, Int(b))? else {
+                let Int(n) = Int(a).arithmetic(op, Int(b))? else {
                     unreachable!()
                 };
                 Ok(Duration(n))
             }
-            (f @ (Int(_) | Float(_)), "*", v @ (Money(..) | Duration(_))) => v.binary("*", f),
+            (f @ (Int(_) | Float(_)), "*", v @ (Money(..) | Duration(_))) => v.arithmetic("*", f),
             (v @ (Money(..) | Duration(_)), "*" | "/", f @ (Int(_) | Float(_))) => {
                 let (mut n, mut d) = decimal(f.text().trim_start_matches('-'))?;
                 if matches!(f,Int(x) if x<0) || matches!(f,Float(x) if x<0.0) {
@@ -1568,7 +1586,7 @@ impl Val {
                     .collect(),
             ))),
             (v, "add" | "subtract", [other]) if v.ty() == other.ty() => {
-                v.binary(if name == "add" { "+" } else { "-" }, other.clone())
+                v.arithmetic(if name == "add" { "+" } else { "-" }, other.clone())
             }
             _ => Err("KS_ARGUMENT".into()),
         }
@@ -1737,6 +1755,26 @@ fn update_map(
     Ok(true)
 }
 
+/// The parts of `Val::binary`. Generated Rust calls the one it needs, so a
+/// program that compares two numbers does not carry every method.
+pub enum Part {
+    Equality,
+    Order,
+    Member,
+    Arithmetic,
+}
+
+impl Part {
+    pub fn of(op: &str) -> Self {
+        match op {
+            "==" | "!=" | "===" | "!==" => Self::Equality,
+            "<" | ">" | "<=" | ">=" => Self::Order,
+            "in" => Self::Member,
+            _ => Self::Arithmetic,
+        }
+    }
+}
+
 // Method results use the same caps as literals, ranges and interpolation.
 // Stop expanding before consuming the rest of an oversized iterator.
 /// Build a map by insertion. `collect` first sorts a temporary list, and each
@@ -1747,6 +1785,13 @@ pub fn ordered<K: Ord, V>(items: impl IntoIterator<Item = (K, V)>) -> BTreeMap<K
         map.insert(key, value);
     }
     map
+}
+
+/// A set built by insertion, for the same reason.
+pub fn distinct<T: Ord>(items: impl IntoIterator<Item = T>) -> BTreeSet<T> {
+    let mut set = BTreeSet::new();
+    set.extend(items);
+    set
 }
 
 fn list(items: impl Iterator<Item = Val>) -> ValueResult {
@@ -2023,7 +2068,7 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
                         .all(|&b| b.is_ascii() && set[b as usize]),
                 ))
             } else {
-                let set: std::collections::BTreeSet<_> = allowed.chars().collect();
+                let set = distinct(allowed.chars());
                 Ok(Bool(s.chars().all(|c| set.contains(&c))))
             }
         }
@@ -2228,10 +2273,16 @@ fn grouped(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
     match name {
         "common" => groups.sort_by_key(|(_, n)| std::cmp::Reverse(*n)),
         "difference" | "intersect" => {
-            let held: BTreeSet<_> = other.iter().filter(|_| ordered).map(key).collect();
-            groups.retain(|(item, _)| {
+            // A group that `other` holds too has its count set to 0, so no
+            // second set is built.
+            for item in other.iter().filter(|_| ordered) {
+                if let Some(&at) = places.get(&key(item)) {
+                    groups[at].1 = 0;
+                }
+            }
+            groups.retain(|(item, n)| {
                 let found = if ordered {
-                    held.contains(&key(item))
+                    *n == 0
                 } else {
                     other.iter().any(|v| v.equals(item))
                 };
@@ -2315,7 +2366,9 @@ fn list_method(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
             let mut iter = xs.iter().cloned();
             let product = name == "product";
             let start = iter.next().unwrap_or(Int(i64::from(product)));
-            iter.try_fold(start, |a, b| a.binary(if product { "*" } else { "+" }, b))
+            iter.try_fold(start, |a, b| {
+                a.arithmetic(if product { "*" } else { "+" }, b)
+            })
         }
         ("average", _) => {
             if xs.is_empty() {
@@ -2449,7 +2502,7 @@ fn map_method(xs: &BTreeMap<String, Val>, name: &str, args: &[Val]) -> ValueResu
         ("keys", _) => list(xs.keys().map(|k| Str(k.as_str().into()))),
         ("values", _) => list(xs.values().cloned()),
         ("entries", _) => list(xs.iter().map(|(k, v)| {
-            Map(Shared::new(BTreeMap::from([
+            Map(Shared::new(ordered([
                 ("key".into(), Str(k.as_str().into())),
                 ("value".into(), v.clone()),
             ])))

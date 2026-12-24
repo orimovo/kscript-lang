@@ -76,6 +76,8 @@ impl Encoder {
                         // Only `run` arms a program, and it writes no image.
                         #[cfg(feature="parallel-exec")]
                         Op::Fork(_) => return None,
+                        // A built program tells its code and place only.
+                        Op::Compare(k) => return put(e, Op::Binary(k)),
                     }
                     (e.0.len() <= LIMIT).then_some(())
                 }

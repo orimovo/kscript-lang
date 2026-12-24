@@ -5,12 +5,13 @@ use super::{
     Document, Server,
     analysis::{Analysis, Span, Symbol, comment},
 };
+use crate::json::json;
 use crate::{
     compiler,
     syntax::{self, E, Expr, S},
     values::TYPES,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
@@ -147,20 +148,13 @@ impl<'a> Analysis<'a> {
             let Some(lt) = written.find('<') else {
                 continue;
             };
-            let at = from + lt + 1;
-            let ty = &written[lt + 1..];
-            if let Some((alias, name)) = ty.split_once('.') {
-                let at = at + alias.len() + 1;
-                self.external.push(super::analysis::External {
-                    span: at..at + name.len(),
-                    name,
-                    alias: Some(alias.into()),
-                    call: false,
-                    scoped: false,
-                });
-            } else {
-                self.type_name(at..at + ty.len(), ty);
+            let mut at = from + lt + 1;
+            let mut path = vec![];
+            for word in written[lt + 1..].split('.') {
+                path.push(at..at + word.len());
+                at += word.len() + 1;
             }
+            self.type_path(&path);
             if self.routing.open.len() >= DEPTH {
                 continue;
             }

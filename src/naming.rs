@@ -4,12 +4,15 @@
 //! syntax-level error instead, since a capitalised `catch` word filters by type.
 //! External spellings keep their form: import aliases, map keys, record and
 //! interface fields, named arguments and library block hooks.
+use crate::json::json;
+#[cfg(feature = "lsp")]
+use crate::maps::BTreeSet;
+use crate::maps::HashSet;
 use crate::{
     modules::Module,
     syntax::{Arg, Child, E, Expr, Function, S, Stmt},
 };
-use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use serde_json::Value;
 
 const NAMING: &str = "KS_NAMING";
 const CATCH: &str = "KS_CATCH";
@@ -122,8 +125,8 @@ pub fn warnings(graph: &[Module]) -> Vec<Value> {
     let Some(entry) = graph.first() else {
         return vec![];
     };
-    let mut errors = BTreeSet::from(["Type".to_owned()]);
-    let mut types = BTreeSet::new();
+    let mut errors = HashSet::from(["Type".to_owned()]);
+    let mut types = HashSet::new();
     for module in graph {
         for stmt in &module.stmts {
             if let S::Type(decl) = &stmt.kind {
@@ -151,8 +154,8 @@ pub fn warnings(graph: &[Module]) -> Vec<Value> {
     };
     lint.statements(&entry.stmts);
     redundant_types(entry, &mut lint.found);
-    lint.found
-        .sort_by_key(|w| (w["start"].as_u64(), w["end"].as_u64()));
+    let place = |w: &Value| (w["start"].as_u64(), w["end"].as_u64());
+    crate::modules::sort_values(&mut lint.found, &mut |a, b| place(a).cmp(&place(b)));
     // Shared class handlers are copied into every method.
     lint.found.dedup();
     lint.found
@@ -182,8 +185,8 @@ fn redundant_types(module: &Module, found: &mut Vec<Value>) {
             continue;
         }
         let kept = label == "html"
-            && module.imports.contains_key("view")
-            && f.result.as_deref() != Some("view.Html");
+            && crate::modules::word(&module.imports, "view").is_some()
+            && !f.result.as_deref().is_some_and(crate::syntax::view_html);
         let message = if kept {
             "A declared type keeps this html fence as plain text. Remove the type for a view"
         } else {
@@ -265,7 +268,7 @@ pub(crate) fn visit<'a>(stmts: &'a [Stmt], f: &mut dyn FnMut(Item<'a>)) {
                 }
                 visit(a.body.as_deref().unwrap_or_default(), f)
             }
-            S::Return(None) | S::Break | S::Continue | S::Import { .. } => {}
+            S::Return(None) | S::Break | S::Continue | S::Import { .. } | S::Reexport { .. } => {}
         }
     }
 }
@@ -392,8 +395,8 @@ fn pascal(name: &str) -> bool {
 struct Lint<'a> {
     source: &'a str,
     file: String,
-    errors: BTreeSet<String>,
-    types: BTreeSet<String>,
+    errors: HashSet<String>,
+    types: HashSet<String>,
     found: Vec<Value>,
 }
 

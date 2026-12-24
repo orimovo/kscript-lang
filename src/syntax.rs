@@ -1,5 +1,6 @@
 //! KScript syntax. Spans use zero-based byte offsets and exclusive ends.
-use serde_json::{Value, json};
+use crate::json::json;
+use serde_json::Value;
 use std::{fs::File, io::Read, path::Path};
 
 #[path = "syntax/derive.rs"]
@@ -81,6 +82,14 @@ pub enum S {
         alias: String,
         /// The listed names of `import "x" { a, b }`, with their spans.
         names: Vec<(String, usize, usize)>,
+    },
+    /// `export import "owner/name" as member` in the entry file of a library:
+    /// the library's member, with the spans of the path and of the name.
+    Reexport {
+        path: String,
+        member: String,
+        path_at: (usize, usize),
+        at: (usize, usize),
     },
 }
 
@@ -596,7 +605,10 @@ impl Child {
         let E::Name(name) = &target.kind else {
             return None;
         };
-        let mut child = Self::new(name.clone(), stmt.start, stmt.end);
+        // The word of a child is its own, also where a bundle has a member of
+        // that name.
+        let name = name.rsplit('.').next().unwrap_or(name);
+        let mut child = Self::new(name.to_owned(), stmt.start, stmt.end);
         child.modifiers = modifiers;
         child.args = args.clone();
         child.children = nested;
@@ -640,6 +652,13 @@ pub(crate) const ATTRIBUTES: [&str; 7] = [
     "throws",
 ];
 
+/// Whether a type is written as the `Html` of a view library: `view.Html`, or
+/// `web.view.Html` through a bundle.
+pub(crate) fn view_html(ty: &str) -> bool {
+    ty.strip_suffix("view.Html")
+        .is_some_and(|from| from.is_empty() || from.ends_with('.'))
+}
+
 /// The label, body offset and body of a function whose whole body returns one
 /// labelled fence, such as `fn page() => ```html …```. A function that says it
 /// returns `view.Html` may have `let` lines first.
@@ -649,7 +668,7 @@ pub(crate) fn returned_fence(f: &Function) -> Option<(&str, usize, &str)> {
         return None;
     };
     if !first.is_empty()
-        && (f.result.as_deref() != Some("view.Html") || first.iter().any(|s| local(s).is_none()))
+        && (!f.result.as_deref().is_some_and(view_html) || first.iter().any(|s| local(s).is_none()))
     {
         return None;
     }
@@ -2776,6 +2795,7 @@ impl<'a> Parser<'a> {
                 let alias = alias.unwrap_or_else(|| hidden_alias(&path));
                 S::Import { path, alias, names }
             }
+            "export" if self.ahead(1) == "import" => self.reexport()?,
             "export" if self.ahead(1) != "fn" => {
                 self.bump();
                 self.named_scope(true)?
@@ -2825,6 +2845,34 @@ impl<'a> Parser<'a> {
             kind,
             start,
             end: self.end(),
+        })
+    }
+    /// `export import "owner/name" as member`. A relative file is part of the
+    /// library and is exported by its declarations.
+    fn reexport(&mut self) -> Result<S> {
+        self.at += 2;
+        let t = self.bump();
+        let refuse = |start, end| {
+            let message = "Write export import \"owner/name\" as member";
+            diagnostic_at("KS_REEXPORT", message, start, end)
+        };
+        let path = match t.text.starts_with(['\'', '"']).then(|| self.string(t)) {
+            Some(Ok(E::Str(path))) if !path.starts_with('.') => path,
+            _ => return Err(refuse(t.start, t.end)),
+        };
+        if !self.take("as") || !self.peek().word() {
+            return Err(refuse(t.start, t.end));
+        }
+        let at = self.peek();
+        let member = self.name()?;
+        if self.text() == "{" && !self.peek().newline {
+            return Err(refuse(at.start, self.peek().end));
+        }
+        Ok(S::Reexport {
+            path,
+            member,
+            path_at: (t.start, t.end),
+            at: (at.start, at.end),
         })
     }
     /// Splits `xs[i].name` into its binding and keys.
@@ -3028,7 +3076,7 @@ impl<'a> Parser<'a> {
             self.need("{")?;
             let mut members: Vec<(String, Vec<(String, String)>)> = vec![];
             let mut tagged = false;
-            let mut seen = std::collections::HashSet::new();
+            let mut seen = crate::maps::HashSet::new();
             let mut decoded = None;
             let first = self.peek();
             while !matches!(self.text(), "}" | "") {
@@ -3360,8 +3408,9 @@ impl<'a> Parser<'a> {
             let first = self.peek();
             let from = ty.len();
             ty += &self.name()?;
-            // `models.Book.Field` names a block-declared enum in an import.
-            for _ in 0..2 {
+            // `models.Book.Field` names a block-declared enum in an import,
+            // and a bundle's member adds a part of its own.
+            for _ in 0..8 {
                 if self.text() != "." {
                     break;
                 }
@@ -3556,7 +3605,7 @@ impl<'a> Parser<'a> {
             self.need("[")?;
             while self.text() != "]" {
                 let mut path = self.name()?;
-                if self.text() == "." {
+                while self.text() == "." && path.len() < 512 {
                     self.join();
                     path.push('.');
                     path += &self.name()?;
@@ -5169,6 +5218,138 @@ pub(crate) fn closing_brace(source: &str, from: usize) -> Option<usize> {
 /// one outside brackets, strings and comments, so `->`, `=>` and `>=` pass.
 pub(crate) fn closing_angle(source: &str, from: usize) -> Option<usize> {
     Lexer::new(source, from).angle(0).ok().flatten()
+}
+
+/// The dotted names a file's code starts with one of `heads`, such as
+/// `web.html.render`: each part and where it is written. Text and comments
+/// hold none, but the slots of a string or of a view do.
+pub(crate) struct Names<'a> {
+    heads: &'a [&'a str],
+    pub found: Vec<Vec<(&'a str, usize)>>,
+    /// The slots of views, whose blocks no statement of the file holds.
+    pub slots: Vec<(usize, usize)>,
+}
+
+impl<'a> Names<'a> {
+    pub(crate) fn read(source: &'a str, heads: &'a [&'a str]) -> Self {
+        let mut names = Self {
+            heads,
+            found: vec![],
+            slots: vec![],
+        };
+        names.code(source, 0, 0);
+        names
+    }
+
+    fn code(&mut self, source: &'a str, from: usize, level: usize) {
+        if level > LIMIT {
+            return;
+        }
+        let mut lexer = Lexer::new(source, from);
+        let mut chain: Vec<(&'a str, usize)> = vec![];
+        let mut before = "";
+        while let Ok(token) = lexer.next(0) {
+            let text = token.text;
+            if token.comment() {
+                continue;
+            }
+            // A chain grows by `.name`. A name after any other access is a
+            // field of its value.
+            let field = matches!(before, "." | "?." | "->");
+            if !(text == "." && !chain.is_empty()
+                || token.word() && before == "." && !chain.is_empty())
+            {
+                self.keep(std::mem::take(&mut chain));
+            }
+            if text.is_empty() {
+                break;
+            }
+            if token.word() && (!field || !chain.is_empty()) {
+                chain.push((text, token.start));
+            } else if token.route {
+                self.route(text, token.start);
+            } else if text.starts_with('"') {
+                let mut cursor = Lexer::new(source, token.start + 1);
+                while cursor.pos < token.end {
+                    match cursor.advance() {
+                        Some('\\') => cursor.escape(),
+                        Some('{') => {
+                            let from = cursor.pos;
+                            let Ok(close) = cursor.interpolation(0) else {
+                                break;
+                            };
+                            self.code(&source[..close], from, level + 1);
+                        }
+                        _ => {}
+                    }
+                }
+            } else if text.starts_with("```html") || is_markup(text) {
+                self.markup(&source[..token.end], token.start, level + 1);
+            }
+            before = text;
+        }
+        self.keep(chain);
+    }
+
+    fn keep(&mut self, chain: Vec<(&'a str, usize)>) {
+        if chain.len() > 1 && self.heads.contains(&chain[0].0) {
+            self.found.push(chain);
+        }
+    }
+
+    /// The types of `/users/:user<web.models.User>`.
+    fn route(&mut self, text: &'a str, start: usize) {
+        for (at, _) in text.match_indices('<') {
+            let rest = &text[at + 1..];
+            let mut from = start + at + 1;
+            let ty = rest.split('>').next().unwrap_or(rest);
+            let mut chain = vec![];
+            for part in ty.split('.') {
+                chain.push((part, from));
+                from += part.len() + 1;
+            }
+            self.keep(chain);
+        }
+    }
+
+    /// The `{…}` slots and `<k:…>` tags of a view, as the view checker finds
+    /// them.
+    fn markup(&mut self, source: &'a str, mut at: usize, level: usize) {
+        while let Some(found) = source[at..].find(['{', '<', '\\']) {
+            at += found;
+            let rest = &source[at..];
+            // An expression has at most 1 KiB, which also bounds this work.
+            let bounded = |from: usize| {
+                let mut to = source.len().min(from + 1026);
+                while !source.is_char_boundary(to) {
+                    to -= 1;
+                }
+                &source[..to]
+            };
+            let (from, close) = if rest.starts_with("\\{") {
+                at += 2;
+                continue;
+            } else if let Some(comment) = rest.strip_prefix("<!--") {
+                at += comment.find("-->").map_or(rest.len(), |n| n + 7);
+                continue;
+            } else if opens_slot(rest) {
+                (at + 1, closing_brace(bounded(at + 1), at + 1))
+            } else if rest.starts_with("<k:") {
+                (at + 3, closing_angle(bounded(at + 3), at + 3))
+            } else {
+                at += 1;
+                continue;
+            };
+            at = from;
+            if let Some(close) = close {
+                self.code(&source[..close], from, level);
+                if rest.starts_with('{') {
+                    self.slots.push((from, close));
+                }
+                at = close;
+            }
+        }
+    }
 }
 
 /// One expression from `from` to the end of `source`, with `source`'s spans.

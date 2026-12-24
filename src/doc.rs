@@ -2,12 +2,13 @@
 //! checks attribute syntax and drops it, so none of this is linked there.
 //! Everything here re-reads the source text: `///` lines and the closed
 //! attribute set above each declaration, then checks and describes them.
+use crate::json::json;
 use crate::{
     modules::Module,
     naming::{Item, visit},
     syntax::{self, E, S, Stmt, diagnostic_at},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default)]
@@ -569,17 +570,19 @@ fn names(module: &Module) -> BTreeMap<String, Option<&Stmt>> {
 }
 
 fn resolves(path: &str, module: &Module, graph: &[Module]) -> bool {
-    let mut parts = path.split('.');
-    let first = parts.next().unwrap_or("");
-    let rest: Vec<&str> = parts.collect();
-    if let Some(&index) = module.imports.get(first) {
-        let target = &graph[index];
-        return match rest.as_slice() {
-            [] => true,
-            [name, tail @ ..] => resolves_in(name, tail, target),
-        };
+    if module.imports.contains_key(path) {
+        return true;
     }
-    resolves_in(first, &rest, module)
+    let (target, rest) = match module.qualified(path) {
+        Some((index, rest)) => (&graph[index], rest),
+        None => (module, path),
+    };
+    let mut parts = rest.split('.');
+    let first = parts.next().unwrap_or("");
+    let tail: Vec<&str> = parts.collect();
+    // A member that only a comment names is not loaded, so nothing after it
+    // can be looked up.
+    target.member(first).is_some() || resolves_in(first, &tail, target)
 }
 
 fn resolves_in(name: &str, tail: &[&str], module: &Module) -> bool {

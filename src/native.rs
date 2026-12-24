@@ -1,8 +1,9 @@
 // Lower the same checked operations as the VM into ordinary Rust functions.
 // Branches target basic blocks. Program data is emitted only as quoted
 // literals, numeric IDs and compiler-owned instructions.
+use crate::maps::{BTreeSet, distinct};
 use crate::vm::{Op, Program};
-use std::{collections::BTreeSet, fmt::Write};
+use std::fmt::Write;
 mod scalar_text;
 
 pub fn emit(program: &Program) -> crate::Result<String> {
@@ -95,7 +96,7 @@ fn runtime_source(source: &str) -> &str {
     }
 }
 
-// Inverse of `pack` in build.rs: `values`, then the twelve other runtime sources.
+// Inverse of `pack` in build.rs: `values`, then the other runtime sources.
 fn packed_sources() -> Vec<String> {
     let bytes =
         crate::pack_codec::decode(include_bytes!(concat!(env!("OUT_DIR"), "/runtime.pack")))
@@ -123,11 +124,14 @@ fn standalone_runtime_sources_match_the_stripped_files() {
         include_str!("sha256.rs"),
         include_str!("slots.rs"),
         include_str!("memory.rs"),
+        include_str!("words.rs"),
         include_str!("../meter/src/lib.rs"),
+        include_str!("vm/cycle.rs"),
+        include_str!("standalone.in"),
     ]) {
         assert_eq!(*packed, crate::pack_codec::strip(file));
     }
-    assert_eq!(packed.len(), 13);
+    assert_eq!(packed.len(), 16);
 }
 
 /// The operations of service.rs.
@@ -189,9 +193,12 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         sha256,
         slots,
         memory,
+        words,
         meter,
-    ] = <[&str; 13]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
-        .expect("thirteen packed runtime sources");
+        cycle,
+        standalone,
+    ] = <[&str; 16]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
+        .expect("sixteen packed runtime sources");
     // A function nothing calls is not written out. The others keep their
     // numbers, which a failure prints.
     let entered = program.reachable();
@@ -216,6 +223,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         ("refinement", refinement),
         ("values", runtime_source(values)),
         ("runtime", runtime),
+        ("words", words),
     ] {
         writeln!(source, "pub mod {name} {{\n{code}\n}}").unwrap();
     }
@@ -446,17 +454,25 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             runtime_source(include_str!("system.rs"))
         )
         .unwrap();
-        setup = r#"if let Err(code) = system::configure(&std::env::args().skip(1).collect::<Vec<_>>()) { eprintln!("{code}"); std::process::exit(3); }"#;
+        setup = r#"if let Err(code) = system::configure(&options) { eprintln!("{code}"); std::process::exit(3); }"#;
     }
     if setup.is_empty() {
-        writeln!(source, "mod cycle {{\n{}\n}}", include_str!("vm/cycle.rs")).unwrap();
-        source.push_str("fn dispatch(slots: usize) -> Execution { memory::arguments().map_err(|code| (code.into(), (0, 0)))?; execute(slots) }\nfn check_deadline() -> Result<(), &'static str> { Ok(()) }\nfn check_run() -> Result<(), &'static str> { Ok(()) }\nfn step_budget() -> usize { runtime::STEPS }\n");
+        writeln!(source, "mod cycle {{\n{cycle}\n}}").unwrap();
+        source.push_str("fn dispatch(slots: usize, options: &[String]) -> Execution { memory::arguments(options).map_err(|code| (code.into(), (0, 0), None))?; execute(slots) }\nfn check_deadline() -> Result<(), &'static str> { Ok(()) }\nfn check_run() -> Result<(), &'static str> { Ok(()) }\nfn step_budget() -> usize { runtime::STEPS }\n");
     } else {
         source.push_str(
-            "use system::{check_deadline, check_run, steps as step_budget};\nfn dispatch(slots: usize) -> Execution { system::run(|| execute(slots), || || execute(slots), |error| &error.0) }\n"
+            "use system::{check_deadline, check_run, steps as step_budget};\nfn dispatch(slots: usize, _: &[String]) -> Execution { system::run(|| execute(slots), || || execute(slots), |error| &error.0) }\n"
         );
     }
-    source.push_str(include_str!("standalone.in"));
+    let throws = reached().any(|(_, b)| b.ops.iter().any(|op| matches!(op, Op::Raise)));
+    // What the program does not use is then not in its executable.
+    let wants = crate::words::wants(&program.rules);
+    writeln!(
+        source,
+        "const WANTS: u8 = {wants};\nconst THROWS: bool = {throws};"
+    )
+    .unwrap();
+    source.push_str(standalone);
     source.push_str("fn rules() -> Vec<refinement::Rule> { vec![");
     for rule in &program.rules {
         write!(
@@ -481,15 +497,28 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         for member in &rule.variants {
             write!(source, "{member:?}.to_owned(),").unwrap();
         }
-        source.push_str("],fields:std::collections::BTreeMap::from([");
-        for (key, kind) in &rule.fields {
-            write!(source, "({key:?}.to_owned(),{kind:?}.to_owned()),").unwrap();
+        source.push_str("],fields:");
+        // An empty one needs no code that fills a map.
+        if rule.fields.is_empty() {
+            source.push_str("Default::default()");
+        } else {
+            source.push_str("values::ordered(vec![");
+            for (key, kind) in &rule.fields {
+                write!(source, "({key:?}.to_owned(),{kind:?}.to_owned()),").unwrap();
+            }
+            source.push_str("])");
         }
-        source.push_str("]),optional:std::collections::BTreeSet::from([");
-        for key in &rule.optional {
-            write!(source, "{key:?}.to_owned(),").unwrap();
+        source.push_str(",optional:");
+        if rule.optional.is_empty() {
+            source.push_str("Default::default()");
+        } else {
+            source.push_str("names(vec![");
+            for key in &rule.optional {
+                write!(source, "{key:?}.to_owned(),").unwrap();
+            }
+            source.push_str("])");
         }
-        source.push_str("]),checks:vec![");
+        source.push_str(",checks:vec![");
         for term in &rule.checks {
             write!(source, "{term:?}.to_owned(),").unwrap();
         }
@@ -501,13 +530,11 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         .unwrap();
     }
     source.push_str("] }\n");
-    let targets: BTreeSet<_> = reached()
-        .flat_map(|(_, b)| &b.ops)
-        .filter_map(|op| match op {
-            Op::Attach(_, body, _) | Op::Invoke(body, _, _) => Some(*body),
-            _ => None,
-        })
-        .collect();
+    let ops = || reached().flat_map(|(_, b)| &b.ops);
+    let targets = distinct(ops().filter_map(|op| match op {
+        Op::Attach(_, body, _) | Op::Invoke(body, _, _) => Some(*body),
+        _ => None,
+    }));
     if !targets.is_empty() {
         source.push_str("fn invoke(s:&mut State,id:usize,args:&[usize],required:bool)->Result<(),String>{
             let method=s.methods.resolve(&s.stack,args.len(),id,required)?;
@@ -523,13 +550,10 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         }\n",
         );
     }
-    let closures: BTreeSet<_> = reached()
-        .flat_map(|(_, b)| &b.ops)
-        .filter_map(|op| match op {
-            Op::Closure(body, _, _) => Some(*body),
-            _ => None,
-        })
-        .collect();
+    let closures = distinct(ops().filter_map(|op| match op {
+        Op::Closure(body, _, _) => Some(*body),
+        _ => None,
+    }));
     if reached().any(|(_, b)| b.ops.iter().any(|op| matches!(op, Op::Apply(_)))) {
         // The function value sits below its arguments. Bind the arguments to
         // the first slots, drop the function, then restore its captures.
@@ -591,7 +615,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         }
         // Consider complete basic blocks only. A deadline or a jump into the
         // middle of the loop disallows reusing earlier iterations.
-        let mut periodic = std::collections::BTreeMap::new();
+        let mut periodic = crate::maps::BTreeMap::new();
         if setup.is_empty() {
             for (pc, op) in body.ops.iter().enumerate() {
                 if let Op::Jump(start) = *op
@@ -677,7 +701,12 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                     }
                     .unwrap();
                 }
-                instruction(&mut source, program, op, operands);
+                // On its way out an exception notes who called.
+                let passed = match throws {
+                    true => format!(".map_err(|e|runtime::called(e,({id},{pc}),s.depth))"),
+                    false => String::new(),
+                };
+                instruction(&mut source, program, op, operands, &passed);
                 pc += 1;
             }
             // What a function takes of the stack grows with its size. It is
@@ -718,12 +747,12 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 write!(source, "{id}=>e{id}(s,0,pc),").unwrap();
             }
         }
-        source.push_str("_=>Ok(())}; }\n");
+        source.push_str("_=>Ok(())}; if THROWS { runtime::uncaught(\"\"); } }\n");
     }
     writeln!(
         source,
         // The first thread has whatever stack the system gives it.
-        "fn main() {{ let run=std::thread::Builder::new().stack_size(runtime::STACK).spawn(||{{ {setup} launch({}); }}); match run.map(std::thread::JoinHandle::join) {{ Ok(Ok(()))=>(), Ok(Err(_))=>std::process::exit(101), Err(_)=>{{ eprintln!(\"{{}}\", runtime::LIMIT); std::process::exit(3) }} }} }}",
+        "fn main() {{ let run=std::thread::Builder::new().stack_size(runtime::STACK).spawn(||{{ let options=words::begin::<WANTS>(RULES.get_or_init(rules)); {setup} launch({},&options); }}); match run.map(std::thread::JoinHandle::join) {{ Ok(Ok(()))=>(), Ok(Err(_))=>std::process::exit(101), Err(_)=>{{ eprintln!(\"{{}}\", runtime::LIMIT); std::process::exit(3) }} }} }}",
         program.bodies[0].slots
     )
     .unwrap();
@@ -747,11 +776,8 @@ fn layout(program: &Program, op: Op) -> Option<&[usize]> {
 fn marked(program: &Program, id: usize) -> BTreeSet<usize> {
     let ops = &program.bodies[id].ops;
     let after = |(pc, op): (usize, &Op)| layout(program, *op).map(|_| pc + 1);
-    ops.iter()
-        .enumerate()
-        .filter_map(after)
-        .filter(|pc| *pc < ops.len())
-        .collect()
+    let starts = ops.iter().enumerate().filter_map(after);
+    distinct(starts.filter(|pc| *pc < ops.len()))
 }
 
 // Bound speculative work and generated code growth. Larger assignments or
@@ -1063,7 +1089,7 @@ fn checked_method(op: Op) -> &'static str {
     }
 }
 
-fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands) {
+fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands, passed: &str) {
     use Op::*;
     let string = |i: usize| format!("{:?}", p.strings[i]);
     let text = match op {
@@ -1117,7 +1143,16 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands) 
         OptionalField(k) => format!("runtime::optional_field(s.pop()?,{})?", string(k)),
         Cast(k) => format!("runtime::cast(s.pop()?,{},&s.rules)?", string(k)),
         Unary(k) => format!("s.pop()?.unary({})?", string(k)),
-        Binary(k) => format!("{{let r=s.pop()?;s.pop()?.binary({},r)?}}", string(k)),
+        Binary(k) | Compare(k) => {
+            use crate::values::Part;
+            let name = match Part::of(&p.strings[k]) {
+                Part::Equality => "equality",
+                Part::Order => "order",
+                Part::Member => "member",
+                Part::Arithmetic => "arithmetic",
+            };
+            format!("{{let r=s.pop()?;s.pop()?.{name}({},r)?}}", string(k))
+        }
         AddInt | SubInt | MulInt => {
             let method = checked_method(op);
             format!(
@@ -1165,18 +1200,18 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands) 
                     "{{let cost=s.methods.attach(s.stack.last_mut().ok_or(\"KS_STACK\")?,{id},{body},&s.locals[base..],&{:?})?;s.charge(cost)?;}}",
                     p.slots[layout]
                 ),
-                Apply(count) => format!("apply(s,{count})?;"),
+                Apply(count) => format!("apply(s,{count}){passed}?;"),
                 Invoke(id, layout, required) => {
-                    format!("invoke(s,{id},&{:?},{required})?;", p.slots[layout])
+                    format!("invoke(s,{id},&{:?},{required}){passed}?;", p.slots[layout])
                 }
                 Call(id, layout) => format!(
-                    "{{let next=s.enter({}, &{:?})?;let result=f{id}(s,next);s.leave(next);result?;}}",
+                    "{{let next=s.enter({}, &{:?})?;let result=f{id}(s,next);s.leave(next);result{passed}?;}}",
                     p.bodies[id].slots, p.slots[layout]
                 ),
                 Guard(d) => format!("guards.push((s.stack.len(),{d}));"),
                 Unguard => "guards.pop().ok_or(\"KS_STACK\")?;".into(),
                 Raise => {
-                    "s.thrown=Some(runtime::exception(s.pop()?)?);return Err(\"KS_THROW\".into());"
+                    "s.thrown=Some(runtime::raise(s.pop()?,std::iter::once(s.location))?);return Err(\"KS_THROW\".into());"
                         .into()
                 }
                 Return | Halt => "return Ok(());".into(),

@@ -694,9 +694,9 @@ fn a_second_program_uses_the_lock_of_the_first_and_leaves_it_alone() {
     // `--locked` is no looser: the lock is not this program's.
     let (_, data, _) = on(&project, &["check", "other.kscript", "--locked"]);
     assert_eq!(data["diagnostics"][0]["code"], "KS_LOCK_DRIFT");
-    // The fix every refusal names is the main program's lock, not this one's.
+    // The command it names gives the program a list, and keeps the main one's.
     let help = data["diagnostics"][0]["help"].as_str().unwrap();
-    assert!(!help.contains("other.kscript") && !help.contains("FILE"));
+    assert!(help.ends_with("kscript lock other.kscript"), "{help}");
     #[cfg(feature = "host")]
     assert_eq!(on(&project, &["lock"]).0, Some(0));
     assert_eq!(fs::read_to_string(&path).unwrap(), lock);
@@ -707,15 +707,8 @@ fn a_second_program_uses_the_lock_of_the_first_and_leaves_it_alone() {
 }
 
 #[test]
-fn a_second_program_never_runs_a_package_the_lock_does_not_list() {
+fn a_second_program_never_runs_a_changed_package() {
     for (file, before, after, package, fix) in [
-        (
-            "other.kscript",
-            "echo 'other'",
-            "import \"acme/unused\" as unused",
-            "acme/unused",
-            "package-unlisted",
-        ),
         (HELPER, "42", "43", HELPER, "package-changed"),
         (MANIFEST, "1.2.3", "1.2.4", HELPER, "package-changed"),
     ] {
