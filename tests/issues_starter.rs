@@ -95,6 +95,7 @@ fn a_dry_run_lists_what_a_real_run_writes_and_writes_nothing() {
     assert_eq!(
         made["files"],
         json!([
+            ".gitignore",
             "kscript-greeting/kscript.json",
             "kscript-greeting/src/index.kscript",
             "kscript.json",

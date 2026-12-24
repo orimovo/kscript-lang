@@ -129,6 +129,11 @@ pub(crate) fn announce() {
     }
 }
 
+#[cfg(feature = "ide")]
+pub(crate) fn profile(name: &str) -> bool {
+    PROFILES.contains(&name)
+}
+
 fn valid(name: &str) -> bool {
     name.len() <= 128 && name != "none" && super::identifier_part(name)
 }

@@ -642,6 +642,66 @@ pub(crate) fn settings_lock(modules: &[crate::modules::Module]) -> Result<Value>
     })
 }
 
+/// Where a committed file gives a setting its value, and that value.
+fn layered(block: &Block, field: &Field, sources: &Sources) -> Option<(String, Value)> {
+    let path = match &block.prefix {
+        Some(prefix) => format!("/{prefix}/{}", field.path),
+        None => format!("/{}", field.path),
+    };
+    let path = path.replace('.', "/");
+    sources.layers.iter().find_map(|layer| {
+        let value = layer.values.pointer(&path)?;
+        (!value.is_null()).then(|| (layer.from.clone(), value.clone()))
+    })
+}
+
+/// The names a deployment has to know: the variables whose value goes into the
+/// program, those the server must give it and those it may give.
+#[cfg(feature = "ide")]
+pub(crate) fn settings_plan(modules: &[crate::modules::Module]) -> Result<Value> {
+    use std::collections::BTreeSet;
+    let mut cx = Context::new(modules, 0)?;
+    cx.settings_functions()?;
+    if cx.settings.blocks.is_empty() {
+        return Ok(Value::Null);
+    }
+    let sources = environment::sources(&modules[0])?;
+    let mut carried: BTreeSet<&str> = sources.chosen.set.keys().map(String::as_str).collect();
+    let (mut server, mut optional) = (BTreeSet::new(), BTreeSet::new());
+    for block in &cx.settings.blocks {
+        let has = |f: &Field| {
+            let name = f.variable.as_ref();
+            name.is_some_and(|name| sources.chosen.set.contains_key(name))
+                || layered(block, f, &sources).is_some()
+        };
+        for field in &block.fields {
+            // A group without any value is null, and then needs none.
+            let grouped = |f: &&Field| f.group.is_some() && f.group == field.group;
+            let needed = field.required
+                && (field.group.is_none() || block.fields.iter().filter(grouped).any(has));
+            let names = match has(field) {
+                true => &mut carried,
+                false if needed => &mut server,
+                false => &mut optional,
+            };
+            match &field.variable {
+                Some(name) => names.insert(name),
+                None if needed && !has(field) => {
+                    let text = format!(
+                        "No environment variable can give {}. Put it in kscript.json or config({{..}})",
+                        field.path
+                    );
+                    let found = problem((0, 0), "missing", &field.path, &text);
+                    return Err(super::in_module(&modules[0], found));
+                }
+                None => false,
+            };
+        }
+    }
+    let optional: Vec<_> = optional.difference(&server).collect();
+    Ok(json!({"carried": carried, "server": server, "optional": optional}))
+}
+
 /// `kscript env`: the environments of the project, the one that runs, and
 /// where each setting has its value from. A value shows only when a file that
 /// is part of the source gives it.
@@ -675,18 +735,7 @@ pub(crate) fn settings_report(
                     false => crate::settings::line(name).map(|(_, file)| (file, None)),
                 }
             });
-            let path = match &block.prefix {
-                Some(prefix) => format!("/{prefix}/{}", field.path),
-                None => format!("/{}", field.path),
-            };
-            let given = || {
-                let mut layers = sources.layers.iter();
-                let found = |layer: &Layer| {
-                    let value = layer.values.pointer(&path.replace('.', "/"))?;
-                    (!value.is_null()).then(|| (layer.from.clone(), Some(value.clone())))
-                };
-                layers.find_map(found)
-            };
+            let given = || layered(block, field, &sources).map(|(from, value)| (from, Some(value)));
             let default = || Some(("default".into(), Some(plain(field.default.as_ref()?))));
             let found = set.or_else(given).or_else(default);
             let state = match &found {

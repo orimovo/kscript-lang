@@ -172,16 +172,48 @@ kscript build main.kscript --env production --out shop
 ./shop --read-env DATABASE_URL
 ```
 
-The program holds the name of the environment and its values from `kscript.json`, `config` and `env(set:)`. It reads no `.env` file. Everything else comes from the variables you allow with `--read-env`.
+The program holds the name of the environment and its values from `kscript.json`, `config` and `env(set:)`. It reads no `.env` file. Everything else comes from the variables you allow with `--read-env`, at most 16.
 
-A program built with `--env NAME` holds the values of `env(set: {..})`. `kscript deploy` can also give them to the app.
+### What a deployment hands over
 
-| Target | `env(set:)` | `env(require:)` |
+`kscript deploy` with [kscript/run](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-run) says which settings go along and which ones the server must have. It shows names, never a value.
+
+```text
+environment production {
+    run(as: site, entry: "web.kscript", port: 8080)
+    config({name: "Shop"})
+    env(set: {DEBUG: "false"})
+    deploy(to: fly(app: "shop", image: pin, secrets: ["DATABASE_URL"]))
+}
+```
+
+```sh
+kscript deploy --env production --plan
+```
+
+```json
+{"settings": {"carried": ["DEBUG", "NAME"], "server": ["DATABASE_URL"], "optional": ["MAIL_FROM"]}}
+```
+
+| Key | Settings with | What to do |
 | --- | --- | --- |
-| [docker](https://github.com/orimovo/kscript-libraries/tree/main/providers/kscript-docker) | ⚠️ Not sent yet, and nothing says so. Build with `--env NAME` | The name. You allow the value with `--pass-env` |
-| [fly](https://github.com/orimovo/kscript-libraries/tree/main/providers/kscript-fly), [kubernetes](https://github.com/orimovo/kscript-libraries/tree/main/providers/kscript-kubernetes) | In the app's environment | A secret you set there, named in `secrets:` |
-| [server](https://github.com/orimovo/kscript-libraries/tree/main/providers/kscript-server) | Refused. Use `variables:` | Named in `variables:` or `secrets:` |
-| [systemd](https://github.com/orimovo/kscript-libraries/tree/main/providers/kscript-systemd) | Refused | Named in `secrets:`, which makes a random key |
+| `carried` | A value of `kscript.json`, `config({..})` or `env(set:)` | Build the program with `--env production` |
+| `server` | No value, and the program does not start without one | Give the target a place for it. A target without one stops the plan and names it. You need no `env(require:)` |
+| `optional` | No value, and the program can do without | Nothing |
+| `unread` | The entry is not in this folder. The code says why | Run it where the source is |
+
+A `.env` file on your machine is never part of this. A misspelt key, a value of the wrong type or a secret in a file stops the plan and the deployment.
+
+| Target | `env(set:)` | A name the server must have |
+| --- | --- | --- |
+| [docker](https://github.com/orimovo/kscript-libraries/tree/main/providers/kscript-docker) | ⚠️ Refused by name. Use `config({..})` | You allow the value with `--pass-env NAME` |
+| [fly](https://github.com/orimovo/kscript-libraries/tree/main/providers/kscript-fly), [kubernetes](https://github.com/orimovo/kscript-libraries/tree/main/providers/kscript-kubernetes) | Sent | A secret you set there, named in `secrets:` |
+| [server](https://github.com/orimovo/kscript-libraries/tree/main/providers/kscript-server) | Sent, when it runs containers | Named in `variables:`, or in `secrets:` for a random key |
+| [systemd](https://github.com/orimovo/kscript-libraries/tree/main/providers/kscript-systemd) | Refused by name. Use `config({..})` | Named in `variables:` with its value in a file on the server, or in `secrets:` for a random key |
+
+The program must also be allowed to read each of these. server and systemd write `--read-env NAME` into the command. fly and kubernetes do it when you give `command:`. For docker, put it in the command of your image.
+
+A block with a body of its own, such as `fn build(setup: Setup)`, gets the list too. Its target is not told the names, so add `env(require: [..])` there.
 
 The [lock](packages.md#environments-in-the-lock) holds the name, variable and type of each setting of a program, never a value. With `--locked` a new setting needs a new lock.
 

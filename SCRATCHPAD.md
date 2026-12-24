@@ -549,12 +549,17 @@ Accepted: `kscript/test-app` is known by its name, not by a reviewed digest, bec
 | Production is never chosen without its name | `pick` and `declared` in `src/modules/environment.rs` |
 | The lock holds names, for each program. The digest of `kscript.json` leaves the values out | `Reached::of` in `src/modules/locks.rs`, `pinned` in `src/modules/manifest.rs` |
 | The message of a deploy provider reaches the person on one line of at most 1,000 characters, and a hidden value in it stays hidden | `src/project_command.rs`, `tests/commands.rs` |
+| A deployment plan has the names of the settings, never a value of a `.env` file or the shell. It loads the entry in the mode of a build, so no such file is read | `deployed` in `src/project_command.rs`, `settings_plan` in `src/compiler/settings.rs` |
+| The names the server must have reach the target as `env(require:)`. The CLI writes them into the block it evaluates, after the lock is checked | `require` in `src/command_registry.rs` |
+| A target sends a value, or stops and names it. A value with a mark of the host such as `${file:KEY}` is refused | In kscript-libraries: `deploy` in `kscript/run`, `literal` in `kscript/server`. The host itself refuses a mark whose name the plan does not declare |
+| A file on the server of `kscript/systemd` `variables:` is read by root only. The receiver does not open it | `unit_file` in `remote/receiver.py` |
 
 | To check | Note |
 | --- | --- |
 | Names of variables on Windows, which ignores their case | Read only |
 | Whether a value that is not `hidden` may stand in a built program and in a plan | Decided so: it is in a committed file already |
 | The settings a test overrides do not reach the main program it asks | A gap, not a leak |
+| The files that `docker build` of `kscript/server` gets | The image and its programs hold no `.env` file. The files still go to the Docker machine unless `.dockerignore` names them |
 
 ### CI-BYPASS-1 · Merge gate · Open
 

@@ -403,6 +403,38 @@ impl<'a> Registry<'a> {
         Ok((name, t))
     }
 
+    /// Add names to `env(require:)` of a listed block before its target takes
+    /// the setup, so that the target passes them on or refuses them by its own
+    /// rule. A block that calls its target itself has no such place.
+    #[cfg(feature = "host")]
+    pub(super) fn require(&mut self, name: &str, names: &Value) {
+        let names: Vec<_> = names.as_array().into_iter().flatten().collect();
+        let Some(t) = self.targets.get(name).filter(|_| !names.is_empty()) else {
+            return;
+        };
+        let Some(index) = t.statement else { return };
+        let S::Fn(f) = &mut self.graphs[t.graph][0].stmts[index].kind else {
+            return;
+        };
+        let bound = f.body.iter_mut().find_map(|s| match &mut s.kind {
+            S::Bind { name, value, .. } if name.starts_with("#to") => Some(value),
+            _ => None,
+        });
+        let Some(setup) = bound else { return };
+        let (start, end) = (setup.start, setup.end);
+        let expr = |kind| Expr { kind, start, end };
+        let names = names.into_iter().filter_map(Value::as_str);
+        let names = names.map(|n| expr(E::Str(n.into()))).collect();
+        let argument = syntax::Arg {
+            label: Some("require".into()),
+            value: expr(E::List(names)),
+            start,
+            end,
+        };
+        let before = std::mem::replace(setup, expr(E::Null));
+        setup.kind = E::Method(Box::new(before), "env".into(), vec![argument], start);
+    }
+
     pub(super) fn evaluate(&self, name: &str, target: &Target, deploy: bool) -> Result<Value> {
         let plan = || self.evaluate_chain(name, target, deploy);
         #[cfg(feature = "host")]

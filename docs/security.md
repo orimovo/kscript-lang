@@ -312,6 +312,8 @@ A [`settings` block](settings.md) names every value a program may get.
 | A hidden value is hidden from the lookup on. No message, `--json`, plan, lock, log, build or debugger has it | The host and [hidden fields](language.md#hidden-fields) |
 | A value of a `.env` file or the shell that is not hidden shows in `kscript env` as `set` | `kscript env` |
 | Production is never chosen without its name | The CLI |
+| A deployment plan names the settings that go along and the ones the server must have, and has no value of a `.env` file or the shell | The CLI |
+| A value of `env(set:)` or a required name that a target cannot hand over stops the plan | [`kscript/run`](settings.md#what-a-deployment-hands-over) and the target |
 | `settings.override` works in a `.test.kscript` file only | The compiler and the host |
 
 The [tests](../tests/settings.rs) cover these cases with a made-up secret that no output may repeat. ⚠️ A setting that is not `hidden` is ordinary data, so the program may print it. Mark a password, key or connection text `hidden`.

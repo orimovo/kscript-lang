@@ -29,6 +29,8 @@ mod exceptions;
 #[cfg(feature = "host")]
 mod settings;
 #[cfg(feature = "host")]
+#[cfg(feature = "ide")]
+pub(crate) use settings::settings_plan;
 pub(crate) use settings::{is_settings, settings_lock, settings_report};
 mod exposure;
 #[cfg(feature = "lsp")]

@@ -15,6 +15,11 @@ macro_rules! template {
     };
 }
 
+/// The values of one machine stay out of the repository.
+pub(crate) fn ignored() -> (String, Cow<'static, str>) {
+    template!(".gitignore", "gitignore")
+}
+
 pub(crate) fn create(kind: &str, root: &Path, dry: bool) -> Result<Value> {
     if root.as_os_str().is_empty() || root.as_os_str().as_encoded_bytes().starts_with(b"-") {
         return Err(crate::usage());
@@ -32,7 +37,7 @@ pub(crate) fn create(kind: &str, root: &Path, dry: bool) -> Result<Value> {
     let mut manifest: Value =
         serde_json::from_str(include_str!("../examples/starter/kscript.json")).unwrap();
     let entry = "main.kscript";
-    let mut files = Files::new();
+    let mut files = Files::from([ignored()]);
     let catalogue;
     match kind {
         "app" => files.extend([

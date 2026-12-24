@@ -1061,3 +1061,149 @@ fn the_program_that_a_test_asks_has_the_settings_of_tests() {
     let output = project.cli(&["test"]);
     assert!(output.status.success(), "{output:?}");
 }
+
+/// A program carries what its environment sets. What is left has names, which
+/// the deployment lists and every target has to pass on.
+#[cfg(feature = "ide")]
+#[test]
+fn a_deployment_names_what_the_program_carries_and_what_the_server_gives() {
+    crate::support::needs_released_catalogue!();
+    let main = r#"interface Mail { from: string, host: string = "x" }
+settings App { name: string, port: int = 80, debug: bool = false, size: int = 1, databaseUrl: hidden string, token: hidden string?, mail: Mail? }"#;
+    let project = Project::new("deploy", main);
+    project.manifest(
+        json!({"settings":{"size":2},"environments":{"production":{"settings":{"port":3}}}}),
+    );
+    for package in ["kscript/run", "kscript/docker"] {
+        printed(&project.cli(&["lib", "add", package]));
+    }
+    let header = "import \"kscript/run\" as environment\nimport \"kscript/docker\" as docker\nfn image() => \"registry.example.org/acme/shop@sha256:\" + \"a\"->repeat(64)\n";
+    let environments = |steps: &str| {
+        let source = format!(
+            "{header}environment production {{\n    run(as: site, entry: \"main.kscript\", port: 8080)\n    {steps}\n    deploy(to: docker(image: image()))\n}}\n"
+        );
+        project.write("environments.kscript", &source);
+        printed(&project.cli(&["deploy", "--lock"]));
+    };
+    // The files of this machine are no part of a deployment.
+    project.write(".env.production", &format!("DATABASE_URL={SECRET}\n"));
+    project.write(".env", &format!("TOKEN={SECRET}\nPORT=x\n"));
+    let plan = |args: &[&str]| {
+        let output =
+            project.cli(&[&["deploy", "--env", "production", "--plan"][..], args].concat());
+        assert!(output.status.success(), "{output:?}");
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(!text.contains(SECRET));
+        serde_json::from_str::<Value>(&text).unwrap()["result"].clone()
+    };
+    environments("env(set: {NAME: \"Tea\"})\n    config({debug: true})");
+    let found = plan(&[]);
+    assert_eq!(
+        found["settings"],
+        json!({"carried":["DEBUG","NAME","PORT","SIZE"],"server":["DATABASE_URL"],
+            "optional":["MAIL_FROM","MAIL_HOST","TOKEN"]})
+    );
+    // The target treats the name like one of env(require:).
+    assert_eq!(found["required"], json!(["DATABASE_URL"]));
+    // A group with one value needs the rest of it.
+    environments("config({name: \"Tea\", mail: {host: \"y\"}})");
+    let found = plan(&[]);
+    assert_eq!(found["required"], json!(["DATABASE_URL", "MAIL_FROM"]));
+    assert_eq!(found["settings"]["server"], found["required"]);
+    // A value that is wrong or a secret stops the plan, not the server.
+    for (steps, field, reason) in [
+        (
+            format!("config({{name: \"a\", databaseUrl: \"{SECRET}\"}})"),
+            "databaseUrl",
+            "secretInFile",
+        ),
+        (
+            format!("env(set: {{TOKEN: \"{SECRET}\"}})"),
+            "token",
+            "secretInFile",
+        ),
+        ("config({nmae: \"a\"})".into(), "nmae", "unknownKey"),
+        ("env(set: {PORT: \"x\"})".into(), "port", "invalid"),
+    ] {
+        environments(&steps);
+        let error = project.fails(&["deploy", "--env", "production", "--plan"]);
+        assert_eq!(error["code"], "KS_SETTING", "{error}");
+        assert_eq!(
+            [&error["field"], &error["reason"]],
+            [field, reason],
+            "{error}"
+        );
+    }
+    // A list has no variable, so a server can never give it.
+    project.write(
+        "main.kscript",
+        "import \"acme/settings\" as settings\nsettings App { hosts: list<string> }\n",
+    );
+    let text = fs::read_to_string(project.0.join("kscript.json")).unwrap();
+    let mut manifest: Value = serde_json::from_str(&text).unwrap();
+    for key in ["settings", "environments"] {
+        manifest.as_object_mut().unwrap().remove(key);
+    }
+    project.write("kscript.json", &manifest.to_string());
+    printed(&project.cli(&["lib", "get"]));
+    environments("env(require: [\"OTHER\"])");
+    let error = project.fails(&["deploy", "--env", "production", "--plan"]);
+    assert_eq!(
+        [&error["code"], &error["field"], &error["reason"]],
+        ["KS_SETTING", "hosts", "missing"]
+    );
+    // An application without settings has the plan it always had.
+    project.write("main.kscript", "echo 1\n");
+    let found = plan(&[]);
+    assert_eq!(found["required"], json!(["OTHER"]));
+    assert!(found.get("settings").is_none(), "{found}");
+}
+
+/// The folder of a script says nothing about its environment.
+#[cfg(feature = "ide")]
+#[test]
+fn a_script_in_a_folder_runs_in_the_environments_of_its_project() {
+    crate::support::needs_released_catalogue!();
+    let main =
+        "settings App { port: int = 80 }\necho App.port\necho settings.environment() ?? \"none\"";
+    let project = Project::new("folder", main);
+    printed(&project.cli(&["lib", "add", "kscript/run"]));
+    let source = "import \"kscript/run\" as environment\nenvironment local(default) {\n    run(entry: \"main.kscript\")\n    env(set: {PORT: \"5\"})\n}\nenvironment staging(extends: local) { env(set: {PORT: \"6\"}) }\n";
+    project.write("environments.kscript", source);
+    printed(&project.cli(&["deploy", "--lock"]));
+    let text = fs::read_to_string(project.0.join("main.kscript")).unwrap();
+    project.write("jobs/import.kscript", &text);
+    project.lock();
+    printed(&project.cli(&["lock", "jobs/import.kscript"]));
+    let file = "jobs/import.kscript";
+    assert_eq!(printed(&project.cli(&[file]))[..2], ["5", "local"]);
+    assert_eq!(
+        printed(&project.cli(&[file, "--env", "staging"]))[..2],
+        ["6", "staging"]
+    );
+    let app = format!("app{}", std::env::consts::EXE_SUFFIX);
+    let args = ["build", file, "--env", "staging", "--out", &app, "--locked"];
+    assert!(project.cli(&args).status.success());
+    let run = project.command(project.0.join(&app)).output().unwrap();
+    assert_eq!(printed(&run)[..2], ["6", "staging"]);
+    // The CLI's own profiles stay valid for any script.
+    for file in [file, "main.kscript"] {
+        assert_eq!(
+            printed(&project.cli(&[file, "--env", "prod"]))[..2],
+            ["80", "prod"]
+        );
+    }
+    let error = project.fails(&["run", "--env", "prod"]);
+    assert_eq!(error["code"], "KS_COMMAND_TARGET");
+    let error = project.fails(&[file, "--env", "nowhere"]);
+    assert_eq!(error["names"], json!(["local", "staging"]));
+    // A project of its own in that folder has its own environments.
+    project.write("jobs/own/kscript.json", "{\"schemaVersion\":1}");
+    project.write("jobs/own/main.kscript", "echo 1");
+    let own = "jobs/own/main.kscript";
+    assert_eq!(printed(&project.cli(&[own])), ["1"]);
+    assert_eq!(
+        project.fails(&[own, "--env", "staging"])["names"],
+        json!([])
+    );
+}

@@ -1076,7 +1076,7 @@ environment test(extends: local) { fn build(setup: Setup) => setup->without([myS
     p.invoke(&["deploy", "--lock"], true);
     assert_eq!(p.invoke(&["run", "--env", "test"], true)["output"], "child");
     assert_eq!(
-        p.invoke(&["main.kscript", "--env", "test"], true)["output"],
+        p.invoke(&["main.kscript", "--env", "test", "--json"], true)["output"],
         "main"
     );
     // The file can also come after the environment, then with its own words.

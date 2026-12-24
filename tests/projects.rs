@@ -513,7 +513,7 @@ environment local(default) {
     assert!(!preview.to_string().contains("fixture"));
     run(&["deploy", "--lock"], None);
     run(&["run"], Some("KS_GRANT"));
-    run(&["main.kscript"], None);
+    run(&["main.kscript", "--json"], None);
     run(&["run", "--env", "local", "main.kscript"], None);
     let args = [
         "run",

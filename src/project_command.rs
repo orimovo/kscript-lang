@@ -44,7 +44,8 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
     }
     let option = spec["option"].as_str().ok_or_else(manifest_error)?;
     let opts = Options::parse(args, option)?;
-    let registry = registry::Registry::discover(&app, &omit, &selected)?;
+    #[cfg_attr(not(feature = "host"), allow(unused_mut))]
+    let mut registry = registry::Registry::discover(&app, &omit, &selected)?;
     if opts.list {
         return Ok(Some(registry.list(command)));
     }
@@ -54,6 +55,12 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
     }
     let (selector, target) = registry.select(opts.selector, option)?;
     registry.verify(command, false, !opts.executables.is_empty())?;
+    #[cfg(feature = "host")]
+    let settings = deployed(&app, &registry, selector, target)?;
+    let selector = selector.to_owned();
+    #[cfg(feature = "host")]
+    registry.require(&selector, &settings["server"]);
+    let (selector, target) = registry.select(Some(&selector), option)?;
     let mut result = registry.evaluate(selector, target, true)?;
     if !opts.executables.is_empty() {
         return execute(&opts.executables, &opts.pass, &result).map(Some);
@@ -83,7 +90,57 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
         }
         result["passEnv"] = json!(all);
     }
+    #[cfg(feature = "host")]
+    if !settings.is_null() {
+        result["settings"] = settings;
+    }
     Ok(Some(result))
+}
+
+/// Which settings of the entry its program carries, and which the server has to
+/// give: names only. Null without an entry that declares settings. A value that
+/// is wrong, or a secret in a file, stops the plan.
+#[cfg(feature = "host")]
+fn deployed(
+    app: &Rc<Package>,
+    registry: &registry::Registry,
+    selector: &str,
+    target: &registry::Target,
+) -> Result<Value> {
+    if target.provider != "kscript/run" {
+        return Ok(Value::Null);
+    }
+    let setup = registry.evaluate(selector, target, false)?;
+    let entry = setup["entry"].as_str().unwrap_or_default();
+    // Only the settings library, or a stand-in with its rights, has a block.
+    let settings =
+        |(name, dep): (&String, &Dependency)| name == "kscript/settings" || dep.grants.settings();
+    if entry.is_empty() || !local_path(entry) || !app.dependencies.iter().any(settings) {
+        return Ok(Value::Null);
+    }
+    let set = setup["variables"].as_object().into_iter().flatten();
+    // The program is built elsewhere. No file of this machine is part of it.
+    environment::mode(environment::Mode::Build);
+    environment::decided(
+        &app.root,
+        environment::Chosen {
+            name: Some(selector.to_owned()),
+            reason: "flag",
+            set: set
+                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+                .collect(),
+            config: setup.get("overrides").filter(|v| v.is_object()).cloned(),
+            services: setup["providers"].as_array().is_some_and(|p| !p.is_empty()),
+            file: None,
+        },
+    );
+    // An entry that is not in this checkout, such as one of a finished image,
+    // cannot be asked. The plan says so and not nothing.
+    let graph = resolve_path(app, &app.root, entry, false).and_then(|path| load(&path, false));
+    match graph {
+        Ok(graph) => compiler::settings_plan(&graph),
+        Err(error) => Ok(json!({"unread": error["code"]})),
+    }
 }
 
 struct Options<'a> {
@@ -500,6 +557,21 @@ pub(crate) fn launch(
     named: &mut bool,
     lifecycle: &mut Option<Lifecycle>,
 ) -> Result<Option<Value>> {
+    let bare = args.first().is_some_and(|s| s.ends_with(".kscript"));
+    let result = prepare(args, named, lifecycle)?;
+    // `kscript FILE` prints what the script prints, `kscript run FILE` a result.
+    if bare && result.is_none() && args[0] == "run" {
+        args.remove(0);
+    }
+    Ok(result)
+}
+
+#[cfg(feature = "host")]
+fn prepare(
+    args: &mut Vec<String>,
+    named: &mut bool,
+    lifecycle: &mut Option<Lifecycle>,
+) -> Result<Option<Value>> {
     let first = args.first().map_or("", String::as_str);
     let shorthand = first.ends_with(".kscript") && !first.starts_with('-');
     if (!shorthand && !matches!(first, "" | "run" | "serve" | "build" | "env" | "--env"))
@@ -515,17 +587,21 @@ pub(crate) fn launch(
             .map(String::as_str)
             .filter(|s| !s.starts_with('-') && first != "--env")
     };
+    let root = env::current_dir().map_err(|_| denied())?;
     if let Some(file) = explicit {
         let path = Path::new(file);
-        if !file.ends_with(".kscript")
-            || path
-                .parent()
-                .is_some_and(|p| !p.as_os_str().is_empty() && p != Path::new("."))
-        {
+        let nested = path
+            .parent()
+            .is_some_and(|p| !p.as_os_str().is_empty() && p != Path::new("."));
+        // A script in a folder has the environments of its project.
+        let ours = || {
+            let root = root.canonicalize().ok()?;
+            in_project(&root, path).ok()
+        };
+        if !file.ends_with(".kscript") || nested && ours() != Some(true) {
             return Ok(None);
         }
     }
-    let root = env::current_dir().map_err(|_| denied())?;
     if !has_manifest(&root)?
         || !(lock_exists(&root.join("kscript.command-deploy.lock"))?
             || root
@@ -554,6 +630,7 @@ pub(crate) fn launch(
     if args.iter().filter(|s| *s == "--env").count() > 1 {
         return Err(crate::usage());
     }
+    let before = args.clone();
     let mut reason = "flag";
     let requested = if let Some(pos) = args.iter().position(|s| s == "--env") {
         let name = args.get(pos + 1).ok_or_else(crate::usage)?.clone();
@@ -588,6 +665,16 @@ pub(crate) fn launch(
         && !registry.targets.contains_key(name)
         && environment::plain(app.manifest.as_deref(), name, reason)
     {
+        return Ok(None);
+    }
+    // The profiles of the CLI choose the packages of any script.
+    if one_off
+        && let Some(name) = &selected
+        && !registry.targets.contains_key(name)
+        && environment::profile(name)
+    {
+        *args = before;
+        *named = false;
         return Ok(None);
     }
     let (name, target) = registry.select(selected.as_deref(), "--env")?;
