@@ -220,6 +220,25 @@ A library cannot borrow these rights through a function value or block method th
 
 Before this rule, only the entry and listed routes files had these rights. An imported or `policies` file that was refused with `KS_GRANT` now runs with them.
 
+### Members of a bundle
+
+A [bundle](packages.md#decision-one-import-for-several-libraries) offers other libraries under one import. It moves names, never rights.
+
+| Attack | What stops it |
+| --- | --- |
+| A bundle that brings a permission | Permissions are read from the application's own `kscript.json`, on the library that uses them. A bundle has none to pass on, and `lib add` writes none |
+| A library that reaches `kscript/http` through a bundle to answer requests | The library is the caller, as with a direct import: `KS_GRANT` without its own `listen` |
+| `acme/site` that offers its own library as `html` | Allowed, and shown: `lib why`, hover, completion, `tree --why` and the lock's `exports` name the identity. `kscript/` names come only from the catalogue |
+| A bundle that offers a file or a package the application did not choose | Only packages the bundle declares as shared, at the path and pin the application wrote |
+| A bundle update that changes what a word means | The lock holds each member's identity and the digest of its files. A word that two libraries offer is an error |
+| A member that hides a name of the file | The alias is reserved, and a bare member name is never a value |
+| A member that takes the place of `bootstrap { }`, so that route files and their guards drop out | No member can have that name: `KS_REEXPORT` |
+| A changed member or bundle file | `KS_LOCK_DRIFT`. A pinned package is checked before it is read |
+| A right left behind | `lib remove` takes the declaration and its grants away together and prints them, also when the package itself is broken |
+| Many or circular bundles | The usual limits: depth 32, 256 modules, `KS_IMPORT_CYCLE` |
+
+To say what a new library needs, `lib add` compiles it alone, with nothing run and nothing written, and reads the compiler's own refusals. A refusal inside a library is shown at the line of your file that brought it in, with the JSON to add.
+
 ### Third-party host operations
 
 For a new non-`kscript/` package, the application can [delegate specific operations](packages.md#give-an-independently-authored-library-a-host-operation). Only direct local package entry files at the exact declared path qualify. The compiler rejects duplicate, unknown and library-supplied grants. The graph must have a matching lock, including the application's manifest, delegated operations and package bytes. A caller outside the application must have every delegation of its callee, including on extension methods and fenced blocks. Recheck source before renewing any lock.
@@ -478,6 +497,22 @@ An add-on without a body is refused where it is used, never dropped in silence. 
 [A route handler returns a model only when it is `exposed`](language.md#exposed-models). The check is made while compiling and refuses any result type it cannot see through (`any`, `map`, untyped lists), so an unexposed row cannot travel inside one. It applies only when the model library declares `exposed` on `block`. An exposed model's field that holds an unexposed model is removed from the value before the library's `handle` hook sees it, with a `KS_SKIPPED` warning. The type is copied without the field, so a value cannot bring it back. A struct or tagged enum that names an unexposed model is still refused. [Model ID types](language.md#model-ids-and-relations) stop one model's ID being passed as another's while compiling. They are not authorization: check ownership in the application. It is not a data-flow check: code can still copy fields into a public struct, build text itself or render them in a view, and the block library's own response type is trusted. Regressions: [`tests/model_exposure.rs`](../tests/model_exposure.rs), [`tests/model_relations.rs`](../tests/model_relations.rs).
 
 An exposed model cannot compose an unexposed one with `with [...]`. ⚠️ An exposed model or a struct that declares the same fields itself, or derives them with `from`, still accepts an unexposed model's value and sends those fields: types are matched by shape, and the written fields are the author's decision to publish them.
+
+## Records given to a model library
+
+A verb that takes [`Self`](language.md#query-fields) gets a record the compiler checked: the model's fields and nothing else, relations removed, hidden values still covered, every rule passed. The library's code does not run for a record that fails.
+
+| Input | Guard |
+| --- | --- |
+| JSON or a `map` given whole to `add` | Extra keys are dropped and a `private` key is `KS_PRIVATE`. ⚠️ Every public field is taken, so a sender can set `role`. Name the fields, or check the data as a struct of the public ones first |
+| JSON or a `map` given to `where` or `update` (`Self.Partial`) | Refused while compiling: the sender would choose the columns |
+| Another struct's value given to `Self.Partial` | A field that is `private` or `private set` in the model is `KS_PRIVATE` while compiling, also in the file that declares it: that struct may hold data |
+| ⚠️ Fields by name, `Note->add(id: 1, balance: 3)` | Not guarded: any file can set the model's `private` and `private set` fields this way, as in 0.16.0. The record forms refuse it. Closing it breaks calls that work today, so it needs a decision |
+| `catch Type` | `err` names declared fields and types, never a value |
+| A path such as `.books.notes` | Written in the source, so input cannot choose what is loaded |
+| A change that names one side of a rule | ⚠️ Not checked against the stored row |
+
+Regressions: [`tests/model_records.rs`](../tests/model_records.rs) and [`tests/model_paths.rs`](../tests/model_paths.rs).
 
 ## Declared errors: the payload is checked at the handler
 

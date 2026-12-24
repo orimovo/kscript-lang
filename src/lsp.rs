@@ -13,7 +13,6 @@ mod queries;
 mod routes;
 mod sql;
 mod workspace;
-#[cfg(feature = "docs")]
 pub(crate) use analysis::doc_comment;
 pub(crate) use workspace::Workspace;
 
@@ -199,10 +198,10 @@ impl Document {
 
     fn complete(&self, server: &Server, uri: &str, position: &Value) -> Option<Value> {
         let at = offset(&self.text, position)?;
-        let answer = editor::complete_with(&self.text, at, self.test_source, |tree| {
+        let answer = editor::complete_with(&self.text, at, self.test_source, |tree, names| {
             let graph = server
-                .graph(uri, uri, &self.text, tree)
-                .or_else(|| server.imported_graph(uri, &self.text, tree))?;
+                .open_graph(uri, uri, &self.text, tree, names)
+                .or_else(|| server.imported_graph(uri, &self.text, tree, names))?;
             compiler::signatures(&graph).ok()?;
             Some(graph)
         })
@@ -220,7 +219,7 @@ impl Document {
             })
             .collect();
         Some(
-            json!({"items":items, "range":range(&self.text,&answer), "incomplete":items.len()<all.len()}),
+            json!({"items":items, "range":range(&self.text,&answer), "incomplete":items.len()<all.len(), "members":answer["members"]}),
         )
     }
 }

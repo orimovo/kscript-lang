@@ -823,6 +823,43 @@ export fn reply(text: string): bool => hostSend(text)"#;
     assert!(answers().ends_with("port=4."));
 }
 
+#[test]
+fn another_file_and_a_bundle_share_one_block() {
+    let main = r#"import "./config.kscript" as config
+import "acme/site" as web
+let app = config.App
+let level = config.Other.level
+echo [app.port + 1, config.App.mail.from, level]->join(" ")
+echo web.settings.sources(config.App)->join(" ")"#;
+    let project = Project::new("files", main);
+    let config = r#"import "acme/site" as web
+export settings App(prefix: "shop") {
+    port: int = 1
+    mail: Mail
+}
+export settings Other { level: Level = Level.low }
+export interface Mail { from: string }
+export enum Level { low, high }"#;
+    project.write("config.kscript", config);
+    project.write(
+        "site/index.kscript",
+        r#"export import "acme/settings" as settings"#,
+    );
+    let mut site: Value = serde_json::from_str(&library("acme/site")).unwrap();
+    site["dependencies"] = json!({"acme/settings":{"shared":true}});
+    project.write("site/kscript.json", &site.to_string());
+    project.manifest(json!({"settings":{"shop":{"port":2}},"dependencies":{
+        "acme/settings":{"path":"settings","host":["settings"]},
+        "acme/site":{"path":"site"}}}));
+    project.write(".env", "SHOP_MAIL_FROM=a@b.test\nLEVEL=high\n");
+    project.lock();
+    let output = project.cli(&["main.kscript"]);
+    assert_eq!(
+        printed(&output),
+        ["3 a@b.test high", "port=kscript.json mail.from=.env"]
+    );
+}
+
 #[cfg(feature = "lsp")]
 #[test]
 fn the_editor_knows_the_fields_of_a_block() {

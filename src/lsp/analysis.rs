@@ -163,6 +163,8 @@ pub(super) struct Analysis<'a> {
     methods: HashMap<usize, Scope>,
     pub hints: Vec<(usize, String, &'static str)>,
     pub imports: Vec<(Span, String, String)>,
+    /// The alias and the identity of each member of an imported bundle.
+    pub bundled: Vec<(String, String)>,
     pub external: Vec<External<'a>>,
     pub builtin: HashMap<usize, (Span, String)>,
     pub blocks: Vec<(Span, String)>,
@@ -260,6 +262,7 @@ impl<'a> Analysis<'a> {
             uses: vec![],
             hints: vec![],
             imports: vec![],
+            bundled: vec![],
             external: vec![],
             blocks: vec![],
             links: HashMap::new(),
@@ -281,7 +284,10 @@ impl<'a> Analysis<'a> {
             routing: Default::default(),
             fields: vec![],
         };
-        let tree = syntax::parse(source).unwrap_or_else(|_| prefix(source));
+        let mut tree = syntax::parse(source).unwrap_or_else(|_| prefix(source));
+        if let Some((server, uri)) = project {
+            this.bundles(&mut tree, server, uri);
+        }
         this.declarations(&tree);
         this.export_lists();
         if let Some((server, uri)) = project
@@ -326,6 +332,14 @@ impl<'a> Analysis<'a> {
         }
         this.statements(&tree, source.len());
         this.link_segments();
+        for (&(start, end), (model, text)) in &this.doc.types.paths {
+            let owner = model.as_ref().and_then(|name| this.types.get(name));
+            let fields = owner.and_then(|id| this.members.get(id));
+            match fields.and_then(|fields| fields.get(&source[start..end])) {
+                Some(&id) => this.record(start..end, id, false),
+                None => this.fields.push((start..end, text.clone())),
+            }
+        }
         this.uses.sort_unstable_by_key(|u| u.span.start);
         this.hints.sort_by_key(|hint| hint.0);
         this
@@ -442,6 +456,71 @@ impl<'a> Analysis<'a> {
         }
     }
 
+    /// Reads `web.view` and the block word `view` as the one alias `web.view`,
+    /// as the loader does.
+    fn bundles(&mut self, tree: &mut [Stmt], server: &Server, uri: &str) {
+        let checked = |bundle: &str| {
+            tree.iter().any(|s| match &s.kind {
+                S::Import { path, alias, .. } if alias == bundle => {
+                    server.workspace.imported(uri, alias, path).is_some()
+                }
+                _ => false,
+            })
+        };
+        let members = server.workspace.members(uri);
+        let members =
+            members.filter(|(alias, _)| checked(alias.split('.').next().unwrap_or_default()));
+        self.bundled = members
+            .map(|(alias, id)| (alias.to_owned(), id.to_owned()))
+            .collect();
+        if !self.bundled.is_empty() {
+            crate::modules::open::name_members(tree, &self.bundled);
+        }
+    }
+
+    /// The part of a block word's alias that the source has at `start`.
+    fn word_span(&self, start: usize, alias: &str) -> Span {
+        let written = match self.source[start..].starts_with(alias) {
+            true => alias,
+            false => alias.rsplit('.').next().unwrap_or(alias),
+        };
+        start..start + written.len()
+    }
+
+    /// Records each member in `web.html`, which its bundle declares.
+    fn member_names(&mut self, e: &Expr) {
+        if let E::Name(name) = &e.kind
+            && let Some((head, _)) = name.split_once('.')
+        {
+            let mut alias = head.to_owned();
+            let mut from = e.start + head.len();
+            for member in name.split('.').skip(1) {
+                let Some(span) = name_span(self.source, from..e.end, member) else {
+                    return;
+                };
+                from = span.end;
+                self.member_name(span, alias.as_str().into());
+                alias = format!("{alias}.{member}");
+            }
+        }
+    }
+
+    fn member_name(&mut self, span: Span, bundle: Rc<str>) {
+        self.external.push(External {
+            name: &self.source[span.clone()],
+            span,
+            alias: Some(bundle),
+            call: false,
+            scoped: false,
+        });
+    }
+
+    /// Whether the file imports a library as `alias`, or as a member.
+    fn imported(&self, alias: &str) -> bool {
+        self.imports.iter().any(|(_, _, name)| name == alias)
+            || self.bundled.iter().any(|(name, _)| name == alias)
+    }
+
     fn declarations(&mut self, tree: &[Stmt]) {
         let block = tree.iter().find_map(|s| match &s.kind {
             S::Fn(f) if f.export && f.name == "block" => Some(f),
@@ -480,6 +559,14 @@ impl<'a> Analysis<'a> {
                     },
                     t.name.as_str(),
                 ),
+                S::Reexport {
+                    path, member, at, ..
+                } => {
+                    let line = format!("export import \"{path}\" as {member}");
+                    let id = self.declare(span, at.0..at.1, "module", member, line);
+                    self.symbols[id].exported = true;
+                    continue;
+                }
                 S::Expr(_) => {
                     for (at, spec, alias) in syntax::app_listing(s).into_iter().flatten() {
                         if let Some((j, t)) = syntax::editor_tokens(&self.source[at.clone()])
@@ -656,7 +743,7 @@ impl<'a> Analysis<'a> {
 
     /// A written type: `Name`, `alias.Name`, `Outer.Name`,
     /// `alias.Outer.Name`, or one of them and the field it derives from.
-    fn type_path(&mut self, path: &[Span]) {
+    pub(super) fn type_path(&mut self, path: &[Span]) {
         let source = self.source;
         let word = |at: &Span| &source[at.clone()];
         let first = word(&path[0]);
@@ -681,7 +768,18 @@ impl<'a> Analysis<'a> {
             self.type_name(path[0].clone(), first);
             self.imported_nested(&path[0], second, alias);
         } else {
-            let alias: Rc<str> = first.into();
+            let mut alias: Rc<str> = first.into();
+            let mut rest = &path[1..];
+            // `web.html.Html`: the longest alias is the library.
+            while let [member, _, ..] = rest
+                && let longer = format!("{alias}.{}", word(member))
+                && self.bundled.iter().any(|(name, _)| *name == longer)
+            {
+                self.member_name(member.clone(), alias);
+                alias = longer.into();
+                rest = &rest[1..];
+            }
+            let second = &rest[0];
             self.external.push(External {
                 span: second.clone(),
                 name: word(second),
@@ -689,7 +787,7 @@ impl<'a> Analysis<'a> {
                 call: false,
                 scoped: false,
             });
-            if let Some(third) = path.get(2) {
+            if let Some(third) = rest.get(1) {
                 self.imported_nested(second, third, alias);
             }
         }
@@ -760,7 +858,7 @@ impl<'a> Analysis<'a> {
             E::Property(base, outer, false, _) => {
                 if let E::Name(alias) = &base.kind
                     && self.lookup(alias).is_none()
-                    && self.imports.iter().any(|(_, _, name)| name == alias)
+                    && self.imported(alias)
                     && let Some(outer) = name_span(self.source, base.end..receiver.end, outer)
                 {
                     self.imported_nested(&outer, at, alias.as_str().into());
@@ -833,7 +931,7 @@ impl<'a> Analysis<'a> {
                     let header = if let Some(builder) = &f.builder {
                         self.builder = Some(builder.alias.as_str().into());
                         self.external.push(External {
-                            span: s.start..s.start + builder.alias.len(),
+                            span: self.word_span(s.start, &builder.alias),
                             name: "block",
                             alias: self.builder.clone(),
                             call: true,
@@ -1186,6 +1284,10 @@ impl<'a> Analysis<'a> {
                 call,
                 scoped: false,
             });
+            // The caller does not read the receiver of a call.
+            if call {
+                self.member_names(receiver);
+            }
             return true;
         }
         false
@@ -1638,13 +1740,13 @@ impl<'a> Analysis<'a> {
     /// library, names its parameters in `{…}` as a `view` block does. A nested
     /// one also names what is around it, so its slots are every open scope.
     fn returned_view(&mut self, f: &syntax::Function) {
-        if !self.imports.iter().any(|(_, _, alias)| alias == "view") {
+        if !self.imported("view") && !self.bundled.iter().any(|(a, _)| a.ends_with(".view")) {
             return;
         }
         let Some(("html", base, text)) = syntax::returned_fence(f) else {
             return;
         };
-        if f.result.as_deref().is_some_and(|t| t != "view.Html")
+        if f.result.as_deref().is_some_and(|t| !syntax::view_html(t))
             || self.source.get(base..base + text.len()) != Some(text)
         {
             return;
@@ -1932,6 +2034,7 @@ impl<'a> Analysis<'a> {
         let span = e.start..e.end;
         let mut ty = "any".to_owned();
         match &e.kind {
+            E::Name(name) if name.contains('.') => self.member_names(e),
             E::Name(name) => {
                 if let Some(at) = name_span(self.source, span, name) {
                     if let Some(id) = self.lookup(name).or_else(|| self.types.get(name).copied()) {

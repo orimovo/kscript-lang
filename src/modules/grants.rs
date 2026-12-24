@@ -80,6 +80,13 @@ impl Grants {
         self.bits != 0 || !self.env.is_empty()
     }
 
+    /// The rights of `called` that these lack.
+    pub(super) fn lacking(&self, called: &Self) -> Vec<String> {
+        let own = self.names();
+        let names = called.names().into_iter();
+        names.filter(|n| !own.contains(n)).collect()
+    }
+
     pub(crate) fn covers(&self, called: &Self) -> bool {
         self.bits & called.bits == called.bits && called.env.is_subset(&self.env)
     }
@@ -96,25 +103,41 @@ impl Grants {
         self.env.contains(name)
     }
 
+    /// The rights a host operation needs, all of them.
+    fn rights(primitive: &str) -> &'static [&'static str] {
+        match primitive {
+            "hostRead" | "hostStat" | "hostList" => &["read"],
+            "hostWrite" | "hostCreateFolder" => &["write"],
+            // What it creates is a copy of what it reads.
+            "hostCopy" => &["read", "write"],
+            "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => &["edit"],
+            "hostAsk" | "hostAskHidden" => &["ask"],
+            "hostExchange" | "hostRedisRead" => &["connect"],
+            "hostReceive" | "hostReceiveBytes" | "hostSend" | "hostSocket" => &["listen"],
+            "hostProcess" => &["exec"],
+            "hostService" | "hostServiceRead" => &["service"],
+            "hostClock" => &["clock"],
+            _ => &[],
+        }
+    }
+
+    /// The rights that a host operation needs and these lack.
+    pub(crate) fn short(&self, primitive: &str) -> Vec<String> {
+        let rights = Self::rights(primitive).iter();
+        rights
+            .filter(|right| !self.has(right))
+            .map(|right| right.to_string())
+            .collect()
+    }
+
     pub(crate) fn allows(&self, primitive: &str) -> bool {
         match primitive {
-            "hostRead" | "hostStat" | "hostList" => self.has("read"),
-            "hostWrite" | "hostCreateFolder" => self.has("write"),
-            // What it creates is a copy of what it reads.
-            "hostCopy" => self.has("read") && self.has("write"),
-            "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => self.has("edit"),
-            "hostAsk" | "hostAskHidden" => self.has("ask"),
-            "hostExchange" | "hostRedisRead" => self.has("connect"),
-            "hostReceive" | "hostReceiveBytes" | "hostSend" | "hostSocket" => self.has("listen"),
-            "hostProcess" => self.has("exec"),
-            "hostService" | "hostServiceRead" => self.has("service"),
-            "hostClock" => self.has("clock"),
             "hostEnv" => !self.env.is_empty(),
             "hostSetting" | "hostSettings" | "hostSettingKept" | "hostSettingOverride" => {
                 self.has("settings")
             }
             "hostByteLength" | "hostTerminal" | "hostPrintError" => self.any(),
-            _ => false,
+            _ => !Self::rights(primitive).is_empty() && self.short(primitive).is_empty(),
         }
     }
 }

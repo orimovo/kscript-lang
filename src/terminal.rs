@@ -98,8 +98,14 @@ pub fn result(args: &[String], value: &Value, human: bool) {
                 );
             }
         }
+        #[cfg(feature = "ide")]
+        "lib" if value["removed"].is_array() => removed(value),
+        #[cfg(feature = "ide")]
+        "lib" if value["requiredBy"].is_array() => why(value),
         "lib" if value["package"].is_string() => {
-            println!("Added  {}  {}", field("package"), field("version"))
+            println!("Added  {}  {}", field("package"), field("version"));
+            #[cfg(feature = "ide")]
+            added(value);
         }
         "lib" if value["selected"].is_array() => {
             for kind in ["selected", "omitted"] {
@@ -195,5 +201,121 @@ fn environment(value: &Value) {
             text(&entry["variable"]),
             text(&entry["from"])
         );
+    }
+}
+
+#[cfg(feature = "ide")]
+fn text(value: &Value, key: &str) -> String {
+    value[key].as_str().map(clean).unwrap_or_default()
+}
+
+#[cfg(feature = "ide")]
+fn words(value: &Value) -> String {
+    let words = value.as_array().into_iter().flatten();
+    let words: Vec<_> = words.filter_map(Value::as_str).map(clean).collect();
+    words.join(", ")
+}
+
+/// What `lib add` installed, what each member is, and what the application
+/// still has to allow.
+#[cfg(feature = "ide")]
+fn added(value: &Value) {
+    let status = |item: &Value| match item["catalogue"].as_str() {
+        Some(newer) => format!("kept (catalogue has {})", clean(newer)),
+        None => text(item, "status"),
+    };
+    let members = value["members"].as_array().map_or(&[][..], Vec::as_slice);
+    if !members.is_empty() {
+        println!(
+            "\n  {:<14} {:<24} {:<15} Status",
+            "Member", "Package", "Version"
+        );
+    }
+    for item in members {
+        println!(
+            "  {:<14} {:<24} {:<15} {}",
+            text(item, "member"),
+            text(item, "package"),
+            text(item, "version"),
+            status(item)
+        );
+    }
+    let along: Vec<_> = value["installed"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|item| {
+            let package = &item["package"];
+            *package != value["package"] && members.iter().all(|m| m["package"] != *package)
+        })
+        .collect();
+    if !along.is_empty() {
+        println!("\nInstalled with it");
+    }
+    for item in along {
+        let (package, version) = (text(item, "package"), text(item, "version"));
+        println!("  {package:<39} {version:<15} {}", status(item));
+    }
+    let needs = value["needs"].as_array().map_or(&[][..], Vec::as_slice);
+    if !needs.is_empty() {
+        println!("\nNeeds your permission (nothing was granted)");
+    }
+    for item in needs {
+        let allow = item["allow"].as_object().into_iter().flatten();
+        let allow: Vec<_> = allow
+            .map(|(k, v)| clean(&format!("\"{k}\": {v}")))
+            .collect();
+        let (package, add) = (text(item, "package"), allow.join(", "));
+        let rights = words(&item["needs"]);
+        println!("  {package:<24} {rights:<14} add {add} to \"{package}\" in kscript.json");
+    }
+    if !needs.is_empty() {
+        println!("  Then run kscript lib get");
+    }
+    let package = text(value, "package");
+    if value["installed"].is_array()
+        && let Some((_, name)) = package.split_once('/')
+    {
+        println!("\nimport \"{package}\" as {}", name.replace('-', ""));
+    }
+}
+
+#[cfg(feature = "ide")]
+fn removed(value: &Value) {
+    for item in value["removed"].as_array().into_iter().flatten() {
+        println!("Removed  {}", text(item, "package"));
+        let grants = words(&item["grants"]);
+        if !grants.is_empty() {
+            println!("  Removed grant: {grants}");
+        }
+        if item["left"].is_string() {
+            println!(
+                "  Left {}, which was changed or is your own",
+                text(item, "left")
+            );
+        }
+    }
+    let unused = value["unused"].as_array().into_iter().flatten();
+    let unused: Vec<_> = unused.filter_map(Value::as_str).map(clean).collect();
+    if !unused.is_empty() {
+        println!("\nNo installed library needs these now. If you do not import them:");
+        println!("  kscript lib remove {}", unused.join(" "));
+    }
+}
+
+#[cfg(feature = "ide")]
+fn why(value: &Value) {
+    println!("{}  {}", text(value, "package"), text(value, "version"));
+    let members = value["memberOf"].as_array().into_iter().flatten();
+    let members: Vec<_> = members
+        .map(|m| format!("{} as {}", text(m, "package"), text(m, "member")))
+        .collect();
+    for (label, value) in [
+        ("Grants", words(&value["grants"])),
+        ("Needed by", words(&value["requiredBy"])),
+        ("Offered by", members.join(", ")),
+    ] {
+        let value = if value.is_empty() { "none" } else { &value };
+        println!("  {label:<11} {value}");
     }
 }
