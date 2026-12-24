@@ -89,8 +89,42 @@ fn the_last_of_two_pairs_with_one_key_counts() {
     assert_eq!(map.into_iter().collect::<Vec<_>>(), [("a", 2), ("b", 3)]);
 }
 
+/// Filled all at once, from nothing and behind entries that are there.
 #[test]
-fn a_short_list_sorts_as_with_the_standard_sort() {
+fn an_ordered_map_fills_as_the_standard_one() {
+    let mut dice = Dice(11);
+    for length in 0..90u64 {
+        let mut ours = BTreeMap::new();
+        let mut std = collections::BTreeMap::new();
+        for round in 0..3 {
+            let next: Vec<_> = (0..length)
+                .map(|at| (dice.roll(60).to_string(), (round, at)))
+                .collect();
+            ours.extend(next.clone());
+            std.extend(next);
+            assert_eq!(ours.len(), std.len());
+            assert!(ours.iter().eq(std.iter()));
+        }
+        let names = || std.keys().rev().chain(std.keys()).cloned();
+        assert!(names().collect::<BTreeSet<_>>().iter().eq(std.keys()));
+    }
+}
+
+/// A lock file can hold this many names in any order. Moving every entry for
+/// each of them takes minutes.
+#[test]
+fn many_names_in_falling_order_take_no_longer_than_rising_ones() {
+    let names = |at: u32| format!("{at:06}");
+    let start = std::time::Instant::now();
+    let set: BTreeSet<_> = (0..400_000).rev().map(names).collect();
+    let mut list: Vec<_> = (0..400_000).rev().map(names).collect();
+    sort(&mut list);
+    assert!(set.iter().eq(&list) && list.is_sorted());
+    assert!(start.elapsed().as_secs() < 30);
+}
+
+#[test]
+fn a_list_sorts_as_with_the_standard_sort() {
     let mut dice = Dice(7);
     for length in 0..60 {
         let mut ours: Vec<_> = (0..length).map(|_| dice.roll(20).to_string()).collect();
@@ -98,5 +132,9 @@ fn a_short_list_sorts_as_with_the_standard_sort() {
         sort(&mut ours);
         std.sort();
         assert_eq!(ours, std);
+        // Equal items keep their order.
+        let mut pairs: Vec<_> = (0..length).map(|at| (dice.roll(9), at)).collect();
+        arrange(&mut pairs, &|a, b| a.0.cmp(&b.0));
+        assert!(pairs.is_sorted());
     }
 }
