@@ -75,3 +75,18 @@ Every row has a regression that fails without its fix.
 | The checked examples of `docs/http.md` failed with the released libraries, in CI only | One needs the new kscript/routes and is a `fragment` until the catalogue is raised, and an older fragment is checked now. One lacked its `service` mark | `docs_drift` |
 
 Left, and older than this work: `f() catch Taken => 1` is `KS_DUPLICATE` when `Taken` was imported by name. `try { } catch Taken { }` works.
+
+## Partly done
+
+These four rows stay open.
+
+| Row | Missing | Who finishes it |
+| --- | --- | --- |
+| 06-052 | 403, 404, 405 and 500 as JSON on API routes | Everyday gaps, second round |
+| 01-052 | A plain typed `parseJson()` that fails shows only its code | Everyday gaps, second round |
+| 01-043 | Message text, default values and a parent for an error type | Everyday gaps, second round |
+| 01-128 | A type made from a sample file | Starters and make |
+
+## After binary data merged
+
+The branch had replaced the reviewed fingerprint of kscript/http 0.3.0-rc.5 with that of its own edit, so the compiler refused the library that kscript-libraries main holds. Both are accepted now. The edit is 0.3.0-rc.6, and routes, web and orm have new versions too.

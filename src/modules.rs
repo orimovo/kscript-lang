@@ -380,12 +380,14 @@ pub(crate) fn policy_lines(root: &Module) -> String {
 // Adapters that apply `http.sessionSameSite`. An older one would ignore the
 // key and send Lax cookies, so the application is refused instead.
 #[cfg(feature = "host")]
-const SESSION_POLICY_ADAPTERS: [&str; 3] = [
+const SESSION_POLICY_ADAPTERS: [&str; 4] = [
     // 0.3.0-rc.3
     "d7746bc847c72dbb25fccc2880dc87dcbbf8cd9cb494966cf042dc43256f2f4e",
     // 0.3.0-rc.4
     "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505",
     // 0.3.0-rc.5
+    "3d6f9b0745858dc1fc5db2984d1f8018e985724d905ef0568e07e1e54a7efc5d",
+    // 0.3.0-rc.6
     "546b629209e851e3e58df87509c838232d7c2c82ebd1379a1a204db56102b936",
 ];
 
@@ -608,10 +610,15 @@ fn http_set(types: &str, status: &str, source: &str) -> bool {
                     | "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505"
                 )
         }
-        // 0.3.0-rc.5 sends and takes files, and answers with any status from 400.
+        // 0.3.0-rc.5 sends and takes files.
         "bfc54f9f5c317794e0efaf346bc85d363edf0e7e1e8d0ab94099e606ff1d2ef7" => {
             status == "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"
-                && source == "546b629209e851e3e58df87509c838232d7c2c82ebd1379a1a204db56102b936"
+                && matches!(
+                    source,
+                    "3d6f9b0745858dc1fc5db2984d1f8018e985724d905ef0568e07e1e54a7efc5d"
+                    // 0.3.0-rc.6 answers with any status from 400.
+                    | "546b629209e851e3e58df87509c838232d7c2c82ebd1379a1a204db56102b936"
+                )
         }
         _ => false,
     }
