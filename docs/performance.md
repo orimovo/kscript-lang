@@ -133,6 +133,16 @@ Pull requests measure the default `--fast` build. The [nightly run](../.github/w
 
 [The deployed check](../tools/deployed.py) builds the web starter and the [issues benchmark](../benchmarks/application/issues.kscript), serves them as in production and compares startup instructions, instructions for each request and peak memory with [baseline.json](../benchmarks/growth/baseline.json). Over 10% more of any fails. It also reports size, startup time, p50, p95 and p99 without failing on them. After an intended change, copy the figures the job prints into the baseline.
 
+The peak counts the pages of the program file that the system has read. The check therefore compares the smallest of seven starts.
+
+| Peak of the `--fast` starter | KiB |
+| --- | ---: |
+| Between starts of the same program on one machine | up to 130 |
+| Smallest start on three runners | 3,764, 3,768 and 3,888 |
+| With 112 KB more code in the program | about 100 more |
+
+Until 24 December CI built the runtime of these programs with 16 code generation units, and a release with one. The programs in CI were 112 KB larger than released ones, and their peak came within 3% of the limit. `profile.image` in [Cargo.toml](../Cargo.toml) now sets one unit for both. The memory that the starter allocates did not grow: 388 KiB before and after.
+
 ```sh
 cargo build --release --locked --features host,mcp,fmt,lsp,debug,ide,fast-build --bins
 python3 -B tools/growth.py --kscript target/release/kscript --only 'list.map'

@@ -139,17 +139,22 @@ def percentile(values, share):
 def measure(command, folder, app):
     flags, requests = app["flags"], app["requests"]
     first = next(iter(requests.values()))
-    ready = []
+
+    def warm(server):
+        for _ in range(WARM):
+            for request in requests.values():
+                ask(server.port, *request)
+        return server.memory()
+
+    ready, peaks = [], []
     for _ in range(STARTS):
         with Server(command, folder, flags) as server:
             ask(server.port, *first)
             ready.append((time.perf_counter_ns() - server.start) / 1e6)
+            peaks.append(warm(server)[1])
     timings = {}
     with Server(command, folder, flags) as server:
-        for _ in range(WARM):
-            for request in requests.values():
-                ask(server.port, *request)
-        before, _ = server.memory()
+        before, _ = warm(server)
         for name, request in requests.items():
             samples = []
             for _ in range(TIMED):
@@ -159,14 +164,17 @@ def measure(command, folder, app):
             timings[name] = {"p50Us": round(statistics.median(samples), 1),
                              "p95Us": round(percentile(samples, 0.95), 1),
                              "p99Us": round(percentile(samples, 0.99), 1)}
-        after, peak = server.memory()
+        after, _ = server.memory()
     counts, startup = {}, None
     for name, request in requests.items():
         few, many = (counted(command, folder, flags, [request] * n) for n in (FEW, MANY))
         counts[name] = (many - few) // (MANY - FEW)
         startup = few - FEW * counts[name] if startup is None else startup
-    result = {"startupMs": round(statistics.median(ready), 2), "peakKiB": peak,
-              "keptKiB": after - before, "latency": timings,
+    # The same program peaks up to 130 KiB apart from start to start, because the
+    # system decides how much of the file it reads ahead. The smallest is what the
+    # program needs. `keptKiB` finds memory that grows with the requests.
+    result = {"startupMs": round(statistics.median(ready), 2), "peakKiB": min(peaks),
+              "peaksKiB": sorted(peaks), "keptKiB": after - before, "latency": timings,
               "startupInstructions": startup, "requestInstructions": counts}
     if "health" in requests:
         result["bodyInstructions"] = [
