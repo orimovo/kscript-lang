@@ -136,6 +136,36 @@ fn file_uri(path: &Path) -> Option<String> {
     (uri.len() <= 8192).then_some(uri)
 }
 
+/// The test files in the folders of a project, in order. A folder with a
+/// manifest is another project or a library.
+fn tests(dir: &Path, depth: usize, budget: &mut usize, found: &mut Vec<PathBuf>) -> Option<()> {
+    let mut files: Vec<_> = fs::read_dir(dir)
+        .ok()?
+        .take(*budget + 1)
+        .flatten()
+        .collect();
+    *budget = budget.checked_sub(files.len())?;
+    files.sort_by_key(fs::DirEntry::file_name);
+    for file in files {
+        let (path, name) = (file.path(), file.file_name());
+        let name = name.to_string_lossy();
+        if name.starts_with('.') || matches!(&*name, "target" | "node_modules") {
+            continue;
+        }
+        let Ok(meta) = modules::regular(&path) else {
+            continue;
+        };
+        if meta.is_file() {
+            if depth > 0 && modules::is_test_source(&path) {
+                found.push(path);
+            }
+        } else if depth < 32 && !modules::has_manifest(&path).unwrap_or(true) {
+            tests(&path, depth + 1, budget, found)?;
+        }
+    }
+    Some(())
+}
+
 impl Workspace {
     pub(crate) fn load(dir: Option<&Path>) -> crate::Result<Self> {
         let mut workspace = Self::default();
@@ -176,6 +206,16 @@ impl Workspace {
             }
         }
         entries.sort();
+        // Tests and the programs of the lock are entry points in any folder.
+        // Another file further down is not until one of them imports it.
+        let mut below = vec![];
+        let _ = tests(&root, 0, &mut 4096, &mut below);
+        below.extend(modules::recorded(&root));
+        for path in below {
+            if !entries.contains(&path) {
+                entries.push(path);
+            }
+        }
         let mut budget = 4 * MAX_BYTES;
         for path in entries.into_iter().take(64) {
             if single_file(&path).is_none() {
@@ -184,9 +224,10 @@ impl Workspace {
             let Ok(mut graph) = modules::load(&path, true) else {
                 continue;
             };
-            if modules::lock_covers(&graph, false, false).is_err()
-                || compiler::compile(&graph).is_err()
-            {
+            let test = modules::is_test_source(&path);
+            let checked =
+                modules::verify(&graph, test, modules::Mode::Check, modules::Demand::Rights);
+            if checked.is_err() || compiler::compile(&graph).is_err() {
                 continue;
             }
             // Only the checked graph decides whether the file is indexed. The
@@ -199,7 +240,9 @@ impl Workspace {
             // Reject the complete graph, including imports and contract parts,
             // before publishing any names, paths or hashes from it.
             if graph.iter().any(|m| {
-                single_file(&m.path).is_none()
+                // A project above the folder that was granted is not read into it.
+                !m.path.starts_with(&root)
+                    || single_file(&m.path).is_none()
                     || m.parts.iter().any(|(part, _)| single_file(part).is_none())
             }) {
                 continue;

@@ -305,6 +305,13 @@ impl Compiled {
         let (path, spans) = &self.sources[f.body];
         let mut diag = err(&f.code, spans[f.pc], "Execution failed");
         diag["file"] = json!(path);
+        if let Some(sides) = crate::checked::sides()
+            && f.code == "KS_ASSERT"
+        {
+            diag["left"] = json!(sides.left);
+            diag["right"] = json!(sides.right);
+            diag["operator"] = json!(sides.operator);
+        }
         // The receiver was untyped, so only running found the missing method.
         if f.code == "KS_METHOD"
             && let Some(&Op::Method(name, _)) = self
@@ -5071,6 +5078,26 @@ impl Compiler<'_, '_> {
         }
         let lifted: String;
         let (owner, name) = match &target.kind {
+            // What it runs has the rights of the test and no listener, so the
+            // package needs none.
+            #[cfg(all(feature = "host", feature = "testing"))]
+            E::Name(n)
+                if n == crate::test_app::CALL
+                    && self.module != 0
+                    && self.cx.modules[self.module].asks_app() =>
+            {
+                if !crate::modules::is_test_source(&self.cx.modules[0].path) {
+                    let message = "Only a test may ask the program of the project";
+                    return Err(err("KS_TEST_ONLY", span(target), message));
+                }
+                let [request] = args else {
+                    return Err(err("KS_ARGUMENT", span(target), "Invalid host operands"));
+                };
+                self.expr(&request.value)?;
+                let key = self.key(n);
+                self.emit(Op::Host(key));
+                return Ok("map".into());
+            }
             #[cfg(feature = "host")]
             E::Name(n)
                 if self.module != 0
@@ -5181,6 +5208,16 @@ impl Compiler<'_, '_> {
                     return Err(err("KS_ARGUMENT", self.at, "assert expects one condition"));
                 }
                 self.condition(&args[0].value)?;
+                if matches!(args[0].value.kind, E::Binary(..))
+                    && let Some(op) = self.body.ops.last_mut()
+                    && let Op::Binary(k) = *op
+                    && matches!(
+                        &*self.cx.program.strings[k],
+                        "==" | "!=" | "===" | "!==" | "<" | "<=" | ">" | ">="
+                    )
+                {
+                    *op = Op::Compare(k);
+                }
                 self.emit(Op::Assert);
                 return Ok("null".into());
             }
