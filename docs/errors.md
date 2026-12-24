@@ -166,6 +166,8 @@ error[KS_THROW]: No scores yet
 
 Only `message` is shown, never the type or other fields. It is one line of at most 1,000 characters, and control characters are replaced. A [hidden value](language.md#hidden-fields) in it stays `<hidden>`. A failure that is thrown again keeps the place of its first `throw`, unless another one was thrown in between.
 
+Every other failure, such as a division by zero, lists its calls in the same way in a terminal, in JSON and in `kscript test`. A program from `kscript build` names only its code and a function number.
+
 `throw "No scores yet"` has the type `Error`, so `catch Error` and a plain `catch` handle it.
 
 `kscript explain KS_THROW` describes any code. See [debugging](debugging.md).
