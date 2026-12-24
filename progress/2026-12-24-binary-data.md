@@ -39,6 +39,15 @@ Unreleased, `host` builds. Security-relevant: new host operations, two new deleg
 
 Checks: `cargo test --features host,fast-build --bin kscript -- bodies:: service:: system::`, `cargo test --features host,fast-build --test it -- package_authority`, and in kscript-libraries `io_files.py`, `file_answers.py`, `file_uploads.py`, `client_files.py` and `mail.py` under `tests`, each in the VM and in a built program.
 
+| Measured by CI at `67a6110a` | Figure | Limit |
+| --- | ---: | ---: |
+| Production CLI, `x86_64-unknown-linux-musl` | 2,734,400 bytes, as before | 3,000,000 |
+| Production CLI, host target | 2,885,232 bytes | 3,000,000 |
+| Peak memory of the built starter | 4,140 KiB | 4,149 KiB |
+| Instructions for the `html` request of the issues app | 372,951 | 373,954 |
+
+⚠️ The last two are near their limit, and a run of the same check failed at 4,172 KiB. Other branches without this change measured 3,956 to 4,108 KiB on the same day, against a baseline of 3,772 from 23 December. The baseline stays as it is: whoever raises it decides that for all of these changes.
+
 In a browser (Chromium 159, macOS): a form with a picture of 2,701,788 bytes and a second one arrived unchanged, and a PNG, a PDF and a text opened with `show`.
 
 Not run: sound and video in a browser, Firefox and Safari, a real mail account, and an [independent security review](../SCRATCHPAD.md).

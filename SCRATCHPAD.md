@@ -485,6 +485,18 @@ Open: the Windows calls in `meter/src/terminal.rs` have never run. The Linux one
 
 Checked by the author with tests on macOS and in CI, and a form and three shown files in Chromium. Not run: Firefox, Safari, sound and video.
 
+### ECHO-1 · Unstable test `echo::a_service_goes_on_when_nobody_reads_its_log` · Open
+
+24 December · Found on `feat/binary-data`, not caused by it. One of its five requests got no `500` within 3 seconds on a GitHub Linux runner.
+
+| Seen | Run |
+| --- | --- |
+| Failed, with this branch | Branch tests 51617092001 at `430e7dc0`. The full run 51617090412 of the same commit passed |
+| Failed, on a branch without this code | Branch tests 51605384846, `feat/project-tests` |
+| Passed | 13 of 13 runs alone on macOS |
+
+Next: a compiler maintainer finds out whether the machine was busy or a request can really wait that long.
+
 ### CI-BYPASS-1 · Merge gate · Open
 
 24 December · CI reviewer · base `caaa27ed` on `ci/branch-tests`. No file can fix this: it is a repository setting.
