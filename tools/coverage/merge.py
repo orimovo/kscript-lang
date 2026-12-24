@@ -38,8 +38,10 @@ for source, lines in hits.items():
     rows.append(row)
 rows.sort(key=lambda r: r["percent"])
 out.write_text(json.dumps(rows))
-total, covered = sum(r["lines"] for r in rows), sum(r["covered"] for r in rows)
-print(f"TOTAL {covered}/{total} {100 * covered / total:.2f}%")
+is_test = lambda name: name.startswith("tests/") or "/tests/" in name or name.endswith("/tests.rs")
+for label, part in (("PRODUCT", [r for r in rows if not is_test(r["file"])]), ("TESTS", [r for r in rows if is_test(r["file"])])):
+    total, covered = sum(r["lines"] for r in part), sum(r["covered"] for r in part)
+    print(f"{label} {covered}/{total} {100 * covered / total:.2f}%")
 print("percent covered lines cli unit file")
 for r in rows:
     print(f"{r['percent']:6.1f} {r['covered']:6d} {r['lines']:6d} {r['cli']:6d} {r['unit']:6d} {r['file']}")

@@ -14,7 +14,7 @@ for line in sys.stdin:
     data = json.loads(line)
     if data.get("reason") != "compiler-artifact" or not data.get("executable"):
         continue
-    if data["target"]["name"] not in ("kscript", "kscript-fmt", "kscript-css", "kscript-meter", "kscript_meter"):
+    if data["target"]["name"] not in ("kscript", "kscript-fmt", "kscript-css", "kscript-meter", "kscript_meter", "it"):
         continue
     kind = "unit" if data["profile"]["test"] else "cli"
     dest = folder / f"{kind}-{data['target']['name']}"
