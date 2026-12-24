@@ -97,13 +97,18 @@ const KEYWORDS: &[(&str, &str, &str)] = &[
     ),
     (
         "json",
-        "json Name for Type { field: \"key\" }",
+        "json Name for Type { field: \"key\", other: \"parent.key\" }",
         "Names the JSON keys of a struct, for parseJson and toJson.",
     ),
     (
         "strict",
         "json Name for Type strict { }",
         "Refuses input with a key the mapping does not name.",
+    ),
+    (
+        "reads",
+        "post(\"/path\", handler)->reads(Name)",
+        "Reads the JSON body of a route through a json mapping. A form keeps its field names.",
     ),
     (
         "error",

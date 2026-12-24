@@ -202,9 +202,8 @@ fn a_nested_struct_keeps_its_hidden_and_private_fields() {
         r#"{"full_name":"eve","balance":9}"#,
         r#"{"full_name":"eve","balance":9,"funds":1}"#,
     ] {
-        let source = format!(
-            "{account}let team = '{{\"team\":{{\"lead\":{lead}}}}}'->parseJson(TeamApi)\n"
-        );
+        let source =
+            format!("{account}let team = '{{\"team\":{{\"lead\":{lead}}}}}'->parseJson(TeamApi)\n");
         Program::new(&source).stops("KS_PRIVATE");
     }
 }
@@ -235,11 +234,7 @@ fn a_mistake_is_reported_where_it_stands() {
             "KS_DUPLICATE",
             r#"login: "owner.login""#,
         ),
-        (
-            r#"login: "x.y", id: "x.y""#,
-            "KS_DUPLICATE",
-            r#"id: "x.y""#,
-        ),
+        (r#"login: "x.y", id: "x.y""#, "KS_DUPLICATE", r#"id: "x.y""#),
         // An unmapped field keeps its name, which the path goes through.
         (
             r#"login: "id.login""#,
@@ -254,7 +249,11 @@ fn a_mistake_is_reported_where_it_stands() {
         (r#"any: "x" with OwnerApi"#, "KS_TYPE", "OwnerApi"),
         ("owner: Api", "KS_TYPE", "Api"),
     ] {
-        rejects(&format!("{head}json Api for Repo {{ {entries} }}\n"), code, offending);
+        rejects(
+            &format!("{head}json Api for Repo {{ {entries} }}\n"),
+            code,
+            offending,
+        );
     }
     rejects(
         &format!("{head}json Api for Repo strict {{ login: \"a[0]\" }}\n"),
@@ -281,7 +280,11 @@ fn one_value_and_a_list_do_not_stand_for_each_other() {
         let source = format!("{head}{body}\n");
         let found = Program::new(&source).invoke("check", &[], 3);
         assert_eq!(found["code"], "KS_TYPE", "{found}");
-        assert_eq!(found["start"], source.rfind(offending).unwrap(), "{source}\n{found}");
+        assert_eq!(
+            found["start"],
+            source.rfind(offending).unwrap(),
+            "{source}\n{found}"
+        );
     }
 }
 
@@ -297,7 +300,13 @@ fn describe_and_the_formatter_know_paths() {
     let described = program.invoke("describe", &[], 0);
     let types = described["modules"][0]["types"].to_string() + &described.to_string();
     assert!(types.contains(r#""login":"user.login""#), "{described}");
-    assert!(types.contains(r#""with":{"owner":"OwnerApi"}"#), "{described}");
+    assert!(
+        types.contains(r#""with":{"owner":"OwnerApi"}"#),
+        "{described}"
+    );
     #[cfg(feature = "fmt")]
-    assert_eq!(program.invoke("fmt", &["--env", "dev"], 0)["formatted"], source);
+    assert_eq!(
+        program.invoke("fmt", &["--env", "dev"], 0)["formatted"],
+        source
+    );
 }

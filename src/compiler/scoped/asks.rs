@@ -26,8 +26,8 @@ pub(super) struct Edited {
 /// The slots of one body while it is asked about.
 #[derive(Clone, Copy)]
 pub(super) struct Asked {
-    /// What was sent, and how it is read: `&`, `%`, `~` or, once the whole
-    /// body passed, nothing.
+    /// What was sent or, once the whole body passed, what it became. And how
+    /// it is read: `&`, `%`, `~` or `=` with a mapping.
     pub sent: usize,
     pub how: usize,
     /// The failure so far, or null.
@@ -272,7 +272,8 @@ impl Compiler<'_, '_> {
             self.at = at;
             self.patch(next);
         }
-        self.emit(Op::List(questions.len() + 1));
+        self.emit(Op::Load(asked.how));
+        self.emit(Op::List(questions.len() + 2));
         let words = questions.iter().map(|q| format!("{}:{}", q.field, q.word));
         let words: Vec<String> = words.collect();
         self.ask_step(&format!("!{ty} {}", words.join(" ")));

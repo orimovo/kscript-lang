@@ -13,8 +13,8 @@ const OWN: &str = "A type with its own toJson takes no mapping";
 /// The `json` mapping an argument names, or a list of it.
 #[derive(Clone, Copy)]
 pub(super) struct Named {
-    id: usize,
-    list: bool,
+    pub(super) id: usize,
+    pub(super) list: bool,
 }
 
 /// Whether the path `a` is `b` or goes through it. `a` sorts after `b`.
@@ -181,7 +181,11 @@ impl Context<'_> {
                 let at = one.max(two).unwrap_or((mapping.target.1, mapping.target.2));
                 return Err(match shared {
                     true => err("KS_DUPLICATE", at, "Two fields share a JSON key"),
-                    false => err("KS_TYPE", at, "Another path reads an object where this reads a list, or the other way round"),
+                    false => err(
+                        "KS_TYPE",
+                        at,
+                        "Another path reads an object where this reads a list, or the other way round",
+                    ),
                 });
             }
         }
@@ -314,8 +318,12 @@ impl Compiler<'_, '_> {
             };
             if kind != target {
                 let other = match mapping.list {
-                    _ if kind == format!("{one}[]") => "A list takes the mapping in brackets: toJson([Name])",
-                    true if kind == one => "One value takes the mapping without brackets: toJson(Name)",
+                    _ if kind == format!("{one}[]") => {
+                        "A list takes the mapping in brackets: toJson([Name])"
+                    }
+                    true if kind == one => {
+                        "One value takes the mapping without brackets: toJson(Name)"
+                    }
                     _ => "The mapping is for another type",
                 };
                 return Err(err("KS_TYPE", span(receiver), other));

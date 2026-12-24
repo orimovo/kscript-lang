@@ -1014,8 +1014,18 @@ impl<'a> Analysis<'a> {
                     }
                 }
                 S::Type(t) if t.mapping.is_some() => {
-                    let (_, start, end) = &t.mapping.as_ref().unwrap().target;
+                    let mapping = t.mapping.as_ref().unwrap();
+                    let (target, start, end) = &mapping.target;
                     self.type_names(*start, *end, true);
+                    for key in &mapping.keys {
+                        let own = self.types.get(target).and_then(|id| self.members.get(id));
+                        if let Some(&id) = own.and_then(|fields| fields.get(&key.field)) {
+                            self.record(key.start..key.start + key.field.len(), id, false);
+                        }
+                        if let Some((_, start, end)) = &key.with {
+                            self.type_names(*start, *end, true);
+                        }
+                    }
                 }
                 // Each struct follows the `=` or a `|`.
                 S::Type(t) if t.base == syntax::UNION => {
@@ -1415,7 +1425,9 @@ impl<'a> Analysis<'a> {
                 });
             }
             for (i, arg) in modifier.args.iter().enumerate() {
-                if contract.selection && i == 0 {
+                let mapping = modifier.name == compiler::READS_MODIFIER
+                    && !contract.modifiers.contains_key(&modifier.name);
+                if contract.selection && i == 0 && !mapping {
                     self.function_reference(&arg.value);
                 } else {
                     self.expr(&arg.value);

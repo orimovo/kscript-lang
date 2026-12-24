@@ -3427,6 +3427,52 @@ echo plain";
     }
 
     #[test]
+    fn a_mapping_is_renamed_wherever_it_is_named() {
+        let routes = concat!(
+            "export interface State { sent: map? }\n",
+            "export fn block(sent: map?): State => {sent: sent}\n",
+            "export fn post(self: State, path: string): State => self\n",
+            "export fn matches(self: State): bool => true\n",
+            "export fn param(self: State, name: string): string? => null\n",
+            "export fn pathParam(self: State, name: string): string? => null\n",
+            "export fn form(self: State): map? => null\n",
+            "export fn input(self: State): map? => self.sent\n",
+            "export fn reject(self: State, name: string): string => name\n",
+            "export fn invalid(self: State, err: map): string => err.path\n",
+            "export fn handle(self: State, value: string): string => value\n",
+            "export fn finish(self: State): string => \"\"\n",
+        );
+        let source = concat!(
+            "import './routes.kscript' as routes\n",
+            "struct Owner { login: string }\n",
+            "json OwnerApi for Owner { login: \"user.login\" }\n",
+            "struct Repo { owner: Owner, all: list<Owner> }\n",
+            "json RepoApi for Repo { owner: OwnerApi, all: \"a.b\" with OwnerApi }\n",
+            "fn read(text: string): list<Owner> => text->parseJson([OwnerApi])\n",
+            "fn store(owner: Owner): string => owner->toJson(OwnerApi)\n",
+            "echo routes({}) { post(\"/\", store)->reads(OwnerApi) }\n",
+        );
+        let Some(mut p) = Project::open("mappings", source, &[("routes.kscript", routes)]) else {
+            return;
+        };
+        let renamed = source.replace("OwnerApi", "PersonApi");
+        for nth in 0..source.matches("OwnerApi").count() {
+            let found = p.ask("textDocument/definition", "OwnerApi", nth, 1);
+            assert_eq!(
+                found["range"],
+                word(source, "OwnerApi", 0, 8),
+                "{nth}: {found}"
+            );
+            let found = p.renamed("OwnerApi", nth, 1, "PersonApi");
+            assert_eq!(found.as_deref(), Some(renamed.as_str()), "{nth}");
+        }
+        // A key of a mapping is a field of its struct.
+        let found = p.ask("textDocument/definition", "all: \"a.b\"", 0, 1);
+        assert_eq!(found["range"], word(source, "all: list", 0, 3), "{found}");
+        p.finish();
+    }
+
+    #[test]
     fn an_imported_nested_struct_navigates_and_renames() {
         let models =
             "export struct Wait {\n    email: string\n    struct Api { source: string }\n}\n";

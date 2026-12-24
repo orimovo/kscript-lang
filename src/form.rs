@@ -4,6 +4,7 @@
 //! stays strict: no other text becomes a number.
 use crate::{
     gc::Shared,
+    mapped,
     refinement::{Failure, MAX_FAILURES, Rule, name, rule_id},
     runtime,
     values::{Val, distinct, ordered},
@@ -266,6 +267,7 @@ fn together(failure: Val, more: &[Failure]) -> Val {
 }
 
 /// Whether a failure names `field`, by its path or as part of a broken rule.
+/// `field` is the path of a mapped field.
 fn named(failures: &[Val], field: &str) -> bool {
     let is = |value: &Val| matches!(value, Val::Str(text) if &**text == field);
     failures.iter().any(|failure| {
@@ -273,7 +275,10 @@ fn named(failures: &[Val], field: &str) -> bool {
             return true;
         };
         let path = match failure.get("path") {
-            Some(Val::Str(path)) => path.split(['.', '[']).next() == Some(field),
+            Some(Val::Str(path)) => {
+                let rest = path.strip_prefix(field);
+                rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '[']))
+            }
             _ => true,
         };
         path || matches!(failure.get("fields"), Some(Val::List(names)) if names.iter().any(is))
@@ -289,11 +294,17 @@ fn declared(record: &Rule, field: &str, rules: &[Rule]) -> String {
     }
 }
 
+/// The name of `field` for whoever sent the body.
+fn sender(mapping: Option<&str>, field: &str, rules: &[Rule]) -> String {
+    mapping.map_or_else(|| field.into(), |id| mapped::key(id, field, rules))
+}
+
 /// What the `ask` lines of a body may ask. `input` is `[sent, how, failure]`
 /// and `spec` the body's type with the field of each line. The answer is
 /// `[failure, whether anything is asked, values…]`, where a line's values are
 /// a list, or null when its field did not arrive or did not pass its rules.
-/// A field is read again exactly as the whole body was: `how` says how.
+/// A field is read again exactly as the whole body was: `how` says how. With
+/// no failure the body is what the checks made of it.
 pub fn planned(input: Val, spec: &str, rules: &[Rule]) -> Result<Val, String> {
     let mut fields = spec.split(' ');
     let ty = fields.next().unwrap_or_default();
@@ -311,9 +322,13 @@ pub fn planned(input: Val, spec: &str, rules: &[Rule]) -> Result<Val, String> {
         },
         _ => &[],
     };
-    let body = match &**how {
-        "&" => read(sent.clone(), ty, rules),
-        "~" => runtime::texts(sent.clone(), ty, rules),
+    let checked = *failure == Val::Null;
+    let mapping = how.strip_prefix('=');
+    let body = match (&**how, mapping) {
+        _ if checked => sent.clone(),
+        ("&", _) => read(sent.clone(), ty, rules),
+        ("~", _) => runtime::texts(sent.clone(), ty, rules),
+        (_, Some(id)) => mapped::fields(sent, id, rules)?,
         _ => sent.clone(),
     };
     let passed = |field: &str| {
@@ -321,11 +336,11 @@ pub fn planned(input: Val, spec: &str, rules: &[Rule]) -> Result<Val, String> {
             return None;
         };
         // Past the bound a failure may be left out, so nothing is sure.
-        if known.len() >= MAX_FAILURES || named(known, field) {
+        if known.len() >= MAX_FAILURES || named(known, &sender(mapping, field, rules)) {
             return None;
         }
         let value = body.get(field)?.clone();
-        match how.is_empty() {
+        match checked {
             true => Some(value),
             false => Rule::kind(kind, value, rules, 0, true).ok(),
         }
@@ -341,10 +356,11 @@ pub fn planned(input: Val, spec: &str, rules: &[Rule]) -> Result<Val, String> {
             _ => None,
         };
         if let Some(code) = code
-            && !wrong.iter().any(|w| w.path == field)
+            && let path = sender(mapping, field, rules)
+            && !wrong.iter().any(|w| w.path == path)
         {
             wrong.push(Failure {
-                path: field.into(),
+                path,
                 expected: declared(record, field, rules),
                 code: code.into(),
                 fields: vec![],
@@ -364,7 +380,7 @@ pub fn planned(input: Val, spec: &str, rules: &[Rule]) -> Result<Val, String> {
     Ok(Val::List(Shared::new(plan)))
 }
 
-/// `[failure, answers…]` as the failure that all of it makes, or null. `spec`
+/// `[failure, answers…, how]` as the failure that all of it makes, or null. `spec`
 /// is the body's type with `field:word` for each line. Without one the body
 /// was not asked about, because too much was asked before.
 pub fn answered(input: Val, spec: &str, rules: &[Rule]) -> Result<Val, String> {
@@ -382,12 +398,17 @@ pub fn answered(input: Val, spec: &str, rules: &[Rule]) -> Result<Val, String> {
         return Err("KS_TYPE".into());
     };
     let (failure, answers) = parts.split_first().ok_or("KS_TYPE")?;
+    let mapping = match parts.last() {
+        Some(Val::Str(how)) => how.strip_prefix('='),
+        _ => None,
+    };
     let refused = lines
         .zip(answers)
         .filter(|(_, answer)| **answer != Val::Bool(true))
         .map(|(line, _)| {
             let (field, word) = line.split_once(':').unwrap_or((line, ""));
-            fault(field, declared(record, field, rules), word)
+            let path = sender(mapping, field, rules);
+            fault(&path, declared(record, field, rules), word)
         });
     let refused: Vec<Failure> = refused.collect();
     Ok(together(failure.clone(), &refused))

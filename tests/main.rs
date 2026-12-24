@@ -16,6 +16,7 @@ mod bare_updates;
 mod binary_files;
 mod block_editor;
 mod blocks;
+mod body_mapping;
 mod bootstrap_folders;
 mod boundary;
 mod budgets;

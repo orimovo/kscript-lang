@@ -10,6 +10,8 @@ mod asks;
 #[cfg(feature = "host")]
 mod inject;
 #[cfg(feature = "host")]
+mod reads;
+#[cfg(feature = "host")]
 mod refused;
 
 pub(crate) fn scope_member(name: &str, prefix: &str) -> Option<String> {
@@ -82,6 +84,17 @@ pub(crate) fn receiver_hook(block: &Function, child: &Function) -> bool {
 /// `->refused(page)` of a leaf calls this hook. No library writes a modifier.
 pub(crate) const PAGE_HOOK: &str = "handleRefused";
 pub(crate) const PAGE_MODIFIER: &str = "refused";
+/// `->reads(Name)` of a leaf names the mapping of its JSON body.
+pub(crate) const READS_MODIFIER: &str = "reads";
+
+/// Whether this block tells a form from JSON, so that a mapping may read the
+/// JSON alone.
+pub(crate) fn form_receiver(block: &Function, hook: &Function) -> bool {
+    hook.name == "form"
+        && hook.params.len() == 1
+        && hook.result != block.result
+        && receiver_hook(block, hook)
+}
 
 /// Whether this block shows a refused form with a page of the application.
 pub(crate) fn page_hook(block: &Function, hook: &Function) -> bool {
@@ -167,6 +180,9 @@ struct Contract<'a> {
     // `->refused(page)` of the current leaf.
     #[cfg(feature = "host")]
     page: Option<refused::Page>,
+    // `->reads(Mapping)` of the current leaf, as the mapping's rule.
+    #[cfg(feature = "host")]
+    reads: Option<String>,
     // `asks: check` of the enclosing groups, outermost first.
     #[cfg(feature = "host")]
     budgets: Vec<asks::Budget>,
@@ -393,6 +409,8 @@ impl Compiler<'_, '_> {
             leaf: None,
             #[cfg(feature = "host")]
             page: None,
+            #[cfg(feature = "host")]
+            reads: None,
             #[cfg(feature = "host")]
             budgets: vec![],
             #[cfg(feature = "host")]
@@ -1313,6 +1331,7 @@ impl Compiler<'_, '_> {
                 binding.1.push(self.module);
             }
             c.budget = self.leaf_budget(c, child, reference)?;
+            c.reads = self.body_mapping(c, child, reference)?;
             if let Some((check, module)) = &c.budget {
                 binding.0.push(check.clone());
                 binding.1.push(*module);
@@ -1355,7 +1374,10 @@ impl Compiler<'_, '_> {
                 continue;
             }
             #[cfg(feature = "host")]
-            if c.page.is_some() && self.shows_again(c, m) || self.is_budget(c, &m.name) {
+            if c.page.is_some() && self.shows_again(c, m)
+                || self.is_budget(c, &m.name)
+                || c.reads.is_some() && self.is_reads(c, &m.name)
+            {
                 continue;
             }
             let id =

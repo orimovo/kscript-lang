@@ -1041,12 +1041,17 @@ fn declared_names(
         Error,
         Policy(usize),
         Keys(&'a str, usize),
+        // The mapping of a nested field: the struct around it and the field.
+        Nested(&'a str, &'a str),
         // The payload of `throw Name`: its error, the bracket that holds the
         // fields, and whether `message` is one of them.
         Payload(&'a str, Option<&'a str>, usize, bool),
     }
     let want = match head {
-        [.., "->", "parseJson", "("] => Want::Mapping,
+        [.., ")", "->", compiler::READS_MODIFIER, "("] => Want::Mapping,
+        [.., "->", "parseJson", "("] | [.., "->", "parseJson" | "toJson", "(", "["] => {
+            Want::Mapping
+        }
         [.., "->", "toJson", "("] => Want::Written,
         [.., "json", _, "for"] => Want::Struct,
         [.., "throw" | "catch"] => Want::Error,
@@ -1077,10 +1082,12 @@ fn declared_names(
                 _ => return None,
             };
             let line = s[..start].trim_end_matches([' ', '\t']);
-            if !(matches!(head.last(), Some(&("{" | ","))) || line.ends_with('\n')) {
-                return None;
+            match &head[open..] {
+                [.., field, ":"] | [.., field, ":", _, "with"] => Want::Nested(ty, field),
+                [.., "{" | ","] => Want::Keys(ty, open),
+                _ if line.ends_with('\n') => Want::Keys(ty, open),
+                _ => return None,
             }
-            Want::Keys(ty, open)
         }
     };
     let tree = syntax::parse(s)
@@ -1099,6 +1106,20 @@ fn declared_names(
                 .collect(),
         );
     }
+    // The last part of a type's name, which a file may import another way.
+    fn plain(ty: &str) -> &str {
+        let ty = ty.strip_prefix("hidden ").unwrap_or(ty);
+        let ty = ty.trim_end_matches(['?', '[', ']']);
+        ty.rsplit('.').next().unwrap_or(ty)
+    }
+    let nested = match want {
+        Want::Nested(ty, field) => {
+            let rule = declaration(tree, graph.as_deref(), 0, ty)?;
+            let (_, kind) = rule.members.iter().find(|(name, _)| name == field)?;
+            Some(plain(kind))
+        }
+        _ => None,
+    };
     if let Want::Payload(name, alias, open, call) = want {
         let ty = alias.map_or_else(|| name.to_owned(), |alias| format!("{alias}.{name}"));
         let error = declaration(tree, graph.as_deref(), 0, &ty).filter(|d| d.error)?;
@@ -1116,6 +1137,13 @@ fn declared_names(
     let fits = |stmt: &S| -> Option<String> {
         match (want, stmt) {
             (Want::Mapping | Want::Written, S::Type(d)) if d.mapping.is_some() => {
+                Some(d.name.clone())
+            }
+            (Want::Nested(..), S::Type(d))
+                if d.mapping
+                    .as_ref()
+                    .is_some_and(|m| Some(plain(&m.target.0)) == nested) =>
+            {
                 Some(d.name.clone())
             }
             (Want::Written, S::Type(d))
@@ -1818,6 +1846,12 @@ fn contract_site(
                             })
                             .map(|name| format!("{name}{parens}")),
                     );
+                    // A library that tells a form from JSON reads by a mapping.
+                    if functions(library, true).any(|f| compiler::form_receiver(init, f))
+                        && !items.iter().any(|name| name.starts_with("reads("))
+                    {
+                        items.push(format!("{}{parens}", compiler::READS_MODIFIER));
+                    }
                 }
                 return Some(ContractSite::Names(items));
             }

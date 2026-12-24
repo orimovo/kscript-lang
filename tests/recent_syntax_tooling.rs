@@ -77,6 +77,20 @@ fn declared_names_complete_where_only_they_fit() {
             "json Api for User strict {\n    id: \"a\"\n    ▏\n}",
             json!([]),
         ),
+        ("json Api for User {\n    id: ▏\n}", json!([])),
+        (
+            "struct Team {\n    lead: User\n    all?: list<User>\n}\njson TeamApi for Team {\n    lead: ▏\n}",
+            json!(["UserApi"]),
+        ),
+        (
+            "struct Team {\n    lead: User\n    all?: list<User>\n}\njson TeamApi for Team {\n    lead: \"a\", all: \"b\" with U▏\n}",
+            json!(["UserApi"]),
+        ),
+        ("let all = \"\"->parseJson([▏])", json!(["UserApi"])),
+        (
+            "fn f(all: list<User>) => all->toJson([Use▏])",
+            json!(["UserApi"]),
+        ),
         ("try {} catch ▏", json!(["Gone"])),
         ("fn f() { throw Go▏", json!(["Gone"])),
         ("fn f(id: int): int->can(▏) => id", json!(["open"])),

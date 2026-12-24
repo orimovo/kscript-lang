@@ -63,6 +63,26 @@ The verbs are `get`, `head`, `post`, `put`, `patch`, `delete`, `options`, `any` 
 
 A final `:name*` segment takes the rest of the path. You can also type a path: `get(/notes/:id<int>, show)`. See [typed route literals](language.md#typed-route-literals).
 
+### JSON with other names
+
+A webhook has its own names, often in nested objects. Say once where each field comes from, and the handler keeps a struct of your own.
+
+```kscript fragment
+struct Repo { name: string, stars: int, login: string }
+json RepoApi for Repo {
+    stars: "stargazers_count"
+    login: "owner.login"
+}
+
+fn store(repo: Repo): string => "{repo.login} has {repo.stars} stars"
+
+routes {
+    post("/repos", store)->reads(RepoApi)
+}
+```
+
+A wrong body answers 422 under the names that were sent, such as `owner.login`. See [JSON mappings](language.md#json-mappings).
+
 ## Responses
 
 | Handler returns | Reply |

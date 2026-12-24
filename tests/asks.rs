@@ -60,7 +60,7 @@ export fn invalid(self: State, err: map): string => "{self.denied > 0 ? self.den
     ROUTES.replace(old, limited)
 }
 
-const APP: &str = r#"import './http.kscript' as http
+pub(crate) const APP: &str = r#"import './http.kscript' as http
 import './orm.kscript' as orm
 import './auth.kscript' as auth
 import './routes.kscript' as routes
@@ -87,7 +87,7 @@ fn sent(form: map): string => routes("/users", sent: form, browser: false) { pos
 fn json(body: map): string => routes("/users", json: body, browser: false) { post("/users", signup)->asks(budget) }
 "#;
 
-fn application() -> Project {
+pub(crate) fn application() -> Project {
     let p = Project::new();
     p.put("http.kscript", HTTP);
     p.put("orm.kscript", ORM);

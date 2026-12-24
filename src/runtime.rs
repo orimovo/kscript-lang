@@ -1,8 +1,6 @@
 // Shared value and effect checks for both execution backends.
 use crate::gc::Shared;
-use crate::values::{
-    JOIN_BYTES, MAX_BYTES, Text, TextOutput, Val, copy_fragment, ordered,
-};
+use crate::values::{JOIN_BYTES, MAX_BYTES, Text, TextOutput, Val, copy_fragment, ordered};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};

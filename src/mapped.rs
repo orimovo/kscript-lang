@@ -45,7 +45,10 @@ impl<'a> Mapping<'a> {
 
     /// Each field that has a key, with its path.
     fn fields(&self) -> impl Iterator<Item = (&'a String, &'a String)> {
-        self.table.fields.iter().filter(|(f, _)| !f.starts_with('#'))
+        self.table
+            .fields
+            .iter()
+            .filter(|(f, _)| !f.starts_with('#'))
     }
 
     /// Sorted, so the paths that share their first steps stand together.
@@ -63,7 +66,10 @@ impl<'a> Mapping<'a> {
     /// Whether `key` may sit in the `...field` map: not the name of another
     /// declared field, so it can never pose as one.
     fn keeps(&self, key: &str) -> bool {
-        self.table.fields.get("#rest").is_some_and(|rest| key == rest)
+        self.table
+            .fields
+            .get("#rest")
+            .is_some_and(|rest| key == rest)
             || !self.owner.fields.contains_key(key)
     }
 }
@@ -122,7 +128,9 @@ pub fn spelled(path: &str) -> String {
 /// The path of `field` in the mapping `id`, as a failure names it.
 pub fn key(id: &str, field: &str, rules: &[Rule]) -> String {
     let path = Mapping::of(id, rules).map(|m| m.table.fields.get(field));
-    path.ok().flatten().map_or_else(|| field.into(), |p| spelled(p))
+    path.ok()
+        .flatten()
+        .map_or_else(|| field.into(), |p| spelled(p))
 }
 
 fn wrong(path: String, expected: &str, code: &str) -> Failure {
@@ -148,7 +156,11 @@ fn renamed(
     let data = match (form::item(kind, rules), value) {
         (Some(item), Val::List(items)) => {
             let one = |(i, value)| renamed(value, item, id, &format!("{at}[{i}]"), found, rules);
-            let items = items.iter().enumerate().map(one).collect::<Result<_, _>>()?;
+            let items = items
+                .iter()
+                .enumerate()
+                .map(one)
+                .collect::<Result<_, _>>()?;
             return Ok(Val::List(Shared::new(items)));
         }
         (None, Val::Map(data)) => data,
@@ -319,10 +331,15 @@ pub fn read(sent: Val, spec: &str, rules: &[Rule]) -> Result<Result<Val, Val>, S
         Err(code) => (code, refinement::locate(value, &kind, rules, true)),
     };
     let failures = failures.into_iter();
-    let mut failures: Vec<Failure> = failures.filter_map(|f| keyed(f, &sent, id, rules)).collect();
+    let mut failures: Vec<Failure> = failures
+        .filter_map(|f| keyed(f, &sent, id, rules))
+        .collect();
     failures.append(&mut found);
     failures.truncate(MAX_FAILURES);
-    let first = failures.iter().find(|f| f.code == code).or(failures.first());
+    let first = failures
+        .iter()
+        .find(|f| f.code == code)
+        .or(failures.first());
     let code = first.ok_or("KS_TYPE")?.code.clone();
     Ok(Err(runtime::type_failure(&code, &failures)))
 }
@@ -362,7 +379,12 @@ fn object(data: &Fields, id: &str, rules: &[Rule]) -> Result<Val, String> {
     let map = Mapping::of(id, rules)?;
     // Kept keys go back beside the declared ones and never replace one,
     // whatever code put in the map. A hidden map is not opened.
-    let mut all = match map.table.fields.get("#rest").and_then(|rest| data.get(rest)) {
+    let mut all = match map
+        .table
+        .fields
+        .get("#rest")
+        .and_then(|rest| data.get(rest))
+    {
         Some(Val::Map(extra)) => {
             let keep = &mut |_: &[&str], _: &str| true;
             beside(extra, &map.paths(), &|key| map.keeps(key), keep)

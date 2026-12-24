@@ -707,6 +707,7 @@ pub(super) fn contextual_keyword(tokens: &[(usize, &str)], at: usize) -> bool {
         "json" => word(near(1)) && near(2) == "for",
         "for" => near(-2) == "json",
         "strict" => near(1) == "{" && near(-2) == "for",
+        "reads" => near(-2) == ")" && near(-1) == "->" && near(1) == "(",
         "error" => word(near(1)) && near(2) == "{",
         "private" => near(-1) == ":" && word(near(1)),
         "set" => near(-1) == "private",
