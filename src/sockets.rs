@@ -48,6 +48,10 @@ const SLOW_READER: Duration = Duration::from_millis(300);
 const CLOSE_WAIT: Duration = Duration::from_secs(2);
 #[cfg(test)]
 const CLOSE_WAIT: Duration = Duration::from_millis(300);
+// All that closing may take, however the client reads what is left.
+const CLOSE_LIMIT: Duration = Duration::from_secs(30);
+// The payload a control frame may have, whatever the message limit.
+const MAX_CONTROL: usize = 125;
 // A frame that starts and does not finish.
 #[cfg(not(test))]
 const STALLED: Duration = Duration::from_secs(30);
@@ -745,6 +749,14 @@ impl Sock {
         }
     }
 
+    /// Drops the messages no worker has yet, and takes them off `total`. An
+    /// app that closed a socket hears of its end only.
+    fn drop_messages(&mut self, total: &mut usize) {
+        self.pending
+            .retain(|e| !matches!(e, Event::Message(_) | Event::Binary(_)));
+        *total = total.saturating_sub(std::mem::take(&mut self.queued));
+    }
+
     /// A socket that is closing has no timers, and none of its timer events
     /// wait to run.
     fn stop_timers(&mut self) {
@@ -754,6 +766,14 @@ impl Sock {
 }
 
 impl Table {
+    /// A close that the app asked for: `close`, `closeAll` or a replaced name.
+    fn end(&mut self, id: u64, code: u16) {
+        if let Some(sock) = self.sockets.get_mut(&id) {
+            sock.drop_messages(&mut self.queued);
+        }
+        self.begin_close(id, code, false);
+    }
+
     fn begin_close(&mut self, id: u64, code: u16, peer: bool) {
         let Some(sock) = self.sockets.get_mut(&id) else {
             return;
@@ -1523,8 +1543,9 @@ impl Table {
             return true;
         }
         if let State::Closing(since) = sock.state
-            && sock.out.is_empty()
-            && (sock.peer_closed || now.saturating_sub(since) > CLOSE_WAIT)
+            && (now.saturating_sub(since) > CLOSE_LIMIT
+                || sock.out.is_empty()
+                    && (sock.peer_closed || now.saturating_sub(since) > CLOSE_WAIT))
         {
             self.kill(id, NORMAL);
             return true;
@@ -1595,7 +1616,7 @@ impl Table {
             let Some(sock) = self.sockets.get_mut(&id) else {
                 break;
             };
-            let room = sock.max + 16;
+            let room = sock.max.max(MAX_CONTROL) + 16;
             // Read only while the worker side has room, and past what all
             // may keep only a little.
             if sock.state == State::Dead
@@ -2377,7 +2398,7 @@ impl Sockets {
         }
         self.start(&mut table)?;
         if let Some(old) = taken {
-            table.begin_close(old, POLICY, false);
+            table.end(old, POLICY);
             if let Some(name) = &name {
                 table.names.remove(name);
             }
@@ -2472,7 +2493,7 @@ impl Sockets {
                 .map(|(id, _)| *id)
                 .collect();
             for id in &ids {
-                table.begin_close(*id, code, false);
+                table.end(*id, code);
             }
             drop(table);
             self.0.wake.notify_all();
@@ -2551,7 +2572,7 @@ impl Sockets {
             }
             "close" => {
                 let code = app_close_code(number(options, "code")?.unwrap_or(1000))?;
-                table.begin_close(id, code, false);
+                table.end(id, code);
                 drop(table);
                 self.0.wake.notify_all();
                 Ok(Val::Bool(true))

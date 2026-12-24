@@ -210,8 +210,11 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2022, macos-15]
+        # rustc -O for every program a test builds is CPU-bound and takes about an
+        # hour on one runner, so eight shards each run an eighth of both steps.
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 150
+    timeout-minutes: 45
     env:
       KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
       KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
@@ -227,7 +230,7 @@ jobs:
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B tools/nextest.py
       # nextest, as in CI: under `cargo test` every test shares one process and
       # the timed ones compete with all the rest.
-      - run: cargo nextest run --locked --no-fail-fast
+      - run: cargo nextest run --locked --no-fail-fast --partition hash:${{ matrix.shard }}/8
       - env:
           KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
-        run: cargo nextest run --locked --no-fail-fast --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests
+        run: cargo nextest run --locked --no-fail-fast --partition hash:${{ matrix.shard }}/8 --features host,lsp,mcp,fmt,debug,ide,fast-build --bins --tests

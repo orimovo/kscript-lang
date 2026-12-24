@@ -183,11 +183,13 @@ Independent review of `src/command_env.rs` and `execute`. Static plus a scratch 
 ## 17 December · docs translate job + pieces (`.github/workflows/docs.yml`, `tools/docs_pieces.py`), independent review done
 F1 (High) artifact name poisoning from a PR run: fixed, the seed comes only from an unexpired artifact of a tag push in this repository. F2 (High) `apply` inserted stored translations unchecked: fixed, each value must keep the source's tags and code and add none, else English and counted missing. F4 batch id from state validated, F6 unzip uses fullmatch, never overwrites, F8 symlinks kept as links. F3 open (needs the owner): `OPENAI_API_KEY` is an org secret, so a collaborator with write access could add a workflow on a branch that reads it. Move it to an Environment limited to `v*` tags with required reviewers. F5 and F7 are availability only.
 
-### STEP10-1 · Real browsers cannot sign in with `kscript/auth` · Open
+### STEP10-1 · Real browsers cannot sign in with `kscript/auth` · Closed
 
 22 December · Library maintainers · kscript-libraries `ec2ff47`. `kscript/http` sends `Referrer-Policy: no-referrer`, so Chromium posts a form with `Origin: null`, and every `auth.browser*` POST answers 403. The HTTP tests write the `Origin` header themselves and pass. Reproduce with `python3 -B tests/issues_web.py CLI SERVICES --browser` after removing `formPage` from `examples/issues-web/main.kscript`.
 
 Fixed in the issue tracker only: pages with a form declare and send `Referrer-Policy: same-origin`. No check is weaker. Remaining: `examples/browser-auth` and any application that follows the `kscript/auth` guide, then a browser case for each. Next owner: library maintainers.
+
+23 December · fixed by [kscript-libraries #127](https://github.com/orimovo/kscript-libraries/pull/127), in `catalog/473.1`: `kscript/auth` exports a `same-origin` `referrerPolicy` for pages with a form. The library CI runs `tests/browser_auth.py` without `--browser`, so the Chromium case does not run there.
 
 ### STEP10-2 · Optional client and issues starter, security review · Closed, one question
 
