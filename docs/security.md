@@ -300,6 +300,8 @@ The run also needs `--read-env NAME` for a variable of the shell, on the VM and 
 
 A [`settings` block](settings.md) names every value a program may get.
 
+**Decision of the owner, 24 December 2026:** a value in the project's own `.env` files reaches a setting that the application's `settings` block names, without `--read-env`. The shell still needs the flag for each name, a program gets only the names it lists, and a built program reads no `.env` file.
+
 | Rule | Enforced by |
 | --- | --- |
 | Only the application declares settings. A block in a package is `KS_SETTING` | The compiler |
