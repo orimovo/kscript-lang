@@ -88,6 +88,12 @@ pub(crate) const CHAPTERS: &[Chapter] = &[
     chapter!("web", "Build", "Web pages", "docs/web.md"),
     chapter!("http", "Build", "Routes and APIs", "docs/http.md"),
     chapter!("components", "Build", "Components", "docs/components.md"),
+    chapter!(
+        "settings",
+        "Build",
+        "Settings and environments",
+        "docs/settings.md"
+    ),
     chapter!("auth", "Build", "Sign-in", "docs/auth.md"),
     chapter!("desktop", "Build", "Desktop dialogs", "docs/desktop.md"),
     chapter!("documents", "Build", "Documents", "docs/documents.md"),

@@ -938,6 +938,14 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         }
         return Ok(ExitCode::SUCCESS);
     }
+    // `--json` and `--env NAME` may end a command in either order.
+    if let [.., json, flag, _] = args.as_slice()
+        && json == "--json"
+        && flag == "--env"
+    {
+        let at = args.len() - 3;
+        args[at..].rotate_left(1);
+    }
     let human = terminal::interactive(&args);
     let json_mode = args.last().is_some_and(|s| s == "--json");
     if json_mode {

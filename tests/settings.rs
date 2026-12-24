@@ -491,7 +491,7 @@ fn an_environment_is_chosen_for_a_reason_or_not_at_all() {
     let project = Project::new("choice", main);
     let expect = |args: &[&str], name: &str, reason: &str| {
         assert_eq!(project.runs(args), [name, reason]);
-        let output = project.cli(&[&["main.kscript"], args, &["--json"]].concat());
+        let output = project.cli(&[&["main.kscript", "--json"], args].concat());
         let all: Value = serde_json::from_slice(&output.stdout).unwrap();
         let said = all["result"]["environment"].as_str();
         assert_eq!(said.unwrap_or("null"), name);
