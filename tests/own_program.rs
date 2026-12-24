@@ -15,7 +15,7 @@ use std::{
 
 /// Speaks the frames and does what a request names.
 const PROGRAM: &str = r#"#!/usr/bin/env python3
-import os, struct, sys, time
+import json, os, shutil, struct, subprocess, sys, time
 data = sys.stdin.buffer
 def text(raw): return struct.pack("<I", len(raw)) + raw
 while True:
@@ -30,6 +30,13 @@ while True:
     if fields[0] == "end": sys.exit()
     if fields[0] == "refuse": code, values = fields[1], []
     if fields[0] == "environment": values = sorted(os.environ)
+    if fields[0] == "app.pack":
+        asked = json.loads(fields[1])
+        path = asked["out"] + "-" + asked["target"]
+        shutil.copyfile(asked["program"], path); os.chmod(path, 0o700)
+        if sys.platform == "darwin": subprocess.run(["/usr/bin/codesign", "-f", "-s", "-", path], check=True, capture_output=True)
+        wrong = "wrong" in (asked["app"] or {})
+        values = ["refused", "wrong"] if wrong else ["done", path, asked["main"], str(asked["service"])]
     if fields[0] == "answer-end": pass
     body = b"".join(text(part.encode()) for part in [code, *values])
     sys.stdout.buffer.write(text(body)); sys.stdout.buffer.flush()
@@ -528,10 +535,12 @@ echo other.run(save)";
     assert_eq!(project.refusal().0, "KS_MANIFEST");
     with(json!({"path": "other", "handlers": true}));
     project.prints(&["--edit", "data"], &["1"]);
-    let why = project.cli(&["lib", "why", "acme/other"]);
-    assert!(why.status.success(), "{why:?}");
-    let text = String::from_utf8_lossy(&why.stdout);
-    assert!(text.contains("handlers"), "{text}");
+    if cfg!(feature = "ide") {
+        let why = project.cli(&["lib", "why", "acme/other"]);
+        assert!(why.status.success(), "{why:?}");
+        let text = String::from_utf8_lossy(&why.stdout);
+        assert!(text.contains("handlers"), "{text}");
+    }
     // A package the application did not choose cannot give it on.
     project.put(
         "other/kscript.json",
@@ -650,8 +659,10 @@ fn a_command_finds_the_program_of_its_library_release() {
         "name": "kscript-desktop", "tag": "catalog/1.1", "size": PROGRAM.len(), "sha256": hash,
     });
     let system = match std::env::consts::OS {
-        "macos" => "aarch64-apple-darwin",
-        _ => "x86_64-unknown-linux-gnu",
+        "macos" if cfg!(target_arch = "aarch64") => "macos-arm64",
+        "macos" => "macos-x64",
+        _ if cfg!(target_arch = "aarch64") => "linux-arm64",
+        _ => "linux-x64",
     };
     project.catalogue(json!({"desktop": {system: file}}));
     // A production run gets nothing from the network.
@@ -675,4 +686,124 @@ fn a_command_finds_the_program_of_its_library_release() {
     let output = project.cli(&["main.kscript"]);
     assert!(told(&output).contains("KS_CATALOG"), "{output:?}");
     assert!(!marker.exists());
+}
+
+/// Answers the calls of a packaged program, as the window program that started
+/// it does. The rest is what it said and how it ended.
+#[cfg(feature = "fast-build")]
+fn opened(program: &str, folder: &std::path::Path) -> (Vec<String>, Output) {
+    use std::io::{Read, Write};
+    let mut child = Command::new(program)
+        .current_dir(folder)
+        .args(["--service", "desktop=-"])
+        .env("KSCRIPT_STDIN", "frames")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = child.stdout.take().unwrap();
+    let mut calls = vec![];
+    let mut size = [0; 4];
+    while output.read_exact(&mut size).is_ok() {
+        let mut call = vec![0; u32::from_le_bytes(size) as usize];
+        output.read_exact(&mut call).unwrap();
+        calls.push(String::from_utf8_lossy(&call[4..]).into_owned());
+        // No code, and one value.
+        let answer = [
+            &12u32.to_le_bytes()[..],
+            &[0; 4],
+            &4u32.to_le_bytes(),
+            b"good",
+        ]
+        .concat();
+        input.write_all(&answer).unwrap();
+        input.flush().unwrap();
+    }
+    (calls, child.wait_with_output().unwrap())
+}
+
+#[test]
+#[cfg(all(feature = "fast-build", not(fast_musl)))]
+fn an_app_speaks_to_the_program_that_opened_it() {
+    let project = Project::new("app", "echo desk.wait([\"open\"])");
+    let service = given();
+    assert!(project.cli(&["lock", "main.kscript"]).status.success());
+    let out = project.0.join("made");
+    let out = out.to_str().unwrap();
+    let build = [
+        "build",
+        "main.kscript",
+        "--app",
+        "--service",
+        &service,
+        "--out",
+        out,
+    ];
+    let output = project.cli(&build);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let app = &report["result"]["apps"][0];
+    let path = app["path"].as_str().unwrap();
+    assert!(app["notes"][0].as_str().unwrap().ends_with("main.kscript"));
+    let (calls, output) = opened(path, &project.0);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(calls, ["open"]);
+    // Its output carries the calls, so what it says is on the other one.
+    assert_eq!(output.stderr, b"[good]\n", "{output:?}");
+    // Nobody would answer in a terminal.
+    let output = project.start(path, &["--service", "desktop=-"]);
+    assert!(told(&output).contains("KS_GRANT"), "{output:?}");
+    // The command starts programs and is started by none.
+    let output = project.cli(&["main.kscript", "--service", "desktop=-"]);
+    assert!(!output.status.success(), "{output:?}");
+}
+
+#[test]
+#[cfg(all(feature = "fast-build", not(fast_musl)))]
+fn an_app_is_refused_with_the_reason() {
+    let project = Project::new("refused", "echo desk.wait([\"open\"])");
+    let service = given();
+    let refusal = |args: &[&str]| {
+        project.cli(&["lock", "main.kscript"]);
+        let output = project.cli(&[&["build", "main.kscript", "--app"], args].concat());
+        assert!(!output.status.success(), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        report["diagnostics"][0]["code"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    // Neither the library release nor `--parts` has the programs of a system.
+    let target = if cfg!(target_os = "macos") {
+        "linux-x64"
+    } else {
+        "macos-arm64"
+    };
+    let parts = project.0.to_str().unwrap();
+    let args = ["--service", &service, "--parts", parts, "--target", target];
+    assert_eq!(refusal(&args), "KS_APP");
+    let manifest = project.0.join("kscript.json");
+    let text = fs::read_to_string(&manifest).unwrap();
+    let mut data: Value = serde_json::from_str(&text).unwrap();
+    data["app"] = json!({"wrong": 1});
+    project.put("kscript.json", &data.to_string());
+    assert_eq!(refusal(&["--service", &service]), "KS_APP");
+    data["app"] = json!("Notes");
+    project.put("kscript.json", &data.to_string());
+    assert_eq!(refusal(&["--service", &service]), "KS_MANIFEST");
+    data["app"] = Value::Null;
+    data.as_object_mut().unwrap().remove("app");
+    project.put("kscript.json", &data.to_string());
+    project.put("main.kscript", "echo 1");
+    assert_eq!(refusal(&["--service", &service]), "KS_APP");
+    // A library is no app.
+    let mut library: Value =
+        serde_json::from_str(&fs::read_to_string(project.0.join("desk/kscript.json")).unwrap())
+            .unwrap();
+    library["app"] = json!({});
+    project.put("desk/kscript.json", &library.to_string());
+    project.put("main.kscript", "import \"kscript/desktop\" as desk\n");
+    assert_eq!(project.refusal().0, "KS_MANIFEST");
 }

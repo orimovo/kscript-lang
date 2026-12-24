@@ -34,12 +34,20 @@ pub(crate) fn offline() {
     OFFLINE.store(true, Relaxed);
 }
 
-/// The name of this system in the catalogue.
-fn target() -> &'static str {
+#[cfg(feature = "fast-build")]
+pub(crate) fn is_offline() -> bool {
+    OFFLINE.load(Relaxed)
+}
+
+/// The name of this system in the catalogue and in `--target`.
+pub(crate) fn target() -> &'static str {
     match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", "aarch64") => "aarch64-apple-darwin",
-        ("linux", "x86_64") => "x86_64-unknown-linux-gnu",
-        ("windows", "x86_64") => "x86_64-pc-windows-msvc",
+        ("macos", "aarch64") => "macos-arm64",
+        ("macos", "x86_64") => "macos-x64",
+        ("linux", "x86_64") => "linux-x64",
+        ("linux", "aarch64") => "linux-arm64",
+        ("windows", "x86_64") => "windows-x64",
+        ("windows", "aarch64") => "windows-arm64",
         _ => "",
     }
 }
@@ -51,7 +59,18 @@ fn refused(code: &str, message: &str, help: String) -> serde_json::Value {
 }
 
 fn by_hand(name: &str) -> String {
-    format!("give the program with --service {name}=PATH")
+    match name {
+        "services" => "give the program with --service PATH".into(),
+        _ => format!("give the program with --service {name}=PATH"),
+    }
+}
+
+/// What a person calls it.
+fn called(name: &str) -> &'static str {
+    match name {
+        "services" => "services program",
+        _ => "window program",
+    }
 }
 
 /// The flags of the run, with the window program among them.
@@ -63,7 +82,7 @@ pub(crate) fn with_program(compiled: &Compiled, extra: &[String]) -> Result<Vec<
         if !compiled.program.calls_own(name) || extra.windows(2).any(own) {
             continue;
         }
-        let path = found(&Catalogue::load()?, name, &crate::global_root()?)?;
+        let path = found(&Catalogue::load()?, name, target(), &crate::global_root()?)?;
         let path = path.to_str().ok_or_else(|| kept(name))?;
         flags.extend(["--service".to_owned(), format!("{given}{path}")]);
     }
@@ -73,21 +92,27 @@ pub(crate) fn with_program(compiled: &Compiled, extra: &[String]) -> Result<Vec<
 fn kept(name: &str) -> serde_json::Value {
     refused(
         "KS_PROGRAM",
-        "The window program could not be kept in the KScript home",
+        &format!("The {} could not be kept in the KScript home", called(name)),
         format!("Check that folder, or {}", by_hand(name)),
     )
 }
 
-/// The program below `home`, after its digest was checked. It is fetched when
-/// it is not there.
-fn found(catalogue: &Catalogue, name: &str, home: &Path) -> Result<PathBuf> {
-    let entry = catalogue.program(name, target());
+/// The program for a system below `home`, after its digest was checked. It is
+/// fetched when it is not there.
+pub(crate) fn found(
+    catalogue: &Catalogue,
+    name: &str,
+    target: &str,
+    home: &Path,
+) -> Result<PathBuf> {
+    let called = called(name);
+    let entry = catalogue.program(name, target);
     let Some(file) = entry.and_then(|entry| File::named(entry, LIMIT)) else {
         return Err(refused(
             "KS_PROGRAM",
-            "This library release has no window program for this system",
+            &format!("This library release has no {called} for {target}"),
             format!(
-                "Build desktop/ of kscript-libraries with cargo and {}",
+                "Build {name}/ of kscript-libraries with cargo and {}",
                 by_hand(name)
             ),
         ));
@@ -102,25 +127,24 @@ fn found(catalogue: &Catalogue, name: &str, home: &Path) -> Result<PathBuf> {
         let _ = fs::remove_file(&path);
         return Err(diagnostic(
             "KS_CATALOG",
-            "The window program is not the one that the library catalogue names. It was not started. Run the command again to get it again.",
+            &format!(
+                "The {called} is not the one that the library catalogue names. It was not started. Run the command again to get it again."
+            ),
         ));
     }
     if OFFLINE.load(Relaxed) {
         return Err(refused(
             "KS_PROGRAM",
-            "A production run downloads no window program",
+            &format!("A production run downloads no {called}"),
             format!("Get it from {} and {}", file.page(), by_hand(name)),
         ));
     }
     let size = file.size.div_ceil(1_000_000);
-    eprintln!(
-        "Getting the KScript window program for {} ({size} MB)",
-        target()
-    );
+    eprintln!("Getting the KScript {called} for {target} ({size} MB)");
     let Some(bytes) = file.download(SECONDS) else {
         return Err(refused(
             "KS_PROGRAM",
-            "The window program could not be downloaded",
+            &format!("The {called} could not be downloaded"),
             format!(
                 "Check the network, or get it from {} and {}",
                 file.page(),
@@ -169,7 +193,7 @@ fn keep(folder: &Path, path: &Path, file: &File, bytes: &[u8]) -> std::result::R
 }
 
 /// The option that gives the right a host call lacked.
-fn option(call: &str) -> Option<&'static str> {
+pub(crate) fn option(call: &str) -> Option<&'static str> {
     Some(match call {
         "hostRead" | "hostReadBytes" | "hostStat" | "hostList" => "--read FOLDER",
         "hostWrite" | "hostCreateFolder" | "hostCopy" => "--write FOLDER",
@@ -242,10 +266,10 @@ mod tests {
         assert!(keep(&folder, &path, &file, b"another one").is_err());
         assert!(!path.exists());
         keep(&folder, &path, &file, bytes).unwrap();
-        assert_eq!(found(&catalogue, "desktop", &home).unwrap(), path);
+        assert_eq!(found(&catalogue, "desktop", target(), &home).unwrap(), path);
         // Nor started, when they get there some other way.
         fs::write(&path, b"changed one").unwrap();
-        let error = found(&catalogue, "desktop", &home).unwrap_err();
+        let error = found(&catalogue, "desktop", target(), &home).unwrap_err();
         assert_eq!(error["code"], "KS_CATALOG");
         assert!(!path.exists());
         #[cfg(unix)]
@@ -253,7 +277,7 @@ mod tests {
             let real = home.join("real");
             fs::write(&real, bytes).unwrap();
             std::os::unix::fs::symlink(&real, &path).unwrap();
-            let error = found(&catalogue, "desktop", &home).unwrap_err();
+            let error = found(&catalogue, "desktop", target(), &home).unwrap_err();
             assert_eq!(error["code"], "KS_CATALOG");
         }
         fs::remove_dir_all(&home).unwrap();
@@ -263,13 +287,13 @@ mod tests {
     fn a_missing_program_says_how_to_give_one() {
         let home = Path::new("/nowhere");
         for programs in [json!({}), json!({"desktop":{"other-system":{}}})] {
-            let error = found(&Catalogue::with(programs), "desktop", home).unwrap_err();
+            let error = found(&Catalogue::with(programs), "desktop", target(), home).unwrap_err();
             assert_eq!(error["code"], "KS_PROGRAM");
             let help = error["help"].as_str().unwrap();
             assert!(help.contains("--service desktop="), "{help}");
         }
         offline();
-        let error = found(&catalogue(b"x"), "desktop", home).unwrap_err();
+        let error = found(&catalogue(b"x"), "desktop", target(), home).unwrap_err();
         assert_eq!(error["code"], "KS_PROGRAM");
         assert!(error["help"].as_str().unwrap().contains("catalog/1.1"));
     }

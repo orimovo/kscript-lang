@@ -73,9 +73,38 @@ fn environment() -> Vec<(OsString, OsString)> {
         .collect()
 }
 
+/// The program that started this one shows its windows: a packaged app. What
+/// this one says goes to the standard error, as the frames have the output.
+#[cfg(feature = "own")]
+static PARENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(feature = "own")]
+pub fn parent() -> bool {
+    PARENT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// `desktop=-` is that program. Without its frames nobody would answer.
+#[cfg(feature = "own")]
+fn started(path: &str) -> Checked<bool> {
+    let framed =
+        std::env::var_os(crate::system::FRAMES.0).is_some_and(|v| v == crate::system::FRAMES.1);
+    if path == "-" && !framed {
+        return Err("KS_GRANT");
+    }
+    PARENT.store(path == "-", std::sync::atomic::Ordering::Relaxed);
+    Ok(path == "-")
+}
+
+/// Only the runtime of a built program can be packaged.
+#[cfg(not(feature = "own"))]
+fn started(_: &str) -> Checked<bool> {
+    Ok(false)
+}
+
 #[derive(Default)]
 pub struct Own {
-    program: Option<(&'static str, PathBuf)>,
+    /// Without a path it is the one that started this program.
+    program: Option<(&'static str, Option<PathBuf>)>,
     service: Service,
     /// It answered once. Another one would know nothing of the open windows,
     /// so none is started in its place.
@@ -94,13 +123,18 @@ impl Own {
         if self.program.is_some() {
             return Err("KS_GRANT");
         }
-        self.program = Some((name, process::grant(path)?));
+        let path = match started(path)? {
+            true => None,
+            false => Some(process::grant(path)?),
+        };
+        self.program = Some((name, path));
         Ok(true)
     }
 
     pub fn within(&self, folder: &Path) -> bool {
         let program = self.program.as_ref();
-        program.is_some_and(|(_, path)| path.starts_with(folder))
+        let path = program.and_then(|(_, path)| path.as_ref());
+        path.is_some_and(|path| path.starts_with(folder))
     }
 
     /// Whether the program was there and is not any more.
@@ -117,7 +151,7 @@ impl Own {
         until: Option<Instant>,
     ) -> Checked<Val> {
         let path = match &self.program {
-            Some((known, path)) if *known == name => path,
+            Some((known, path)) if *known == name => path.as_deref(),
             _ => return Err("KS_GRANT"),
         };
         if self.begun && self.service.ended() {

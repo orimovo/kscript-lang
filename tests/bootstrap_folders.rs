@@ -204,9 +204,6 @@ fn the_older_app_spellings_are_renamed() {
         &format!("{ENTRY}app {{\n    commands(\"x.kscript\")\n}}\n"),
     );
     assert_eq!(p.code(), "KS_RENAMED");
-    let q = Project::new("manifest", r#","app":{"main":"main.kscript"}"#);
-    q.put("main.kscript", ENTRY);
-    assert_eq!(q.code(), "KS_RENAMED");
 }
 
 #[test]

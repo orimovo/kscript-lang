@@ -147,13 +147,23 @@ impl Channel {
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         let mut child = crate::process::start(&mut command).map_err(|_| IO)?;
-        let mut input = child.stdin.take().unwrap();
-        let mut output = child.stdout.take().unwrap();
+        let input = child.stdin.take().unwrap();
+        let output = child.stdout.take().unwrap();
+        Self::over(input, output, Some(child), permit)
+    }
+
+    /// Without a child the other end is the program that started this one.
+    fn over(
+        mut input: impl Write + Send + 'static,
+        mut output: impl Read + Send + 'static,
+        child: Option<Child>,
+        permit: Arc<Permit>,
+    ) -> Checked<Self> {
         let (requests, rx) = mpsc::channel::<Vec<u8>>();
         let (sent, expected) = mpsc::channel();
         let (tx, responses) = mpsc::channel();
         let channel = Self {
-            child: Some(child),
+            child,
             permit: Arc::clone(&permit),
             requests,
             responses,
@@ -198,7 +208,8 @@ impl Channel {
 
     fn ended(&mut self) -> bool {
         let state = self.child.as_mut().map(Child::try_wait);
-        !matches!(state, Some(Ok(None)))
+        // One without a child is given up at its first failure.
+        !matches!(state, None | Some(Ok(None)))
     }
 
     // The writing thread frees it.
@@ -598,12 +609,13 @@ impl Service {
         })
     }
 
-    /// A call of a library's own program: see `own.rs`. The last field can hold
+    /// A call of a library's own program: see `own.rs`. Without a path that is
+    /// the one that started this program. The last field can hold
     /// bytes. What is too large is not sent, and the program goes on.
     #[allow(dead_code)]
     pub fn own(
         &mut self,
-        path: &Path,
+        path: Option<&Path>,
         environment: fn() -> Vec<(OsString, OsString)>,
         args: &Val,
         deadline: Instant,
@@ -617,7 +629,16 @@ impl Service {
         };
         let request = frame(&[], &texts(fields, 1)?, data)?;
         if self.channel.is_none() {
-            self.channel = Some(Channel::start(path, None, environment())?);
+            self.channel = Some(match path {
+                Some(path) => Channel::start(path, None, environment())?,
+                #[cfg(feature = "own")]
+                None => {
+                    let permit = Arc::new(Permit::take(None)?);
+                    Channel::over(std::io::stdout(), std::io::stdin(), None, permit)?
+                }
+                #[cfg(not(feature = "own"))]
+                None => return Err(IO),
+            });
         }
         let answer = self.channel.as_ref().unwrap().exchange(request, deadline);
         answer.inspect_err(|_| self.channel = None)

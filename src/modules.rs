@@ -1139,8 +1139,9 @@ fn read(path: &Path, budget: &mut u64) -> Result<String> {
 // Manifest paths always descend. A source can also use ../ up to its
 // own package root. Reject Windows drive prefixes and alternate streams
 // on every host so an accepted import stays portable.
-/// The manifest key that `main` and `paths` replaced.
-const RENAMED_ENTRY_KEY: &str = "app";
+/// How a packaged app is named and what it may do. `kscript build --app` hands
+/// it to the window program, which knows its settings.
+const PACKAGED: &str = "app";
 
 fn local_path(path: &str) -> bool {
     path.len() <= 1024
@@ -1530,13 +1531,6 @@ impl Package {
     fn validate(&mut self, text: &str, expected: Option<&str>) -> Result<()> {
         let data: Value = serde_json::from_str(text).map_err(|_| manifest_error())?;
         let fields = data.as_object().ok_or_else(manifest_error)?;
-        // The older entry key is renamed, never half-supported.
-        if fields.contains_key(RENAMED_ENTRY_KEY) {
-            return Err(error(
-                "KS_RENAMED",
-                "kscript.json no longer has app: use a top-level main and paths",
-            ));
-        }
         if data["schemaVersion"] != 1
             || fields.keys().any(|k| {
                 !matches!(
@@ -1556,11 +1550,14 @@ impl Package {
                         | "commands"
                         | "http"
                         | "kscript"
+                        | PACKAGED
                 )
             })
             || member_count(text) != member_count(&data.to_string())
             || (!cfg!(feature = "host") && fields.contains_key("http"))
-            || (expected.is_some() && fields.contains_key("devDependencies"))
+            || (expected.is_some()
+                && (fields.contains_key("devDependencies") || fields.contains_key(PACKAGED)))
+            || fields.get(PACKAGED).is_some_and(|app| !app.is_object())
             || fields.get("capabilities").is_some_and(|v| v != &json!([]))
         {
             return Err(manifest_error());

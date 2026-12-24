@@ -1,4 +1,4 @@
-//! Files of a published library release, for the commands that get one.
+//! Files of published releases, for the commands that get one.
 use serde_json::Value;
 use std::{
     io::Read,
@@ -46,42 +46,59 @@ impl<'a> File<'a> {
         format!("{RELEASES}/tag/{}", self.tag)
     }
 
-    /// The system's own curl with nothing of the caller's environment, held to
-    /// HTTPS through every redirect.
     pub(crate) fn request(&self, seconds: u32) -> Option<Command> {
-        #[cfg(unix)]
-        let mut curl = Command::new("/usr/bin/curl");
-        #[cfg(windows)]
-        let mut curl = {
-            let root = std::env::var_os("SystemRoot")
-                .map(std::path::PathBuf::from)
-                .filter(|dir| dir.is_absolute())?;
-            let mut curl = Command::new(root.join(r"System32\curl.exe"));
-            curl.current_dir(&root);
-            curl
-        };
-        curl.env_clear()
-            .args(["-q", "-fsL", "--proto", "=https", "--proto-redir", "=https"])
-            .args(["--max-redirs", "5", "--max-time", &seconds.to_string()])
-            .args(["--max-filesize", &self.size.to_string()])
-            .arg(format!("{RELEASES}/download/{}/{}", self.tag, self.name))
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped());
-        Some(curl)
+        let url = format!("{RELEASES}/download/{}/{}", self.tag, self.name);
+        request(&url, self.size, seconds)
     }
 
     /// All of it, or nothing. Its digest is for the caller to check.
     pub(crate) fn download(&self, seconds: u32) -> Option<Vec<u8>> {
-        let mut child = self.request(seconds)?.spawn().ok()?;
-        let mut bytes = Vec::new();
-        let read = child
-            .stdout
-            .take()?
-            .take(self.size as u64 + 1)
-            .read_to_end(&mut bytes);
-        if read.is_err() || bytes.len() > self.size {
-            let _ = child.kill();
-        }
-        (child.wait().is_ok_and(|status| status.success()) && read.is_ok()).then_some(bytes)
+        received(self.request(seconds)?, self.size)
     }
+}
+
+/// A file of the release this command came from, of at most `size` bytes.
+#[cfg(feature = "fast-build")]
+pub(crate) fn own(name: &str, size: usize, seconds: u32) -> Option<Vec<u8>> {
+    const OWN: &str = "https://github.com/orimovo/kscript-lang/releases/download/v";
+    let url = format!("{OWN}{}/{name}", env!("CARGO_PKG_VERSION"));
+    received(request(&url, size, seconds)?, size)
+}
+
+/// The system's own curl with nothing of the caller's environment, held to
+/// HTTPS through every redirect.
+fn request(url: &str, size: usize, seconds: u32) -> Option<Command> {
+    #[cfg(unix)]
+    let mut curl = Command::new("/usr/bin/curl");
+    #[cfg(windows)]
+    let mut curl = {
+        let root = std::env::var_os("SystemRoot")
+            .map(std::path::PathBuf::from)
+            .filter(|dir| dir.is_absolute())?;
+        let mut curl = Command::new(root.join(r"System32\curl.exe"));
+        curl.current_dir(&root);
+        curl
+    };
+    curl.env_clear()
+        .args(["-q", "-fsL", "--proto", "=https", "--proto-redir", "=https"])
+        .args(["--max-redirs", "5", "--max-time", &seconds.to_string()])
+        .args(["--max-filesize", &size.to_string()])
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped());
+    Some(curl)
+}
+
+fn received(mut command: Command, size: usize) -> Option<Vec<u8>> {
+    let mut child = command.spawn().ok()?;
+    let mut bytes = Vec::new();
+    let read = child
+        .stdout
+        .take()?
+        .take(size as u64 + 1)
+        .read_to_end(&mut bytes);
+    if read.is_err() || bytes.len() > size {
+        let _ = child.kill();
+    }
+    (child.wait().is_ok_and(|status| status.success()) && read.is_ok()).then_some(bytes)
 }

@@ -238,8 +238,7 @@ impl Log {
             let _ = if self.errors {
                 std::io::stderr().lock().write_all(text.as_bytes())
             } else {
-                let mut out = std::io::stdout().lock();
-                out.write_all(text.as_bytes()).and_then(|()| out.flush())
+                show(&text)
             };
             state = self.lock();
             // A reader of 4 MiB a second or more is never too slow.
@@ -288,6 +287,16 @@ pub fn printed() -> bool {
 }
 
 static PRINTED: AtomicBool = AtomicBool::new(false);
+
+/// Writes what the program says where a person reads it.
+fn show(text: &str) -> std::io::Result<()> {
+    #[cfg(feature = "own")]
+    if crate::own::parent() {
+        return std::io::stderr().lock().write_all(text.as_bytes());
+    }
+    let mut out = std::io::stdout().lock();
+    out.write_all(text.as_bytes()).and_then(|()| out.flush())
+}
 
 /// A line for whoever runs the service. Nobody has to read it.
 #[allow(dead_code)]
@@ -365,9 +374,7 @@ impl Output {
         let sent = if LOG.take(&self.text) {
             Ok(())
         } else {
-            let mut out = std::io::stdout().lock();
-            out.write_all(self.text.as_bytes())
-                .and_then(|()| out.flush())
+            show(&self.text)
         };
         self.text.clear();
         self.at = Some(Instant::now());

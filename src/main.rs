@@ -2,6 +2,8 @@
 mod agents;
 #[cfg(feature = "host")]
 mod ahead;
+#[cfg(all(feature = "host", feature = "fast-build"))]
+mod app_build;
 #[cfg(any(feature = "host", feature = "parallel-exec"))]
 mod arm;
 #[cfg(feature = "host")]
@@ -764,13 +766,8 @@ fn build_session(
 }
 
 #[cfg(feature = "fast-build")]
-fn fast_build(
-    modules: &[modules::Module],
-    target: &Path,
-    musl: bool,
-    runtime: &mut backend::Fast,
-) -> Result<bool> {
-    let source = if host_call(&modules[0]) {
+fn image(modules: &[modules::Module]) -> Result<image::Image> {
+    Ok(if host_call(&modules[0]) {
         let copy = frontend::parse(&modules[0].source)?.lower()?;
         image::Image {
             kind: image::Kind::Copy,
@@ -784,7 +781,17 @@ fn fast_build(
         #[cfg(feature = "host")]
         program.arm_reads();
         image::emit(&program)?
-    };
+    })
+}
+
+#[cfg(feature = "fast-build")]
+fn fast_build(
+    modules: &[modules::Module],
+    target: &Path,
+    musl: bool,
+    runtime: &mut backend::Fast,
+) -> Result<bool> {
+    let source = image(modules)?;
     runtime
         .link(&source, target, musl)
         .map_err(|message| diagnostic("KS_BUILD", &message))
@@ -1057,6 +1064,11 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     if let [action, file, options @ ..] = args.as_slice()
         && action == "build"
     {
+        #[cfg(all(feature = "host", feature = "fast-build"))]
+        if options.iter().any(|option| option == "--app") {
+            app_build::run(file, options, environment != "prod", human)?;
+            return Ok(ExitCode::SUCCESS);
+        }
         let locked = options.last().is_some_and(|s| s == "--locked");
         let (flags, musl) = build_target(&options[..options.len() - usize::from(locked)]);
         // Only the final executable of a one-shot native build.
