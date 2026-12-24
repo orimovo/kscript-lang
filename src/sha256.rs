@@ -27,12 +27,14 @@ pub fn finish(mut state: [u32; 8], mut tail: Vec<u8>, size: u64) -> String {
 }
 
 /// The digest of a message that comes in parts of any size.
+#[cfg_attr(not(feature = "host"), allow(dead_code))]
 pub struct Parts {
     state: [u32; 8],
     tail: Vec<u8>,
     size: u64,
 }
 
+#[cfg_attr(not(feature = "host"), allow(dead_code))]
 impl Parts {
     pub fn new() -> Self {
         Self {
