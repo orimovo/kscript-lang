@@ -454,3 +454,56 @@ fn index_writes_keep_values_hidden() {
     );
     fs::remove_dir_all(&dir).unwrap();
 }
+
+// `jsonAs` lets one entry stand for its record in JSON. A hidden one has no
+// JSON of its own, and a private one has none even for `withHidden`.
+#[test]
+fn a_hidden_value_that_stands_for_its_record_has_no_json() {
+    const VALUES: &str = "struct Vault { owner: string, key: private string }\n\
+        let card: any = {id: 1, pin: 's3cret-pin'->hide()}->jsonAs('pin')\n\
+        let vault: any = Vault(owner: 'ann', key: 's3cret-key')->jsonAs('key')\n";
+    let mut modes = vec!["--native"];
+    if cfg!(feature = "fast-build") {
+        modes.push("--fast");
+    }
+    for (label, body, expected) in [
+        ("as_alone", "echo card->toJson()", None),
+        ("as_private", "echo vault->withHidden()->toJson()", None),
+        (
+            "as_inside",
+            "echo [card, vault]->toJson()\necho {a: card, b: vault, n: 1}->toJson()\n\
+             echo card->withHidden()->toJson()\necho [vault]->withHidden()->toJson()",
+            Some("[null,null]\n{\"n\":1}\n\"s3cret-pin\"\n[null]"),
+        ),
+    ] {
+        let dir = project(label, &format!("{VALUES}{body}\n"));
+        let mut outputs = vec![kscript(&dir, &["run", "main.test.kscript"])];
+        for mode in &modes {
+            let binary = format!("app{mode}{}", std::env::consts::EXE_SUFFIX);
+            let build = ["build", "main.test.kscript", "--out", &binary, mode];
+            let build = kscript(&dir, &build);
+            assert!(build.status.success(), "{label}: {build:?}");
+            outputs.push(Command::new(dir.join(&binary)).output().unwrap());
+        }
+        for (backend, output) in outputs.into_iter().enumerate() {
+            let out = String::from_utf8(output.stdout).unwrap();
+            let err = String::from_utf8(output.stderr).unwrap();
+            let Some(expected) = expected else {
+                assert_eq!(output.status.code(), Some(3), "{label} {backend}: {out}");
+                let code = if backend == 0 { &out } else { &err };
+                assert!(code.contains("KS_HIDDEN"), "{label}: {out}{err}");
+                assert!(!format!("{out}{err}").contains("s3cret"), "{out}{err}");
+                continue;
+            };
+            assert!(output.status.success(), "{label} {backend}: {out}{err}");
+            let text = if backend == 0 {
+                let reply: serde_json::Value = serde_json::from_str(&out).unwrap();
+                reply["result"]["output"].as_str().unwrap().to_owned()
+            } else {
+                out
+            };
+            assert_eq!(text.trim_end(), expected, "{label} {backend}");
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
