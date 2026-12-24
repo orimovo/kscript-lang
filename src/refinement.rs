@@ -134,7 +134,7 @@ impl Rule {
         }
     }
 
-    fn list(
+    pub(crate) fn list(
         item: &str,
         raw: Val,
         rules: &[Rule],
@@ -692,7 +692,7 @@ fn fault(
     }
     let Some(rule) = rule_id(ty).map(|id| &rules[id]) else {
         if let Err(code) = input.coerce(ty) {
-            report(found, ty.to_owned(), code);
+            report(found, name(ty, rules), code);
         }
         return;
     };
