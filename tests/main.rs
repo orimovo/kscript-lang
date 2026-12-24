@@ -72,6 +72,7 @@ mod labels;
 mod language;
 mod lazy_guards;
 mod less_ceremony;
+mod literal_defaults;
 mod lsp;
 mod make;
 mod match_coverage;
