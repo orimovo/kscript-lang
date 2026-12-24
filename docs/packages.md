@@ -545,7 +545,7 @@ See the [notebook](https://github.com/orimovo/kscript-libraries/tree/main/exampl
 | B · Compatibility job | [compatibility.yml](../.github/workflows/compatibility.yml) runs nightly and on demand against the pinned tag, the newest `catalog/*` release and a catalogue built from libraries main. It runs the catalogue tests with `KSCRIPT_REQUIRE_RELEASED_CATALOGUE=1`, so a marked case fails instead of skipping, and the first application guide. A failure opens or updates one issue. A release calls it for the pinned tag |
 | C · Catalogue by release tag | [tools/catalogue.py](../tools/catalogue.py) `fetch` downloads the pinned tag and checks the catalogue digest, the editor digest, `SHA256SUMS`, artifact tags and a signed index's tag. A mismatch fails CI, the docs site and the release. A release refuses a catalogue older than the previous release's. When B passes, the job opens a PR that raises `catalogue.json`. It never pushes to main |
 | D · Library CI on kscript-lang main | A library manifest may declare `"kscript": ">=0.5.0"`. Loading the package or `kscript lib add` fails with `KS_PACKAGE_VERSION` and reports `required` and `compiler`. kscript-libraries `catalog.py --compiler VERSION` leaves out packages that version cannot load |
-| Signing | A developer CLI built with `KSCRIPT_CATALOGUE_PUBLIC_KEY` requires the Ed25519-signed `kscript-registry-v1.json` index beside the catalogue. It fails with `KS_CATALOG_SIGNATURE` on a missing, invalid or foreign signature, a tampered tag or a digest mismatch. The installer runs that check through the staged CLI and refuses a lower signed tag or an unsigned replacement. Without a key, unsigned catalogues still install, as before |
+| Signing | A developer CLI built with `KSCRIPT_CATALOGUE_PUBLIC_KEY` requires the Ed25519-signed `kscript-registry-v1.json` index beside the catalogue. It fails with `KS_CATALOG_SIGNATURE` on a missing, invalid or foreign signature, a tampered tag or a digest mismatch. The installer runs that check through the staged CLI and refuses a lower signed tag or an unsigned replacement. A build from source has no key and still accepts an unsigned catalogue |
 
 ### What is kept
 
@@ -570,7 +570,7 @@ See the [notebook](https://github.com/orimovo/kscript-libraries/tree/main/exampl
 
 | Question | Decision |
 | --- | --- |
-| Catalogue signing | Verified in the CLI and installer once a publisher key is provisioned. Provisioning is pending. See [security](security.md) |
+| Catalogue signing | Required since 24 December. A release stops before it builds when no publisher key is set or the pinned catalogue is unsigned, and every released developer CLI checks the signature. The library repository publishes nothing unsigned. See [security](security.md) |
 | A feature that spans both repositories | Land the compiler first. The library's `"kscript"` range keeps it out of a catalogue release until a compiler that meets the range ships |
 | How the CLI reads `"kscript"` ranges | `KS_PACKAGE_VERSION` with `required` and `compiler` fields |
 | Who owns a compatibility failure | The author of the change that broke it. Otherwise the release owner |
