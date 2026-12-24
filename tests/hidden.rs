@@ -403,6 +403,39 @@ fn replacing_a_hidden_entry_keeps_it_hidden() {
     );
 }
 
+/// The items of a hidden list are of a declared type, checked as any other.
+#[test]
+fn a_hidden_list_of_a_declared_type_is_checked_and_covered() {
+    passes(
+        "list",
+        "struct Pin { code: int }\n\
+         struct Box { pins: hidden list<Pin>, old?: hidden list<Pin> }\n\
+         fn raw(v: any): any => v\n\
+         fn count(pins: hidden list<Pin>): int => pins->reveal().length\n\
+         let made = Box(pins: [{code: 1}])\n\
+         assert(made.pins->isHidden())\n\
+         let box: Box = {pins: raw([{code: 1}]), old: [{code: 2}]}\n\
+         assert(box.old->isHidden())\n\
+         assert(box.pins->reveal()->map(fn(p) => p.code) == [1])\n\
+         assert(count(raw([{code: 1}, {code: 2}])) == 2)\n\
+         let typed: hidden list<Pin> = raw([{code: 3}]) catch Type => []\n\
+         assert(typed->reveal().length == 1)\n\
+         let wrong: hidden list<Pin> = raw([{code: 'x'}]) catch Type => []\n\
+         assert(wrong->reveal().length == 0)",
+    );
+    for (label, value) in [("item", "[{code: 'x'}]"), ("shape", "3"), ("null", "null")] {
+        let source = format!(
+            "struct Pin {{ code: int }}\nfn raw(v: any): any => v\n\
+             let pins: hidden list<Pin> = raw({value})\n"
+        );
+        let dir = project(label, &source);
+        let output = kscript(&dir, &["run", "main.test.kscript"]);
+        assert_eq!(output.status.code(), Some(3), "{label}: {output:?}");
+        assert_eq!(codes(&output), ["KS_TYPE"], "{label}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
 #[test]
 fn explain_never_lists_hidden_fields_or_values() {
     let dir = project(

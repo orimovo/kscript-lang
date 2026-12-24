@@ -71,6 +71,11 @@ impl<'a> Compiler<'a, '_> {
                 let fields = || rule.fields.keys().filter(|k| !k.starts_with('#'));
                 for ((key, value), &at) in items.iter().zip(keys) {
                     let Some(kind) = rule.fields.get(key).filter(|_| !key.starts_with('#')) else {
+                        // What a library is given has no relations.
+                        let whole = &self.cx.program.rules[self.cx.base_of(id)];
+                        if whole.fields.contains_key(key) {
+                            return Err(records::relation_error(at));
+                        }
                         let unused = fields().filter(|f| !written.contains(f));
                         return Err(unknown_field(at, key, unused));
                     };
@@ -226,7 +231,7 @@ fn unknown_field<'a>(at: Span, key: &str, fields: impl Iterator<Item = &'a Strin
 }
 
 // One letter added, dropped or changed, or a neighbouring pair swapped.
-pub(super) fn near_miss(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn near_miss(a: &[u8], b: &[u8]) -> bool {
     let start = a.iter().zip(b).take_while(|(x, y)| x == y).count();
     let (a, b) = (&a[start..], &b[start..]);
     let same = a.iter().rev().zip(b.iter().rev());

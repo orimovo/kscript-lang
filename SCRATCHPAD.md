@@ -19,6 +19,28 @@ Observation and reproduction command
 Evidence, remaining checks and next owner
 ```
 
+### RECORDS-1 · Records for a model library · Reviewed, one decision owed
+
+24 December · Compiler maintainers · `feat/model-records`. Files: `src/compiler/records.rs`, `src/compiler/queries.rs`, `src/compiler/relations.rs` (`returned_instance`), `src/refinement.rs` (`broken`).
+
+| Change to review | Rule it must keep |
+| --- | --- |
+| `Self` takes a value checked when run | No undeclared key, relation or `private` key reaches the library. Hidden stays hidden |
+| `Self.Partial` takes a struct value | Untyped data never names a column |
+| Two new rule terms in bytecode, `~field` and `^field` | They skip a rule only when that field is absent, or null for `~`. The compiler writes them only for `Self.Partial` |
+| `Paged<Self>` | `KS_EXPOSE` for a page of an unexposed model |
+
+| Review of 24 December | Outcome |
+| --- | --- |
+| Another struct's value set a `private` field through `Self.Partial` | Fixed. `another_structs_value_never_sets_a_private_field` |
+| A misspelt parameter beside a record was called a second record | Fixed. `a_record_literal_is_as_strict_as_named_fields` |
+| A `hidden list<Pin>` stopped with `KS_TYPE`, also in 0.16.0, except where a caught record held it | Fixed. `a_hidden_list_of_a_declared_type_is_checked_and_covered` |
+| ⚠️ `Note->add(id: 1, balance: 3)` sets another file's `private` or `private set` field, also in 0.16.0 | Open, needs a decision: the fix is `KS_PRIVATE` for calls that work today |
+
+Executed: every verb form over generated programs against 0.16.0, on the VM and as built programs. Read only: Windows and Linux paths.
+
+Reproduce with `cargo test --locked --features host --test it -- model_records:: model_paths:: queries:: model_exposure::`.
+
 ### LOCKS-1 · Second program and failed add · Reviewed, other platforms owed
 
 24 December · Compiler maintainers · `fix/everyday-bugs`. Files: `src/modules.rs` (`lock_covers`, `rights`), `src/commands.rs` (`Made`), `src/main.rs` (`managed_site`).
@@ -454,3 +476,33 @@ Open: the Windows calls in `meter/src/terminal.rs` have never run. The Linux one
 Four of the last 66 merged PRs reached main outside the queue, merged by hand with admin rights: #298, #299 and #300 before their CI run ended (their `ci-ok` then reported cancelled), and #305 behind main. Reproduce: compare `gh api repos/orimovo/kscript-lang/pulls/N --jq .merged_by.login,.merged_at` with `gh api repos/orimovo/kscript-lang/commits/HEAD_SHA/check-runs?check_name=ci-ok`.
 
 Next owner: the repository owner decides whether agents may merge with `--admin`. The 62 merges by Mergify match the tree that was tested.
+
+### BUNDLE-1 · One import for several libraries, security review · Reviewed
+
+24 December · Compiler maintainers, branch `feat/library-bundles`, base `af8ce2db`. An independent review of the loader, the lock, `lib add`, `lib remove` and the editor. Tests: [tests/library_bundles.rs](tests/library_bundles.rs), on the VM and standalone. [Rules](docs/packages.md#decision-one-import-for-several-libraries), [guard](docs/security.md#members-of-a-bundle).
+
+| Trace | Where |
+| --- | --- |
+| `web.member` in source, a type, a slot, a route literal and a block word becomes one alias `web.member`, which no source can declare | `rename`, `chain` and `word` in `src/modules/members.rs`, the `Names` scanner in `src/syntax.rs` |
+| The member is the package the application chose, at its path and pin, and the naming file is the caller | `Loader::member` in `src/modules/members.rs`, `src/modules/grants.rs` |
+| The lock holds the bundle's `exports` and one edge per member. The editor's looser check still compares the bytes of every file the lock holds | `lock_data` in `src/modules.rs`, `locked` in `src/modules/open.rs` |
+| `lib add` writes one manifest or nothing, never a grant, never over an existing folder | `install`, `Made`, `publish` in `src/install.rs` |
+| The needs of a new library come from compiling it alone with grants assumed in memory. Nothing runs and nothing is written | `needs`, `refusal` in `src/install.rs`, `probe` in `src/modules.rs` |
+| `lib remove` deletes only a folder whose bytes match the pin and never through a link | `remove`, `untouched` in `src/install.rs` |
+
+| Found by the review | Fixed, with the test |
+| --- | --- |
+| A member named `bootstrap` took over the language's own block: the listed route files and their guards were never loaded. A bundle update could do it | `only_the_entry_of_a_library_exports_an_import` |
+| `lib remove` failed on a package with a broken manifest, a lost file or a link as its folder, so its permissions stayed | `a_broken_package_can_be_removed_with_its_permissions`, `a_linked_folder_is_neither_followed_nor_taken` |
+| `lib add` over a link or a half-full folder, and with a kept package whose folder is lost, named no package | `an_add_names_the_package_whose_folder_is_incomplete` |
+| `lib remove X X` said that the folder it had deleted was left | `a_package_named_twice_is_removed_once` |
+
+| Checked, no problem | How |
+| --- | --- |
+| Denied and stale grants, a library that imports a bundle, a second program, edited locks, changed members, dev locks | Run |
+| 8,400 altered programs with a bundle against the same with direct imports. None was accepted with a bundle only, and where both ran they printed the same | Run, VM |
+| 483 entries without a bundle (examples, libraries, code in the docs) against `729430ce`: the same locks and the same generated code | Run |
+| 18,000 calls of `lock`, `complete` and `describe` and 6,000 editor requests on broken files: no crash | Run |
+| `lib add` and `lib remove` killed at 60 random moments each: `kscript.json` always whole. A killed run can leave `libraries/.add-PID` or a folder nothing declares. Nothing reads them, and the next `lib add` uses a whole folder or names a broken one | Run, macOS |
+
+Not run: Windows and Linux.
