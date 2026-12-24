@@ -272,7 +272,9 @@ impl Lock {
         let kept = |file: &Value| self.package(file).is_some_and(|name| list.contains(name));
         let files = self.files.iter();
         let files = files.filter(|(path, file)| **path == self.entry || kept(file));
-        files.map(|(p, f)| (p.clone(), f.clone())).collect()
+        let mut view = Files::new();
+        view.extend(files.map(|(p, f)| (p.clone(), f.clone())));
+        view
     }
 
     /// Drops files by their package, which is none for the application's own.

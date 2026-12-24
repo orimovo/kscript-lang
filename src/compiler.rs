@@ -1,13 +1,15 @@
 // Resolve modules, calls and lexical slots once. VM instructions never search package names.
+use crate::json::json;
+use crate::maps::{self, HashMap, HashSet, ordered};
 use crate::{
     modules::Module,
     refinement::{Rule, rule_id},
     syntax::{Arg, E, Expr, Function, Refinement, S, Stmt, UNION},
-    values::{FIELDS, TYPES, Val, distinct, ordered},
+    values::{FIELDS, TYPES, Val, distinct},
     vm::{Body, Fault, Op, Program},
 };
-use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 type Result<T> = std::result::Result<T, Value>;
 type Span = (usize, usize);
 mod add_ons;
@@ -179,8 +181,8 @@ pub(crate) fn extensions<'a>(
     kind: &str,
     actual: Option<&Refinement>,
     candidates: impl Iterator<Item = (&'a str, usize, &'a Function)>,
-) -> BTreeMap<&'a str, Extension<'a>> {
-    let mut methods = BTreeMap::new();
+) -> maps::BTreeMap<&'a str, Extension<'a>> {
+    let mut methods = maps::BTreeMap::new();
     for (alias, owner, f) in candidates {
         let Some(p) = f.params.first() else { continue };
         if !f.export
@@ -679,7 +681,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         }
     }
     compose(cx, owner, decl, at, &mut rule)?;
-    rule.variants.sort();
+    maps::sort(&mut rule.variants);
     for item in &decl.choices {
         let value = rule_literal(item, blocks)
             .ok_or_else(|| err("KS_REFINEMENT", span(item), "Expected a literal rule value"))?
@@ -702,9 +704,9 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
             _ => return Err(err("KS_TYPE", span(item), "Invalid rule value")),
         }
     }
-    rule.text.sort();
+    maps::sort(&mut rule.text);
     rule.text.dedup();
-    rule.numbers.sort_unstable();
+    maps::sort(&mut rule.numbers);
     rule.numbers.dedup();
     Ok(rule)
 }
@@ -837,7 +839,7 @@ impl<'a> Context<'a> {
             if owner < first {
                 continue;
             }
-            let mut local = BTreeMap::new();
+            let mut local = HashMap::new();
             for (index, stmt) in module.stmts.iter().enumerate() {
                 let S::Type(decl) = &stmt.kind else { continue };
                 let name = decl.name.as_str();
@@ -861,7 +863,7 @@ impl<'a> Context<'a> {
                     ));
                 }
             }
-            for (name, (decl, at, index)) in local {
+            for (name, (decl, at, index)) in ordered(local) {
                 cx.type_ids[owner].insert(name, rules.len());
                 cx.declarations.push(decl);
                 rules.push((owner, decl, at, index));
@@ -1434,7 +1436,7 @@ impl<'a> Context<'a> {
             }
         }
         if !rule.text.is_empty() {
-            rule.text.sort();
+            maps::sort(&mut rule.text);
             rule.text.dedup();
             rule.numbers = vec![gid as i64];
         }
@@ -2607,7 +2609,7 @@ impl Compiler<'_, '_> {
         if let Some(builder) = &f.builder {
             self.builder_block(f, &builder.alias)?;
         }
-        let mut groups = BTreeMap::new();
+        let mut groups = maps::BTreeMap::new();
         for (i, p) in f.params.iter().enumerate() {
             self.at = (p.start, p.end);
             if let Some(g) = p.group {
@@ -4069,7 +4071,7 @@ impl Compiler<'_, '_> {
         e: &Expr,
     ) -> Result<()> {
         let rule = &self.cx.program.rules[enum_id];
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen = maps::BTreeSet::new();
         for (member, at) in members {
             if let Some(member) = member
                 && !seen.insert(member.as_str())

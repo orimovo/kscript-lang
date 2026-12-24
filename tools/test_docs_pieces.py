@@ -6,6 +6,7 @@ import unittest
 
 import docs_pieces as dp
 import docs_translate as tr
+import site_locale_import as old
 
 PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="description" content="Learn the language">
@@ -462,6 +463,22 @@ class StoredValues(unittest.TestCase):
             (Path(folder) / "fr/big.json").write_text('{"k": "' + "x" * (9 * 1024 * 1024) + '"}', encoding="utf-8")
             with self.assertRaises(ValueError):
                 dp.load_locales(folder, "fr")
+
+
+class OldWords(unittest.TestCase):
+    WORDS = {"Web pages": "Webseiten", "Getting started": "Erste Schritte"}
+
+    def test_a_link_and_a_tab_get_the_words_of_the_old_site(self):
+        link = '<a href="/docs/">{} <span aria-hidden="true">→</span></a>'
+        tab = '<span aria-hidden="true"><i></i></span><span>{}</span><span>card.kscript</span><code><b>look</b> ui</code>'
+        picture = '<a href="/"><img src="/a.png" alt="">{}</a>'
+        for piece in (link, tab, picture):
+            with self.subTest(piece=piece):
+                self.assertEqual(old.wrapped(piece.format("Web pages"), self.WORDS.get), piece.format("Webseiten"))
+
+    def test_a_piece_with_other_words_is_left_for_the_translator(self):
+        self.assertIsNone(old.wrapped("<a>Web pages</a> and more", self.WORDS.get))
+        self.assertIsNone(old.wrapped("<span>card.kscript</span>", self.WORDS.get))
 
 
 if __name__ == "__main__":

@@ -52,10 +52,12 @@ mod image_codec;
 mod ir;
 #[cfg(feature = "host")]
 mod issues_starter;
+mod json;
 #[cfg(feature = "lsp")]
 mod lsp;
 #[cfg(feature = "host")]
 mod make;
+mod maps;
 mod memory;
 mod migrate;
 mod modules;
@@ -99,9 +101,10 @@ mod vm;
 mod web_starter;
 mod words;
 
+use crate::json::json;
 use frontend::catalog;
 use kscript_meter as meter;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{env, fs, path::Path, process::ExitCode};
 use syntax::read;
 

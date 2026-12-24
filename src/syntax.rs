@@ -1,5 +1,6 @@
 //! KScript syntax. Spans use zero-based byte offsets and exclusive ends.
-use serde_json::{Value, json};
+use crate::json::json;
+use serde_json::Value;
 use std::{fs::File, io::Read, path::Path};
 
 #[path = "syntax/derive.rs"]
@@ -3075,7 +3076,7 @@ impl<'a> Parser<'a> {
             self.need("{")?;
             let mut members: Vec<(String, Vec<(String, String)>)> = vec![];
             let mut tagged = false;
-            let mut seen = std::collections::HashSet::new();
+            let mut seen = crate::maps::HashSet::new();
             let mut decoded = None;
             let first = self.peek();
             while !matches!(self.text(), "}" | "") {

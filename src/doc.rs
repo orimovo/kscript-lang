@@ -2,12 +2,13 @@
 //! checks attribute syntax and drops it, so none of this is linked there.
 //! Everything here re-reads the source text: `///` lines and the closed
 //! attribute set above each declaration, then checks and describes them.
+use crate::json::json;
 use crate::{
     modules::Module,
     naming::{Item, visit},
     syntax::{self, E, S, Stmt, diagnostic_at},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default)]

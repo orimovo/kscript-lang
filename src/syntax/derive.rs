@@ -1,6 +1,6 @@
 //! Derived fields (`id from User`) and nested variants (`Outer.Name`).
 use super::{E, Expr, Parser, Refinement, Result, S, Stmt};
-use std::collections::{HashMap, HashSet};
+use crate::maps::{HashMap, HashSet};
 
 /// `struct Name {` inside a record body.
 pub(super) fn nested_ahead(p: &Parser<'_>) -> bool {

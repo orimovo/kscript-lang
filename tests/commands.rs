@@ -1350,10 +1350,22 @@ assert("a,b\n1,\"a,b\""->convert(from: csv)[0].b == "a,b")
     );
     fs::write(p.0.join("main.test.kscript"), source).unwrap();
     p.invoke(&["lock", "main.test.kscript"], true);
-    let expected = "12\n[8080, 8443]\ntrue\napple\n[fruit, price]\n3\nInvalid literal\ndone";
+    // The library words its own error: any sentence counts, and both runs show the same.
+    let ran = p.invoke(&["run", "main.test.kscript", "--locked"], true);
+    let expected = ran["output"].as_str().unwrap();
+    let mut lines: Vec<_> = expected.lines().collect();
+    assert!(!lines.remove(6).trim().is_empty(), "{expected}");
     assert_eq!(
-        p.invoke(&["run", "main.test.kscript", "--locked"], true)["output"],
-        expected
+        lines,
+        [
+            "12",
+            "[8080, 8443]",
+            "true",
+            "apple",
+            "[fruit, price]",
+            "3",
+            "done",
+        ]
     );
     let exe = p.0.join(format!("convert{}", std::env::consts::EXE_SUFFIX));
     p.invoke(

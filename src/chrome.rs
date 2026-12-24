@@ -1,7 +1,8 @@
 //! Explicit developer command. No project manifest, package hook or browser profile.
+use crate::json::json;
 use crate::{Result, catalogue::Catalogue, diagnostic, global_root};
 use rawzip::{CompressionMethod, ZipArchive};
-use serde_json::{Value, json};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
