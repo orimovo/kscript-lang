@@ -285,7 +285,7 @@ fn grant_place(modules: &[Module], e: &Value) -> Option<Value> {
         add = format!("{add}, \"{field}\": {value}");
     }
     let help = format!(
-        "{package} needs {}. To allow it, add {} to \"{package}\" in kscript.json, then run kscript lock.",
+        "{package} needs {}. To allow it, add {} to \"{package}\" in kscript.json, then run kscript lib get and kscript lock.",
         words.join(", "),
         add.trim_start_matches(", ")
     );

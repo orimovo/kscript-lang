@@ -1271,3 +1271,17 @@ fn the_formatter_keeps_a_bundle() {
     let reply = p.ok(&["fmt", MAIN, "--env", "dev"]);
     assert_eq!(reply["formatted"], tidy.trim_end(), "{reply}");
 }
+
+#[cfg(feature = "host")]
+#[test]
+fn a_route_literal_names_a_member() {
+    let mut p = Project::empty();
+    p.library("acme/routes", include_str!("fixtures/route_literals.kscript"), &[]);
+    p.library("acme/ids", "export type Small with [int] { max: 9 }", &[]);
+    let offered = "export import \"acme/routes\" as routes\nexport import \"acme/ids\" as ids";
+    p.library("acme/site", offered, &["acme/routes", "acme/ids"]);
+    let source = "import \"acme/site\" as web\nfn plain(): string => \"plain\"\nfn serve(n: string): string => routes(\"/n/:n\", {n: n}) {\n    get(/n/:n<web.ids.Small>, plain)\n}\necho serve(\"3\") + \", \" + serve(\"30\")";
+    p.prints(source, "plain, reject n");
+    let wrong = source.replace("web.ids", "web.idx");
+    p.refused(&wrong, "KS_IMPORT", "idx");
+}

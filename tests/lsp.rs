@@ -1296,12 +1296,16 @@ mod protocol {
         library("acme/html", html, &[]);
         library("acme/badge", badge, &[]);
         library("acme/unused", "export fn one(): int => 1", &[]);
+        let ids = "export type Small with [int] { max: 9 }";
+        library("acme/ids", ids, &[]);
+        let routes = include_str!("fixtures/route_literals.kscript");
+        library("acme/routes", routes, &[]);
         library(
             "acme/site",
-            "/// Escapes text.\nexport import \"acme/html\" as html\nexport import \"acme/badge\" as badge\nexport import \"acme/unused\" as unused\nexport import \"acme/absent\" as absent",
-            &["acme/html", "acme/badge", "acme/unused", "acme/absent"],
+            "/// Escapes text.\nexport import \"acme/html\" as html\nexport import \"acme/badge\" as badge\nexport import \"acme/unused\" as unused\nexport import \"acme/absent\" as absent\nexport import \"acme/ids\" as ids\nexport import \"acme/routes\" as routes",
+            &["acme/html", "acme/badge", "acme/unused", "acme/absent", "acme/ids", "acme/routes"],
         );
-        let names = ["html", "badge", "unused", "site"];
+        let names = ["html", "badge", "unused", "ids", "routes", "site"];
         let declared: serde_json::Map<_, _> = names
             .iter()
             .map(|n| {
@@ -1313,7 +1317,7 @@ mod protocol {
             .collect();
         let manifest = json!({"schemaVersion": 1, "dependencies": declared});
         std::fs::write(root.join("kscript.json"), manifest.to_string()).unwrap();
-        let main = "import \"acme/site\" as web\nfn show(tag: web.html.Tag): string => tag->open()\necho show(web.html.tag(\"a\"))\nlet b = badge { title: \"x\" }\n";
+        let main = "import \"acme/site\" as web\nfn show(tag: web.html.Tag): string => tag->open()\necho show(web.html.tag(\"a\"))\nlet b = badge { title: \"x\" }\nfn one(): string => \"\"\necho routes(\"\", {}) { get(/n/:n<web.ids.Small>, one) }\n";
         std::fs::write(root.join("main.kscript"), main).unwrap();
         let source = format!("{base}/main.kscript");
         let file = |name: &str| format!("{base}/libraries/acme-{name}/src/index.kscript");
@@ -1328,6 +1332,8 @@ mod protocol {
             (1, 23, file("html"), span(0, 17, 20)),
             (1, 46, file("html"), span(3, 10, 14)),
             (3, 10, file("badge"), span(1, 10, 15)),
+            (5, 37, file("site"), span(5, 28, 31)),
+            (5, 41, file("ids"), span(0, 12, 17)),
         ] {
             assert_eq!(
                 c.request("textDocument/definition", point(&source, line, character)),
@@ -1364,7 +1370,8 @@ mod protocol {
         assert_eq!(labels(&found), ["one()"]);
         write(&mut c, "import \"acme/site\" as web\necho web.");
         let found = c.request("textDocument/completion", point(&source, 1, 9));
-        assert_eq!(labels(&found), ["html", "badge", "unused", "absent"]);
+        let all = ["html", "badge", "unused", "absent", "ids", "routes"];
+        assert_eq!(labels(&found), all);
         assert_eq!(found["items"][0]["detail"], "acme/html 1.0.0");
         let used = "import \"acme/site\" as web\necho web.unused.one()";
         assert_eq!(write(&mut c, used), json!([]));

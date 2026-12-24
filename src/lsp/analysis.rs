@@ -735,7 +735,7 @@ impl<'a> Analysis<'a> {
 
     /// A written type: `Name`, `alias.Name`, `Outer.Name`,
     /// `alias.Outer.Name`, or one of them and the field it derives from.
-    fn type_path(&mut self, path: &[Span]) {
+    pub(super) fn type_path(&mut self, path: &[Span]) {
         let source = self.source;
         let word = |at: &Span| &source[at.clone()];
         let first = word(&path[0]);

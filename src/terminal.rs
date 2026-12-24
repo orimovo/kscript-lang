@@ -211,6 +211,9 @@ fn added(value: &Value) {
         let rights = words(&item["needs"]);
         println!("  {package:<24} {rights:<14} add {add} to \"{package}\" in kscript.json");
     }
+    if !needs.is_empty() {
+        println!("  Then run kscript lib get");
+    }
     let package = text(value, "package");
     if value["installed"].is_array()
         && let Some((_, name)) = package.split_once('/')
