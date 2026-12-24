@@ -20,13 +20,26 @@
 
 **Order**
 
-1. An administrator runs `bash tools/publisher_key.sh` in kscript-libraries.
-2. The next catalogue is signed. Raise `catalogue.json` to it.
-3. Release KScript.
+| Step | If it comes too early or too late |
+| --- | --- |
+| 1. An administrator runs `bash tools/publisher_key.sh` from the branch `feat/require-signed-releases` of kscript-libraries | From here to step 4 no KScript release can be made, from main as it was either. After step 2 instead: that publish job fails. Then use **Re-run all jobs**, because a second attempt of that job alone names another tag |
+| 2. Merge that branch. Its run on main publishes the first signed catalogue | main as it was signs too, once the key exists |
+| 3. Merge the branch of this change | After step 4 instead: every full CI run fails, because four installer tests of main count the files of an unsigned catalogue |
+| 4. Raise `catalogue.json` to the signed catalogue | Earlier there is none. A release refuses an unsigned one |
+| 5. Release KScript | Earlier it stops in its first job |
 
 ⚠️ Setup refuses an unsigned catalogue over a signed one. Uninstall first to go back to 0.16.0 or earlier.
 
+**Security review**
+
+| Found | Now |
+| --- | --- |
+| The publish job merged everything that the native builds left behind into the catalogue's folder, before signing. A build script of one of their dependencies could replace the libraries, and the job signed the result | It takes the twelve programs by name. `tests/registry.py` of kscript-libraries plants a catalogue |
+| `publisher_key.sh` stored the key first. A failure after that left a key that nothing matched, and the next run refused because a key existed | It checks administrator rights on both repositories first and stores the key last, so the same command repairs it |
+| `GH_HOST` could send the key to another host. An exported variable `seed` passed it on to `gh` | It names github.com, and only the signing program gets the key |
+
 **Open**
 
+- An index that the publisher did not sign still sets the lowest tag that setup accepts. When a leaked key signed a very high tag, that installation refuses the update to the new key until KScript is uninstalled.
 - A released CLI accepts a signed preview catalogue as well as a stable one.
 - The signature does not cover the KScript program. Setup checks that by SHA-256.

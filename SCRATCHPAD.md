@@ -116,6 +116,7 @@ Independent review, static plus executed. No critical or high findings. Fixed wi
 | Open finding | Evidence | Next check |
 | --- | --- | --- |
 | A release CLI accepts a `prerelease`-signed index | Static | Pin the accepted channel at build time |
+| Setup takes its rollback limit from the installed index, also when the publisher did not sign it. A leaked key that signed a very high tag blocks every update until KScript is uninstalled | Executed, 24 December | Decide whether an update may ignore the tag of an index that it has just refused |
 | A PR that lowers `catalogue.json` passes CI. Only release and the raise bot refuse it | Static | Run `tools/catalogue.py check --not-older-than` against the base branch's file in the quick job |
 | Sibling index and signature reads check metadata, then read (TOCTOU, unbounded read by a local writer). The signature still protects integrity | Static | Open without following links and read with a size cap |
 | A new test file using `needs_released_catalogue!()` could miss the `KSCRIPT_REQUIRE_RELEASED_CATALOGUE` run and skip silently | Static | Have `check.py` compare macro users with the CI test lists |
