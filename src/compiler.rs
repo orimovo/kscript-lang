@@ -43,7 +43,9 @@ mod updates;
 use exceptions::Exit;
 use nullability::{Facts, accepts_null, exits, merge, non_null, nullable, present};
 pub(crate) use relations::{PLAIN, column as snake_case};
-pub(crate) use scoped::{receiver_hook, scope_child, scope_fields, scope_hook, scope_member};
+pub(crate) use scoped::{
+    PAGE_MODIFIER, page_hook, receiver_hook, scope_child, scope_fields, scope_hook, scope_member,
+};
 fn err(code: &str, span: Span, message: &str) -> Value {
     crate::syntax::diagnostic_at(code, message, span.0, span.1)
 }
@@ -2255,6 +2257,10 @@ fn compile_with_root(
                     let cross = cx.cross_field_rules(id);
                     if !cross.is_empty() {
                         descriptor["crossFieldRules"] = json!(cross);
+                    }
+                    if !decl.error && decl.params.is_empty() {
+                        // The struct read from the text of a form.
+                        descriptor["fromForm"] = json!({"fields":"map?","result":name});
                     }
                     let optional: Vec<_> = decl
                         .optional
@@ -5039,6 +5045,7 @@ impl Compiler<'_, '_> {
                     && member == "fromForm"
                     && !root(v).is_some_and(|name| self.scopes.iter().any(|s| s.contains_key(name)))
                     && let Some(id) = self.cx.form_type(self.module, v)?
+                    && self.record_model(id).is_none()
                 {
                     return self.from_form(id, args, e);
                 }

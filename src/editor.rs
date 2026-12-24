@@ -1486,12 +1486,26 @@ fn guard_params<'a>(
     mut hooks: impl Iterator<Item = &'a syntax::Function>,
     name: &str,
 ) -> Option<Vec<syntax::Param>> {
-    let hook = hooks.find(|f| compiler::scope_member(&f.name, "guard").as_deref() == Some(name))?;
+    let page = name == compiler::PAGE_MODIFIER;
+    let hook = hooks.find(|f| {
+        compiler::scope_member(&f.name, "guard").as_deref() == Some(name)
+            || page && f.name == "handleRefused"
+    })?;
     let mut params = hook.params.get(1..)?.to_vec();
+    if page {
+        params.truncate(1);
+    }
     let check = params.first_mut()?;
-    check.name = "check".into();
+    check.name = if page { "page" } else { "check" }.into();
     check.ty = "function".into();
     Some(params)
+}
+
+/// Whether `T.fromForm(fields)` can name this type.
+fn reads_form(decl: &Refinement) -> bool {
+    matches!(decl.base.as_str(), "interface" | syntax::UNION)
+        && decl.params.is_empty()
+        && !decl.error
 }
 
 fn deferred_name(name: &str) -> Option<String> {
@@ -1703,6 +1717,7 @@ fn contract_site(
         functions(library, true).filter(|f| {
             compiler::scope_hook(init, f)
                 || compiler::receiver_hook(init, f) && deferred_name(&f.name).is_some()
+                || compiler::page_hook(init, f)
         })
     };
     let declaration_block =
@@ -1758,6 +1773,10 @@ fn contract_site(
                             .filter_map(|hook| {
                                 compiler::scope_member(&hook.name, "modify")
                                     .or_else(|| compiler::scope_member(&hook.name, "guard"))
+                                    .or_else(|| {
+                                        let page = compiler::page_hook(init, hook);
+                                        page.then(|| compiler::PAGE_MODIFIER.to_owned())
+                                    })
                             })
                             .map(|name| format!("{name}{parens}")),
                     );
@@ -2630,6 +2649,14 @@ pub(crate) fn complete_with(
                     if d.members.iter().any(|(_, record)| record.contains('#')) {
                         offer("decode", "")
                     }
+                }
+                // A struct reads the text of a form with `T.fromForm(fields)`.
+                if !annotation
+                    && let Some(d) = declaration(&tree, graph.as_deref(), 0, receiver)
+                    && reads_form(d)
+                    && component_members(&tree, graph.as_deref(), receiver).is_empty()
+                {
+                    offer("fromForm", parens)
                 }
             }
             _ => {}

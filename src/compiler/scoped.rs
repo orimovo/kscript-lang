@@ -72,6 +72,18 @@ pub(crate) fn receiver_hook(block: &Function, child: &Function) -> bool {
         })
 }
 
+/// `->refused(page)` of a leaf calls this hook. No library writes a modifier.
+pub(crate) const PAGE_HOOK: &str = "handleRefused";
+pub(crate) const PAGE_MODIFIER: &str = "refused";
+
+/// Whether this block shows a refused form with a page of the application.
+pub(crate) fn page_hook(block: &Function, hook: &Function) -> bool {
+    cfg!(feature = "host")
+        && hook.name == PAGE_HOOK
+        && hook.params.len() == 3
+        && receiver_hook(block, hook)
+}
+
 pub(crate) fn scope_fields(args: &[Arg], brace: usize) -> Result<Vec<Child>> {
     let (_, fields) = args.split_at(args.partition_point(|arg| arg.start < brace));
     let mut members = vec![];

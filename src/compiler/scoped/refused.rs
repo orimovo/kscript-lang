@@ -45,12 +45,13 @@ impl Compiler<'_, '_> {
         let at = name(modifier);
         self.at = at;
         let target = match modifier.args.as_slice() {
-            [arg] if arg.label.is_none() => &arg.value,
+            // The editor offers the name of the hook's parameter.
+            [arg] if matches!(arg.label.as_deref(), None | Some("page")) => &arg.value,
             [arg] => {
                 return Err(err(
                     "KS_LABEL",
                     (arg.start, arg.end),
-                    "Pass the page function without a name",
+                    "The page function is the one argument",
                 ));
             }
             [] => return Err(err("KS_MISSING", at, "Expected a page function")),
@@ -62,7 +63,7 @@ impl Compiler<'_, '_> {
                 ));
             }
         };
-        for hook in ["refusal", "handleRefused"] {
+        for hook in ["refusal", PAGE_HOOK] {
             if !self.exported(c.owner, hook) {
                 return Err(err(
                     "KS_SIGNATURE",
@@ -72,7 +73,7 @@ impl Compiler<'_, '_> {
             }
         }
         let refusal = self.fixed_hook(c, "refusal", 2)?;
-        let handled = self.fixed_hook(c, "handleRefused", 3)?;
+        let handled = self.fixed_hook(c, PAGE_HOOK, 3)?;
         let [asked, answered] = [refusal, handled].map(|id| self.cx.functions[id - 1].1);
         let form = self
             .cx
@@ -120,7 +121,7 @@ impl Compiler<'_, '_> {
 
     /// Whether this modifier names the page of a refused form.
     pub(super) fn shows_again(&self, c: &Contract, m: &crate::syntax::Modifier) -> bool {
-        m.name == "refused"
+        m.name == PAGE_MODIFIER
             && !self.exported(c.owner, "modifyRefused")
             && !self.exported(c.owner, "guardRefused")
     }

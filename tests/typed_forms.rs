@@ -417,7 +417,7 @@ echo post(base()->merge({extra: "1"}))
     );
 }
 
-const HTTP: &str = "export interface Request { path: string, token: string }\n";
+pub(crate) const HTTP: &str = "export interface Request { path: string, token: string }\n";
 
 const AUTH: &str = r#"import './http.kscript' as http
 export interface User { name: string }
@@ -428,7 +428,7 @@ export fn provide(request: http.Request): User? {
 "#;
 
 /// A block library with the hooks of a form. It says which hook answered.
-const ROUTES: &str = r#"import './http.kscript' as http
+pub(crate) const ROUTES: &str = r#"import './http.kscript' as http
 export interface State { path: string, url: string, token: string, sent: map?, json: map?, browser: bool, denied: int }
 export interface Form { values: map?, shown: map, errors: list }
 export fn block(url: string, sent: map? = null, json: map? = null, token: string = "", browser: bool = true): State {
@@ -472,7 +472,7 @@ export fn finish(self: State): string => self.denied > 0 ? "denied {self.denied}
 export fn fail(self: State, err: map): string => "fail " + err.type
 "#;
 
-const VIEW: &str = r#"export sealed type Html with [string] {}
+pub(crate) const VIEW: &str = r#"export sealed type Html with [string] {}
 export fn escapeValue(value: any): string => "{value}"->replace("<", "&lt;")
 export fn escapeUrl(value: any, attribute: string, next: string): string => "{value}"
 export fn escapePath(value: any): string => "{value}"
@@ -643,7 +643,7 @@ fn a_page_that_cannot_answer_is_refused_where_it_is_named() {
             "refused",
         ),
         ("", leaf("->refused()"), "KS_MISSING", "refused"),
-        ("", leaf("->refused(page: page)"), "KS_LABEL", "page: page"),
+        ("", leaf("->refused(form: page)"), "KS_LABEL", "form: page"),
         ("", leaf("->refused(page, page)"), "KS_ARGUMENT", "page"),
         (
             "fn two(form: routes.Form, input: NewBook): view.Html => Page(form, \"\")",
@@ -690,6 +690,7 @@ fn a_page_that_cannot_answer_is_refused_where_it_is_named() {
     ] {
         p.refuses(&app(more, &route), code, at);
     }
+    p.lines(&app("", &leaf("->refused(page: page)")));
     // The library must have both hooks, with the shapes the compiler calls.
     let source = app("", &leaf("->refused(page)"));
     for (from, to) in [
@@ -713,4 +714,112 @@ fn a_page_that_cannot_answer_is_refused_where_it_is_named() {
         &ROUTES.replace("export fn form(self: State): map?", "export fn form(self: State): map"),
     );
     p.refuses(&source, "KS_SIGNATURE", "store");
+}
+
+#[test]
+fn completion_and_describe_know_form_reading_and_the_page() {
+    let p = application();
+    let complete = |before: &str, after: &str| -> Vec<String> {
+        p.put("main.test.kscript", &format!("{before}{after}"));
+        let at = before.len().to_string();
+        let found = p.ok(&["complete", "main.test.kscript", &at]);
+        let items = found["items"].as_array().unwrap().iter();
+        items.map(|i| i.as_str().unwrap().to_owned()).collect()
+    };
+    let head = "struct Book { pages: int }\nenum Color { red }\nstruct Page<T> { items: list<T> }\n";
+    assert_eq!(complete(&format!("{head}let b = Book."), ""), ["fromForm()"]);
+    assert_eq!(complete(&format!("{head}let b = Book.fro"), "({})"), ["fromForm"]);
+    assert_eq!(complete(&format!("{head}let b = Color."), ""), ["red"]);
+    assert!(complete(&format!("{head}let b = Page."), "").is_empty());
+    let open = format!("{APP}echo routes(\"/books\") {{ post(\"/books\", store)->");
+    let modifiers = complete(&open, " }");
+    for name in ["use()", "refused()"] {
+        assert!(modifiers.iter().any(|m| m == name), "{name}: {modifiers:?}");
+    }
+    let pages = complete(&format!("{open}refused(pag"), ") }");
+    assert_eq!(pages, ["page: "]);
+
+    p.put("main.test.kscript", head);
+    let data = p.ok(&["describe", "main.test.kscript"]);
+    let types = data["types"].as_array().unwrap();
+    let named = |name: &str| types.iter().find(|t| t["name"] == name).unwrap();
+    assert_eq!(named("Book")["fromForm"]["result"], "Book");
+    assert!(named("Page").get("fromForm").is_none());
+}
+
+#[test]
+fn a_page_behind_a_handlers_own_policy_is_not_shown_to_others() {
+    let p = application();
+    let source = format!(
+        r#"{APP}
+fn mayStore(user: auth.User): bool => user.name == "ann"
+fn guarded(user: auth.User, input: NewBook): string->can(mayStore) => store(input)
+fn sent(token: string, form: map?): string => routes("/books", sent: form, token: token) {{ post("/books", guarded)->refused(page) }}
+echo sent("ann", {{title: "D", pages: "1"}})
+echo sent("bob", {{title: "D", pages: "1"}})
+echo sent("bob", null)
+"#
+    );
+    let lines = p.lines(&source);
+    let lines: Vec<_> = lines.iter().filter(|line| *line != "provide").collect();
+    assert!(lines[0].starts_with("again "), "{}", lines[0]);
+    assert_eq!(lines[1..], ["fail Forbidden", "fail Forbidden"]);
+}
+
+/// A library whose reply is a record, so a page may set headers.
+const REPLIES: &str = r#"import './http.kscript' as http
+export interface State { path: string, sent: map? }
+export interface Reply { status: int, body: string, policy: string }
+export interface Form { errors: list }
+export fn block(sent: map?): State => {path: "", sent: sent}
+export fn post(self: State, path: string): State => {path: path, sent: self.sent}
+export fn matches(self: State): bool => true
+export fn form(self: State): map? => self.sent
+export fn input(self: State): map? => null
+export fn param(self: State, name: string): string? => null
+export fn pathParam(self: State, name: string): string? => null
+fn reply(status: int, body: string): Reply => {status: status, body: body, policy: "none"}
+export fn reject(self: State, name: string): Reply => reply(400, name)
+export fn invalid(self: State, err: map): Reply => reply(422, "json")
+export fn refusal(self: State, err: map?): Form? => {errors: err?.errors ?? []}
+export fn handle(self: State, value: Reply): Reply => value
+export fn handleHtml(self: State, value: string): Reply => reply(200, value)
+export fn handleRefused(self: State, form: Form, page: Reply): Reply => {status: 422, body: page.body, policy: page.policy}
+export fn finish(self: State): Reply => reply(404, "")
+"#;
+
+#[test]
+fn a_page_may_return_the_librarys_own_reply() {
+    let p = application();
+    p.put("replies.kscript", REPLIES);
+    let app = r#"import './http.kscript' as http
+import './replies.kscript' as routes
+import './view.kscript' as view
+struct NewBook { pages: int }
+view Page(count: int) {
+    ```html
+<p>{count}</p>
+    ```
+}
+fn store(input: NewBook): routes.Reply => {status: 201, body: "{input.pages}", policy: ""}
+fn page(form: routes.Form): view.Html => Page(form.errors.length)
+fn full(form: routes.Form): routes.Reply => {status: 200, body: "own", policy: "same-origin"}
+"#;
+    let source = format!(
+        r#"{app}
+fn show(reply: routes.Reply): string => "{{reply.status}} {{reply.body}} {{reply.policy}}"
+echo show(routes({{pages: "4"}}) {{ post("/", store)->refused(page) }})
+echo show(routes({{pages: "x"}}) {{ post("/", store)->refused(page) }})
+echo show(routes({{pages: "x"}}) {{ post("/", store)->refused(full) }})
+"#
+    );
+    assert_eq!(
+        p.lines(&source),
+        ["201 4 ", "422 <p>1</p> none", "422 own same-origin"]
+    );
+    p.refuses(
+        &format!("{app}fn text(form: routes.Form): string => \"<b>\"\nlet r = routes(null) {{ post(\"/\", store)->refused(text) }}"),
+        "KS_SIGNATURE",
+        "text",
+    );
 }
