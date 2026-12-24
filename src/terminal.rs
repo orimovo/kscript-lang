@@ -13,8 +13,44 @@ pub fn clean(s: &str) -> String {
         .collect()
 }
 
-pub fn diagnostic(error: &Value) {
-    eprint!("{}", crate::codes::render(error));
+/// One mistake in full. Several are a list by file and line, with a count.
+pub fn diagnostics(report: &Value) {
+    let all = report["diagnostics"].as_array().map_or(&[][..], Vec::as_slice);
+    if let [error] = all
+        && report["more"].is_null()
+    {
+        eprint!("{}", crate::codes::render(error));
+        return;
+    }
+    let text = |error: &Value, key: &str| clean(error[key].as_str().unwrap_or_default());
+    let mut rows: Vec<_> = all
+        .iter()
+        .map(|e| {
+            let at = |key: &str| e["span"][key].as_u64().unwrap_or_default();
+            let file = clean(&crate::codes::shorten(e["file"].as_str().unwrap_or_default()));
+            ((file, at("line"), at("column")), e)
+        })
+        .collect();
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut files: Vec<_> = rows.iter().map(|((file, ..), _)| file.clone()).collect();
+    files.dedup();
+    let rows: Vec<_> = rows
+        .iter()
+        .map(|((file, line, column), e)| (format!("{file}:{line}:{column}"), e))
+        .collect();
+    let place = rows.iter().map(|(at, _)| at.len()).max().unwrap_or_default();
+    let code = all.iter().map(|e| text(e, "code").len()).max();
+    let code = code.unwrap_or_default();
+    for (at, e) in &rows {
+        eprintln!(
+            "{at:<place$}  {:<code$}  {}",
+            text(e, "code"),
+            text(e, "message")
+        );
+    }
+    let more = report["more"].as_u64().map_or(String::new(), |n| format!(", and {n} more"));
+    let plural = if files.len() == 1 { "" } else { "s" };
+    eprintln!("{} mistakes in {} file{plural}{more}", rows.len(), files.len());
 }
 
 pub fn result(args: &[String], value: &Value, human: bool) {

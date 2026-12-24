@@ -343,12 +343,13 @@ fn command(
     if !runnable && !extra.is_empty() {
         return Err(usage());
     }
-    let modules = modules::load(path, dev)?;
+    let all = |first| modules::mistakes::program(first, path, dev);
+    let modules = modules::load(path, dev).map_err(all)?;
     if action == "lock" {
         if locked {
             return Err(usage());
         }
-        compiler::compile(&modules)?;
+        compiler::compile(&modules).map_err(all)?;
         return modules::lock_program(&modules);
     }
     let _graph = modules::lock_auto(&modules, locked)?;
@@ -385,7 +386,7 @@ fn command(
             _ => Err(usage()),
         };
     }
-    let mut compiled = compiler::compile(&modules)?;
+    let mut compiled = compiler::compile(&modules).map_err(all)?;
     #[cfg(feature = "parallel-exec")]
     if action == "run" {
         compiled.program.arm();
@@ -400,7 +401,7 @@ fn command(
     }
     #[cfg(feature = "lsp")]
     if matches!(action, "check" | "explain" | "describe")
-        && let Some(error) = doc::errors(&modules[0], &modules).into_iter().next()
+        && let Some(error) = modules::mistakes::joined(doc::errors(&modules[0], &modules))
     {
         return Err(error);
     }
@@ -684,14 +685,16 @@ fn build_session(
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
             .ok_or_else(usage)?;
-        let modules = modules::load(Path::new(file), environment != "prod")?;
+        let dev = environment != "prod";
+        let all = |first| modules::mistakes::program(first, Path::new(file), dev);
+        let modules = modules::load(Path::new(file), dev).map_err(all)?;
         modules::lock_auto(&modules, locked)?;
         let error = |message: String| diagnostic("KS_BUILD", &message);
         let target = Path::new(out);
         let reused = if fast {
             #[cfg(feature = "fast-build")]
             {
-                fast_build(&modules, target, musl, &mut runtime)?
+                fast_build(&modules, target, musl, &mut runtime, &all)?
             }
             #[cfg(not(feature = "fast-build"))]
             return Err(usage());
@@ -700,7 +703,7 @@ fn build_session(
             backend::build(&source, target, musl, false).map_err(error)?;
             false
         } else {
-            let mut compiled = compiler::compile(&modules)?;
+            let mut compiled = compiler::compile(&modules).map_err(all)?;
             #[cfg(feature = "host")]
             compiled.program.arm_reads();
             compiled.trace(&modules[0].path, false);
@@ -727,10 +730,7 @@ fn build_session(
         }
         let reply = match request(&line) {
             Ok(data) => json!({"schemaVersion":1,"result":data}),
-            Err(mut diag) => {
-                codes::enrich(&mut diag);
-                json!({"schemaVersion":1,"diagnostics":[diag]})
-            }
+            Err(first) => report(first),
         };
         writeln!(stdout, "{reply}")
             .and_then(|_| stdout.flush())
@@ -744,6 +744,7 @@ fn fast_build(
     target: &Path,
     musl: bool,
     runtime: &mut backend::Fast,
+    all: &dyn Fn(Value) -> Value,
 ) -> Result<bool> {
     let source = if host_call(&modules[0]) {
         let copy = frontend::parse(&modules[0].source)?.lower()?;
@@ -752,7 +753,7 @@ fn fast_build(
             bytes: vec![copy.recursive.into()],
         }
     } else {
-        let mut compiled = compiler::compile(modules)?;
+        let mut compiled = compiler::compile(modules).map_err(all)?;
         compiled.trace(&modules[0].path, true);
         let mut program = compiled.program;
         program.prune();
@@ -844,7 +845,7 @@ fn environment(args: &mut Vec<String>) -> Result<&'static str> {
     Ok(ambient.unwrap_or("prod"))
 }
 
-fn formatter(file: &str, json_mode: bool) -> Result<ExitCode> {
+fn formatter(args: &[String], environment: Option<&str>, json_mode: bool) -> Result<ExitCode> {
     modules::check_fmt(&tool_root()?)?;
     let unavailable = || {
         diagnostic(
@@ -854,18 +855,23 @@ fn formatter(file: &str, json_mode: bool) -> Result<ExitCode> {
     };
     #[cfg(feature = "fmt")]
     {
-        sibling("kscript-fmt", &[file.to_owned()], json_mode).ok_or_else(unavailable)
+        sibling("kscript-fmt", args, environment, json_mode).ok_or_else(unavailable)
     }
     #[cfg(not(feature = "fmt"))]
     {
-        let _ = (file, json_mode);
+        let _ = (args, environment, json_mode);
         Err(unavailable())
     }
 }
 
 /// Run a tool installed beside this CLI, or nothing when it is missing.
 #[cfg(any(feature = "fmt", feature = "css"))]
-fn sibling(name: &str, args: &[String], json_mode: bool) -> Option<ExitCode> {
+fn sibling(
+    name: &str,
+    args: &[String],
+    environment: Option<&str>,
+    json_mode: bool,
+) -> Option<ExitCode> {
     // Never search the working directory, package paths or PATH for executable code.
     let cli = env::current_exe().ok()?;
     let helper = cli.with_file_name(format!("{name}{}", env::consts::EXE_SUFFIX));
@@ -875,6 +881,7 @@ fn sibling(name: &str, args: &[String], json_mode: bool) -> Option<ExitCode> {
     let status = std::process::Command::new(helper)
         .args(args)
         .args(json_mode.then_some("--json"))
+        .envs(environment.map(|name| ("KSCRIPT_ENV", name)))
         .status()
         .ok()?;
     Some(ExitCode::from(
@@ -891,7 +898,7 @@ fn stylesheets(args: &[String], json_mode: bool) -> Result<ExitCode> {
     };
     #[cfg(feature = "css")]
     {
-        sibling("kscript-css", args, json_mode).ok_or_else(unavailable)
+        sibling("kscript-css", args, None, json_mode).ok_or_else(unavailable)
     }
     #[cfg(not(feature = "css"))]
     {
@@ -1058,14 +1065,17 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         if flags == ["--session"] {
             return build_session(file, environment, locked, musl, fast);
         }
-        let loaded = modules::load(Path::new(file), environment != "prod")?;
+        let dev = environment != "prod";
+        let all = |first| modules::mistakes::program(first, Path::new(file), dev);
+        let loaded = modules::load(Path::new(file), dev).map_err(all)?;
         modules::lock_auto(&loaded, locked)?;
         if let [flag, out] = flags
             && flag == "--out"
         {
             #[cfg(feature = "fast-build")]
             if fast {
-                fast_build(&loaded, Path::new(out), musl, &mut backend::Fast::default())?;
+                let mut runtime = backend::Fast::default();
+                fast_build(&loaded, Path::new(out), musl, &mut runtime, &all)?;
                 terminal::result(&args, &json!({"executable":out}), human);
                 return Ok(ExitCode::SUCCESS);
             }
@@ -1073,7 +1083,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
                 frontend::parse(&loaded[0].source)?.lower()?.rust_source()
             } else {
                 {
-                    let mut compiled = compiler::compile(&loaded)?;
+                    let mut compiled = compiler::compile(&loaded).map_err(all)?;
                     #[cfg(feature = "host")]
                     compiled.program.arm_reads();
                     compiled.trace(&loaded[0].path, false);
@@ -1111,16 +1121,14 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         if args[0] == "fmt" {
             modules::commands::ensure_formatter()?;
         }
-        let [_, file] = args.as_slice() else {
-            return Err(usage());
-        };
-        if environment == "prod" {
+        if environment == "prod" && !implicit {
             return Err(diagnostic(
                 "KS_FMT_ENVIRONMENT",
                 "Formatting is available in dev, local and ci.",
             ));
         }
-        return formatter(file, json_mode);
+        let chosen = (!implicit).then_some(environment);
+        return formatter(&args[1..], chosen, json_mode);
     }
     if let [name, rest @ ..] = args.as_slice()
         && name == "css"
@@ -1369,6 +1377,17 @@ fn script_words(mut args: Vec<String>) -> std::result::Result<Vec<String>, words
     Ok(args)
 }
 
+/// The document of a failure, with everything else that is wrong.
+fn report(first: Value) -> Value {
+    let (mut mistakes, more) = modules::mistakes::split(first);
+    mistakes.iter_mut().for_each(codes::enrich);
+    let mut report = json!({"schemaVersion":1,"diagnostics":mistakes});
+    if !more.is_null() {
+        report["more"] = more;
+    }
+    report
+}
+
 fn main() -> ExitCode {
     let mut human = env::args_os()
         .next_back()
@@ -1381,18 +1400,17 @@ fn main() -> ExitCode {
     });
     match result {
         Ok(status) => status,
-        Err(mut error) => {
-            codes::enrich(&mut error);
+        Err(error) => {
             let status = if matches!(error["code"].as_str(), Some("KS_INPUT" | "KS_USAGE")) {
                 2
             } else {
                 3
             };
+            let report = report(error);
             if human {
-                terminal::diagnostic(&error);
+                terminal::diagnostics(&report);
             } else {
                 // Whoever read the output may be gone, which can be the error.
-                let report = json!({"schemaVersion":1,"diagnostics":[error]});
                 let line = format!("{report}\n");
                 // What a program printed is not cut short by a document.
                 let _ = if runtime::printed() {

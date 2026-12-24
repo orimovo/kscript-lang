@@ -20,6 +20,7 @@ mod grants;
 pub(crate) mod index;
 mod locks;
 mod members;
+pub(crate) mod mistakes;
 mod named;
 #[cfg(feature = "host")]
 pub(crate) use grants::Grants;
@@ -30,6 +31,7 @@ pub(crate) use locks::{Demand, Mode, lock_auto, lock_program, verify, why};
 pub(crate) use locks::{Reached, lock_tests};
 use members::Loader;
 pub(crate) use members::{Member, word};
+use mistakes::Mistakes;
 #[cfg(feature = "lsp")]
 #[path = "modules/open.rs"]
 pub(crate) mod open;
@@ -1836,6 +1838,8 @@ struct Graph<'a> {
     partial: Option<Vec<Stmt>>,
     /// Source text for an entry that is not a file (`kscript test` examples).
     text: Option<String>,
+    /// The mistakes so far, whose statements this read leaves out.
+    mistakes: Option<&'a mut Mistakes>,
     modules: Vec<Module>,
     // A pending index marks the current DFS chain, distinguishing cycles
     // from a shared dependency that has already been parsed.
@@ -1868,6 +1872,7 @@ impl<'a> Graph<'a> {
             dev,
             partial,
             text: None,
+            mistakes: None,
             modules: Vec::new(),
             seen: BTreeMap::new(),
             packages,
@@ -2003,6 +2008,16 @@ impl<'a> Graph<'a> {
         Ok(loaded)
     }
 
+    fn parse(&mut self, path: &Path, source: &str, test: bool) -> Result<Vec<Stmt>> {
+        let parsed = syntax::parse_source(source, test);
+        let Some(mistakes) = &mut self.mistakes else {
+            return parsed.map_err(|e| at(e, path, None));
+        };
+        let mut stmts = parsed.map_err(|_| mistakes.broken(path, source, test))?;
+        mistakes.apply(path, source, &mut stmts);
+        Ok(stmts)
+    }
+
     fn visit(&mut self, package: &Package, path: PathBuf, depth: usize) -> Result<usize> {
         #[cfg(feature = "host")]
         let part = std::mem::take(&mut self.part);
@@ -2044,15 +2059,14 @@ impl<'a> Graph<'a> {
         let mut stmts = if let Some(stmts) = self.partial.take() {
             stmts
         } else {
-            syntax::parse_source(&source, is_test_source(&path)).map_err(|e| at(e, &path, None))?
+            self.parse(&path, &source, is_test_source(&path))?
         };
         let mut manifest = package.manifest.clone();
         let mut part_starts = Vec::new();
         if !parts.is_empty() {
             let mut hashes = BTreeMap::new();
             for (file, text) in package.parts.iter().zip(&parts) {
-                let declarations =
-                    syntax::parse_source(text, false).map_err(|e| at(e, file, None))?;
+                let declarations = self.parse(file, text, false)?;
                 if let Some(stmt) = code_in(&declarations) {
                     let code = match stmt.kind {
                         S::Reexport { .. } => "KS_REEXPORT",
@@ -2552,8 +2566,19 @@ fn application(path: &Path) -> Result<(Rc<Package>, Option<PathBuf>)> {
 }
 
 pub fn load_with(path: &Path, partial: Option<Vec<Stmt>>, dev: bool) -> Result<Vec<Module>> {
+    load_without(path, partial, dev, None)
+}
+
+/// `load`, without what the mistakes so far spoil.
+pub(crate) fn load_without(
+    path: &Path,
+    partial: Option<Vec<Stmt>>,
+    dev: bool,
+    mistakes: Option<&mut Mistakes>,
+) -> Result<Vec<Module>> {
     let (app, library) = application(path)?;
     let mut graph = Graph::new(&app, app.selection(false)?, dev, partial);
+    graph.mistakes = mistakes;
     graph.within(library);
     graph.visit(&app, app.entry.clone(), 0)?;
     link_factories(&mut graph.modules)?;
@@ -3727,6 +3752,7 @@ fn link_views(graph: &mut [Module]) -> Result<()> {
                 layout: None,
                 refused: None,
             }),
+            mask: None,
         };
         for (at, stmt) in module.stmts.iter_mut().enumerate() {
             walk.stmt(stmt);

@@ -123,7 +123,7 @@ fn snippet(out: &mut String, file: &str, at: &Value) {
 }
 
 /// A path relative to the working directory when it lies beneath it.
-fn shorten(file: &str) -> String {
+pub(crate) fn shorten(file: &str) -> String {
     std::env::current_dir()
         .and_then(|cwd| cwd.canonicalize())
         .ok()
