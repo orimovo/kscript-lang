@@ -49,7 +49,11 @@ pub struct Rule {
     /// `rule match` is its lines between `,` terms: a test and `?`, then `+`
     /// and a `*field` for each required field, or `-` to refuse. A rule that
     /// starts with `~field` or `^field` runs only when the record holds that
-    /// field, for `~` also with a value.
+    /// field, for `~` also with a value. A `"` term is what the rule says when
+    /// it fails.
+    ///
+    /// Of any other type: `~id` and `?id`, the functions of `tidy` and `check`,
+    /// and `"min=` with what that rule says.
     pub checks: Vec<String>,
 }
 
@@ -63,7 +67,123 @@ pub fn fold(flags: u8, text: &str) -> String {
     }
 }
 
+/// A cross-field rule that failed: the fields it reads and its place.
+struct Broken<'a> {
+    names: Vec<&'a str>,
+    place: usize,
+    said: Option<&'a str>,
+}
+
+/// Why a value is no value of this type: the code, the rule that failed, and
+/// what that says to the person who sent it.
+struct Wrong {
+    code: String,
+    rule: &'static str,
+    said: Option<String>,
+}
+
 impl Rule {
+    /// The functions that a type of one value runs.
+    pub fn vets(&self) -> impl Iterator<Item = usize> {
+        let own = self.base != "map";
+        let ids = self.checks.iter().filter(move |_| own);
+        ids.filter_map(|term| term.strip_prefix(['~', '?'])?.parse().ok())
+    }
+
+    /// Follows the functions to their new numbers.
+    #[allow(dead_code)]
+    pub fn renumber(&mut self, ids: &[usize]) {
+        if self.base == "map" {
+            return;
+        }
+        for term in &mut self.checks {
+            if let Some(id) = term
+                .strip_prefix(['~', '?'])
+                .and_then(|id| id.parse::<usize>().ok())
+            {
+                *term = format!("{}{}", &term[..1], ids[id]);
+            }
+        }
+    }
+
+    /// Runs the function of `tidy` or `check`, if there is one.
+    fn vet(&self, mark: char, value: &Val) -> Result<Option<Val>, String> {
+        let id = self.checks.iter().find_map(|term| term.strip_prefix(mark));
+        match id.and_then(|id| id.parse().ok()) {
+            Some(id) => crate::vetting::call(id, value.clone()).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// A value of one of the plain types, through every rule in its order.
+    fn scalar(&self, value: Val) -> Result<Val, Wrong> {
+        let stop = |code: String| Wrong {
+            code,
+            rule: "",
+            said: None,
+        };
+        let fails = |rule: &'static str| {
+            let said = self.checks.iter().find_map(|term| {
+                let (name, text) = term.strip_prefix('"')?.split_once('=')?;
+                (name == rule).then(|| text.to_owned())
+            });
+            Wrong {
+                code: "KS_REFINEMENT".into(),
+                rule,
+                said,
+            }
+        };
+        let value = self.vet('~', &value).map_err(stop)?.unwrap_or(value);
+        let value = match &value {
+            Val::Str(s) if self.fold != 0 => {
+                let mapped = fold(self.fold, s);
+                if mapped == **s {
+                    value
+                } else {
+                    Val::Str(mapped.into())
+                }
+            }
+            _ => value,
+        };
+        let (n, listed) = match &value {
+            Val::Int(n) => (*n, self.numbers.binary_search(n).is_ok()),
+            Val::Str(s) => (
+                s.chars().count() as i64,
+                self.text.binary_search_by(|t| t.as_str().cmp(s)).is_ok(),
+            ),
+            // A checked handle includes its leading @ and is ASCII.
+            Val::Handle(s) => (
+                (s.len() - 1) as i64,
+                self.text.binary_search_by(|v| v.as_str().cmp(s)).is_ok(),
+            ),
+            _ => return Err(stop("KS_TYPE".into())),
+        };
+        if self.min.is_some_and(|min| n < min) {
+            return Err(fails("min"));
+        }
+        if self.max.is_some_and(|max| n > max) {
+            return Err(fails("max"));
+        }
+        if let (Some(pat), Val::Str(s)) = (&self.pattern, &value)
+            && !pat.1.is_match(s)
+        {
+            return Err(fails("pattern"));
+        }
+        if listed != self.one_of {
+            return Err(fails(if self.one_of { "oneOf" } else { "not" }));
+        }
+        match self.vet('?', &value).map_err(stop)? {
+            None | Some(Val::Null) => Ok(value),
+            Some(said) => Err(Wrong {
+                said: match said {
+                    Val::Str(text) => Some(text.to_string()),
+                    _ => None,
+                },
+                ..fails("check")
+            }),
+        }
+    }
+
     pub fn check(
         &self,
         input: Val,
@@ -246,10 +366,15 @@ impl Rule {
         &self,
         items: &BTreeMap<String, Val>,
         field: impl Fn(&str) -> Option<Val>,
-    ) -> Vec<Vec<&str>> {
+    ) -> Vec<Broken<'_>> {
         let mut broken = vec![];
         let mut read: BTreeMap<&str, Option<Val>> = BTreeMap::new();
-        for rule in self.checks.split(|term| term == ";") {
+        for (place, rule) in self.checks.split(|term| term == ";").enumerate() {
+            let (rule, said) = match rule {
+                [said, rest @ ..] if said.starts_with('"') => (rest, Some(&said[1..])),
+                _ => (rule, None),
+            };
+            let place = place + 1;
             // Unknown, such as ordering a `null`, is `Val::Null` and fails.
             let mut stack: Vec<Val> = vec![];
             let mut skip = false;
@@ -335,14 +460,14 @@ impl Rule {
                 continue;
             }
             if !names.is_empty() {
-                broken.push(names);
+                broken.push(Broken { names, place, said });
             } else if stack.pop() != Some(Val::Bool(true)) {
                 for name in rule.iter().filter_map(|term| term.strip_prefix('.')) {
                     if !names.contains(&name) {
                         names.push(name);
                     }
                 }
-                broken.push(names);
+                broken.push(Broken { names, place, said });
             }
         }
         broken
@@ -558,54 +683,23 @@ impl Rule {
                 .map(|_| value)
                 .map_err(|_| "KS_ENUM".into());
         }
-        let value = match &value {
-            Val::Str(s) if self.fold != 0 => {
-                let mapped = fold(self.fold, s);
-                if mapped == **s {
-                    value
-                } else {
-                    Val::Str(mapped.into())
-                }
-            }
-            _ => value,
-        };
-        if let (Some(pat), Val::Str(s)) = (&self.pattern, &value)
-            && !pat.1.is_match(s)
-        {
-            return Err("KS_REFINEMENT".into());
-        }
-        let (n, listed) = match &value {
-            Val::Int(n) => (*n, self.numbers.binary_search(n).is_ok()),
-            Val::Str(s) => (
-                s.chars().count() as i64,
-                self.text.binary_search_by(|t| t.as_str().cmp(s)).is_ok(),
-            ),
-            // A checked handle includes its leading @ and is ASCII.
-            Val::Handle(s) => (
-                (s.len() - 1) as i64,
-                self.text.binary_search_by(|v| v.as_str().cmp(s)).is_ok(),
-            ),
-            _ => return Err("KS_TYPE".into()),
-        };
-        if listed != self.one_of
-            || self.min.is_some_and(|min| n < min)
-            || self.max.is_some_and(|max| n > max)
-        {
-            Err("KS_REFINEMENT".into())
-        } else {
-            Ok(value)
-        }
+        self.scalar(value).map_err(|wrong| wrong.code)
     }
 }
 
 /// One failing field of a rejected value: its path, the declared type it
 /// expected and the check's code. Every part comes from declarations.
+#[derive(Default)]
 pub struct Failure {
     pub path: String,
     pub expected: String,
     pub code: String,
     /// The fields a failing cross-field rule reads. Empty otherwise.
     pub fields: Vec<String>,
+    /// The rule that failed, such as `min` or `rule 1`, or nothing.
+    pub rule: String,
+    /// What the declaration says about it.
+    pub message: Option<String>,
 }
 
 /// A catchable failure lists at most this many fields.
@@ -621,7 +715,7 @@ pub fn locate(input: Val, ty: &str, rules: &[Rule], decode: bool) -> Vec<Failure
             path: String::new(),
             expected: name(ty, rules),
             code: "KS_TYPE".into(),
-            fields: vec![],
+            ..Failure::default()
         });
     }
     found
@@ -664,10 +758,13 @@ fn fault(
             path: path.to_owned(),
             expected: name(ty, rules),
             code: "KS_PRIVATE".into(),
-            fields: vec![],
+            ..Failure::default()
         });
         return;
     }
+    let covered = ty.starts_with("hidden ")
+        || matches!(input, Val::Hidden(_))
+        || rule_id(ty).is_some_and(|id| rules[id].hidden);
     let (ty, input) = match ty.strip_prefix("hidden ") {
         Some(inner) => (inner, input.reveal()),
         None => (ty, input),
@@ -677,7 +774,7 @@ fn fault(
             path: path.to_owned(),
             expected,
             code,
-            fields: vec![],
+            ..Failure::default()
         });
     };
     // A list of declared records names each element that fails.
@@ -742,7 +839,7 @@ fn fault(
                     path,
                     expected,
                     code: code.into(),
-                    fields: vec![],
+                    ..Failure::default()
                 });
             }
         }
@@ -750,9 +847,25 @@ fn fault(
     }
     // A tagged enum's fields are its variants, so it fails as a whole.
     if rule.fields.is_empty() || matches!(rule.base, "tagged" | "union") || depth >= 48 {
-        if let Err(code) = rule.validate(input, rules, depth, decode) {
-            report(found, name(ty, rules), code);
+        let Err(code) = rule.validate(input.clone(), rules, depth, decode) else {
+            return;
+        };
+        let mut failure = Failure {
+            path: path.to_owned(),
+            expected: name(ty, rules),
+            code,
+            ..Failure::default()
+        };
+        // Which rule it was, now that one failed.
+        if failure.code == "KS_REFINEMENT"
+            && let Ok(value) = input.reveal().coerce(rule.base)
+            && let Err(wrong) = rule.scalar(value)
+        {
+            failure.rule = wrong.rule.to_owned();
+            // The text of a function can hold the value that it looked at.
+            failure.message = wrong.said.filter(|_| !covered || wrong.rule != "check");
         }
+        found.push(failure);
         return;
     }
     let items = match input.coerce(rule.base) {
@@ -775,7 +888,7 @@ fn fault(
                 path,
                 expected: name(kind, rules),
                 code: "KS_PRIVATE".into(),
-                fields: vec![],
+                ..Failure::default()
             });
             continue;
         }
@@ -794,7 +907,7 @@ fn fault(
                 path,
                 expected: name(kind, rules),
                 code: "KS_FIELD".into(),
-                fields: vec![],
+                ..Failure::default()
             }),
             Some(raw) if raw.ty() == kind.trim_end_matches('?') || kind == "any" => {}
             // Report an optional field's declared type, not its nullable read.
@@ -821,15 +934,17 @@ fn fault(
             }
         }
     });
-    for fields in broken {
+    for one in broken {
         if found.len() >= MAX_FAILURES {
             break;
         }
         found.push(Failure {
-            fields: fields.into_iter().map(str::to_owned).collect(),
+            fields: one.names.into_iter().map(str::to_owned).collect(),
             path: path.to_owned(),
             expected: rule.name.clone(),
             code: "KS_REFINEMENT".into(),
+            rule: format!("rule {}", one.place),
+            message: one.said.map(str::to_owned),
         });
     }
 }

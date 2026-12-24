@@ -138,7 +138,7 @@ fn wrong(path: String, expected: &str, code: &str) -> Failure {
         path,
         expected: expected.into(),
         code: code.into(),
-        fields: vec![],
+        ..Failure::default()
     }
 }
 

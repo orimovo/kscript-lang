@@ -6,13 +6,22 @@ pub const MARKER: &[u8; 32] = b"KScript-application-slot-v2-7Lc!";
 pub const INLINE: usize = 4096;
 
 /// Whether a decoded struct rule list is one the evaluator can read: every
-/// term starts with a known ASCII byte and the last rule is closed.
+/// term starts with a known ASCII byte and the last rule is closed. Any other
+/// type names functions among `bodies`, or says something.
 #[allow(dead_code)]
-pub fn checks(terms: &[String]) -> bool {
+pub fn checks(base: &str, bodies: usize, terms: &[String]) -> bool {
+    if base != "map" {
+        return terms
+            .iter()
+            .all(|term| match term.strip_prefix(['~', '?']) {
+                Some(id) => id.parse().is_ok_and(|id: usize| id < bodies),
+                None => term.starts_with('"'),
+            });
+    }
     terms.iter().all(|term| {
         matches!(
             term.as_bytes().first(),
-            Some(b'.' | b'#' | b'%' | b'\'' | b'+' | b'-' | b'0')
+            Some(b'"' | b'.' | b'#' | b'%' | b'\'' | b'+' | b'-' | b'0')
                 | Some(b'!' | b'=' | b'<' | b'>' | b'&' | b'|' | b';')
                 | Some(b'?' | b',' | b'*' | b'~' | b'^')
         )
@@ -49,12 +58,18 @@ mod tests {
     #[test]
     fn a_malformed_rule_list_is_refused() {
         let terms = |list: &[&str]| list.iter().map(|t| t.to_string()).collect::<Vec<_>>();
-        assert!(super::checks(&terms(&[])));
-        assert!(super::checks(&terms(&[".a", "#1", ">", ";"])));
-        assert!(super::checks(&terms(&[
-            ".a", "#1", "==", "?", "+", "*b", ",", "-", ";"
-        ])));
-        assert!(super::checks(&terms(&["~a", "^b", ".a", ".b", "<", ";"])));
+        assert!(super::checks("map", 0, &terms(&[])));
+        assert!(super::checks("map", 0, &terms(&[".a", "#1", ">", ";"])));
+        assert!(super::checks(
+            "map",
+            0,
+            &terms(&[".a", "#1", "==", "?", "+", "*b", ",", "-", ";"])
+        ));
+        assert!(super::checks(
+            "map",
+            0,
+            &terms(&["~a", "^b", ".a", ".b", "<", ";"])
+        ));
         for bad in [
             &["", ";"][..],
             &["\u{e9}", ";"],
@@ -62,7 +77,15 @@ mod tests {
             &[".a"],
             &["+", ","],
         ] {
-            assert!(!super::checks(&terms(bad)), "{bad:?}");
+            assert!(!super::checks("map", 0, &terms(bad)), "{bad:?}");
+        }
+        assert!(super::checks(
+            "string",
+            3,
+            &terms(&["~1", "\"min=Short", "?2"])
+        ));
+        for bad in [&["~3"][..], &["?"], &["?-1"], &["min=Short"], &[";"]] {
+            assert!(!super::checks("string", 3, &terms(bad)), "{bad:?}");
         }
     }
 }

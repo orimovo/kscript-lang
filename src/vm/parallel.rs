@@ -165,6 +165,7 @@ impl Program {
         snapshot: &[(usize, Packed)],
         state: &mut State,
     ) -> Option<Val> {
+        let _vetted = crate::vetting::within(self);
         let mut locals = vec![Val::Null; at.base + self.bodies[frame.body].slots];
         for (slot, value) in snapshot {
             *locals.get_mut(at.base + slot)? = unpack(value);
@@ -237,7 +238,12 @@ pub(crate) fn join(
     let site = state.site(at.body, index);
     let tree = state.tree.clone();
     let small = |site| tree.small.lock().is_ok_and(|small| small.contains(&site));
-    if tree.off.load(Relaxed) || small(site) || crate::gc::measuring() || state.cancelled() {
+    if tree.off.load(Relaxed)
+        || small(site)
+        || crate::gc::measuring()
+        || crate::vetting::running()
+        || state.cancelled()
+    {
         return None;
     }
     let body = &program.bodies[at.body];
@@ -278,6 +284,7 @@ pub(crate) fn join(
             strings: strings.iter().map(|s| (*s).into()).collect(),
             #[cfg(feature = "host")]
             ahead: Default::default(),
+            vetted: Default::default(),
         };
         while !cancel.set() {
             let entry = next.fetch_add(1, Relaxed);

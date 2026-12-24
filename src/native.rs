@@ -260,6 +260,25 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     if reached().any(|(_, b)| b.ops.iter().any(|op| matches!(op, Op::SetPath(..)))) {
         writeln!(source, "mod assign {{\n{assign}\n}}").unwrap();
     }
+    let vetted: Vec<usize> = program.rules.iter().flat_map(|rule| rule.vets()).collect();
+    let vetting = match vetted.is_empty() {
+        true => {
+            r#"pub fn call(_: usize, _: crate::values::Val) -> Result<crate::values::Val, String> { Err("KS_TYPE".into()) }"#
+        }
+        false => {
+            r#"use std::cell::Cell;
+            thread_local!(static RUNNING: Cell<usize> = const { Cell::new(0) });
+            pub fn call(id: usize, value: crate::values::Val) -> Result<crate::values::Val, String> {
+                let depth = RUNNING.get();
+                if depth >= 8 { return Err("KS_RESOURCE_LIMIT".into()) }
+                RUNNING.set(depth + 1);
+                let result = crate::vet(id, value);
+                RUNNING.set(depth);
+                result
+            }"#
+        }
+    };
+    writeln!(source, "mod vetting {{\n{vetting}\n}}").unwrap();
     for (name, code) in [
         ("memory", runtime_source(memory)),
         ("domain", domain),
@@ -640,6 +659,14 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     }
     source.push_str("] }\n");
     let ops = || reached().flat_map(|(_, b)| &b.ops);
+    if !vetted.is_empty() {
+        // As vetting.rs runs them in the VM.
+        write!(source, "fn vet(id:usize,value:Val)->Result<Val,String>{{let (slots,run):(usize,fn(&mut State,usize)->Result<(),String>)=match id{{").unwrap();
+        for id in distinct(vetted.iter().copied()) {
+            write!(source, "{id}=>({},f{id}),", program.bodies[id].slots.max(1)).unwrap();
+        }
+        writeln!(source, "_=>return Err(\"KS_CALL\".into())}};let mut locals=vec![Val::Null;slots];locals[0]=value;let mut s=State::new(locals);s.remaining={0};s.next_check=State::next_check({0});run(&mut s,0)?;s.pop()}}", crate::vetting::STEPS).unwrap();
+    }
     let targets = distinct(ops().filter_map(|op| match op {
         Op::Attach(_, body, _) | Op::Invoke(body, _, _) => Some(*body),
         _ => None,

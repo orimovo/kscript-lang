@@ -438,7 +438,7 @@ echo Trip->update(4, later) catch Type => \"{{err.errors}}\""
             "[starts:9]",
             "ends:null starts:5",
             "ends:8 starts:5",
-            "[{code: KS_REFINEMENT, expected: Trip, fields: [starts, ends], path: }]",
+            "[{code: KS_REFINEMENT, expected: Trip, fields: [starts, ends], path: , rule: rule 1}]",
         ],
     );
 }
@@ -728,7 +728,7 @@ echo Span->update(1, starts: raw(5), ends: 2, books: null) catch Type => \"{{err
                 "books:null name:a",
                 "books:null name:a",
                 "books:null starts:1",
-                "[{code: KS_REFINEMENT, expected: Span, fields: [starts, ends], path: }]",
+                "[{code: KS_REFINEMENT, expected: Span, fields: [starts, ends], path: , rule: rule 1}]",
             ],
         );
     }

@@ -52,6 +52,7 @@ mod system;
 mod title;
 mod values;
 mod version;
+mod vetting;
 mod vm;
 mod web_address;
 mod words;
@@ -139,8 +140,9 @@ impl Input {
         let strings = self.list(|r| Some(r.text()?.into()))?;
         let slots = self.list(|r| r.list(Self::usize))?;
         let rules = self.list(|r| {
+            let base = r.text()?;
             Some(Rule {
-                base: r.text()?,
+                base,
                 min: r.bound()?,
                 max: r.bound()?,
                 one_of: r.bool()?,
@@ -166,7 +168,7 @@ impl Input {
                 name: r.text()?.to_owned(),
                 hidden: r.bool()?,
                 checks: Some(r.list(|r| Some(r.text()?.to_owned()))?)
-                    .filter(|terms| image_codec::checks(terms))?,
+                    .filter(|terms| image_codec::checks(base, bodies.len(), terms))?,
             })
         })?;
         // A mapping flag needs a string base and normalised rule values.
@@ -181,6 +183,7 @@ impl Input {
             rules,
             #[cfg(feature = "host")]
             ahead: Default::default(),
+            vetted: Default::default(),
         })
     }
 }

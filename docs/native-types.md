@@ -110,7 +110,7 @@ type Username with [string] { trim, lower, min: 5, max: 200 }
 
 **Pattern (F21b).** `pattern: '[a-z0-9_]+'` on a `string` refinement must match the whole mapped value. It takes one literal (use single quotes so `{m,n}` and `\` stay literal). The compiler checks the pattern at its literal and rejects a bad one with `KS_REFINEMENT`. The subset is linear time, with no backtracking: literals, `.`, `[...]`, `[^...]`, `\d \w \s`, groups, `|`, `* + ?` and `{m,n}`. A leading `^` and a trailing `$` are accepted and ignored (a pattern always matches the whole value); anywhere else they are `KS_REFINEMENT`, and escaped punctuation such as `\.` is literal, also inside `[...]`. Limits: 256 ASCII pattern bytes, 512 instructions, repeats up to 100, nesting 16, input up to 64K bytes (longer input fails the rule, whatever `max` says). Each class step is constant time. A non-ASCII input character matches only `.` and negated classes. ⚠️ A pattern is a check only. No `CHECK` constraint is generated from it, because SQL regex dialects differ.
 
-Imported libraries can use their own refinements in function signatures without a core change. Each declaration has a module-specific identity. A caller cannot satisfy another module's rules just by using the same name. The current implementation supports individual and nullable refinements. Lists of refinements, unions containing them, executable validation and custom storage remain planned.
+Imported libraries can use their own refinements in function signatures without a core change. Each declaration has a module-specific identity. A caller cannot satisfy another module's rules just by using the same name. The current implementation supports individual and nullable refinements. Lists of refinements, unions containing them and custom storage remain planned.
 
 A type name is local to its file unless it is exported. An importer writes an `export type` as `lib.Type`, or lists it as in `import "lib" { Type }`.
 
@@ -135,6 +135,46 @@ cargo test --locked --test it refinements::
 ```
 
 The first two commands expose the same normalised descriptors. The [tests](../tests/refinements.rs) check rejection, byte offsets, control flow, compiler folding, reuse, module identity and editor replacements. The [matched workload](performance.md#pull-request-profiles) separates build time from execution. Reusing a checked value saves runtime work. Declaring a type alone carries no compile-time speed guarantee.
+
+### Say what is wrong
+
+A comma and a text after a rule is what the person who sent the value reads. `check` and `tidy` name functions of the same file, for what `pattern` cannot say.
+
+```kscript
+fn withoutSpaces(value: string): string => value->replace(" ", "")
+fn free(value: string): string? => value == "admin" ? "This name is taken" : null
+
+type Username with [string] {
+    tidy: withoutSpaces
+    lower
+    min: 3, "Use at least 3 characters"
+    pattern: '[a-z0-9_]+'
+    check: free
+}
+
+fn join(input: string): string {
+    let name: Username = input catch Type => return "{err.errors[0].rule}: {err.errors[0].message}"
+    return "Welcome {name}"
+}
+
+echo join("J o a n") // Welcome joan
+echo join("Jo")      // min: Use at least 3 characters
+echo join("Admin")   // check: This name is taken
+```
+
+| Piece | Behaviour |
+| --- | --- |
+| Order | `tidy`, then `trim`, `lower` and `upper`, then the plain rules, then `check`. `check` does not run after a plain rule failed |
+| `tidy: name` | `fn name(value: string): string`. It gives the value to use |
+| `check: name` | `fn name(value: string): string?`. `null` is right, a text says what is wrong |
+| Either | Takes the base of the type, so `int` for a type of `int`. One of each per type |
+| Refused, `KS_TYPE` | Another signature, or a function that prints, throws, or reads a file, the clock, a random value or a service, also through a function it calls |
+| Refused, `KS_CYCLE` | A function that checks a value of the same type |
+| Limits | 100,000 steps for each call |
+| A literal | The plain rules are checked while you write. `check` and `tidy` run with the program, so an `export const` cannot have such a type (`KS_CONST`) |
+| [`err.errors`](language.md#catchable-typed-boundary) | `rule` names the rule that failed, such as `min` or `check`. `message` is there only when you wrote one, so read it as `e->get("message") ?? "…"` |
+| A hidden value | Never has the message of `check`, which could repeat the value |
+| [`rule` lines](#dates-and-times) of a struct | Take a message in the same way. `rule` is then the place: `rule 1` for the first |
 
 ## Sealed types
 
@@ -286,17 +326,6 @@ None of these exists yet. A binding such as `let c: country = "GB"` fails with `
 | `slashPath`, `mime`, `base64` | Platform separators, encoding failures and representation stability |
 | `decimal` | Rounding and overflow |
 | `color`, `country` | Normalisation and packed representation |
-
-The following extended validator remains a design example.
-
-```kscript fragment
-type Username with [handle] {
-    min: 3
-    max: 20
-    not: [@admin, @root]
-    validate: not value.name->startsWith("_"), "Choose another username"
-}
-```
 
 Test the base normaliser before constraints, including `@ADMIN`. Preserve refinements, joined types, factories and custom methods through interpreted and compiled execution. Validate editor filtering against the same descriptors. Passing a type check grants no file, network or database rights.
 

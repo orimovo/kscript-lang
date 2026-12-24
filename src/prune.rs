@@ -10,6 +10,7 @@ impl Program {
     pub(crate) fn reachable(&self) -> Vec<bool> {
         let mut found = vec![false; self.bodies.len()];
         let mut pending = vec![0];
+        pending.extend(self.rules.iter().flat_map(|rule| rule.vets()));
         while let Some(body) = pending.pop() {
             if std::mem::replace(&mut found[body], true) {
                 continue;
@@ -38,6 +39,9 @@ impl Program {
         let kept = ids.iter_mut().zip(kept).filter(|(_, kept)| *kept);
         for (new, (id, _)) in kept.enumerate() {
             *id = new;
+        }
+        for rule in &mut self.rules {
+            rule.renumber(&ids);
         }
         let mut layouts = vec![usize::MAX; self.slots.len()];
         let mut slots = Vec::new();

@@ -954,6 +954,12 @@ fn failure_record(failure: &crate::refinement::Failure) -> BTreeMap<String, Val>
         let names = failure.fields.iter().map(|f| Val::Str(f.as_str().into()));
         record.insert("fields".into(), Val::List(Shared::new(names.collect())));
     }
+    if !failure.rule.is_empty() {
+        record.insert("rule".into(), Val::Str(failure.rule.as_str().into()));
+    }
+    if let Some(message) = &failure.message {
+        record.insert("message".into(), Val::Str(message.as_str().into()));
+    }
     record
 }
 

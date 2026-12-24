@@ -82,7 +82,7 @@ let input = '{"name": "J", "age": 3}'->parseJson()
 let signup: Signup? = input catch Type => report(err)
 ```
 
-This prints `age: KS_REFINEMENT` and `name: KS_REFINEMENT`. Each error has `code`, `path` and `expected`. They never include the input. Without a `catch`, the first failure stops the program. Text is not turned into numbers: `"12"` for an `int` field is `KS_TYPE`.
+This prints `age: KS_REFINEMENT` and `name: KS_REFINEMENT`. Each error has `code`, `path` and `expected`, and a broken rule also has `rule`. They never include the input. To say it in your own words, write `min: 3, "Use at least 3 characters"`: see [say what is wrong](native-types.md#say-what-is-wrong). Without a `catch`, the first failure stops the program. Text is not turned into numbers: `"12"` for an `int` field is `KS_TYPE`.
 
 The codes you will see most:
 

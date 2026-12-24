@@ -3176,6 +3176,7 @@ impl<'a> Parser<'a> {
         let mut fold = 0u8;
         let mut pattern = None;
         let mut hidden = false;
+        let mut lines: Vec<StructRule> = vec![];
         while !matches!(self.text(), "}" | "") {
             // A field's inline rules stay on their line when formatted.
             self.tokens[self.at].statement = !inline;
@@ -3245,7 +3246,25 @@ impl<'a> Parser<'a> {
                     }
                     choices = Some(items);
                 }
+                word @ ("check" | "tidy") => {
+                    let word = if word == "check" { "check" } else { "tidy" };
+                    if lines
+                        .iter()
+                        .any(|l| matches!(l, StructRule::Vet(w, _) if *w == word))
+                    {
+                        return Err(rule.error("Name one function here"));
+                    }
+                    self.need(":")?;
+                    let at = self.peek();
+                    let name = self.name()?;
+                    lines.push(StructRule::Vet(word, (name, (at.start, at.end))));
+                }
                 _ => return Err(rule.error("Expected a type rule")),
+            }
+            if matches!(rule.text, "min" | "max" | "pattern" | "not" | "oneOf")
+                && let Some(text) = rules::said(self)?
+            {
+                lines.push(StructRule::Said(rule.text.to_owned(), text));
             }
             if !self.take(",")
                 && !self.take(";")
@@ -3278,7 +3297,7 @@ impl<'a> Parser<'a> {
             hidden,
             private: vec![],
             mapping: None,
-            rules: vec![],
+            rules: lines,
             asked: None,
             spans: vec![],
         })

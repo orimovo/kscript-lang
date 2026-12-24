@@ -99,7 +99,7 @@ pub struct Join {
     /// The instruction that builds the record.
     pub end: usize,
 }
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Program {
     pub bodies: Vec<Body>,
     pub strings: Vec<std::rc::Rc<str>>,
@@ -107,6 +107,8 @@ pub struct Program {
     pub rules: Vec<crate::refinement::Rule>,
     #[cfg(feature = "host")]
     pub ahead: Ahead,
+    /// This program again, where a type of it has functions to run.
+    pub vetted: std::cell::OnceCell<Option<std::rc::Rc<Program>>>,
 }
 /// How a helper thread runs an entry of this program, if a block has any.
 #[cfg(feature = "host")]
@@ -243,6 +245,7 @@ impl Program {
         #[cfg(feature = "debug")] observer: Option<&mut Observer<'_>>,
     ) -> Result<(), Fault> {
         let _memory = crate::memory::enter(false);
+        let _vetted = crate::vetting::within(self);
         let mut here = Frame::default();
         let mut frames = Vec::new();
         let result = words::locals::<ANYTHING>(&self.rules, self.bodies[0].slots)
@@ -287,11 +290,24 @@ impl Program {
         })
     }
 
+    /// Runs a function that a type names, for one value.
+    pub(crate) fn run_vet(&self, mut frame: Frame, locals: Vec<Val>) -> Result<Val, String> {
+        let value = self.execute(
+            &mut frame,
+            locals,
+            &mut Output::held(),
+            #[cfg(feature = "debug")]
+            None,
+        )?;
+        value.ok_or_else(|| "KS_STACK".into())
+    }
+
     /// Runs one entry of a block on a helper thread, for its reads. It stops
     /// where the entry ends, and nothing it computed is kept.
     #[cfg(feature = "host")]
     pub(crate) fn run_entry(&self, body: usize, pc: usize, locals: Vec<Val>) {
         let _memory = crate::memory::enter(true);
+        let _vetted = crate::vetting::within(self);
         let _ = self.execute_with(
             &mut Frame { body, pc, base: 0 },
             locals,
@@ -315,6 +331,7 @@ impl Program {
         // Nor does an earlier caller's kept value.
         crate::slots::clear();
         let _memory = crate::memory::enter(false);
+        let _vetted = crate::vetting::within(self);
         let mut output = Output::held();
         let value = self.execute(
             &mut Frame::default(),
@@ -331,7 +348,6 @@ impl Program {
         value.ok_or_else(|| "KS_RETURN".into())
     }
 
-    #[cfg(any(feature = "mcp", feature = "lsp"))]
     fn execute(
         &self,
         f: &mut Frame,
@@ -384,6 +400,7 @@ impl Program {
         let mut remaining = crate::system::steps();
         #[cfg(not(feature = "host"))]
         let mut remaining = runtime::STEPS;
+        remaining = crate::vetting::budget(remaining);
         // A joined entry has what is left of its block's budget, and one
         // step for the `Halt` that ends it.
         #[cfg(feature = "parallel-exec")]
@@ -826,7 +843,11 @@ impl Program {
                 }
                 Return => {
                     locals.truncate(f.base);
-                    *f = frames.pop().ok_or("KS_RETURN")?;
+                    // Only a function that a type runs has no caller.
+                    let Some(caller) = frames.pop() else {
+                        return Ok(stack.pop());
+                    };
+                    *f = caller;
                     ops = &self.bodies[f.body].ops;
                     continue;
                 }

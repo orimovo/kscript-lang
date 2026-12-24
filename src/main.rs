@@ -108,6 +108,7 @@ mod title;
 mod update;
 mod values;
 mod version;
+mod vetting;
 mod view_html;
 mod views;
 mod vm;
@@ -493,6 +494,7 @@ fn command(
                 slots,
                 rules,
                 ahead,
+                ..
             } = &compiled.program;
             // Rc literals belong to one thread. Borrow their immutable text
             // across the scope and materialize a local pool once per worker.
@@ -510,6 +512,7 @@ fn command(
                         rules: rules.clone(),
                         strings: literals.iter().map(|s| (*s).into()).collect(),
                         ahead: ahead.clone(),
+                        vetted: Default::default(),
                     };
                     move || program.run()
                 },

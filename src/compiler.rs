@@ -56,6 +56,7 @@ mod suggest;
 mod tables;
 mod unions;
 mod updates;
+mod vets;
 use exceptions::Exit;
 use nullability::{Facts, accepts_null, exits, merge, non_null, nullable, present};
 pub(crate) use relations::{PLAIN, column as snake_case};
@@ -1040,6 +1041,10 @@ impl<'a> Context<'a> {
             ));
         }
         if let Some(id) = rule_id(&kind) {
+            if self.vetted(id) {
+                let text = "A type with check or tidy needs the program to run. Export a function";
+                return Err(err("KS_CONST", at, text));
+            }
             self.program.rules[id]
                 .check(value.clone(), false, false, &self.program.rules)
                 .map_err(|code| err(&code, at, "Invalid constant for the declared type"))?;
@@ -1109,6 +1114,10 @@ impl<'a> Context<'a> {
         }
         self.default_value(owner, default, expected)?
             .and_then(|v| match rule_id(expected) {
+                Some(id) if self.vetted(id) => {
+                    let fails = self.literal_fails(id, v, expected.ends_with('?'));
+                    fails.map_or(Ok(Val::Null), Err)
+                }
                 Some(id) => self.program.rules[id].check(
                     v,
                     expected.ends_with('?'),
@@ -2261,6 +2270,7 @@ fn compile_with_root(
                     } else {
                         json!(rule.text)
                     };
+                    cx.describe_vets(id, &mut descriptor);
                 }
             }
             types[id] = descriptor;
@@ -2386,6 +2396,7 @@ fn compile_with_root(
     #[cfg(feature = "host")]
     let needed = cx.check_rights(&sources)?;
     cx.check_defaults()?;
+    cx.finish_vets()?;
     #[cfg(feature = "host")]
     cx.check_deferred_grants(&sources, &needed)?;
     #[cfg(feature = "host")]
@@ -2952,7 +2963,18 @@ impl Compiler<'_, '_> {
             } else {
                 value.and_then(|e| rule_literal(e, self.blocks()))
             };
-            if let Some(lit) = literal {
+            if self.cx.vetted(id)
+                && let Some(Ok(value)) = &literal
+                && !choice
+                && let Some(code) = self.cx.literal_fails(id, value.clone(), nullable)
+            {
+                return Err(err(
+                    &code,
+                    where_,
+                    "Value does not satisfy the declared type",
+                ));
+            }
+            if let Some(lit) = literal.filter(|_| !self.cx.vetted(id)) {
                 let checked = lit
                     .and_then(|v| rule.check(v, nullable, choice, &self.cx.program.rules))
                     .map_err(|code| {

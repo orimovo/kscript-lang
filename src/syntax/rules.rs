@@ -1,5 +1,5 @@
 //! `rule` lines of a struct, checked after its fields.
-use super::{Expr, Parser, Result};
+use super::{E, Expr, Parser, Result};
 use crate::json::json;
 use crate::maps::HashSet;
 
@@ -7,9 +7,14 @@ pub type Named = (String, (usize, usize));
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum StructRule {
-    /// `rule <expression>` with its source text, which `describe` shows.
-    Check(Expr, String),
+    /// `rule <expression>` with its source text, which `describe` shows, and
+    /// what it says when it fails.
+    Check(Expr, String, Option<String>),
     Match(RuleMatch),
+    /// `check: free` or `tidy: withoutSpaces` of a type.
+    Vet(&'static str, Named),
+    /// What a rule of a type says when it fails, as in `min: 3, "Too short"`.
+    Said(String, String),
 }
 
 /// `rule match (a, b) { where a == 1 => [c] }`. The first line that applies
@@ -18,6 +23,7 @@ pub enum StructRule {
 pub struct RuleMatch {
     pub fields: Vec<Named>,
     pub lines: Vec<RuleLine>,
+    pub said: Option<String>,
     pub start: usize,
     pub end: usize,
 }
@@ -105,12 +111,26 @@ pub(super) fn ask(p: &mut Parser<'_>) -> Result<Ask> {
     })
 }
 
+/// `, "Use at least 3 characters"` after a rule.
+pub(super) fn said(p: &mut Parser<'_>) -> Result<Option<String>> {
+    if p.text() != "," || !p.ahead(1).starts_with(['"', '\'']) {
+        return Ok(None);
+    }
+    p.bump();
+    let at = p.bump();
+    match p.string(at)? {
+        E::Str(text) if (1..=200).contains(&text.trim().len()) => Ok(Some(text)),
+        _ => Err(at.error("A message is plain text of 1 to 200 characters")),
+    }
+}
+
 /// What follows `rule` on its line.
 pub(super) fn rule(p: &mut Parser<'_>) -> Result<StructRule> {
     let start = p.peek().start;
     if p.text() != "match" || p.ahead(1) != "(" {
         let rule = p.expr(0)?;
-        return Ok(StructRule::Check(rule, p.source[start..p.end()].to_owned()));
+        let text = p.source[start..p.end()].to_owned();
+        return Ok(StructRule::Check(rule, text, said(p)?));
     }
     p.bump();
     let open = p.bump();
@@ -162,10 +182,12 @@ pub(super) fn rule(p: &mut Parser<'_>) -> Result<StructRule> {
     }
     p.tokens[p.at].block = true;
     p.need("}")?;
+    let end = p.end();
     Ok(StructRule::Match(RuleMatch {
         fields,
         lines,
+        said: said(p)?,
         start,
-        end: p.end(),
+        end,
     }))
 }

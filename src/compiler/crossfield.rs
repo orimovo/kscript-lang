@@ -39,8 +39,16 @@ impl Context<'_> {
                 for source in traits.into_iter().chain([id]) {
                     let declared_by = &self.modules[self.owner_of(source)];
                     for rule in &self.declarations[source].rules {
+                        if let StructRule::Check(_, _, Some(said))
+                        | StructRule::Match(RuleMatch {
+                            said: Some(said), ..
+                        }) = rule
+                        {
+                            checks.push(format!("\"{said}"));
+                        }
                         match rule {
-                            StructRule::Check(rule, _) => self.rule_test(id, rule, &mut checks),
+                            StructRule::Vet(..) | StructRule::Said(..) => Ok(()),
+                            StructRule::Check(rule, ..) => self.rule_test(id, rule, &mut checks),
                             // The declaring struct reports what a line covers.
                             StructRule::Match(rule) => {
                                 self.rule_match(id, rule, source == id, &mut checks)
@@ -96,10 +104,11 @@ impl Context<'_> {
                     }
                 }
                 let rule = match source {
-                    StructRule::Check(_, text) => {
+                    StructRule::Check(_, text, _) => {
                         return Some(json!({"fields": fields, "rule": text}));
                     }
                     StructRule::Match(rule) => rule,
+                    StructRule::Vet(..) | StructRule::Said(..) => return None,
                 };
                 let names = |list: &[(String, Span)]| -> Vec<String> {
                     list.iter().map(|(name, _)| name.clone()).collect()
