@@ -130,9 +130,19 @@ fn standalone_runtime_sources_match_the_stripped_files() {
     assert_eq!(packed.len(), 13);
 }
 
-/// The operations of disk.rs.
+/// The operations of service.rs.
 #[cfg(feature = "host")]
-const DISK: [&str; 8] = [
+const SERVICE: [&str; 5] = [
+    "hostService",
+    "hostServiceRead",
+    "hostServiceBytes",
+    "hostServiceSave",
+    "hostServiceReplace",
+];
+
+/// The operations of disk.rs, and one that writes with it.
+#[cfg(feature = "host")]
+const DISK: [&str; 9] = [
     "hostStat",
     "hostList",
     "hostCreateFolder",
@@ -141,6 +151,7 @@ const DISK: [&str; 8] = [
     "hostAppend",
     "hostMove",
     "hostDelete",
+    "hostServiceReplace",
 ];
 
 /// The operations of bodies.rs.
@@ -314,7 +325,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub fn read(_:&str,_:&[crate::values::Val],_:std::time::Instant,_:impl FnOnce()->bool,run:impl FnOnce()->Checked<Reply>)->Checked<Reply>{run()}"#
         };
         writeln!(source, "mod ahead {{\n{ahead}\n}}").unwrap();
-        let provider = uses("hostService") || uses("hostServiceRead");
+        let provider = SERVICE.map(uses).contains(&true);
         let service = if provider {
             include_str!("service.rs")
         } else {
@@ -323,13 +334,12 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                     pub fn help(&mut self,_:usize){}
                     pub fn ready(&mut self,_:&std::path::Path,_:&[crate::values::Val],_:std::time::Instant)->bool{true}
                     pub fn call(&mut self,_:&std::path::Path,_:&crate::values::Val,_:bool,_:std::time::Instant)->Result<crate::system::Reply,&'static str>{Err("KS_GRANT")}
+                    pub fn call_bytes(&mut self,_:&std::path::Path,_:&crate::values::Val,_:&[u8],_:std::time::Instant)->Result<crate::system::Reply,&'static str>{Err("KS_GRANT")}
+                    pub fn fetch(&mut self,_:&std::path::Path,_:&crate::values::Val,_:std::time::Instant,_:&mut dyn FnMut(&[u8])->Result<(),&'static str>)->Result<(crate::system::Reply,bool),&'static str>{Err("KS_GRANT")}
                 }"#
         };
         writeln!(source, "mod service {{\n{service}\n}}").unwrap();
-        let process = if ["hostProcess", "hostService", "hostServiceRead"]
-            .map(holds)
-            .contains(&true)
-        {
+        let process = if holds("hostProcess") || SERVICE.map(holds).contains(&true) {
             include_str!("process.rs")
         } else {
             r#"pub fn grant(_: &str) -> Result<std::path::PathBuf,&'static str> {Err("KS_GRANT")}
@@ -389,7 +399,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         let disk = if DISK.iter().any(|name| uses(name)) {
             runtime_source(include_str!("disk.rs"))
         } else {
-            r#"pub fn call(_:&str,_:&[crate::values::Val],_:&crate::system::Folders,_:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_TYPE")}"#
+            r#"pub fn call(_:&str,_:&[crate::values::Val],_:&crate::system::Folders,_:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_TYPE")}
+            pub fn replace_by(_:&Option<std::path::PathBuf>,_:&str,_:std::time::Instant,_:impl FnOnce(&std::fs::File)->Result<(),&'static str>)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
         };
         writeln!(source, "mod disk {{\n{disk}\n}}").unwrap();
         let asking = if asks {

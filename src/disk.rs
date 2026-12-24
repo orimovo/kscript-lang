@@ -274,6 +274,16 @@ fn current(path: &Path) -> Checked<Option<fs::Metadata>> {
 /// Writes all of it beside the file, then gives it the file's name in one
 /// step. Whoever looks finds the old contents or the new.
 fn replace(root: &Root, name: &str, data: &[u8], deadline: Instant) -> Checked<Val> {
+    replace_by(root, name, deadline, |file| send(file, data, deadline))
+}
+
+/// As `replace`, with `write` to fill the new file.
+pub(crate) fn replace_by(
+    root: &Root,
+    name: &str,
+    deadline: Instant,
+    write: impl FnOnce(&fs::File) -> Checked<()>,
+) -> Checked<Val> {
     let path = resolve(root, name, deadline)?;
     let old = current(&path)?;
     // A new name would get round a file this user may not write.
@@ -283,7 +293,7 @@ fn replace(root: &Root, name: &str, data: &[u8], deadline: Instant) -> Checked<V
     let beside = path.with_file_name(temporary());
     let file = new(old.is_some()).open(&beside).map_err(|_| IO)?;
     let fill = || {
-        send(&file, data, deadline)?;
+        write(&file)?;
         if let Some(old) = &old {
             allow(&file, old)?;
         }

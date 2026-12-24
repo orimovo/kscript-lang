@@ -293,6 +293,57 @@ fn a_package_cannot_reach_the_public_file_calls() {
     }
 }
 
+// `write` and `edit` say what a package may do through a reviewed adapter.
+// They never open the raw operations, which stay with `host`.
+#[test]
+fn a_package_that_may_save_through_an_adapter_gets_no_raw_write() {
+    let a = App::new();
+    let manifest = |extra: Value| {
+        let mut dep = json!({"path":"reader"});
+        for (k, v) in extra.as_object().unwrap() {
+            dep[k] = v.clone();
+        }
+        let deps = json!({"acme/reader":dep,"acme/wrapper":{"path":"wrapper"}});
+        let app = json!({"schemaVersion":1,"dependencies":deps});
+        a.put("kscript.json", &app.to_string());
+    };
+    let all = json!({"write": true, "edit": true, "service": true});
+    manifest(all.clone());
+    for call in [
+        "hostWrite('a', 'b')",
+        "hostReplace('a', 'b')",
+        "hostServiceSave(['x'], 'a', 1s)",
+        "hostServiceReplace(['x'], 'a', 1s)",
+        "hostServiceBytes(['x'], 'a'->toBytes())",
+    ] {
+        let source = format!("export fn load(): any => {call}");
+        a.put("reader/index.kscript", &source);
+        a.cli(&["lock", "main.kscript"], "KS_CALL");
+    }
+    // Only the application gives them, for a package in its own folder.
+    a.put("reader/index.kscript", "export fn load(): string => 'x'");
+    for wrong in [
+        json!({"write": false}),
+        json!({"edit": "yes"}),
+        json!({"write": true, "path": null}),
+    ] {
+        manifest(wrong);
+        a.cli(&["lock", "main.kscript"], "KS_MANIFEST");
+    }
+    for flag in ["write", "edit"] {
+        manifest(json!({}));
+        a.cli(&["lock", "main.kscript"], "");
+        manifest(json!({flag: true}));
+        let msg = a.fail(&["check", "main.kscript"]);
+        assert_eq!(msg["diagnostics"][0]["code"], "KS_LOCK_DRIFT");
+        assert_eq!(msg["diagnostics"][0]["fix"], "grant-widened");
+        a.cli(&["lock", "main.kscript"], "");
+        a.cli(&["check", "main.kscript", "--locked"], "");
+        let why = a.cli(&["tree", "main.kscript", "--why", "acme/reader"], "");
+        assert_eq!(why[format!("{flag}Delegated")], true);
+    }
+}
+
 // A host right and a delegation can share a name. Gaining the delegation
 // must still count as new authority.
 #[test]

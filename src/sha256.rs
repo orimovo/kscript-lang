@@ -26,6 +26,36 @@ pub fn finish(mut state: [u32; 8], mut tail: Vec<u8>, size: u64) -> String {
     state.iter().map(|word| format!("{word:08x}")).collect()
 }
 
+/// The digest of a message that comes in parts of any size.
+pub struct Parts {
+    state: [u32; 8],
+    tail: Vec<u8>,
+    size: u64,
+}
+
+impl Parts {
+    pub fn new() -> Self {
+        Self {
+            state: START,
+            tail: Vec::new(),
+            size: 0,
+        }
+    }
+
+    pub fn add(&mut self, bytes: &[u8]) {
+        self.size += bytes.len() as u64;
+        self.tail.extend_from_slice(bytes);
+        let whole = self.tail.len() / 64 * 64;
+        blocks(&mut self.state, &self.tail[..whole]);
+        self.tail.drain(..whole);
+    }
+
+    /// The size and the digest of all of it.
+    pub fn end(self) -> (u64, String) {
+        (self.size, finish(self.state, self.tail, self.size))
+    }
+}
+
 const K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
     0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,

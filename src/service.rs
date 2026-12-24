@@ -18,6 +18,8 @@ use std::{
 };
 
 type Checked<T> = Result<T, &'static str>;
+/// An error with whether the provider is still in step and can be kept.
+type Kept<T> = Result<T, (&'static str, bool)>;
 const IO: &str = "KS_SERVICE";
 const LIMIT: &str = "KS_VALUE_LIMIT";
 const TIMEOUT: &str = "KS_TIMEOUT";
@@ -30,6 +32,22 @@ const READ: &str = "read";
 /// Before the mark, if the provider lists it: an id and the time left, so that
 /// the read can be stopped without stopping the provider.
 const WITHIN: &str = "within";
+/// Listed by a provider that takes and returns bytes behind the text fields.
+const BYTES: &str = "bytes";
+/// Listed by one that gives a large answer in parts. An id and the time left
+/// come first, as above. The host asks for each part with `next` and the id. A
+/// reply that ends with bytes has more behind it, one without is the last.
+const STREAM: &str = "stream";
+/// On the length of a field: it holds bytes, and is the last one.
+const MARK: u32 = 1 << 31;
+/// A frame that ends with bytes holds a full value and the fields beside it.
+/// Any other keeps to `MAX_BYTES`, which is all an older provider reads.
+const MAX_FRAME: usize = MAX_BYTES + 64 * 1024;
+/// A code of its own for a provider that lacks what was asked of it. Nothing
+/// was sent then.
+const LACKS: &str = "unavailable";
+/// A provider gives up on a silent origin after five seconds and says so.
+const PART: Duration = Duration::from_secs(8);
 /// Time to acknowledge a cancel, past the deadline. Then the provider goes.
 const GRACE: Duration = Duration::from_millis(500);
 /// How often a helper thread looks for a stop while it waits for a reply.
@@ -79,10 +97,17 @@ struct Channel {
     permit: Arc<Permit>,
     requests: mpsc::Sender<Vec<u8>>,
     responses: mpsc::Receiver<Vec<u8>>,
-    /// Whether the provider can stop a read. Asked before its first one.
-    stops: Option<bool>,
+    /// What the provider can do. Asked before the first use of any of it.
+    known: Option<Known>,
     /// The last read. A cancel names it, so a late one matches no other.
     id: u64,
+}
+/// What a provider lists as its features.
+#[derive(Clone, Copy)]
+struct Known {
+    stops: bool,
+    bytes: bool,
+    streams: bool,
 }
 impl Drop for Channel {
     fn drop(&mut self) {
@@ -96,7 +121,7 @@ fn receive(output: &mut impl Read) -> Option<Vec<u8>> {
     let mut header = [0; 4];
     output.read_exact(&mut header).ok()?;
     let size = u32::from_le_bytes(header) as usize;
-    if !(4..=MAX_BYTES).contains(&size) {
+    if !(4..=MAX_FRAME).contains(&size) {
         return None;
     }
     let mut response = vec![0; size];
@@ -126,7 +151,7 @@ impl Channel {
             permit: Arc::clone(&permit),
             requests,
             responses,
-            stops: None,
+            known: None,
             id: 0,
         };
         // At most one outstanding request, and a cancel behind it. A child
@@ -216,36 +241,39 @@ impl Channel {
         }
     }
 
-    /// Learns whether the provider can stop a read. An older one knows no
-    /// such operation and says so.
-    fn features(&mut self, deadline: Instant) -> Checked<()> {
-        if self.stops.is_none() {
-            self.send(frame(&["features"], &[])?)?;
-            self.stops = Some(lists(&self.answer(deadline)?, WITHIN));
+    /// Learns what the provider can do. An older one knows no such operation
+    /// and says so.
+    fn features(&mut self, deadline: Instant) -> Checked<Known> {
+        if let Some(known) = self.known {
+            return Ok(known);
         }
-        Ok(())
+        self.send(frame(&["features"], &[], None)?)?;
+        let reply = self.answer(deadline)?;
+        let known = Known {
+            stops: lists(&reply, WITHIN),
+            bytes: lists(&reply, BYTES),
+            streams: lists(&reply, STREAM),
+        };
+        self.known = Some(known);
+        Ok(known)
     }
 
     /// Sends a read once. The error is final: nothing is sent again. The flag
     /// says whether the provider is still in step and can be kept.
-    fn read(&mut self, fields: &[u8], deadline: Instant) -> Result<Reply, (&'static str, bool)> {
+    fn read(&mut self, fields: &[u8], deadline: Instant) -> Kept<Reply> {
         let lost = |code| (code, false);
-        self.features(deadline).map_err(lost)?;
-        if self.stops != Some(true) {
-            let request = frame(&[READ], fields).map_err(lost)?;
+        if !self.features(deadline).map_err(lost)?.stops {
+            let request = frame(&[READ], fields, None).map_err(lost)?;
             if deadline <= Instant::now() {
                 return Err(lost(TIMEOUT));
             }
             self.send(request).map_err(lost)?;
             return self.answer(deadline).map_err(lost);
         }
-        // Rounded up: the provider must not end a read the host still awaits.
-        let left = deadline.saturating_duration_since(Instant::now());
-        let left = (left.as_millis() + 1).to_string();
-        self.id += 1;
-        let id = self.id.to_string();
+        let (id, left) = self.next(deadline);
         // Nothing was sent, so the provider is still in step.
-        let request = frame(&[WITHIN, &id, &left, READ], fields).map_err(|code| (code, true))?;
+        let request =
+            frame(&[WITHIN, &id, &left, READ], fields, None).map_err(|code| (code, true))?;
         if deadline <= Instant::now() {
             return Err((TIMEOUT, true));
         }
@@ -256,25 +284,88 @@ impl Channel {
         }
     }
 
+    /// A new id, and the milliseconds left. Rounded up: the provider must not
+    /// end what the host still awaits.
+    fn next(&mut self, deadline: Instant) -> (String, String) {
+        self.id += 1;
+        let left = deadline.saturating_duration_since(Instant::now());
+        (self.id.to_string(), (left.as_millis() + 1).to_string())
+    }
+
+    /// An answer in parts, each given to `keep` before the next is asked for.
+    /// True if it had any and all of them were kept. The flag of an error is
+    /// that of `read`.
+    fn stream(
+        &mut self,
+        fields: &[u8],
+        deadline: Instant,
+        keep: &mut dyn FnMut(&[u8]) -> Checked<()>,
+    ) -> Kept<(Reply, bool)> {
+        let lost = |code| (code, false);
+        let (id, left) = self.next(deadline);
+        let request = frame(&[STREAM, &id, &left], fields, None).map_err(|code| (code, true))?;
+        self.send(request).map_err(lost)?;
+        // The origin has all the time there is to begin its answer.
+        let (reply, mut part) = self.part(&id, deadline)?;
+        let begun = part.is_some();
+        while let Some(data) = part {
+            if let Err(code) = keep(&data).and_then(|()| crate::system::check(deadline)) {
+                return Err((code, self.stop(&id)));
+            }
+            let request = frame(&["next", &id], &[], None).map_err(lost)?;
+            self.send(request).map_err(lost)?;
+            let (next, more) = self.part(&id, deadline.min(Instant::now() + PART))?;
+            if matches!(&next, Reply::Provider(code, _, _) if !code.is_empty()) {
+                return Ok((next, false));
+            }
+            part = more;
+        }
+        Ok((reply, begun))
+    }
+
+    /// One reply, and the bytes behind it.
+    fn part(&self, id: &str, until: Instant) -> Kept<(Reply, Option<Vec<u8>>)> {
+        match self.reply(until) {
+            Ok(Reply::Provider(code, values, part)) => {
+                Ok((Reply::Provider(code, values, None), part))
+            }
+            Ok(_) => Err((IO, false)),
+            Err(TIMEOUT) => Err((TIMEOUT, self.cancel(id))),
+            Err(code) => Err((code, false)),
+        }
+    }
+
+    /// True once a cancel of parts nobody waits for is answered.
+    fn stop(&self, id: &str) -> bool {
+        let until = Instant::now() + GRACE;
+        frame(&["cancel", id], &[], None)
+            .and_then(|request| self.exchange(request, until))
+            .is_ok()
+    }
+
     /// True once both the read and the cancel are answered, whatever they say.
     fn cancel(&self, id: &str) -> bool {
         let until = Instant::now() + GRACE;
-        frame(&["cancel", id], &[])
+        frame(&["cancel", id], &[], None)
             .and_then(|request| self.exchange(request, until))
             .and_then(|_| self.reply(until))
             .is_ok()
     }
 }
 
-/// The size, the leading fields and then fields already encoded.
-fn frame(first: &[&str], fields: &[u8]) -> Checked<Vec<u8>> {
+/// The size, the leading fields, then fields already encoded and bytes.
+fn frame(first: &[&str], fields: &[u8], data: Option<&[u8]>) -> Checked<Vec<u8>> {
     let mut request = vec![0; 4];
     for text in first {
         put(&mut request, text);
     }
     request.extend_from_slice(fields);
+    if let Some(data) = data {
+        request.extend_from_slice(&(data.len() as u32 | MARK).to_le_bytes());
+        request.extend_from_slice(data);
+    }
     let size = request.len() - 4;
-    if size > MAX_BYTES {
+    if size > data.map_or(MAX_BYTES, |_| MAX_FRAME) {
         return Err(LIMIT);
     }
     request[..4].copy_from_slice(&(size as u32).to_le_bytes());
@@ -287,19 +378,27 @@ fn put(bytes: &mut Vec<u8>, text: &str) {
 }
 
 fn lists(reply: &Reply, feature: &str) -> bool {
-    matches!(reply, Reply::Provider(_, values) if values.iter().any(|value| value == feature))
+    matches!(reply, Reply::Provider(_, values, _) if values.iter().any(|value| value == feature))
+}
+
+/// The next field, and whether it holds bytes.
+fn part<'a>(bytes: &mut &'a [u8]) -> Checked<(&'a [u8], bool)> {
+    let (prefix, rest) = bytes.split_first_chunk::<4>().ok_or(IO)?;
+    let size = u32::from_le_bytes(*prefix);
+    let (field, tail) = rest.split_at_checked((size & !MARK) as usize).ok_or(IO)?;
+    *bytes = tail;
+    Ok((field, size & MARK != 0))
 }
 
 fn field<'a>(bytes: &mut &'a [u8]) -> Checked<&'a str> {
-    let (prefix, rest) = bytes.split_first_chunk::<4>().ok_or(IO)?;
-    let (text, tail) = rest
-        .split_at_checked(u32::from_le_bytes(*prefix) as usize)
-        .ok_or(IO)?;
-    *bytes = tail;
-    std::str::from_utf8(text).map_err(|_| IO)
+    match part(bytes)? {
+        (text, false) => std::str::from_utf8(text).map_err(|_| IO),
+        _ => Err(IO),
+    }
 }
 
 fn decode(mut bytes: &[u8]) -> Checked<Reply> {
+    let size = bytes.len();
     let code = field(&mut bytes)?;
     if code.len() > 64
         || !code
@@ -314,9 +413,22 @@ fn decode(mut bytes: &[u8]) -> Checked<Reply> {
         if values.len() == MAX_FIELDS {
             return Err(LIMIT);
         }
-        values.push(field(&mut bytes)?.to_owned());
+        match part(&mut bytes)? {
+            (text, false) => {
+                let text = std::str::from_utf8(text).map_err(|_| IO)?;
+                values.push(text.to_owned());
+            }
+            (data, true) if bytes.is_empty() && data.len() <= MAX_BYTES => {
+                return Ok(Reply::Provider(code.into(), values, Some(data.to_vec())));
+            }
+            _ => return Err(IO),
+        }
     }
-    Ok(Reply::Provider(code.to_owned(), values))
+    // Only bytes make a frame larger than that.
+    if size > MAX_BYTES {
+        return Err(IO);
+    }
+    Ok(Reply::Provider(code.to_owned(), values, None))
 }
 
 // The provider operations that only read, by exact name. The host cannot tell
@@ -328,9 +440,34 @@ fn reads(fields: &[Val]) -> bool {
     };
     match text(0) {
         "sql.query" => true,
-        "http.request" => matches!(text(1), "GET" | "HEAD"),
+        "http.request" | "http.requestBytes" => matches!(text(1), "GET" | "HEAD"),
         _ => false,
     }
+}
+
+/// The text fields of a call, with room for `beside` others in the frame.
+fn encode(args: &Val, beside: usize) -> Checked<(&[Val], Vec<u8>)> {
+    let Val::List(fields) = args else {
+        return Err("KS_TYPE");
+    };
+    if fields.is_empty() || fields.len() + beside > MAX_FIELDS {
+        return Err(LIMIT);
+    }
+    let mut encoded = Vec::new();
+    for value in fields.iter() {
+        let Val::Str(s) = value else {
+            return Err("KS_TYPE");
+        };
+        if encoded.len() + 4 + s.len() > MAX_BYTES {
+            return Err(LIMIT);
+        }
+        put(&mut encoded, s);
+    }
+    Ok((fields, encoded))
+}
+
+fn lacking() -> Reply {
+    Reply::Provider(LACKS.into(), vec![], None)
 }
 
 #[derive(Default)]
@@ -385,27 +522,79 @@ impl Service {
         read: bool,
         deadline: Instant,
     ) -> Checked<Reply> {
-        let Val::List(fields) = args else {
-            return Err("KS_TYPE");
-        };
         // The provider counts the fields in front of a read too.
-        let first = if read { 4 } else { 0 };
-        if fields.is_empty() || fields.len() + first > MAX_FIELDS {
-            return Err(LIMIT);
-        }
-        if read && !reads(fields) {
+        if read && matches!(args, Val::List(fields) if !reads(fields)) {
             return Err("KS_READ_ONLY");
         }
-        let mut encoded = Vec::new();
-        for value in fields.iter() {
-            let Val::Str(s) = value else {
-                return Err("KS_TYPE");
-            };
-            if encoded.len() + 4 + s.len() > MAX_BYTES {
-                return Err(LIMIT);
+        let (fields, encoded) = encode(args, if read { 4 } else { 0 })?;
+        let bytes = matches!(fields.first(), Some(Val::Str(op)) if &**op == "http.requestBytes");
+        self.with(path, deadline, |channel| {
+            if bytes
+                && !channel
+                    .features(deadline)
+                    .map_err(|code| (code, false))?
+                    .bytes
+            {
+                return Ok(lacking());
             }
-            put(&mut encoded, s);
-        }
+            if read {
+                return channel.read(&encoded, deadline);
+            }
+            frame(&[], &encoded, None)
+                .and_then(|request| channel.exchange(request, deadline))
+                .map_err(|code| (code, false))
+        })
+    }
+
+    /// A call that ends with bytes. A provider that does not know them gets
+    /// nothing.
+    pub fn call_bytes(
+        &mut self,
+        path: &Path,
+        args: &Val,
+        data: &[u8],
+        deadline: Instant,
+    ) -> Checked<Reply> {
+        let (_, encoded) = encode(args, 1)?;
+        self.with(path, deadline, |channel| {
+            let lost = |code| (code, false);
+            if !channel.features(deadline).map_err(lost)?.bytes {
+                return Ok(lacking());
+            }
+            let request = frame(&[], &encoded, Some(data)).map_err(|code| (code, true))?;
+            channel.exchange(request, deadline).map_err(lost)
+        })
+    }
+
+    /// Gives the parts of a large answer to `keep`. True if it had any and
+    /// all of them were kept.
+    pub fn fetch(
+        &mut self,
+        path: &Path,
+        args: &Val,
+        deadline: Instant,
+        keep: &mut dyn FnMut(&[u8]) -> Checked<()>,
+    ) -> Checked<(Reply, bool)> {
+        let (_, encoded) = encode(args, 3)?;
+        self.with(path, deadline, |channel| {
+            if !channel
+                .features(deadline)
+                .map_err(|code| (code, false))?
+                .streams
+            {
+                return Ok((lacking(), false));
+            }
+            channel.stream(&encoded, deadline, keep)
+        })
+    }
+
+    /// Runs one exchange, and ends a provider that is no longer in step.
+    fn with<T>(
+        &mut self,
+        path: &Path,
+        deadline: Instant,
+        run: impl FnOnce(&mut Channel) -> Kept<T>,
+    ) -> Checked<T> {
         if deadline <= Instant::now() {
             return Err(TIMEOUT);
         }
@@ -414,14 +603,7 @@ impl Service {
             self.channel = Some(Channel::start(path, helper)?);
         }
         let channel = self.channel.as_mut().unwrap();
-        let result = if read {
-            channel.read(&encoded, deadline)
-        } else {
-            frame(&[], &encoded)
-                .and_then(|request| channel.exchange(request, deadline))
-                .map_err(|code| (code, false))
-        };
-        result.map_err(|(code, keep)| {
+        run(channel).map_err(|(code, keep)| {
             if !keep {
                 self.channel = None;
             }
@@ -454,6 +636,26 @@ mod tests {
         ] {
             assert!(matches!(decode(&bytes), Err(IO)));
         }
+        // Bytes only at the end, whole, and never beside an error.
+        for bytes in [
+            &[1, 0, 0, 128, 9][..],
+            &[0, 0, 0, 0, 1, 0, 0, 128, 9, 0, 0, 0, 0],
+            &[0, 0, 0, 0, 2, 0, 0, 128, 9],
+            &[1, 0, 0, 0, b'e', 1, 0, 0, 128, 9],
+        ] {
+            assert!(matches!(decode(bytes), Err(IO)));
+        }
+        let full = |size: usize, mark: u32| {
+            let head = [0, size as u32 | mark].map(u32::to_le_bytes).concat();
+            decode(&[head, vec![b'a'; size]].concat())
+        };
+        assert!(full(MAX_BYTES - 8, 0).is_ok());
+        assert!(matches!(full(MAX_BYTES - 7, 0), Err(IO)));
+        assert!(matches!(
+            full(MAX_BYTES, MARK),
+            Ok(Reply::Provider(_, _, Some(data))) if data.len() == MAX_BYTES
+        ));
+        assert!(matches!(full(MAX_BYTES + 1, MARK), Err(IO)));
         assert!(matches!(decode(&vec![0; (MAX_FIELDS + 2) * 4]), Err(LIMIT)));
         assert!(decode(&[0; 8]).is_ok());
         assert!(decode(&[1, 0, 0, 0, b'e']).is_ok());
@@ -470,6 +672,7 @@ mod tests {
             &["sql.query", "SELECT 1", "0"][..],
             &["http.request", "GET", "https://a.test"],
             &["http.request", "HEAD", "https://a.test"],
+            &["http.requestBytes", "GET", "https://a.test"],
         ] {
             assert!(reads(&fields(read)), "{read:?}");
         }
@@ -491,6 +694,9 @@ mod tests {
             &["http.request", "DELETE"],
             &["http.request", "OPTIONS"],
             &["http.jsonString"],
+            &["http.requestBytes", "POST"],
+            &["http.download", "GET"],
+            &["stream", "1", "9", "http.download"],
             &["auth.user"],
             &["queue.claim"],
         ] {
@@ -560,12 +766,16 @@ done
     #[cfg(unix)]
     impl Stoppable {
         fn new(mode: &str) -> Self {
+            Self::with(mode, &STOPPABLE.replace("MODE", mode))
+        }
+
+        fn with(mode: &str, script: &str) -> Self {
             use std::{fs, os::unix::fs::PermissionsExt};
             let name = format!("service-stop-{mode}-{}", std::process::id());
             let root = std::env::temp_dir().join(name);
             fs::create_dir(&root).unwrap();
             let path = root.join("provider");
-            fs::write(&path, STOPPABLE.replace("MODE", mode)).unwrap();
+            fs::write(&path, script).unwrap();
             fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
             Self(root)
         }
@@ -617,7 +827,7 @@ done
         // The answers to the stopped read are not taken for this one's.
         assert!(matches!(
             provider.read(&mut service, "after", PATIENT),
-            Ok(Reply::Provider(code, _)) if code.is_empty()
+            Ok(Reply::Provider(code, ..)) if code.is_empty()
         ));
         assert_eq!(provider.starts(), 1);
         assert_eq!(
@@ -693,6 +903,105 @@ done
             provider.frames().join(" "),
             "features read sql.query one read sql.query two read sql.query slow"
         );
+    }
+
+    /// Gives a file in two parts and then the end, or as the address says.
+    #[cfg(unix)]
+    const PARTS: &str = r#"#!/bin/sh
+echo start >> starts
+next=0
+while :; do
+    size=$(dd bs=1 count=4 2>/dev/null | od -An -tu4 | tr -d ' ')
+    [ -n "$size" ] || exit 0
+    dd bs=1 count="$size" of=last 2>/dev/null
+    text=$(tr -d '\000-\037\200-\377' < last)
+    echo "$text" >> seen
+    case "$text" in
+    features) printf '\027\000\000\000\000\000\000\000\005\000\000\000bytes\006\000\000\000stream' ;;
+    stream*missing) printf '\017\000\000\000\000\000\000\000\003\000\000\000404\000\000\000\000' ;;
+    stream*)
+        next=0 path=$text
+        printf '\026\000\000\000\000\000\000\000\003\000\000\000200\000\000\000\000\003\000\000\200a\377c' ;;
+    next*)
+        next=$((next + 1))
+        case "$path$next" in
+        *broken1) printf '\013\000\000\000\007\000\000\000network' ;;
+        *1) printf '\012\000\000\000\000\000\000\000\002\000\000\200de' ;;
+        *) printf '\004\000\000\000\000\000\000\000' ;;
+        esac ;;
+    *) printf '\011\000\000\000\000\000\000\000\001\000\000\200\377' ;;
+    esac
+done
+"#;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_large_answer_is_kept_part_by_part() {
+        let provider = Stoppable::with("parts", PARTS);
+        let path = provider.0.join("provider");
+        let mut service = Service::default();
+        let mut fetch = |name: &str, room: usize| {
+            let fields = ["http.download", name].map(|s| Val::Str(s.into()));
+            let args = Val::List(Shared::new(fields.to_vec()));
+            let mut kept = Vec::new();
+            let deadline = Instant::now() + PATIENT;
+            let result = service.fetch(&path, &args, deadline, &mut |part| {
+                if kept.len() + part.len() > room {
+                    return Err("KS_IO");
+                }
+                kept.extend_from_slice(part);
+                Ok(())
+            });
+            let result = result.map(|(reply, all)| match reply {
+                Reply::Provider(code, values, None) => (code, values, all),
+                _ => panic!("no bytes are left"),
+            });
+            (result, kept)
+        };
+        let values = |status: &str| vec![status.to_owned(), String::new()];
+        let whole = Ok((String::new(), values("200"), true));
+        assert_eq!(fetch("good", 9), (whole.clone(), b"a\xffcde".to_vec()));
+        let missing = Ok((String::new(), values("404"), false));
+        assert_eq!(fetch("missing", 9), (missing, vec![]));
+        // An end that is no end keeps nothing of what came before.
+        let (broken, _) = fetch("broken", 9);
+        assert_eq!(broken, Ok(("network".into(), vec![], false)));
+        // A full disk stops the other side, and the provider goes on.
+        assert_eq!(fetch("good", 4).0, Err("KS_IO"));
+        assert_eq!(fetch("good", 9), (whole, b"a\xffcde".to_vec()));
+        assert_eq!(provider.starts(), 1);
+        let seen = std::fs::read_to_string(provider.0.join("seen")).unwrap();
+        let after: Vec<_> = seen.lines().skip_while(|line| *line != "cancel4").collect();
+        assert_eq!(after.len(), 4, "{seen}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_provider_without_bytes_is_never_sent_any() {
+        let old = Stoppable::with("older", &STOPPABLE.replace("MODE", "old"));
+        let new = Stoppable::with("bytes", PARTS);
+        let text = |s: &str| Val::Str(s.into());
+        let args = |fields: &[Val]| Val::List(Shared::new(fields.to_vec()));
+        let post = args(&[text("http.requestBytes"), text("POST")]);
+        let get = args(&[text("http.requestBytes"), text("GET")]);
+        let deadline = Instant::now() + PATIENT;
+        let mut service = Service::default();
+        let path = old.0.join("provider");
+        let lacking = |reply| matches!(reply, Ok(Reply::Provider(code, _, None)) if code == LACKS);
+        assert!(lacking(service.call_bytes(&path, &post, b"x", deadline)));
+        assert!(lacking(service.call(&path, &post, false, deadline)));
+        assert!(lacking(service.call(&path, &get, true, deadline)));
+        let mut keep = |_: &[u8]| -> Checked<()> { panic!("nothing to keep") };
+        let fetched = service.fetch(&path, &get, deadline, &mut keep);
+        assert!(matches!(fetched, Ok((_, false))));
+        assert_eq!(old.frames().join(" "), "features");
+
+        let mut service = Service::default();
+        let path = new.0.join("provider");
+        for data in [vec![0xff; 3], vec![0; MAX_BYTES]] {
+            let reply = service.call_bytes(&path, &post, &data, deadline);
+            assert!(matches!(reply, Ok(Reply::Provider(_, _, Some(back))) if back == [0xff]));
+        }
     }
 
     #[cfg(unix)]

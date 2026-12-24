@@ -51,6 +51,11 @@ pub struct Module {
     pub(crate) service_access: bool,
     #[cfg(feature = "host")]
     pub(crate) listen_access: bool,
+    // May keep files through a reviewed adapter: new ones, or over others.
+    #[cfg(feature = "host")]
+    write_access: bool,
+    #[cfg(feature = "host")]
+    edit_access: bool,
     #[cfg(feature = "host")]
     pub(crate) grants: Grants,
 }
@@ -141,6 +146,16 @@ impl Module {
         self.listen_access || self.grants.listens()
     }
 
+    /// The manifest lets this package save new files.
+    pub(crate) fn may_write(&self) -> bool {
+        self.write_access || self.grants.writes()
+    }
+
+    /// The manifest lets this package replace files.
+    pub(crate) fn may_edit(&self) -> bool {
+        self.edit_access || self.grants.edits()
+    }
+
     #[cfg(feature = "host")]
     pub(crate) fn http_adapter(&self) -> bool {
         self.host_adapter()
@@ -221,7 +236,18 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
                     &digest(source),
                 );
         }
+        // Types and the adapter are reviewed as a pair.
+        let types = parts["types.kscript"].as_str().unwrap_or("");
         let (entries, types): (&[&str], _) = match name {
+            "kscript/service"
+                if types == "a7588c26065cf1a83ad2bab20408b451d6ae960804a0d3949238c0b044d93c2c" =>
+            {
+                (
+                    // 0.1.0-rc.4 carries bytes.
+                    &["4847959d7c2752f93ec971aafc26fc0a554fb06b32814bba4e91aef2b344f9b7"],
+                    types,
+                )
+            }
             "kscript/service" => (
                 &[
                     "53f51991cbfd33f810dc3cf212dfe71553fc7328e5321d5da221a32aebfdc9d0",
@@ -564,6 +590,8 @@ pub(crate) fn memory_source(source: &str, test: bool) -> Result<Module> {
         service_access: false,
         #[cfg(feature = "host")]
         listen_access: false,
+        write_access: false,
+        edit_access: false,
         #[cfg(feature = "host")]
         grants: Grants::default(),
         source: source.into(),
@@ -715,6 +743,8 @@ fn catalogue_visit(
         service_access: analysis,
         #[cfg(feature = "host")]
         listen_access: analysis,
+        write_access: analysis,
+        edit_access: analysis,
         #[cfg(feature = "host")]
         grants: Grants::default(),
     });
@@ -891,6 +921,8 @@ struct Dependency {
     tool_version: Option<String>,
     service: bool,
     listen: bool,
+    write: bool,
+    edit: bool,
     #[cfg(feature = "host")]
     grants: Grants,
     // Only source libraries have a local path. Tools never enter a source graph.
@@ -911,6 +943,7 @@ impl Dependency {
         let shared = fields.get("shared");
         let service = fields.get("service");
         let listen = fields.get("listen");
+        let (write, edit) = (fields.get("write"), fields.get("edit"));
         #[cfg(feature = "host")]
         let grants = match fields.get("host") {
             None => Grants::default(),
@@ -922,7 +955,7 @@ impl Dependency {
             Some(_) => return Err(manifest_error()),
         };
         if shared.is_some_and(|v| v != true || application || !identity(id))
-            || [service, listen]
+            || [service, listen, write, edit]
                 .into_iter()
                 .flatten()
                 .any(|v| v != true || !application || !fields.contains_key("path"))
@@ -955,6 +988,8 @@ impl Dependency {
                 + usize::from(pin.is_some())
                 + usize::from(service.is_some())
                 + usize::from(listen.is_some())
+                + usize::from(write.is_some())
+                + usize::from(edit.is_some())
         {
             return Err(manifest_error());
         }
@@ -1010,6 +1045,8 @@ impl Dependency {
             pin: pin.cloned(),
             service: service.is_some(),
             listen: listen.is_some(),
+            write: write.is_some(),
+            edit: edit.is_some(),
             #[cfg(feature = "host")]
             grants,
             tool_version: value["version"].as_str().map(str::to_owned),
@@ -1815,6 +1852,8 @@ impl<'a> Graph<'a> {
             });
         let service_access = direct.is_some_and(|d| d.service);
         let listen_access = direct.is_some_and(|d| d.listen);
+        let write_access = direct.is_some_and(|d| d.write);
+        let edit_access = direct.is_some_and(|d| d.edit);
         #[cfg(feature = "host")]
         let grants = direct.map(|d| d.grants.clone()).unwrap_or_default();
         #[cfg(feature = "host")]
@@ -1823,11 +1862,15 @@ impl<'a> Graph<'a> {
         {
             Rc::make_mut(info)["hostDelegated"] = json!(grants.names());
         }
-        if service_access && let Some(info) = manifest.as_mut() {
-            Rc::make_mut(info)["serviceDelegated"] = json!(true);
-        }
-        if listen_access && let Some(info) = manifest.as_mut() {
-            Rc::make_mut(info)["listenDelegated"] = json!(true);
+        for (given, key) in [
+            (service_access, "serviceDelegated"),
+            (listen_access, "listenDelegated"),
+            (write_access, "writeDelegated"),
+            (edit_access, "editDelegated"),
+        ] {
+            if given && let Some(info) = manifest.as_mut() {
+                Rc::make_mut(info)[key] = json!(true);
+            }
         }
         self.seen.insert(path.clone(), None);
         self.modules.push(Module {
@@ -1851,6 +1894,10 @@ impl<'a> Graph<'a> {
             service_access,
             #[cfg(feature = "host")]
             listen_access,
+            #[cfg(feature = "host")]
+            write_access,
+            #[cfg(feature = "host")]
+            edit_access,
             #[cfg(feature = "host")]
             grants,
             path: path.clone(),
@@ -5491,7 +5538,10 @@ pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
     let path = root.join(filename);
     let exists = lock_exists(&path)?;
     #[cfg(feature = "host")]
-    let required = required || modules.iter().any(|m| m.grants.any() || m.listen_access);
+    let required = required
+        || modules
+            .iter()
+            .any(|m| m.grants.any() || m.listen_access || m.write_access || m.edit_access);
     if !write && !exists {
         if required {
             return Err(error(
@@ -5588,6 +5638,8 @@ fn rights(files: &serde_json::Map<String, Value>) -> Value {
         for (key, label) in [
             ("serviceDelegated", "service"),
             ("listenDelegated", "listen"),
+            ("writeDelegated", "write"),
+            ("editDelegated", "edit"),
         ] {
             if m[key] == true {
                 held[label] = json!(true);
@@ -5816,11 +5868,15 @@ pub fn why(modules: &[Module], package: &str) -> Result<Value> {
     if let Some(grants) = manifest.get("hostDelegated") {
         detail["effectiveGrants"] = grants.clone();
     }
-    if manifest["serviceDelegated"] == true {
-        detail["serviceDelegated"] = json!(true);
-    }
-    if manifest["listenDelegated"] == true {
-        detail["listenDelegated"] = json!(true);
+    for key in [
+        "serviceDelegated",
+        "listenDelegated",
+        "writeDelegated",
+        "editDelegated",
+    ] {
+        if manifest[key] == true {
+            detail[key] = json!(true);
+        }
     }
     Ok(detail)
 }

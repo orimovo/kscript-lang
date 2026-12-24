@@ -323,6 +323,10 @@ fn a_helper_is_lent_reads_and_nothing_else() {
             ("hostWrite", vec![text("b.txt"), text("b")]),
             ("hostExchange", vec![text("a"), text("")]),
             ("hostService", vec![list("sql.query")]),
+            (
+                "hostServiceSave",
+                vec![list("http.download"), text("b.txt"), Val::Duration(1000)],
+            ),
             ("hostProcess", vec![list("a"), Val::Duration(1000)]),
             ("hostEnv", vec![text("HOME")]),
             ("hostSend", vec![text("a"), text("")]),
@@ -363,7 +367,7 @@ fn a_helper_is_lent_reads_and_nothing_else() {
     finish();
     crate::system::configure(&[]).unwrap();
     let seen = std::mem::take(&mut *SEEN.lock().unwrap());
-    assert_eq!(seen.len(), 16);
+    assert_eq!(seen.len(), 17);
     for (name, result) in seen {
         match name {
             "hostRead" => assert_eq!(result, Ok(format!("{:?}", Val::Str("a".into())))),

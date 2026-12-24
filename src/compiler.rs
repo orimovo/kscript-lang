@@ -5067,6 +5067,8 @@ impl Compiler<'_, '_> {
                     "hostExchange" => (2, "string"),
                     "hostRedisRead" => (1, "string"),
                     "hostService" | "hostServiceRead" => (1, "map"),
+                    "hostServiceBytes" => (2, "map"),
+                    "hostServiceSave" | "hostServiceReplace" => (3, "map"),
                     "hostProcess" => (2, "map"),
                     "hostWrite" => (2, "bool"),
                     "hostStat" => (1, "map?"),

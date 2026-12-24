@@ -3258,11 +3258,29 @@ impl Context<'_> {
             .collect()
     }
 
+    /// The bodies that the application can run: its own, and all they lead to.
+    fn live(&self, bodies: &[(usize, &Body, &Vec<Span>)]) -> HashSet<usize> {
+        let own = |id: &usize| self.application(bodies[*id].0);
+        let mut live: HashSet<usize> = (0..bodies.len()).filter(own).collect();
+        let mut pending: Vec<usize> = live.iter().copied().collect();
+        while let Some(id) = pending.pop() {
+            let calls = bodies[id].1.ops.iter().filter_map(reached);
+            for next in calls.chain(self.next.get(&id).map(|next| next.id)) {
+                if next < bodies.len() && live.insert(next) {
+                    pending.push(next);
+                }
+            }
+        }
+        live
+    }
+
     /// For each right in `RIGHTS`, the bodies that need it. Any package may use
-    /// a reviewed adapter it was given, except for these calls of it.
+    /// a reviewed adapter it was given, except for these calls of it. What a
+    /// package has and this application never runs asks for nothing.
     pub(super) fn check_rights(&self, sources: &[(String, Vec<Span>)]) -> Result<Needed> {
         let mut needed = Needed::default();
         let bodies = self.bodies(sources);
+        let mut live = None;
         for (right, needing) in RIGHTS.iter().zip(&mut needed) {
             let calls = |name: &str| right.calls.contains(&name);
             if !self.program.strings.iter().any(|name| calls(name)) {
@@ -3284,9 +3302,12 @@ impl Context<'_> {
                     break;
                 }
             }
-            for &(module, body, spans) in &bodies {
+            for (id, &(module, body, spans)) in bodies.iter().enumerate() {
                 let caller = &self.modules[module];
                 if self.application(module) || (right.held)(caller) || caller.host_adapter() {
+                    continue;
+                }
+                if !live.get_or_insert_with(|| self.live(&bodies)).contains(&id) {
                     continue;
                 }
                 for (op, &at) in body.ops.iter().zip(spans) {
@@ -3397,7 +3418,7 @@ struct Right {
 }
 
 #[cfg(feature = "host")]
-const RIGHTS: [Right; 3] = [
+const RIGHTS: [Right; 4] = [
     // A question in somebody else's name could be for a password.
     Right {
         calls: &["hostAsk", "hostAskHidden"],
@@ -3411,11 +3432,16 @@ const RIGHTS: [Right; 3] = [
         held: |module| module.grants.reads(),
         refused: "Only the application may choose a file. Its manifest can allow a package to read",
     },
-    // Nor is keeping what a visitor sent.
+    // Nor is keeping what a visitor or another server sent.
     Right {
-        calls: &["hostBodySave"],
-        held: |module| module.grants.writes(),
+        calls: &["hostBodySave", "hostServiceSave"],
+        held: |module| module.may_write(),
         refused: "Only the application may save a file. Its manifest can allow a package to write",
+    },
+    Right {
+        calls: &["hostServiceReplace"],
+        held: |module| module.may_edit(),
+        refused: "Only the application may replace a file. Its manifest can allow a package to edit",
     },
 ];
 

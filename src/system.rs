@@ -51,8 +51,9 @@ pub(crate) const AHEAD: [&str; 4] = [
 pub(crate) enum Reply {
     Text(String),
     Bytes(Vec<u8>),
-    /// A provider's error code, empty for none, and its values.
-    Provider(String, Vec<String>),
+    /// A provider's error code, empty for none, its values, and the bytes
+    /// behind them.
+    Provider(String, Vec<String>, Option<Vec<u8>>),
 }
 
 impl Reply {
@@ -60,8 +61,9 @@ impl Reply {
         match self {
             Reply::Text(text) => text.len(),
             Reply::Bytes(bytes) => bytes.len(),
-            Reply::Provider(code, values) => {
-                code.len() + values.iter().map(String::len).sum::<usize>()
+            Reply::Provider(code, values, data) => {
+                let text = values.iter().map(String::len).sum::<usize>();
+                code.len() + text + data.as_ref().map_or(0, Vec::len)
             }
         }
     }
@@ -70,13 +72,17 @@ impl Reply {
         match self {
             Reply::Text(text) => Val::Str(text.into()),
             Reply::Bytes(bytes) => Val::Bytes(bytes.into()),
-            Reply::Provider(code, values) => {
+            Reply::Provider(code, values, data) => {
                 let values = values.into_iter().map(|v| Val::Str(v.into())).collect();
-                Val::Map(Shared::new(BTreeMap::from([
+                let mut fields = BTreeMap::from([
                     ("ok".into(), Val::Bool(code.is_empty())),
                     ("code".into(), Val::Str(code.into())),
                     ("values".into(), Val::List(Shared::new(values))),
-                ])))
+                ]);
+                if let Some(data) = data {
+                    fields.insert("data".into(), Val::Bytes(data.into()));
+                }
+                Val::Map(Shared::new(fields))
             }
         }
     }
@@ -699,6 +705,58 @@ fn process_deadline(limit: i64, outer: Option<Instant>) -> Checked<(Instant, boo
 }
 
 impl Host {
+    /// Lets the provider fetch an answer of any size and writes it to a file,
+    /// which has its name only once all of it is there. The provider never
+    /// learns the name. An answer without a file, such as a 404, is no error.
+    fn fetch(&mut self, args: &Val, file: &str, limit: i64, replace: bool) -> Checked<Val> {
+        // Only a reply without a file ends the writing with this.
+        const NO_FILE: &str = "";
+        let provider = self.provider.as_deref().ok_or(DENIED)?;
+        let outer = self.deadline.into_iter().chain(self.until).min();
+        let (deadline, own) = process_deadline(limit, outer)?;
+        let mut hash = crate::sha256::Parts::new();
+        let mut reply = None;
+        let service = &mut self.service;
+        let write = |file: &fs::File| {
+            let mut keep = |part: &[u8]| {
+                hash.add(part);
+                send(file, part, deadline)
+            };
+            let (answer, all) = service.fetch(provider, args, deadline, &mut keep)?;
+            reply = Some(answer);
+            if all { Ok(()) } else { Err(NO_FILE) }
+        };
+        let done = if replace {
+            let root = Some(&self.edit).filter(|root| root.is_some());
+            crate::disk::replace_by(root.ok_or("KS_EDIT")?, file, deadline, write).map(drop)
+        } else {
+            whole(&self.write, file, deadline, write)
+        };
+        let (code, mut values) = match (done, reply) {
+            (Ok(()) | Err(NO_FILE), Some(Reply::Provider(code, values, _))) => (code, values),
+            // What the disk or the network does is not the program's mistake.
+            (Err("KS_EXISTS"), _) => ("exists".into(), vec![]),
+            (Err("KS_SERVICE"), _) => ("unavailable".into(), vec![]),
+            (Err("KS_IO"), _) => ("disk".into(), vec![]),
+            (Err("KS_TIMEOUT"), _) if own => ("timeout".into(), vec![]),
+            (Err(code), _) => return Err(code),
+            _ => return Err("KS_SERVICE"),
+        };
+        // In the place of the text of an ordinary answer.
+        if code.is_empty() {
+            if values.len() < 2 {
+                return Err("KS_SERVICE");
+            }
+            let (size, sha256) = if done.is_ok() {
+                hash.end()
+            } else {
+                (0, String::new())
+            };
+            values.splice(1..2, [size.to_string(), sha256]);
+        }
+        Ok(Reply::Provider(code, values, None).value())
+    }
+
     /// The operations in `AHEAD`, on the caller and on a helper alike.
     fn read(&mut self, name: &str, args: &[Val], deadline: Instant) -> Checked<Reply> {
         match (name, args) {
@@ -732,11 +790,12 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     let count = match name {
         "hostService" | "hostServiceRead" | "hostRedisRead" | "hostRead" | "hostReceive"
         | "hostReceiveBytes" | "hostByteLength" | "hostFileInfo" | "hostSocket" => 1,
-        "hostSendFile" | "hostReadBytes" | "hostBodyBytes" => 3,
+        "hostSendFile" | "hostReadBytes" | "hostBodyBytes" | "hostServiceSave"
+        | "hostServiceReplace" => 3,
         "hostSendRange" => 6,
         "hostReceiveRaw" | "hostBodyParts" => 1,
         "hostExchange" | "hostWrite" | "hostProcess" | "hostSend" | "hostBodyAccept"
-        | "hostBodySave" => 2,
+        | "hostBodySave" | "hostServiceBytes" => 2,
         "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
         | "hostPrintError" => 1,
         "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => 2,
@@ -810,6 +869,19 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                 deadline,
             )
             .map(Reply::value),
+        ("hostServiceBytes", [args, Val::Bytes(data)]) => host
+            .service
+            .call_bytes(
+                host.provider.as_deref().ok_or(DENIED)?,
+                args,
+                data,
+                deadline,
+            )
+            .map(Reply::value),
+        (
+            "hostServiceSave" | "hostServiceReplace",
+            [args, Val::Str(file), Val::Duration(limit)],
+        ) => host.fetch(args, file, *limit, name == "hostServiceReplace"),
         ("hostProcess", [args, Val::Duration(limit)]) => {
             let path = host.exec.as_deref().ok_or(DENIED)?;
             // The program's own limit, inside any request or run deadline.

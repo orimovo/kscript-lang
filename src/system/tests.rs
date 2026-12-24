@@ -705,6 +705,14 @@ fn host_calls_refuse_hidden_values_before_anything_else() {
         ("hostSend", vec![nested.clone(), text("")]),
         ("hostService", vec![nested.clone()]),
         ("hostServiceRead", vec![nested.clone()]),
+        (
+            "hostServiceBytes",
+            vec![nested.clone(), Val::Bytes([1][..].into())],
+        ),
+        (
+            "hostServiceSave",
+            vec![nested.clone(), text("a"), Val::Duration(1)],
+        ),
         ("hostRedisRead", vec![nested]),
         ("hostWrite", vec![Val::Str("a.txt".into()), hidden]),
     ] {

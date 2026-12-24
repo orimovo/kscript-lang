@@ -72,6 +72,10 @@ impl Grants {
         self.has("write")
     }
 
+    pub(crate) fn edits(&self) -> bool {
+        self.has("edit")
+    }
+
     pub(crate) fn any(&self) -> bool {
         self.bits != 0 || !self.env.is_empty()
     }
@@ -99,7 +103,9 @@ impl Grants {
             "hostExchange" | "hostRedisRead" => self.has("connect"),
             "hostReceive" | "hostReceiveBytes" | "hostSend" | "hostSocket" => self.has("listen"),
             "hostProcess" => self.has("exec"),
-            "hostService" | "hostServiceRead" => self.has("service"),
+            // `RIGHTS` asks more of who calls the last two.
+            "hostService" | "hostServiceRead" | "hostServiceBytes" | "hostServiceSave"
+            | "hostServiceReplace" => self.has("service"),
             "hostClock" => self.has("clock"),
             "hostEnv" => !self.env.is_empty(),
             "hostByteLength" | "hostTerminal" | "hostPrintError" => self.any(),
