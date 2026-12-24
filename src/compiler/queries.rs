@@ -431,6 +431,8 @@ impl Compiler<'_, '_> {
         let wanted = wanted.map_or("any", |(_, kind)| kind.trim_end_matches('?'));
         let wanted = self.cx.resolve(library, wanted);
         // It names models as their own file does, not as the caller may.
+        #[cfg(feature = "lsp")]
+        let types = self.expression_types.take();
         let caller = std::mem::replace(&mut self.module, module);
         let scopes = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
         let mut step = self.relation(library, kind, Some(name), &options, at);
@@ -447,6 +449,10 @@ impl Compiler<'_, '_> {
         }
         self.scopes = scopes;
         self.module = caller;
+        #[cfg(feature = "lsp")]
+        {
+            self.expression_types = types;
+        }
         Ok(())
     }
 
