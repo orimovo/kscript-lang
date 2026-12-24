@@ -10,9 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: main, ref: 7631869c, opt: s }
-          - { name: request-speed, ref: perf/request-instructions, opt: s }
-          - { name: request-speed-fast, ref: perf/request-instructions, opt: '3' }
+          - { name: main, ref: 7631869c366190da81f561aae3af80c76e7a55d8, opt: s }
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
