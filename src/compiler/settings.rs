@@ -6,7 +6,10 @@
 use super::{Compiler, Context, S, Span, err, rule_id, span};
 use crate::{
     Result,
-    modules::environment::{self, Layer, Sources},
+    modules::{
+        environment::{self, Layer, Sources},
+        escaped,
+    },
     syntax::{Arg, E, Expr, Function, Stmt},
     values::Val,
     vm::Op,
@@ -69,6 +72,32 @@ fn problem(at: Span, reason: &str, field: &str, message: &str) -> Value {
     found["reason"] = json!(reason);
     found["field"] = json!(field);
     found
+}
+
+/// A package that reaches for the settings.
+pub(super) fn belongs(at: Span) -> Value {
+    let text = "Only the application has settings. Take the value as a parameter";
+    problem(at, "package", "", text)
+}
+
+/// A line of a `.env` file that says something else than the person meant.
+fn unreadable(name: &str, field: &str) -> Result<()> {
+    let Some((file, line)) = environment::unreadable(name) else {
+        return Ok(());
+    };
+    let text = format!("Line {line} of {file} gives {name} a value that cannot be read");
+    let mut found = problem((0, 0), "invalid", field, &text);
+    found["from"] = json!(file);
+    found["line"] = json!(line);
+    Err(found)
+}
+
+/// Where the committed files hold a setting: `mail.from`.
+fn place(block: &Block, field: &Field) -> String {
+    match &block.prefix {
+        Some(prefix) => format!("{prefix}.{}", field.path),
+        None => field.path.clone(),
+    }
 }
 
 /// `databaseUrl` is `DATABASE_URL`.
@@ -152,6 +181,22 @@ pub(crate) fn is_settings(modules: &[crate::modules::Module], at: usize, name: &
         })
 }
 
+/// A key inside a list that the declared type does not have.
+fn extra(given: &Value, kept: &Val) -> Option<String> {
+    match (given, kept) {
+        (Value::Array(given), Val::List(kept)) => {
+            given.iter().zip(kept.iter()).find_map(|(g, k)| extra(g, k))
+        }
+        (Value::Object(given), Val::Map(kept)) => {
+            given.iter().find_map(|(key, value)| match kept.get(key) {
+                Some(kept) => extra(value, kept),
+                None => (!value.is_null()).then(|| key.clone()),
+            })
+        }
+        _ => None,
+    }
+}
+
 fn literal(value: &Value, at: Span) -> Expr {
     let kind = match value {
         Value::Null => E::Null,
@@ -201,12 +246,7 @@ impl<'a> Context<'a> {
                     continue;
                 }
                 if module != 0 && !source.is_local() {
-                    return Err(here(problem(
-                        at,
-                        "package",
-                        &f.name,
-                        "Only the application declares settings. Take the value as a parameter",
-                    )));
+                    return Err(here(belongs(at)));
                 }
                 let block = self
                     .block(module, f, owner, args, children, at)
@@ -298,10 +338,7 @@ impl<'a> Context<'a> {
                     self.with_default(&mut field, value, span(&default.value))?;
                 }
             }
-            let name = match &block.prefix {
-                Some(prefix) => format!("{prefix}.{}", field.path),
-                None => field.path.clone(),
-            };
+            let name = place(&block, &field);
             if let Some(found) = &mut field.variable {
                 *found = variable(&name);
                 if !crate::system::env_name(found) || found.starts_with("KSCRIPT_") {
@@ -320,7 +357,8 @@ impl<'a> Context<'a> {
 
     /// A default is source, which other people read.
     fn with_default(&self, field: &mut Field, value: Val, at: Span) -> Result<()> {
-        if field.hidden() && !matches!(&value, Val::Null) && value != Val::Str("".into()) {
+        let secret = field.hidden() && value != Val::Null && value != Val::Str("".into());
+        if secret || value.holds_hidden() {
             let text =
                 "A secret has no default in the source. Put it in .env or the server's environment";
             return Err(problem(at, "secretInFile", &field.path, text));
@@ -418,12 +456,16 @@ impl<'a> Context<'a> {
     pub(super) fn settings_functions(&mut self) -> Result<Vec<(usize, Function)>> {
         let library = |m: &crate::modules::Module| m.settings_library() || m.names_settings();
         let library = self.modules.iter().any(library);
-        if !library && !self.modules.iter().any(|m| m.grants.any_env()) {
+        if !library && !self.modules.iter().any(|m| !m.grants.env().is_empty()) {
             return Ok(vec![]);
         }
         let blocks = self.find_settings()?;
         let sources = environment::sources(&self.modules[0])?;
         self.settings.set = sources.chosen.set.clone();
+        // A package would find nothing there, and say so nowhere.
+        for name in self.modules.iter().flat_map(|m| m.grants.env()) {
+            unreadable(name, name).map_err(|e| super::in_module(&self.modules[0], e))?;
+        }
         if library {
             self.settings.names = blocks
                 .iter()
@@ -466,14 +508,7 @@ impl<'a> Context<'a> {
                 continue;
             };
             let here = |e| super::in_module(root, e);
-            if let Some((file, line)) = environment::unreadable(name) {
-                let text =
-                    format!("Line {line} of {file} gives {name} a value that cannot be read");
-                let mut found = problem((0, 0), "invalid", &field.path, &text);
-                found["from"] = json!(file);
-                found["line"] = json!(line);
-                return Err(here(found));
-            }
+            unreadable(name, &field.path).map_err(here)?;
             let Some(value) = sources.chosen.set.get(name) else {
                 continue;
             };
@@ -512,7 +547,22 @@ impl<'a> Context<'a> {
         let layers: Vec<Value> = sources
             .layers
             .into_iter()
-            .map(|l| json!({"from": l.from, "values": l.values}))
+            .map(|l| {
+                // The rest may be for a service, or a secret in the wrong place.
+                let mut values = json!({});
+                for block in blocks {
+                    for field in &block.fields {
+                        if let Some(value) = given(block, field, &l) {
+                            let mut at = &mut values;
+                            for key in place(block, field).split('.') {
+                                at = &mut at[key];
+                            }
+                            *at = value.clone();
+                        }
+                    }
+                }
+                json!({"from": l.from, "values": values})
+            })
             .collect();
         let chosen = sources.chosen;
         Ok(literal(
@@ -526,9 +576,12 @@ impl<'a> Context<'a> {
     }
 
     fn secret(&self, field: &Field, from: &str) -> Value {
-        let name = field.variable.as_deref().unwrap_or_default();
+        let how = match &field.variable {
+            Some(name) => format!("is hidden. Put {name} in .env.NAME or the server's environment"),
+            None => "holds a hidden value. Give that one a setting of its own".to_owned(),
+        };
         let text = format!(
-            "{from} is a file other people read, and {} is hidden. Put {name} in .env.NAME or the server's environment",
+            "{from} is a file other people read, and {} {how}",
             field.path
         );
         problem((0, 0), "secretInFile", &field.path, &text)
@@ -544,12 +597,9 @@ impl<'a> Context<'a> {
             return Err(err("KS_SETTING", (0, 0), "Settings are an object"));
         };
         let known = |path: &str| -> Vec<(&Field, String)> {
-            let all = blocks.iter().flat_map(|b| {
-                b.fields.iter().map(move |f| match &b.prefix {
-                    Some(prefix) => (f, format!("{prefix}.{}", f.path)),
-                    None => (f, f.path.clone()),
-                })
-            });
+            let all = blocks
+                .iter()
+                .flat_map(|b| b.fields.iter().map(move |f| (f, place(b, f))));
             all.filter(|(_, full)| full.starts_with(path)).collect()
         };
         let mut pending: Vec<(String, &serde_json::Map<String, Value>)> =
@@ -558,11 +608,15 @@ impl<'a> Context<'a> {
             let under = known(&path);
             for (key, value) in values {
                 let full = format!("{path}{key}");
-                let pointer = json!(format!("/{}", full.replace('.', "/")));
-                let mut exact = under.iter().filter(|(_, name)| *name == full).peekable();
+                let pointer = format!("/{}", path.replace('.', "/")) + &escaped(key);
+                let pointer = json!(pointer);
+                // `"mail.from"` is one key. The setting is `from` under `"mail"`.
+                let one = !key.contains('.');
+                let exact = under.iter().filter(|(_, name)| one && *name == full);
+                let mut exact = exact.peekable();
                 if exact.peek().is_none() {
                     let deeper = format!("{full}.");
-                    if under.iter().any(|(_, name)| name.starts_with(&deeper)) {
+                    if one && under.iter().any(|(_, name)| name.starts_with(&deeper)) {
                         if let Some(values) = value.as_object() {
                             pending.push((deeper, values));
                             continue;
@@ -588,18 +642,26 @@ impl<'a> Context<'a> {
                     return Err(found);
                 }
                 for (field, _) in exact {
-                    let mut found = if field.hidden() {
+                    let checked =
+                        crate::runtime::boundary(whole(value), &field.kind, &self.program.rules);
+                    let holds = matches!(&checked, Ok(Ok(value)) if value.holds_hidden());
+                    let mut found = if field.hidden() || holds {
                         let from = match &layer.pointer {
                             Some(_) => "kscript.json",
                             None => "config({..})",
                         };
                         self.secret(field, from)
                     } else {
-                        let checked = crate::runtime::boundary(
-                            whole(value),
-                            &field.kind,
-                            &self.program.rules,
-                        );
+                        let extra = match &checked {
+                            Ok(Ok(kept)) => extra(value, kept),
+                            _ => None,
+                        };
+                        if let Some(key) = extra {
+                            let text = format!("Nothing in {full} is named {key}");
+                            let mut found = problem((0, 0), "unknownKey", &full, &text);
+                            found["key"] = pointer;
+                            return Err(found);
+                        }
                         if matches!(checked, Ok(Ok(_))) || value.is_null() && !field.required {
                             continue;
                         }
@@ -642,17 +704,16 @@ pub(crate) fn settings_lock(modules: &[crate::modules::Module]) -> Result<Value>
     })
 }
 
+/// The value one committed file gives a setting.
+fn given<'v>(block: &Block, field: &Field, layer: &'v Layer) -> Option<&'v Value> {
+    let path = format!("/{}", place(block, field).replace('.', "/"));
+    layer.values.pointer(&path).filter(|value| !value.is_null())
+}
+
 /// Where a committed file gives a setting its value, and that value.
 fn layered(block: &Block, field: &Field, sources: &Sources) -> Option<(String, Value)> {
-    let path = match &block.prefix {
-        Some(prefix) => format!("/{prefix}/{}", field.path),
-        None => format!("/{}", field.path),
-    };
-    let path = path.replace('.', "/");
-    sources.layers.iter().find_map(|layer| {
-        let value = layer.values.pointer(&path)?;
-        (!value.is_null()).then(|| (layer.from.clone(), value.clone()))
-    })
+    let mut layers = sources.layers.iter();
+    layers.find_map(|layer| Some((layer.from.clone(), given(block, field, layer)?.clone())))
 }
 
 /// The names a deployment has to know: the variables whose value goes into the

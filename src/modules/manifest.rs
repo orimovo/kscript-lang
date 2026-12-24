@@ -15,7 +15,7 @@ const DEPENDENCY: &str = "s*path s*version l*labels o*pin b*service b*listen l*h
 const HTTP: &str = "l*contentSecurityPolicy l*cacheControl l*referrerPolicy l*openerPolicy \
     l*permissionsPolicy l*cookieDomains l*redirectOrigins l*sessionSameSite n*port";
 const ENVIRONMENT: &str = "o*settings n*port b*default";
-/// How often a wrong part is looked for by leaving one out.
+/// How often a wrong part is looked for by leaving some out.
 const TRIES: usize = 512;
 
 type Span = (usize, usize);
@@ -34,7 +34,8 @@ struct Place {
     value: Span,
 }
 
-fn escaped(key: &str) -> String {
+/// A key as one step of a JSON pointer.
+pub(crate) fn escaped(key: &str) -> String {
     key.replace("~", "~0").replace("/", "~1")
 }
 
@@ -167,11 +168,12 @@ fn mark(found: &mut Value, text: &str, all: &[Place], (start, end): Span) {
     let from = text[..start].rfind('\n').map_or(0, |n| n + 1);
     let to = text[start..].find('\n').map_or(text.len(), |n| start + n);
     // The span shows its whole line. A setting may hold a secret by mistake,
-    // so a line with one is only named.
+    // also below a misspelt key, so a line with one is only named.
     let shows = all.iter().any(|p| {
-        let setting = p.pointer.starts_with("/settings/")
-            || p.pointer.starts_with("/environments/") && p.pointer.contains("/settings/");
-        setting && p.name.0 < to && p.value.1 > from
+        let top = p.pointer.split('/').nth(1).unwrap_or_default();
+        let ours = known(top) && !matches!(top, "settings" | "environments");
+        let single = !text[p.value.0..].starts_with(['{', '[']);
+        !ours && single && p.name.0 < to && p.value.1 > from
     });
     let line = text[..from].matches('\n').count() + 1;
     let column = text[from..start].chars().count() + 1;
@@ -285,18 +287,11 @@ fn misfit<'a>(text: &str, place: &'a Place, library: bool) -> Option<Wrong<'a>> 
 pub(super) fn explain(text: &str, library: bool, check: &dyn Fn(&str) -> Result<()>) -> Value {
     if let Err(e) = serde_json::from_str::<Value>(text) {
         let mut found = manifest_error();
-        let start = text.split_inclusive('\n').take(e.line() - 1).map(str::len);
-        let at = start.sum::<usize>() + e.column().saturating_sub(1);
         found["reason"] = json!("syntax");
         found["message"] = json!("kscript.json is not valid JSON here");
-        for (key, value) in [
-            ("line", e.line()),
-            ("column", e.column()),
-            ("start", at.min(text.len())),
-            ("end", at.min(text.len())),
-        ] {
-            found[key] = json!(value);
-        }
+        // Only the place: nothing says what else that line holds.
+        found["line"] = json!(e.line());
+        found["column"] = json!(e.column());
         return found;
     }
     let all = places(text);
@@ -316,22 +311,38 @@ pub(super) fn explain(text: &str, library: bool, check: &dyn Fn(&str) -> Result<
         found["suggestion"] = json!("schemaVersion");
         return found;
     }
-    // Without the one wrong part the rest is right.
-    let passes = |place| match check(&without(text, place)) {
-        Ok(()) => true,
-        Err(e) => e["code"] != "KS_MANIFEST",
+    // Without the one wrong part the rest is right. With several, the parts
+    // after the first go too: what stands before them keeps its place.
+    let tries = std::cell::Cell::new(TRIES);
+    let passes = |text: &str| {
+        tries.set(tries.get().saturating_sub(1));
+        let wrong = |e: Value| e["code"] == "KS_MANIFEST";
+        tries.get() > 0 && !check(text).is_err_and(wrong)
     };
-    let mut wrong: Option<&Place> = None;
-    let mut tries = TRIES;
-    for place in &all {
-        // Closer: a part of what was found already.
-        let (start, end) = wrong.map_or((0, text.len()), |found| found.value);
-        if tries > 0 && place.value.0 >= start && place.value.1 <= end {
-            tries -= 1;
-            wrong = if passes(place) { Some(place) } else { wrong };
+    let mut rest = text.to_owned();
+    let mut wrong = String::new();
+    loop {
+        let parts = places(&rest);
+        let parts: Vec<&Place> = parts
+            .iter()
+            .filter(|p| p.pointer.rsplit_once('/').map(|p| p.0) == Some(&*wrong))
+            .filter(|p| p.pointer != "/schemaVersion")
+            .collect();
+        let alone = parts.iter().find(|part| passes(&without(&rest, part)));
+        let mut found = alone.map(|part| part.pointer.clone());
+        for part in parts.iter().rev().filter(|_| found.is_none()) {
+            let cut = without(&rest, part);
+            if passes(&cut) {
+                found = Some(part.pointer.clone());
+                break;
+            }
+            rest = cut;
         }
+        // Closer: a part of what was found already.
+        let Some(found) = found else { break };
+        wrong = found;
     }
-    match wrong {
+    match all.iter().find(|place| place.pointer == wrong) {
         Some(place) => say(text, &all, library, (place, "value", None)),
         None => manifest_error(),
     }
@@ -352,6 +363,28 @@ fn a_lock_pins_a_manifest_without_its_settings() {
     same(last(&format!("{settings},\n  \"environments\": {{}}")));
     same(last("\"http\": {\"port\": 1}"));
     same(plain.replace("  \"dep", &format!("  {settings},\n  \"dep")));
+}
+
+#[test]
+fn a_line_that_may_hold_a_value_is_only_named() {
+    let shown = |part: &str| {
+        let text = format!("{{\n  \"schemaVersion\": 1,\n  {part}\n}}");
+        let found = explain(&text, false, &|_| Err(manifest_error()));
+        assert_eq!(found["line"], 3, "{found}");
+        found.get("start").is_some()
+    };
+    for part in [
+        r#""settings": {"token": "made-up" "port": 1}"#,
+        r#""settings": "made-up""#,
+        r#""settings": ["made-up"]"#,
+        r#""setings": {"token": "made-up"}"#,
+        r#""token": "made-up""#,
+        r#""environments": {"staging": {"setings": {"token": "made-up"}}}"#,
+    ] {
+        assert!(!shown(part), "{part}");
+    }
+    assert!(shown(r#""dependancies": {}"#));
+    assert!(shown(r#""main": 1"#));
 }
 
 #[test]

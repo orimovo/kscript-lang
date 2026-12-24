@@ -72,7 +72,7 @@ The first source with a value wins.
 ```
 
 - 6 to 8 are laid over each other, key by key.
-- ⚠️ A secret in `kscript.json`, `config({..})` or `env(set:)` is refused, because other people read those files. Put it in `.env.NAME`, or give the server a variable.
+- ⚠️ A secret in `kscript.json`, `config({..})` or `env(set:)` is refused, because other people read those files. That counts inside a list too, so give each secret a setting of its own. Put it in `.env.NAME`, or give the server a variable.
 - A misspelt key or a value of the wrong type is an error with its line.
 - `--read-env NAME` is needed for a variable of your shell, and never for a `.env` file. The file is part of your project. The shell is not.
 
@@ -105,7 +105,8 @@ An environment is a name under `"environments"` in `kscript.json`, or a block of
 | The only one there is | `sole` |
 
 - A run in a terminal says it on one line of standard error: `ENV staging - chosen with --env`. With `--json` the result has `environment` and `reason`.
-- `production` is never chosen for you. Name it with `--env` or `KSCRIPT_ENV`.
+- `production` and `prod` are never chosen for a run. Name them with `--env` or `KSCRIPT_ENV`. That holds when it is the only one, when its file is here and for `environment production(default)`. [`kscript deploy`](packages.md#environment-and-deployment-commands) takes the only target there is.
+- `--env none` runs without an environment and without its file. `.env` still counts.
 - Two `.env.NAME` files and no other hint stop with `KS_ENV_CHOICE`, which has the names.
 - A name nobody declared is `KS_ENVIRONMENT`.
 - `prod`, `dev`, `local` and `ci` also choose which packages may be imported. See [environments and packages](packages.md#install-and-select-tools).
@@ -144,9 +145,10 @@ URL=https://${HOST}/shop
 | Rule | Detail |
 | --- | --- |
 | Quotes | `"..."` knows `\n`, `\t`, `\"`, `\\` and `\$`. `'...'` is as written |
-| `${NAME}` | A name from an earlier line, or from `.env`. It never reaches the shell |
+| `${NAME}` | A name from an earlier line, or from `.env`. It never reaches the shell. `${NAME:-default}` is an error |
+| More than one line | Write `\n` in `"..."`. A quote that stays open is an error with its line |
 | `NAME=` | No value. The next source counts |
-| Place | The folder of `kscript.json`. A link is refused |
+| Place | The folder of `kscript.json`. A link, a folder or a file that is not UTF-8 is `KS_SETTING` with its name |
 | Size | 64 KiB a file, 16 KiB a value |
 | Other names | Ignored. A program gets the names its own settings declare |
 
@@ -172,7 +174,7 @@ kscript build main.kscript --env production --out shop
 ./shop --read-env DATABASE_URL
 ```
 
-The program holds the name of the environment and its values from `kscript.json`, `config` and `env(set:)`. It reads no `.env` file. Everything else comes from the variables you allow with `--read-env`, at most 16.
+The program holds the name of the environment and the values that `kscript.json`, `config` and `env(set:)` give its declared settings. Any other key stays out. It reads no `.env` file. Everything else comes from the variables you allow with `--read-env`, at most 16.
 
 ### What a deployment hands over
 

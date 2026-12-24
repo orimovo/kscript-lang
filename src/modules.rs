@@ -23,7 +23,7 @@ pub(crate) mod index;
 mod locks;
 mod manifest;
 #[cfg(feature = "host")]
-pub(crate) use manifest::nearest;
+pub(crate) use manifest::{escaped, nearest};
 mod members;
 mod named;
 #[cfg(feature = "host")]

@@ -121,16 +121,31 @@ pub fn line(name: &str) -> Given {
     })
 }
 
+/// A variable of the shell that no setting can hold.
+fn refused(name: &str) -> String {
+    let text = format!("{name} of the shell is not UTF-8 text of at most 16 KiB");
+    if TOLD.load(Ordering::Relaxed) {
+        crate::runtime::report(format_args!("{text}"));
+    }
+    let names = [
+        ("variable", name),
+        ("reason", "invalid"),
+        ("from", "process"),
+    ];
+    let names = names.map(|(k, v)| (k.to_owned(), v.to_owned()));
+    own(&FAILED).push((text, vec![Lines::from(names)]));
+    "KS_SETTING".into()
+}
+
 fn find(name: &str, granted: bool) -> Result<Given, String> {
     if let Some(found) = own(&FOUND).get(name) {
         return Ok(found.clone());
     }
     let ambient = match std::env::var_os(name).filter(|v| granted && !v.is_empty()) {
-        Some(value) if value.len() > MAX_VALUE => return Err("KS_VALUE_LIMIT".into()),
-        Some(value) => Some((
-            value.into_string().map_err(|_| "KS_UTF8")?,
-            "process".into(),
-        )),
+        Some(value) => match value.into_string() {
+            Ok(value) if value.len() <= MAX_VALUE => Some((value, "process".into())),
+            _ => return Err(refused(name)),
+        },
         None => None,
     };
     let found = ambient.or_else(|| line(name));

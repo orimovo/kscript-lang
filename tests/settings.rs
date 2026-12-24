@@ -525,6 +525,10 @@ fn an_environment_is_chosen_for_a_reason_or_not_at_all() {
     fs::remove_file(project.0.join(".env")).unwrap();
     project.manifest(json!({"environments":{"staging":{"default":true},"demo":{}}}));
     expect(&[], "staging", "default");
+    expect(&["--env", "none"], "null", "none");
+    project.write(".env", "KSCRIPT_ENV=none\n");
+    expect(&[], "null", "none");
+    fs::remove_file(project.0.join(".env")).unwrap();
     let unknown = project.fails(&["main.kscript", "--env", "other"]);
     assert_eq!(unknown["code"], "KS_ENVIRONMENT");
     assert_eq!(unknown["names"], json!(["demo", "staging"]));
@@ -688,6 +692,13 @@ fn a_wrong_manifest_says_where_and_what_was_meant() {
     );
     wrong(&at("  \"kind\": \"thing\""), "/kind", "value", None);
     wrong("{\"schemaVersion\": 2}", "/schemaVersion", "value", None);
+    // With several wrong values it is the first.
+    let several =
+        "  \"main\": \"../x.kscript\",\n  \"paths\": {\"a\": \"../b\"},\n  \"http\": {\"port\": 0}";
+    wrong(&at(several), "/main", "value", None);
+    let several = "  \"dependencies\": {\n    \"acme/a\": {\"path\": \"a\", \"host\": [\"x\"]},\n    \"acme/b\": {\"path\": \"b\", \"host\": [\"x\"]}\n  }";
+    let line = wrong(&at(several), "/dependencies/acme~1a/host/0", "value", None);
+    assert_eq!(line, 4);
     // Beside a setting only the place is told, not the line.
     let text =
         format!("{{\"schemaVersion\": 1, \"settings\": {{\"a\": \"{SECRET}\"}}, \"mian\": 1}}");
@@ -1074,17 +1085,18 @@ settings App { name: string, port: int = 80, debug: bool = false, size: int = 1,
     project.manifest(
         json!({"settings":{"size":2},"environments":{"production":{"settings":{"port":3}}}}),
     );
-    for package in ["kscript/run", "kscript/docker"] {
+    for package in ["kscript/run", "kscript/docker", "kscript/kubernetes"] {
         printed(&project.cli(&["lib", "add", package]));
     }
-    let header = "import \"kscript/run\" as environment\nimport \"kscript/docker\" as docker\nfn image() => \"registry.example.org/acme/shop@sha256:\" + \"a\"->repeat(64)\n";
-    let environments = |steps: &str| {
+    let header = "import \"kscript/run\" as environment\nimport \"kscript/docker\" as docker\nimport \"kscript/kubernetes\" as kubernetes\nfn image() => \"registry.example.org/acme/shop@sha256:\" + \"a\"->repeat(64)\n";
+    let to = |target: &str, steps: &str| {
         let source = format!(
-            "{header}environment production {{\n    run(as: site, entry: \"main.kscript\", port: 8080)\n    {steps}\n    deploy(to: docker(image: image()))\n}}\n"
+            "{header}environment production {{\n    run(as: site, entry: \"main.kscript\", port: 8080)\n    {steps}\n    deploy(to: {target})\n}}\n"
         );
         project.write("environments.kscript", &source);
         printed(&project.cli(&["deploy", "--lock"]));
     };
+    let environments = |steps: &str| to("docker(image: image())", steps);
     // The files of this machine are no part of a deployment.
     project.write(".env.production", &format!("DATABASE_URL={SECRET}\n"));
     project.write(".env", &format!("TOKEN={SECRET}\nPORT=x\n"));
@@ -1096,7 +1108,12 @@ settings App { name: string, port: int = 80, debug: bool = false, size: int = 1,
         assert!(!text.contains(SECRET));
         serde_json::from_str::<Value>(&text).unwrap()["result"].clone()
     };
-    environments("env(set: {NAME: \"Tea\"})\n    config({debug: true})");
+    // A target that sends what env(set:) gives.
+    let sends = "kubernetes(image: image(), context: \"shop\", secrets: [\"DATABASE_URL\"])";
+    to(
+        sends,
+        "env(set: {NAME: \"Tea\"})\n    config({debug: true})",
+    );
     let found = plan(&[]);
     assert_eq!(
         found["settings"],
@@ -1104,7 +1121,8 @@ settings App { name: string, port: int = 80, debug: bool = false, size: int = 1,
             "optional":["MAIL_FROM","MAIL_HOST","TOKEN"]})
     );
     // The target treats the name like one of env(require:).
-    assert_eq!(found["required"], json!(["DATABASE_URL"]));
+    environments("config({name: \"Tea\"})");
+    assert_eq!(plan(&[])["required"], json!(["DATABASE_URL"]));
     // A group with one value needs the rest of it.
     environments("config({name: \"Tea\", mail: {host: \"y\"}})");
     let found = plan(&[]);
@@ -1125,7 +1143,7 @@ settings App { name: string, port: int = 80, debug: bool = false, size: int = 1,
         ("config({nmae: \"a\"})".into(), "nmae", "unknownKey"),
         ("env(set: {PORT: \"x\"})".into(), "port", "invalid"),
     ] {
-        environments(&steps);
+        to(sends, &steps);
         let error = project.fails(&["deploy", "--env", "production", "--plan"]);
         assert_eq!(error["code"], "KS_SETTING", "{error}");
         assert_eq!(
@@ -1206,4 +1224,217 @@ fn a_script_in_a_folder_runs_in_the_environments_of_its_project() {
         project.fails(&[own, "--env", "staging"])["names"],
         json!([])
     );
+}
+
+/// A list has no variable, so a secret in one could only come from a file that
+/// other people read.
+#[test]
+fn a_committed_list_holds_no_secret_and_no_unknown_key() {
+    let main = "interface Server { host: string, password?: hidden string }\n\
+        interface Mail { from: string = \"d\" }\n\
+        settings App {\n    servers: list<Server>\n    mail: Mail\n}\necho App";
+    let project = Project::new("nested", main);
+    project.manifest(json!({"settings":{"servers":[{"host":"a"}]}}));
+    let printed = project.runs(&[]);
+    assert!(printed[0].contains("host: a"), "{printed:?}");
+    let refused = |settings: Value, key: &str, reason: &str| {
+        project.manifest(json!({"settings":settings}));
+        let error = project.fails(&["main.kscript"]);
+        assert_eq!(error["code"], "KS_SETTING", "{error}");
+        assert_eq!([&error["key"], &error["reason"]], [key, reason], "{error}");
+    };
+    let servers = json!({"servers":[{"host":"a"},{"host":"b","password":SECRET}]});
+    refused(servers, "/settings/servers", "secretInFile");
+    let servers = json!({"servers":[{"host":"a","pass":SECRET}]});
+    refused(servers, "/settings/servers", "unknownKey");
+    // One key with a dot is not the group and its field.
+    let dotted = json!({"servers":[],"mail.from":SECRET});
+    refused(dotted, "/settings/mail.from", "unknownKey");
+}
+
+#[test]
+fn a_program_holds_no_committed_value_that_it_does_not_declare() {
+    let project = Project::new("undeclared", "echo settings.environment()");
+    project.manifest(json!({"settings":{"password":SECRET}}));
+    project.lock();
+    let output = project.cli(&["bytecode", "main.kscript"]);
+    assert!(output.status.success(), "{output:?}");
+    unseen(&output);
+    for app in project.built(&[]) {
+        assert!(!has(&app, SECRET));
+    }
+}
+
+#[test]
+fn a_file_that_cannot_be_read_is_named() {
+    let project = Project::new("unusable", APP);
+    project.lock();
+    let refused = |file: &str| {
+        let error = project.fails(&["main.kscript"]);
+        assert_eq!(
+            [&error["code"], &error["from"]],
+            ["KS_SETTING", file],
+            "{error}"
+        );
+    };
+    fs::create_dir(project.0.join(".env")).unwrap();
+    refused(".env");
+    fs::remove_dir(project.0.join(".env")).unwrap();
+    for text in [&b"PORT=\xff\n"[..], &[b'#'; 70_000]] {
+        fs::write(project.0.join(".env"), text).unwrap();
+        refused(".env");
+    }
+    fs::remove_file(project.0.join(".env")).unwrap();
+    fs::create_dir(project.0.join(".env.local")).unwrap();
+    refused(".env.local");
+    fs::remove_dir(project.0.join(".env.local")).unwrap();
+    #[cfg(unix)]
+    {
+        project.write("real", "PORT=9\n");
+        std::os::unix::fs::symlink("real", project.0.join(".env")).unwrap();
+        refused(".env");
+        fs::remove_file(project.0.join(".env")).unwrap();
+        // The shell may hold what no setting can.
+        use std::os::unix::ffi::OsStringExt;
+        for value in [vec![0xff], vec![b'x'; 17_000]] {
+            let mut command = project.command(env!("CARGO_BIN_EXE_kscript"));
+            let command = command.args(["main.kscript", "--read-env", "NAME"]);
+            let command = command.env("NAME", std::ffi::OsString::from_vec(value));
+            let error = failure(&command.output().unwrap());
+            assert_eq!(error["code"], "KS_SETTING", "{error}");
+            assert_eq!(
+                error["problems"],
+                json!([{"variable":"NAME","reason":"invalid","from":"process"}])
+            );
+        }
+    }
+}
+
+#[test]
+fn a_package_that_reaches_for_the_settings_is_told_to_take_a_value() {
+    let main = "import \"acme/other\" as other\nsettings App { token: hidden string }\n\
+        echo other.token()";
+    let project = Project::new("reach", main);
+    project.write(".env", &format!("TOKEN={SECRET}\n"));
+    let mut other: Value = serde_json::from_str(&library("acme/other")).unwrap();
+    other["dependencies"] = json!({"acme/settings":{"shared":true}});
+    project.write("other/kscript.json", &other.to_string());
+    project.manifest(json!({"dependencies":{
+        "acme/settings":{"path":"settings","host":["settings"]},
+        "acme/other":{"path":"other"}}}));
+    for body in [
+        "=> settings.texts(\"App\")",
+        "{\n    let read = settings.texts\n    return read(\"App\")\n}",
+        "=> [\"App\"]->map(settings.texts)",
+        "=> settings.sources({name: \"App\"})",
+        "=> settings.environment()",
+    ] {
+        let source =
+            format!("import \"acme/settings\" as settings\nexport fn token(): any {body}\n");
+        project.write("other/index.kscript", &source);
+        let error = project.fails(&["lock", "main.kscript"]);
+        let error = match error["code"] == "KS_SETTING" {
+            true => error,
+            false => project.fails(&["main.kscript"]),
+        };
+        assert_eq!(
+            [&error["code"], &error["reason"]],
+            ["KS_SETTING", "package"],
+            "{body} {error}"
+        );
+    }
+}
+
+#[test]
+fn a_line_that_cannot_be_read_stops_a_delegated_package() {
+    let main = "import \"acme/other\" as other\necho other.token()";
+    let project = Project::new("line", main);
+    project.write("other/kscript.json", &library("acme/other"));
+    let source = "export fn token(): string? => hostEnv(\"TOKEN\")";
+    project.write("other/index.kscript", source);
+    project.manifest(json!({"dependencies":{
+        "acme/settings":{"path":"settings","host":["settings"]},
+        "acme/other":{"path":"other","host":["env:TOKEN"]}}}));
+    project.lock();
+    project.write(".env", &format!("NAME=x\nTOKEN=\"{SECRET}\n"));
+    for args in [
+        &["main.kscript"][..],
+        &["main.kscript", "--read-env", "TOKEN"],
+    ] {
+        let error = project.fails(args);
+        assert_eq!(
+            [&error["code"], &error["field"], &error["from"]],
+            ["KS_SETTING", "TOKEN", ".env"]
+        );
+        assert_eq!(error["line"], 2);
+    }
+}
+
+#[test]
+fn a_file_of_ones_own_counts_beside_a_declared_production() {
+    let project = Project::new("beside", APP);
+    project.manifest(json!({"environments":{"production":{"settings":{"port":443}}}}));
+    project.write(".env.local", "PORT=5\n");
+    let found = project.runs(&[]);
+    assert_eq!([&found[0], &found[2]], ["5", "local"]);
+}
+
+#[test]
+fn an_entry_that_runs_beside_others_reads_a_setting() {
+    let main = "settings App { port: int = 1, name: string? }\n\
+        let both = parallel { a: App.port, b: App.name }\necho both.a";
+    let project = Project::new("parallel", main);
+    project.write(".env", "PORT=7\n");
+    assert_eq!(project.runs(&[]), ["7"]);
+}
+
+#[cfg(feature = "ide")]
+#[test]
+fn production_runs_only_by_its_name_and_none_means_none() {
+    crate::support::needs_released_catalogue!();
+    let project = Project::new("named", APP);
+    project.write(".env.production", "NAME=live\n");
+    printed(&project.cli(&["lib", "add", "kscript/run"]));
+    let environments = |mark: &str, more: &str| {
+        let block = |name: &str, port: u16| {
+            format!(
+                "environment {name} {{\n    run(entry: \"main.kscript\")\n    env(set: {{PORT: \"{port}\"}})\n}}\n"
+            )
+        };
+        let source = [
+            "import \"kscript/run\" as environment\n",
+            &block(&format!("production{mark}"), 443),
+            &match more {
+                "" => String::new(),
+                name => block(name, 5),
+            },
+        ];
+        project.write("environments.kscript", &source.concat());
+        printed(&project.cli(&["deploy", "--lock"]));
+        project.lock();
+    };
+    let runs = |args: &[&str]| {
+        let all = printed(&project.cli(&[&["main.kscript"], args].concat()));
+        [all[0].clone(), all[1].clone(), all[2].clone()]
+    };
+    for mark in ["", "(default)"] {
+        environments(mark, "");
+        assert_eq!(runs(&[]), ["1", "null", "null"], "{mark}");
+        assert_eq!(
+            runs(&["--env", "production"]),
+            ["443", "live", "production"]
+        );
+        let error = project.fails(&["run", "--plan"]);
+        assert_eq!(error["code"], "KS_ENV_CHOICE");
+    }
+    environments("(default)", "staging");
+    let error = project.fails(&["main.kscript"]);
+    assert_eq!(error["code"], "KS_ENV_CHOICE");
+    assert_eq!(error["names"], json!(["production", "staging"]));
+    environments("", "local(default)");
+    assert_eq!(runs(&[]), ["5", "null", "local"]);
+    // `none` leaves out the setup and the files of every environment.
+    project.write(".env.local", "NAME=mine\n");
+    assert_eq!(runs(&[]), ["5", "mine", "local"]);
+    assert_eq!(runs(&["--env", "none"]), ["1", "null", "null"]);
 }

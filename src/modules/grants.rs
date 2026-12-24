@@ -95,8 +95,8 @@ impl Grants {
         Self::bit(grant).is_some_and(|bit| self.bits & bit != 0)
     }
 
-    pub(crate) fn any_env(&self) -> bool {
-        !self.env.is_empty()
+    pub(crate) fn env(&self) -> &BTreeSet<String> {
+        &self.env
     }
 
     pub(crate) fn reads_env(&self, name: &str) -> bool {

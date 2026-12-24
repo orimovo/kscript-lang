@@ -643,6 +643,8 @@ fn prepare(
     let one_off = args.get(1).is_some_and(|s| !s.starts_with('-'));
     *named = true;
     if requested.as_deref() == Some("none") {
+        // No later step may pick one from the files that are here.
+        environment::decided(&app.root, environment::Chosen::none());
         return Ok(None);
     }
     let registry = registry::Registry::discover(&app, &omit, &specs)?;
@@ -678,15 +680,23 @@ fn prepare(
         return Ok(None);
     }
     let (name, target) = registry.select(selected.as_deref(), "--env")?;
+    let preview = args == &["run", "--plan"];
     if selected.is_none() {
         reason = registry.reason(target);
+        // Nobody lands in production by leaving out a name.
+        if environment::guarded(name) {
+            if preview || registry.targets.len() > 1 {
+                let names: Vec<_> = registry.targets.keys().cloned().collect();
+                return Err(environment::undecided(&names));
+            }
+            return Ok(None);
+        }
     }
     // A build is for another machine: only a named environment goes into it.
     let baked = args[0] != "build" || matches!(reason, "flag" | "variable");
     if target.provider != "kscript/run" {
         return Err(error("KS_COMMAND_TARGET", "Select a named run environment"));
     }
-    let preview = args == &["run", "--plan"];
     let shown = preview || args[0] == "env";
     registry.verify("deploy", false, !shown)?;
     let setup = registry.evaluate(name, target, false)?;
@@ -745,10 +755,7 @@ fn prepare(
                 file: (!file.is_empty()).then(|| file.to_owned()),
             }
         } else {
-            environment::Chosen {
-                reason: "none",
-                ..Default::default()
-            }
+            environment::Chosen::none()
         },
     );
     if preview {

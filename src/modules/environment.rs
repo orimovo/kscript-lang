@@ -45,6 +45,15 @@ pub(crate) struct Chosen {
     pub(crate) file: Option<String>,
 }
 
+impl Chosen {
+    pub(crate) fn none() -> Self {
+        Self {
+            reason: "none",
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Default)]
 struct State {
     mode: Mode,
@@ -149,7 +158,7 @@ pub(super) fn declared(value: &Value) -> bool {
                 "settings" => value.is_object(),
                 "port" => port(value),
                 // Nobody lands in production by leaving out a name.
-                "default" => value == true && !GUARDED.contains(&name.as_str()),
+                "default" => value == true && !guarded(name),
                 _ => false,
             })
         })
@@ -165,13 +174,14 @@ pub(super) fn port(value: &Value) -> bool {
 
 /// A choice nobody can make for the reader, with the names to choose from.
 pub(super) fn undecided(names: &[String]) -> Value {
-    let mut found = error(
-        "KS_ENV_CHOICE",
-        &format!(
+    let text = match names {
+        [name] => format!("{name} runs only when you name it"),
+        _ => format!(
             "More than one environment is possible: {}",
             names.join(", ")
         ),
-    );
+    };
+    let mut found = error("KS_ENV_CHOICE", &text);
     found["names"] = json!(names);
     found
 }
@@ -197,8 +207,25 @@ fn names(manifest: Option<&Value>) -> Vec<String> {
     all.map(|m| m.keys().cloned().collect()).unwrap_or_default()
 }
 
-fn has_file(root: &Path, name: &str) -> Result<bool> {
-    lock_exists(&root.join(format!(".env.{name}")))
+pub(super) fn has_file(root: &Path, name: &str) -> Result<bool> {
+    let file = format!(".env.{name}");
+    lock_exists(&root.join(&file)).map_err(|_| unusable(&file))
+}
+
+/// Named, because a program that starts without the file starts without its
+/// values.
+fn unusable(file: &str) -> Value {
+    let text =
+        format!("{file} must be a plain UTF-8 file of at most 64 KiB, not a link or a folder");
+    let mut found = error("KS_SETTING", &text);
+    found["reason"] = json!("invalid");
+    found["from"] = json!(file);
+    found
+}
+
+/// Whether an environment runs only when a person names it.
+pub(crate) fn guarded(name: &str) -> bool {
+    GUARDED.contains(&name)
 }
 
 /// Take `--env NAME`, or a `KSCRIPT_ENV` that is not one of the CLI's own
@@ -222,7 +249,8 @@ pub(crate) fn ask(args: &mut Vec<String>, named: &mut bool) -> Result<()> {
         let root = project(args.get(1).map(String::as_str))?;
         let manifest = manifest(&root)?;
         let names = names(manifest.as_ref());
-        if !valid(&name) || !names.contains(&name) && !has_file(&root, &name)? {
+        let known = valid(&name) && (names.contains(&name) || has_file(&root, &name)?);
+        if name != "none" && !known {
             return Err(unknown(&name, &names));
         }
         // The shell of a production host cannot be talked into another one.
@@ -301,6 +329,14 @@ pub(crate) fn start(root: &Path, manifest: Option<&Value>) -> Result<Chosen> {
     Ok(chosen)
 }
 
+/// `none` is a choice too: no environment, and no file of one.
+fn named(name: String, reason: &'static str) -> (Option<String>, &'static str) {
+    match name.as_str() {
+        "none" => (None, "none"),
+        _ => (Some(name), reason),
+    }
+}
+
 fn pick(
     root: &Path,
     mode: Mode,
@@ -311,7 +347,7 @@ fn pick(
         return Ok((Some("test".into()), "test"));
     }
     if let Some((name, reason)) = asked {
-        return Ok((Some(name), reason));
+        return Ok(named(name, reason));
     }
     // A build is for another machine, so files on this one decide nothing.
     if mode != Mode::Run {
@@ -320,25 +356,28 @@ fn pick(
     let names = names(manifest);
     if let Some(name) = lines(root, ".env", &Lines::new())?.0.remove("KSCRIPT_ENV") {
         let known = PROFILES.contains(&name.as_str()) || names.contains(&name);
-        if !valid(&name) || !known && !has_file(root, &name)? {
+        if name != "none" && (!valid(&name) || !known && !has_file(root, &name)?) {
             return Err(unknown(&name, &names));
         }
-        return Ok((Some(name), "dotenv"));
+        return Ok(named(name, "dotenv"));
     }
-    let open: Vec<&String> = names
-        .iter()
-        .filter(|n| !GUARDED.contains(&n.as_str()))
-        .collect();
+    let open: Vec<&String> = names.iter().filter(|n| !guarded(n)).collect();
+    let marked = |n: &&String| manifest.is_some_and(|m| m["environments"][*n]["default"] == true);
     let mut here = vec![];
-    // Without a list, the file of one of the CLI's own names is enough.
-    let usual: Vec<String> = PROFILES[1..].iter().map(|n| (*n).to_owned()).collect();
-    let usual = usual.iter().filter(|_| names.is_empty());
-    for name in open.iter().copied().chain(usual) {
+    for name in &open {
         if has_file(root, name)? {
-            here.push(name.clone());
+            here.push((*name).clone());
         }
     }
-    let marked = |n: &&String| manifest.is_some_and(|m| m["environments"][*n]["default"] == true);
+    // The file of one of the CLI's own names is enough where the list has
+    // nothing else to choose.
+    if open.is_empty() {
+        for name in &PROFILES[1..] {
+            if has_file(root, name)? {
+                here.push((*name).to_owned());
+            }
+        }
+    }
     Ok(match (here.as_slice(), open.iter().copied().find(marked)) {
         ([name], _) => (Some(name.clone()), "file"),
         (_, Some(name)) => (Some(name.clone()), "default"),
@@ -497,13 +536,10 @@ type Broken = Vec<(String, usize)>;
 /// may take from the file this one overlays. The shell is never asked.
 pub(super) fn lines(root: &Path, file: &str, below: &Lines) -> Result<(Lines, Broken)> {
     let path = root.join(file);
-    if !lock_exists(&path)? {
+    if !lock_exists(&path).map_err(|_| unusable(file))? {
         return Ok(Default::default());
     }
-    let text = read(&path, &mut { MAX_FILE }).map_err(|mut e| {
-        e["file"] = json!(file);
-        e
-    })?;
+    let text = read(&path, &mut { MAX_FILE }).map_err(|_| unusable(file))?;
     Ok(parse(&text, below))
 }
 
@@ -553,6 +589,10 @@ fn value(raw: &str, known: &dyn Fn(&str) -> Option<String>) -> Option<String> {
         let Some(c) = rest.chars().next() else {
             return quoted.is_none().then(|| out.trim_end().to_owned());
         };
+        // A chain of names must not grow past what a value may hold.
+        if out.len() > crate::settings::MAX_VALUE {
+            return None;
+        }
         if let Some(name) = rest.strip_prefix("${") {
             let (name, tail) = name.split_once('}')?;
             out += &known(name)?;

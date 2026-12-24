@@ -308,10 +308,12 @@ A [`settings` block](settings.md) names every value a program may get.
 | The shell is read only for a name with `--read-env` | The host |
 | A `.env` file is read for a run on this machine only: not by a built program, and by `kscript test` only `.env.test`. The debugger reads the same files, and nothing of the shell | The CLI |
 | `${NAME}` in a `.env` file never reaches the shell. A link, or a file outside the project, is refused | The parser of the file |
-| A `hidden` field takes no value from `kscript.json`, `config({..})`, `env(set:)` or a default in the source | The check, before anything runs |
+| A `hidden` field takes no value from `kscript.json`, `config({..})`, `env(set:)` or a default in the source, also inside a list | The check, before anything runs |
 | A hidden value is hidden from the lookup on. No message, `--json`, plan, lock, log, build or debugger has it | The host and [hidden fields](language.md#hidden-fields) |
 | A value of a `.env` file or the shell that is not hidden shows in `kscript env` as `set` | `kscript env` |
-| Production is never chosen without its name | The CLI |
+| A run never chooses production without its name, also when it is the only environment or marked default | The CLI |
+| A program carries only the committed values its own settings declare. The rest of `kscript.json` and `config({..})` stays out of the bytecode and the executable | The compiler |
+| An error about `kscript.json` never shows a line that holds a setting, a syntax error or the value of an unknown key. It names the key, line and column | The CLI |
 | A deployment plan names the settings that go along and the ones the server must have, and has no value of a `.env` file or the shell | The CLI |
 | A value of `env(set:)` or a required name that a target cannot hand over stops the plan | [`kscript/run`](settings.md#what-a-deployment-hands-over) and the target |
 | `settings.override` works in a `.test.kscript` file only | The compiler and the host |

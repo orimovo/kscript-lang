@@ -456,7 +456,8 @@ impl<'a> Registry<'a> {
         let mut matched = Vec::new();
         for (name, t) in &self.targets {
             if let Some((_, b)) = self.builder(t)
-                && lock_exists(&self.app.root.join(format!(".env.{name}")))?
+                && !environment::guarded(name)
+                && environment::has_file(&self.app.root, name)?
             {
                 matched.push((name, b.default));
             }

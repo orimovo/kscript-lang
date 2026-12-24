@@ -536,9 +536,9 @@ Merged with BUNDLE-1 afterwards: a program's list holds the bundle members it na
 
 Accepted: `kscript/test-app` is known by its name, not by a reviewed digest, because the call gives nothing that the test lacks. The copy of the service program is run from the temporary folder of the system, from a folder that only the user can open.
 
-### SETTINGS-1 · Settings and environments, security review · Open
+### SETTINGS-1 · Settings and environments, security review · Reviewed, tests in place
 
-24 December · Compiler maintainers, branch `feat/settings` here and in kscript-libraries. **An independent review is still owed.** Rules: [settings](docs/security.md#settings-of-the-application). Tests: [tests/settings.rs](tests/settings.rs), `debug::protocol::a_program_has_its_settings_and_no_step_shows_a_secret`.
+24 December · Compiler maintainers, branch `feat/settings` here and in kscript-libraries. Reviewed on 24 December by someone who wrote none of it. Rules: [settings](docs/security.md#settings-of-the-application). Tests: [tests/settings.rs](tests/settings.rs), `debug::protocol::a_program_has_its_settings_and_no_step_shows_a_secret`.
 
 | Trace | Where |
 | --- | --- |
@@ -554,7 +554,17 @@ Accepted: `kscript/test-app` is known by its name, not by a reviewed digest, bec
 | A target sends a value, or stops and names it. A value with a mark of the host such as `${file:KEY}` is refused | In kscript-libraries: `deploy` in `kscript/run`, `literal` in `kscript/server`. The host itself refuses a mark whose name the plan does not declare |
 | A file on the server of `kscript/systemd` `variables:` is read by root only. The receiver does not open it | `unit_file` in `remote/receiver.py` |
 
-| To check | Note |
+| Found by the review and fixed | Test in `tests/settings.rs` |
+| --- | --- |
+| A `kscript/run` project ran in production without its name: as the only environment, by `.env.production` or marked default. `--env none` still took `.env.local` | `production_runs_only_by_its_name_and_none_means_none` |
+| A program carried every key of `kscript.json` and `config({..})`, also a password that no setting declares | `a_program_holds_no_committed_value_that_it_does_not_declare` |
+| A `hidden` field inside a list took its value from `kscript.json`. A misspelt key there, and `"mail.from"`, were ignored | `a_committed_list_holds_no_secret_and_no_unknown_key` |
+| `KS_MANIFEST` showed the line of a secret below a misspelt key or beside a syntax error, and named no key when two were wrong | `a_line_that_may_hold_a_value_is_only_named` in `src/modules/manifest.rs`, `a_wrong_manifest_says_where_and_what_was_meant` |
+| A `.env` file that is a link, a folder or not UTF-8, and a shell value that no setting can hold, were errors without a name. A chain of `${NAME}` could take much memory | `a_file_that_cannot_be_read_is_named` |
+| A package got nothing, without a word, for a line that cannot be read. One that calls the settings got an empty hint | `a_line_that_cannot_be_read_stops_a_delegated_package`, `a_package_that_reaches_for_the_settings_is_told_to_take_a_value` |
+| `.env.local` beside a declared `production` was ignored. A setting read in `parallel` was refused | `a_file_of_ones_own_counts_beside_a_declared_production`, `an_entry_that_runs_beside_others_reads_a_setting` |
+
+| Still open | Note |
 | --- | --- |
 | Names of variables on Windows, which ignores their case | Read only |
 | Whether a value that is not `hidden` may stand in a built program and in a plan | Decided so: it is in a committed file already |

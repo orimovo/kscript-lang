@@ -3242,6 +3242,11 @@ impl Context<'_> {
         if !self.application(caller) && owner != caller {
             let target = &self.modules[owner];
             let caller = &self.modules[caller];
+            #[cfg(feature = "host")]
+            if target.settings_library() && !(caller.grants.settings() && target.grants.settings())
+            {
+                return Err(super::settings::belongs(at));
+            }
             if !caller.grants.covers(&target.grants)
                 || (target.service_access && !caller.service_access)
                 || (target.listen_access && !caller.listen_access)
