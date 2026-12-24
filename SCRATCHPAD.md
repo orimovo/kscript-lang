@@ -447,6 +447,22 @@ Pre-existing on `main` (6db49c78), not from this change: `a_run_is_charged_for_w
 | A folder on the path that is swapped between check and call | Reading. Not prevented, and [the rules](docs/security.md#changing-files) say so |
 
 Open: the Windows calls in `meter/src/terminal.rs` have never run. The Linux ones have only been built.
+### BYTES-1 · Bytes, forms with files, downloads, security review · Open
+
+24 December · Compiler maintainers, `feat/binary-data` in both repositories. New input parser, new files below `--write` and two new delegations. [Rules](docs/security.md#files-from-outside), [progress](progress/2026-12-24-binary-data.md). An independent review is owed before the merge.
+
+| Reviewer checks | Files |
+| --- | --- |
+| The form reader: boundaries across reads, heads, names, part and size limits, what is dropped | `src/bodies.rs` |
+| The waiting file: no name on Unix, nobody else can open it on Windows, gone after a crash, eight at a time | `src/bodies.rs` |
+| Guards run before a large body is read, and the second run cannot take another way in | `src/system.rs`, `accept` in `kscript/http` |
+| `"write": true` and `"edit": true`: only for calls the application can reach, in the lock, no raw operation opened | `src/modules.rs`, `src/compiler/scoped.rs` |
+| A download: name checked first, nothing left after a failure, no provider bytes after the end, stop of a run | `src/service.rs` |
+| Early 413 and closing slow senders: how long a connection may stay | `src/system.rs` |
+| `file(name)`: a change or a link between choosing and sending | `src/system.rs`, `src/disk.rs` |
+
+Checked by the author with tests on macOS and in CI. Not run: a real browser.
+
 ### CI-BYPASS-1 · Merge gate · Open
 
 24 December · CI reviewer · base `caaa27ed` on `ci/branch-tests`. No file can fix this: it is a repository setting.
