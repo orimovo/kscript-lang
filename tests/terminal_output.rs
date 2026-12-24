@@ -129,7 +129,6 @@ fn a_result_shows_harmless_text() {
     }
 }
 
-#[cfg(feature = "lsp")]
 #[test]
 fn several_mistakes_are_a_list_and_one_without_a_place_comes_first() {
     let project = Project::new("several");

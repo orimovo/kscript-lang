@@ -296,6 +296,12 @@ echo 'abc'->indexOf('x', not last)";
         }
     }
     const UNTIDY: &str = "let  a=1\n\n\n\necho a\n";
+    /// What `kscript lib add` writes beside the folder of a library.
+    fn pin() -> String {
+        let hash = "0".repeat(64);
+        json!({"version":"1.0.0","sourceSha256":hash,"manifestSha256":hash}).to_string()
+    }
+
     const TIDY: &str = "let a = 1\n\necho a\n";
 
     impl Project {
@@ -315,7 +321,12 @@ echo 'abc'->indexOf('x', not last)";
     #[test]
     fn a_project_is_formatted_in_place_and_checked() {
         let project = Project::new();
-        let own = ["main.kscript", "src/deep/a.kscript", "nested/n.kscript"];
+        let own = [
+            "main.kscript",
+            "src/deep/a.kscript",
+            "nested/n.kscript",
+            "libs/box/src/index.kscript",
+        ];
         for name in own {
             project.file(name, UNTIDY);
         }
@@ -324,10 +335,12 @@ echo 'abc'->indexOf('x', not last)";
         // Nothing of these is the project's own source.
         project.file(
             "kscript.json",
-            r#"{"schemaVersion":1,"dependencies":{"kscript/fmt":{"version":"0.1.0"},"acme/box":{"path":"libs/box"}}}"#,
+            r#"{"schemaVersion":1,"dependencies":{"kscript/fmt":{"version":"0.1.0"},"acme/box":{"path":"libs/box"},"acme/got":{"path":"libraries/acme-got","pin":PINNED}}}"#
+                .replace("PINNED", &pin())
+                .as_str(),
         );
         let left = [
-            "libs/box/src/index.kscript",
+            "libraries/acme-got/src/index.kscript",
             ".cache/c.kscript",
             "target/t.kscript",
             "node_modules/m/m.kscript",
@@ -336,15 +349,20 @@ echo 'abc'->indexOf('x', not last)";
         .map(|name| project.file(name, UNTIDY));
 
         let found = project.fmt("", &["--check"], 1);
-        let untidy = ["main.kscript", "nested/n.kscript", "src/deep/a.kscript"];
+        let untidy = [
+            "libs/box/src/index.kscript",
+            "main.kscript",
+            "nested/n.kscript",
+            "src/deep/a.kscript",
+        ];
         let native = untidy.map(|name| name.replace('/', std::path::MAIN_SEPARATOR_STR));
-        assert_eq!(found["result"], json!({"unformatted":native,"checked":4}));
+        assert_eq!(found["result"], json!({"unformatted":native,"checked":5}));
         assert_eq!(fs::read_to_string(project.0.join(own[0])).unwrap(), UNTIDY);
 
         // From a folder of the project, the whole project.
-        assert_eq!(project.fmt("src", &["--check"], 1)["result"]["checked"], 4);
+        assert_eq!(project.fmt("src", &["--check"], 1)["result"]["checked"], 5);
         let done = project.fmt("", &[], 0);
-        assert_eq!(done["result"], json!({"changed":native,"checked":4}));
+        assert_eq!(done["result"], json!({"changed":native,"checked":5}));
         for name in own {
             assert_eq!(fs::read_to_string(project.0.join(name)).unwrap(), TIDY);
         }
@@ -352,18 +370,69 @@ echo 'abc'->indexOf('x', not last)";
             assert_eq!(fs::read_to_string(path).unwrap(), UNTIDY);
         }
         let found = project.fmt("", &["--check"], 0);
-        assert_eq!(found["result"], json!({"unformatted":[],"checked":4}));
+        assert_eq!(found["result"], json!({"unformatted":[],"checked":5}));
         assert_eq!(project.fmt("", &[], 0)["result"]["changed"], json!([]));
 
-        // A file or folder that is named is formatted wherever it is.
-        assert_eq!(project.fmt("", &["libs"], 0)["result"]["checked"], 0);
         let named = project.fmt("", &["libs/box", "main.kscript"], 0);
         assert_eq!(named["result"]["checked"], 2);
-        assert_eq!(fs::read_to_string(&left[0]).unwrap(), TIDY);
         assert!(!fs::read_dir(&project.0).unwrap().any(|entry| {
             let name = entry.unwrap().file_name();
             name.to_string_lossy().ends_with(".tmp")
         }));
+    }
+
+    /// The project that names a folder can come before it, after it or above
+    /// what was named. What is formatted is the same.
+    #[test]
+    fn an_installed_library_is_left_alone_and_a_folder_of_your_own_is_not() {
+        let project = Project::new();
+        for (first, second) in [("a", "z"), ("z", "a")] {
+            let manifest = |own: &str, got: &str| {
+                format!(
+                    r#"{{"schemaVersion":1,"dependencies":{{"acme/own":{{"path":"{own}"}},"acme/got":{{"path":"{got}","pin":{}}}}}}}"#,
+                    pin()
+                )
+            };
+            let app = format!("{first}/app");
+            let (own, got) = (format!("{second}/own"), format!("{second}/got"));
+            project.file(
+                &format!("{app}/kscript.json"),
+                &manifest(&format!("../../{own}"), &format!("../../{got}")),
+            );
+            let own = project.file(&format!("{own}/src/index.kscript"), UNTIDY);
+            let pinned = project.file(&format!("{got}/src/index.kscript"), UNTIDY);
+            project.file(&format!("{got}/kscript.json"), r#"{"schemaVersion":1}"#);
+            let done = project.fmt("", &["."], 0);
+            assert_eq!(done["result"]["checked"], 1, "{done}");
+            assert_eq!(fs::read_to_string(own).unwrap(), TIDY);
+            assert_eq!(fs::read_to_string(pinned).unwrap(), UNTIDY);
+            for name in ["a", "z"] {
+                fs::remove_dir_all(project.0.join(name)).unwrap();
+            }
+        }
+        // By its own name, or from inside, it is refused and not skipped.
+        project.file(
+            "kscript.json",
+            r#"{"schemaVersion":1,"dependencies":{"acme/got":{"path":"libraries/acme-got","pin":PINNED}}}"#
+                .replace("PINNED", &pin())
+                .as_str(),
+        );
+        project.file("libraries/acme-got/kscript.json", r#"{"schemaVersion":1}"#);
+        let file = "libraries/acme-got/src/index.kscript";
+        let path = project.file(file, UNTIDY);
+        for (folder, args) in [
+            ("", &["libraries/acme-got"][..]),
+            ("", &[file]),
+            ("", &["--check", file]),
+            ("libraries/acme-got", &[]),
+            ("libraries/acme-got/src", &["."]),
+        ] {
+            let refused = project.fmt(folder, args, 2);
+            assert_eq!(refused["diagnostics"][0]["code"], "KS_USAGE", "{args:?}");
+            assert_eq!(fs::read_to_string(&path).unwrap(), UNTIDY);
+        }
+        let shown = project.fmt("", &["--stdout", file], 0);
+        assert_eq!(shown["result"]["formatted"], TIDY);
     }
 
     #[test]

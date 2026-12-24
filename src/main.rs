@@ -1418,12 +1418,6 @@ fn script_words(mut args: Vec<String>) -> std::result::Result<Vec<String>, words
 }
 
 /// The document of a failure, with everything else that is wrong.
-#[cfg(not(feature = "lsp"))]
-fn report(mut first: Value) -> Value {
-    codes::enrich(&mut first);
-    json!({"schemaVersion":1,"diagnostics":[first]})
-}
-#[cfg(feature = "lsp")]
 fn report(first: Value) -> Value {
     let (mut mistakes, more) = modules::mistakes::split(first);
     mistakes.iter_mut().for_each(codes::enrich);

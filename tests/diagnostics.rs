@@ -149,22 +149,3 @@ fn a_fault_in_a_package_reports_the_applications_call_site() {
     assert_eq!(d["callSite"]["span"]["line"], 3);
     fs::remove_dir_all(dir).unwrap();
 }
-
-/// The small command has no code to look for more than the first mistake.
-#[cfg(not(feature = "lsp"))]
-#[test]
-fn the_small_command_tells_the_first_mistake() {
-    let name = format!("ks-first-mistake-{}.kscript", std::process::id());
-    let path = std::env::temp_dir().join(name);
-    std::fs::write(&path, "let a: int = 'x'\necho totl\n").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
-        .arg("check")
-        .arg(&path)
-        .output()
-        .unwrap();
-    std::fs::remove_file(&path).unwrap();
-    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["diagnostics"].as_array().unwrap().len(), 1);
-    assert_eq!(report["diagnostics"][0]["code"], "KS_TYPE");
-    assert!(report.get("more").is_none());
-}

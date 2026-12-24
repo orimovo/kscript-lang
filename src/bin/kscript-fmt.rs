@@ -154,12 +154,23 @@ fn write(path: &Path, before: &str, after: &str, meta: &fs::Metadata) -> Result<
     done
 }
 
+/// The current folder has an empty path, which no call of the system takes.
+fn or_here(path: &Path) -> &Path {
+    if path.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        path
+    }
+}
+
 /// The files to format, in order. A folder is walked without its links, its
-/// dot folders, build output and the packages its projects depend on.
+/// dot folders and build output.
 #[derive(Default)]
 struct Files {
     found: BTreeSet<PathBuf>,
-    packages: BTreeSet<PathBuf>,
+    /// The folders of installed libraries. A pin holds each of their bytes, so
+    /// a change would stop the project.
+    installed: BTreeSet<PathBuf>,
 }
 
 impl Files {
@@ -181,9 +192,9 @@ impl Files {
         Ok(())
     }
 
-    /// The packages a project lists have their own project, or a pin on every
-    /// byte.
-    fn packages(&mut self, folder: &Path) {
+    /// Notes the libraries that `kscript lib add` installed for this project.
+    /// It pins those. One that is named by its path alone is the project's own.
+    fn installed(&mut self, folder: &Path) {
         let mut text = String::new();
         let manifest = fs::File::open(folder.join(MANIFEST))
             .and_then(|file| file.take(64 * 1024).read_to_string(&mut text))
@@ -191,36 +202,38 @@ impl Files {
             .and_then(|_| serde_json::from_str::<Value>(&text).ok())
             .unwrap_or_default();
         for field in ["dependencies", "devDependencies"] {
-            for package in manifest[field].as_object().into_iter().flatten() {
-                if let Some(path) = package.1["path"].as_str() {
-                    self.packages.extend(folder.join(path).canonicalize());
+            for (_, package) in manifest[field].as_object().into_iter().flatten() {
+                if let (Some(path), Some(_)) = (package["path"].as_str(), package.get("pin")) {
+                    self.installed.extend(folder.join(path).canonicalize());
                 }
             }
         }
     }
 
-    /// The packages of the project that a named folder is in.
-    fn around(&mut self, folder: &Path) {
-        let real = folder.canonicalize().unwrap_or_default();
-        let project = real.ancestors().skip(1).take(DEPTH);
-        if let Some(root) = project.into_iter().find(|dir| dir.join(MANIFEST).is_file()) {
-            self.packages(root);
+    /// The installed libraries of every project that a named path is in.
+    fn around(&mut self, path: &Path) {
+        let real = or_here(path).canonicalize().unwrap_or_default();
+        for folder in real.ancestors().skip(1).take(DEPTH) {
+            self.installed(folder);
         }
+    }
+
+    /// Whether an installed library holds this file or folder.
+    fn pinned(&self, path: &Path) -> bool {
+        !self.installed.is_empty()
+            && or_here(path)
+                .canonicalize()
+                .is_ok_and(|real| real.ancestors().any(|dir| self.installed.contains(dir)))
     }
 
     fn walk(&mut self, folder: &Path, depth: usize) -> Result<()> {
         if depth > DEPTH {
             return Err(Self::limit(folder));
         }
-        self.packages(folder);
+        self.installed(folder);
         let unreadable = |_| at(failure("KS_INPUT", "Cannot read this folder"), folder);
         let mut names = vec![];
-        let own = if folder.as_os_str().is_empty() {
-            Path::new(".")
-        } else {
-            folder
-        };
-        for entry in fs::read_dir(own).map_err(unreadable)? {
+        for entry in fs::read_dir(or_here(folder)).map_err(unreadable)? {
             if names.len() >= NAMES {
                 return Err(Self::limit(folder));
             }
@@ -243,11 +256,7 @@ impl Files {
                 if name.ends_with(".kscript") {
                     self.add(path)?;
                 }
-            } else if meta.is_dir()
-                && path
-                    .canonicalize()
-                    .is_ok_and(|real| !self.packages.contains(&real))
-            {
+            } else if meta.is_dir() {
                 self.walk(&path, depth + 1)?;
             }
         }
@@ -281,20 +290,28 @@ struct Run {
 
 fn run(mode: Mode, paths: &[PathBuf]) -> Result<Run> {
     let mut files = Files::default();
-    if paths.is_empty() {
-        files.walk(&Files::project()?, 0)?;
-    }
-    for path in paths {
-        if path.is_dir() && !named_link(path) {
-            let folder = path.strip_prefix(".").unwrap_or(path);
-            files.around(path);
-            files.walk(folder, 0)?;
+    let project = paths.is_empty().then(Files::project).transpose()?;
+    for path in project.iter().chain(paths) {
+        files.around(path);
+        if mode != Mode::Print && files.pinned(path) {
+            return Err(at(
+                usage(
+                    "This is in an installed library, and its pin holds every byte. Copy the library to a folder of your own to change it.",
+                ),
+                path,
+            ));
+        }
+        if project.is_some() || path.is_dir() && !named_link(path) {
+            files.walk(path.strip_prefix(".").unwrap_or(path), 0)?;
         } else {
             files.add(path.clone())?;
         }
     }
+    // The walk is over, so it does not matter which project came first.
+    let mut all = std::mem::take(&mut files.found);
+    all.retain(|path| mode == Mode::Print || !files.pinned(path));
     let mut run = Run::default();
-    for path in files.found {
+    for path in all {
         run.checked += 1;
         let script = path.extension().is_some_and(|end| end == "kscript");
         let text = if script || named_link(&path) || !path.exists() {

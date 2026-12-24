@@ -222,7 +222,8 @@ impl Document {
         if crate::host_call(&module) {
             frontend::parse(&self.text)?;
         } else {
-            self.notes = compiler::check_editor(std::slice::from_ref(&module), &mut self.types)?;
+            self.notes =
+                compiler::check_editor(std::slice::from_ref(&module), &mut self.types, false)?;
             if let Some(error) = crate::doc::errors(&module, std::slice::from_ref(&module))
                 .into_iter()
                 .next()

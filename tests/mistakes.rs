@@ -1,6 +1,5 @@
 //! Every mistake of a program at once, from the real command. A mistake that
 //! follows from another is not one, so these cases count them exactly.
-#![cfg(feature = "lsp")]
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -355,5 +354,80 @@ fn a_correct_file_is_the_same_program_and_the_exit_code_stays() {
     assert_eq!(
         project.run(&["check", "bad.kscript"]).status.code(),
         Some(3)
+    );
+}
+
+/// 1,000 functions of six lines. Every `step`-th one is wrong.
+fn large(step: usize) -> String {
+    let one = |n: usize| {
+        let bad = if step > 0 && n % step == 0 {
+            "totl"
+        } else {
+            "1"
+        };
+        format!(
+            "fn f{n}(a: int, b: int): int {{\n    let sum = a + b\n    if sum > 10 => return sum\n    let more = sum * 2 + {bad}\n    return more\n}}\n"
+        )
+    };
+    (0..1000).map(one).collect()
+}
+
+/// Reading the whole program again for each mistake took 25 times as long.
+#[test]
+fn a_large_file_with_many_mistakes_takes_a_few_readings() {
+    let project = Project::new(&[("one.kscript", &large(1000)), ("many.kscript", &large(20))]);
+    let time = |file: &str, count: usize| {
+        let runs = (0..3).map(|_| {
+            let start = std::time::Instant::now();
+            assert_eq!(project.check(file).len(), count);
+            start.elapsed()
+        });
+        runs.min().unwrap()
+    };
+    let one = time("one.kscript", 1);
+    let many = time("many.kscript", 50);
+    assert!(many < one * 6, "{one:?} for one, {many:?} for fifty");
+}
+
+/// A script has room for so many variables. Every later line is over it too.
+#[test]
+fn a_file_that_is_too_large_says_so_once() {
+    let mut source = String::from("let first = totl\n");
+    source.extend((0..4200).map(|n| format!("let v{n} = {n}\n")));
+    let found = one(&source);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(found[0], (1, "KS_NAME".to_owned()));
+    assert_eq!(found[1].1, "KS_LIMIT");
+}
+
+#[test]
+fn a_later_line_is_doubted_only_when_it_shares_a_name() {
+    // `total` failed, so nothing is said about it. `size` and `n` are known.
+    expect(
+        "let total = totl\nlet size = 2\ntotal.nothing()\nlet text: string = size\nfor n in [1] {\n    let b: bool = 2\n}\necho total.none\necho gone\n",
+        &[
+            (1, "KS_NAME"),
+            (4, "KS_TYPE"),
+            (6, "KS_TYPE"),
+            (9, "KS_NAME"),
+        ],
+    );
+    // A test for null that failed takes what depended on it along.
+    expect(
+        "let a: int? = 1\nif a == null or totl { throw Bad \"x\" }\necho a + 1\necho nope\n",
+        &[(2, "KS_NAME"), (4, "KS_NAME")],
+    );
+}
+
+#[test]
+fn mistakes_with_bytes_are_listed_together() {
+    expect(
+        "let data = \"ab\"->toBytes()\nlet text: string = data\necho \"x\" + data\necho data->slice(\"a\")\nlet size: int = data.length\necho data->toJson()\necho size\n",
+        &[
+            (2, "KS_TYPE"),
+            (3, "KS_TYPE"),
+            (4, "KS_TYPE"),
+            (6, "KS_METHOD"),
+        ],
     );
 }

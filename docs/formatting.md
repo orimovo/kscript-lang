@@ -37,11 +37,18 @@ With `--json` the result holds `checked` and a list: `changed`, or `unformatted`
 
 ## Which files it takes
 
+`kscript fmt` formats the files of every project below the folder you name. It never touches a library that you installed.
+
+| `kscript.json` says | Then `kscript fmt` |
+| --- | --- |
+| `"acme/pricing": {"path": "libs/pricing"}` | Formats it. The folder is yours |
+| `"kscript/csv": {"path": "libraries/kscript-csv", "pin": {...}}` | Leaves it alone. `kscript lib add` installed it, and the pin holds every byte |
+
 | Taken | Left alone |
 | --- | --- |
 | Without a path, the project of the nearest `kscript.json` above you | Links, and what they lead to. One that you name is refused |
 | Every `.kscript` file in a folder, also in a project inside it | Folders that start with a dot, `target` and `node_modules` |
-| A `.kscript` file you name, wherever it is | Libraries: the installed ones, and each folder that `kscript.json` names with `path` |
+| A `.kscript` file you name | Installed libraries. One that you name is refused, and `--stdout` still prints its files |
 
 A walk stops at 10,000 files, at 4,096 names in one folder and at 64 folders deep. A file that changes while it is formatted is left alone and reported. `kscript fmt` works in dev, local and CI, and refuses only `--env prod`.
 
@@ -73,7 +80,7 @@ main.kscript:7:6      KS_NAME  Unknown name totl
 3 mistakes in 2 files
 ```
 
-Every command that compiles shows this list: `check`, `run`, `serve`, `build` and `test`. The editor shows the same one. The small production command has no developer tools, and tells the first mistake only.
+Every command that compiles shows this list: `check`, `run`, `serve`, `build` and `test`. The editor shows the same one.
 
 | Rule | Example |
 | --- | --- |

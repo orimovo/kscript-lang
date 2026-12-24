@@ -1,11 +1,11 @@
 //! What a paused program shows: its calls, their names and what they hold.
 use super::{Code, HOLDS_MOST};
+use crate::json::json;
 use crate::{
     compiler::Local,
     values::Val,
     vm::{Frame, Live},
 };
-use crate::json::json;
 use serde_json::Value;
 
 pub(super) struct Pause<'a> {

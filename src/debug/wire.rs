@@ -1,8 +1,8 @@
 //! Both directions of the protocol, each on a thread of its own. The program
 //! runs on neither, so an editor is heard while it runs and a reply never
 //! touches what it keeps.
-use crate::{embedded::Handler, lsp, stdio};
 use crate::json::json;
+use crate::{embedded::Handler, lsp, stdio};
 use serde_json::Value;
 use std::{
     collections::VecDeque,

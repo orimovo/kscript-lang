@@ -239,7 +239,7 @@ pub(crate) struct Fits<'a>(Context<'a>);
 
 impl<'a> Fits<'a> {
     pub(crate) fn new(modules: &'a [Module]) -> Result<Self> {
-        Context::new(modules, 0).map(Self)
+        Context::new(modules, 0, false).map(Self)
     }
 
     /// The names `module` can write after the header of its function `f`.

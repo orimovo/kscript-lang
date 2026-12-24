@@ -1,6 +1,7 @@
 //! Every mistake of a program, not only the first. After a mistake the program
 //! is read again without the statement that holds it, and without what depends
-//! on that statement, until nothing else is wrong. A mistake is only listed
+//! on that statement, until nothing else is wrong. One reading tells as many
+//! as it can (../compiler/every.rs), so a large file takes a few of them. A mistake is only listed
 //! when no earlier one can be its cause, so the list can miss one but never
 //! invents one. A program without a mistake never comes here.
 
@@ -8,7 +9,7 @@ use super::{error, named::Walk, sort_values};
 use crate::{
     Result,
     json::json,
-    maps::{BTreeMap, BTreeSet},
+    maps::{BTreeMap, BTreeSet, HashMap, distinct},
     naming::{self, Item},
     syntax::{self, Child, E, Expr, Function, S, Stmt, Word},
 };
@@ -24,6 +25,7 @@ const PASSES: usize = 500;
 
 /// The code of an import whose file has mistakes of its own.
 const BROKEN: &str = "#broken";
+const LARGE: &str = "KS_LIMIT";
 /// Starts a gone name that was given as text, such as the name of a route.
 const GIVEN: char = '"';
 
@@ -48,6 +50,8 @@ pub(crate) struct Mistakes {
     gone: BTreeSet<String>,
     broken: BTreeSet<String>,
     grew: bool,
+    /// One of the last mistakes had a statement to take out.
+    placed: bool,
     work: usize,
 }
 
@@ -58,7 +62,7 @@ pub(crate) fn all(first: Value, attempt: &mut dyn FnMut(&mut Mistakes) -> Result
     let mut list = Mistakes::default();
     list.found.push(first.clone());
     // One without a place, such as a lock to review, hides none in the source.
-    list.push(first);
+    list.push(vec![first]);
     for _ in 0..PASSES {
         if list.work > WORK {
             list.more += 1;
@@ -70,12 +74,12 @@ pub(crate) fn all(first: Value, attempt: &mut dyn FnMut(&mut Mistakes) -> Result
             continue;
         }
         let Err(next) = result else { break };
-        // Nothing was taken out for the mistake before, so this is it again.
-        let stuck = list
+        // Nothing was taken out for the mistakes before, so these are they.
+        let again = list
             .seen
             .last()
-            .is_some_and(|seen| seen.mistake.is_some() && !list.broken.contains(&seen.file));
-        if stuck || !list.push(next) {
+            .is_some_and(|seen| !list.broken.contains(&seen.file));
+        if again && !list.placed || !list.push(split(next).0) {
             break;
         }
     }
@@ -99,7 +103,7 @@ pub(crate) fn all(first: Value, attempt: &mut dyn FnMut(&mut Mistakes) -> Result
 pub(crate) fn program(first: Value, path: &Path, dev: bool) -> Value {
     all(first, &mut |list| {
         let graph = super::load_without(path, None, dev, Some(list))?;
-        crate::compiler::compile(&graph).map(drop)
+        crate::compiler::mistakes(&graph)
     })
 }
 
@@ -109,7 +113,6 @@ pub(crate) fn of<T>(result: Result<T>, path: &Path, dev: bool) -> Result<T> {
 }
 
 /// Mistakes that were found together, as one error.
-#[cfg(feature = "lsp")]
 pub(crate) fn joined(mut found: Vec<Value>) -> Option<Value> {
     let also = found.split_off(found.len().min(1));
     let mut first = found.pop()?;
@@ -138,19 +141,35 @@ fn inside(inner: Span, outer: Span) -> bool {
 }
 
 impl Mistakes {
-    fn push(&mut self, mistake: Value) -> bool {
-        let at = |key: &str| Some(mistake[key].as_u64()? as usize);
-        let (Some(file), Some(start), Some(end)) =
-            (mistake["file"].as_str(), at("start"), at("end"))
-        else {
-            return false;
-        };
-        self.seen.push(Seen {
-            file: file.to_owned(),
-            at: (start, end),
-            mistake: Some(mistake),
-        });
-        true
+    /// Takes the next mistakes that a reading told. Those after the first
+    /// wait when they are in another file: it may miss a name of the first.
+    fn push(&mut self, mistakes: Vec<Value>) -> bool {
+        // The statement of one that is left here went with an earlier one.
+        self.seen.retain(|seen| seen.mistake.is_none());
+        self.placed = false;
+        let before = self.seen.len();
+        for mistake in mistakes {
+            let at = |key: &str| Some(mistake[key].as_u64()? as usize);
+            let (Some(file), Some(start), Some(end)) =
+                (mistake["file"].as_str(), at("start"), at("end"))
+            else {
+                break;
+            };
+            let other = |seen: &Seen| seen.file != file;
+            // A file that is too large is so without one of its lines, too.
+            let large = |known: &Value| known["code"] == LARGE && known["file"] == file;
+            if self.seen.get(before).is_some_and(other)
+                || mistake["code"] == LARGE && before > 0 && self.found.iter().any(large)
+            {
+                break;
+            }
+            self.seen.push(Seen {
+                file: file.to_owned(),
+                at: (start, end),
+                mistake: Some(mistake),
+            });
+        }
+        self.seen.len() > before
     }
 
     fn list(&mut self, mistake: Value) {
@@ -193,15 +212,17 @@ impl Mistakes {
         if self.gone.is_empty() && self.seen.iter().all(|seen| seen.file != file) {
             return;
         }
-        let words = syntax::words(source);
+        let words = Words::of(source);
         let mut mask = Mask {
             source,
             all: (0, source.len()),
             ..Mask::default()
         };
         for stmt in stmts.iter() {
-            if let S::Type(_) = &stmt.kind {
+            if let S::Type(decl) = &stmt.kind {
                 mask.types.push((stmt.start, stmt.end));
+                let asks = decl.asks().iter().map(|ask| (ask.start, ask.end));
+                mask.asks.extend(asks);
             }
         }
         let functions: Vec<Span> = stmts
@@ -224,6 +245,10 @@ impl Mistakes {
                 continue;
             }
             let at = self.seen[index].at;
+            if self.seen[index].mistake.is_some() {
+                // What follows from the ones before is gone by now.
+                self.settle(&mut mask, stmts, &words, &functions);
+            }
             mask.at = Some(at);
             mask.hit = None;
             mask.walk(stmts);
@@ -234,7 +259,13 @@ impl Mistakes {
                 // cause. So can one that took a `return` out of the function.
                 let whole = |span: Span| before.iter().any(|&known| inside(known, span));
                 let code = mistake["code"].as_str().unwrap_or_default();
+                // So can a name in it that is gone. In a signature each
+                // parameter is by itself.
+                let lost = |&(place, of): &(usize, Option<Span>)| {
+                    of == Some(unit) && (!functions.contains(&unit) || inside((place, place), at))
+                };
                 let follows = whole(unit)
+                    || mask.claims.iter().any(lost)
                     || code == BROKEN
                     || code == "KS_METHOD" && mask.unread
                     || code == "KS_RETURN" && whole(around(at))
@@ -243,9 +274,22 @@ impl Mistakes {
                 if !follows {
                     self.list(mistake);
                 }
+                self.placed = true;
             }
             before.push(at);
         }
+        self.settle(&mut mask, stmts, &words, &functions);
+        stmts.retain(|stmt| !nothing(stmt));
+    }
+
+    /// Takes out what uses a declaration that is gone, until nothing does.
+    fn settle(
+        &mut self,
+        mask: &mut Mask<'_>,
+        stmts: &mut [Stmt],
+        words: &Words<'_>,
+        functions: &[Span],
+    ) {
         mask.at = None;
         mask.changed = true;
         loop {
@@ -268,29 +312,50 @@ impl Mistakes {
             if !std::mem::take(&mut mask.changed) {
                 break;
             }
-            mask.claims = words
-                .iter()
-                .filter(|(at, word, kind)| {
-                    let at = (*at, *at);
-                    let here = |(name, span): &(String, Span)| {
-                        // A function sees no variable of the script around it.
-                        name == word
-                            && inside(at, *span)
-                            && (*span != mask.all || !functions.iter().any(|&f| inside(at, f)))
-                    };
-                    match kind {
-                        Word::Text => self.gone.contains(&format!("{GIVEN}{word}")),
-                        _ => {
-                            self.gone.contains(*word)
-                                || *kind == Word::Name && mask.poison.iter().any(here)
-                        }
-                    }
-                })
-                .map(|(at, ..)| (*at, None))
-                .collect();
+            let mut claims: Vec<usize> = vec![];
+            for name in &self.gone {
+                // The name of a route is text, any other is code.
+                let (word, text) = match name.strip_prefix(GIVEN) {
+                    Some(word) => (word, true),
+                    None => (name.as_str(), false),
+                };
+                let used = words.within(word, mask.all);
+                claims.extend(
+                    used.filter(|used| text == (used.1 == Word::Text))
+                        .map(|u| u.0),
+                );
+            }
+            for (name, span) in &mask.poison {
+                // A function sees no variable of the script around it.
+                let seen =
+                    |at| *span != mask.all || !functions.iter().any(|&f| inside((at, at), f));
+                let used = words.within(name, *span);
+                let used = used.filter(|used| used.1 == Word::Name && seen(used.0));
+                claims.extend(used.map(|used| used.0));
+            }
+            mask.claims = distinct(claims).into_iter().map(|at| (at, None)).collect();
             mask.walk(stmts);
         }
-        stmts.retain(|stmt| !nothing(stmt));
+    }
+}
+
+/// Each word of a file, and where it is.
+struct Words<'s>(HashMap<&'s str, Vec<(usize, Word)>>);
+
+impl<'s> Words<'s> {
+    fn of(source: &'s str) -> Self {
+        let mut words: HashMap<&str, Vec<_>> = HashMap::new();
+        for (at, word, kind) in syntax::words(source) {
+            words.entry(word).or_default().push((at, kind));
+        }
+        Self(words)
+    }
+
+    fn within(&self, word: &str, span: Span) -> impl Iterator<Item = &(usize, Word)> {
+        let all = self.0.get(word).map_or(&[][..], Vec::as_slice);
+        let from = all.partition_point(|&(at, _)| at < span.0);
+        let to = all.partition_point(|&(at, _)| at <= span.1);
+        all[from..to].iter()
     }
 }
 
@@ -341,6 +406,8 @@ pub(super) struct Mask<'s> {
     /// Records that are gone, with their methods and constructors.
     cut: Vec<Span>,
     types: Vec<Span>,
+    /// The `ask` lines of its structs. Each can go without its struct.
+    asks: Vec<Span>,
     /// A block or view that a function returned, or an unnamed part of a
     /// component. What is around it was known by it.
     returned: Option<Span>,
@@ -364,7 +431,10 @@ impl Mask<'_> {
             mask: Some(self),
         };
         for stmt in stmts.iter_mut() {
-            walk.stmt(stmt);
+            let span = (stmt.start, stmt.end);
+            if walk.mask.as_ref().is_some_and(|mask| mask.wants(span)) {
+                walk.stmt(stmt);
+            }
         }
         self.returned = None;
         for (name, ..) in std::mem::take(&mut self.lost) {
@@ -403,6 +473,15 @@ impl Mask<'_> {
         }
     }
 
+    /// Whether something in a statement of the file is looked for.
+    fn wants(&self, span: Span) -> bool {
+        let from = self.claims.partition_point(|&(at, _)| at < span.0);
+        self.at.is_some_and(|at| inside(at, span))
+            || self.returned.is_some_and(|at| inside(at, span))
+            || self.claims.get(from).is_some_and(|&(at, _)| at < span.1)
+            || self.lost.iter().any(|&(_, at, _)| inside(at, span))
+    }
+
     /// Names that were spoiled in the block that ends here are unknown in all
     /// of it.
     fn settle(&mut self, span: Span, function: bool) {
@@ -420,15 +499,24 @@ impl Mask<'_> {
     /// mistake to place, or its uses of spoiled names.
     fn own(&mut self, span: Span) -> Vec<usize> {
         if let Some(at) = self.at {
-            if self.hit.is_some() || !inside(at, span) {
+            let line = |ask: &Span| inside(at, *ask) && *ask != span;
+            if self.hit.is_some() || !inside(at, span) || self.asks.iter().any(line) {
                 return vec![];
             }
             self.hit = Some(span);
             return vec![at.0];
         }
         let mut own = vec![];
-        for (at, claim) in &mut self.claims {
-            if inside((*at, *at + 1), span) && *claim.get_or_insert(span) == span {
+        let from = self.claims.partition_point(|&(at, _)| at < span.0);
+        for (at, claim) in &mut self.claims[from..] {
+            if *at >= span.1 {
+                break;
+            }
+            let line = |ask: &Span| inside((*at, *at), *ask) && *ask != span;
+            if claim.is_none() && self.asks.iter().any(line) {
+                continue;
+            }
+            if *claim.get_or_insert(span) == span {
                 own.push(*at);
             }
         }
@@ -498,6 +586,10 @@ impl Mask<'_> {
     pub(super) fn stmt(&mut self, stmt: &mut Stmt) {
         let span = (stmt.start, stmt.end);
         self.settle(span, matches!(stmt.kind, S::Fn(_)));
+        if let S::Type(decl) = &mut stmt.kind {
+            let left = |ask: &syntax::Ask| self.own((ask.start, ask.end)).is_empty();
+            self.changed |= decl.keep_asks(left);
+        }
         // A component without its view or another unnamed part.
         if let S::Expr(e) | S::Bind { value: e, .. } = &stmt.kind
             && let E::Scope(_, args, _) = &e.kind

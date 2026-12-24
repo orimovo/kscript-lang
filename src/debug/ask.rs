@@ -1,6 +1,7 @@
 //! Works out what a person asks about a paused program: a watch, a hover, a
 //! condition or a part of a log line. All of them read and none of them acts.
 use super::Code;
+use crate::json::json;
 use crate::{
     codes,
     compiler::inspect::{self, Answer, EFFECT, HIDDEN, Nulls, Wants},
@@ -9,7 +10,6 @@ use crate::{
     values::Val,
     vm::{Moment, Op},
 };
-use crate::json::json;
 use serde_json::Value;
 use std::{collections::HashMap, rc::Rc};
 

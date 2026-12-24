@@ -81,7 +81,7 @@ fn check(path: &Path, entry: &Path, lock: bool, reads: Reads, load: &mut Load<'_
             return frontend::parse(&graph[0].source).map(drop);
         }
         let mut types = compiler::ExpressionTypes::default();
-        let checked = compiler::check_editor(&graph, &mut types);
+        let checked = compiler::check_editor(&graph, &mut types, !first);
         if path == entry {
             found.types.fill(types);
         }
@@ -194,7 +194,7 @@ impl Server {
                 && let Ok(graph) = buffers::load(entry, &mut texts(part), None)
             {
                 // Keep the types of the lines above one that is unfinished.
-                let _ = compiler::check_editor(&graph, &mut found.types);
+                let _ = compiler::check_editor(&graph, &mut found.types, false);
             }
             let clean = !found.errors.iter().any(|mistake| {
                 mistake["file"]
@@ -245,7 +245,7 @@ impl Server {
             && let Ok(graph) =
                 buffers::load_open_files(path, &mut texts(part), None, &resolve, &test)
         {
-            let _ = compiler::check_editor(&graph, &mut found.types);
+            let _ = compiler::check_editor(&graph, &mut found.types, false);
         }
         found
     }

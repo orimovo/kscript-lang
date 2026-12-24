@@ -21,10 +21,6 @@ mod grants;
 pub(crate) mod index;
 mod locks;
 mod members;
-#[cfg(feature = "lsp")]
-pub(crate) mod mistakes;
-#[cfg(not(feature = "lsp"))]
-#[path = "modules/first_mistake.rs"]
 pub(crate) mod mistakes;
 mod named;
 #[cfg(feature = "host")]
@@ -307,7 +303,12 @@ impl Module {
 /// or the first use of a bundle's member. The library's own place stays as
 /// `related`.
 #[cold]
-pub(crate) fn explained(modules: &[Module], e: Value) -> Value {
+pub(crate) fn explained(modules: &[Module], mut e: Value) -> Value {
+    if let Some(also) = e.get_mut("also").and_then(Value::as_array_mut) {
+        for other in also {
+            *other = explained(modules, other.take());
+        }
+    }
     #[cfg(feature = "lsp")]
     let e = open::suggested(modules, e);
     #[cfg(feature = "host")]
@@ -2072,7 +2073,6 @@ impl<'a> Graph<'a> {
         Ok(loaded)
     }
 
-    #[cfg_attr(not(feature = "lsp"), inline(always))]
     fn parse(&mut self, path: &Path, source: &str, test: bool) -> Result<Vec<Stmt>> {
         let parsed = syntax::parse_source(source, test);
         let Some(mistakes) = &mut self.mistakes else {
@@ -2083,7 +2083,6 @@ impl<'a> Graph<'a> {
         Ok(stmts)
     }
 
-    #[cfg_attr(not(feature = "lsp"), inline(always))]
     fn read(&mut self, path: &Path) -> Result<String> {
         #[cfg(feature = "lsp")]
         if let Some(reads) = &mut self.reads {
@@ -2105,7 +2104,6 @@ impl<'a> Graph<'a> {
         self.visit_file(package, path, depth)
     }
 
-    #[cfg_attr(not(feature = "lsp"), inline(always))]
     fn visit_file(&mut self, package: &Package, path: PathBuf, depth: usize) -> Result<usize> {
         #[cfg(feature = "host")]
         let part = std::mem::take(&mut self.part);

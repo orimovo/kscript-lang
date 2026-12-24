@@ -210,6 +210,16 @@ impl Refinement {
         self.asked.as_ref().map_or(&[], |asks| &asks.0)
     }
 
+    /// Drops the `ask` lines that `keep` refuses, and answers whether any went.
+    pub(crate) fn keep_asks(&mut self, keep: impl FnMut(&Ask) -> bool) -> bool {
+        let Some(asks) = &mut self.asked else {
+            return false;
+        };
+        let before = asks.0.len();
+        asks.0.retain(keep);
+        asks.0.len() < before
+    }
+
     /// `Some(true)` for a `private` member, `Some(false)` for `private set`.
     pub(crate) fn access(&self, member: &str) -> Option<bool> {
         self.private
@@ -880,12 +890,7 @@ struct Lexer<'a> {
 /// The `view` state in which the next text may be markup.
 const MARKUP: u8 = 5;
 
-/// Whether this program can list every mistake of a file. The small command
-/// tells the first.
-const LISTS: bool = cfg!(any(feature = "lsp", feature = "fmt"));
-
 /// Mistakes in one token, after which the next can still be read.
-#[cfg(any(feature = "lsp", feature = "fmt"))]
 const UNREADABLE: [&str; 4] = [
     "Unexpected character",
     "Unknown number suffix",
@@ -1440,19 +1445,14 @@ impl<'a> Parser<'a> {
         source: &'a str,
         start: usize,
         depth: usize,
-        #[cfg_attr(not(any(feature = "lsp", feature = "fmt")), allow(unused_mut))]
         mut faults: Option<Vec<Value>>,
     ) -> Result<Self> {
         let mut lexer = Lexer::new(source, start);
         let mut tokens = Vec::new();
         let mut comments = Vec::new();
         let mut newline = false;
-        #[cfg_attr(not(any(feature = "lsp", feature = "fmt")), allow(unused_mut))]
         let mut unclosed = false;
         loop {
-            #[cfg(not(any(feature = "lsp", feature = "fmt")))]
-            let mut t = lexer.next(depth)?;
-            #[cfg(any(feature = "lsp", feature = "fmt"))]
             let mut t = match (lexer.next(depth), &mut faults) {
                 (Err(e), Some(faults)) => {
                     let from = e["start"].as_u64().unwrap_or_default() as usize;
@@ -1608,7 +1608,7 @@ impl<'a> Parser<'a> {
             let (from, depth, height) = (self.at, self.depth, self.height);
             let flags = (self.clause, self.condition, self.allow_assert);
             if let Err(e) = self.next_statement(top, &mut result) {
-                if !LISTS || self.faults.is_none() {
+                if self.faults.is_none() {
                     return Err(e);
                 }
                 (self.depth, self.height) = (depth, height);
@@ -5571,9 +5571,6 @@ pub(crate) fn parse_source(source: &str, allow_assert: bool) -> Result<Vec<Stmt>
 }
 
 /// Every syntax mistake of a file that has one, in the order they were met.
-#[cfg(any(feature = "lsp", feature = "fmt"))]
-// `kscript-fmt` is a program of its own, and the one that asks for these.
-#[cfg_attr(not(feature = "lsp"), allow(dead_code))]
 #[cold]
 pub(crate) fn mistakes(source: &str, allow_assert: bool, legacy: bool) -> Vec<Value> {
     let Ok(mut parser) = Parser::read(source, 0, 0, Some(vec![])) else {
@@ -5588,7 +5585,6 @@ pub(crate) fn mistakes(source: &str, allow_assert: bool, legacy: bool) -> Vec<Va
 }
 
 /// What a word of a file can stand for.
-#[cfg(feature = "lsp")]
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Word {
     Name,
@@ -5597,7 +5593,6 @@ pub(crate) enum Word {
 }
 
 /// The words of a file and where each starts. Comments have none.
-#[cfg(feature = "lsp")]
 #[cold]
 pub(crate) fn words(source: &str) -> Vec<(usize, &str, Word)> {
     let mut lexer = Lexer::new(source, 0);
