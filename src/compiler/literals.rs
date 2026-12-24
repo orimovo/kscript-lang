@@ -22,6 +22,13 @@ impl<'a> Compiler<'a, '_> {
                 self.literal(a, expected, false)?;
                 self.literal(b, expected, false)
             }
+            E::Block(body) => match body.last() {
+                Some(Stmt {
+                    kind: S::Expr(value),
+                    ..
+                }) => self.literal(value, expected, false),
+                _ => Ok(()),
+            },
             E::Match(_, cases, fallback) => {
                 for (_, result) in cases {
                     self.literal(result, expected, false)?;

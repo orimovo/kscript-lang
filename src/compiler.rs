@@ -39,6 +39,7 @@ mod instances;
 mod iteration;
 mod literals;
 mod mappings;
+mod matches;
 pub(crate) use literals::near_miss;
 mod markup;
 mod nullability;
@@ -2465,6 +2466,10 @@ struct Compiler<'a, 'b> {
     // order. A literal compiled for a second type keeps the last one.
     checked: std::cell::RefCell<Vec<(usize, Span, usize)>>,
     expanding: usize,
+    /// The node, by address, whose value goes straight to its statement, and
+    /// whether operands wait on the stack, which no jump may leave behind.
+    direct: usize,
+    held: bool,
     /// The function an add-on's `next()` runs.
     next: Option<add_ons::Next>,
     // Slots of each required named alternative. One of them holds a value.
@@ -2514,6 +2519,8 @@ impl<'a, 'b> Compiler<'a, 'b> {
             facts: Facts::new(),
             assigned: vec![],
             expanding: 0,
+            direct: 0,
+            held: false,
             next: None,
             checked: Default::default(),
             required: vec![],
@@ -3244,8 +3251,18 @@ impl Compiler<'_, '_> {
         Ok(())
     }
     fn each_statement(&mut self, body: &[Stmt]) -> Result<()> {
+        let direct = self.direct;
         for stmt in body {
             self.at = (stmt.start, stmt.end);
+            self.direct = match &stmt.kind {
+                S::Bind { value, .. } | S::Echo(value) | S::Return(Some(value)) => {
+                    updates::node(value)
+                }
+                S::Assign { path, op, value, .. } if path.is_empty() && op == "=" => {
+                    updates::node(value)
+                }
+                _ => 0,
+            };
             #[cfg(feature = "debug")]
             if let Some(info) = &mut self.debug
                 && !matches!(
@@ -3448,6 +3465,7 @@ impl Compiler<'_, '_> {
                 S::Try(body, catches, cleanup) => self.protected(body, catches, cleanup)?,
             }
         }
+        self.direct = direct;
         Ok(())
     }
     fn loop_end(
@@ -3966,23 +3984,6 @@ impl Compiler<'_, '_> {
         error["expected"] = json!("any");
         error
     }
-    /// A literal arm repeating an earlier one can never run.
-    fn literal_duplicates(&self, cases: &[(Expr, Expr)]) -> Result<()> {
-        let mut seen: Vec<&E> = vec![];
-        for (pattern, _) in cases {
-            if matches!(pattern.kind, E::Int(_) | E::Str(_) | E::Bool(_)) {
-                if seen.iter().any(|&kind| same_literal(kind, &pattern.kind)) {
-                    return Err(err(
-                        "KS_UNREACHABLE",
-                        span(pattern),
-                        "Arm repeats an earlier one",
-                    ));
-                }
-                seen.push(&pattern.kind);
-            }
-        }
-        Ok(())
-    }
     /// Arms over a closed enum: none repeats an earlier one, and either every
     /// variant is named or a final `any` stands for the rest, including null.
     fn match_coverage(
@@ -3990,7 +3991,7 @@ impl Compiler<'_, '_> {
         enum_id: usize,
         nullable: bool,
         members: &[(Option<String>, Span)],
-        cases: &[(Expr, Expr)],
+        patterns: &[&Expr],
         fallback: &Option<(Span, Box<Expr>)>,
         e: &Expr,
     ) -> Result<()> {
@@ -4030,12 +4031,12 @@ impl Compiler<'_, '_> {
             None if missing.is_empty() && !nullable => Ok(()),
             None => {
                 // Write the arms as the existing ones qualify the enum.
-                let qualifier = cases
+                let qualifier = patterns
                     .iter()
-                    .find_map(|(pattern, _)| {
+                    .find_map(|pattern| {
                         let callee = match &pattern.kind {
-                            E::Call(callee, _) => callee,
-                            _ => pattern,
+                            E::Call(callee, _) => &**callee,
+                            _ => *pattern,
                         };
                         match &callee.kind {
                             E::Property(target, _, false, _) => dotted(target),
@@ -4259,162 +4260,10 @@ impl Compiler<'_, '_> {
             return Ok(val.ty().into());
         }
         let kind = match &e.kind {
-            E::Match(input, cases, fallback) => {
-                let mut subject = self.expr(input)?;
-                // An untyped subject matched against variants is checked as
-                // that enum once, before any arm reads its payload.
-                if subject == "any"
-                    && let Some((pattern, _)) = cases.first()
-                {
-                    let callee = match &pattern.kind {
-                        E::Call(callee, _) => callee,
-                        _ => pattern,
-                    };
-                    if let E::Property(target, member, false, _) = &callee.kind
-                        && let Some((id, _)) = self.tagged_variant(target, member, span(callee))?
-                    {
-                        self.emit(Op::Refine(id, false, false));
-                        subject = format!("#{id}");
-                    }
-                }
-                let slot = self.slot()?;
-                self.emit(Op::Store(slot));
-                if let Some(id) =
-                    rule_id(&subject).filter(|&id| self.cx.program.rules[id].base == UNION)
-                {
-                    return self.union_match(id, &subject, slot, e);
-                }
-                let equal = self.key("==");
-                if let Some(enum_id) =
-                    rule_id(&subject).filter(|&id| self.cx.program.rules[id].base == "tagged")
-                {
-                    let tag = self.key("#tag");
-                    let (mut done, mut kinds) = (vec![], vec![]);
-                    let nullable = subject.ends_with('?');
-                    let unequal = self.key("!=");
-                    let mut members = vec![];
-                    for (pattern, _) in cases {
-                        let (member, ..) = self.variant_pattern(pattern, enum_id)?;
-                        members.push((Some(member), span(pattern)));
-                    }
-                    self.match_coverage(enum_id, nullable, &members, cases, fallback, e)?;
-                    for (i, (pattern, expr)) in cases.iter().enumerate() {
-                        let (member, record, names) = self.variant_pattern(pattern, enum_id)?;
-                        // Covered variants leave the last arm nothing to test.
-                        let last = fallback.is_none() && i + 1 == cases.len();
-                        // A null subject selects no variant.
-                        let absent = (nullable && !last).then(|| {
-                            self.emit(Op::Load(slot));
-                            self.emit(Op::Null);
-                            self.emit(Op::Binary(unequal));
-                            self.emit(Op::BranchFalse(0))
-                        });
-                        let next = (!last).then(|| {
-                            self.emit(Op::Load(slot));
-                            self.emit(Op::String(tag));
-                            self.emit(Op::Index);
-                            let member = self.key(&member);
-                            self.emit(Op::String(member));
-                            self.emit(Op::Binary(equal));
-                            self.emit(Op::BranchFalse(0))
-                        });
-                        let start = self.live;
-                        self.scopes.push(HashMap::new());
-                        for (name, field) in names {
-                            if name == "_" {
-                                continue;
-                            }
-                            // Hide an outer `any`, which this arm would
-                            // otherwise read in place of the skipped field.
-                            if name == "any" {
-                                self.skip_any()?;
-                                continue;
-                            }
-                            self.emit(Op::Load(slot));
-                            let key = self.key(&field);
-                            self.emit(Op::String(key));
-                            self.emit(Op::Index);
-                            let kind = self.cx.program.rules[record].fields[&field].clone();
-                            let local = self.declare(&name, kind, false)?;
-                            self.emit(Op::Store(local));
-                        }
-                        kinds.push(self.expr(expr)?);
-                        self.pop_scope();
-                        self.clear_from(start);
-                        self.live = start;
-                        if let Some(next) = next {
-                            done.push(self.emit(Op::Jump(0)));
-                            self.patch(next);
-                        }
-                        if let Some(absent) = absent {
-                            self.patch(absent);
-                        }
-                    }
-                    if let Some((_, fallback)) = fallback {
-                        kinds.push(self.expr(fallback)?);
-                    }
-                    for i in done {
-                        self.patch(i)
-                    }
-                    self.clear_from(slot);
-                    self.live = slot;
-                    let joined = if kinds.windows(2).all(|pair| pair[0] == pair[1]) {
-                        kinds.remove(0)
-                    } else {
-                        "any".into()
-                    };
-                    return Ok(joined);
-                }
-                let mut done = vec![];
-                let mut last_open = false;
-                match rule_id(&subject).filter(|&id| !self.cx.program.rules[id].variants.is_empty())
-                {
-                    Some(enum_id) => {
-                        let members: Vec<_> = cases
-                            .iter()
-                            .map(|(pattern, _)| (self.arm_member(pattern, enum_id), span(pattern)))
-                            .collect();
-                        self.match_coverage(
-                            enum_id,
-                            subject.ends_with('?'),
-                            &members,
-                            cases,
-                            fallback,
-                            e,
-                        )?;
-                        last_open = fallback.is_none();
-                    }
-                    None => {
-                        if fallback.is_none() {
-                            return Err(self.missing_wildcard(e));
-                        }
-                        self.refuse_struct_arms(cases)?;
-                        self.literal_duplicates(cases)?;
-                    }
-                }
-                for (i, (pattern, expr)) in cases.iter().enumerate() {
-                    if last_open && i + 1 == cases.len() {
-                        self.expr(expr)?;
-                        continue;
-                    }
-                    self.emit(Op::Load(slot));
-                    self.expr_for(pattern, &subject)?;
-                    self.emit(Op::Binary(equal));
-                    let next = self.emit(Op::BranchFalse(0));
-                    self.expr(expr)?;
-                    done.push(self.emit(Op::Jump(0)));
-                    self.patch(next);
-                }
-                if let Some((_, fallback)) = fallback {
-                    self.expr(fallback)?;
-                }
-                for i in done {
-                    self.patch(i)
-                }
-                self.clear_from(slot);
-                self.live = slot;
-                "any"
-            }
+            E::Match(..) => return self.matched(e, false),
+            // Only an arm of a `match` holds one.
+            E::Block(body) => return Ok(self.block_value(body, span(e), false)?.unwrap_or_default()),
+            E::Several(_) => unreachable!("only a pattern has alternatives"),
             E::Throw(value) => {
                 if let Some(value) = value {
                     if !self.throw_declared(value)? {
@@ -5704,6 +5553,7 @@ fn returns(stmts: &[Stmt]) -> bool {
             returns(cleanup) || (returns(body) && catches.iter().all(|c| returns(&c.body)))
         }
         S::If(branches, no) => branches.iter().all(|(_, yes)| returns(yes)) && returns(no),
+        S::Expr(e) => matches::each_arm(e, returns),
         _ => false,
     })
 }

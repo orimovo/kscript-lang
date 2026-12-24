@@ -82,3 +82,20 @@ pub fn rejects(source: &str, code: &str, offending: &str) {
     assert_eq!(found["start"], start, "{source}\n{found}");
     assert_eq!(found["end"], start + offending.len(), "{source}\n{found}");
 }
+
+/// Runs the first example below `heading` of a chapter, in the VM and as a
+/// built program. Its comments after an `echo`, or on a line of their own,
+/// say what it prints.
+pub fn documented(chapter: &str, heading: &str) {
+    let text = fs::read_to_string(format!("docs/{chapter}")).unwrap();
+    let (_, text) = text.split_once(&format!("\n{heading}\n")).unwrap();
+    let (_, text) = text.split_once("```kscript\n").unwrap();
+    let (source, _) = text.split_once("\n```").unwrap();
+    let printed = |line: &str| {
+        let (code, said) = line.rsplit_once("// ")?;
+        let code = code.trim();
+        (code.is_empty() || code.starts_with("echo ")).then(|| said.to_owned())
+    };
+    let printed: Vec<String> = source.lines().filter_map(printed).collect();
+    Program::new(source).prints(&printed.join("\n"));
+}

@@ -379,6 +379,10 @@ pub enum E {
         Vec<(Expr, Expr)>,
         Option<((usize, usize), Box<Expr>)>,
     ),
+    /// `1, 2..5`: the patterns of one arm.
+    Several(Vec<Expr>),
+    /// The result of an arm that is written as statements.
+    Block(Vec<Stmt>),
     Throw(Option<Box<Expr>>),
     Catch(Box<Expr>, Option<String>, Box<Expr>),
     Null,
@@ -1385,6 +1389,8 @@ struct Parser<'a> {
     height: usize,
     clause: bool,
     condition: bool,
+    // The next `match` is a statement of its own.
+    alone: bool,
     allow_assert: bool,
     // The formatter accepts retired spellings, such as `&&` and a split
     // function arrow, so that it can rewrite them.
@@ -1441,6 +1447,7 @@ impl<'a> Parser<'a> {
             height: 0,
             clause: false,
             condition: false,
+            alone: false,
             allow_assert: true,
             legacy: false,
             anonymous: false,
@@ -2660,7 +2667,10 @@ impl<'a> Parser<'a> {
                 self.bump();
                 S::Return(
                     if self.peek().newline
-                        || matches!(self.text(), ";" | "}" | "" | "else" | "catch" | "finally")
+                        || matches!(
+                            self.text(),
+                            ";" | "}" | "" | "," | "else" | "catch" | "finally"
+                        )
                     {
                         None
                     } else {
@@ -2840,7 +2850,10 @@ impl<'a> Parser<'a> {
                 }
             }
             _ => {
-                let target = self.expr(0)?;
+                self.alone = self.text() == "match";
+                let target = self.expr(0);
+                self.alone = false;
+                let target = target?;
                 if matches!(self.text(), "=" | "+=" | "-=" | "*=" | "/=" | "%=") {
                     let (name, path) = self.path(target)?;
                     S::Assign {
@@ -4284,10 +4297,12 @@ impl<'a> Parser<'a> {
     // Kept out of `atom` and `expr`: those recurse once per nesting level, so
     // their stack frames stay small.
     fn match_expression(&mut self) -> Result<E> {
+        let alone = std::mem::take(&mut self.alone);
         self.bump();
         let input = self.condition()?;
         self.tokens[self.at].block = true;
         self.need("{")?;
+        let outer = std::mem::take(&mut self.condition);
         let mut cases = vec![];
         while self.text() != "}" && !self.catch_all() {
             if self.text().is_empty() {
@@ -4296,9 +4311,9 @@ impl<'a> Parser<'a> {
                 return Err(error);
             }
             self.tokens[self.at].statement = true;
-            let pattern = self.expr(0)?;
+            let pattern = self.pattern()?;
             self.need("=>")?;
-            cases.push((pattern, self.expr(0)?));
+            cases.push((pattern, self.arm(alone)?));
             self.take(",");
         }
         let mut fallback = None;
@@ -4306,7 +4321,7 @@ impl<'a> Parser<'a> {
             self.tokens[self.at].statement = true;
             let word = self.bump();
             self.need("=>")?;
-            fallback = Some(((word.start, word.end), Box::new(self.expr(0)?)));
+            fallback = Some(((word.start, word.end), Box::new(self.arm(alone)?)));
             self.take(",");
         } else if cases.is_empty() {
             let mut error = self.peek().error("Add an `any` arm");
@@ -4315,7 +4330,53 @@ impl<'a> Parser<'a> {
         }
         self.tokens[self.at].block = true;
         self.need("}")?;
+        self.condition = outer;
         Ok(E::Match(Box::new(input), cases, fallback))
+    }
+    /// The values and ranges before `=>`.
+    fn pattern(&mut self) -> Result<Expr> {
+        let first = self.expr(0)?;
+        if self.text() != "," {
+            return Ok(first);
+        }
+        let start = first.start;
+        let mut items = vec![first];
+        while self.take(",") {
+            items.push(self.expr(0)?);
+        }
+        Ok(Expr {
+            kind: E::Several(items),
+            start,
+            end: self.end(),
+        })
+    }
+    /// The result of an arm. `{ name: value }` and `{}` are maps, and any
+    /// other brace opens a block. In a match that is a statement, `alone`, an
+    /// arm may be any statement.
+    fn arm(&mut self, alone: bool) -> Result<Expr> {
+        let start = self.peek().start;
+        let block = self.text() == "{"
+            && !matches!(self.ahead(1), "}" | "..")
+            && self.ahead(2) != ":";
+        let body = if block {
+            self.enter()?;
+            let body = self.block()?;
+            self.depth -= 1;
+            body
+        } else if alone && self.text() != "{" {
+            let stmt = self.statement(false)?;
+            if let S::Expr(value) = stmt.kind {
+                return Ok(value);
+            }
+            vec![stmt]
+        } else {
+            return self.expr(0);
+        };
+        Ok(Expr {
+            kind: E::Block(body),
+            start,
+            end: self.end(),
+        })
     }
     // `a not in b` is `not (a in b)`.
     fn not_in(&mut self, left: Box<Expr>) -> Result<E> {

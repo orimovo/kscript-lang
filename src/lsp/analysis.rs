@@ -2087,7 +2087,8 @@ impl<'a> Analysis<'a> {
                     }
                 }
             }
-            E::List(items) | E::Interpolate(items) => {
+            E::Block(body) => self.block(body, e.end),
+            E::List(items) | E::Interpolate(items) | E::Several(items) => {
                 for item in items {
                     self.expr(item);
                 }

@@ -329,7 +329,8 @@ pub(crate) fn expr<'a>(e: &'a Expr, f: &mut dyn FnMut(Item<'a>)) {
             expr(y, f);
             expr(z, f);
         }
-        E::Interpolate(items) | E::List(items) => {
+        E::Block(body) => visit(body, f),
+        E::Interpolate(items) | E::List(items) | E::Several(items) => {
             for item in items {
                 expr(item, f)
             }

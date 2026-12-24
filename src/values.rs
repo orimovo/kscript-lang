@@ -1259,6 +1259,13 @@ impl Val {
                     (Map(items), Int(tag)) if i64::from(items.member()) == *tag
                 )));
             }
+            // An arm with a range never takes what is not a number.
+            "#>=" | "#<" | "#<=" => {
+                return match self {
+                    Int(_) | Float(_) => self.order(&op[1..], right),
+                    _ => Ok(Bool(false)),
+                };
+            }
             _ => self.open(&right)?,
         }
         match op {

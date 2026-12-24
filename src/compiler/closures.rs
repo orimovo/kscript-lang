@@ -237,6 +237,8 @@ impl Compiler<'_, '_> {
             facts: Facts::new(),
             assigned: vec![],
             expanding: 0,
+            direct: 0,
+            held: false,
             next: None,
             checked: Default::default(),
             required: vec![],

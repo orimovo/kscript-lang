@@ -980,6 +980,8 @@ impl Compiler<'_, '_> {
             facts: Facts::new(),
             assigned: vec![],
             expanding: 0,
+            direct: 0,
+            held: false,
             next: None,
             checked: Default::default(),
             required: vec![],
@@ -3177,7 +3179,9 @@ impl Compiler<'_, '_> {
         }));
         let loops = std::mem::take(&mut self.loops);
         let regions = std::mem::take(&mut self.regions);
+        let held = std::mem::take(&mut self.held);
         self.block(stmts)?;
+        self.held = held;
         self.regions = regions;
         self.loops = loops;
         let handler = std::mem::replace(&mut self.handler, outer).unwrap();

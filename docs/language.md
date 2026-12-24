@@ -840,7 +840,7 @@ echo page.open  // false
 | Gives back the receiver's type, on a `var` | Updates it, with the checks of the written assignment: declared types, hidden values, field rules and size limits. A failed update changes nothing |
 | The same, on a `let`, parameter, loop variable, captured binding, type name or the result of a call, as in `xs->push(1)->push(2)` | `KS_IMMUTABLE` |
 | The same, on an item of a declared list, as in `rows[0]->push(1)` for `list<list<int>>` | Updates it. Each key runs once, then the receiver is read, then the arguments run. This works for built-in methods. Assign the result of your own method |
-| The same, in a `match` arm or ternary | `KS_UNUSED_RESULT`. Give the call its own line |
+| The same, in a ternary or in a `match` whose value is used | `KS_UNUSED_RESULT`. Give the call its own line. In a `match` that stands alone, an arm is its own line |
 | Gives a list of other items: `map`, `pluck`, `chunk`, `window`, `zip`, `split`, `flatten` | `KS_UNUSED_RESULT` |
 | On an untyped value, such as parsed JSON or a field of a map literal | `KS_UNUSED_RESULT`. Assign the result, or declare the type |
 | Calls your own method that returns a value and declares no result type | `KS_UNUSED_RESULT` |
@@ -993,7 +993,59 @@ echo label(Lookup.stale(id: 2))
 
 `any` replaces `_` as the catch-all and as the skipped payload field. `_` still works in both places until the libraries have moved. `any =>` starts the catch-all only as an arm of a `match`; in a type position `any` is the untyped type.
 
-There are no guards: an arm is a variant or `any`, so one variant cannot be half covered. The last arm of a closed `match` runs without a test, since earlier arms ruled out every other variant. An arm that is not a literal member (a variable holding one) covers nothing. The check is the same on the VM and the standalone executable because it runs in the compiler. ⚠️ A `match` over an enum that has a catch-all after every variant fails to compile with `KS_UNREACHABLE`; delete it.
+There are no guards: an arm is made of variants or `any`, so one variant cannot be half covered. The last arm of a closed `match` runs without a test, since earlier arms ruled out every other variant. An arm that is not a literal member (a variable holding one) covers nothing. The check is the same on the VM and the standalone executable because it runs in the compiler. ⚠️ A `match` over an enum that has a catch-all after every variant fails to compile with `KS_UNREACHABLE`; delete it.
+
+#### Several values, ranges and blocks in an arm
+
+```kscript
+fn size(count: int): string {
+    let name = match count {
+        0 => "none"
+        1, 2 => "few"
+        3..=9 => "some"
+        any => {
+            let extra = count - 9
+            "many, {extra} over"
+        }
+    }
+    return name
+}
+echo size(2)     // few
+echo size(9)     // some
+echo size(12)    // many, 3 over
+
+fn run(words: list<string>) {
+    var tries = 0
+    for word in words {
+        match word {
+            "stop" => return
+            "help", "?" => echo "usage"
+            any => {
+                tries = tries + 1
+                echo "Unknown {word}, {tries}"
+            }
+        }
+    }
+}
+run(["?", "x", "stop", "y"])
+// usage
+// Unknown x, 1
+```
+
+| Part | Rule |
+| --- | --- |
+| `1, 2 =>` | Any of the values. Also variants, enum members and the structs of a union |
+| `Event.Paid(_), Event.Due(_) =>` | An arm for several variants reads no fields, so each is `_`. A name is `KS_ARGUMENT` |
+| `Cat, Dog =>` | The variable keeps its union type in this arm |
+| `1..5`, `1..=5` | From 1 to 4, and from 1 to 5. The ends are whole numbers. ⚠️ Such an arm used to compare with a list |
+| A range on text | `KS_TYPE`. On an `any` or nullable value, only numbers are in it |
+| `=> { ... }` | A block. Its last line is the value, also when that line is an `if` with an `else` or another `match`. Without a value there: `KS_TYPE` at the last line |
+| `=> { name: value }`, `=> {}` | A map, as elsewhere |
+| A `match` as its own statement | An arm is any statement, and a block needs no value |
+| `return`, `break`, `continue` | Leave the function or the loop. Inside a larger expression, such as `1 + match ...`, they are `KS_RETURN` or `KS_LOOP` |
+| A value or range that earlier arms take, or an empty range | `KS_UNREACHABLE` |
+
+Patterns are tried in order. Tests: `tests/match_arms.rs`.
 
 #### Variants come from construction or `decode`
 

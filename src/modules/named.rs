@@ -371,7 +371,8 @@ impl Walk<'_, '_> {
                 self.expr(a);
                 self.expr(b);
             }
-            E::Interpolate(items) | E::List(items) => {
+            E::Block(body) => self.block(body),
+            E::Interpolate(items) | E::List(items) | E::Several(items) => {
                 for item in items {
                     self.expr(item);
                 }

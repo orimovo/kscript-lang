@@ -79,6 +79,9 @@ pub(super) fn gives_value(body: &[Stmt]) -> bool {
         S::Try(body, catches, last) => {
             gives_value(body) || catches.iter().any(|c| gives_value(&c.body)) || gives_value(last)
         }
+        S::Expr(e) | S::Echo(e) | S::Bind { value: e, .. } | S::Assign { value: e, .. } => {
+            matches::blocks(e).into_iter().any(gives_value)
+        }
         _ => false,
     })
 }
@@ -782,6 +785,9 @@ impl Compiler<'_, '_> {
     }
 
     pub(super) fn expression_statement(&mut self, e: &Expr) -> Result<()> {
+        if matches!(e.kind, E::Match(..)) {
+            return self.matched(e, true).map(drop);
+        }
         // A local function in the arguments has statements of its own.
         let outer = std::mem::replace(&mut self.dropped, drops(e));
         self.expr(e)?;

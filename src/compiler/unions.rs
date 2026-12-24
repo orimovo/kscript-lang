@@ -404,9 +404,9 @@ impl Compiler<'_, '_> {
 
     /// `any` or a struct has no members to select, so an arm naming a struct
     /// would compare the value with its constructor and never run.
-    pub(super) fn refuse_struct_arms(&self, cases: &[(Expr, Expr)]) -> Result<()> {
-        let arm = cases.iter().find(|(p, _)| self.named_struct(p).is_some());
-        arm.map_or(Ok(()), |(pattern, _)| {
+    pub(super) fn refuse_struct_arms(&self, patterns: &[&Expr]) -> Result<()> {
+        let arm = patterns.iter().find(|p| self.named_struct(p).is_some());
+        arm.map_or(Ok(()), |pattern| {
             Err(err(
                 "KS_TYPE",
                 span(pattern),
@@ -442,12 +442,14 @@ impl Compiler<'_, '_> {
         subject: &str,
         slot: usize,
         e: &Expr,
+        mut arms: matches::Arms,
     ) -> Result<String> {
         let E::Match(input, cases, fallback) = &e.kind else {
             unreachable!()
         };
-        let mut arms = vec![];
-        for (pattern, _) in cases {
+        let patterns = matches::patterns(cases);
+        let mut members = vec![];
+        for &pattern in &patterns {
             let fields = &self.cx.program.rules[id].fields;
             let member = match self.cx.id_union(id) {
                 true => dotted(pattern)
@@ -462,36 +464,48 @@ impl Compiler<'_, '_> {
                 }),
             };
             let member = member.map(|(n, k)| (n.clone(), k.clone()));
-            arms.push(member.ok_or_else(|| {
+            members.push(member.ok_or_else(|| {
                 err("KS_TYPE", span(pattern), "Expected a name this union joins")
             })?);
         }
-        let named: Vec<_> = arms
+        let named: Vec<_> = members
             .iter()
-            .zip(cases)
-            .map(|((name, _), (pattern, _))| (Some(name.clone()), span(pattern)))
+            .zip(&patterns)
+            .map(|((name, _), pattern)| (Some(name.clone()), span(pattern)))
             .collect();
-        self.match_coverage(id, subject.ends_with('?'), &named, cases, fallback, e)?;
+        self.match_coverage(id, subject.ends_with('?'), &named, &patterns, fallback, e)?;
         self.forget(slot);
         let is = self.key("#is");
-        let (mut done, mut kinds) = (vec![], vec![]);
-        for (i, ((_, kind), (_, value))) in arms.into_iter().zip(cases).enumerate() {
+        let mut kinds = members.into_iter().map(|(_, kind)| kind);
+        for (i, (pattern, value)) in cases.iter().enumerate() {
+            let count = matches::alternatives(pattern).len();
+            let kinds: Vec<String> = kinds.by_ref().take(count).collect();
             // Every other member is ruled out before a closed match's last arm.
             let last = fallback.is_none() && i + 1 == cases.len();
             let next = (!last).then(|| {
-                let mark = Rule::member_mark(&kind, &self.cx.program.rules).unwrap_or_default();
-                self.emit(Op::Load(slot));
-                self.emit(Op::Int(mark.into()));
-                self.emit(Op::Binary(is));
+                let mut found = vec![];
+                for kind in &kinds {
+                    if !std::ptr::eq(kind, &kinds[0]) {
+                        found.push(self.emit(Op::KeepTrue(0)));
+                    }
+                    let mark = Rule::member_mark(kind, &self.cx.program.rules).unwrap_or_default();
+                    self.emit(Op::Load(slot));
+                    self.emit(Op::Int(mark.into()));
+                    self.emit(Op::Binary(is));
+                }
+                for jump in found {
+                    self.patch(jump);
+                }
                 self.emit(Op::BranchFalse(0))
             });
             let mut scope = HashMap::new();
-            if let E::Name(name) = &input.kind {
+            // An arm for several structs still holds the union.
+            if let (E::Name(name), [kind]) = (&input.kind, kinds.as_slice()) {
                 scope.insert(
                     name.clone(),
                     Binding {
                         slot,
-                        kind,
+                        kind: kind.clone(),
                         mutable: false,
                         model: None,
                         #[cfg(feature = "debug")]
@@ -500,24 +514,16 @@ impl Compiler<'_, '_> {
                 );
             }
             self.scopes.push(scope);
-            kinds.push(self.expr(value)?);
+            self.arm(&mut arms, value)?;
             self.pop_scope();
             if let Some(next) = next {
-                done.push(self.emit(Op::Jump(0)));
+                arms.done.push(self.emit(Op::Jump(0)));
                 self.patch(next);
             }
         }
         if let Some((_, fallback)) = fallback {
-            kinds.push(self.expr(fallback)?);
+            self.arm(&mut arms, fallback)?;
         }
-        for jump in done {
-            self.patch(jump);
-        }
-        self.clear_from(slot);
-        self.live = slot;
-        Ok(match kinds.windows(2).all(|pair| pair[0] == pair[1]) {
-            true => kinds.remove(0),
-            false => "any".into(),
-        })
+        Ok(self.arms_end(arms, slot, true))
     }
 }

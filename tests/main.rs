@@ -91,6 +91,7 @@ mod lsp;
 mod make;
 mod managed_run;
 mod mapping_paths;
+mod match_arms;
 mod match_coverage;
 mod mathlib;
 mod mcp;

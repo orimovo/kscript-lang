@@ -340,7 +340,9 @@ fn enclosing_call<'a>(e: &'a Expr, at: usize) -> Option<&'a E> {
         E::Call(target, args) | E::Method(target, _, args, _) => visit(target)
             .or_else(|| args.iter().find_map(arg))
             .or(Some(&e.kind)),
-        E::List(items) | E::Interpolate(items) => items.iter().find_map(visit),
+        E::List(items) | E::Interpolate(items) | E::Several(items) => {
+            items.iter().find_map(visit)
+        }
         E::Map(items, _) => items.iter().find_map(|(_, item)| visit(item)),
         E::Throw(Some(item)) | E::Unary(_, item) | E::Property(item, ..) | E::Parallel(item) => {
             visit(item)
@@ -355,6 +357,19 @@ fn enclosing_call<'a>(e: &'a Expr, at: usize) -> Option<&'a E> {
             .or_else(|| fallback.as_ref().and_then(|(_, fallback)| visit(fallback))),
         E::Binary(left, _, right) | E::Index(left, right) => visit(left).or_else(|| visit(right)),
         E::Ternary(test, yes, no) => visit(test).or_else(|| visit(yes)).or_else(|| visit(no)),
+        _ => None,
+    }
+}
+
+/// The block of a `match` arm that `contains` the caret.
+fn arm_body<'a>(e: &'a Expr, contains: &impl Fn(&[Stmt]) -> bool) -> Option<&'a [Stmt]> {
+    match &e.kind {
+        E::Match(_, cases, fallback) => cases
+            .iter()
+            .map(|(_, value)| value)
+            .chain(fallback.iter().map(|(_, value)| &**value))
+            .find_map(|value| arm_body(value, contains)),
+        E::Block(body) if contains(body) => Some(body),
         _ => None,
     }
 }
@@ -642,6 +657,15 @@ fn site_at<'a>(
                     bindings.insert(value, Binding::Typed("any", false));
                 }
                 &l.body
+            }
+            S::Bind { value, .. }
+            | S::Assign { value, .. }
+            | S::Expr(value)
+            | S::Echo(value)
+            | S::Return(Some(value))
+                if arm_body(value, &contains).is_some() =>
+            {
+                arm_body(value, &contains)?
             }
             _ => {
                 let call = match current {
