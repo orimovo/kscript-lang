@@ -180,7 +180,39 @@ For a redirect to another site, use `routes.external("https://...")`. List that 
 
 ## Errors
 
-`throw NotFound "..."` answers 404, `Forbidden` 403 and `Validation` 422. Any other error answers 500 with an empty body. The message is never sent to the client.
+Throw anywhere in a handler or a guard. The type of the error decides the status.
+
+| Thrown | Status |
+| --- | --- |
+| `BadRequest` | 400 |
+| `Unauthorized` | 401 |
+| `Forbidden` | 403 |
+| `NotFound` | 404 |
+| `Conflict` | 409 |
+| `Validation` | 422 |
+| `TooManyRequests` | 429 |
+| `Unavailable`, also when a database does not answer | 503 |
+| `error Name(status: 409)` of your own | [What it says](errors.md#tell-a-visitor-of-a-site) |
+| Anything else | 500 |
+
+```kscript
+import "kscript/routes" as routes
+
+error SeatTaken(status: 409, exposed)
+
+fn slow(): bool => throw TooManyRequests "One a minute" { retryAfter: 1m }
+fn book(seat: int): string {
+    if seat == 7 => throw SeatTaken "That seat is taken"
+    return "Booked"
+}
+
+routes {
+    post("/seats/:seat", book)
+    post("/late/:seat", book)->use(slow)
+}
+```
+
+`/seats/7` answers 409 with `That seat is taken`, because its declaration says `exposed`. `/late/7` answers 429 with `Retry-After: 60`, and nobody sees `One a minute`: the message of an error that is not `exposed` never leaves the server.
 
 `web.refuse("title", "That title is taken")` ends a handler with 422 and names the field. The client gets your words in the JSON, or the person gets [the form back](web.md#show-a-refused-form-again).
 
@@ -225,7 +257,7 @@ routes {
 | --- | --- |
 | The email is taken and the team is missing | 422 with both, or the page of [`->refused(page)`](web.md#show-a-refused-form-again) |
 | The budget is spent | 429, and the handler does not run |
-| The database does not answer | 500 without a body |
+| The database does not answer | 503 without a body |
 
 ⚠️ Count each address and everyone together, as here. A guest can have many addresses. While the second limit is spent, nobody can send the form, so set it well above a busy minute.
 

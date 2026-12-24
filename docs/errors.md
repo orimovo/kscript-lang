@@ -72,6 +72,30 @@ try {
 
 Use `export error Name { ... }` to share it, and `catch lib.Name` in the importing file. The full rules are in [typed payloads](language.md#typed-payloads).
 
+## Tell a visitor of a site
+
+Name the HTTP status in the declaration. Without it an error of your own answers 500 with no detail.
+
+```text
+error SeatTaken(status: 409, exposed)
+error OutOfStock(status: http.conflict, exposed) { sku: string, left: int }
+error PaymentDown(status: 503) { provider: string, retryAfter: duration }
+```
+
+| Part | Meaning |
+| --- | --- |
+| `status: 409` | The status of a request that ends with this error, 400 to 599. A number or a constant. Not 500, which every unknown error has, and not 405 |
+| `exposed` | The visitor also gets the message and the fields. Leave it out and only the status goes out |
+| `retryAfter` | A field of this name also goes out as `Retry-After`, in whole seconds. It is a `duration` or an `int` |
+
+`throw OutOfStock "Only 2 left" { sku: "A1", left: 2 }` then answers 409:
+
+```json
+{"error": "OutOfStock", "message": "Only 2 left", "data": {"left": 2, "sku": "A1"}}
+```
+
+A browser gets the message as plain text. A `hidden` field stays out in both, and outside a request the status does nothing. See [HTTP errors](http.md#errors) for the names that have a status already.
+
 ## Put the handler on a function
 
 ```kscript

@@ -73,7 +73,11 @@ fn a_wrong_status_is_refused_where_it_stands() {
 fn a_sent_field_says_all_that_it_can_hold() {
     let head = "struct Open { rest: map }\nerror Bad(status: 409, exposed) ";
     for kind in ["any", "map", "list", "list<map>", "Open", "hidden map"] {
-        rejects(&format!("{head}{{ id: int, x: {kind} }}\n"), "KS_EXPOSE", kind);
+        rejects(
+            &format!("{head}{{ id: int, x: {kind} }}\n"),
+            "KS_EXPOSE",
+            kind,
+        );
     }
     // Not sent, so it may hold anything.
     Program::new("error Bad(status: 409) { x: any, y: map }\necho 1").prints("1");
@@ -233,7 +237,10 @@ fn at(url: string): string => routes(url, sent: {{name: "a"}}) {{
 for name in ["none", "late", "bare", "form", "id/x", "nope", "group"] {{ echo at("/" + name) }}
 "##
         );
-        let source = source.replace("fn page(form: routes.Form): view.Html => \"x\"->rendered()\n", "");
+        let source = source.replace(
+            "fn page(form: routes.Form): view.Html => \"x\"->rendered()\n",
+            "",
+        );
         let closed = r#"fail Closed {"exposed":false,"status":503}"#;
         assert_eq!(
             project().lines(&source),

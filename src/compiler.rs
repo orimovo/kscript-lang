@@ -13,10 +13,11 @@ use std::collections::{BTreeMap, BTreeSet};
 type Result<T> = std::result::Result<T, Value>;
 type Span = (usize, usize);
 mod add_ons;
-mod arguments;
 mod answers;
+mod arguments;
 mod asks;
 mod derived;
+mod empties;
 #[cfg(feature = "docs")]
 pub(crate) use add_ons::describe as describe_add_on;
 pub(crate) use add_ons::{Fits, list as list_add_ons};
@@ -1065,33 +1066,47 @@ impl<'a> Context<'a> {
         default: &Expr,
         expected: &str,
     ) -> Result<std::result::Result<Val, String>> {
-        Ok(
-            if let Some(index) = self.exported_constant(owner, default) {
-                let constant = &self.constant_values[index];
-                let value = constant.value.clone();
-                if text_native(&constant.kind) {
-                    value.coerce(&constant.kind)
-                } else {
-                    Ok(value)
-                }
-            } else if let E::Name(member) = &default.kind
-                && rule_id(expected).is_some_and(|id| {
-                    self.program.rules[id]
-                        .variants
-                        .binary_search(member)
-                        .is_ok()
-                })
-            {
-                Ok(Val::Str(member.as_str().into()))
-            } else if let E::Property(_, member, _, _) = &default.kind
-                && self.enum_member(owner, default)?.is_some()
-            {
-                Ok(Val::Str(member.as_str().into()))
+        Ok(if let Some(value) = empties::empty(default) {
+            self.empty_default(value, expected)
+        } else if let Some(index) = self.exported_constant(owner, default) {
+            let constant = &self.constant_values[index];
+            let value = constant.value.clone();
+            if text_native(&constant.kind) {
+                value.coerce(&constant.kind)
             } else {
-                rule_literal(default, &self.blocks[owner])
-                    .ok_or_else(|| err("KS_DEFAULT", span(default), "Expected a literal default"))?
-            },
-        )
+                Ok(value)
+            }
+        } else if let E::Name(member) = &default.kind
+            && rule_id(expected).is_some_and(|id| {
+                self.program.rules[id]
+                    .variants
+                    .binary_search(member)
+                    .is_ok()
+            })
+        {
+            Ok(Val::Str(member.as_str().into()))
+        } else if let E::Property(_, member, _, _) = &default.kind
+            && self.enum_member(owner, default)?.is_some()
+        {
+            Ok(Val::Str(member.as_str().into()))
+        } else {
+            rule_literal(default, &self.blocks[owner])
+                .ok_or_else(|| err("KS_DEFAULT", span(default), "Expected a literal default"))?
+        })
+    }
+    fn check_default(&self, owner: usize, default: &Expr, expected: &str) -> Result<()> {
+        self.default_value(owner, default, expected)?
+            .and_then(|v| match rule_id(expected) {
+                Some(id) => self.program.rules[id].check(
+                    v,
+                    expected.ends_with('?'),
+                    false,
+                    &self.program.rules,
+                ),
+                None => v.coerce(expected),
+            })
+            .map_err(|code| err(&code, span(default), "Invalid default"))?;
+        Ok(())
     }
     // Composed interfaces may give one field several defaults. One that
     // composes another overrides it. The rest must agree.
@@ -1697,18 +1712,7 @@ impl<'a> Context<'a> {
                     // The literal is checked as the value under the cover.
                     let expected = expected.strip_prefix("hidden ").unwrap_or(&expected);
                     let expected = expected.to_owned();
-                    let literal = self.default_value(owner, default, &expected)?;
-                    literal
-                        .and_then(|v| match rule_id(&expected) {
-                            Some(id) => self.program.rules[id].check(
-                                v,
-                                expected.ends_with('?'),
-                                false,
-                                &self.program.rules,
-                            ),
-                            None => v.coerce(&expected),
-                        })
-                        .map_err(|code| err(&code, span(default), "Invalid default"))?;
+                    self.check_default(owner, default, &expected)?;
                 }
             }
         }
@@ -5228,6 +5232,15 @@ impl Compiler<'_, '_> {
         self.bind_call(owner, id, args, None)
     }
     pub(super) fn default_argument(&mut self, owner: usize, written: &str, d: &Expr) -> Result<()> {
+        if let Some(value) = empties::empty(d) {
+            // Its place is in a literal of the caller, so nothing looks it up.
+            let (op, kind) = match value {
+                Val::List(_) => (Op::List(0), "any[]"),
+                _ => (Op::Map(0), "map"),
+            };
+            self.emit(op);
+            return self.cast(kind, &self.cx.resolve(owner, written), None);
+        }
         // The declaration was checked in its own file. Instructions
         // inserted here belong to the caller's whole call expression.
         // Lower a checked enum member as text so a caller's local

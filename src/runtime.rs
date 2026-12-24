@@ -847,14 +847,21 @@ fn answer(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
         return Val::Map(failure.with_mark(id as u32 + 2));
     }
     let id = failure.mark().checked_sub(2);
-    let rule = id.and_then(|id| rules.get(id as usize)).filter(|r| r.base == "map");
+    let rule = id
+        .and_then(|id| rules.get(id as usize))
+        .filter(|r| r.base == "map");
     let answer = rule.and_then(|rule| {
-        let fields = [("status", Val::Int(rule.min?)), ("exposed", Val::Bool(rule.one_of))];
+        let fields = [
+            ("status", Val::Int(rule.min?)),
+            ("exposed", Val::Bool(rule.one_of)),
+        ];
         Some(Val::Map(Shared::new(ordered(
             fields.map(|(key, value)| (key.to_owned(), value)),
         ))))
     });
-    failure.make_mut().insert("#answer".into(), answer.unwrap_or(Val::Null));
+    failure
+        .make_mut()
+        .insert("#answer".into(), answer.unwrap_or(Val::Null));
     Val::Map(failure)
 }
 

@@ -7,9 +7,11 @@ use super::{Expr, Parser, Result, diagnostic_at};
 pub(super) fn answer(p: &mut Parser<'_>) -> Result<(Vec<Expr>, bool)> {
     let open = p.peek();
     let (mut status, mut exposed) = (vec![], false);
-    if !p.take("(") {
+    if p.text() != "(" {
         return Ok((status, exposed));
     }
+    p.tokens[p.at].left = true;
+    p.bump();
     while !matches!(p.text(), ")" | "") {
         let word = p.peek();
         let fail = |code, text| Err(diagnostic_at(code, text, word.start, word.end));

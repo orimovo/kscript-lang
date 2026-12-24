@@ -1053,7 +1053,9 @@ fn declared_names(
         && matches!(head[..open], [.., "error", name] if name.starts_with(char::is_alphabetic))
     {
         let left = [("status", ": "), ("exposed", "")];
-        let left = left.into_iter().filter(|(word, _)| !head[open..].contains(word));
+        let left = left
+            .into_iter()
+            .filter(|(word, _)| !head[open..].contains(word));
         return Some(left.map(|(word, after)| (word.to_owned(), after)).collect());
     }
     let want = match head {

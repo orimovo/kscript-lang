@@ -163,7 +163,11 @@ impl Compiler<'_, '_> {
         let Some(&id) = first.implicit_name().and_then(|name| types.get(name)) else {
             return Ok(());
         };
-        if !self.cx.model_exposed(id).is_some_and(|(_, exposed)| exposed) {
+        if !self
+            .cx
+            .model_exposed(id)
+            .is_some_and(|(_, exposed)| exposed)
+        {
             return Ok(());
         }
         for part in self.cx.traits(id, at)? {
@@ -222,7 +226,9 @@ impl Compiler<'_, '_> {
     pub(super) fn renderable(&self, actual: &str, at: Span) -> Result<()> {
         let item = actual.trim_end_matches('?').trim_end_matches("[]");
         if rule_id(item).is_some_and(|id| self.cx.unexposed(id).is_some()) {
-            return self.cx.visible(item, at, &mut HashSet::new(), &mut Skipped::new());
+            return self
+                .cx
+                .visible(item, at, &mut HashSet::new(), &mut Skipped::new());
         }
         Ok(())
     }
@@ -402,8 +408,7 @@ impl Context<'_> {
     /// The model behind `#id` of a library that opted in, and its mark.
     fn model_exposed(&self, id: usize) -> Option<(&str, bool)> {
         let name = self.declarations.get(id)?.name.as_str();
-        let module =
-            (0..self.type_ids.len()).find(|&m| self.type_ids[m].get(name) == Some(&id))?;
+        let module = (0..self.type_ids.len()).find(|&m| self.type_ids[m].get(name) == Some(&id))?;
         let module = &self.modules[module];
         let (alias, args, _) = declared(module, name)?;
         let library = &self.modules[*module.imports.get(alias)?];

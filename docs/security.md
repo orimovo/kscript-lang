@@ -658,6 +658,21 @@ Regressions: [`tests/model_records.rs`](../tests/model_records.rs) and [`tests/m
 
 `catch Name as e` for an `error Name { ... }` checks the caught failure against the declaration before it types `e`, so a map that only claims `type: "Name"` (built apart from a throw, decoded from JSON or thrown by another module with the same name) cannot give a handler a field of the wrong type. A mismatch is fatal (`KS_TYPE` or `KS_FIELD`) and no handler runs. A bare `throw` in that handler rethrows the checked copy, so undeclared keys of a forged map do not reach an outer untyped `catch`. A private error is not nameable from another module. A tagged enum in a payload is rejected unless it was constructed or decoded, and a payload's own fields never appear in a diagnostic. Its `message` does in [one case](#the-message-of-an-uncaught-throw). Do not use an error's payload as proof of identity: the `type` is only a name.
 
+## Errors that a visitor may read
+
+`error Name(status: 409, exposed)` is the only way an error's message or fields reach a visitor. [How to write one](errors.md#tell-a-visitor-of-a-site).
+
+| Guard | Effect |
+| --- | --- |
+| Nothing by default | An error without `exposed` sends its status alone, also when the library gave it one, such as `NotFound` |
+| The mark is on the value | `throw Name` puts it on the checked failure. No source can write it, and any change to the value removes it |
+| A forged failure | The compiler replaces the entry `#answer` before the library sees it, so a parsed document that claims a status or `exposed` gets a bare 500 |
+| Fields | `KS_EXPOSE` refuses a field that may hold anything. `hidden` fields and the `cause` stay out. The name of the error is sent |
+| ⚠️ The message | It is text that you write. An error that puts a caught message into an `exposed` one sends it |
+| A guard that throws | The handler and the later guards do not run |
+
+Regressions: [`tests/error_status.rs`](../tests/error_status.rs) and `tests/error_answers.py` in kscript-libraries, with real requests.
+
 ## HTML from `view` declarations
 
 With a [typed view library](language.md#typed-views), `view.Html` is a sealed string. It comes from the library's own functions, or from the compiler joining a fence's literal markup with escaped slots. No source can spell that compiler step, and slot expressions have no extra privilege: a raw `string` is always escaped, and returning one as `Html` is `KS_SEALED`.

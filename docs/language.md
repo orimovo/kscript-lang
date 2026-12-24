@@ -1211,6 +1211,8 @@ The output is `ab after 3: Issue missing`, then `cd`.
 | Rule | Detail |
 | --- | --- |
 | Declaring | Top level only, `export error Name { ... }` to share. Names start with a capital. `type`, `message` and `cause` are reserved fields (`KS_DUPLICATE`), as are the names `Type` and `Validation`, which the runtime throws itself. At most 16 fields |
+| Status | `error Name(status: 409, exposed) { ... }`, with the braces only if there are fields. A number or a constant such as `http.conflict`, from 400 to 599 except 405 and 500 (`KS_REFINEMENT`, or `KS_CONST` for a computed one). `exposed` without a status is `KS_MISSING`. With `exposed` a field that may hold anything is `KS_EXPOSE`, by the rule of [exposed models](#exposed-models). `retryAfter` is a `duration` or an `int` (`KS_TYPE`). [What a visitor gets](errors.md#tell-a-visitor-of-a-site) |
+| Who has the status | The value that `throw Name` made, also after a `catch` that throws it on, from `parallel` or from an add-on. A copy with a changed entry, a parsed document and a map that only claims the `type` have none |
 | Throwing | A missing field is `KS_FIELD`, an undeclared field is `KS_FIELD` at its name, a wrong type is `KS_TYPE`, a broken refinement is `KS_REFINEMENT`. A literal that fails is reported at the throw. Throws of undeclared names stay as before |
 | Catching | `catch Name as e` and `catch Name =>` check the failure against the declaration, then type `e` and `err`. `catch A \| B` and a lowercase name bind an untyped map as before. `cause` keeps the original failure, a bare `throw` in a typed handler rethrows the checked copy (declared fields only) and `finally` runs once |
 | Other modules | Write `lib.NotFound` in `throw` and `catch` for an exported error. A private or unknown one is `KS_TYPE` (Unknown or private type), as for a type. The failure's `type` stays `NotFound` |
@@ -1535,6 +1537,31 @@ let literal: Vehicle = {name: "cart", wheels: 1}
 echo van->describe()
 echo literal->describe()
 ```
+
+### Lists and maps that start empty
+
+```kscript
+struct Board {
+    title: string
+    todos: list<string> = []
+    settings: map = {}
+}
+fn names(only: list<string> = []): int => only.length
+
+echo Board(title: "Home")->toJson()
+echo names()
+```
+
+This prints `{"settings":{},"title":"Home","todos":[]}` and `0`. Each value has a list of its own.
+
+| Rule | Detail |
+| --- | --- |
+| Where | A field of a struct or a component, and a parameter of a function, also an optional or hidden one |
+| `[]` for a map, `{}` for a list or a struct | `KS_TYPE` |
+| A default with content, `[1]` or `{a: 1}` | `KS_DEFAULT`, as before. Give it where the value is made |
+| A column of a model, an argument of an add-on, a query value of a route | Not taken |
+
+Check: `cargo test --locked --test it empty_defaults::`.
 
 ### Declared fields only
 
@@ -1880,7 +1907,7 @@ For a selection block such as [routes](packages.md#text-routes), the library als
 
 The compiler calls each child in order and tests its returned state with `matches`. On the first match it executes that handler body and passes its return value to `handle`. A handler's `return` leaves only that handler. Later children and their arguments are skipped. If no child matches, `finish` receives the last state. Handlers can use enclosing locals. The compiler emits direct calls and branches for both backends. See [the scoped call tests](../tests/typed_blocks.rs).
 
-A selection library can also export `fail(self: S, err: map): R`, with the same `R` as `handle`. A catchable failure that escapes the selected handler then goes to `fail` instead of leaving the block. `err` is the value `catch as err` would bind, so `?? throw NotFound "No book"` reaches `fail` with `err.type == "NotFound"`. A `catch` inside the handler runs first. [Fatal failures](#fatal-failures) never reach `fail`, and a failure raised by `fail` itself leaves the block. A wrong signature reports `KS_SIGNATURE` at the first handler. The `fail` tests in [typed blocks](../tests/typed_blocks.rs) cover both backends. This is the F9 experiment of elegant blocks.
+A selection library can also export `fail(self: S, err: map): R`, with the same `R` as `handle`. A catchable failure that escapes the selected handler then goes to `fail` instead of leaving the block. `err` is the value `catch as err` would bind, so `?? throw NotFound "No book"` reaches `fail` with `err.type == "NotFound"`. The compiler also sets its entry `#answer`: `{status, exposed}` of a [declared error](#typed-payloads) that names a status, and `null` for anything else, whatever the failure claimed. A guard of `->use`, `->can` or a group that throws goes to `fail` in the same way, and neither the handler nor a later guard runs. A `catch` inside the handler runs first. [Fatal failures](#fatal-failures) never reach `fail`, and a failure raised by `fail` itself leaves the block. A wrong signature reports `KS_SIGNATURE` at the first handler. The `fail` tests in [typed blocks](../tests/typed_blocks.rs) cover both backends. This is the F9 experiment of elegant blocks.
 
 ### Library-defined contracts
 

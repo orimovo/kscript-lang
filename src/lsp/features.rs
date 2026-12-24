@@ -709,8 +709,9 @@ pub(super) fn contextual_keyword(tokens: &[(usize, &str)], at: usize) -> bool {
         "strict" => near(1) == "{" && near(-2) == "for",
         "reads" => near(-2) == ")" && near(-1) == "->" && near(1) == "(",
         "error" => word(near(1)) && matches!(near(2), "{" | "("),
-        "status" | "exposed" => (3..=8)
-            .any(|n| near(-n) == "error" && word(near(1 - n)) && near(2 - n) == "("),
+        "status" | "exposed" => {
+            (3..=8).any(|n| near(-n) == "error" && word(near(1 - n)) && near(2 - n) == "(")
+        }
         "private" => near(-1) == ":" && word(near(1)),
         "set" => near(-1) == "private",
         "can" => near(-1) == "->" && near(1) == "(",

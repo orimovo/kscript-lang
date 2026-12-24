@@ -723,6 +723,11 @@ impl Compiler<'_, '_> {
         };
         let value = match default {
             Some(arg) if nullable && matches!(arg.value.kind, E::Null) => arg.value.clone(),
+            // A component keeps a list or a map. A column of a model does not.
+            Some(arg) if self.exported(owner, "member") && empties::empty(&arg.value).is_some() => {
+                self.cx.check_default(self.module, &arg.value, &resolved)?;
+                arg.value.clone()
+            }
             Some(arg) => {
                 self.cx
                     .check_constant(self.module, Some(plain), &arg.value)?;
@@ -730,6 +735,13 @@ impl Compiler<'_, '_> {
             }
             None => composed.unwrap_or_else(|| expr(E::Null)),
         };
+        if empties::empty(&value).is_some() && !self.exported(owner, "member") {
+            let text = format!(
+                "A column cannot start with an empty list or map: {}",
+                child.name
+            );
+            return Err(err("KS_CONST", self.at, &text));
+        }
         let refinement = match rule_id(&resolved) {
             // An inline field rule is named `Struct.field`, never its rule ID.
             Some(id) if self.cx.declarations[id].name.contains('#') => {

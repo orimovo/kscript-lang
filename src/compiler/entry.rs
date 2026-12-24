@@ -77,7 +77,8 @@ impl Compiler<'_, '_> {
             let mut flags = p.group.map_or(0, |g| (g as i64 + 1) * words::GROUP);
             if let Some(default) = &p.default {
                 flags |= words::DEFAULT;
-                if !is_hidden(&ty)
+                if empties::empty(default).is_none()
+                    && !is_hidden(&ty)
                     && id.is_none_or(|id| !self.cx.program.rules[id].hidden)
                     && let Ok(value) = self.cx.default_value(self.module, default, open)?
                 {
