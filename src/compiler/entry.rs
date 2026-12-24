@@ -137,19 +137,21 @@ impl Compiled {
     }
 
     /// The diagnostic for whoever ran the program, which also has what an
-    /// uncaught exception says and what called the function that threw it.
+    /// uncaught exception says and what called the function that failed.
     pub fn report(&self, mut fault: Fault) -> Value {
         let message = fault.message.take();
-        let calls: Vec<_> = fault.callers.iter().rev().copied().collect();
+        let calls = fault.callers.iter().rev().copied();
+        let calls: Vec<_> = calls.filter(|&at| !self.implicit(at)).take(16).collect();
         let mut error = self.diagnostic(fault);
-        if let Some(message) = message {
-            error["message"] = json!(message);
-            let calls = calls.into_iter().filter(|&at| !self.implicit(at));
-            let calls = calls.take(16).map(|(body, pc)| {
+        if message.is_some() || !calls.is_empty() {
+            let calls = calls.into_iter().map(|(body, pc)| {
                 let (file, spans) = &self.sources[body];
                 json!({"function":self.called(body),"file":file,"start":spans[pc].0,"end":spans[pc].1})
             });
             error["calls"] = calls.collect();
+        }
+        if let Some(message) = message {
+            error["message"] = json!(message);
         }
         error
     }

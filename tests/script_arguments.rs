@@ -777,6 +777,38 @@ fn best(): int {
 }
 
 #[test]
+fn every_failure_names_what_called_the_function() {
+    let script = Script::new(
+        "import './lib.kscript' as lib
+fn main() {
+    echo share(0)
+}
+fn share(people: int): int {
+    return lib.split(people)
+}
+",
+    );
+    script.write(
+        "lib.kscript",
+        "export fn split(people: int): int {\n    return [12][people + 1]\n}\n",
+    );
+    for ran in [
+        script.cli(&["tool.kscript"]),
+        script.cli(&["run", "tool.kscript"]),
+    ] {
+        let error = ran.diagnostic();
+        assert_ne!(error["code"], "KS_THROW");
+        assert_eq!(lines(&error), [2, 6, 3], "{error}");
+        assert_eq!(error["calls"][0]["function"], "share");
+        assert_eq!(error["calls"][1]["function"], "main");
+    }
+    // A failure that nothing called has nothing to list.
+    let script = Script::new("let people = 0\necho 12 / people\n");
+    let error = script.cli(&["tool.kscript"]).diagnostic();
+    assert!(error.get("calls").is_none(), "{error}");
+}
+
+#[test]
 fn a_passed_on_exception_keeps_its_place() {
     for source in [
         "fn f() {\n    throw Bad \"no\"\n}\ntry { f() } finally { echo 'x' }",

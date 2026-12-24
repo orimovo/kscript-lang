@@ -146,7 +146,8 @@ pub fn render(error: &Value) -> String {
     };
     let code = clean("code");
     // What a script itself says, and which of its words is wrong, comes first.
-    let told = error["reason"].is_string() || error["calls"].is_array();
+    let told = error["reason"].is_string()
+        || &*code == "KS_THROW" && error["message"] != "Execution failed";
     let head = if error["title"].is_string() && !told {
         clean("title")
     } else {
