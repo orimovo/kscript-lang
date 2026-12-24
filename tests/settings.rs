@@ -1355,6 +1355,59 @@ fn a_package_that_reaches_for_the_settings_is_told_to_take_a_value() {
     }
 }
 
+/// The `.env` files are open to a package only for the names that the
+/// application allowed it, and to nobody through another package.
+#[test]
+fn a_package_without_the_delegation_gets_nothing_from_the_files() {
+    let project = Project::new(
+        "undelegated",
+        "import \"acme/other\" as other\necho other.token()",
+    );
+    for name in ["other", "named"] {
+        project.write(
+            &format!("{name}/kscript.json"),
+            &library(&format!("acme/{name}")),
+        );
+        project.write(
+            &format!("{name}/index.kscript"),
+            "export fn token(): string? => hostEnv(\"TOKEN\")",
+        );
+    }
+    project.write(".env", &format!("TOKEN={SECRET}\nPORT=1\n"));
+    let allow = |other: Value| {
+        project.manifest(json!({"dependencies":{
+            "acme/settings":{"path":"settings","host":["settings"]},
+            "acme/named":{"path":"named","host":["env:TOKEN"]},
+            "acme/other":other}}));
+    };
+    for other in [
+        json!({"path":"other"}),
+        json!({"path":"other","host":["clock"]}),
+        json!({"path":"other","host":["env:PORT"]}),
+    ] {
+        // It had the name and a valid lock, and then lost the name.
+        allow(json!({"path":"other","host":["env:TOKEN"]}));
+        assert_eq!(project.runs(&[]), [SECRET]);
+        allow(other.clone());
+        for args in [
+            &["main.kscript"][..],
+            &["main.kscript", "--read-env", "TOKEN"],
+            &["check", "main.kscript", "--json"],
+        ] {
+            project.fails(args);
+        }
+        let refused = project.fails(&["lock", "main.kscript"]);
+        let code = refused["code"].as_str().unwrap();
+        assert!(["KS_GRANT", "KS_CALL"].contains(&code), "{other} {code}");
+    }
+    // The one beside it has the name, and does not hand it on.
+    project.write(
+        "main.kscript",
+        "import \"acme/named\" as named\necho named.token()",
+    );
+    assert_eq!(project.runs(&[]), [SECRET]);
+}
+
 #[test]
 fn a_line_that_cannot_be_read_stops_a_delegated_package() {
     let main = "import \"acme/other\" as other\necho other.token()";
