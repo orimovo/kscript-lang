@@ -97,6 +97,30 @@ class CatalogueTest(unittest.TestCase):
             c.write_pin(TAG, "a" * 64, path)
             self.assertEqual(c.load_pin(path)["tag"], TAG)
 
+    def test_only_a_lost_connection_or_a_server_fault_is_tried_again(self):
+        def tries(*answers):
+            left = list(answers)
+
+            def opener(*_a, **_k):
+                answer = left.pop(0)
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+            with mock.patch.object(c.time, "sleep"):
+                try:
+                    got = c.download(TAG, c.CATALOG, opener)
+                except (OSError, ValueError) as error:
+                    got = type(error)
+            return got, len(answers) - len(left)
+
+        def status(code):
+            return c.urllib.error.HTTPError("https://github.com/x", code, "", {}, None)
+        lost, good = ConnectionResetError(), Response(b"x")
+        self.assertEqual(tries(lost, status(502), good), (b"x", 3))
+        self.assertEqual(tries(lost, lost, lost, good), (ConnectionResetError, 3))
+        self.assertEqual(tries(status(404), good), (c.urllib.error.HTTPError, 1))
+        self.assertEqual(tries(Response(b"x", "http://evil"), good), (ValueError, 1))
+
     def test_fetch_refuses_redirects_off_https_and_oversized_files(self):
         pin, files = release()
         with self.assertRaises(ValueError):
