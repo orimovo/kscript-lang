@@ -2,10 +2,10 @@
 
 Unreleased. Native KScript has no users outside this organisation, so nothing keeps an earlier native version working. The move from C# KScript, every check and going back to an earlier installed version are unchanged.
 
-| Production CLI, measured by CI | `87fce4ec` | `252730f8` | Change |
+| Production CLI, measured by CI | `0ebb4e21` | `f698b4f1` | Change |
 | --- | ---: | ---: | ---: |
-| Linux x86-64 glibc | 2,501,880 | 2,485,424 | −16,456 |
-| Linux x86-64 musl | 2,546,096 | 2,529,648 | −16,448 |
+| Linux x86-64 glibc | 2,521,368 | 2,503,968 | −17,400 |
+| Linux x86-64 musl | 2,565,488 | 2,548,144 | −17,344 |
 
 | Removed | Why nothing needs it |
 | --- | --- |
@@ -36,5 +36,7 @@ Left for later: the `context` hook of a block library has no user, but `feat/typ
 | --- | --- |
 | Each starter (`app`, `--api`, `--fullstack`, `--web`) made with catalogue 476.1 | Passes its own tests. The three web ones start and answer |
 | A component of the real `kscript/component` with and without `kscript/view` | Compiles, and is refused at the markup |
+
+The kill test of the libraries (`tests/queue_insight.py`) once left a job in `ks-lane-imports`, and passed when repeated with the same two commits. A compiler without this change (`c174bb95`) failed the same way.
 
 Not done: an independent security review. [OLD-1](../SCRATCHPAD.md) says what to look at.
