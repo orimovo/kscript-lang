@@ -130,7 +130,7 @@ impl Pass<'_> {
                 LocalField(s, k, false) if matches!(key(k), "name" | "length") => {
                     Value::new(self.get(s)?.constant()?.field(key(k)).ok()?)
                 }
-                Binary(k) if matches!(key(k), "==" | "!=" | "===" | "!==") => {
+                Binary(k) | Compare(k) if matches!(key(k), "==" | "!=" | "===" | "!==") => {
                     let rhs = pop!().constant()?;
                     let lhs = pop!().constant()?;
                     if !matches!((&lhs, &rhs), (Val::Str(_), Val::Str(_))) {

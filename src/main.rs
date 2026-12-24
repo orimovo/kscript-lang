@@ -10,6 +10,7 @@ mod backend;
 mod catalogue;
 #[cfg(feature = "ide")]
 mod chrome;
+mod checked;
 mod codec;
 mod codes;
 mod compiler;

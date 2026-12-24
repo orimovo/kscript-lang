@@ -122,6 +122,7 @@ mod sockets;
 mod struct_unions;
 mod stylesheets;
 mod tagged_enums;
+mod test_reports;
 mod test_runner;
 mod typed_blocks;
 mod typed_errors;

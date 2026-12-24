@@ -290,6 +290,13 @@ impl Compiled {
         let (path, spans) = &self.sources[f.body];
         let mut diag = err(&f.code, spans[f.pc], "Execution failed");
         diag["file"] = json!(path);
+        if let Some(sides) = crate::checked::sides()
+            && f.code == "KS_ASSERT"
+        {
+            diag["left"] = json!(sides.left);
+            diag["right"] = json!(sides.right);
+            diag["operator"] = json!(sides.operator);
+        }
         // The receiver was untyped, so only running found the missing method.
         if f.code == "KS_METHOD"
             && let Some(&Op::Method(name, _)) = self
@@ -5103,6 +5110,16 @@ impl Compiler<'_, '_> {
                     return Err(err("KS_ARGUMENT", self.at, "assert expects one condition"));
                 }
                 self.condition(&args[0].value)?;
+                if matches!(args[0].value.kind, E::Binary(..))
+                    && let Some(op) = self.body.ops.last_mut()
+                    && let Op::Binary(k) = *op
+                    && matches!(
+                        &*self.cx.program.strings[k],
+                        "==" | "!=" | "===" | "!==" | "<" | "<=" | ">" | ">="
+                    )
+                {
+                    *op = Op::Compare(k);
+                }
                 self.emit(Op::Assert);
                 return Ok("null".into());
             }

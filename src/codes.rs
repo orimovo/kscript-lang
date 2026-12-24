@@ -119,6 +119,7 @@ fn snippet(out: &mut String, file: &str, at: &Value) {
 /// A path relative to the working directory when it lies beneath it.
 fn shorten(file: &str) -> String {
     std::env::current_dir()
+        .and_then(|cwd| cwd.canonicalize())
         .ok()
         .and_then(|cwd| {
             std::path::Path::new(file)
@@ -168,6 +169,16 @@ pub fn render(error: &Value) -> String {
     if let Some((file, at)) = inner.and_then(place) {
         out.push_str(&format!("  = inside: {at}\n"));
         snippet(&mut out, &file, &error["span"]);
+    }
+    // Other codes name two types in fields of these names.
+    let sides: &[_] = match &*code {
+        "KS_ASSERT" => &[("left: ", "left"), ("right:", "right")],
+        _ => &[],
+    };
+    for (label, key) in sides {
+        if error[key].is_string() {
+            out.push_str(&format!("  = {label} {}\n", clean(key)));
+        }
     }
     for (label, key) in [("note", "message"), ("why", "why"), ("help", "help")] {
         let text = clean(key);

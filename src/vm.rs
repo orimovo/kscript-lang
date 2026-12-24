@@ -38,6 +38,8 @@ pub enum Op {
     Method(usize, usize),
     Unary(usize),
     Binary(usize),
+    /// The comparison directly inside an `assert`, which reports both sides.
+    Compare(usize),
     AddInt,
     SubInt,
     MulInt,
@@ -633,6 +635,10 @@ impl Program {
                 Binary(k) => {
                     let right = pop!();
                     pop!().binary(&strings[k], right)?
+                }
+                Compare(k) => {
+                    let right = pop!();
+                    crate::checked::compare(pop!(), &strings[k], right)?
                 }
                 Handle(k) => Val::Handle((&strings[k]).into()),
                 Refine(k, nullable, choice) => {

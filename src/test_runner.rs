@@ -1,14 +1,66 @@
 //! Test discovery is a developer tool. Discovery and the compiler use the same test suffix.
 use crate::{
-    Result, compiler, modules,
+    Result, codes, compiler, modules,
+    runtime::Output,
     syntax::{E, Expr, S, Stmt},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
 };
+
+/// The most of what a failed case printed that its report keeps.
+const PRINTED: usize = 64 * 1024;
+
+/// What became of one case, and what it printed until then.
+struct Outcome {
+    output: String,
+    failure: Option<Value>,
+}
+
+impl From<Value> for Outcome {
+    fn from(failure: Value) -> Self {
+        Self {
+            output: String::new(),
+            failure: Some(failure),
+        }
+    }
+}
+
+fn execute(graph: &[modules::Module]) -> Outcome {
+    let code = match compiler::compile(graph) {
+        Ok(code) => code,
+        Err(error) => return error.into(),
+    };
+    crate::slots::clear();
+    let mut output = Output::held();
+    let result = code.program.run_to(
+        &mut output,
+        #[cfg(feature = "debug")]
+        None,
+    );
+    Outcome {
+        output: output.text,
+        failure: result.err().map(|fault| code.diagnostic(fault)),
+    }
+}
+
+/// The end of a long text, which is nearest the failure, from the start of a
+/// line if there is one.
+fn end(text: &str) -> &str {
+    let from = text.len().saturating_sub(PRINTED);
+    if from == 0 {
+        return text;
+    }
+    let from = text.ceil_char_boundary(from);
+    let rest = &text[from..];
+    match rest.find('\n') {
+        Some(at) if at + 1 < rest.len() && text.as_bytes()[from - 1] != b'\n' => &rest[at + 1..],
+        _ => rest,
+    }
+}
 
 fn discover(path: &Path, depth: usize, budget: &mut usize, files: &mut Vec<PathBuf>) -> Result<()> {
     let invalid = |_| json!({"code":"KS_TEST_PATH","file":path});
@@ -73,7 +125,7 @@ fn alias(file: &Path) -> String {
 fn examples(
     file: &Path,
     filter: Option<&str>,
-    mut report: impl FnMut(&str, Result<String>),
+    mut report: impl FnMut(&str, Outcome),
 ) -> Result<()> {
     let source = fs::read_to_string(file).map_err(|_| json!({"code":"KS_INPUT"}))?;
     let alias = alias(file);
@@ -102,27 +154,21 @@ fn examples(
         } else {
             &import
         };
-        let outcome = modules::load_beside(file, &format!("{prelude}{}\n", example.body))
+        let mut outcome = modules::load_beside(file, &format!("{prelude}{}\n", example.body))
             .and_then(|graph| {
                 modules::lock_if_present(&graph)?;
-                let code = compiler::compile(&graph)?;
-                crate::slots::clear();
-                code.program.run().map_err(|fault| code.diagnostic(fault))
+                Ok(execute(&graph))
             })
-            .map_err(|mut e| {
-                e["example"] = json!({"file":file,"start":example.start});
-                e
-            });
+            .unwrap_or_else(Outcome::from);
+        if let Some(e) = &mut outcome.failure {
+            e["example"] = json!({"file":file,"start":example.start});
+        }
         report(&name, outcome);
     }
     Ok(())
 }
 
-fn suite(
-    file: &Path,
-    filter: Option<&str>,
-    mut report: impl FnMut(&str, Result<String>),
-) -> Result<()> {
+fn suite(file: &Path, filter: Option<&str>, mut report: impl FnMut(&str, Outcome)) -> Result<()> {
     if !modules::is_test_source(file) {
         return examples(file, filter, report);
     }
@@ -141,11 +187,6 @@ fn suite(
             cases.push((f.name.clone(), stmt.start, stmt.end));
         }
     }
-    let run = |graph: &[modules::Module]| {
-        let code = compiler::compile(graph)?;
-        crate::slots::clear();
-        code.program.run().map_err(|fault| code.diagnostic(fault))
-    };
     if cases.is_empty() {
         if !graph[0].stmts.iter().any(|s| {
             !matches!(
@@ -156,7 +197,7 @@ fn suite(
             return Err(json!({"code":"KS_TEST_EMPTY"}));
         }
         if filter.is_none_or(|name| name == "script") {
-            report("script", run(&graph));
+            report("script", execute(&graph));
         }
     }
     for (name, start, end) in cases {
@@ -178,8 +219,32 @@ fn suite(
             start,
             end,
         });
-        report(&name, run(&graph));
+        report(&name, execute(&graph));
         graph[0].stmts.pop();
+    }
+    Ok(())
+}
+
+/// One case for a person. Everything goes to the same stream, in order.
+fn show(out: &mut impl Write, file: &Path, case: &Value) -> std::io::Result<()> {
+    let clean = crate::terminal::clean;
+    let failed = case["passed"] == false;
+    writeln!(
+        out,
+        "{}  {}  {}",
+        if failed { "FAIL" } else { "PASS" },
+        clean(&file.to_string_lossy()),
+        clean(case["name"].as_str().unwrap_or_default())
+    )?;
+    if failed {
+        if case["outputTruncated"] == true {
+            writeln!(out, "  | …")?;
+        }
+        for line in case["output"].as_str().unwrap_or_default().lines() {
+            let words: Vec<_> = line.split('\t').map(clean).collect();
+            writeln!(out, "  | {}", words.join("\t"))?;
+        }
+        writeln!(out, "{}", codes::render(&case["diagnostic"]))?;
     }
     Ok(())
 }
@@ -204,48 +269,40 @@ pub(crate) fn run(
     }
     let mut broken = false;
     for file in files {
-        let mut report = |name: &str, result: Result<String>| {
+        let mut report = |name: &str, outcome: Outcome| {
             if !human && passed + failed != 0 && write!(out, ",").is_err() {
                 broken = true;
             }
-            let mut case = json!({"file":file,"name":name,"passed":result.is_ok()});
-            match result {
-                Ok(s) => {
-                    passed += 1;
-                    if !s.is_empty() {
-                        case["output"] = json!(s);
+            let Outcome {
+                mut output,
+                failure,
+            } = outcome;
+            let mut case = json!({"file":file,"name":name,"passed":failure.is_none()});
+            match failure {
+                None => passed += 1,
+                Some(mut diagnostic) => {
+                    failed += 1;
+                    codes::enrich(&mut diagnostic);
+                    case["diagnostic"] = diagnostic;
+                    let kept = end(&output);
+                    if kept.len() < output.len() {
+                        output = kept.to_owned();
+                        case["outputTruncated"] = json!(true);
                     }
                 }
-                Err(e) => {
-                    failed += 1;
-                    case["diagnostic"] = e;
-                }
             }
-            if human {
-                let status = if case["passed"] == true {
-                    "PASS"
-                } else {
-                    "FAIL"
-                };
-                if writeln!(
-                    out,
-                    "{status}  {}  {}",
-                    crate::terminal::clean(&file.to_string_lossy()),
-                    crate::terminal::clean(name)
-                )
-                .is_err()
-                {
-                    broken = true
-                }
-                if status == "FAIL" {
-                    crate::terminal::diagnostic(&case["diagnostic"]);
-                }
-            } else if write!(out, "{case}").is_err() {
-                broken = true;
+            if !output.is_empty() {
+                case["output"] = json!(output);
             }
+            let written = if human {
+                show(&mut out, file.strip_prefix(".").unwrap_or(&file), &case)
+            } else {
+                write!(out, "{case}")
+            };
+            broken |= written.is_err();
         };
         if let Err(e) = suite(&file, filter, &mut report) {
-            report("suite", Err(e));
+            report("suite", e.into());
         }
         if broken {
             return Err(json!({"code":"KS_OUTPUT"}));
