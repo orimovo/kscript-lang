@@ -76,6 +76,14 @@ fn known(t: &str) -> bool {
 }
 // Name the core type that replaces a removed alias.
 fn unknown_type(t: &str) -> String {
+    if t.split('.')
+        .next()
+        .unwrap_or(t)
+        .trim_end_matches(['?', '[', ']'])
+        == "Self"
+    {
+        return "Self stands for the model of a self function. Only its parameters and its result, as in Paged<Self>, take it".into();
+    }
     let alias =
         t.split('|').find_map(
             |part| match part.trim_end_matches('?').trim_end_matches("[]") {
@@ -852,7 +860,7 @@ impl<'a> Context<'a> {
             let mut written = vec![];
             instances::written_instances(&module.stmts, &mut written);
             for (spelled, at) in written {
-                cx.intern_spelled(owner, spelled, at)
+                cx.intern_spelled(owner, &spelled, at)
                     .map_err(|e| in_module(module, e))?;
             }
         }
@@ -1682,10 +1690,13 @@ impl<'a> Context<'a> {
                 }
             };
             if let Some(t) = &function.result {
-                if t.trim_end_matches('?') == queries::PARTIAL {
-                    return Err(err("KS_TYPE", at, "Only a parameter is Self.Partial"));
+                if queries::written_form(t) {
+                    let text = "Only a parameter is Self.Partial or Self.Path";
+                    return Err(err("KS_TYPE", at, text));
                 }
-                self_type(t, at)?;
+                if !receiver || queries::holding(t, "map").is_none() {
+                    self_type(t, at)?;
+                }
             }
             let mut parameters = HashSet::new();
             for p in &function.params {
@@ -2358,7 +2369,11 @@ fn compile_with_root(
         } else {
             root(&mut c)
         }
-        .map_err(|e| in_module(&modules[m], e))?;
+        // A mistake in a model may be found from the file that uses it.
+        .map_err(|e| match e.get("file") {
+            Some(_) => e,
+            None => in_module(&modules[m], e),
+        })?;
         #[cfg(feature = "debug")]
         c.pop_scope();
         sources.push((modules[m].path.display().to_string(), c.spans));
@@ -5465,6 +5480,8 @@ impl Compiler<'_, '_> {
                     self.field_words(&arg.value, fields)?
                 } else if p.ty.starts_with("Self.Field") {
                     self.field_word(&arg.value, &expected)?
+                } else if p.ty.starts_with(queries::PATH) {
+                    self.relation_paths(&arg.value, &p.ty, model)?
                 } else if queries::header_form(&p.ty) {
                     self.header_word(&arg.value, &expected)?
                 } else {
@@ -5563,12 +5580,10 @@ impl Compiler<'_, '_> {
             }
             let erased = f.result.as_deref().unwrap_or("any");
             let result = crate::syntax::substitute(g.result.as_deref().unwrap_or("any"), &map);
-            let at = self.at;
-            self.cx.intern_all(owner, &result, at)?;
-            let result = self.bound_type(owner, model, &result)?;
+            let result = self.bound_result(owner, model, &result)?;
             // The body only proved the erased result. Check the value against
             // what the caller will trust.
-            if result != erased {
+            if result != erased && queries::holding(erased, "map").is_none() {
                 let erased = self.bound_type(owner, model, erased)?;
                 if result != erased {
                     self.cast(&erased, &result, None)?;
@@ -5579,10 +5594,24 @@ impl Compiler<'_, '_> {
             return Ok(result);
         }
         let declared = f.result.as_deref().unwrap_or("any");
-        let result = self.bound_type(owner, model, declared)?;
+        let result = self.bound_result(owner, model, declared)?;
         self.check_self_result(model, declared, &result)?;
         self.returned = (self.body.ops.len(), back);
         Ok(result)
+    }
+    // The type a verb returns to its caller, `Paged<Book>` for `Paged<Self>`.
+    fn bound_result(
+        &mut self,
+        owner: usize,
+        model: Option<queries::Model>,
+        ty: &str,
+    ) -> Result<String> {
+        let item = model.map_or("map".into(), |(record, _)| format!("#{record}"));
+        let held = queries::holding(ty, &item);
+        let at = self.at;
+        self.cx
+            .intern_all(owner, held.as_deref().unwrap_or(ty), at)?;
+        self.bound_type(owner, model, ty)
     }
     // A library checks its `Self` result only as a plain map. Check it as the
     // caller's record, which also drops any field the record does not declare.
@@ -5592,8 +5621,14 @@ impl Compiler<'_, '_> {
         declared: &str,
         result: &str,
     ) -> Result<()> {
-        if model.is_some() && matches!(declared.trim_end_matches('?'), "Self" | "Self[]") {
-            let checked = self.own_type(declared);
+        let holds = queries::holding(declared, "map").is_some();
+        if model.is_some() && (holds || matches!(declared.trim_end_matches('?'), "Self" | "Self[]"))
+        {
+            let checked = match (holds, declared.ends_with('?')) {
+                (true, false) => "map".into(),
+                (true, true) => "map?".into(),
+                _ => self.own_type(declared),
+            };
             self.cast(&checked, result, None)?;
             let at = self.body.ops.len() - 1;
             if let (Some((record, _)), Op::Refine(id, null, choice)) = (model, self.body.ops[at]) {
@@ -5601,12 +5636,17 @@ impl Compiler<'_, '_> {
                 if copy != record {
                     let id = match id == record {
                         true => copy,
+                        false if holds => self.cx.returned_instance(id, record, copy),
                         false => self.cx.returned_list(id, copy),
                     };
                     self.body.ops[at] = Op::Refine(id, null, choice);
                 }
             }
-            self.self_checks.push(at);
+            if self.catching {
+                self.catchable(at, result);
+            } else {
+                self.self_checks.push(at);
+            }
         }
         Ok(())
     }

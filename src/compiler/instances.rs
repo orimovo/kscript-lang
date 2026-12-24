@@ -12,6 +12,7 @@
 use super::*;
 use crate::refinement::Rule;
 use crate::syntax::substitute;
+use std::borrow::Cow;
 
 /// Most instances of one declaration.
 const MAX_INSTANCES: usize = 256;
@@ -435,12 +436,12 @@ impl<'a> Context<'a> {
 }
 
 /// Every `Name<..>` type written in a module, with a span to report it at.
-pub(super) fn written_instances<'a>(stmts: &'a [Stmt], found: &mut Vec<(&'a str, Span)>) {
+pub(super) fn written_instances<'a>(stmts: &'a [Stmt], found: &mut Vec<(Cow<'a, str>, Span)>) {
     use crate::naming::{Item, visit};
     let mut at = (0, 0);
-    fn add<'a>(ty: &'a str, at: Span, found: &mut Vec<(&'a str, Span)>) {
+    fn add<'a>(ty: &'a str, at: Span, found: &mut Vec<(Cow<'a, str>, Span)>) {
         for spelled in instance_spellings(ty) {
-            found.push((spelled, at));
+            found.push((spelled.into(), at));
         }
     }
     visit(stmts, &mut |item| match item {
@@ -464,12 +465,18 @@ pub(super) fn written_instances<'a>(stmts: &'a [Stmt], found: &mut Vec<(&'a str,
         Item::Function(f) => function_instances(f, at, found),
         Item::Expr(_) => {}
     });
-    fn function_instances<'a>(f: &'a Function, at: Span, found: &mut Vec<(&'a str, Span)>) {
+    fn function_instances<'a>(f: &'a Function, at: Span, found: &mut Vec<(Cow<'a, str>, Span)>) {
         for p in &f.params {
             add(&p.ty, (p.start, p.end), found);
         }
-        if let Some(result) = &f.result {
-            add(result, at, found);
+        let model = f.params.first().is_some_and(|p| p.name == "self");
+        let Some(result) = &f.result else {
+            return;
+        };
+        // Inside the library `Paged<Self>` holds plain maps.
+        match queries::holding(result, "map").filter(|_| model) {
+            Some(own) => found.push((own.trim_end_matches('?').to_owned().into(), at)),
+            None => add(result, at, found),
         }
     }
 }

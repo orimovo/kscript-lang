@@ -14,6 +14,8 @@ pub(super) enum View {
     Written,
     /// Some of the fields, each as the plain value a query compares.
     Some,
+    /// A generic record that holds this model's, which may lack relations.
+    Returned(usize),
 }
 
 /// A written field of a record.

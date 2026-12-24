@@ -196,7 +196,7 @@ impl Compiler<'_, '_> {
         self.finish_exit(Exit::Return)
     }
     // Turn the check at `at` into one that raises a catchable failure.
-    fn catchable(&mut self, at: usize, expected: &str) {
+    pub(super) fn catchable(&mut self, at: usize, expected: &str) {
         // A list of a declared type is checked through its own synthetic
         // rule, so name that rule.
         let named = match self.body.ops.get(at) {

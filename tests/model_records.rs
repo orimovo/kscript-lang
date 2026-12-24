@@ -35,7 +35,7 @@ orm Trip with [Times] { id: orm.Id }
 fn raw(v: any): any => v
 "#;
 
-struct Project(PathBuf);
+pub(crate) struct Project(pub PathBuf);
 
 impl Drop for Project {
     fn drop(&mut self) {
@@ -44,7 +44,7 @@ impl Drop for Project {
 }
 
 impl Project {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let name = format!(
             "ks-records-{}-{}",
@@ -57,11 +57,11 @@ impl Project {
         Self(root)
     }
 
-    fn put(&self, name: &str, source: &str) {
+    pub(crate) fn put(&self, name: &str, source: &str) {
         fs::write(self.0.join(name), source).unwrap();
     }
 
-    fn invoke(&self, args: &[&str]) -> (Option<i32>, Value) {
+    pub(crate) fn invoke(&self, args: &[&str]) -> (Option<i32>, Value) {
         let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
             .current_dir(&self.0)
             .env_remove("KSCRIPT_ENV")
@@ -72,14 +72,14 @@ impl Project {
         (output.status.code(), data)
     }
 
-    fn main(&self, body: &str) -> String {
+    pub(crate) fn main(&self, body: &str) -> String {
         let source = format!("import './orm.kscript' as orm\n{body}\n");
         self.put("main.kscript", &source);
         source
     }
 
     /// The VM and a built program print the same lines.
-    fn parity(&self, body: &str, expected: &[&str]) {
+    pub(crate) fn parity(&self, body: &str, expected: &[&str]) {
         self.main(body);
         let text = expected.join("\n");
         let (status, data) = self.invoke(&["run", "main.kscript"]);
@@ -90,7 +90,7 @@ impl Project {
         assert_eq!(output.stdout, format!("{text}\n").as_bytes(), "{body}");
     }
 
-    fn built(&self) -> std::process::Output {
+    pub(crate) fn built(&self) -> std::process::Output {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let next = NEXT.fetch_add(1, Ordering::Relaxed);
         let exe = format!("app{next}{}", std::env::consts::EXE_SUFFIX);
@@ -101,7 +101,7 @@ impl Project {
 
     /// `check` passes, then the call stops with `code` at `offending`, both on
     /// the VM and as a built program.
-    fn stops(&self, body: &str, code: &str, offending: &str) {
+    pub(crate) fn stops(&self, body: &str, code: &str, offending: &str) {
         let source = self.main(body);
         let (status, data) = self.invoke(&["check", "main.kscript"]);
         assert_eq!(status, Some(0), "{body}\n{data}");
@@ -116,7 +116,7 @@ impl Project {
     }
 
     /// `check` refuses `body` with `code` exactly at the last `offending`.
-    fn refused(&self, body: &str, code: &str, offending: &str) -> Value {
+    pub(crate) fn refused(&self, body: &str, code: &str, offending: &str) -> Value {
         let source = self.main(body);
         let (status, mut data) = self.invoke(&["check", "main.kscript"]);
         assert_eq!(status, Some(3), "{body}\n{data}");
