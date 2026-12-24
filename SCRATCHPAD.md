@@ -19,7 +19,7 @@ Observation and reproduction command
 Evidence, remaining checks and next owner
 ```
 
-### OLD-1 · Code for earlier native versions · Review owed
+### OLD-1 · Code for earlier native versions · Reviewed
 
 24 December · Compiler maintainers · `perf/drop-old-version-code`. Files: `src/modules.rs` (`REVIEWED`, `session_policy`, `view_plan`), `src/views.rs`, `src/view_html.rs`.
 
@@ -33,6 +33,12 @@ Evidence, remaining checks and next owner
 | --- | --- |
 | `feat/settings`, `feat/binary-data` | Add a row to `REVIEWED` for each new adapter, in place of the lists that conflict |
 | `feat/typed-forms` | Once it is merged, remove the `context` hook of a block library: only local tests export one |
+
+| Kept on purpose | Why |
+| --- | --- |
+| The row of `kscript/io` 0.1.1 | `orimovo/orimovo` builds its native site with it. Raise that site first |
+
+The review read the three rules above and changed each on purpose: a test now fails for every such change. A project made with 0.16.0 has `kscript/http` 0.3.0-rc.3 and is refused by name until it takes the current one.
 
 Reproduce with `cargo test --locked --all-features --bin kscript -- views:: modules::`.
 

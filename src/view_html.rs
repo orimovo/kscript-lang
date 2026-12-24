@@ -273,7 +273,6 @@ impl Lower<'_> {
                         Site::Number => Markup::Number,
                         Site::Css => Markup::Css,
                         Site::Asset => Markup::Asset,
-                        // `on=` belongs to views kept as source.
                         Site::Rcdata | Site::Attribute(_) | Site::Json => Markup::Attribute,
                     };
                     parts.push(self.markup(kind, value));

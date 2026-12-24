@@ -233,6 +233,34 @@ fn a_fence_only_reaches_a_component_and_is_checked_once() {
     assert_eq!(p.run(&["check", "main.test.kscript"]).0, Some(0));
 }
 
+#[test]
+fn markup_that_nothing_compiles_is_refused_at_its_fence() {
+    let p = Project::new("fence-unread");
+    p.put(
+        "text.kscript",
+        "export fn escapeValue(value: any): string => \"{value}\"\n",
+    );
+    let import = "import './view.kscript' as view\n";
+    for (case, source) in [
+        ("no view library", VIEW.replace(import, "")),
+        (
+            "another library",
+            VIEW.replace("./view.kscript", "./text.kscript"),
+        ),
+        // This name lifts nothing, so no view would exist.
+        (
+            "a lower-case name",
+            VIEW.replace("component Counter", "component counter")
+                .replace("let s: Counter = {count: 1, note: \"x\"}\n", ""),
+        ),
+    ] {
+        let d = p.code(&source);
+        assert_eq!(d["code"], "KS_VIEW", "{case} {d}");
+        let start = d["start"].as_u64().unwrap() as usize;
+        assert!(source[start..].starts_with("```html"), "{case} {d}");
+    }
+}
+
 // A component action is one more way of calling a guarded method.
 #[test]
 fn a_guarded_component_action_is_refused() {

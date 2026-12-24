@@ -626,7 +626,7 @@ Use lower camelCase for bindings, constants, labels, enum values, methods and fu
 | `let`, `var`, `const`, `for` and `catch` bindings, functions, methods, parameters and enum members | Lower camelCase. `_` alone is allowed | `KS_NAMING` warning |
 | Import aliases, map keys, record and interface fields, named arguments, library block hooks, and enum members written entirely in capitals and digits, such as `GET` or `HTTP2` | External spellings keep their form | None |
 
-`kscript check` returns warnings in `diagnostics` with `"severity":"warning"` and exits with 0. A warning never stops `run` or `build`. Only the checked file is linted, never its imports. The editor shows warnings with [kscript/lsp](https://github.com/orimovo/kscript-libraries) 0.3.0 or later.
+`kscript check` returns warnings in `diagnostics` with `"severity":"warning"` and exits with 0. A warning never stops `run` or `build`. Only the checked file is linted, never its imports. The editor shows warnings with [kscript/lsp](https://github.com/orimovo/kscript-libraries).
 
 A known [currency code](../src/syntax.rs) followed by a digit is a money literal, such as `GBP5`. A binding, function, constant, type or import alias with that spelling fails with `KS_DUPLICATE`. Other words of three capitals and a digit, such as `MAX1`, `UTF8`, `ISO8601` and `SHA1`, are ordinary names.
 

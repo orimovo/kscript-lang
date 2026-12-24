@@ -277,6 +277,14 @@ impl Module {
                 .is_some_and(|name| reviewed(name, &self.source, m.get("parts")))
         })
     }
+
+    /// The name of an adapter whose files are not the reviewed ones: another
+    /// version of it, or a changed copy.
+    pub(crate) fn unreviewed(&self) -> Option<&str> {
+        let name = self.package()?;
+        let known = REVIEWED.iter().any(|(package, ..)| *package == name);
+        (known && !self.host_adapter()).then_some(name)
+    }
 }
 
 /// Only the application gives a right, so a library that lacks one is reported
@@ -405,7 +413,7 @@ const REVIEWED: [Adapter; 9] = [
     ("kscript/service", "5ba1af08e1a66169a7018b85107eb9378baa0c70b73c87b8b699eb402ac54f6e", &[
         ("types.kscript", "c0878b349a0c4025197a0a1344dcdb78ae8fd9d3053328c7890d96190ad6024c"),
     ]),
-    // Catalogue 476.1 has 0.1.1, and 542.1 has 0.2.0.
+    // orimovo.co.uk is built with 0.1.1. Catalogue 542.1 has 0.2.0.
     ("kscript/io", "dcc7f7df6518a2bb2eb853d1b62ca09441eeabf8c9c9324f03818c07dfa153a7", &[]),
     ("kscript/io", "94076a7220ef74fc26a48cb7adf5c86eb7f3e37269102b09de94e656331d157a", &[]),
     // 0.1.0-rc.1 has no host operation, so it needs no review.
@@ -420,9 +428,16 @@ const REVIEWED: [Adapter; 9] = [
 /// beside the entry file.
 #[cfg(feature = "host")]
 pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool {
-    REVIEWED.iter().any(|(package, entry, files)| {
-        *package == name && same_files(files, parts) && digest(source) == *entry
-    })
+    entries(name, parts).any(|entry| digest(source) == entry)
+}
+
+/// The digests of the entry files that make a package with these other files
+/// a reviewed adapter.
+#[cfg(feature = "host")]
+fn entries(name: &str, parts: Option<&Value>) -> impl Iterator<Item = &'static str> {
+    let rows = REVIEWED.iter();
+    let rows = rows.filter(move |(package, _, files)| *package == name && same_files(files, parts));
+    rows.map(|(_, entry, _)| *entry)
 }
 
 /// Exactly these files with these digests, and no `parts` at all without one.
@@ -558,33 +573,33 @@ fn an_altered_socket_adapter_is_not_reviewed() {
 
 #[cfg(all(test, feature = "host"))]
 #[test]
-fn the_files_of_an_adapter_are_reviewed_together() {
-    let of = |package: &str| {
-        let mut all = REVIEWED.iter().filter(|(name, ..)| *name == package);
-        all.next().unwrap().2
-    };
-    let files = of("kscript/http");
-    let mut whole = json!({});
-    for (file, digest) in files {
-        whole[*file] = json!(digest);
+fn an_adapter_passes_only_with_exactly_the_files_of_its_row() {
+    for (package, entry, files) in REVIEWED {
+        let found = |name: &str, parts: Option<&Value>| entries(name, parts).any(|e| e == entry);
+        let refused = |parts: &Value| assert!(!found(package, Some(parts)), "{package} {parts}");
+        let mut whole = json!({});
+        for (file, digest) in files {
+            whole[*file] = json!(digest);
+        }
+        let own = (!files.is_empty()).then_some(&whole);
+        assert!(found(package, own), "{package}");
+        assert!(!found("acme/http", own), "{package}");
+        // A changed, missing or further file, each beside the others unchanged.
+        for (file, _) in files {
+            let mut parts = whole.clone();
+            parts[*file] = json!("0".repeat(64));
+            refused(&parts);
+            parts.as_object_mut().unwrap().remove(*file);
+            refused(&parts);
+            assert!(!found(package, None), "{package}");
+        }
+        let mut more = whole.clone();
+        more["more.kscript"] = json!("0".repeat(64));
+        refused(&more);
+        if files.is_empty() {
+            refused(&whole);
+        }
     }
-    assert!(same_files(files, Some(&whole)));
-    assert!(!same_files(files, None));
-    // A changed, missing or further file, each beside the others unchanged.
-    for file in ["status.kscript", "types.kscript"] {
-        let mut parts = whole.clone();
-        parts[file] = json!("0".repeat(64));
-        assert!(!same_files(files, Some(&parts)));
-        parts.as_object_mut().unwrap().remove(file);
-        assert!(!same_files(files, Some(&parts)));
-    }
-    let mut parts = whole.clone();
-    parts["more.kscript"] = json!("0".repeat(64));
-    assert!(!same_files(files, Some(&parts)));
-    // An adapter of one file has no others.
-    let one = of("kscript/net");
-    assert!(same_files(one, None));
-    assert!(!same_files(one, Some(&json!({}))) && !same_files(one, Some(&whole)));
 }
 
 type Result<T> = std::result::Result<T, Value>;

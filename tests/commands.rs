@@ -1407,6 +1407,12 @@ fn global_and_project_subcommands_are_scoped_and_qualified() {
         "kscript/fmt"
     );
     install("alice", "greet", true);
+    // The file name holds the package. Only the editor library's does not.
+    let tools = p.0.join("home/tools");
+    let named = tools.join("greet+alice+tool.json");
+    fs::rename(&named, tools.join("greet.json")).unwrap();
+    assert_eq!(p.invoke(&["greet", "user", "one"], false), "KS_LOCK_DRIFT");
+    fs::rename(tools.join("greet.json"), &named).unwrap();
     install("bob", "greet", false);
     let visible = p.invoke(&["context"], true);
     let list = visible["libraryCommands"].as_array().unwrap();
