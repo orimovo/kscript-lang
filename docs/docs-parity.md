@@ -113,7 +113,7 @@ C# sources: `DocsSite*.cs`, `Html.cs`, `MethodGuides.cs`, `ErrorExamples.cs`.
 | `POST /api/convert` | DocsCommand.cs:651 | — | ➖ n/a. No XML dialect |
 | `GET /api/about` | DocsCommand.cs:636 | — | ⛔ gap. Only for server reuse |
 | Try-it boxes on guide examples | Html.cs `Try` | Same, served mode only | ⛔ gap. Deferred to a follow-up (decided 17 December) |
-| MCP `run_code` | Mcp/DocsTools.cs | `kscript mcp`, a process of its own without grants | ✅ done |
+| MCP `run_code` | Mcp/DocsTools.cs | `kscript mcp`, a process of its own without grants | ✅ done, with less than the old one ([below](#mcp)) |
 
 ## MCP
 
@@ -125,7 +125,7 @@ C# `kscript mcp` tools `search_docs`, `read_doc`, `lookup`, `list_make_commands`
 | `check_code`, `format_code` | A worker process with the project's settings | ✅ done |
 | `list_make_commands` | The templates of `kscript make` | ✅ done |
 | `convert_code` | — | ➖ n/a |
-| `run_code` | A process without grants, with 5 seconds and 64 MB | ✅ done |
+| `run_code` | A process without grants, with 5 seconds and 64 MB. | ✅ a script without grants. ⛔ gap: answers for prompts, a folder to write in and a database in memory, which the old sandbox had |
 
 ## Self-updating docs
 

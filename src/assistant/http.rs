@@ -1,7 +1,7 @@
 //! `kscript mcp --http`: the same server for a client that cannot start a
 //! program. Only a program of this computer that knows the token gets in, and
 //! never a web page: any `Origin` is refused, and so is a foreign `Host`.
-use super::{ROUNDS, Server, Step, answered, internal, sandbox};
+use super::{ROUNDS, Server, Step, internal, sandbox};
 use crate::{Result, catalogue::Catalogue, diagnostic, stdio};
 use serde_json::{Value, json};
 use std::{
@@ -21,6 +21,7 @@ const MAX_HEAD: usize = 16 * 1024;
 const MAX_BODY: usize = stdio::REQUEST_BYTES;
 const MAX_CONNECTIONS: usize = 8;
 const TIMEOUT: Duration = Duration::from_secs(5);
+const PART: usize = 8 * 1024;
 /// How long a refused client may still send, so that it can read why.
 const LINGER: Duration = Duration::from_millis(500);
 /// A client without the header speaks 2025-03-26, by the rules of MCP.
@@ -152,7 +153,7 @@ fn connection(mut stream: TcpStream, gate: &Gate, jobs: &mpsc::Sender<Job>) -> i
     Ok(())
 }
 
-fn respond(stream: &mut TcpStream, status: &str, body: Option<Value>) -> io::Result<()> {
+fn respond(stream: &mut impl Write, status: &str, body: Option<Value>) -> io::Result<()> {
     let body = body.map(|b| b.to_string()).unwrap_or_default();
     let mut head = format!(
         "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\
@@ -168,12 +169,20 @@ fn respond(stream: &mut TcpStream, status: &str, body: Option<Value>) -> io::Res
     if status.starts_with("405") {
         head += "Allow: POST\r\n";
     }
-    stream.write_all(format!("{head}\r\n{body}").as_bytes())?;
+    // A client that reads slowly would keep its place for as long as it likes.
+    let until = Instant::now() + TIMEOUT;
+    for part in format!("{head}\r\n{body}").as_bytes().chunks(PART) {
+        if Instant::now() >= until {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        stream.write_all(part)?;
+    }
     stream.flush()
 }
 
 fn reply(request: Option<Value>, gate: &Gate, jobs: &mpsc::Sender<Job>) -> Value {
     let mut answers = Vec::new();
+    let until = sandbox::until();
     for _ in 0..ROUNDS {
         let (done, turn) = mpsc::channel();
         let job = Job {
@@ -186,10 +195,7 @@ fn reply(request: Option<Value>, gate: &Gate, jobs: &mpsc::Sender<Job>) -> Value
             Some(Turn::Reply(reply)) => return reply,
             Some(Turn::Work(asks, so_far)) => {
                 answers = so_far;
-                for ask in asks {
-                    let value = sandbox::perform(gate.catalogue, gate.project, &ask);
-                    answers.push(answered(ask, value));
-                }
+                sandbox::perform(gate.catalogue, gate.project, asks, until, &mut answers);
             }
             None => break,
         }
@@ -222,11 +228,12 @@ fn request(
         }
     };
     let end = loop {
-        if let Some(end) = data.windows(4).position(|w| w == b"\r\n\r\n") {
-            break end;
-        }
-        if data.len() > MAX_HEAD {
+        let end = data.windows(4).position(|w| w == b"\r\n\r\n");
+        if end.unwrap_or(data.len()) > MAX_HEAD {
             return Ok(Err("431 Request Header Fields Too Large".into()));
+        }
+        if let Some(end) = end {
+            break end;
         }
         more(&mut data)?;
     };
@@ -250,6 +257,10 @@ fn head(head: &[u8], gate: &Gate) -> Asked<usize> {
     const BAD: &str = "400 Bad Request";
     let text = std::str::from_utf8(head).map_err(|_| BAD)?;
     let mut lines = text.split("\r\n");
+    // A bare line feed ends a line for some readers, and could hide an `Origin`.
+    if lines.clone().any(|line| line.contains(['\r', '\n', '\0'])) {
+        return Err(BAD.into());
+    }
     let mut parts = lines.next().ok_or(BAD)?.split(' ');
     let (Some(method), Some(target), Some("HTTP/1.1" | "HTTP/1.0"), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())
@@ -334,4 +345,34 @@ fn same(given: &[u8], token: &[u8]) -> bool {
         differs |= std::hint::black_box(a ^ b);
     }
     differs == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Slow(usize);
+
+    impl Write for Slow {
+        fn write(&mut self, part: &[u8]) -> io::Result<usize> {
+            thread::sleep(Duration::from_millis(100));
+            self.0 += part.len();
+            Ok(part.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_slow_reader_does_not_keep_its_place() {
+        let mut stream = Slow(0);
+        let body = "x".repeat(1024 * 1024);
+        let start = Instant::now();
+        assert!(respond(&mut stream, "200 OK", Some(json!(body))).is_err());
+        assert!(start.elapsed() < 2 * TIMEOUT && stream.0 < body.len());
+        let mut stream = Slow(0);
+        assert!(respond(&mut stream, "200 OK", Some(json!(1))).is_ok());
+    }
 }

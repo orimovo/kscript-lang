@@ -54,11 +54,13 @@ impl Server {
         let handler = Handler::compile(catalogue.package("kscript/mcp")?.1, "reply")
             .map_err(|code| failure(&code))?;
         let library = library::Library::new(catalogue);
+        let made = crate::make::run(&[])?;
         let context = json!({
             "version": env!("CARGO_PKG_VERSION"),
             "catalog": crate::catalog().to_string(),
             "pages": library.pages()?,
-            "make": crate::make::run(&[])?["templates"],
+            "make": made["templates"],
+            "profiles": made["profiles"],
             "project": project,
         });
         let context = stdio::from_json(context).map_err(|code| failure(&code))?;
@@ -139,15 +141,13 @@ impl Server {
 
     fn reply(&self, catalogue: &Catalogue, project: bool, request: Option<Val>) -> Val {
         let mut answers = Vec::new();
+        let until = sandbox::until();
         for _ in 0..ROUNDS {
             let step = self.step(request.as_ref(), &mut answers);
             match self.settle(request.as_ref(), step) {
                 Step::Done(reply) => return reply,
                 Step::Work(asks) => {
-                    for ask in asks {
-                        let value = sandbox::perform(catalogue, project, &ask);
-                        answers.push(answered(ask, value));
-                    }
+                    sandbox::perform(catalogue, project, asks, until, &mut answers);
                 }
             }
         }

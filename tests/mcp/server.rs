@@ -155,7 +155,9 @@ fn opted_in_dev_server_returns_the_describe_catalogue() {
 #[test]
 fn invalid_inputs_do_not_expose_resources_or_interrupt_the_session() {
     let project = Project::declared();
-    let input = r#"bad json
+    // Empty lines are no messages.
+    let input = "\n \r\n".to_owned()
+        + r#"bad json
 null
 {"jsonrpc":"2.0","method":"resources/read","params":{"uri":"file:///secret"}}
 {"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"file:///secret"}}
@@ -164,7 +166,7 @@ null
 {"jsonrpc":"2.0","id":4,"method":"shell"}
 {"jsonrpc":"2.0","id":"🧭","method":"ping"}
 "#;
-    let replies = transcript(project.mcp(Some("local"), &[]), input, 0);
+    let replies = transcript(project.mcp(Some("local"), &[]), &input, 0);
     let codes = replies.iter().map(|r| &r["error"]["code"]);
     assert_eq!(
         json!(codes.collect::<Vec<_>>()),
@@ -214,15 +216,27 @@ fn the_host_answers_docs_asks_from_its_own_list_only() {
     let make = context["make"].as_array().unwrap();
     assert!(make.iter().any(|t| t["type"] == "mail"));
     assert_eq!(context["project"], true);
+    assert!(
+        context["profiles"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("web"))
+    );
 
     let found = server.host(json!({"op":"find","words":["compose"]}));
     let entry = found["value"].as_array().unwrap().iter();
     let entry = entry.clone().find(|e| e["name"] == "kscript/mail.compose");
     assert_eq!(entry.unwrap()["page"], "lib/mail");
-    for name in ["compose", "kscript/mail.compose"] {
+    for name in ["compose", "compose()", "kscript/mail.compose"] {
         let names = server.host(json!({"op":"names","name":name}));
         assert_eq!(names["value"][0]["name"], "kscript/mail.compose");
     }
+    // An arrow asks for a method, never for a function of that name.
+    let methods = server.host(json!({"op":"names","name":"->compose"}));
+    assert_eq!(methods["value"], json!([]));
+    let methods = server.host(json!({"op":"names","name":"->replace"}))["value"].clone();
+    let methods = methods.as_array().unwrap();
+    assert!(!methods.is_empty() && methods.iter().all(|m| m["kind"] == "method"));
     let info = server.host(json!({"op":"describe","library":"kscript/mail"}));
     assert_eq!(
         info["value"]["functions"][0]["parameters"][0]["type"],
@@ -417,6 +431,24 @@ fn code_runs_without_any_grant_and_never_ends_the_server() {
 }
 
 #[test]
+fn one_message_cannot_keep_the_server_busy_for_long() {
+    let project = Project::declared();
+    let mut server = Session::new(project.stand_in(&[]));
+    let asks = (0..6)
+        .map(|i| json!({"op":"run","code":format!("while true {{}} // {i}")}))
+        .collect::<Vec<_>>();
+    let reply = server.ask(
+        "tools/call",
+        json!({"name":"ask","arguments":{"asks":asks}}),
+    );
+    let answers = &reply["result"]["structuredContent"]["answers"];
+    assert_eq!(answers[0]["value"]["diagnostic"]["code"], "KS_TIMEOUT");
+    // The last ones never started.
+    assert_eq!(answers[5]["error"]["code"], "KS_TIMEOUT");
+    assert_eq!(server.ask("ping", json!({}))["result"], json!({}));
+}
+
+#[test]
 fn a_named_folder_is_the_project_from_anywhere() {
     let project = Project::declared();
     project.file("ugly.kscript", "let  a=1\n");
@@ -502,6 +534,12 @@ fn the_code_tools_reach_the_host() {
     assert_eq!(text, "let x = 1\n");
     let run = server.json("run_code", json!({"code":"echo 6 * 7"}));
     assert_eq!(run["output"], "42\n");
+    // A run has no manifest to open, so it does not say how to.
+    let code = "import \"kscript/client\" as client\necho 1";
+    let refused = server.json("run_code", json!({"code":code}))["diagnostic"].take();
+    assert_eq!(refused["code"], "KS_GRANT");
+    assert_eq!(refused["package"], "kscript/client");
+    assert_eq!(refused.get("allow"), None);
     let (failed, text) = server.tool("check_code", json!({"file":"../a.kscript"}));
     let error: Value = serde_json::from_str(&text).unwrap();
     assert!(failed);

@@ -202,6 +202,20 @@ mod developer {
         }
     }
 
+    /// CI installs without the developer tools, and checks the same files.
+    #[test]
+    fn a_selection_of_this_computer_changes_no_guide() {
+        let p = Project::new();
+        p.write("kscript.json", SERVED);
+        p.agents(&[], 0);
+        cli(&p.0, &["lib", "get", "--omit=dev,local"], 0);
+        assert_eq!(p.agents(&["--check"], 0)["files"], json!([]));
+        p.agents(&[], 0);
+        assert!(p.0.join(SERVERS).exists());
+        cli(&p.0, &["lib", "get"], 0);
+        assert_eq!(p.agents(&["--check"], 0)["files"], json!([]));
+    }
+
     #[test]
     fn a_server_file_that_is_not_ours_to_change_stays() {
         let p = Project::new();

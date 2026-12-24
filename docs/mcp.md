@@ -14,7 +14,7 @@
 | `check_code` | `code` or `file` | `ok` and the diagnostics of the compiler, with their places |
 | `format_code` | `code` or `file` | The formatted text. No file is changed |
 | `run_code` | `code` | Output, exit code and diagnostic of a run [without any grant](#what-code-may-do) |
-| `list_make_commands` | | What `kscript make` can create, and where |
+| `list_make_commands` | | What `kscript make` can create, and where, and the commands that start a project |
 
 ## Set up
 
@@ -63,7 +63,7 @@ This prints an address, `http://127.0.0.1:4181/mcp`, and an `Authorization: Bear
 | No token or a wrong one | 401 |
 | An `Origin` header, or a `Host` other than this address or `localhost` with its port | 403, so no web page can use the server |
 | Another content type, another protocol version | 415, 400 |
-| Over 256 KiB, over 5 seconds, or a ninth connection | 413, or closed |
+| Over 256 KiB, over 5 seconds to send or to read the answer, or a ninth connection | 413, or closed |
 
 It listens on `127.0.0.1` only. There is no option for another address or for a server without a token.
 
@@ -82,11 +82,14 @@ The docs are the guide in the CLI and the installed library catalogue. Nothing o
 
 | | `check_code`, `format_code` | `run_code` |
 | --- | --- | --- |
-| Reads | `code`, or one `.kscript` file below the project folder, up to 1 MiB, that is no link. Any other name is `KS_GRANT`, whether or not something is there | `code` up to 64 KiB |
+| Reads | `code`, or one `.kscript` file below the project folder, up to 1 MiB, that is no link. A formatted text over 512 KiB is `KS_LIMIT`. Any other name is `KS_GRANT`, whether or not something is there | `code` up to 64 KiB |
 | Imports | What the project declares. Without a project, any installed library | Any installed library that needs no delegation. No project file |
 | Writes | Nothing | Nothing |
 | Runs | Nothing | One script at a time, in its own process and an empty folder, for 5 seconds, with 64 MB and 64 KiB of output |
-| Grants | | None: no files, network, environment, services, programs or questions |
+| Grants | | None: no files, network, environment, services, programs or questions. A script that asks a person, keeps a file or opens a database needs a terminal |
+| Time for one message | A batch starts nothing more after 15 seconds. What is left is `KS_TIMEOUT` | The same |
+
+A run ends with the server's answer. When you stop the server in the middle of one, the script goes on until its 5 seconds are over, and its folder `kscript-mcp-…` stays in the temporary folder of the computer.
 
 ## Protocol
 

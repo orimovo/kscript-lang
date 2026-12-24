@@ -209,6 +209,11 @@ fn web_pages_foreign_names_and_wrong_tokens_are_refused() {
         ("Content-Length", Some("262145"), 413),
         ("Content-Length", Some("-1"), 400),
         ("Transfer-Encoding", Some("chunked"), 411),
+        // Some readers take these for the end of a line, or of the value.
+        ("X-Note", Some("a\nOrigin: http://evil.test"), 400),
+        ("X-Note", Some("a\rOrigin: http://evil.test"), 400),
+        ("X-Note", Some("a\0"), 400),
+        ("X-Note", Some("x".repeat(16 * 1024).as_str()), 431),
     ] {
         let reply = server.send("POST", &[(name, value)], &ping().to_string());
         assert_eq!(reply.status, status, "{name}: {value:?} {reply:?}");

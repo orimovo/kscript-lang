@@ -99,7 +99,7 @@ pub(crate) fn to_json(value: &Val) -> Result<Value, String> {
 }
 
 /// Pass malformed frames as None and JSON null as Some(Val::Null).
-/// A null return suppresses the reply. Both byte limits include the newline.
+/// An empty line is no frame. A null return suppresses the reply. Both byte limits include the newline.
 #[cfg(any(feature = "mcp", test))]
 pub(crate) fn serve(
     mut input: impl BufRead,
@@ -119,6 +119,9 @@ pub(crate) fn serve(
         }
         if size > REQUEST_BYTES {
             return Err(io::ErrorKind::InvalidData.into());
+        }
+        if line.trim_ascii().is_empty() {
+            continue;
         }
         let request = serde_json::from_slice(&line)
             .ok()

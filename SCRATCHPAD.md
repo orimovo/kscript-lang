@@ -639,3 +639,31 @@ Not run: Windows and Linux.
 | A start that hangs in `spawn` holds every other start on macOS | Read | Accepted or a deadline |
 | `written` in `src/runtime.rs` and lists of lists in `src/compiler/exposure.rs` have no test that fails | Run: both wrong changes pass the whole suite | A program that reaches them, or remove the second check |
 
+### MCP-1 · The assistant server, security and correctness review · Reviewed
+
+24 December · Independent reviewer of `feat/assistant-server`, both repositories, with main (343, libraries 162) merged in. Files: `src/assistant.rs`, `src/assistant/`, the `.mcp.json` part of `src/agents.rs`, `src/stdio.rs`, `kscript/mcp` 0.2.0, the Cursor part of `kscript/ide` 0.5.12.
+
+| Found and fixed | Test |
+| --- | --- |
+| A batch of 32 runs could keep the server busy for 160 seconds, 32 times 5 | `one_message_cannot_keep_the_server_busy_for_long` |
+| `kscript agents --check` failed in CI after `lib get --omit=dev,local`, because `AGENTS.md` followed the selection of the computer | `a_selection_of_this_computer_changes_no_guide` |
+| A run that was refused told the assistant to add the right to `kscript.json`, which opens the project and does not help the run | `the_code_tools_reach_the_host` |
+| A header value with a bare line feed or NUL was accepted, and a head could be 8 KiB too long | `web_pages_foreign_names_and_wrong_tokens_are_refused` |
+| A client with the token that reads slowly kept its place without end | `a_slow_reader_does_not_keep_its_place` |
+| `lookup` of `->replace` gave functions of libraries, and `compose()` gave nothing | `the_host_answers_docs_asks_from_its_own_list_only` |
+| An empty line got a parse error. The old server skipped it | `invalid_inputs_do_not_expose_resources_or_interrupt_the_session` |
+| `read_doc` past the end told the assistant to update the docs library | `mcp.test.kscript` |
+| `list_make_commands` left out how to start a project | `mcp.test.kscript` |
+| Cursor got the link when a folder was opened through one, and the CLI refuses it | `tests/ide/check.js` |
+
+| Attacked, nothing found | How |
+| --- | --- |
+| Files, folders, network, environment, programs, service, imports and host calls from `run_code`, endless loops, memory, output, protocol text on its output | Run, macOS |
+| 24 names for `file`, links to a file and a folder, `..`, imports through a link, packages outside the project, broken manifests | Run, macOS. No file changed |
+| Code nested to 5,000 levels, 64 KiB of one shape, 1 MiB files, JSON nested to 60,000 levels, wrong types, duplicate keys and IDs | Run, macOS, over both transports |
+| Web pages: `Origin`, `Host`, `GET`, simple content types, `OPTIONS`, no token, half a request, a client that leaves | Run with a client of our own. Not in a browser |
+| The token: not in the process list, a variable or a file | Run, macOS |
+| `.mcp.json`: 18 odd files, links, a folder, a FIFO, a hard link, modes 600 and 400 | Run, macOS |
+| The token on Windows | Read in the source of Rust 1.91.1: `ProcessPrng`, 128 bits for each new thread. [Good enough, with a condition](docs/security.md#the-assistant-server) |
+
+Left: a server that is killed during a run leaves its folder in the temporary folder, and the script ends after 5 seconds. Not run: Windows and Linux by hand, a real browser, Cursor, VS Code and Claude Code.

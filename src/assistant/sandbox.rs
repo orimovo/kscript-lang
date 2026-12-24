@@ -24,6 +24,8 @@ const RUN_SECONDS: u64 = 5;
 /// The program ends itself after RUN_SECONDS. This also covers its start.
 const GRACE: Duration = Duration::from_secs(5);
 const WORK_TIME: Duration = Duration::from_secs(20);
+/// A batch can ask for many runs. No ask of a message starts after this.
+const MESSAGE_TIME: Duration = Duration::from_secs(15);
 
 fn broken() -> Value {
     failure("KS_MCP_IO")
@@ -212,8 +214,30 @@ fn own() -> Result<Command> {
     Ok(Command::new(env::current_exe().map_err(|_| broken())?))
 }
 
+pub(super) fn until() -> Instant {
+    Instant::now() + MESSAGE_TIME
+}
+
+/// Does the asks of one message in turn, and adds their answers.
+pub(super) fn perform(
+    catalogue: &Catalogue,
+    project: bool,
+    asks: Vec<Value>,
+    until: Instant,
+    answers: &mut Vec<Value>,
+) {
+    for ask in asks {
+        let value = if Instant::now() < until {
+            one(catalogue, project, &ask)
+        } else {
+            Err(timeout())
+        };
+        answers.push(super::answered(ask, value));
+    }
+}
+
 /// One ask of the library: `check`, `format` or `run`.
-pub(super) fn perform(catalogue: &Catalogue, project: bool, ask: &Value) -> Result<Value> {
+fn one(catalogue: &Catalogue, project: bool, ask: &Value) -> Result<Value> {
     if ask["op"] == "run" {
         return run(catalogue, ask["code"].as_str().ok_or_else(crate::usage)?);
     }
@@ -305,6 +329,7 @@ fn run(catalogue: &Catalogue, code: &str) -> Result<Value> {
     }
     if let Some(problem) = &mut problem {
         relative(problem, &folder.0);
+        no_grant(problem);
     }
     Ok(json!({
         "output": String::from_utf8_lossy(&ended.out),
@@ -312,6 +337,20 @@ fn run(catalogue: &Catalogue, code: &str) -> Result<Value> {
         "exitCode": ended.status.and_then(|s| s.code()),
         "diagnostic": problem,
     }))
+}
+
+/// The usual help says which grant to add to the project. Nothing a project
+/// allows reaches a run, so an assistant would open it for nothing.
+fn no_grant(problem: &mut Value) {
+    if problem["code"] == "KS_GRANT"
+        && let Some(problem) = problem.as_object_mut()
+    {
+        problem.remove("allow");
+        problem.insert(
+            "help".into(),
+            json!("run_code never has this right, whatever kscript.json says. Change no settings for it. Use check_code, or ask the person to run the script."),
+        );
+    }
 }
 
 fn enriched(mut error: Value) -> Value {

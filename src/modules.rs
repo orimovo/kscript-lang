@@ -1744,6 +1744,16 @@ impl Package {
     }
 }
 
+/// Whether the manifest names the assistant server, whatever this computer selects.
+#[cfg(feature = "host")]
+pub(crate) fn declares_mcp(root: &Path) -> Result<bool> {
+    let app = Package::load(root.to_owned(), None, PathBuf::new())?;
+    Ok(app
+        .dependencies
+        .get(MCP)
+        .is_some_and(|dep| dep.path.is_none()))
+}
+
 /// Verify the tool declaration without loading any source libraries.
 pub fn require_mcp(root: &Path) -> Result<()> {
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;

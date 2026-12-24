@@ -204,11 +204,17 @@ impl Library {
 
     fn names(&self, name: &str) -> Value {
         let name = name.to_lowercase();
-        let named = |e: &&Entry| !matches!(e.kind, "page" | "section");
+        // `->replace` is a method. A library can have a function of that name.
+        let method = name.starts_with("->");
+        let name = name.strip_suffix("()").unwrap_or(&name);
+        let named = |e: &&Entry| match method {
+            true => e.kind == "method",
+            false => !matches!(e.kind, "page" | "section"),
+        };
         let all = || self.index().iter().filter(named);
         let mut found = all().filter(|e| e.title == name).collect::<Vec<_>>();
         if found.is_empty() {
-            let bare = name.strip_prefix("->").unwrap_or(&name);
+            let bare = name.strip_prefix("->").unwrap_or(name);
             found = all().filter(|e| e.bare() == bare).collect();
         }
         found

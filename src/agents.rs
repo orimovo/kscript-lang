@@ -25,11 +25,6 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const SERVERS: &str = ".mcp.json";
 const SERVER: &str = r#""kscript": {"command": "kscript", "args": ["mcp", "--env", "local"]}"#;
 
-/// Whether `kscript mcp` starts in this project. An entry would fail otherwise.
-fn served(root: &Path) -> bool {
-    modules::require_mcp(root).is_ok()
-}
-
 fn server_line(served: bool) -> &'static str {
     if served {
         "Use the `kscript` server of `.mcp.json` to search the docs, look names up, and check, format or run code."
@@ -593,7 +588,8 @@ pub(crate) fn run(args: &[String], dev: bool, json_mode: bool, human: bool) -> R
         compiler::compile(&graph)?;
     }
     let root = &graph[0].project.root;
-    let served = served(root);
+    // From the manifest alone. CI can leave the tool out, and has to find the same files.
+    let served = modules::declares_mcp(root).unwrap_or_default();
     let block = section(&relative(root, &graph[0].path)?, served);
     if option == "--print" {
         if json_mode {
