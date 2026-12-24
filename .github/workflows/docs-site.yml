@@ -41,7 +41,7 @@ jobs:
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
       - if: steps.library.outputs.present == 'true'
-        run: cargo build --locked --features docs --bin kscript
+        run: cargo build --locked --features ide --bin kscript
       - name: Earlier releases, for the version picker
         if: steps.library.outputs.present == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v'))
         continue-on-error: true
