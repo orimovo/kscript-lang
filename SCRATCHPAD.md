@@ -461,7 +461,7 @@ Open: the Windows calls in `meter/src/terminal.rs` have never run. The Linux one
 | Early 413 and closing slow senders: how long a connection may stay | `src/system.rs` |
 | `file(name)`: a change or a link between choosing and sending | `src/system.rs`, `src/disk.rs` |
 
-Checked by the author with tests on macOS and in CI. Not run: a real browser.
+Checked by the author with tests on macOS and in CI, and a form and three shown files in Chromium. Not run: Firefox, Safari, sound and video.
 
 ### CI-BYPASS-1 · Merge gate · Open
 

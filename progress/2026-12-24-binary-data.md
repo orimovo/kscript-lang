@@ -39,4 +39,6 @@ Unreleased, `host` builds. Security-relevant: new host operations, two new deleg
 
 Checks: `cargo test --features host,fast-build --bin kscript -- bodies:: service:: system::`, `cargo test --features host,fast-build --test it -- package_authority`, and in kscript-libraries `io_files.py`, `file_answers.py`, `file_uploads.py`, `client_files.py` and `mail.py` under `tests`, each in the VM and in a built program.
 
-Not run: a form or a shown file in a real browser, a real mail account, and an [independent security review](../SCRATCHPAD.md).
+In a browser (Chromium 159, macOS): a form with a picture of 2,701,788 bytes and a second one arrived unchanged, and a PNG, a PDF and a text opened with `show`.
+
+Not run: sound and video in a browser, Firefox and Safari, a real mail account, and an [independent security review](../SCRATCHPAD.md).
