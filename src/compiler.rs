@@ -5308,6 +5308,23 @@ impl Compiler<'_, '_> {
                 if let Some(kind) = self.settings_host(n, args, target)? {
                     return Ok(kind);
                 }
+                // The address of the site is fixed at compile time too.
+                if self.cx.modules[self.module].http_adapter() && args.is_empty() {
+                    let local = crate::modules::site::local();
+                    if n == "hostOrigin" {
+                        let own = crate::modules::site::chosen(&self.cx.modules[0]);
+                        let op = match own.or_else(|| local.then_some("")) {
+                            Some(own) => Op::String(self.key(own)),
+                            None => Op::Null,
+                        };
+                        self.emit(op);
+                        return Ok("string?".into());
+                    }
+                    if n == "hostLocal" || n == "hostNear" && !local {
+                        self.emit(Op::Bool(local));
+                        return Ok("bool".into());
+                    }
+                }
                 // Public files are for the reviewed HTTP adapter alone, so
                 // there is no delegation name for them.
                 let adapter = self.cx.modules[self.module].http_adapter();
@@ -5315,6 +5332,7 @@ impl Compiler<'_, '_> {
                     "hostFileInfo" if adapter => (1, "map?"),
                     "hostSendFile" if adapter => (3, "bool"),
                     "hostSendRange" if adapter => (6, "bool"),
+                    "hostNear" if adapter => (0, "bool"),
                     "hostReceiveRaw" if adapter => (1, "bytes?"),
                     "hostBodyAccept" if adapter => (2, "bool?"),
                     "hostBodyParts" if adapter => (1, "any"),
@@ -5359,6 +5377,7 @@ impl Compiler<'_, '_> {
                             | "hostSendFile"
                             | "hostSendRange"
                             | "hostStat"
+                            | "hostNear"
                             | "hostReceiveRaw"
                             | "hostBodyAccept"
                             | "hostBodyParts"
@@ -5562,6 +5581,8 @@ impl Compiler<'_, '_> {
         let wanted = self.wanted.take();
         let generic = f.generic.as_deref();
         let mut inferred: Vec<(String, String)> = vec![];
+        // Where the argument that `T catch fallback` names is kept.
+        let mut fallback = None;
         if let (Some(g), Some(slot)) = (generic, &wanted)
             && let Some(result) = &g.result
             && result.contains('<')
@@ -5824,6 +5845,12 @@ impl Compiler<'_, '_> {
                     self.cast(&actual, &expected, Some(&arg.value))?;
                 }
             }
+            if generic.is_some_and(|g| g.fallback.as_ref() == Some(&p.name)) {
+                let slot = self.slot()?;
+                self.emit(Op::Store(slot));
+                self.emit(Op::Load(slot));
+                fallback = Some(slot);
+            }
             layout.push(i);
         }
         for (i, p) in f.params.iter().enumerate() {
@@ -5889,7 +5916,9 @@ impl Compiler<'_, '_> {
             let result = self.bound_result(owner, model, &result)?;
             // The body only proved the erased result. Check the value against
             // what the caller will trust.
-            if result != erased && queries::holding(erased, "map").is_none() {
+            if let Some(slot) = fallback {
+                self.or_fallback(&result, slot)?;
+            } else if result != erased && queries::holding(erased, "map").is_none() {
                 let erased = self.bound_type(owner, model, erased)?;
                 if result != erased {
                     self.cast(&erased, &result, None)?;
@@ -5904,6 +5933,33 @@ impl Compiler<'_, '_> {
         self.check_self_result(model, declared, &result)?;
         self.returned = (self.body.ops.len(), back);
         Ok(result)
+    }
+    /// Read the value on the stack as `kind`, by the rules of a request body.
+    /// One that does not fit is replaced with what `fallback` holds.
+    fn or_fallback(&mut self, kind: &str, fallback: usize) -> Result<()> {
+        if kind == "any" {
+            return Ok(());
+        }
+        self.cx.decodable(kind, self.at)?;
+        // A list of a declared type is checked through a rule of its own.
+        let checked = match item_rule(kind) {
+            Some(item) if kind.ends_with('?') => format!("%#{}?", self.cx.list_rule(item)),
+            Some(item) => format!("%#{}", self.cx.list_rule(item)),
+            None => format!("%{kind}"),
+        };
+        let given = self.slot()?;
+        self.emit(Op::Store(given));
+        let guard = self.emit(Op::Guard(0));
+        self.emit(Op::Load(given));
+        let key = self.key(&checked);
+        self.emit(Op::Boundary(key));
+        self.emit(Op::Unguard);
+        let done = self.emit(Op::Jump(0));
+        self.patch(guard);
+        self.emit(Op::Pop);
+        self.emit(Op::Load(fallback));
+        self.patch(done);
+        Ok(())
     }
     // The type a verb returns to its caller, `Paged<Book>` for `Paged<Self>`.
     fn bound_result(

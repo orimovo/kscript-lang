@@ -493,6 +493,18 @@ fn command(
     {
         modules::environment::announce();
     }
+    // Without an address every sign-in page fails. Said once, before a visitor
+    // finds out, and never again: a made-up cookie must not fill the log.
+    #[cfg(feature = "host")]
+    if (serves || action == "serve")
+        && modules::site::chosen(&modules[0]).is_none()
+        && !modules::site::local()
+        && compiled.program.strings.iter().any(|s| **s == *"auth.beginBrowser")
+    {
+        runtime::report(format_args!(
+            "NOTE Sign-in needs the address of the site. Start with --env local to use http://localhost, or add \"http\": {{\"origin\": \"https://shop.example\"}} to kscript.json"
+        ));
+    }
     if live {
         runtime::printing(runtime::Printing::Live);
     } else if action == "run" {

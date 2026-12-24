@@ -851,7 +851,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
         | "hostPrintError" => 1,
         "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => 2,
-        "hostClock" | "hostTerminal" => 0,
+        "hostClock" | "hostTerminal" | "hostNear" => 0,
         #[cfg(feature = "testing")]
         crate::test_app::CALL => 1,
         _ => return Err(DENIED.into()),
@@ -1005,6 +1005,12 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         ("hostSocket", [Val::Map(request)]) => host.socket(request, deadline),
         ("hostReceive", [Val::Str(delimiter)]) => host.receive(delimiter, deadline),
         ("hostReceiveBytes", [Val::Int(size)]) => host.receive_bytes(*size, deadline),
+        // Whether the visitor is on this computer.
+        ("hostNear", []) => {
+            let peer = host.stream.as_ref().map(|c| c.socket.peer_addr());
+            let near = |peer: std::net::SocketAddr| peer.ip().is_loopback();
+            Ok(Val::Bool(peer.is_some_and(|p| p.is_ok_and(near))))
+        }
         ("hostReceiveRaw", [Val::Int(size)]) => host.receive_raw(*size, deadline),
         ("hostBodyAccept", [Val::Int(size), Val::Str(boundary)]) => {
             host.accept_body(*size, boundary, deadline)

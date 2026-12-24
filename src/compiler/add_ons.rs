@@ -801,6 +801,7 @@ impl<'a> Context<'a> {
                                 | "hostSend"
                                 | "hostSendFile"
                                 | "hostSendRange"
+                                | "hostNear"
                                 | "hostReceiveRaw"
                                 | "hostBodyAccept"
                                 | "hostBodyParts"

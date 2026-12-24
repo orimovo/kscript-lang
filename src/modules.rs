@@ -26,6 +26,8 @@ pub(crate) use manifest::{escaped, nearest};
 mod members;
 mod named;
 #[cfg(feature = "host")]
+pub(crate) mod site;
+#[cfg(feature = "host")]
 pub(crate) use grants::Grants;
 #[cfg(feature = "lsp")]
 pub(crate) use locks::recorded;
@@ -434,6 +436,9 @@ pub(crate) fn policy_lines(root: &Module) -> String {
     let policy = root.manifest.as_ref().map(|m| &m["httpPolicy"]);
     let mut lines = Vec::new();
     for (key, values) in policy.and_then(Value::as_object).into_iter().flatten() {
+        if site::owns(key) {
+            continue;
+        }
         for value in values.as_array().into_iter().flatten() {
             lines.extend(value.as_str().map(|v| format!("{key}\t{v}")));
         }
@@ -444,32 +449,46 @@ pub(crate) fn policy_lines(root: &Module) -> String {
 // Adapters that apply `http.sessionSameSite`. An older one would ignore the
 // key and send Lax cookies, so the application is refused instead.
 #[cfg(feature = "host")]
-const SESSION_POLICY_ADAPTERS: [&str; 3] = [
+const SESSION_POLICY_ADAPTERS: [&str; 4] = [
     // 0.3.0-rc.3
     "d7746bc847c72dbb25fccc2880dc87dcbbf8cd9cb494966cf042dc43256f2f4e",
     // 0.3.0-rc.4
     "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505",
     // 0.3.0-rc.5
     "3d6f9b0745858dc1fc5db2984d1f8018e985724d905ef0568e07e1e54a7efc5d",
+    SITE_ADAPTER,
 ];
+/// 0.3.0-rc.8 tells the program which site a request came to.
+#[cfg(feature = "host")]
+const SITE_ADAPTER: &str = "703c20e6b20c3cb52efdbeea360ad4cb36cfb5f1fdaeb90f00c013dd79ef19e3";
 
 #[cfg(feature = "host")]
 fn session_policy(modules: &[Module]) -> Result<()> {
-    let declared = modules[0]
-        .manifest
-        .as_ref()
-        .is_some_and(|m| m["httpPolicy"].get("sessionSameSite").is_some());
-    let ignored = modules.iter().any(|module| {
-        module.manifest.as_ref().is_some_and(|m| {
-            m["name"] == "kscript/http"
-                && !SESSION_POLICY_ADAPTERS.contains(&digest(&module.source).as_str())
+    let policy = modules[0].manifest.as_ref().map(|m| &m["httpPolicy"]);
+    let keys = policy.and_then(Value::as_object);
+    let declared = |check: fn(&str) -> bool| keys.is_some_and(|p| p.keys().any(|k| check(k)));
+    let ignored = |known: &[&str]| {
+        modules.iter().any(|module| {
+            module.manifest.as_ref().is_some_and(|m| {
+                m["name"] == "kscript/http" && !known.contains(&digest(&module.source).as_str())
+            })
         })
-    });
-    if declared && ignored {
-        return Err(error(
-            "KS_MANIFEST",
+    };
+    for (declared, known, message) in [
+        (
+            declared(|key| key == "sessionSameSite"),
+            &SESSION_POLICY_ADAPTERS[..],
             "http.sessionSameSite needs kscript/http 0.3.0-rc.3 or later",
-        ));
+        ),
+        (
+            declared(site::owns),
+            &[SITE_ADAPTER],
+            "http.origin needs kscript/http 0.3.0-rc.8 or later",
+        ),
+    ] {
+        if declared && ignored(known) {
+            return Err(error("KS_MANIFEST", message));
+        }
     }
     Ok(())
 }
@@ -677,6 +696,11 @@ fn http_set(types: &str, status: &str, source: &str) -> bool {
         "bfc54f9f5c317794e0efaf346bc85d363edf0e7e1e8d0ab94099e606ff1d2ef7" => {
             status == "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"
                 && source == "3d6f9b0745858dc1fc5db2984d1f8018e985724d905ef0568e07e1e54a7efc5d"
+        }
+        // 0.3.0-rc.8 has `site`, and cookies that work on http://localhost.
+        "2bc71b60013edd41ec67704f43ef14c907261b018d23ea674cf4ef85e62ebf4b" => {
+            status == "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"
+                && source == SITE_ADAPTER
         }
         _ => false,
     }
@@ -1673,20 +1697,21 @@ impl Package {
         let mut info = json!({"name":name,"version":data["version"],"sha256":digest(&manifest::pinned(text, &data))});
         // A build without `host` refuses `http` above as an unknown field.
         #[cfg(feature = "host")]
-        if let Some(policy) = fields.get("http") {
+        if fields.contains_key("http") || fields.contains_key("environments") {
             // Only the root application may loosen HTTP policy. A dependency
             // manifest that declares it is refused above, never ignored.
-            let mut policy = policy.clone();
+            let mut policy = fields.get("http").cloned().unwrap_or_else(|| json!({}));
             if let Some(port) = policy.as_object_mut().and_then(|p| p.remove("port")) {
                 if !environment::port(&port) {
                     return Err(manifest_error());
                 }
                 info["port"] = port;
             }
-            if !http_policy(&policy) {
+            if !site::listed(&mut policy, fields.get("environments")) {
                 return Err(manifest_error());
             }
-            if policy.as_object().is_some_and(|p| !p.is_empty()) || info.get("port").is_none() {
+            let empty = policy.as_object().is_none_or(|p| p.is_empty());
+            if !empty || info.get("port").is_none() && fields.contains_key("http") {
                 info["httpPolicy"] = policy;
             }
         }
