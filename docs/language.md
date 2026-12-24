@@ -359,7 +359,7 @@ routes {
 | The same word twice for a field, or more than 8 lines with the composed ones | `KS_DUPLICATE`, `KS_LIMIT` |
 | On an `interface`, a generic struct or in `with { }` | `KS_SYNTAX` |
 | A route without a budget, or a budget that is not a function | `KS_MISSING`, `KS_ARGUMENT` |
-| Two records of the model, a record from the query, or `->asks` where nothing asks | `KS_ROUTE_PARAM` |
+| Two records of the model, a record from the query or from a segment that only the budget reads, or `->asks` where nothing asks | `KS_ROUTE_PARAM` |
 | An `ask` line in a struct inside the body, or in one struct of a union body | `KS_TYPE`: nobody would run it |
 
 ⚠️ Keep the `unique` index and `->orRefuse()`. Two requests can both find a value free, and the index decides.

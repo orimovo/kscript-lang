@@ -791,7 +791,7 @@ fn composed_asks_count_and_say_a_thing_once() {
 fn a_route_that_asks_names_one_budget() {
     let p = application();
     let app = format!(
-        "{APP}\nfn plain(): string => \"p\"\nfn other(input: http.Request): bool => true\nfn body(input: Signup): bool => true\nfn needs(id: int): bool => true\nfn two(one: models.User, two: models.User, input: Signup): string => \"\"\nfn asked(user: models.User?, input: Signup): string => \"\"\nstruct Outer {{ inner: Signup }}\nfn nested(input: Outer): string => \"\"\nstruct Card {{ kind: \"card\", team: models.Team.Id, ask team exists in models.Team }}\nstruct Bank {{ kind: \"bank\" }}\ntype Pay = Card | Bank\nfn pay(input: Pay): string => \"\"\n"
+        "{APP}\nfn plain(): string => \"p\"\nfn other(input: http.Request): bool => true\nfn body(input: Signup): bool => true\nfn needs(id: int): bool => true\nfn of(one: models.User): bool => true\nfn two(one: models.User, two: models.User, input: Signup): string => \"\"\nfn asked(user: models.User?, input: Signup): string => \"\"\nstruct Outer {{ inner: Signup }}\nfn nested(input: Outer): string => \"\"\nstruct Card {{ kind: \"card\", team: models.Team.Id, ask team exists in models.Team }}\nstruct Bank {{ kind: \"bank\" }}\ntype Pay = Card | Bank\nfn pay(input: Pay): string => \"\"\n"
     );
     for (route, code, at) in [
         ("post(\"/users\", signup)", "KS_MISSING", "signup"),
@@ -847,6 +847,12 @@ fn a_route_that_asks_names_one_budget() {
             "post(\"/users\", asked)->asks(budget)",
             "KS_ROUTE_PARAM",
             "asked",
+        ),
+        // The budget is not always called, so it alone cannot check a record.
+        (
+            "post(/users/:one<models.User>, signup)->asks(of)",
+            "KS_ROUTE_PARAM",
+            "signup",
         ),
         (
             "post(\"/outer\", nested)->asks(budget)",
