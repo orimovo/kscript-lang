@@ -2091,8 +2091,6 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
                 Ok(Bool(s.chars().all(|c| set.contains(&c))))
             }
         }
-        ("toRegex" | "escapeRegex" | "matches" | "find" | "findAll", _)
-        | ("split" | "replace", [Native(_), ..]) => crate::regex::method(&s, name, args),
         ("trim", _) => Ok(Str(s.trim().into())),
         ("upper" | "lower", _) => {
             let out = if name == "upper" {
@@ -2238,6 +2236,8 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
             append(&mut out, suffix)?;
             Ok(Str(out.into()))
         }
+        ("toRegex" | "escapeRegex" | "matches" | "find" | "findAll", _)
+        | ("split" | "replace", [Native(_), ..]) => crate::regex::method(&s, name, args),
         _ => Err("KS_ARGUMENT".into()),
     }
 }

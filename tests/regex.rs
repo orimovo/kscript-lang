@@ -589,6 +589,11 @@ fn tools_know_the_type() {
             "{other}"
         );
     }
+}
+
+#[cfg(feature = "fmt")]
+#[test]
+fn the_formatter_keeps_a_pattern() {
     let script = Script::new("let  p=/a b/i\necho  4/2/1\n");
     assert_eq!(
         script.invoke("fmt", &["--env", "dev"], 0)["formatted"],
