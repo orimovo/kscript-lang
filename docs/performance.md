@@ -233,6 +233,8 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 | 23 December | Memory budget | 2,894,928 to 2,917,200 (+22,272; +53,760 before trimming) | The allocator methods are not inlined, and the allocator says how large a freed block is, so thousands of call sites pass one argument less. glibc builds drop unwind tables too | Unchanged | None needed |
 | 24 December | Trim: the crash-trace reader | 2,995,088 to 2,734,400 (−260,688 bytes) | See [below](#trimming-the-cli-without-slowing-it) | Unchanged | None needed |
 
+| 24 December | Trim: one copy of the same code | 2,845,088 to 2,546,096 (−298,992 bytes; glibc 2,996,584 to 2,380,264, −616,320) | See [below](#one-copy-of-the-same-code) | Unchanged | None needed |
+
 `cli_bytes` is fixed at 3,000,000 (approved by the user, 21 December). Step PRs do not raise it. Step 13 reviews the size before 1.0: duplicate generic code and a `cargo bloat` pass on musl.
 
 ### Trimming the CLI without slowing it
@@ -257,7 +259,7 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 
 The runtime that built programs carry follows the same rule since 23 December. It also has the few functions it needs of `libgcc_s` instead of loading it, and decodes the program into lists of their exact size. The peak of the web starter fell from 2,984 to 2,824 KiB on Linux arm64 with glibc. A static `libm` is no option on x86-64: it needs private symbols of glibc.
 
-24 December: musl release builds leave out the standard library's unwinder and its reader of debug information. A trace after a panic was already empty, because the tables it needs are discarded. `meter` answers "no frames" in their place, so the linker drops 205 functions (names without their hash) and none of KScript's own. A local build went from 2,992,152 to 2,728,968 bytes. The panic message, its place and the exit status are the same with `RUST_BACKTRACE` unset, `1` and `full`, in a thread and after a stack overflow. Programs from `build --fast` for musl change in the same way. `--native` programs do not: they unwind, so they keep the unwinder and their trace.
+24 December: musl release builds leave out the standard library's unwinder and its reader of debug information. A trace after a panic was already empty, because the tables it needs are discarded. `meter` answers "no frames" in their place, so the linker drops 205 functions (names without their hash) and none of KScript's own. A local build went from 2,992,152 to 2,728,968 bytes. The panic message, its place and the exit status are the same with `RUST_BACKTRACE` unset, `1` and `full`, in a thread and after a stack overflow. Programs from `build --fast` for musl change in the same way. `--native` programs do not: they unwind, so they keep the unwinder and their trace. Release builds for glibc do the same [since the next trim](#one-copy-of-the-same-code).
 
 If a later Rust needs another of these functions, the link fails with names that are defined twice. All of those are in the list already, and the missing one is not named. This prints what the standard library uses. Add what the list in [`meter`](../meter/src/lib.rs) lacks:
 
@@ -282,7 +284,43 @@ Use `ordered` for a new map from an iterator of pairs. Both keep the last value 
 | Not adopted | Bytes | Reason |
 | --- | ---: | --- |
 | Packed relocations (`--pack-dyn-relocs=relr`) | −114,880 | The musl 1.2.3 in Rust 1.91.1 cannot apply them: the binary crashes at start. Retry when the pinned Rust ships musl 1.2.4 or later |
-| Identical code folding (`--icf=all`) | −64,928 | Needs `lld` in CI and releases, which link with GNU ld. Measured before `ordered`, which removes part of the same duplication |
+
+#### One copy of the same code
+
+24 December, base `7422d7b5`, the last row at `31582ea1`. Each row comes on top of the rows before it. Musl bytes are local builds with `rust-lld`. The glibc column takes one part out of the finished build, made in a Debian 12 container.
+
+| Change | musl | glibc | Why it was there |
+| --- | ---: | ---: | --- |
+| Link x86-64 releases with the LLD of the Rust toolchain and `--icf=all` ([build.rs](../build.rs)) | −16,528 | −10,256 | Functions with equal machine code each had a place of their own |
+| Leave out the reader of debug information on glibc too ([meter](../meter/src/lib.rs)) | 0 | −200,822 | It printed a trace that was already empty. This is why the glibc build was the larger one. Without it that build is smaller than the musl build |
+| Hash maps of the compiler from [maps.rs](../src/maps.rs) | −94,752 | | The standard table is compiled again for each pair of types, about 3 KB each time |
+| `json!` from [json.rs](../src/json.rs) | −65,192 | | The macro of `serde_json` writes the copy of the name, the insertion and the freeing at every key |
+| Ordered maps of the compiler from [maps.rs](../src/maps.rs) | −99,312 | | As the hash maps, about 5 KB for each pair of types |
+| `maps::sort` for short lists | −22,360 | | A sort for each item type, about 4 KB |
+
+| Rule | Reason |
+| --- | --- |
+| In the compiler, the editor and the loader, take maps and sets from `crate::maps` and `json!` from `crate::json` | One more type costs some 500 bytes instead of 3 to 5 KB |
+| Keep the maps of the standard library in values and in everything a built program carries | Inserting into the middle of a `maps::BTreeMap` moves what comes after it. That is right for names in a source file, not for the data of a program |
+| Keep `sort` of the standard library for lists that can be long and out of order | `maps::sort` moves items one place at a time |
+
+| Checked against main at `c1fe23cd` on GitHub | Result |
+| --- | --- |
+| Heap calls and bytes of the 11 gated workloads, bytes of the built programs | Equal |
+| Instructions of `check mixed` and `check types` | −5.2% and −4.8% |
+| Instructions of `run mixed` and `run types` | −0.06% and +0.01% |
+| Peak memory of `types` and `aliases` on the VM | −4% to −12% |
+| Programs from `build --fast` for glibc | 1,965,728 to 1,945,528 bytes, the same memory within the spread of the runs, 1% fewer instructions to start |
+
+⚠️ One case is slower: a single file with 16,875 structs, close to the token limit, checks in 0.86 s instead of 0.77 s on a Mac (best of nine). Files with 22,500 functions or 3,000 functions and 1,000 structs take the same time as before.
+
+| Left for later | Bytes | Why not now |
+| --- | ---: | --- |
+| Packed relocations on glibc (`-z pack-relative-relocs`) | −121,734 | Only glibc 2.36 and later start such a program. The developer command starts on 2.34 today, so on Ubuntu 22.04 too. The [platform contract](compiler.md#platform-contract) would allow it |
+| Packed relocations on musl | about −115,000 | See above: the loader of musl 1.2.3 cannot read them |
+| A boxed error in the compiler (`Result<T, Value>`) | up to −80,000 | Changes most functions of the compiler |
+| One function that makes a `String` from a literal | about −40,000 | Changes about 1,150 places |
+| The same link settings on Linux ARM64 | not measured | `rustc` does not use its LLD there by default |
 
 ⚠️ External profilers and debuggers cannot unwind these release binaries. Profile a host build with debug information, as the `profile` job does. `cargo test --release --target x86_64-unknown-linux-musl` links unit tests with the same script, so a failing test there aborts the run; CI has no such job.
 
