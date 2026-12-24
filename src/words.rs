@@ -99,10 +99,14 @@ impl std::fmt::Display for Problem {
 }
 
 /// A name without its dashes and case, so `readEnv` is `read-env`.
-fn plain(name: &str) -> String {
+fn plain<const WANTS: u8>(name: &str) -> String {
     let mut plain = name.replace(['-', '_'], "");
-    plain.make_ascii_lowercase();
-    plain
+    if WANTS == NOTHING {
+        // Only compared with the options of KScript, which are all ASCII.
+        plain.make_ascii_lowercase();
+        return plain;
+    }
+    plain.to_lowercase()
 }
 
 /// Whether a list of options has this name.
@@ -113,9 +117,9 @@ fn among(options: &str, name: &str) -> bool {
 /// Whether a parameter of `main` would look like an option of KScript.
 #[allow(dead_code)]
 pub fn reserved(name: &str) -> bool {
-    let name = plain(&name.to_lowercase());
-    let like = |options: &str| options.split(' ').any(|option| plain(option) == name);
-    like(TAKES) || like(PLAIN)
+    let name = plain::<ANYTHING>(name);
+    let mut own = TAKES.split(' ').chain(PLAIN.split(' '));
+    own.any(|option| plain::<ANYTHING>(option) == name)
 }
 
 /// The arguments of this process.
@@ -254,7 +258,7 @@ fn refuse(words: &[String]) -> Result<(), Problem> {
     let mut named = words.iter().take_while(|word| *word != "--");
     if let Some(word) = named.find(|word| dashed(word)) {
         let name = word.split_once('=').map_or(&**word, |(name, _)| name);
-        return Err(unknown(name, &[]));
+        return Err(unknown::<NOTHING>(name, &[]));
     }
     match words {
         [] => Ok(()),
@@ -264,9 +268,9 @@ fn refuse(words: &[String]) -> Result<(), Problem> {
 }
 
 /// An option that neither the script nor KScript has.
-fn unknown(name: &str, params: &[Param]) -> Problem {
+fn unknown<const WANTS: u8>(name: &str, params: &[Param]) -> Problem {
     let mut name = name.trim_start_matches('-');
-    let meant = meant(name, params);
+    let meant = meant::<WANTS>(name, params);
     // What was typed can be the value of a hidden one.
     if params.iter().any(|p| p.hidden) {
         name = "";
@@ -297,7 +301,7 @@ fn read<const WANTS: u8>(rules: &[Rule], words: &[String]) -> Result<Vec<Val>, P
         };
         let long = name.strip_prefix("--");
         let Some(at) = params.iter().position(|p| Some(p.name) == long) else {
-            return Err(unknown(name, &params));
+            return Err(unknown::<WANTS>(name, &params));
         };
         let p = &params[at];
         let value = match value {
@@ -371,10 +375,10 @@ fn read<const WANTS: u8>(rules: &[Rule], words: &[String]) -> Result<Vec<Val>, P
 }
 
 /// The name that was perhaps meant: spelled another way, or two letters off.
-fn meant(name: &str, params: &[Param]) -> String {
-    let typed = plain(name);
+fn meant<const WANTS: u8>(name: &str, params: &[Param]) -> String {
+    let typed = plain::<WANTS>(name);
     let near = |other: &str| {
-        let other = plain(other);
+        let other = plain::<WANTS>(other);
         let mut row: Vec<usize> = (0..=other.len()).collect();
         for (i, a) in typed.bytes().enumerate() {
             let mut corner = std::mem::replace(&mut row[0], i + 1);

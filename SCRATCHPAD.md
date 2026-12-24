@@ -442,6 +442,7 @@ Pre-existing on `main` (6db49c78), not from this change: `a_run_is_charged_for_w
 | Control characters in `oneOf` values reached the terminal | Fixed: the same test |
 | A value under `not` was refused with the wrong reason | Fixed: the same test |
 | `--help` of a built program stopped with a panic when nobody read it | Fixed: `nobody_has_to_read_the_help_of_a_built_program` |
+| After the [trimming of built programs](docs/performance.md#what-a-native-program-leaves-out), a parameter in another alphabet was not suggested for its name in capitals. The review of that change found no other difference, no leak and no new grant | Fixed: `a_name_in_another_case_is_found_in_every_language` |
 | The refusal of `--json=x` gave advice that does not work | Fixed, a sentence only |
 | `docs/errors.md` said that `kscript bench` hides the message | Fixed, the page only |
 

@@ -389,7 +389,7 @@ Reading the words after a program's name pulled the whole type system into every
 | The checks of a rule call `equality` and `order` | −198,016 | The same. A rule has no other operators |
 | A rule without fields starts with an empty map | −12,800 | Code that fills a map |
 
-A program that takes no arguments still refuses every word. It has a small refusal of its own for that. Heap calls and bytes of the 11 gated workloads are equal to main. Times against main: 1.00 in the VM and 0.99 for built programs, the geometric mean of the medians of 12 paired rounds on a busy Mac.
+A program that takes no arguments still refuses every word. It has a small refusal of its own for that. A program with parameters also knows the capital letters of every alphabet, 17,376 bytes, so `--ИМЯ` is told of `--имя`. Heap calls and bytes of the 11 gated workloads are equal to main. Times against main: 1.00 in the VM and 0.99 for built programs, the geometric mean of the medians of 12 paired rounds on a busy Mac.
 
 In code that a built program carries, call the narrow part when the operator is known, not `Val::binary`. For a map that you made, read `fields.get(..)`, not `Val::field`.
 

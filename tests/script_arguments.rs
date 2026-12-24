@@ -381,6 +381,28 @@ fn options_of_kscript_never_become_words_of_the_script() {
     script.prints(&binary, &["--", "--read"], "began\n--read 1 false");
 }
 
+/// A name in another case is the same name in every alphabet.
+#[test]
+fn a_name_in_another_case_is_found_in_every_language() {
+    let script = Script::new("fn main(имя: string, größe: int = 1) { echo \"{имя} {größe}\" }");
+    for flags in [&[][..], &["--native"]] {
+        let binary = script.build(flags);
+        script.prints(&binary, &["--größe=2", "--имя", "Ada"], "Ada 2");
+        for (word, typed, meant) in [
+            ("--ИМЯ=Ada", "ИМЯ", "имя"),
+            ("--GRÖSSE", "GRÖSSE", "größe"),
+            // The Kelvin sign is a k in another case.
+            ("--loc\u{212a}ed", "loc\u{212a}ed", "locked"),
+        ] {
+            script.refuses(&binary, &["Ada", word], Some(typed), "unknown");
+            let [short, _, standalone] = script.everywhere(&binary, &["Ada", word]);
+            assert_eq!(short.diagnostic()["needs"], meant);
+            let told = format!("--{meant}");
+            assert!(standalone.stderr.contains(&told), "{}", standalone.stderr);
+        }
+    }
+}
+
 #[test]
 fn a_parameter_cannot_have_the_name_of_an_option() {
     for name in [
