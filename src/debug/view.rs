@@ -26,6 +26,24 @@ pub(super) struct Failure {
     pub caught: bool,
 }
 
+/// The text of a value in a log line. Bytes have none of their own, and a
+/// value that holds some still says what else it has.
+pub(super) fn text(value: &Val) -> String {
+    fn plain(value: &Val) -> Val {
+        match value {
+            Val::Bytes(bytes) => Val::Str(format!("bytes ({})", bytes.len()).as_str().into()),
+            Val::List(items) => Val::List(crate::gc::Shared::new(items.iter().map(plain).collect())),
+            Val::Map(items) => {
+                let items = items.iter().map(|(key, v)| (key.clone(), plain(v)));
+                Val::Map(crate::gc::Shared::new(items.collect()))
+            }
+            _ => value.clone(),
+        }
+    }
+    let own = value.masked_text();
+    own.unwrap_or_else(|_| plain(value).text())
+}
+
 pub(super) fn preview(text: &str) -> String {
     clipped(text, 512)
 }

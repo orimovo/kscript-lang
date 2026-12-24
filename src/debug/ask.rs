@@ -11,10 +11,19 @@ use crate::{
     vm::{Moment, Op},
 };
 use serde_json::Value;
-use std::{collections::HashMap, rc::Rc};
+use std::{
+    collections::HashMap,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
-/// How many instructions one answer may take.
+/// How many instructions one answer may take, for how long and with how much
+/// memory. One instruction can work on a megabyte, so a count alone is no end.
 const STEPS: usize = 100_000;
+const TIME: Duration = Duration::from_secs(1);
+const MEMORY: isize = 32 << 20;
+/// What a single instruction may take before the next look.
+const SPARE: isize = 8 << 20;
 /// Compiled questions that are kept. Each holds a program.
 const KEPT: usize = 32;
 
@@ -136,16 +145,28 @@ fn run(answer: &Answer, values: &[Val]) -> Result<Val, Value> {
         .collect();
     locals.resize(answer.program.bodies[answer.entry].slots, Val::Null);
     let mut steps = 0;
-    let mut refused = None;
+    let (mut refused, mut thrown) = (None, None);
+    let start = Instant::now();
+    // It has its own memory. Taking the program's would end the program.
+    crate::meter::adopt(-MEMORY - SPARE);
+    let before = crate::meter::unspent();
     let result = answer.program.evaluate(answer.entry, locals, &mut |live| {
-        let Moment::Step(op) = live.moment else {
-            return true;
+        let op = match live.moment {
+            Moment::Step(op) => op,
+            Moment::Thrown(value, guards) => {
+                thrown = guards.is_empty().then(|| uncaught(value));
+                return true;
+            }
+            Moment::Failed(_) => return true,
         };
         steps += 1;
-        refused = if live.frame.body < answer.first {
+        let body = live.frame.body;
+        refused = if body < answer.first && answer.called.binary_search(&body).is_err() {
             Some(called())
-        } else if steps > STEPS {
+        } else if steps > STEPS || steps % 64 == 0 && start.elapsed() > TIME {
             Some(known("KS_STEP_LIMIT"))
+        } else if before - crate::meter::unspent() > MEMORY {
+            Some(known("KS_MEMORY"))
         } else if tests(op) && live.stack.last().is_some_and(Val::holds_hidden) {
             Some(known(HIDDEN))
         } else {
@@ -153,6 +174,7 @@ fn run(answer: &Answer, values: &[Val]) -> Result<Val, Value> {
         };
         false
     });
+    crate::meter::adopt(MEMORY + SPARE);
     match (refused, result) {
         (Some(refused), _) => Err(refused),
         (_, Ok(Some(value))) => Ok(value),
@@ -161,14 +183,29 @@ fn run(answer: &Answer, values: &[Val]) -> Result<Val, Value> {
         // The VM runs no function value of another execution, and the paused
         // program is one.
         (_, Err(code)) if matches!(&*code, "KS_CALL" | "KS_BLOCK_METHOD") => Err(called()),
-        (_, Err(code)) => Err(known(&code)),
+        (_, Err(code)) => Err(thrown.unwrap_or_else(|| known(&code))),
     }
+}
+
+/// What a function threw. No text holds a hidden value.
+fn uncaught(value: &Val) -> Value {
+    let field = |name: &str| match value {
+        Val::Map(fields) => fields.get(name).map(Val::text),
+        _ => None,
+    };
+    let text = format!(
+        "{}: {}",
+        field("type").unwrap_or_default(),
+        field("message").unwrap_or_default()
+    );
+    let code = field("code").unwrap_or_else(|| "KS_THROW".into());
+    mistake(&code, &text)
 }
 
 fn called() -> Value {
     mistake(
         EFFECT,
-        "Functions are not called while paused. Look at the values it would get.",
+        "The running program made this function, so it is not called while paused. Look at the values it would get.",
     )
 }
 

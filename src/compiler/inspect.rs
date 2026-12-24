@@ -33,8 +33,11 @@ pub(super) struct Question<'q> {
     asked: &'q [Expr],
     wants: Wants,
     nulls: Nulls<'q>,
-    answer: Option<(usize, usize, Vec<usize>)>,
+    answer: Option<Found>,
 }
+
+/// Where the answer starts, its first body, its slots and what it calls.
+type Found = (usize, usize, Vec<usize>, Vec<usize>);
 
 impl Context<'_> {
     /// The constants a file declares, by name.
@@ -56,9 +59,11 @@ impl Context<'_> {
 pub(crate) struct Answer {
     pub program: Program,
     pub entry: usize,
-    /// The first body that is the expression's own. All before are the
-    /// program's functions, and none of them may run.
+    /// The first body that is the expression's own.
     pub first: usize,
+    /// The program's functions that it may run, in order. Reading is all that
+    /// they do, in every function they call too.
+    pub called: Vec<usize>,
     /// The slot of the paused frame behind each slot of `entry`.
     pub slots: Vec<usize>,
 }
@@ -96,11 +101,12 @@ pub(crate) fn ask(
         };
         let compiled = compile_debug(modules, &mut debugging)?;
         let answer = debugging.question.and_then(|q| q.answer);
-        let (entry, first, slots) = answer.ok_or_else(|| err("KS_COMPILE", (0, 0), ""))?;
+        let (entry, first, slots, called) = answer.ok_or_else(|| err("KS_COMPILE", (0, 0), ""))?;
         Ok(Answer {
             program: compiled.program,
             entry,
             first,
+            called,
             slots,
         })
     });
@@ -244,8 +250,9 @@ impl Question<'_> {
         }
         c.emit(Op::Halt);
         let entry = c.defer();
-        self.answer = Some((entry, first, slots));
-        pure(cx, first)
+        let called = pure(cx, first)?;
+        self.answer = Some((entry, first, slots, called));
+        Ok(())
     }
 }
 
@@ -253,39 +260,105 @@ fn not_called(at: Span, name: &str) -> Value {
     effect(
         at,
         &format!(
-            "Functions are not called while paused. Step into {name}, or look at its arguments."
+            "{name} is a function inside another one. Those are not called while paused. Step into it, or look at its arguments."
         ),
     )
 }
 
-/// Refuses what the bodies from `first` on could do besides reading.
-fn pure(cx: &Context<'_>, first: usize) -> Result<()> {
-    let own = &cx.deferred[first - 1 - cx.functions.len()..];
-    for (op, at) in own.iter().flat_map(|d| d.body.ops.iter().zip(&d.spans)) {
-        match *op {
-            Op::Call(id, _) | Op::Invoke(id, _, _) if id < first => {
-                let name = id.checked_sub(1).and_then(|i| cx.functions.get(i));
-                let name = name.map_or("it", |(_, f)| f.name.rsplit('.').next().unwrap_or("it"));
-                return Err(not_called(*at, name));
+/// What an instruction does besides reading: the words for a question that has
+/// it, those for a function that is called, and the code.
+fn acts(cx: &Context<'_>, op: Op) -> Option<(&'static str, &'static str, &'static str)> {
+    Some(match op {
+        Op::Echo => ("Statements do not run while paused.", "prints", EFFECT),
+        Op::Assert => ("Nothing is asserted while paused.", "asserts", EFFECT),
+        #[cfg(feature = "host")]
+        Op::Host(_) => (
+            "The host is not called while paused.",
+            "asks the host, as for a file, the time or the network",
+            EFFECT,
+        ),
+        #[cfg(feature = "parallel-exec")]
+        Op::Fork(_) => (
+            "Nothing runs in parallel while paused.",
+            "does things in parallel",
+            EFFECT,
+        ),
+        Op::Method(name, _) => match &*cx.program.strings[name] {
+            name if name.starts_with("#slot") => (
+                "Kept values are not read while paused.",
+                "keeps values between calls",
+                EFFECT,
+            ),
+            "reveal" | "#toJsonShown" => (
+                "Hidden values stay hidden while paused.",
+                "reveals a hidden value",
+                HIDDEN,
+            ),
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
+/// The function that an instruction calls, or makes a value of.
+fn target(op: Op) -> Option<usize> {
+    match op {
+        Op::Call(id, _) | Op::Invoke(id, ..) | Op::Closure(id, ..) => Some(id),
+        Op::Attach(_, body, _) => Some(body),
+        _ => None,
+    }
+}
+
+fn function_name<'c>(cx: &Context<'c>, id: usize) -> Option<&'c str> {
+    let (_, f) = cx.functions.get(id.checked_sub(1)?)?;
+    f.name.rsplit('.').next()
+}
+
+/// Refuses what the bodies from `first` on could do besides reading, and
+/// answers with the program's functions that they reach. A function value of
+/// the paused program is in no instruction. The VM refuses those.
+fn pure(cx: &Context<'_>, first: usize) -> Result<Vec<usize>> {
+    let named = cx.functions.len() + 1;
+    let ops = |id: usize| match id.checked_sub(named) {
+        None => &cx.program.bodies[id].ops,
+        Some(later) => &cx.deferred[later].body.ops,
+    };
+    let mut known = vec![];
+    for deferred in &cx.deferred[first - named..] {
+        for (&op, &at) in deferred.body.ops.iter().zip(&deferred.spans) {
+            if let Some((message, _, code)) = acts(cx, op) {
+                return Err(err(code, at, message));
             }
-            Op::Echo | Op::Raise | Op::Assert => {
-                return Err(effect(*at, "Statements do not run while paused."));
+            // What one is thrown for is not known in a question.
+            if matches!(op, Op::Raise) {
+                return Err(effect(at, "Nothing is thrown while paused."));
             }
-            #[cfg(feature = "host")]
-            Op::Host(_) => return Err(effect(*at, "The host is not called while paused.")),
-            #[cfg(feature = "parallel-exec")]
-            Op::Fork(_) => return Err(effect(*at, "Nothing runs in parallel while paused.")),
-            Op::Method(name, _) => match &*cx.program.strings[name] {
-                name if name.starts_with("#slot") => {
-                    return Err(effect(*at, "Kept values are not read while paused."));
+            let asked = target(op).filter(|&id| id < first);
+            let mut next: Vec<usize> = asked.into_iter().collect();
+            while let Some(id) = next.pop() {
+                if known.contains(&id) {
+                    continue;
                 }
-                "reveal" | "#toJsonShown" => {
-                    return Err(err(HIDDEN, *at, "Hidden values stay hidden while paused."));
+                known.push(id);
+                for &op in ops(id) {
+                    if let Some((_, does, code)) = acts(cx, op) {
+                        let name = |id| function_name(cx, id);
+                        let what = match (asked.and_then(name), name(id)) {
+                            (Some(outer), Some(inner)) if asked != Some(id) => {
+                                format!("{outer} calls {inner}, which {does}")
+                            }
+                            (Some(outer), _) => format!("{outer} {does}"),
+                            _ => format!("This {does}"),
+                        };
+                        let message =
+                            format!("{what}. Only functions that just read are called while paused.");
+                        return Err(err(code, at, &message));
+                    }
+                    next.extend(target(op).filter(|id| !known.contains(id)));
                 }
-                _ => {}
-            },
-            _ => {}
+            }
         }
     }
-    Ok(())
+    known.sort_unstable();
+    Ok(known)
 }

@@ -27,7 +27,7 @@ use std::{
     rc::Rc,
     sync::Arc,
 };
-use view::{Failure, Pause, clipped, preview};
+use view::{Failure, Pause, clipped, preview, text};
 use wire::{Heard, Request, Wire};
 
 /// Lists and maps whose content one pause can show.
@@ -599,7 +599,7 @@ impl Session {
             };
             let mut line = around[0].to_owned();
             for (value, after) in values.iter().zip(&around[1..]) {
-                line += &clipped(&value.text(), LINE);
+                line += &clipped(&text(value), LINE);
                 line += after;
             }
             Ok(line)

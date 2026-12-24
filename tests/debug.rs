@@ -814,10 +814,6 @@ echo total(orders, 3, null)
         client.go();
         let frames = client.stack("breakpoint");
         for text in [
-            "save(order)",
-            "orders->filter(save)",
-            "orders->filter(fn(o) => save(o))",
-            "total(orders, 1, null)",
             "count = 5",
             "count += 1",
             "let x = 1",
@@ -858,6 +854,129 @@ echo total(orders, 3, null)
         }
         client.on();
         client.prints("[1]\n");
+        client.exit(0);
+    }
+
+    const FUNCTIONS: &str = r#"struct Login {
+    name: string
+    key: hidden string
+}
+fn twice(n: int): int => n * 2
+fn deep(n: int): int => n == 0 ? 0 : 1 + deep(n - 1)
+fn each(items: list<int>, f: fn(int): int): int {
+    var sum = 0
+    for item in items { sum += f(item) }
+    return sum
+}
+fn more(items: list<int>): list<int> {
+    var own = items
+    own->push(9)
+    return own
+}
+fn picky(n: int): int {
+    if n > 1 => throw TooMany "{n} is too many"
+    return n
+}
+fn safe(n: int): int => picky(n) catch TooMany => 0
+fn who(login: Login): string => login.name
+fn right(login: Login): bool => login.key->reveal() == "x"
+fn open(loose: any): bool => loose.key == "sesame"
+fn tells(loose: any): int => loose.key.length
+fn quiet(): string {
+    let pin: hidden string = "sesame"
+    return pin->reveal()
+}
+fn loud(n: int): int {
+    echo n
+    return n
+}
+fn calls(n: int): int => loud(n) + 1
+fn makes(items: list<int>): list<int> => items->map(loud)
+fn endless(): int {
+    var n = 0
+    while true { n = 1 - n }
+    return n
+}
+fn huge(): int {
+    var all = [""]
+    var text = "x"->repeat(1000000)
+    for i in 0..5000 { all->push(text + "{i}") }
+    return all.length
+}
+fn slow(): int {
+    var n = 0
+    let text = "x"->repeat(1000000)
+    for i in 0..9000 { n += text->replace("x", "y")->replace("y", "z").length }
+    return n
+}
+let items = [1, 2, 3]
+let login = Login(name: 'Joan', key: 'sesame')
+let kept = fn(n: int): int => n + 1
+echo items
+echo "end"
+"#;
+
+    /// A function that only reads gives its value, and nothing of the program
+    /// is different after it.
+    #[test]
+    fn a_function_that_only_reads_is_called_while_paused() {
+        let mut client = Client::start(FUNCTIONS);
+        client.launch(false);
+        let line = 1 + FUNCTIONS[..FUNCTIONS.find("echo items").unwrap()]
+            .matches('\n')
+            .count();
+        let points = client.breaks(json!([
+            {"line":line,"condition":"twice(items.length) == 6"},
+            {"line":line + 1,"logMessage":"{twice(4)} for {who(login)}"},
+        ]));
+        assert_eq!(points[0]["verified"], true, "{points:?}");
+        assert_eq!(points[1]["verified"], true, "{points:?}");
+        client.go();
+        let here = client.stack("breakpoint")[0].clone();
+        for (text, value) in [
+            ("twice(4)", "8"),
+            ("items->map(twice)->join('-')", "2-4-6"),
+            ("items->map(fn(n) => twice(n) + 1)->join('-')", "3-5-7"),
+            ("each(items, twice)", "12"),
+            ("each(items, fn(n) => n + items.length)", "15"),
+            ("deep(40)", "40"),
+            ("more(items)->join('-')", "1-2-3-9"),
+            ("items->join('-')", "1-2-3"),
+            ("safe(5)", "0"),
+            ("who(login)", "Joan"),
+        ] {
+            assert_eq!(client.ask(&here, "repl", text)["result"], value, "{text}");
+        }
+        for (text, code) in [
+            // One that acts, or calls or hands on one that does.
+            ("loud(1)", "KS_DEBUG_EFFECT"),
+            ("calls(1)", "KS_DEBUG_EFFECT"),
+            ("makes(items)", "KS_DEBUG_EFFECT"),
+            ("items->map(loud)", "KS_DEBUG_EFFECT"),
+            ("each(items, loud)", "KS_DEBUG_EFFECT"),
+            ("items.length > 9 ? loud(1) : 0", "KS_DEBUG_EFFECT"),
+            // A function that the running program made.
+            ("kept(1)", "KS_DEBUG_EFFECT"),
+            ("each(items, kept)", "KS_DEBUG_EFFECT"),
+            // Hidden values, also inside the function.
+            ("right(login)", "KS_DEBUG_HIDDEN"),
+            ("open(login)", "KS_DEBUG_HIDDEN"),
+            ("tells(login)", "KS_DEBUG_HIDDEN"),
+            ("quiet()", "KS_DEBUG_HIDDEN"),
+            // It ends, whatever the function does.
+            ("endless()", "KS_STEP_LIMIT"),
+            ("huge()", "KS_MEMORY"),
+            ("slow()", "KS_STEP_LIMIT"),
+            ("deep(1000)", "KS_RESOURCE_LIMIT"),
+            ("picky(3)", "KS_THROW"),
+        ] {
+            assert_eq!(client.refused(&here, "watch", text), code, "{text}");
+        }
+        assert_eq!(client.ask(&here, "watch", "twice(5)")["result"], "10");
+        client.on();
+        client.prints("[1, 2, 3]\n");
+        assert_eq!(client.event("output")["output"], "8 for Joan\n");
+        client.prints("end\n");
         client.exit(0);
     }
 
@@ -914,6 +1033,51 @@ echo total(orders, 3, null)
     }
 
     #[test]
+    fn bytes_and_a_form_show_what_they_are() {
+        let mut client = Client::start(
+            "struct Photo {\n    name: string\n    data: bytes\n}\nstruct Signup {\n    email: email\n    age: int\n    password: hidden string\n}\nfn save(photo: Photo, form: Signup, all: list<bytes>): int {\n    return photo.data.length\n}\nlet data = 'abc'->toBytes()\nlet form = Signup.fromForm({email: 'a@example.test', age: '30', password: 'sesame'})\necho save(Photo(name: 'cat', data: data), form, [data, data])\n",
+        );
+        client.launch(false);
+        let points = client.breaks(json!([
+            {"line":11,"logMessage":"{photo.data} {photo} {all} {form}"},
+            {"line":11},
+        ]));
+        assert_eq!(points[0]["verified"], true, "{points:?}");
+        client.go();
+        let log = client.event("output");
+        let log = log["output"].as_str().unwrap();
+        assert!(log.starts_with("bytes (3) {"), "{log}");
+        assert_eq!(log.matches("bytes (3)").count(), 4, "{log}");
+        assert!(log.contains("cat") && log.contains("30") && log.contains("<hidden>"));
+        assert!(!log.contains("sesame"), "{log}");
+        let here = client.stack("breakpoint")[0].clone();
+        for (text, ty, value) in [
+            ("photo.data", "bytes", "bytes (3)"),
+            ("photo.data.length", "int", "3"),
+            ("photo.data->slice(0, 1)", "bytes", "bytes (1)"),
+            ("photo.data == all[0]", "bool", "true"),
+            ("all[1]->utf8Text()", "string", "abc"),
+            ("form.age", "int", "30"),
+            ("form.password", "string", "<hidden>"),
+        ] {
+            let answer = client.ask(&here, "watch", text);
+            assert_eq!(answer["result"], value, "{text}");
+            if text != "form.password" {
+                assert_eq!(answer["type"], ty, "{text}");
+            }
+        }
+        // As in the program itself, bytes are no text.
+        assert_eq!(client.refused(&here, "watch", "'x' + photo.data"), "KS_TYPE");
+        let all = client.ask(&here, "watch", "all");
+        let of = json!({"variablesReference":all["variablesReference"]});
+        let inside = client.request("variables", of);
+        assert_eq!(inside["variables"][1]["value"], "bytes (3)");
+        client.on();
+        client.prints("3\n");
+        client.exit(0);
+    }
+
+    #[test]
     fn conditions_and_hit_counts_choose_when_to_stop() {
         let source = "var sum = 0\nfor i in 1..=12 {\n    sum += i\n}\necho sum\n";
         // The values of `i` it stops at.
@@ -957,14 +1121,14 @@ echo total(orders, 3, null)
     #[test]
     fn a_condition_that_cannot_be_asked_says_why() {
         let mut client = Client::start(
-            "fn each(n: int, loose: any): int {\n    return n\n}\necho each(1, {a: 'x'})\n",
+            "fn each(n: int, loose: any): int {\n    return n\n}\necho each(1, {a: 'x'})\nfn loud(n: int): int {\n    echo n\n    return n\n}\n",
         );
         client.launch(false);
         for point in [
             json!({"condition":"n +"}),
             json!({"condition":"missing == 1"}),
             json!({"condition":"n"}),
-            json!({"condition":"each(n, 1) == 1"}),
+            json!({"condition":"loud(n) == 1"}),
             json!({"hitCondition":"< 5"}),
             json!({"hitCondition":"0"}),
             json!({"hitCondition":"often"}),
