@@ -1662,7 +1662,7 @@ impl<'a> Parser<'a> {
                 }
                 "(" | "[" | "{" => depth += 1,
                 ")" | "]" | "}" if depth > 0 => depth -= 1,
-                "}" if !top && !(t.newline && column(t) >= deepest) => return,
+                "}" if !(top || t.newline && column(t) >= deepest) => return,
                 "else" | "catch" | "finally" | "and" | "or" | "in" | "by" => {}
                 _ if depth == 0
                     && self.at > from
@@ -6099,10 +6099,7 @@ mod tests {
         let source = "\n\nfn a() {\n\n\n    // why\n\n\n    let x = [\n        1,\n\n\n        2,\n    ]\n\n\n    if x == null {\n\n        echo 1\n\n    }\n    echo 2\n    echo 3\n\n\n}\nfn b() {\n\n}\n\n\n\nstruct P {\n\n    a: int\n\n\n    b: int\n\n}\nroutes {\n\n    get('/')=>'one'\n\n\n    get('/two') {\n\n        return 'two'\n\n    }\n\n}\nlet t = ```text\n\n\n  kept\n\n\n```\n\n\n";
         let expected = "fn a() {\n    // why\n\n    let x = [\n        1,\n\n        2,\n    ]\n\n    if x == null {\n        echo 1\n    }\n    echo 2\n    echo 3\n}\nfn b() {\n}\n\nstruct P {\n    a: int\n\n    b: int\n}\nroutes {\n    get('/') => 'one'\n\n    get('/two') {\n        return 'two'\n    }\n}\nlet t = ```text\n\n\n  kept\n\n\n```\n";
         for source in [source, expected, &source.replace('\n', "\r\n")] {
-            assert_eq!(
-                format(source).unwrap().replace("\r\n", "\n"),
-                expected
-            );
+            assert_eq!(format(source).unwrap().replace("\r\n", "\n"), expected);
         }
     }
 

@@ -2553,7 +2553,10 @@ echo plain";
         );
         // An open file joins the index, and so does what it imports from now on.
         let other_file = format!("{base}/parts/unused.kscript");
-        assert_eq!(c.open(&other_file, "export fn price(): int => 7"), json!([]));
+        assert_eq!(
+            c.open(&other_file, "export fn price(): int => 7"),
+            json!([])
+        );
         assert_eq!(
             c.request("workspace/symbol", json!({"query":"price"}))
                 .as_array()

@@ -561,7 +561,10 @@ impl Workspace {
         for project in &whole {
             self.hold(project, open);
         }
-        for (entry, project) in again.iter().filter(|(_, project)| !whole.contains(*project)) {
+        for (entry, project) in again
+            .iter()
+            .filter(|(_, project)| !whole.contains(*project))
+        {
             if let Some(uri) = file_uri(entry) {
                 self.roots.remove(&uri);
             }

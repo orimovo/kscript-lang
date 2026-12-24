@@ -597,7 +597,10 @@ fn run(asked: &Run, human: bool) -> Result<std::process::ExitCode> {
                     failed += 1;
                     let mut all = crate::report(failure);
                     case["diagnostic"] = all["diagnostics"][0].clone();
-                    if all["diagnostics"].as_array().is_some_and(|all| all.len() > 1) {
+                    if all["diagnostics"]
+                        .as_array()
+                        .is_some_and(|all| all.len() > 1)
+                    {
                         case["diagnostics"] = all["diagnostics"].take();
                     }
                     if !all["more"].is_null() {

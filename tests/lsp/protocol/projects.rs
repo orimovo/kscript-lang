@@ -58,9 +58,11 @@ impl Folder {
 fn watching(folders: &[&Folder]) -> Client {
     let roots: Vec<_> = folders.iter().map(|folder| folder.0.as_path()).collect();
     let mut c = Client::launch_in(&mut cli(), &roots);
-    c.send(json!({"id":0,"method":"initialize","params":{"capabilities":{
-        "workspace":{"didChangeWatchedFiles":{"dynamicRegistration":true}}
-    }}}));
+    c.send(
+        json!({"id":0,"method":"initialize","params":{"capabilities":{
+            "workspace":{"didChangeWatchedFiles":{"dynamicRegistration":true}}
+        }}}),
+    );
     let reply = c.read();
     let operations = &reply["result"]["capabilities"]["workspace"]["fileOperations"];
     for name in ["didCreate", "didRename", "didDelete"] {
@@ -71,9 +73,15 @@ fn watching(folders: &[&Folder]) -> Client {
     assert_eq!(asked["method"], "client/registerCapability");
     let registered = &asked["params"]["registrations"][0];
     assert_eq!(registered["method"], "workspace/didChangeWatchedFiles");
-    let watchers = registered["registerOptions"]["watchers"].as_array().unwrap();
+    let watchers = registered["registerOptions"]["watchers"]
+        .as_array()
+        .unwrap();
     assert!(watchers.iter().any(|w| w["globPattern"] == "**/*.kscript"));
-    assert!(watchers.iter().any(|w| w["globPattern"] == "**/kscript.json"));
+    assert!(
+        watchers
+            .iter()
+            .any(|w| w["globPattern"] == "**/kscript.json")
+    );
     c.send(json!({"id":asked["id"],"result":null}));
     c
 }
@@ -134,7 +142,10 @@ fn each_file_an_open_one_reaches_shows_its_mistakes() {
     assert_eq!(codes(&c.problems(&main)), ["KS_NAME"]);
     c.quiet();
     // The other file is corrected in the editor. The disk is not read.
-    assert_eq!(c.open(&tax, "export fn round(n: float): int => 1\n"), json!([]));
+    assert_eq!(
+        c.open(&tax, "export fn round(n: float): int => 1\n"),
+        json!([])
+    );
     c.change(&tax, 2, "export fn round(n: float): string => \"\"\n");
     assert_eq!(c.problems(&tax), json!([]));
     let list = c.problems(&main);
@@ -152,7 +163,8 @@ fn each_file_an_open_one_reaches_shows_its_mistakes() {
 
 #[test]
 fn a_quick_fix_works_on_every_mistake() {
-    let source = "interface P { left: int }\nlet a: P = {lft: 1}\nlet n = 1\nn += 1\nlet b: P = {lef: 1}\n";
+    let source =
+        "interface P { left: int }\nlet a: P = {lft: 1}\nlet n = 1\nn += 1\nlet b: P = {lef: 1}\n";
     let mut c = Client::start();
     c.initialize();
     let uri = "file:///folder/fixes.kscript";
@@ -220,7 +232,11 @@ fn files_that_come_and_go_are_followed() {
     c.events(&[&new]);
     assert_eq!(codes(&c.problems(&main)), ["KS_TYPE"]);
     let renamed = folder.uri("lib/newer.kscript");
-    fs::rename(folder.0.join("lib/new.kscript"), folder.0.join("lib/newer.kscript")).unwrap();
+    fs::rename(
+        folder.0.join("lib/new.kscript"),
+        folder.0.join("lib/newer.kscript"),
+    )
+    .unwrap();
     c.send(json!({"method":"workspace/didRenameFiles","params":{
         "files":[{"oldUri":new,"newUri":renamed}]
     }}));
@@ -241,7 +257,9 @@ fn files_that_come_and_go_are_followed() {
     assert_eq!(codes(&c.problems(&main)), ["KS_IMPORT_PATH"]);
     // Many changes at once read the project again.
     folder.write("lib/newer.kscript", "export fn one(): string => \"\"\n");
-    let names: Vec<_> = (0..300).map(|n| folder.uri(&format!("lib/x{n}.kscript"))).collect();
+    let names: Vec<_> = (0..300)
+        .map(|n| folder.uri(&format!("lib/x{n}.kscript")))
+        .collect();
     let mut names: Vec<_> = names.iter().map(String::as_str).collect();
     names.push(&renamed);
     c.events(&names);
@@ -255,7 +273,10 @@ fn unsaved_text_wins_over_an_event() {
     let folder = Folder::new("unsaved", &files);
     let mut c = watching(&[&folder]);
     let tax = folder.uri("lib/tax.kscript");
-    assert_eq!(c.open(&tax, "export fn round(n: float): int => 1\n"), json!([]));
+    assert_eq!(
+        c.open(&tax, "export fn round(n: float): int => 1\n"),
+        json!([])
+    );
     folder.write("lib/tax.kscript", "export fn round(\n");
     c.events(&[&tax]);
     c.quiet();
@@ -270,7 +291,10 @@ fn a_client_that_cannot_watch_compares_on_open_and_save() {
     let good = "import \"./lib/tax.kscript\" as tax\necho tax.round(2.0)\n";
     let folder = Folder::new(
         "compare",
-        &[("main.kscript", good), ("lib/tax.kscript", "export fn round(n: float): int => 1\n")],
+        &[
+            ("main.kscript", good),
+            ("lib/tax.kscript", "export fn round(n: float): int => 1\n"),
+        ],
     );
     let mut c = Client::launch_with(&mut cli(), Some(&folder.0));
     assert_eq!(c.initialize()["textDocumentSync"]["save"], true);
@@ -289,7 +313,10 @@ fn several_folders_and_projects_are_held() {
         &[
             ("main.kscript", "echo 1\n"),
             ("nested/kscript.json", "{\"schemaVersion\":1}"),
-            ("nested/app.kscript", "import \"./part.kscript\" as part\necho part.two()\n"),
+            (
+                "nested/app.kscript",
+                "import \"./part.kscript\" as part\necho part.two()\n",
+            ),
             ("nested/part.kscript", "export fn two(): int => 2\n"),
         ],
     );
@@ -308,8 +335,14 @@ fn several_folders_and_projects_are_held() {
     assert!(files[&part].is_string(), "{files}");
     c.finish();
 
-    let folders: Vec<_> = (0..9).flat_map(|_| ["--workspace".into(), one.0.clone()]).collect();
-    let refused = cli().arg("lsp").args(folders).args(["--env", "dev"]).output();
+    let folders: Vec<_> = (0..9)
+        .flat_map(|_| ["--workspace".into(), one.0.clone()])
+        .collect();
+    let refused = cli()
+        .arg("lsp")
+        .args(folders)
+        .args(["--env", "dev"])
+        .output();
     assert_eq!(refused.unwrap().status.code(), Some(2));
 }
 
@@ -326,7 +359,11 @@ fn nothing_outside_the_folder_is_read() {
             ("own/main.kscript", "echo 1\n"),
         ],
     );
-    symlink(around.0.join("secret.kscript"), around.0.join("own/link.kscript")).unwrap();
+    symlink(
+        around.0.join("secret.kscript"),
+        around.0.join("own/link.kscript"),
+    )
+    .unwrap();
     symlink(&around.0, around.0.join("own/up")).unwrap();
     let own = Folder(around.0.join("own"), format!("{}/own", around.1));
     let mut c = watching(&[&own]);
@@ -343,15 +380,23 @@ fn nothing_outside_the_folder_is_read() {
             &own.uri("up/secret.kscript"),
             &format!("{}/../secret.kscript", own.1),
         ]);
-        c.send(json!({"method":"workspace/didChangeWorkspaceFolders","params":{"event":{
-            "added":[{"uri":around.1,"name":"around"}],"removed":[]
-        }}}));
+        c.send(
+            json!({"method":"workspace/didChangeWorkspaceFolders","params":{"event":{
+                "added":[{"uri":around.1,"name":"around"}],"removed":[]
+            }}}),
+        );
         c.quiet();
         c.close(&main);
         assert_eq!(c.problems(&main), json!([]));
     }
     let files = c.request("kscript/workspaceFiles", json!({}));
-    assert!(files.as_object().unwrap().keys().all(|uri| !uri.contains("secret")));
+    assert!(
+        files
+            .as_object()
+            .unwrap()
+            .keys()
+            .all(|uri| !uri.contains("secret"))
+    );
     c.finish();
     std::mem::forget(own);
 }

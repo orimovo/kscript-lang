@@ -324,8 +324,7 @@ impl Analysis<'_> {
                 && self.doc.issues.iter().any(|issue| {
                     issue["code"] == "KS_IMMUTABLE"
                         && issue["start"].as_u64() == Some(u.span.start as u64)
-                })
-            {
+                }) {
                 ("quickfix", "let", "var")
             } else if self.doc.valid
                 && s.selection == u.span

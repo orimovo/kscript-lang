@@ -209,7 +209,9 @@ impl Buffers<'_> {
             };
             let target = (self.resolve)(path, spec).ok_or_else(unread)?;
             let known = self.seen.get(&target).copied().flatten();
-            if imports.contains_key(alias) || known.is_some_and(|id| imports.values().any(|&i| i == id)) {
+            if imports.contains_key(alias)
+                || known.is_some_and(|id| imports.values().any(|&i| i == id))
+            {
                 return Err(here(error(
                     "KS_DUPLICATE_IMPORT",
                     "Repeated import or module alias",

@@ -212,7 +212,10 @@ fn each_file_keeps_its_own_mistakes() {
         }
         let mut found = project.check("main.kscript");
         found.sort();
-        let files: Vec<_> = found.iter().map(|(file, line, _)| (&**file, *line)).collect();
+        let files: Vec<_> = found
+            .iter()
+            .map(|(file, line, _)| (&**file, *line))
+            .collect();
         assert_eq!(files.len(), 3, "{found:?}");
         assert!(files.contains(&(expected, 1)), "{found:?}");
         assert!(files.contains(&("main.kscript", 2)));
@@ -273,7 +276,11 @@ fn every_command_that_compiles_lists_them() {
 
 #[test]
 fn a_long_list_is_cut_and_the_rest_is_counted() {
-    let many = |n: usize| (0..n).map(|i| format!("echo nope{i}\n")).collect::<String>();
+    let many = |n: usize| {
+        (0..n)
+            .map(|i| format!("echo nope{i}\n"))
+            .collect::<String>()
+    };
     let project = Project::new(&[("main.kscript", &many(70))]);
     let report = project.json(&["check", "main.kscript", "--json"]);
     assert_eq!(report["diagnostics"].as_array().unwrap().len(), 50);
@@ -288,7 +295,10 @@ fn a_long_list_is_cut_and_the_rest_is_counted() {
             .collect();
         files.push((format!("part{i}.kscript"), part));
     }
-    let mut files: Vec<_> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let mut files: Vec<_> = files
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
     files.push(("main.kscript", &main));
     let project = Project::new(&files);
     let report = project.json(&["check", "main.kscript", "--json"]);
@@ -299,7 +309,10 @@ fn a_long_list_is_cut_and_the_rest_is_counted() {
 #[test]
 fn a_correct_file_is_the_same_program_and_the_exit_code_stays() {
     let project = Project::new(&[
-        ("lib/tax.kscript", "export fn double(n: int): int => n * 2\n"),
+        (
+            "lib/tax.kscript",
+            "export fn double(n: int): int => n * 2\n",
+        ),
         (
             "main.kscript",
             "import \"./lib/tax.kscript\" as tax\nlet Total = tax.double(21)\necho Total\n",
@@ -310,8 +323,14 @@ fn a_correct_file_is_the_same_program_and_the_exit_code_stays() {
     assert_eq!(checked["result"]["diagnostics"][0]["code"], "KS_NAMING");
     let first = project.run(&["emit-rust", "main.kscript"]);
     assert!(first.status.success());
-    assert_eq!(first.stdout, project.run(&["emit-rust", "main.kscript"]).stdout);
+    assert_eq!(
+        first.stdout,
+        project.run(&["emit-rust", "main.kscript"]).stdout
+    );
     let ran = project.json(&["run", "main.kscript", "--json"]);
     assert_eq!(ran["result"]["output"], json!("42"));
-    assert_eq!(project.run(&["check", "bad.kscript"]).status.code(), Some(3));
+    assert_eq!(
+        project.run(&["check", "bad.kscript"]).status.code(),
+        Some(3)
+    );
 }

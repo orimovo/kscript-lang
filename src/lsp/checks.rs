@@ -38,9 +38,15 @@ struct Found {
 /// Whether a mistake can go away when another file appears.
 fn about_files(mistake: &Value) -> bool {
     let code = mistake["code"].as_str().unwrap_or_default();
-    ["KS_IMPORT", "KS_LOCK", "KS_INPUT", "KS_MANIFEST", "KS_PACKAGE_CONFLICT"]
-        .iter()
-        .any(|kind| code.starts_with(kind))
+    [
+        "KS_IMPORT",
+        "KS_LOCK",
+        "KS_INPUT",
+        "KS_MANIFEST",
+        "KS_PACKAGE_CONFLICT",
+    ]
+    .iter()
+    .any(|kind| code.starts_with(kind))
 }
 
 /// Checks `path` as a file of the program that starts at `entry`. Without a
@@ -83,9 +89,7 @@ fn check(path: &Path, entry: &Path, lock: bool, reads: Reads, load: &mut Load<'_
     let first = attempt(None);
     let list = match first {
         Ok(()) => comments,
-        Err(first) => {
-            mistakes::split(mistakes::all(first, &mut |list| attempt(Some(list)))).0
-        }
+        Err(first) => mistakes::split(mistakes::all(first, &mut |list| attempt(Some(list)))).0,
     };
     found.errors.extend(list);
     found
@@ -188,7 +192,9 @@ impl Server {
                 let _ = compiler::check_editor(&graph, &mut found.types);
             }
             let clean = !found.errors.iter().any(|mistake| {
-                mistake["file"].as_str().is_none_or(|file| Path::new(file) == path)
+                mistake["file"]
+                    .as_str()
+                    .is_none_or(|file| Path::new(file) == path)
                     && mistake["start"].is_u64()
             });
             if clean {

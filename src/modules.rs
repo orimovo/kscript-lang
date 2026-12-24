@@ -15,14 +15,14 @@ use std::{
     rc::Rc,
 };
 
+#[cfg(feature = "lsp")]
+pub(crate) mod buffers;
 #[cfg(feature = "host")]
 mod grants;
 pub(crate) mod index;
 mod locks;
 mod members;
 pub(crate) mod mistakes;
-#[cfg(feature = "lsp")]
-pub(crate) mod buffers;
 mod named;
 #[cfg(feature = "host")]
 pub(crate) use grants::Grants;

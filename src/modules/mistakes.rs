@@ -55,10 +55,7 @@ pub(crate) struct Mistakes {
 /// Lists what else is wrong after `first`. Each `attempt` reads and checks the
 /// program again, and passes the list to the loader.
 #[cold]
-pub(crate) fn all(
-    first: Value,
-    attempt: &mut dyn FnMut(&mut Mistakes) -> Result<()>,
-) -> Value {
+pub(crate) fn all(first: Value, attempt: &mut dyn FnMut(&mut Mistakes) -> Result<()>) -> Value {
     let mut list = Mistakes::default();
     list.found.push(first.clone());
     if !list.push(first) {

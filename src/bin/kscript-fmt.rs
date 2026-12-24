@@ -416,7 +416,13 @@ fn show(error: &Value) {
         && let Some(before) = source.get(..start as usize)
     {
         let line = before.matches('\n').count() + 1;
-        let column = before.rsplit('\n').next().unwrap_or_default().chars().count() + 1;
+        let column = before
+            .rsplit('\n')
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .count()
+            + 1;
         place = format!("{place}:{line}:{column}");
     }
     eprintln!("{place}  {}  {}", text("code"), text("message"));
