@@ -179,8 +179,15 @@ impl Project {
         let modules = tree["modules"].as_array().unwrap();
         modules
             .iter()
-            .filter_map(|m| m["file"].as_str()?.split("libraries/").nth(1))
-            .map(|f| f.split('/').next().unwrap().to_owned())
+            // Windows shows paths with a backslash.
+            .filter_map(|m| {
+                m["file"]
+                    .as_str()?
+                    .split(['/', '\\'])
+                    .skip_while(|p| *p != "libraries")
+                    .nth(1)
+            })
+            .map(str::to_owned)
             .collect()
     }
     fn lock(&self) -> Value {
