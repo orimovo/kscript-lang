@@ -121,7 +121,7 @@ impl Project {
         let build = |(i, kind): (usize, &&[&str])| {
             let turn = args.len();
             let name = format!("app{turn}{i}{}", std::env::consts::EXE_SUFFIX);
-            let args = [&["build", "main.kscript", "--out", &name], *kind, args].concat();
+            let args = [&["build", "main.kscript"], args, &["--out", &name], *kind].concat();
             let output = self.cli(&args);
             assert!(output.status.success(), "{output:?}");
             self.0.join(name)
@@ -210,13 +210,12 @@ fn the_nearest_source_of_a_value_wins() {
 fn a_built_program_has_its_environment_and_reads_no_file() {
     let project = Project::new("built", APP);
     project.manifest(json!({"settings":{"port":2},"environments":{
-        "staging":{"settings":{"port":3}}}}));
-    project.write(".env.staging", "PORT=5\n");
+        "local":{"settings":{"port":3}}}}));
+    project.write(".env.local", "PORT=5\n");
+    // The name of a profile takes the lock of that profile.
+    printed(&project.cli(&["lock", "main.kscript", "--env", "local"]));
     // Without a name it is for no environment, whatever this machine has.
-    for (args, port, environment) in [
-        (&[][..], "2", "null"),
-        (&["--env", "staging"], "3", "staging"),
-    ] {
+    for (args, port, environment) in [(&[][..], "2", "null"), (&["--env", "local"], "3", "local")] {
         for app in project.built(args) {
             let all = printed(&project.command(&app).output().unwrap());
             assert_eq!([&all[0], &all[2]], [port, environment]);

@@ -223,6 +223,11 @@ pub(crate) fn ask(args: &mut Vec<String>, named: &mut bool) -> Result<()> {
             args.drain(at..at + 2);
         }
         *named = true;
+    } else if let Some(at) = flag {
+        // `main` looks for a profile at the end, where every option may stand.
+        let pair: Vec<String> = args.drain(at..at + 2).collect();
+        let end = args.len() - usize::from(args.last().is_some_and(|s| s == "--locked"));
+        args.splice(end..end, pair);
     }
     STATE.with_borrow_mut(|s| s.asked = Some((name, reason)));
     Ok(())
