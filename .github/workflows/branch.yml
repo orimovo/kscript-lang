@@ -59,6 +59,31 @@ jobs:
           done
           decide true "The pull request has no CI run for this commit. A conflict with main is the usual reason."
 
+  # Temporary: runs the start step for a closed pull request, whose branch and
+  # commit are known, with the same token.
+  probe:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: push
+          BRANCH: feat/component-looks
+          CI: ci.yml
+        run: |
+          python3 - <<'PY' > "$RUNNER_TEMP/start.sh"
+          import textwrap
+          text = open(".github/workflows/branch.yml").read()
+          step = text.split("        run: |\n", 1)[1].split("\n\n", 1)[0]
+          print(textwrap.dedent(step).replace("state=open", "state=closed"))
+          PY
+          for sha in 20f7c6812675e6e9e2b98973ba244fa3ad4f05be 0000000000000000000000000000000000000000; do
+            GITHUB_SHA=$sha bash -eo pipefail "$RUNNER_TEMP/start.sh"
+          done
+          cat "$GITHUB_OUTPUT"
+
   tests:
     needs: start
     if: needs.start.outputs.run == 'true'
