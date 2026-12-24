@@ -336,7 +336,14 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub fn read(_:&str,_:&[crate::values::Val],_:std::time::Instant,_:impl FnOnce()->bool,run:impl FnOnce()->Checked<Reply>)->Checked<Reply>{run()}"#
         };
         writeln!(source, "mod ahead {{\n{ahead}\n}}").unwrap();
-        let provider = SERVICE.map(uses).contains(&true);
+        let owns = program.owns();
+        let own = if owns {
+            runtime_source(include_str!("own.rs"))
+        } else {
+            include_str!("own/none.rs")
+        };
+        writeln!(source, "pub mod own {{\n{own}\n}}").unwrap();
+        let provider = owns || SERVICE.map(uses).contains(&true);
         let service = if provider {
             include_str!("service.rs")
         } else {
@@ -350,7 +357,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 }"#
         };
         writeln!(source, "mod service {{\n{service}\n}}").unwrap();
-        let process = if holds("hostProcess") || SERVICE.map(holds).contains(&true) {
+        let process = if owns || holds("hostProcess") || SERVICE.map(holds).contains(&true) {
             include_str!("process.rs")
         } else {
             r#"pub fn grant(_: &str) -> Result<std::path::PathBuf,&'static str> {Err("KS_GRANT")}
@@ -557,7 +564,41 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         Op::Closure(body, _, _) => Some(*body),
         _ => None,
     }));
-    if reached().any(|(_, b)| b.ops.iter().any(|op| matches!(op, Op::Apply(_)))) {
+    #[cfg(feature = "host")]
+    let guards = program.owns();
+    #[cfg(not(feature = "host"))]
+    let guards = false;
+    if guards {
+        // As the VM does: steps, frames and operands of its own.
+        source.push_str(
+            "fn guard(s:&mut State)->Result<(),String>{
+            s.output.send()?;
+            let _level=own::enter()?;
+            let callee=s.pop()?;
+            let locals=std::mem::take(&mut s.locals);
+            let stack=std::mem::replace(&mut s.stack,vec![callee]);
+            let (depth,remaining,next)=(s.depth,s.remaining,s.next_check);
+            s.depth=0; s.remaining=step_budget(); s.next_check=State::next_check(s.remaining);
+            let result=apply(s,0).and_then(|()|s.pop());
+            s.locals=locals; s.stack=stack;
+            s.depth=depth; s.remaining=remaining; s.next_check=next;
+            let value=match result {
+                Ok(value)=>own::worked(value),
+                Err(code)=>{
+                    let code=memory::cause(code);
+                    ahead::finish();
+                    s.thrown=None;
+                    if own::fatal(&code) { return Err(code) }
+                    let thrown=if THROWS { runtime::uncaught(&code) } else { None };
+                    let (message,places)=match thrown { Some((message,places))=>(Some(message),places), None=>(None,vec![s.location]) };
+                    own::failed(&code,message,&places,s.rules)
+                }
+            };
+            s.stack.push(value); Ok(())
+        }\n",
+        );
+    }
+    if guards || reached().any(|(_, b)| b.ops.iter().any(|op| matches!(op, Op::Apply(_)))) {
         // The function value sits below its arguments. Bind the arguments to
         // the first slots, drop the function, then restore its captures.
         source.push_str(
@@ -1123,10 +1164,24 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands, 
             layout(p, op).unwrap()
         ),
         #[cfg(feature = "host")]
-        Host(k) => format!(
-            "{{s.output.send()?;system::call({}, &mut s.stack)?}}",
-            string(k)
-        ),
+        Host(k) if &*p.strings[k] == "hostGuard" => {
+            code.push_str("guard(s)?;\n");
+            return;
+        }
+        #[cfg(feature = "host")]
+        Host(k) => {
+            // What came before the wait is over: a window may stay open.
+            let renew = match &*p.strings[k] {
+                "hostOwnWait" => {
+                    "s.remaining=step_budget();s.next_check=State::next_check(s.remaining);"
+                }
+                _ => "",
+            };
+            format!(
+                "{{s.output.send()?;let value=system::call({}, &mut s.stack)?;{renew}value}}",
+                string(k)
+            )
+        }
         Method(k, n) => format!(
             "runtime::method(&mut s.stack,{}, {n}).inspect_err(|code|{{if code==\"KS_TYPE\"{{s.thrown=Some(runtime::type_error())}}}})?",
             string(k)

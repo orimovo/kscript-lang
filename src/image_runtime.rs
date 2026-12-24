@@ -29,6 +29,11 @@ mod form;
 mod gc;
 mod host;
 mod memory;
+#[cfg(feature = "own")]
+mod own;
+#[cfg(all(feature = "host", not(feature = "own")))]
+#[path = "own/none.rs"]
+mod own;
 #[cfg(feature = "host")]
 mod packed;
 #[cfg(feature = "host")]

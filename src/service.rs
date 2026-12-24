@@ -5,6 +5,7 @@ use crate::{
     values::{MAX_BYTES, Val},
 };
 use std::{
+    ffi::OsString,
     io::{Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -130,12 +131,17 @@ fn receive(output: &mut impl Read) -> Option<Vec<u8>> {
 }
 
 impl Channel {
-    fn start(path: &Path, helper: Option<usize>) -> Checked<Self> {
+    fn start(
+        path: &Path,
+        helper: Option<usize>,
+        environment: Vec<(OsString, OsString)>,
+    ) -> Checked<Self> {
         let permit = Arc::new(Permit::take(helper)?);
         let mut command = Command::new(path);
         command
             .current_dir(path.parent().ok_or(IO)?)
             .env_clear()
+            .envs(environment)
             .envs([crate::system::FRAMES])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -450,6 +456,10 @@ fn encode(args: &Val, beside: usize) -> Checked<(&[Val], Vec<u8>)> {
     let Val::List(fields) = args else {
         return Err("KS_TYPE");
     };
+    Ok((fields, texts(fields, beside)?))
+}
+
+fn texts(fields: &[Val], beside: usize) -> Checked<Vec<u8>> {
     if fields.is_empty() || fields.len() + beside > MAX_FIELDS {
         return Err(LIMIT);
     }
@@ -463,7 +473,7 @@ fn encode(args: &Val, beside: usize) -> Checked<(&[Val], Vec<u8>)> {
         }
         put(&mut encoded, s);
     }
-    Ok((fields, encoded))
+    Ok(encoded)
 }
 
 fn lacking() -> Reply {
@@ -502,7 +512,7 @@ impl Service {
             self.channel = None;
         }
         if self.channel.is_none() {
-            self.channel = Channel::start(path, Some(*workers)).ok();
+            self.channel = Channel::start(path, Some(*workers), vec![]).ok();
         }
         let answers = self
             .channel
@@ -588,6 +598,37 @@ impl Service {
         })
     }
 
+    /// A call of a library's own program: see `own.rs`. The last field can hold
+    /// bytes. What is too large is not sent, and the program goes on.
+    #[allow(dead_code)]
+    pub fn own(
+        &mut self,
+        path: &Path,
+        environment: fn() -> Vec<(OsString, OsString)>,
+        args: &Val,
+        deadline: Instant,
+    ) -> Checked<Reply> {
+        let Val::List(fields) = args else {
+            return Err("KS_TYPE");
+        };
+        let (fields, data) = match &fields[..] {
+            [fields @ .., Val::Bytes(data)] => (fields, Some(&data[..])),
+            fields => (fields, None),
+        };
+        let request = frame(&[], &texts(fields, 1)?, data)?;
+        if self.channel.is_none() {
+            self.channel = Some(Channel::start(path, None, environment())?);
+        }
+        let answer = self.channel.as_ref().unwrap().exchange(request, deadline);
+        answer.inspect_err(|_| self.channel = None)
+    }
+
+    /// Whether the program it led to is not running any more.
+    #[allow(dead_code)]
+    pub fn ended(&mut self) -> bool {
+        self.channel.as_mut().is_none_or(Channel::ended)
+    }
+
     /// Runs one exchange, and ends a provider that is no longer in step.
     fn with<T>(
         &mut self,
@@ -600,7 +641,7 @@ impl Service {
         }
         if self.channel.is_none() {
             let helper = self.helper.as_ref().map(|(workers, _)| *workers);
-            self.channel = Some(Channel::start(path, helper)?);
+            self.channel = Some(Channel::start(path, helper, vec![])?);
         }
         let channel = self.channel.as_mut().unwrap();
         run(channel).map_err(|(code, keep)| {

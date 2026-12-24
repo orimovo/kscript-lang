@@ -109,6 +109,9 @@ pub struct Module {
     write_access: bool,
     #[cfg(feature = "host")]
     edit_access: bool,
+    // May run what the application's own files gave it, with their rights.
+    #[cfg(feature = "host")]
+    handlers: bool,
     #[cfg(feature = "host")]
     pub(crate) grants: Grants,
 }
@@ -236,6 +239,18 @@ impl Module {
         refusal
     }
 
+    /// A refusal to run a function of the application with its rights.
+    pub(crate) fn lacks_handlers(&self, at: (usize, usize)) -> Value {
+        let mut refusal = syntax::diagnostic_at(
+            "KS_GRANT",
+            "This library calls a function of the application that uses a right the library does not have",
+            at.0,
+            at.1,
+        );
+        self.wants(&mut refusal, vec![], &[("handlers", true)]);
+        refusal
+    }
+
     /// Records the package a refusal is about, the rights it `needs`, and what
     /// the application may add to its declaration to `allow` them.
     pub(crate) fn wants(&self, refusal: &mut Value, host: Vec<String>, adapters: &[(&str, bool)]) {
@@ -266,6 +281,20 @@ impl Module {
     /// The manifest lets this package replace files.
     pub(crate) fn may_edit(&self) -> bool {
         self.edit_access || self.grants.edits()
+    }
+
+    /// The program that belongs to this package: see `own.rs`. The application
+    /// has none, whatever its name is.
+    pub(crate) fn program(&self) -> Option<&'static str> {
+        let package = self.package().filter(|_| !self.local)?;
+        let owner = crate::own::OWNERS.iter().find(|(name, _)| *name == package);
+        owner.map(|(_, program)| *program)
+    }
+
+    /// Whether the application's functions keep its rights when this package
+    /// calls them, as its button handlers do.
+    pub(crate) fn runs_handlers(&self) -> bool {
+        self.handlers || self.program().is_some()
     }
 
     #[cfg(feature = "host")]
@@ -789,6 +818,8 @@ pub(crate) fn memory_source(source: &str, test: bool) -> Result<Module> {
         #[cfg(feature = "host")]
         edit_access: false,
         #[cfg(feature = "host")]
+        handlers: false,
+        #[cfg(feature = "host")]
         grants: Grants::default(),
         source: source.into(),
         imports: BTreeMap::new(),
@@ -980,6 +1011,8 @@ fn catalogue_visit(
         write_access: analysis,
         #[cfg(feature = "host")]
         edit_access: analysis,
+        #[cfg(feature = "host")]
+        handlers: analysis,
         #[cfg(feature = "host")]
         grants: Grants::default(),
     });
@@ -1175,6 +1208,7 @@ struct Dependency {
     listen: bool,
     write: bool,
     edit: bool,
+    handlers: bool,
     #[cfg(feature = "host")]
     grants: Grants,
     // Only source libraries have a local path. Tools never enter a source graph.
@@ -1201,6 +1235,7 @@ impl Dependency {
         let service = fields.get("service");
         let listen = fields.get("listen");
         let (write, edit) = (fields.get("write"), fields.get("edit"));
+        let handlers = fields.get("handlers");
         #[cfg(feature = "host")]
         let grants = match fields.get("host") {
             None => Grants::default(),
@@ -1212,7 +1247,7 @@ impl Dependency {
             Some(_) => return Err(manifest_error()),
         };
         if shared.is_some_and(|v| v != true || application || !identity(id))
-            || [service, listen, write, edit]
+            || [service, listen, write, edit, handlers]
                 .into_iter()
                 .flatten()
                 .any(|v| v != true || !application || !fields.contains_key("path"))
@@ -1247,6 +1282,7 @@ impl Dependency {
                 + usize::from(listen.is_some())
                 + usize::from(write.is_some())
                 + usize::from(edit.is_some())
+                + usize::from(handlers.is_some())
         {
             return Err(manifest_error());
         }
@@ -1304,6 +1340,7 @@ impl Dependency {
             listen: listen.is_some(),
             write: write.is_some(),
             edit: edit.is_some(),
+            handlers: handlers.is_some(),
             #[cfg(feature = "host")]
             grants,
             tool_version: value["version"].as_str().map(str::to_owned),
@@ -2143,6 +2180,7 @@ impl<'a> Graph<'a> {
         let listen_access = direct.is_some_and(|d| d.listen);
         let write_access = direct.is_some_and(|d| d.write);
         let edit_access = direct.is_some_and(|d| d.edit);
+        let handlers = direct.is_some_and(|d| d.handlers);
         #[cfg(feature = "host")]
         let grants = direct.map(|d| d.grants.clone()).unwrap_or_default();
         #[cfg(feature = "host")]
@@ -2156,6 +2194,7 @@ impl<'a> Graph<'a> {
             (listen_access, "listenDelegated"),
             (write_access, "writeDelegated"),
             (edit_access, "editDelegated"),
+            (handlers, "handlersDelegated"),
         ] {
             if given && let Some(info) = manifest.as_mut() {
                 Rc::make_mut(info)[key] = json!(true);
@@ -2189,6 +2228,8 @@ impl<'a> Graph<'a> {
             write_access,
             #[cfg(feature = "host")]
             edit_access,
+            #[cfg(feature = "host")]
+            handlers,
             #[cfg(feature = "host")]
             grants,
             path: path.clone(),

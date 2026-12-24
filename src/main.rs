@@ -66,13 +66,19 @@ mod migrate;
 mod modules;
 mod naming;
 mod native;
+#[cfg(feature = "host")]
+mod own;
 mod pack_codec;
 #[cfg(any(feature = "host", feature = "parallel-exec"))]
 mod packed;
 #[cfg(feature = "host")]
 mod process;
+#[cfg(feature = "host")]
+mod programs;
 mod prune;
 mod refinement;
+#[cfg(feature = "host")]
+mod releases;
 mod runtime;
 #[cfg(feature = "host")]
 mod service;
@@ -439,6 +445,19 @@ fn command(
             .any(|s| s == "--serve" || s.starts_with("--listen") || s == "--gc-stats")
         && receives(&compiled.program)
         && web_entry(&modules);
+    #[cfg(feature = "host")]
+    let compiled = std::rc::Rc::new(compiled);
+    // A program with a window needs the window program, and no flag for it.
+    #[cfg(feature = "host")]
+    let with_program;
+    #[cfg(feature = "host")]
+    let extra = if action == "run" && compiled.program.owns() {
+        programs::explain(&compiled);
+        with_program = programs::with_program(&compiled, extra)?;
+        &with_program[..]
+    } else {
+        extra
+    };
     #[cfg(feature = "host")]
     let extra = if action == "run"
         && extra != ["--gc-stats"]
@@ -1012,6 +1031,10 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     } else {
         environment(&mut args)?
     };
+    #[cfg(feature = "host")]
+    if environment == "prod" && !implicit {
+        programs::offline();
+    }
     #[cfg(feature = "host")]
     if let [name, rest @ ..] = args.as_slice()
         && matches!(name.as_str(), "make" | "agents")

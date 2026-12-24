@@ -266,11 +266,18 @@ impl Fast {
             Kind::Host if size <= 262144 => include_bytes!(concat!(env!("OUT_DIR"), "/host")),
             #[cfg(feature = "host")]
             Kind::Host => include_bytes!(concat!(env!("OUT_DIR"), "/host-large")),
+            #[cfg(all(feature = "host", fast_gnu_host))]
+            Kind::Own if !musl => include_bytes!(concat!(env!("OUT_DIR"), "/native/own")),
+            #[cfg(feature = "host")]
+            Kind::Own => include_bytes!(concat!(env!("OUT_DIR"), "/own")),
         };
         let reused = self.0.is_some_and(|old| std::ptr::eq(old, template));
         let (data, meta) = template.split_at(template.len() - 8);
         let offset = u32::from_le_bytes(meta[..4].try_into().unwrap()) as usize;
         let capacity = u32::from_le_bytes(meta[4..].try_into().unwrap()) as usize;
+        if size > capacity {
+            return Err("The program is too large for --fast. Build it with --native".into());
+        }
         output(dest, |binary| {
             use std::io::{Seek, SeekFrom};
             let write = || -> std::io::Result<()> {

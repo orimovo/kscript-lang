@@ -32,6 +32,9 @@ pub enum Kind {
     Copy,
     #[cfg(feature = "host")]
     Host,
+    /// With `own.rs`.
+    #[cfg(feature = "host")]
+    Own,
 }
 pub struct Image {
     pub kind: Kind,
@@ -195,7 +198,9 @@ pub fn emit(program: &Program) -> crate::Result<Image> {
         bytes.ok_or_else(|| crate::diagnostic("KS_NATIVE_LIMIT", "Generated program too large"))?;
     let kind = Kind::Pure;
     #[cfg(feature = "host")]
-    let kind = if program
+    let kind = if program.owns() {
+        Kind::Own
+    } else if program
         .bodies
         .iter()
         .flat_map(|b| &b.ops)

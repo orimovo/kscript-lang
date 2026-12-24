@@ -1,0 +1,649 @@
+//! A library's own program: `kscript/desktop` shows windows with one. It waits
+//! for a person, so the run has no fixed number of steps between two events.
+//! Rules: docs/security.md, "A library's own program".
+#![cfg(all(feature = "host", unix))]
+use crate::support::Catalogue;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::PathBuf,
+    process::{Command, Output},
+    sync::OnceLock,
+};
+
+/// Speaks the frames and does what a request names.
+const PROGRAM: &str = r#"#!/usr/bin/env python3
+import os, struct, sys, time
+data = sys.stdin.buffer
+def text(raw): return struct.pack("<I", len(raw)) + raw
+while True:
+    size = data.read(4)
+    if len(size) < 4: sys.exit()
+    rest, fields = data.read(struct.unpack("<I", size)[0]), []
+    while rest:
+        n = struct.unpack("<I", rest[:4])[0]
+        fields.append(rest[4:4 + n].decode()); rest = rest[4 + n:]
+    code, values = "", fields[1:]
+    if fields[0] == "after": time.sleep(float(fields[1]))
+    if fields[0] == "end": sys.exit()
+    if fields[0] == "refuse": code, values = fields[1], []
+    if fields[0] == "environment": values = sorted(os.environ)
+    if fields[0] == "answer-end": pass
+    body = b"".join(text(part.encode()) for part in [code, *values])
+    sys.stdout.buffer.write(text(body)); sys.stdout.buffer.flush()
+    if fields[0] == "answer-end": sys.exit()
+"#;
+
+/// What the package offers here, in place of windows.
+const LIBRARY: &str = "
+export fn ask(fields: list<string>): any => hostOwn(fields)
+export fn wait(fields: list<string>): any => hostOwnWait(fields)
+export fn guard(call: function): any => hostGuard(call)
+export fn within(call: function): any => hostGuard(fn() => hostGuard(call))
+export fn free(call: function): any => call()
+";
+
+const FILES: &str = "
+export fn read(name: string): string => hostRead(name)
+export fn write(name: string, text: string) { hostReplace(name, text) }
+export fn list(): any => hostList(\"\", false)
+";
+
+struct Project(PathBuf);
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// One file for all runs: macOS looks at a new program before its first start.
+fn program() -> &'static str {
+    static PATH: OnceLock<String> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let path = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("ks-own-program-{}", std::process::id()));
+        fs::write(&path, PROGRAM).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        path.to_str().unwrap().to_owned()
+    })
+}
+
+fn given() -> String {
+    format!("desktop={}", program())
+}
+
+impl Project {
+    fn new(label: &str, main: &str) -> Self {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("ks-own-{}-{label}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("data")).unwrap();
+        let project = Self(root);
+        project.library("desk", "kscript/desktop", LIBRARY);
+        project.library("files", "acme/files", FILES);
+        project.manifest(json!({
+            "kscript/desktop": {"path": "desk"},
+            "acme/files": {"path": "files", "host": ["read", "edit"]},
+        }));
+        project.put(
+            "main.kscript",
+            &format!(
+                "import \"kscript/desktop\" as desk\nimport \"acme/files\" as files\n{main}\n"
+            ),
+        );
+        project.put("data/note.txt", "hello");
+        project.catalogue(json!({}));
+        project
+    }
+
+    fn catalogue(&self, programs: Value) {
+        let text = fs::read_to_string(Catalogue::new().build()).unwrap();
+        let mut data: Value = serde_json::from_str(&text).unwrap();
+        data["programs"] = programs;
+        self.put("kscript-libraries-v1.json", &data.to_string());
+    }
+
+    fn library(&self, dir: &str, name: &str, source: &str) {
+        let manifest = json!({
+            "schemaVersion": 1, "kind": "library", "name": name, "version": "1.0.0",
+            "exports": {".": "index.kscript"},
+        });
+        self.put(&format!("{dir}/kscript.json"), &manifest.to_string());
+        self.put(&format!("{dir}/index.kscript"), source);
+    }
+
+    fn manifest(&self, dependencies: Value) {
+        let manifest = json!({"schemaVersion": 1, "dependencies": dependencies});
+        self.put("kscript.json", &manifest.to_string());
+    }
+
+    fn put(&self, path: &str, text: &str) {
+        let path = self.0.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    fn start(&self, program: &str, args: &[&str]) -> Output {
+        Command::new(program)
+            .current_dir(&self.0)
+            .env_remove("KSCRIPT_ENV")
+            .env("KSCRIPT_HOME", self.0.join("home"))
+            .env("DISPLAY", ":99")
+            .env("KSCRIPT_CATALOG", self.0.join("kscript-libraries-v1.json"))
+            .env("APP_TOKEN", "not for a window")
+            .args(args)
+            .output()
+            .unwrap()
+    }
+
+    fn cli(&self, args: &[&str]) -> Output {
+        self.start(env!("CARGO_BIN_EXE_kscript"), args)
+    }
+
+    /// The code that a check refuses the program with, and the whole report.
+    fn refusal(&self) -> (String, String) {
+        let output = self.cli(&["lock", "main.kscript"]);
+        assert!(!output.status.success(), "{output:?}");
+        let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let first = &data["diagnostics"][0];
+        (first["code"].as_str().unwrap().into(), first.to_string())
+    }
+
+    /// The same program run three ways: by the command, and built both ways.
+    fn ways(&self, args: &[&str], check: impl Fn(&str, &Output)) {
+        let output = self.cli(&["lock", "main.kscript"]);
+        assert!(output.status.success(), "{output:?}");
+        let output = self.cli(&[&["main.kscript"], args].concat());
+        check("command", &output);
+        for how in ["--native", "--fast"] {
+            if how == "--fast" && !cfg!(feature = "fast-build") {
+                continue;
+            }
+            let app = self.0.join(format!("app{how}"));
+            let app = app.to_str().unwrap();
+            let _ = fs::remove_file(app);
+            let mut build = vec!["build", "main.kscript", "--out", app, how];
+            if how == "--fast" && cfg!(fast_musl) {
+                build.extend(["--target", "x86_64-unknown-linux-musl"]);
+            }
+            let built = self.cli(&build);
+            assert!(built.status.success(), "{how}: {built:?}");
+            check(how, &self.start(app, args));
+        }
+    }
+
+    fn prints(&self, args: &[&str], lines: &[&str]) {
+        self.ways(args, |how, output| {
+            assert!(output.status.success(), "{how}: {output:?}");
+            let text = String::from_utf8_lossy(&output.stdout);
+            assert_eq!(text.lines().collect::<Vec<_>>(), lines, "{how}: {output:?}");
+        });
+    }
+
+    fn stops(&self, args: &[&str], code: &str) {
+        self.ways(args, |how, output| {
+            assert!(!output.status.success(), "{how}: {output:?}");
+            assert!(told(output).contains(code), "{how}: {output:?}");
+        });
+    }
+}
+
+/// The command reports on standard output, and a built program does not.
+fn told(output: &Output) -> String {
+    let both = [&output.stdout[..], &output.stderr].concat();
+    String::from_utf8(both).unwrap()
+}
+
+const COUNT: &str = "fn count(to: int): int {
+    var n = 0
+    while n < to { n = n + 1 }
+    return n
+}
+";
+
+#[test]
+fn a_wait_starts_a_new_budget_of_steps() {
+    // Seven rounds use more steps than one budget holds.
+    let main = format!(
+        "{COUNT}var total = 0
+for round in 1..8 {{
+    desk.wait([\"after\", \"0\"])
+    total = total + count(2000)
+}}
+echo total"
+    );
+    let project = Project::new("budget", &main);
+    let service = given();
+    let flags = [
+        "--service",
+        &service,
+        "--steps",
+        "20000",
+        "--deadline",
+        "60",
+    ];
+    let lines = ["14000"];
+    project.prints(&flags, &lines);
+    // An ordinary call to the program renews nothing.
+    let plain = Project::new("plain", &main.replace("desk.wait", "desk.ask"));
+    plain.stops(&flags, "KS_STEP_LIMIT");
+}
+
+#[test]
+fn a_wait_has_no_time_limit_but_that_of_the_run() {
+    let project = Project::new("long", "echo desk.wait([\"after\", \"5.5\"]).ok");
+    let service = given();
+    project.prints(&["--service", &service], &["true"]);
+    project.stops(&["--service", &service, "--deadline", "2"], "KS_TIMEOUT");
+}
+
+#[test]
+fn the_program_answers_with_values_or_a_code() {
+    let project = Project::new(
+        "answers",
+        "let reply = desk.ask([\"say\", \"a\\nb\", \"\u{96ea}\"])
+echo reply.ok
+echo reply.values->toJson()
+let no = desk.ask([\"refuse\", \"input\"])
+echo no.ok
+echo no.code",
+    );
+    let service = given();
+    project.prints(
+        &["--service", &service],
+        &["true", r#"["a\nb","雪"]"#, "false", "input"],
+    );
+}
+
+#[test]
+fn a_guarded_call_gives_its_value_or_its_failure() {
+    let project = Project::new(
+        "guard",
+        &format!(
+            "{COUNT}
+struct Two {{ a: int, b: string }}
+let kept = [1, 2, 3]
+fn broken(n: int): int {{
+    if n == 0 => throw Broken \"nothing left\"
+    return broken(n - 1)
+}}
+let fine = desk.guard(fn() => Two(a: kept.length, b: \"x\"))
+echo fine.ok
+echo fine.value.b
+echo fine.value.a
+let thrown = desk.guard(fn() => broken(3))
+echo thrown.ok
+echo thrown.message
+let divided = desk.guard(fn() => 1 / (kept.length - 3))
+echo divided.ok
+echo divided.code
+let long = desk.guard(fn() => count(1000000))
+echo long.ok
+echo long.code
+let inner = desk.within(fn() => broken(0))
+echo inner.ok
+echo inner.value.ok
+echo inner.value.message
+let made = desk.guard(fn() => fn(n: int): int => n + kept.length)
+let add = made.value
+echo add(4)
+// What was printed before a failure stays, and an open block is left.
+desk.guard(fn() {{
+    echo \"before\"
+    try {{ return broken(0) }} finally {{ echo \"finally\" }}
+}})
+let caught = desk.free(fn() => broken(0)) catch Broken => 7
+echo caught
+echo kept.length"
+        ),
+    );
+    let lines = [
+        "true",
+        "x",
+        "3",
+        "false",
+        "nothing left",
+        "false",
+        "KS_DIV_ZERO",
+        "false",
+        "KS_STEP_LIMIT",
+        "true",
+        "false",
+        "nothing left",
+        "7",
+        "before",
+        "finally",
+        "7",
+        "3",
+    ];
+    // Each guarded call has steps of its own.
+    project.prints(&["--steps", "20000", "--deadline", "60"], &lines);
+}
+
+#[test]
+fn some_failures_still_end_the_program() {
+    let service = given();
+    let forever = "fn forever(): int { while true { }\n return 1 }\n";
+    for (label, main, args, code) in [
+        (
+            "memory",
+            "fn hold(x: any) { return fn() => x }
+desk.guard(fn() {
+    var kept: list = []
+    for i in 0..9000 { kept[i] = hold(\"{'a'->repeat(100000)}{i}\") }
+    return kept.length
+})
+echo 1",
+            &["--memory", "64MB"][..],
+            "KS_MEMORY",
+        ),
+        (
+            "deadline",
+            &format!("{forever}desk.guard(fn() => forever())\necho 1"),
+            &["--deadline", "1", "--steps", "4000000000"],
+            "KS_TIMEOUT",
+        ),
+        (
+            "gone",
+            "desk.ask([\"say\"])\ndesk.guard(fn() => desk.ask([\"end\"]))\necho 1",
+            &["--service", &service],
+            "KS_SERVICE",
+        ),
+        // The window was closed while its handler still ran.
+        (
+            "closed",
+            "desk.ask([\"answer-end\"])\ndesk.guard(fn() {\n var n = 0\n while true { files.list() }\n return 1 })\necho 1",
+            &["--service", &service, "--read", "data"],
+            "KS_SERVICE",
+        ),
+    ] {
+        let project = Project::new(label, main);
+        project.ways(args, |how, output| {
+            assert!(!output.status.success(), "{label} {how}: {output:?}");
+            assert!(told(output).contains(code), "{label} {how}: {output:?}");
+            assert_ne!(output.stdout, b"1\n", "{label} {how}");
+        });
+    }
+}
+
+#[test]
+fn guarded_calls_end_somewhere() {
+    let project = Project::new(
+        "nested",
+        "fn deeper(n: int): any {
+    let next = desk.guard(fn() => deeper(n + 1))
+    return next.ok ? next.value : n
+}
+echo deeper(1)",
+    );
+    project.prints(&[], &["32"]);
+}
+
+#[test]
+fn a_window_and_another_provider_work_side_by_side() {
+    let project = Project::new(
+        "beside",
+        "import \"acme/data\" as data
+let first = desk.ask([\"say\", \"window\"])
+let second = data.query(\"rows\")
+let third = desk.ask([\"say\", \"window again\"])
+echo first.values[0]
+echo second
+echo third.values[0]",
+    );
+    // As a database library has them: a function that uses the right, and
+    // values that are functions and do not.
+    project.library(
+        "data",
+        "acme/data",
+        "fn first(read: function, reply: any): any => read(reply)
+export fn query(text: string): string => first(fn(reply) => reply.values[0], hostService([\"say\", text]))
+",
+    );
+    project.manifest(json!({
+        "kscript/desktop": {"path": "desk"},
+        "acme/files": {"path": "files", "host": ["read", "edit"]},
+        "acme/data": {"path": "data", "host": ["service"]},
+    }));
+    let service = given();
+    project.prints(
+        &["--service", program(), "--service", &service],
+        &["window", "rows", "window again"],
+    );
+    project.stops(&["--service", &service], "KS_GRANT");
+    project.stops(&["--service", &service, "--service", &service], "KS_GRANT");
+}
+
+#[test]
+fn a_handler_of_the_application_keeps_its_rights() {
+    let project = Project::new(
+        "handler",
+        "fn save(): int {
+    files.write(\"note.txt\", \"changed\")
+    return 1
+}
+echo desk.free(save)
+echo desk.guard(fn() => files.read(\"note.txt\")).value",
+    );
+    project.prints(&["--edit", "data", "--read", "data"], &["1", "changed"]);
+    // The person did not give it to this run.
+    project.stops(&["--read", "data"], "KS_EDIT");
+    let failed = Project::new(
+        "refused",
+        "let reply = desk.guard(fn() => files.read(\"a\"))
+echo reply.ok
+echo reply.code",
+    );
+    failed.ways(&[], |how, output| {
+        assert!(output.status.success(), "{how}: {output:?}");
+        assert_eq!(output.stdout, b"false\nKS_GRANT\n", "{how}: {output:?}");
+        let text = String::from_utf8_lossy(&output.stderr);
+        assert!(text.contains("KS_GRANT"), "{how}: {output:?}");
+        // The command names the flag and the line.
+        let named = text.contains("--read FOLDER") && text.contains("main.kscript:3");
+        assert_eq!(named, how == "command", "{how}: {output:?}");
+    });
+}
+
+#[test]
+fn only_an_applications_functions_keep_them() {
+    // A function that another package made never does. One that the application
+    // names is its own choice, as if it wrote the call.
+    let named = Project::new("named", "echo desk.free(files.list).length");
+    named.prints(&["--read", "data"], &["3"]);
+    for main in [
+        "echo desk.free(files.lister())",
+        "echo desk.guard(files.lister())",
+    ] {
+        let project = Project::new("package", main);
+        project.library(
+            "files",
+            "acme/files",
+            "export fn lister(): function => fn() => hostList(\"\", false)\n",
+        );
+        assert_eq!(project.refusal().0, "KS_GRANT", "{main}");
+    }
+    // Another package gets the same only when the manifest says so.
+    let main = "import \"acme/other\" as other
+fn save(): int {
+    files.write(\"note.txt\", \"changed\")
+    return 1
+}
+echo other.run(save)";
+    let project = Project::new("delegated", main);
+    project.library(
+        "other",
+        "acme/other",
+        "export fn run(call: function): any => call()\n",
+    );
+    let with = |entry: Value| {
+        project.manifest(json!({
+            "kscript/desktop": {"path": "desk"},
+            "acme/files": {"path": "files", "host": ["read", "edit"]},
+            "acme/other": entry,
+        }));
+    };
+    with(json!({"path": "other"}));
+    let (code, report) = project.refusal();
+    assert_eq!(code, "KS_GRANT");
+    // What to add, ready to copy.
+    assert!(report.contains(r#"\"handlers\": true"#), "{report}");
+    with(json!({"path": "other", "handlers": "yes"}));
+    assert_eq!(project.refusal().0, "KS_MANIFEST");
+    with(json!({"path": "other", "handlers": true}));
+    project.prints(&["--edit", "data"], &["1"]);
+    let why = project.cli(&["lib", "why", "acme/other"]);
+    assert!(why.status.success(), "{why:?}");
+    let text = String::from_utf8_lossy(&why.stdout);
+    assert!(text.contains("handlers"), "{text}");
+    // A package the application did not choose cannot give it on.
+    project.put(
+        "other/kscript.json",
+        &json!({
+            "schemaVersion": 1, "kind": "library", "name": "acme/other", "version": "1.0.0",
+            "exports": {".": "index.kscript"},
+            "dependencies": {"acme/files": {"path": "../files", "handlers": true}},
+        })
+        .to_string(),
+    );
+    assert_eq!(project.refusal().0, "KS_MANIFEST");
+}
+
+#[test]
+fn only_its_owner_calls_the_program() {
+    for call in [
+        "hostOwn([\"say\"])",
+        "hostOwnWait([\"say\"])",
+        "hostGuard(fn() => 1)",
+    ] {
+        let project = Project::new("owner", &format!("echo {call}"));
+        assert_eq!(project.refusal().0, "KS_CALL", "{call}");
+        project.put(
+            "main.kscript",
+            "import \"acme/files\" as files\necho files.go()",
+        );
+        project.put(
+            "files/index.kscript",
+            &format!("export fn go(): any => {call}\n"),
+        );
+        assert_eq!(project.refusal().0, "KS_CALL", "{call}");
+    }
+    // Another package cannot open a window in the application's name.
+    let main = "import \"acme/other\" as other\necho other.open()";
+    let project = Project::new("asks", main);
+    project.library(
+        "other",
+        "acme/other",
+        "import \"kscript/desktop\" as desk\nexport fn open(): bool => desk.ask([\"say\"]).ok\n",
+    );
+    project.put(
+        "other/kscript.json",
+        &json!({
+            "schemaVersion": 1, "kind": "library", "name": "acme/other", "version": "1.0.0",
+            "exports": {".": "index.kscript"},
+            "dependencies": {"kscript/desktop": {"shared": true}},
+        })
+        .to_string(),
+    );
+    for asks in [false, true] {
+        project.manifest(json!({
+            "kscript/desktop": {"path": "desk"},
+            "acme/files": {"path": "files", "host": ["read", "edit"]},
+            "acme/other": if asks { json!({"path": "other", "host": ["ask"]}) } else { json!({"path": "other"}) },
+        }));
+        if asks {
+            project.prints(&["--service", &given()], &["true"]);
+        } else {
+            assert_eq!(project.refusal().0, "KS_GRANT");
+        }
+    }
+}
+
+#[test]
+fn a_program_is_told_only_what_a_screen_needs() {
+    let project = Project::new(
+        "environment",
+        "echo desk.ask([\"environment\"]).values->join(\" \")",
+    );
+    let service = given();
+    project.ways(&["--service", &service], |how, output| {
+        assert!(output.status.success(), "{how}: {output:?}");
+        let text = String::from_utf8_lossy(&output.stdout);
+        let has = |name: &str| text.split_whitespace().any(|known| known == name);
+        assert!(!has("APP_TOKEN") && !has("KSCRIPT_HOME"), "{how}: {text}");
+        assert_eq!(has("DISPLAY"), cfg!(target_os = "linux"), "{how}: {text}");
+    });
+}
+
+#[test]
+fn a_service_has_no_window() {
+    let project = Project::new("served", "echo desk.wait([\"say\"]).ok");
+    let service = given();
+    let workers = ["--service", &service, "--workers", "2"];
+    project.ways(&workers, |how, output| {
+        assert!(!output.status.success(), "{how}: {output:?}");
+        assert!(told(output).contains("KS_GRANT"), "{how}: {output:?}");
+    });
+    for call in ["ask([\"say\"])", "wait([\"say\"])", "guard(fn() => 1)"] {
+        let main = format!("let r = parallel {{ a: desk.{call}, b: 1 }}\necho 1");
+        let project = Project::new("parallel", &main);
+        assert_eq!(project.refusal().0, "KS_PARALLEL", "{call}");
+    }
+}
+
+#[test]
+fn a_command_without_the_program_says_how_to_give_it() {
+    let project = Project::new("missing", "echo desk.ask([\"say\"]).ok");
+    project.cli(&["lock", "main.kscript"]);
+    let output = project.cli(&["main.kscript"]);
+    assert!(!output.status.success(), "{output:?}");
+    let text = told(&output);
+    assert!(text.contains("KS_PROGRAM"), "{output:?}");
+    assert!(text.contains("--service desktop="), "{output:?}");
+    // Only a program that can call it is asked for one.
+    let unused = Project::new("unused", "echo 1");
+    unused.prints(&[], &["1"]);
+}
+
+#[test]
+fn a_command_finds_the_program_of_its_library_release() {
+    let project = Project::new("found", "echo desk.ask([\"say\"]).ok");
+    assert!(project.cli(&["lock", "main.kscript"]).status.success());
+    let hash = format!("{:x}", Sha256::digest(PROGRAM));
+    let file = json!({
+        "name": "kscript-desktop", "tag": "catalog/1.1", "size": PROGRAM.len(), "sha256": hash,
+    });
+    let system = match std::env::consts::OS {
+        "macos" => "aarch64-apple-darwin",
+        _ => "x86_64-unknown-linux-gnu",
+    };
+    project.catalogue(json!({"desktop": {system: file}}));
+    // A production run gets nothing from the network.
+    let production = ["main.kscript", "--env", "prod"];
+    let output = project.cli(&production);
+    assert!(told(&output).contains("KS_PROGRAM"), "{output:?}");
+    assert!(told(&output).contains("--service desktop="), "{output:?}");
+    // It is there, so nothing else has to be typed.
+    let place = format!("home/programs/{hash}/KScript");
+    project.put(&place, PROGRAM);
+    let place = project.0.join(place);
+    fs::set_permissions(&place, fs::Permissions::from_mode(0o700)).unwrap();
+    for args in [&["main.kscript"][..], &["run", "main.kscript"], &production] {
+        let output = project.cli(args);
+        assert!(output.status.success(), "{args:?}: {output:?}");
+    }
+    // Another file in its place is never started.
+    let marker = project.0.join("started");
+    let other = format!("#!/bin/sh\ntouch '{}'\n", marker.display());
+    fs::write(&place, other).unwrap();
+    let output = project.cli(&["main.kscript"]);
+    assert!(told(&output).contains("KS_CATALOG"), "{output:?}");
+    assert!(!marker.exists());
+}

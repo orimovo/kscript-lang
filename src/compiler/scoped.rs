@@ -3476,6 +3476,10 @@ impl Context<'_> {
                 if self.application(module) || (right.held)(caller) || caller.host_adapter() {
                     continue;
                 }
+                // The owner of the program shows the window.
+                if right.name == "ask" && caller.program().is_some() {
+                    continue;
+                }
                 if !live.get_or_insert_with(|| self.live(&bodies)).contains(&id) {
                     continue;
                 }
@@ -3487,6 +3491,43 @@ impl Context<'_> {
             }
         }
         Ok(needed)
+    }
+
+    /// The bodies of packages that a call of the host can come from, whatever
+    /// function a value in them holds. The application's are not among them: a
+    /// package that runs one answers for it.
+    fn uses_host(
+        &self,
+        bodies: &[(usize, &Body, &Vec<Span>)],
+        implementations: &HashMap<usize, Vec<usize>>,
+    ) -> HashSet<usize> {
+        let mut found = HashSet::new();
+        loop {
+            let known = found.len();
+            for (id, &(module, body, _)) in bodies.iter().enumerate() {
+                if self.application(module) || found.contains(&id) {
+                    continue;
+                }
+                let any = |signature| {
+                    let ids = implementations.get(&signature).into_iter().flatten();
+                    ids.into_iter().any(|id| found.contains(id))
+                };
+                let uses = |op: &Op| match *op {
+                    Op::Host(_) => true,
+                    Op::Apply(_) => any(FUNCTIONS),
+                    Op::Invoke(signature, _, _) => any(signature),
+                    _ => false,
+                };
+                let calls = body.ops.iter().filter_map(reached);
+                let next = self.next.get(&id).map(|next| next.id);
+                if body.ops.iter().any(uses) || calls.chain(next).any(|id| found.contains(&id)) {
+                    found.insert(id);
+                }
+            }
+            if found.len() == known {
+                return found;
+            }
+        }
     }
 
     // A library can invoke any implementation of a signature that flows
@@ -3517,10 +3558,19 @@ impl Context<'_> {
                     Op::Apply(_) if !self.application(module) => {
                         invocations.entry((module, FUNCTIONS)).or_insert(at);
                     }
+                    // `hostGuard` calls the function that it is given.
+                    Op::Host(k)
+                        if &*self.program.strings[k] == "hostGuard"
+                            && !self.application(module) =>
+                    {
+                        invocations.entry((module, FUNCTIONS)).or_insert(at);
+                    }
                     _ => {}
                 }
             }
         }
+        // Only a package that runs handlers looks closer than whole packages.
+        let mut uses = None;
         let mut visited = HashSet::new();
         // A recursive invocation can reach the entire implementation set.
         // Queue that set once per caller, even when the graph contains cycles.
@@ -3529,21 +3579,47 @@ impl Context<'_> {
             if !expanded.insert((caller, signature)) {
                 continue;
             }
-            let mut pending = implementations.get(&signature).cloned().unwrap_or_default();
-            while let Some(id) = pending.pop() {
+            // Each with whether a function of the application leads to it.
+            let given = |ids: Option<&Vec<usize>>, by| {
+                let ids = ids.into_iter().flatten();
+                ids.map(|&id| (id, by)).collect::<Vec<_>>()
+            };
+            let mut pending = given(implementations.get(&signature), false);
+            while let Some((id, by)) = pending.pop() {
                 if !visited.insert((caller, id)) {
                     continue;
                 }
                 // An add-on's own grants say nothing about the function it
                 // wraps, so the invoker answers for that one too.
-                pending.extend(self.next.get(&id).map(|next| next.id));
+                pending.extend(self.next.get(&id).map(|next| (next.id, by)));
                 let (owner, body, _) = bodies[id];
-                self.check_grants(caller, owner, at)
-                    .map_err(|e| in_module(&self.modules[caller], e))?;
+                let by = by || self.application(owner);
                 let invoker = &self.modules[caller];
+                // Such as a button's handler: the application wrote it and gave
+                // it to the library to call, so it can do what the application
+                // can. A function of another package never can.
+                // Nor is any other function a way to a right it does not use.
+                if invoker.runs_handlers()
+                    && (self.application(owner)
+                        || !uses
+                            .get_or_insert_with(|| self.uses_host(&bodies, &implementations))
+                            .contains(&id))
+                {
+                    continue;
+                }
+                let refuse = |refusal| {
+                    // To let it call the application is less than the right.
+                    let refusal = if by {
+                        invoker.lacks_handlers(at)
+                    } else {
+                        refusal
+                    };
+                    in_module(invoker, refusal)
+                };
+                self.check_grants(caller, owner, at).map_err(refuse)?;
                 for (right, needing) in RIGHTS.iter().zip(needed) {
                     if needing.contains(&id) && !(right.held)(invoker) {
-                        return Err(in_module(invoker, right.refused(invoker, at)));
+                        return Err(refuse(right.refused(invoker, at)));
                     }
                 }
                 // Non-root libraries have already checked their callees
@@ -3552,20 +3628,16 @@ impl Context<'_> {
                 if self.application(owner) {
                     for op in &body.ops {
                         match *op {
-                            Op::Call(target, _) => pending.push(target),
+                            Op::Call(target, _) => pending.push((target, by)),
                             Op::Apply(_) => {
-                                if expanded.insert((caller, FUNCTIONS))
-                                    && let Some(ids) = implementations.get(&FUNCTIONS)
-                                {
-                                    pending.extend(ids);
+                                if expanded.insert((caller, FUNCTIONS)) {
+                                    pending.extend(given(implementations.get(&FUNCTIONS), by));
                                 }
                             }
                             Op::Invoke(target, _, _) => {
-                                pending.push(target);
-                                if expanded.insert((caller, target))
-                                    && let Some(ids) = implementations.get(&target)
-                                {
-                                    pending.extend(ids);
+                                pending.push((target, by));
+                                if expanded.insert((caller, target)) {
+                                    pending.extend(given(implementations.get(&target), by));
                                 }
                             }
                             _ => {}
@@ -3592,9 +3664,10 @@ const RIGHTS: [Right; 4] = [
     // A question in somebody else's name could be for a password.
     Right {
         name: "ask",
-        calls: &["hostAsk", "hostAskHidden"],
+        // So could a window, which is also a question.
+        calls: &["hostAsk", "hostAskHidden", "hostOwn", "hostOwnWait"],
         held: |module| module.grants.asks(),
-        refused: "Only the application may ask the person who runs it. Its manifest can allow a package to",
+        refused: "Only the application may ask the person who runs it, or open a window. Its manifest can allow a package to",
     },
     // Whoever may answer requests could send a visitor any file that the
     // program reads, so choosing one is not part of that.

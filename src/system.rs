@@ -191,6 +191,7 @@ struct Host {
     exec: Option<PathBuf>,
     provider: Option<PathBuf>,
     service: crate::service::Service,
+    own: crate::own::Own,
     read: Option<PathBuf>,
     write: Option<PathBuf>,
     // What is there may change. `write` is then the same folder.
@@ -614,6 +615,7 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
             "--connect" if host.connect.is_none() => {
                 host.connect = Some(crate::connect::grant(value)?)
             }
+            "--service" if host.own.grant(value)? => {}
             "--service" if host.provider.is_none() => {
                 host.provider = Some(crate::process::grant(value)?)
             }
@@ -660,7 +662,7 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
         }
         // Replacing a granted program would grant every other one.
         let mut programs = host.exec.iter().chain(&host.provider);
-        if programs.any(|program| program.starts_with(edit)) {
+        if programs.any(|program| program.starts_with(edit)) || host.own.within(edit) {
             return Err(DENIED.into());
         }
     }
@@ -835,6 +837,27 @@ impl Host {
     }
 }
 
+/// A window is for the one person at this computer: no service has one, and a
+/// wait without an end would hold its worker.
+fn own(program: &str, fields: &Val, wait: bool) -> Checked<Val> {
+    if crate::ahead::helping() {
+        return Err(DENIED);
+    }
+    let reply = HOST.with_borrow_mut(|host| {
+        if host.serve || host.workers.is_some() || host.listen.is_some() || host.deadline.is_some()
+        {
+            return Err(DENIED);
+        }
+        host.own.call(program, fields, wait, host.until)
+    });
+    // The end of the run cuts a wait short.
+    reply.map_err(|code| check_run().err().unwrap_or(code))
+}
+
+pub(crate) fn own_gone() -> bool {
+    HOST.with_borrow_mut(|host| host.own.gone())
+}
+
 pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     let count = match name {
         "hostService" | "hostServiceRead" | "hostRedisRead" | "hostRead" | "hostReceive"
@@ -849,6 +872,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         | "hostPrintError" => 1,
         "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => 2,
         "hostClock" | "hostTerminal" => 0,
+        "hostOwn" | "hostOwnWait" if crate::own::HERE => 2,
         #[cfg(feature = "testing")]
         crate::test_app::CALL => 1,
         _ => return Err(DENIED.into()),
@@ -858,6 +882,15 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     // Nothing hidden leaves the program: reveal it where it is sent.
     if args.as_slice().iter().any(Val::holds_hidden) {
         return Err("KS_HIDDEN".into());
+    }
+    if crate::own::HERE {
+        if let ("hostOwn" | "hostOwnWait", [Val::Str(program), fields]) = (name, args.as_slice()) {
+            return own(program, fields, name == "hostOwnWait").map_err(str::to_owned);
+        }
+        // Closing the window ends work that goes on after it.
+        if own_gone() {
+            return Err("KS_SERVICE".into());
+        }
     }
     if let ("hostAsk" | "hostAskHidden", [Val::Str(question)]) = (name, args.as_slice()) {
         return ask(question, name == "hostAskHidden").map_err(str::to_owned);
