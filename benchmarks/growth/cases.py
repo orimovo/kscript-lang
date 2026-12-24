@@ -240,7 +240,8 @@ SIZES = {name: 2000 for name in ("string.append", "string.append text", "string.
 
 # A receiver of these types has a fixed or small maximum size, so its cost cannot grow.
 BOUNDED = {"int", "float", "bool", "null", "duration", "handle", "email", "uuid", "ip", "cidr",
-           "mac", "port", "hex", "slug", "semver", "function", "any", "money", "filePath"}
+           "mac", "port", "hex", "slug", "semver", "function", "any", "money", "filePath", "date",
+           "datetime", "url"}
 # The receiver is a generator state of fixed length.
 FIXED = {"string.randomGenerator/0", "string.randomNext/0", "string.randomFloat/0",
          "string.randomInt/2"}
