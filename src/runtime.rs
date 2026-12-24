@@ -869,9 +869,16 @@ fn answer(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
             fields.map(|(key, value)| (key.to_owned(), value)),
         ))))
     });
-    failure
-        .make_mut()
-        .insert("#answer".into(), answer.unwrap_or(Val::Null));
+    let fields = failure.make_mut();
+    // Not even that a hidden field is null may be sent.
+    if let Some(rule) = rule {
+        let covered = |field: &str| {
+            let kind = rule.fields.get(field);
+            kind.is_some_and(|kind| kind.starts_with("hidden "))
+        };
+        fields.retain(|field, _| !covered(field));
+    }
+    fields.insert("#answer".into(), answer.unwrap_or(Val::Null));
     Val::Map(failure)
 }
 

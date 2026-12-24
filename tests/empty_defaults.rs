@@ -43,6 +43,17 @@ echo keys({a: 1}, null)"#,
 }
 
 #[test]
+fn a_field_for_anything_takes_both() {
+    Program::new(
+        "struct Any { a: any = [], b: any = {} }
+fn f(x: any = []): any => x
+echo Any()->toJson()
+echo f() == []",
+    )
+    .prints("{\"a\":[],\"b\":{}}\ntrue");
+}
+
+#[test]
 fn structs_that_agree_on_an_empty_default_compose() {
     Program::new(
         "struct A { list: list<int> = [] }

@@ -32,6 +32,12 @@ pub fn note(failure: &Val, code: &str) {
     LAST.set(listed(failure).map(|found| (code.to_owned(), found)));
 }
 
+/// A handler took the failure after all, such as one of a `parallel` branch
+/// that found none of its own.
+pub fn forget() {
+    LAST.take();
+}
+
 /// The problems of the failure that ended a run with `code`.
 pub fn take(code: &str) -> Listed {
     let last = LAST.take().filter(|(of, _)| of == code);
@@ -112,6 +118,8 @@ fn line(problem: &Problem) -> String {
     let own = !problem.code.is_empty() && !problem.code.starts_with("KS");
     let text = match problem.message.as_str() {
         "" if between => "a rule between these fields",
+        // The code of a missing field, which would have named its type.
+        "" if problem.code == "KS_FIELD" && problem.expected.is_empty() => "no such field",
         "" if own || problem.expected.is_empty() => &problem.code,
         "" => return format!("{path}: expected {}", problem.expected),
         message => message,

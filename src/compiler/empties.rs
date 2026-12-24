@@ -26,6 +26,7 @@ impl Context<'_> {
         let decl = rule_id(expected).and_then(|id| self.declarations.get(id));
         let record = decl.is_some_and(|d| d.base == "interface");
         let fits = match value {
+            _ if base == "any" => true,
             Val::List(_) => base == "list" || base.ends_with("[]"),
             _ => base == "map" && !record,
         };

@@ -131,3 +131,50 @@ fn only_the_failure_that_ends_a_run_is_told() {
         assert!(listed(&terminal(&program, &[])).is_empty(), "{end}");
     }
 }
+
+/// A branch of `parallel` finds no handler of its own, but its failure does.
+#[test]
+fn a_failure_of_a_branch_that_was_caught_is_not_told_later() {
+    let program = Program::new(
+        r#"struct Repo { stars: int }
+json RepoApi for Repo { stars: "a.b" }
+fn stars(): int {
+    let repo: Repo = '{"a":{"b":"x"}}'->parseJson(RepoApi)
+    return repo.stars
+}
+fn both(): int {
+    let all = parallel { a: stars(), b: stars() }
+    return all.a
+}
+echo both() catch Type => 0
+let row: map = {n: "x"}
+let n: int = row.n
+echo n"#,
+    );
+    let (failed, native) = program.stops("KS_TYPE");
+    assert!(failed.get("problems").is_none(), "{failed}");
+    assert_eq!(String::from_utf8(native.stderr).unwrap().lines().count(), 1);
+}
+
+/// A key that a strict mapping does not know has no type to expect.
+#[test]
+fn an_unknown_key_is_not_told_as_a_missing_field() {
+    let program = Program::new(
+        r#"struct Repo { stars: int, name: string }
+json Exact for Repo strict { stars: "n.stars" }
+let repo: Repo = '{"n":{"stars":1,"size":2}}'->parseJson(Exact)
+echo repo.name"#,
+    );
+    let failed = program.invoke("run", &[], 3);
+    assert_eq!(
+        failed["problems"],
+        json!([
+            {"path": "name", "code": "KS_FIELD", "expected": "string"},
+            {"path": "n.size", "code": "KS_FIELD"},
+        ])
+    );
+    let lines = terminal(&program, &[]);
+    let found = listed(&lines);
+    assert_eq!(found.len(), 2);
+    assert!(!found[1].contains("Repo") && !found[1].contains("KS_FIELD"));
+}
