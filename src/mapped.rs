@@ -196,21 +196,21 @@ fn renamed(
         };
         fields.insert(field.clone(), value);
     }
-    let paths = map.paths();
     if let Some(rest) = map.table.fields.get("#rest") {
-        let extra = beside(data, &paths, &|key| map.keeps(key), &mut |_, _| true);
+        let extra = beside(data, &map.paths(), &|key| map.keeps(key), &mut |_, _| true);
         fields.insert(rest.clone(), Val::Map(Shared::new(extra)));
     }
     if map.table.fields.contains_key("#strict") {
         // A private field's name is already refused as `KS_PRIVATE`.
         let unknown = |key: &str| map.owner.private(key).is_none();
-        beside(data, &paths, &unknown, &mut |above, key| {
+        beside(data, &map.paths(), &unknown, &mut |above, key| {
             if found.len() < MAX_FAILURES {
                 let mut path = at.to_owned();
                 above.iter().for_each(|step| spell(&mut path, step));
                 let short: String = key.chars().take(MAX_KEY_SHOWN).collect();
                 spell(&mut path, &short);
-                found.push(wrong(path, &map.owner.name, "KS_FIELD"));
+                // Nothing is expected there. A missing field names its type.
+                found.push(wrong(path, "", "KS_FIELD"));
             }
             false
         });

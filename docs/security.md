@@ -692,7 +692,7 @@ Regressions: [`tests/model_records.rs`](../tests/model_records.rs) and [`tests/m
 | Nothing by default | An error without `exposed` sends its status alone, also when the library gave it one, such as `NotFound` |
 | The mark is on the value | `throw Name` puts it on the checked failure. No source can write it, and any change to the value removes it |
 | A forged failure | The compiler replaces the entry `#answer` before the library sees it, so a parsed document that claims a status or `exposed` gets a bare 500 |
-| Fields | `KS_EXPOSE` refuses a field that may hold anything. `hidden` fields and the `cause` stay out. The name of the error is sent |
+| Fields | `KS_EXPOSE` refuses a field that may hold anything. `hidden` fields and the `cause` stay out, also the name of a `hidden` field that is null. The name of the error is sent |
 | ⚠️ The message | It is text that you write. An error that puts a caught message into an `exposed` one sends it |
 | A guard that throws | The handler and the later guards do not run |
 

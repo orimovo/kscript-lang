@@ -201,6 +201,30 @@ for name in ["direct", "below", "again", "value", "both", "closed", "plain", "co
         );
     }
 
+    /// A null reads as no cover, so its name would say that nothing is there.
+    #[test]
+    fn a_hidden_field_does_not_reach_the_library() {
+        let p = project();
+        let text = std::fs::read_to_string(p.path("routes.kscript")).unwrap();
+        let old = r##""fail {err.type} {err["#answer"]->toJson()}""##;
+        assert!(text.contains(old));
+        let new = r#""{err->has("seat")} {err->has("note")}""#;
+        p.put("routes.kscript", &text.replace(old, new));
+        let source = format!(
+            r#"{APP}
+fn full(): string => throw errors.SeatTaken "Taken" {{ seat: "A1", note: "x" }}
+fn empty(): string => throw errors.SeatTaken "Taken" {{ seat: "A1", note: null }}
+fn at(url: string): string => routes(url) {{
+    post("/full", full)
+    post("/empty", empty)
+}}
+echo at("/full")
+echo at("/empty")
+"#
+        );
+        assert_eq!(p.lines(&source), ["true false", "true false"]);
+    }
+
     #[test]
     fn a_guard_that_throws_is_answered_like_a_handler() {
         let source = format!(

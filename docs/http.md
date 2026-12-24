@@ -67,7 +67,7 @@ A final `:name*` segment takes the rest of the path. You can also type a path: `
 
 A webhook has its own names, often in nested objects. Say once where each field comes from, and the handler keeps a struct of your own.
 
-```kscript service
+```kscript fragment
 import "kscript/routes" as routes
 
 struct Repo { name: string, stars: int, login: string }
@@ -197,7 +197,7 @@ Throw anywhere in a handler or a guard. The type of the error decides the status
 | `error Name(status: 409)` of your own | [What it says](errors.md#tell-a-visitor-of-a-site) |
 | Anything else | 500 |
 
-```kscript
+```kscript service
 import "kscript/routes" as routes
 
 error SeatTaken(status: 409, exposed)
