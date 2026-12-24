@@ -1423,6 +1423,8 @@ impl Compiler<'_, '_> {
         let first = self.live;
         let guard = s.fail.map(|_| self.emit(Op::Guard(0)));
         let open = s.text.is_some();
+        #[cfg(feature = "host")]
+        let begin = self.body.ops.len();
         let hook = if let Some(target) = reference {
             self.handler_reference(c, target, &value, s)?
         } else {
@@ -1454,6 +1456,24 @@ impl Compiler<'_, '_> {
             self.handler_hook(body, value, open, Some(named))?
         };
         self.at = member;
+        // A page that changed something while it was drawn is drawn once more,
+        // with fresh data: the library's `redraws(self): bool` says so.
+        #[cfg(feature = "host")]
+        if let Hook::Named(id) = hook
+            && self.cx.names[c.owner].get("handleHtml") == Some(&id)
+            && self.exported(c.owner, "redraws")
+        {
+            let again = self.fixed_hook(c, "redraws", 1)?;
+            if self.cx.functions[again - 1].1.result.as_deref() != Some("bool") {
+                return Err(err("KS_SIGNATURE", member, "Expected redraws(self): bool"));
+            }
+            self.emit(Op::Load(s.slot));
+            self.emit(Op::Call(again, s.one));
+            let drawn = self.emit(Op::BranchFalse(0));
+            self.emit(Op::Pop);
+            self.emit(Op::Jump(begin));
+            self.patch(drawn);
+        }
         if guard.is_some() {
             self.emit(Op::Unguard);
         }

@@ -531,6 +531,14 @@ pub enum Markup {
     /// that declares them, not a view library.
     #[cfg(feature = "host")]
     Input,
+    /// What a page sends back as text: the value of an action's input, or what
+    /// a control shows.
+    Given,
+    /// The value of the component field of this name as the JSON that the page
+    /// keeps. `true` when an action or a control is known to change it, so that
+    /// a type that cannot leave the server is an error here.
+    #[cfg(feature = "host")]
+    Keep(String, bool),
 }
 
 /// The parameter of a shorthand callback such as `.active` or `->trim()`.

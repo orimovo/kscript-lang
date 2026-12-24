@@ -383,6 +383,10 @@ impl Compiler<'_, '_> {
     }
 
     /// The model behind `#id` of a library that opted in, and its mark.
+    pub(super) fn is_model(&self, id: usize) -> bool {
+        self.model_exposed(id).is_some()
+    }
+
     fn model_exposed(&self, id: usize) -> Option<(&str, bool)> {
         let name = self.cx.declarations.get(id)?.name.as_str();
         let module =

@@ -7,14 +7,26 @@
 //! large, and building them in place made this the largest part of views in
 //! the production binary.
 
+use crate::maps::{BTreeMap, BTreeSet};
 use crate::syntax::{self, Arg, E, Expr, Markup, S, Stmt};
-use crate::views::{Component, Directive, Piece, Range, Reference, Rejection, Site, check, typed};
+use crate::views::{
+    Component, Directive, Field, Given, Piece, Range, Reference, Rejection, Site, check, typed,
+};
 
 /// A view's `{layout …}` call: the module alias, when qualified, and the name.
 pub(crate) struct Layout {
     pub alias: Option<String>,
     pub name: String,
     pub span: Range,
+}
+
+/// A checked view as code.
+pub(crate) struct Lowered {
+    pub body: Vec<Stmt>,
+    pub layout: Option<Layout>,
+    /// What it calls with values, and the fields that its controls change.
+    pub calls: Calls,
+    pub bound: BTreeSet<String>,
 }
 
 /// The accumulator. No source name holds `#`, so no slot can reach it.
@@ -24,8 +36,11 @@ const OUT: &str = "#out";
 const PAGE: &str = "#page";
 const HEAD: &str = "#head";
 
-/// The key a component's view takes for its forms.
-pub(crate) const KEY: &str = "#key";
+/// What the library knows of a component while it draws it.
+pub(crate) const LIVE: &str = "#live";
+
+/// The actions a view calls with values, each with the inputs that it gives.
+pub(crate) type Calls = BTreeMap<String, BTreeSet<String>>;
 
 struct Lower<'a> {
     /// The fence at its file offset, so parsed spans are the file's.
@@ -35,7 +50,11 @@ struct Lower<'a> {
     pieces: std::vec::IntoIter<Piece>,
     temporaries: usize,
     component: Option<&'a Component<'a>>,
-    keyed: bool,
+    calls: Calls,
+    /// The fields that controls outside a form change.
+    bound: BTreeSet<String>,
+    /// The text of the call that the open form makes, in a local.
+    form: Option<String>,
     layout: Option<(Expr, Layout)>,
     /// The value of `k:page` was read, and where it is written.
     page: Option<Range>,
@@ -233,6 +252,145 @@ impl Lower<'_> {
         Ok(scoped(first, inner.remove(0), at))
     }
 
+    fn rejected(&self, code: &'static str, message: String, at: Range) -> Rejection {
+        Rejection {
+            code,
+            message: message.into(),
+            span: at,
+        }
+    }
+
+    /// `library.name(#live, …)`.
+    fn hook(&self, name_: &str, args: Vec<Expr>, at: Range) -> Expr {
+        let library = self.component.and_then(|c| c.live).map_or("", |live| live.0);
+        let mut given = vec![argument(name(LIVE, at))];
+        given.extend(args.into_iter().map(argument));
+        let hook = member(name(library, at), name_, at);
+        node(E::Call(Box::new(hook), given), at)
+    }
+
+    /// Attributes that the component library names and the view library writes.
+    fn attributes(&self, hook: &str, args: Vec<Expr>, at: Range) -> Expr {
+        let given = vec![argument(self.hook(hook, args, at))];
+        let write = member(name(self.alias, at), "attributes", at);
+        node(E::Call(Box::new(write), given), at)
+    }
+
+    fn given(&self, given: Option<Given>, none: E, at: Range) -> Result<Expr, Rejection> {
+        Ok(match given {
+            None => node(none, at),
+            Some(Given::Text(_)) if matches!(none, E::Bool(_)) => node(E::Bool(true), at),
+            Some(Given::Text(text)) => string(&text, at),
+            Some(Given::Code(code)) if matches!(none, E::Bool(_)) => self.expr(code)?,
+            Some(Given::Code(code)) => self.markup(Markup::Given, self.expr(code)?),
+        })
+    }
+
+    /// `{remove(item.id)}` as the text that the browser sends back. `bound`
+    /// holds the inputs that the controls of its form send.
+    fn call(&mut self, code: Range, bound: &[String]) -> Result<Expr, Rejection> {
+        let at = self.file(code);
+        let expr = self.expr(code)?;
+        let (action, args) = match expr.kind {
+            E::Name(name) => (name, vec![]),
+            E::Call(target, args) => match target.kind {
+                E::Name(name) => (name, args),
+                _ => return Err(self.invalid(at)),
+            },
+            _ => return Err(self.invalid(at)),
+        };
+        let Some(component) = self.component else {
+            return Err(self.invalid(at));
+        };
+        let inputs = component.action(&action).unwrap_or_default();
+        let mut given: Vec<(String, Expr)> = vec![];
+        for (index, arg) in args.into_iter().enumerate() {
+            let label = arg.label.as_deref();
+            let input = match label {
+                Some(label) => inputs.iter().find(|(name, _)| *name == label),
+                None => inputs.get(index),
+            };
+            let span = (arg.start, arg.end);
+            let Some((input, _)) = input else {
+                let names: Vec<_> = inputs.iter().map(|(name, _)| *name).collect();
+                let message = format!("{action} takes ({})", names.join(", "));
+                return Err(self.rejected("KS_ARGUMENT", message, span));
+            };
+            if given.iter().any(|(name, _)| name == input) || bound.iter().any(|b| b == input) {
+                let message = format!("{input} is given twice, here and by its input");
+                return Err(self.rejected("KS_ARGUMENT", message, span));
+            }
+            given.push(((*input).to_owned(), arg.value));
+        }
+        let missing: Vec<_> = inputs
+            .iter()
+            .filter(|(name, needed)| {
+                *needed && !given.iter().any(|(g, _)| g == name) && !bound.iter().any(|b| b == name)
+            })
+            .map(|(name, _)| *name)
+            .collect();
+        if let Some(first) = missing.first() {
+            let names = missing.join(", ");
+            let message = format!(
+                "{action} needs {names}. Give it here, as in {{{action}({first}: value)}}, or bind={{{first}}} to an input of its form"
+            );
+            return Err(self.rejected("KS_ARGUMENT", message, at));
+        }
+        if given.is_empty() {
+            return Ok(string(&action, at));
+        }
+        let used = self.calls.entry(action.clone()).or_default();
+        used.extend(given.iter().map(|(input, _)| input.clone()));
+        let args = given.into_iter().map(|(input, value)| Arg {
+            label: Some(input),
+            start: value.start,
+            end: value.end,
+            value: self.markup(Markup::Given, value),
+        });
+        let target = name(&format!("{}.@call:{action}", component.name), at);
+        Ok(node(E::Call(Box::new(target), args.collect()), at))
+    }
+
+    /// The call of the open form, or no text for a field of the component.
+    fn within(&self, at: Range) -> Expr {
+        match &self.form {
+            Some(call) => name(call, at),
+            None => string("", at),
+        }
+    }
+
+    /// The value that an input starts with: the field of that name.
+    fn started(&self, input: &str, at: Range) -> Expr {
+        let has = self.component.is_some_and(|c| c.fields.contains(&input));
+        if !has {
+            return node(E::Null, at);
+        }
+        self.markup(Markup::Given, name(input, at))
+    }
+
+    fn field(&mut self, field: Field) -> Result<Expr, Rejection> {
+        let at = self.file(field.input);
+        let input = self.source[at.0..at.1].to_owned();
+        if self.form.is_none() {
+            self.bound.insert(input.clone());
+        }
+        // A password and a file are never written back.
+        let value = match field.kind {
+            "secret" | "file" | "files" => node(E::Null, at),
+            _ => self.started(&input, at),
+        };
+        let args = vec![
+            self.within(at),
+            string(&input, at),
+            string(field.kind, at),
+            value,
+            self.given(field.choice, E::Null, at)?,
+            self.given(field.disabled, E::Bool(false), at)?,
+            string(field.words.trim(), at),
+        ];
+        Ok(self.attributes("field", args, at))
+    }
+
     /// The attributes that submit the action named at `code`.
     fn control(&self, code: Range) -> Expr {
         let action = string(&self.source[code.0..code.1], code);
@@ -292,23 +450,47 @@ impl Lower<'_> {
                     let code = self.file(code);
                     parts.push(self.control(code));
                 }
-                // The same fields and name a hand-written form carries.
-                Piece::Submit(code) => {
-                    let code = self.file(code);
-                    let Some(library) = self.component.and_then(|c| c.forms) else {
-                        let mut rejection = self.invalid(code);
-                        rejection.message =
-                            "on:submit needs a component library that exports fields(key: Key)"
-                                .into();
-                        return Err(rejection);
-                    };
-                    self.keyed = true;
-                    let hook = member(name(library, code), "fields", code);
-                    let call = E::Call(Box::new(hook), vec![argument(name(KEY, code))]);
-                    parts.push(self.markup(Markup::Fields, node(call, code)));
-                    parts.push(string("<input type=\"hidden\" ", code));
-                    parts.push(self.control(code));
-                    parts.push(string(">", code));
+                Piece::Press(code, disabled) => {
+                    let at = self.file(code);
+                    let call = self.call(code, &[])?;
+                    let disabled = self.given(disabled, E::Bool(false), at)?;
+                    parts.push(self.attributes("press", vec![call, disabled], at));
+                }
+                Piece::Open(code, bound, files) => {
+                    append(&mut body, &mut parts, at);
+                    let at = self.file(code);
+                    let call = self.call(code, &bound)?;
+                    let local = self.temporary();
+                    body.push(bind("let", &local, call, at));
+                    let args = vec![name(&local, at), node(E::Bool(files), at)];
+                    self.form = Some(local);
+                    parts.push(self.attributes("open", args, at));
+                }
+                Piece::Hidden => {
+                    let hidden = self.hook("hidden", vec![self.within(at)], at);
+                    parts.push(self.markup(Markup::Fields, hidden));
+                }
+                Piece::Close => self.form = None,
+                Piece::Field(field) => {
+                    let written = self.field(*field)?;
+                    parts.push(written);
+                }
+                Piece::Area(input) => {
+                    let at = self.file(input);
+                    let input = self.source[at.0..at.1].to_owned();
+                    let args = vec![
+                        self.within(at),
+                        string(&input, at),
+                        self.started(&input, at),
+                    ];
+                    let text = self.hook("content", args, at);
+                    parts.push(self.markup(Markup::Attribute, text));
+                }
+                Piece::Problem(input) => {
+                    let at = self.file(input);
+                    let input = string(&self.source[at.0..at.1], at);
+                    let shown = self.hook("problem", vec![self.within(at), input], at);
+                    parts.push(self.markup(Markup::Fields, shown));
                 }
                 Piece::Bool(flag, code) => {
                     let value = self.expr(code)?;
@@ -465,7 +647,6 @@ impl Lower<'_> {
 
 /// The body of a checked view: it builds the string from literals and escaped
 /// slots and returns it as the library's `Html`, through the layout if any.
-/// The last value is whether a form needs [`KEY`].
 pub(crate) fn lower(
     source: &str,
     base: usize,
@@ -473,7 +654,7 @@ pub(crate) fn lower(
     component: Option<&Component<'_>>,
     alias: &str,
     at: Range,
-) -> Result<(Vec<Stmt>, Option<Layout>, bool), Rejection> {
+) -> Result<Lowered, Rejection> {
     let pieces = typed(source, base, params, component)?;
     let mut padded = " ".repeat(base);
     padded.push_str(source);
@@ -484,7 +665,9 @@ pub(crate) fn lower(
         pieces: pieces.into_iter(),
         temporaries: 0,
         component,
-        keyed: false,
+        calls: Calls::new(),
+        bound: Default::default(),
+        form: None,
         layout: None,
         page: None,
         body: false,
@@ -517,7 +700,12 @@ pub(crate) fn lower(
         layout = Some(target);
     }
     push(&mut body, S::Return(Some(result)), at);
-    Ok((body, layout, lower.keyed))
+    Ok(Lowered {
+        body,
+        layout,
+        calls: lower.calls,
+        bound: lower.bound,
+    })
 }
 
 /// The body of a view kept as source: `alias.declare(source, refs, values)`.

@@ -798,6 +798,7 @@ impl<'a> Context<'a> {
                             "hostReceive"
                                 | "hostReceiveBytes"
                                 | "hostSocket"
+                                | "hostNote"
                                 | "hostSend"
                                 | "hostSendFile"
                                 | "hostSendRange"

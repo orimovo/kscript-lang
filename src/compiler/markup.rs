@@ -12,6 +12,32 @@ impl Compiler<'_, '_> {
         if matches!(kind, Markup::Input) {
             return self.posted(alias, value);
         }
+        #[cfg(feature = "host")]
+        if let Markup::Keep(field, changed) = kind {
+            return self.kept(field, *changed, alias, value);
+        }
+        if matches!(kind, Markup::Given) {
+            let actual = self.expr(value)?;
+            let item = actual.trim_end_matches('?');
+            let item = item.strip_suffix("[]").unwrap_or(item);
+            let base = self.cx.underlying(item);
+            let base = base.trim_end_matches('?');
+            let plain = base == "null"
+                || !matches!(base, "map" | "list" | "bytes" | "function" | "any")
+                    && crate::values::TYPES.contains(&base)
+                || text_native(base);
+            return if item.starts_with("hidden ") {
+                Err(err("KS_HIDDEN", span(value), "A page cannot hold a hidden value"))
+            } else if plain {
+                Ok(actual)
+            } else {
+                Err(err(
+                    "KS_TYPE",
+                    span(value),
+                    "A page sends back text, numbers, booleans and ids. Pass the id, and read the rest in the action",
+                ))
+            };
+        }
         let html = self
             .cx
             .checked_type(self.module, &format!("{alias}.Html"), self.at)?;
@@ -147,6 +173,79 @@ impl Compiler<'_, '_> {
         let layout = self.layout((0..=literals.len()).collect());
         self.emit(Op::Call(id, layout));
         Ok("string".into())
+    }
+
+    /// The JSON of a changed field, which the page carries to its next request.
+    /// `value` is a local. The visitor can read it, so what may not leave the
+    /// server stays in the arguments that the page gives each time.
+    #[cfg(feature = "host")]
+    fn kept(&mut self, field: &str, changed: bool, alias: &str, value: &Expr) -> Result<String> {
+        let at = span(value);
+        let start = self.body.ops.len();
+        let actual = self.expr(value)?;
+        self.body.ops.truncate(start);
+        let Some((code, why)) = self.stays(&actual, &mut HashSet::new()) else {
+            let json = Expr {
+                kind: E::Method(Box::new(value.clone()), "toJson".into(), vec![], at.0),
+                ..value.clone()
+            };
+            return self.expr(&json);
+        };
+        if changed {
+            let message = format!(
+                "{field} changes in the page, and the page cannot hold {why}. Keep its id here instead, or let the page pass {field} and change the stored data"
+            );
+            return Err(err(code, at, &message));
+        }
+        // Only a run can tell that something changed it after all.
+        let owner = self.cx.modules[self.module].imports.get(alias).copied();
+        let refuse = owner.and_then(|owner| self.cx.names[owner].get("unkept").copied());
+        let id = refuse.ok_or_else(|| {
+            err("KS_SIGNATURE", at, "Expected unkept(field: string): string")
+        })?;
+        let key = self.key(field);
+        self.emit(Op::String(key));
+        let layout = self.layout(vec![0]);
+        self.emit(Op::Call(id, layout));
+        Ok("string".into())
+    }
+
+    /// Why a value of this type stays on the server, if it does.
+    #[cfg(feature = "host")]
+    fn stays(&self, ty: &str, seen: &mut HashSet<usize>) -> Option<(&'static str, &'static str)> {
+        if ty.starts_with("hidden ") {
+            return Some(("KS_HIDDEN", "a hidden value"));
+        }
+        let ty = ty.trim_end_matches('?');
+        if let Some(item) = ty.strip_suffix("[]") {
+            return self.stays(item, seen);
+        }
+        let other = Some(("KS_TYPE", "a value of this type"));
+        let scalar = |ty: &str| {
+            text_native(ty) || matches!(ty, "string" | "int" | "float" | "bool" | "null")
+        };
+        let Some(id) = rule_id(ty) else {
+            return if scalar(ty) { None } else { other };
+        };
+        if !seen.insert(id) {
+            return None;
+        }
+        if self.is_model(id) {
+            return Some(("KS_EXPOSE", "a model"));
+        }
+        let rule = &self.cx.program.rules[id];
+        match rule.base {
+            "map" if !rule.fields.is_empty() => {}
+            "list" | "tagged" | UNION => {}
+            base if scalar(base) => return None,
+            _ => return other,
+        }
+        rule.fields.iter().find_map(|(field, kind)| {
+            if rule.private(field) == Some(true) {
+                return Some(("KS_HIDDEN", "a private field"));
+            }
+            self.stays(kind, seen)
+        })
     }
 
     /// A form sends text, so each input of the record `ty` is read by its own

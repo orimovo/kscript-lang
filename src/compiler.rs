@@ -5213,6 +5213,23 @@ impl Compiler<'_, '_> {
             #[cfg(feature = "host")]
             E::Name(n)
                 if self.module != 0
+                    && matches!(n.as_str(), "hostNote" | "hostSeal")
+                    && self.cx.modules[self.module].draws() =>
+            {
+                let count = if n == "hostNote" { 2 } else { 3 };
+                if args.len() != count || args.iter().any(|a| a.label.is_some()) {
+                    return Err(err("KS_ARGUMENT", span(target), "Invalid host operands"));
+                }
+                for arg in args {
+                    self.expr(&arg.value)?;
+                }
+                let key = self.key(n);
+                self.emit(Op::Host(key));
+                return Ok(if count == 2 { "any" } else { "string?" }.into());
+            }
+            #[cfg(feature = "host")]
+            E::Name(n)
+                if self.module != 0
                     && n.starts_with("host")
                     && (self.cx.modules[self.module].grants.any()
                         || self.cx.modules[self.module].host_adapter()) =>
