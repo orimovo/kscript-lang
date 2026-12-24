@@ -897,7 +897,7 @@ The words are the same for `kscript run hello.kscript Joan`, the production comm
 | A name nobody declared | Always `KS_USAGE`, with the nearest name. `--raed data` never becomes a word of the script |
 | No `main`, or one without parameters | The script takes no words, and one is `KS_USAGE` |
 | Size | At most 10,000 words and 1 MiB together. They must be UTF-8 |
-| `hidden` | Never repeated in a message or in the help, but [other programs can see it](security.md#script-arguments). Prefer an environment variable |
+| `hidden` | Never repeated in a message or in the help, and neither are the `oneOf` and `not` values of its type. [Other programs can see it](security.md#script-arguments), so prefer an environment variable |
 | Not the entry | An imported `main`, tests, exported commands and requests to a web entry receive no words |
 
 ### Exit code

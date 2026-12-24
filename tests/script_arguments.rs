@@ -474,6 +474,10 @@ fn words_need_the_file_before_them() {
         assert_eq!(ran.status, Some(2), "{}", ran.stdout);
         assert_eq!(ran.diagnostic()["reason"], "file");
     }
+    // `--env NAME` is the one option that may stand before the file.
+    let ran = script.cli(&["run", "--env", "dev", "tool.kscript", "Joan", "--loud"]);
+    assert_eq!(ran.status, Some(0), "{}", ran.stdout);
+    assert!(ran.stdout.contains("Joan 1 true"), "{}", ran.stdout);
     // Other commands take no words.
     for args in [
         &["check", "tool.kscript", "Joan"][..],
@@ -548,6 +552,67 @@ fn main(key: hidden string, pin: hidden Pin = 1234) { echo key }
             assert!(!all.contains("1234"), "{words:?} {all}");
         }
     }
+}
+
+#[test]
+fn what_a_value_may_be_is_told_unless_it_is_hidden() {
+    // A rule's own values are the script's text: a terminal never obeys them.
+    let script = Script::new(
+        "type Mark with [string] { oneOf: [\"a\\u{1b}[31m\", \"b\"] }
+type Free with [int] { not: [13] }
+fn main(mark: Mark, free: Free = 7) { echo mark }
+",
+    );
+    let binary = script.build(&[]);
+    for ran in script.everywhere(&binary, &["c"]) {
+        let all = format!("{}{}", ran.stdout, ran.stderr);
+        assert_eq!(ran.status, Some(2), "{all}");
+        assert!(all.contains("[31m"), "{all}");
+        assert!(!all.contains('\u{1b}') && !all.contains("\\u001b"), "{all}");
+    }
+    for ran in script.everywhere(&binary, &["--help"]) {
+        assert_eq!(ran.status, Some(0));
+        assert!(!ran.stdout.contains('\u{1b}'), "{}", ran.stdout);
+        assert!(!ran.stdout.contains("\\u001b"), "{}", ran.stdout);
+        assert!(ran.stdout.contains("13"), "{}", ran.stdout);
+    }
+    // A whole number was given, so the message must say which it cannot be.
+    let error = script
+        .cli(&["tool.kscript", "b", "--free", "13"])
+        .diagnostic();
+    assert_eq!(error["argument"], "free");
+    assert!(error["needs"].as_str().unwrap().contains("13"), "{error}");
+
+    // The values that a hidden parameter may have are as secret as its own.
+    let script = Script::new(
+        "type Pin with [string] { oneOf: [\"s3cret77\", \"s3cret78\"] }
+type Safe with [int] { not: [77123] }
+fn main(pin: hidden Pin, safe: hidden Safe = 1) { echo pin }
+",
+    );
+    let binary = script.build(&[]);
+    for words in [&["no"][..], &["s3cret77", "--safe=77123"], &[], &["-h"]] {
+        for ran in script.everywhere(&binary, words) {
+            let all = format!("{}{}", ran.stdout, ran.stderr);
+            assert!(!all.contains("s3cret"), "{words:?} {all}");
+            assert!(!all.contains("77123"), "{words:?} {all}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn nobody_has_to_read_the_help_of_a_built_program() {
+    let script = Script::new(GREET);
+    let program = script.build(&[]);
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let ran = Command::new(&program)
+        .arg("--help")
+        .stdout(writer)
+        .output()
+        .unwrap();
+    assert_eq!(ran.status.code(), Some(0), "{ran:?}");
 }
 
 #[test]
@@ -700,6 +765,57 @@ fn a_passed_on_exception_keeps_its_place() {
     let error = script.cli(&["tool.kscript"]).diagnostic();
     assert_eq!(error["message"], "new");
     assert_eq!(lines(&error), [3]);
+}
+
+/// What a program names when it stops: `file:line in function` of the throw,
+/// then of each call. The diagnostic has the function of a call only.
+fn told(ran: &Ran) -> Vec<String> {
+    let places = ran.stderr.lines().skip(1);
+    places
+        .map(|line| line.rsplit_once("  --> ").or(line.rsplit_once(": ")))
+        .map(|place| place.unwrap().1.to_owned())
+        .collect()
+}
+
+#[test]
+fn every_program_names_the_same_functions_and_callers() {
+    // Functions that nothing calls are left out of a program, which must not
+    // give their names to others. An exception that a handler hands to another
+    // function is not called twice by the first.
+    let script = Script::new(
+        "import './lib.kscript' as lib
+fn idle(): int => 1
+fn main() {
+    try { best() } catch e { again(e) }
+}
+fn spare(): int => 2
+fn again(e: any) {
+    throw e
+}
+fn best(): int {
+    return lib.first([])
+}
+",
+    );
+    script.write(
+        "lib.kscript",
+        "export fn other(): int => 3\nexport fn first(xs: list): any {\n    throw \"No\"\n}\n",
+    );
+    let expected = [
+        "lib.kscript:3 in first",
+        "tool.kscript:11 in best",
+        "tool.kscript:4 in main",
+    ];
+    let error = script.cli(&["tool.kscript"]).diagnostic();
+    assert_eq!(lines(&error), [3, 11, 4]);
+    assert_eq!(error["calls"][0]["function"], "best");
+    assert_eq!(error["calls"][1]["function"], "main");
+    for flags in [&[][..], &["--native"]] {
+        let binary = script.build(flags);
+        let ran = Ran::new(Command::new(&binary).output().unwrap());
+        assert_eq!(ran.status, Some(3));
+        assert_eq!(told(&ran), expected, "{flags:?} {}", ran.stderr);
+    }
 }
 
 #[test]

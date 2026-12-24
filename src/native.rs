@@ -589,7 +589,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 }
                 // On its way out an exception notes who called.
                 let passed = match throws {
-                    true => format!(".map_err(|e|runtime::called(e,({id},{pc})))"),
+                    true => format!(".map_err(|e|runtime::called(e,({id},{pc}),s.depth))"),
                     false => String::new(),
                 };
                 instruction(&mut source, program, op, operands, &passed);
@@ -633,7 +633,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 write!(source, "{id}=>e{id}(s,0,pc),").unwrap();
             }
         }
-        source.push_str("_=>Ok(())}; }\n");
+        source.push_str("_=>Ok(())}; runtime::uncaught(\"\"); }\n");
     }
     writeln!(
         source,

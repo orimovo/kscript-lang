@@ -6,6 +6,7 @@ use crate::gc::Shared;
 use crate::refinement::{Rule, rule_id};
 use crate::runtime::{self, Place, shown};
 use crate::values::{MAX_BYTES, Val};
+use std::io::Write;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// The rule that carries the parameters of `main`: names in `text`, types in
@@ -57,10 +58,7 @@ impl std::fmt::Display for Problem {
             ),
             "repeated" => write!(out, "--{name} is given twice"),
             "choice" => write!(out, "Give exactly one of {needs}"),
-            "form" => write!(
-                out,
-                "--{name} is an option of KScript: write --{name} VALUE"
-            ),
+            "form" => write!(out, "--{name} is an option of KScript, written without ="),
             "extra" => out.write_str("There are more words than this script takes"),
             "limit" => out.write_str("There are too many words, or too much text in them"),
             "text" => out.write_str("Every word must be UTF-8 text"),
@@ -220,7 +218,7 @@ fn read(rules: &[Rule], words: &[String]) -> Result<Vec<Val>, Problem> {
     if words.len() > MOST || words.iter().map(String::len).sum::<usize>() > MAX_BYTES {
         return Err(problem("limit", "", String::new()));
     }
-    let missing = |p: &Param| problem("missing", p.name, needs(p.item.unwrap_or(p.ty), rules));
+    let missing = |p: &Param| problem("missing", p.name, needs(p, rules));
     let mut given: Vec<Vec<&str>> = params.iter().map(|_| Vec::new()).collect();
     let mut rest = Vec::new();
     let mut words = words.iter().map(String::as_str).peekable();
@@ -288,7 +286,7 @@ fn read(rules: &[Rule], words: &[String]) -> Result<Vec<Val>, Problem> {
         for text in given {
             let value = runtime::parse(Val::Str((*text).into()), ty, rules);
             if matches!(value, Val::Null) {
-                return Err(problem("value", p.name, needs(ty, rules)));
+                return Err(problem("value", p.name, needs(p, rules)));
             }
             items.push(value);
         }
@@ -336,8 +334,10 @@ fn meant(name: &str, params: &[Param]) -> String {
     best.unwrap_or_default().to_owned()
 }
 
-/// What a value of this type looks like, in plain words.
-fn needs(ty: &str, rules: &[Rule]) -> String {
+/// What a value of this parameter looks like, in plain words. The values that
+/// a hidden one may or may not have are as secret as its own.
+fn needs(p: &Param, rules: &[Rule]) -> String {
+    let ty = p.item.unwrap_or(p.ty);
     let rule = rule_id(ty).map(|id| &rules[id]);
     let base = rule.map_or(ty, |rule| rule.base);
     let mut text = match base {
@@ -358,12 +358,14 @@ fn needs(ty: &str, rules: &[Rule]) -> String {
         return text;
     };
     let mut listed = rule.variants.clone();
-    if rule.one_of {
+    let named = !listed.is_empty();
+    if !p.hidden {
         listed.extend(rule.text.iter().cloned());
         listed.extend(rule.numbers.iter().map(i64::to_string));
     }
-    if !listed.is_empty() {
-        return format!("one of {}", listed.join(", "));
+    let listed = shown(&listed.join(", "), 1000);
+    if named || rule.one_of && !p.hidden {
+        return format!("one of {listed}");
     }
     let unit = if base == "int" { "" } else { " characters" };
     text += &match (rule.min, rule.max) {
@@ -374,6 +376,9 @@ fn needs(ty: &str, rules: &[Rule]) -> String {
     };
     if rule.pattern.is_some() {
         text = format!("{text} in the form of {}", rule.name);
+    }
+    if !listed.is_empty() {
+        text = format!("{text}, but not {listed}");
     }
     text
 }
@@ -403,7 +408,7 @@ pub fn help(rules: &[Rule], command: &str) -> String {
         }
         let takes = match p.ty {
             "bool" if p.flags & !OPTIONAL != 0 => format!("a flag, turned off by --{name}=false"),
-            _ => needs(p.item.unwrap_or(p.ty), rules),
+            _ => needs(p, rules),
         };
         let mut notes = Vec::new();
         if let Some(text) = defaults.and_then(|main| main.fields.get(name)) {
@@ -443,7 +448,8 @@ pub fn begin(rules: &[Rule]) -> Vec<String> {
     let command = command.to_string_lossy();
     match options {
         Ok(options) if options.iter().any(|flag| flag == "--help" || flag == "-h") => {
-            print!("{}", help(rules, &command));
+            // Whoever reads this may be gone.
+            let _ = std::io::stdout().write_all(help(rules, &command).as_bytes());
             std::process::exit(0)
         }
         Ok(options) => options,

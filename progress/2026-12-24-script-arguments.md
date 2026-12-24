@@ -28,17 +28,19 @@ Unreleased; every profile. Closes rows 01-008, 01-009, 01-011, 01-052, 05-008, 1
 
 | Checks on macOS arm64 | Result |
 | --- | --- |
-| `cargo test --features host,lsp,fast-build --test it`, in four parts | 1,191 passed on main at `40046c79` |
+| `cargo test --features host,lsp,fast-build --test it`, in four parts | 1,194 passed on main at `40046c79` |
 | `cargo test --features host,lsp,fast-build --bins` | 334 passed |
-| `cargo test --no-default-features --test it -- script_arguments:: entry:: diagnostics:: errors::` | 44 passed |
-| `cargo test --features host,ide,fast-build,debug,mcp --test it -- docs editor debug:: llm agents help terminal quickstart script_arguments::` | 93 passed |
+| `cargo test --no-default-features --test it -- script_arguments:: entry:: diagnostics:: errors::` | 47 passed |
+| `cargo test --features host,ide,fast-build,debug,mcp --test it -- docs editor debug:: llm agents help terminal quickstart script_arguments::` | 96 passed |
+| `cargo test --features host,ide,lsp,fast-build,debug,mcp --test it -- commands:: discovery:: lifecycle` | 28 passed |
 | `cargo clippy` with `--all-targets --all-features` and with `--no-default-features` | Clean |
 | `python3 -B tools/check.py` | Passed |
 | Heap calls and bytes of the 11 gated VM workloads (`tools/performance.py`) | Equal to main at `2d5735e5` |
-| Production CLI, x64 musl with `rust-lld` | 2,992,152 to 2,985,784 bytes at `2d5735e5`, [after trimming](../docs/performance.md#trimming-the-cli-without-slowing-it). 2,987,256 at `40046c79`. The cap stays 3,000,000 |
+| Production CLI, x64 musl with `rust-lld` | 2,992,152 to 2,985,784 bytes at `2d5735e5`, [after trimming](../docs/performance.md#trimming-the-cli-without-slowing-it). At `40046c79` main has 2,993,592 and this branch 2,988,088. The cap stays 3,000,000 |
 
 | Not done | Why |
 | --- | --- |
 | Linux and Windows runs, CI bytes and peak RAM | Left to CI |
-| Independent security review | `ARGS-1` in the [scratch pad](../SCRATCHPAD.md) |
 | File and line for failures other than a `throw` in a built program | They keep the function number |
+
+The independent security review is done, with nine findings fixed: `ARGS-1` in the [scratch pad](../SCRATCHPAD.md).

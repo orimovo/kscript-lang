@@ -638,6 +638,8 @@ thread_local! {
     static THROWN: RefCell<Option<(Val, Vec<Place>)>> = const { RefCell::new(None) };
     /// Whether `THROWN` was used. Asking this costs a run no allocation.
     static RAISED: Cell<bool> = const { Cell::new(false) };
+    /// How deep the last caller was that generated Rust noted.
+    static DEPTH: Cell<usize> = const { Cell::new(0) };
 }
 
 /// What `throw` raises. An exception that a handler passes on keeps its place.
@@ -650,19 +652,23 @@ pub fn raise(value: Val, places: impl Iterator<Item = Place>) -> Result<Val, Str
             .is_some_and(|(last, _)| last.same_object(&value))
         {
             *thrown = Some((value.clone(), places.take(CALLERS).collect()));
+            DEPTH.set(usize::MAX);
         }
         Ok(value)
     })
 }
 
 /// Notes a caller that an exception leaves. The VM knows them all at once.
+/// One that a handler passes on from another function has left some already.
 #[allow(dead_code)]
 #[cold]
-pub fn called(code: String, place: Place) -> String {
+pub fn called(code: String, place: Place, depth: usize) -> String {
     THROWN.with_borrow_mut(|thrown| {
         if let Some((_, places)) = thrown
+            && depth < DEPTH.get()
             && places.len() < CALLERS
         {
+            DEPTH.set(depth);
             places.push(place);
         }
     });

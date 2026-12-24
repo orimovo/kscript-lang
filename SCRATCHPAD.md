@@ -407,15 +407,27 @@ Pre-existing on `main` (6db49c78), not from this change: `a_run_is_charged_for_w
 | Only the library's own type reaches `page` | `Markup::Page` in `src/compiler/markup.rs`, `the_value_of_a_page_is_the_librarys_page` |
 | `let` lines before the fence give no other way to make `Html` | `lower_fence_function` in `src/modules.rs`, `let_lines_before_the_fence_are_locals_of_the_view` |
 
-### ARGS-1 · Script arguments and the message of an uncaught throw, security review · Open
+### ARGS-1 · Script arguments and the message of an uncaught throw, security review · Done
 
-24 December · Compiler maintainers. Branch `feat/script-arguments`. The author's tests pass. An independent review is outstanding. See [the rules](docs/language.md#script-arguments) and [the guards](docs/security.md#script-arguments).
+24 December · Compiler maintainers. Branch `feat/script-arguments`. The independent review found no way for a parameter, or a word after `--`, to become a grant, and none for a visitor to see a message. It found nine defects, all fixed. See [the rules](docs/language.md#script-arguments) and [the guards](docs/security.md#script-arguments).
 
-| Reviewer checks | Where |
+| Finding | State |
 | --- | --- |
-| No word reaches the option readers, and no option reaches `main`, in the CLI, a built program and generated Rust | `split` in `src/words.rs`, `script_words` in `src/main.rs`, `begin` in `src/words.rs` |
-| A new option of KScript must be added to `TAKES` or `PLAIN` in `src/words.rs` | `every_option_in_the_help_is_kept_from_scripts` |
-| A refusal never holds what was typed | `Problem` in `src/words.rs` |
-| The message of a `throw` is not told by a service, its workers or a built server | `uncaught` in `src/runtime.rs`, `vm_and_standalone_serve_each_connection_with_a_fresh_handler` in `tests/io.rs` |
-| Hidden values stay covered and control characters are replaced | `shown` in `src/runtime.rs` |
-| A built program holds no path of the computer that built it | `trace` in `src/compiler/entry.rs` |
+| A built program named the wrong functions after a `throw` when an unused function was left out | Fixed: `every_program_names_the_same_functions_and_callers` |
+| Generated Rust listed a caller twice when a handler passed the exception to another function | Fixed: the same test |
+| `kscript run --env NAME FILE` was refused | Fixed: `run_environment_selection_is_locked_and_isolated` |
+| A hidden parameter told the `oneOf` and `not` values of its type | Fixed: `what_a_value_may_be_is_told_unless_it_is_hidden` |
+| Control characters in `oneOf` values reached the terminal | Fixed: the same test |
+| A value under `not` was refused with the wrong reason | Fixed: the same test |
+| `--help` of a built program stopped with a panic when nobody read it | Fixed: `nobody_has_to_read_the_help_of_a_built_program` |
+| The refusal of `--json=x` gave advice that does not work | Fixed, a sentence only |
+| `docs/errors.md` said that `kscript bench` hides the message | Fixed, the page only |
+
+| Executed | Only read |
+| --- | --- |
+| Random words and options against `kscript FILE`, a built program, generated Rust and the production CLI, and old scripts against the CLI before this change | A reading helper thread of generated Rust drops the exception it kept (`resume` in `src/native.rs`) |
+| Places and callers of 16 programs in the three ways to run | The program that a named environment starts itself |
+| `kscript serve`, `--serve --workers` and a built server: empty answer, no message in the log | Windows |
+| `kscript test`, library commands and an imported `main` | |
+
+A new option of KScript must be added to `TAKES` or `PLAIN` in `src/words.rs`: `every_option_in_the_help_is_kept_from_scripts`.

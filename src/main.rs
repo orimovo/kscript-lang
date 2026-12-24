@@ -1329,15 +1329,19 @@ fn misfit(problem: words::Problem) -> Value {
 /// Puts the words of a script aside, so that all that follows sees only
 /// options of KScript: `kscript FILE` and `kscript run FILE` take them.
 fn script_words(mut args: Vec<String>) -> std::result::Result<Vec<String>, words::Problem> {
-    let first = args.first().map_or("", String::as_str);
-    let file = match first {
-        "run" => args.get(1).is_some_and(|file| !file.starts_with('-')),
-        file => file.ends_with(".kscript") && !file.starts_with('-'),
-    };
-    if first != "run" && !file {
+    let run = args.first().is_some_and(|first| first == "run");
+    // `kscript run --env NAME FILE` is the same as with the file first.
+    let env = run && args.get(1).is_some_and(|flag| flag == "--env");
+    let at = if env { 3 } else { usize::from(run) };
+    let named = |file: &String| !file.starts_with('-') && (run || file.ends_with(".kscript"));
+    let file = args.get(at).is_some_and(named);
+    if !run && !file {
         return Ok(args);
     }
-    let rest = args.split_off(1 + usize::from(first == "run" && file));
+    if file {
+        args[usize::from(run)..=at].rotate_right(1);
+    }
+    let rest = args.split_off(usize::from(run) + usize::from(file));
     let (options, words) = words::split(rest)?;
     if !file && !words.is_empty() {
         return Err(words::Problem {

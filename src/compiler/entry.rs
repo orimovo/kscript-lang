@@ -209,8 +209,8 @@ impl Compiled {
                 })
                 .collect();
             if !places.is_empty() {
-                let id = if pruned { new } else { id };
                 let name = self.called(id);
+                let id = if pruned { new } else { id };
                 table += &format!("\n{id}\t{file}\t{name}\t{}", places.join(" "));
             }
         }

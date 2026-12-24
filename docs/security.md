@@ -425,10 +425,12 @@ The words for a [script's `main`](language.md#script-arguments) are untrusted te
 | Guard | Effect |
 | --- | --- |
 | No grant from a word | The words are taken apart from KScript's own options first. A parameter cannot have an option's name (`KS_SIGNATURE`), a script cannot read which options it was started with, and a word after `--` is never an option |
-| No option by accident | Every unknown `--name` is `KS_USAGE`, so a mistyped `--read` stops the run. `--read=dir` is refused and names the right form |
+| No option by accident | Every unknown `--name` is `KS_USAGE`, so a mistyped `--read` stops the run. `--read=dir` is refused too |
 | Never code or a path to KScript | A word is a value. The script still needs a grant to open a path it was given |
 | Limits | 10,000 words and 1 MiB together (`KS_USAGE`) |
-| No value in a message | A refusal names the parameter and what it needs, never what was typed. When `main` has a hidden parameter, an unknown name is not repeated either |
+| No value in a message | A refusal names the parameter and what it needs, never what was typed. When `main` has a hidden parameter, an unknown name is not repeated either, nor what its type lists under `oneOf` and `not` |
+
+⚠️ **Put words you did not write after `--`.** A program that starts a script with somebody else's text must write `kscript tool.kscript --read data -- "$text"`, and the same for a built program. Before `--` such a word can be an option, so `--exec` followed by a path would be a grant.
 
 ⚠️ **A hidden parameter is not secret from the computer.** Whatever is typed after a command stands in the process list, which other users and programs can read, and often in the shell's history. KScript allows such a parameter, never prints its value, and says so in the generated help. For a password or key prefer an [environment variable](#clock-and-environment) with `--read-env NAME`.
 
