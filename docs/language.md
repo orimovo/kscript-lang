@@ -1998,7 +1998,7 @@ An action has the same body as a component `fn`: it sees each field as a local a
 |---|---|
 | `IssueCard.Action` | A closed enum of the declared actions. A `fn` is never in it. Not generated without an action |
 | `IssueCard.apply(this, action, input: map): IssueCard` | Runs the named action and returns the next state. It stores nothing |
-| `IssueCard.view(this)` | The markup, when the file imports a view library as `view`. With a sealed `Html` it is a [typed view](#typed-views): `view.Html`, expressions and `<k:if>` included, no `<k:layout>`. With only `declare` it is that library's result, holding just the fields the markup names |
+| `IssueCard.view(this)` | The markup, when the file imports a view library as `view`. It is a [typed view](#typed-views): `view.Html`, expressions and `<k:if>` included, no `<k:layout>` |
 | `IssueCard.dispatch(this, action, input)` | `view` of what `apply` returns |
 
 #### Forms and inputs
@@ -2155,22 +2155,21 @@ Evidence: [`tests/component_actions.rs`](../tests/component_actions.rs), [`tests
 
 ### View declarations
 
-**Experiment.** `view BookPage(book: Book) { ```html … ``` }` declares a function. It needs a view library imported as `view`: one that exports `declare(source: string, refs: list, values: map)` and no `block`, or one with a sealed `Html` ([typed views](#typed-views)). The compiler names no type. The function's result is `declare`'s result type, qualified by the alias. `export view` exports it.
+**Experiment.** `view BookPage(book: Book) { ```html … ``` }` declares a function. It needs a view library imported as `view`: one that exports `sealed type Html with [string]`. The function returns `view.Html` ([typed views](#typed-views)). `export view` exports it.
 
 | Aspect | Detail |
 |---|---|
-| Lowering | `fn BookPage(book: Book): view.View { return view.declare(source, refs, {book: book}) }` |
-| Checks | [`views::check`](../src/views.rs) with the parameters as slots and no handlers. A slot nobody declared is `KS_NAME`, a slot in a style, event, `srcdoc` or other URL sink or any handler is `KS_VIEW` |
-| Field paths | `{book.title}` also lowers to a field access with the reference's span, so an unknown field is `KS_FIELD` at the markup |
-| URL slots | A slot is allowed only in `a href`, `img src` and `form action`, and only when the value opens with the slot (`kind` `url`) or with a literal `/` (not `//` or `/\`), `#` or `?` (then every slot is `kind` `path`). The library allows only `http`, `https`, `mailto` and `tel` (`href`) or `http` and `https` (`src`, `action`) schemes or a relative URL for `url`, and percent-encodes `path` |
-| Markup shapes | A slot straight after `<` or `</` is `KS_VIEW`, as is `<![CDATA[`. Foreign content (`svg`, `math`) is tracked by depth, so a nested end tag never reopens HTML. A `url` slot followed by a literal `:` before `/`, `?` or `#` is `KS_VIEW` (no scheme built across slots). `data-*` names that libraries read as code (`data-hx-*`, `data-bind`, `data-ng-*`, …) are not slot attributes. The library also refuses an empty `path` value and an empty or `/` `url` value before a literal `/` or `\` |
+| Lowering | `fn BookPage(book: Book): view.Html { … }`: the literal markup joined with each slot, escaped for its place |
+| Checks | [`views::check`](../src/views.rs) with the parameters as slots and no handlers. A slot nobody declared is `KS_NAME`, a slot in an event, `srcdoc` or other URL sink or any handler is `KS_VIEW` |
+| Field paths | `{book.title}` is an expression with its place in the markup, so an unknown field is `KS_FIELD` there |
+| URL slots | A slot is allowed only in `a href`, `img src` and `form action`, and only when the value opens with the slot or with a literal `/` (not `//` or `/\`), `#` or `?`. For a slot that opens it the library allows only `http`, `https`, `mailto` and `tel` (`href`) or `http` and `https` (`src`, `action`) schemes or a relative URL. It percent-encodes every other one |
+| Markup shapes | A slot straight after `<` or `</` is `KS_VIEW`, as is `<![CDATA[`. Foreign content (`svg`, `math`) is tracked by depth, so a nested end tag never reopens HTML. A slot that opens a URL followed by a literal `:` before `/`, `?` or `#` is `KS_VIEW` (no scheme built across slots). `data-*` names that libraries read as code (`data-hx-*`, `data-bind`, `data-ng-*`, …) are not slot attributes. The library also refuses an empty value inside a path, and an empty or `/` value that opens a URL before a literal `/` or `\` |
 | Raw text | `script`, `style`, `xmp`, `iframe`, `noembed`, `noframes` and `noscript` bodies stay verbatim. A declared name or method in `{…}` there is `KS_VIEW`, so a slot never looks filled when it is not. Other braces are code |
-| Refused markup | A slot written where it could extend `</textarea` or `</title`, a quote in an end tag, `<plaintext>`, a `<template>` in `<select>`, a `<noscript>` body with an unfinished tag, comment or raw text element, a `<` inside a raw text or `title`/`textarea` element in `<svg>`, `<math>` or `<select>`, a slot inside `<svg>` or `<math>` (the parser's rules differ there), `foreignObject`, `mi`, `mo`, `mn`, `ms`, `mtext`, `annotation-xml` or markup in `desc` there, an unclosed tag, comment or raw text element, a `<!--` inside `<script>`, and a reference path over 16 segments are `KS_VIEW` |
+| Refused markup | A slot written where it could extend `</textarea` or `</title`, a quote in an end tag, `<plaintext>`, a `<template>` in `<select>`, a `<noscript>` body with an unfinished tag, comment or raw text element, a `<` inside a raw text or `title`/`textarea` element in `<svg>`, `<math>` or `<select>`, a slot inside `<svg>` or `<math>` (the parser's rules differ there), `foreignObject`, `mi`, `mo`, `mn`, `ms`, `mtext`, `annotation-xml` or markup in `desc` there, an unclosed tag, comment or raw text element and a `<!--` inside `<script>` are `KS_VIEW` |
 | Errors | Name not capitalised, a parameter that is not `name: Type`, a second fence or any other child is `KS_VIEW`. A duplicate parameter is `KS_DUPLICATE` |
-| Library contract | `refs` entries: `name`, `path` (fields after the root), `start`, `end` (character offsets in `source`), `kind` (`text`, `attribute`, `url`, `path`; `handler` in a component), `attribute`. Rendering and context-aware escaping belong to the library, which must also refuse a `kind` or `attribute` the checker never produces (`kscript/view` does) |
 | Parameters | Types as for functions, `T?` and `= default` included. No named choices |
 | Editor | In an html fence, hover, definition, references and rename treat `{book.title}` as the expression it stands for (parameter, then field types), and `on={action}` reaches its `fn`. Completion offers the parameters or fields after `{`, the fields of the slot's type after `.`, and the methods after `on={`. A component's fields and methods use the same rules, also in its methods and as `Card.add` or `Card.Action.add`. ⚠️ A component's fields, methods and inputs do not rename: state keys and posted names are data the editor cannot find. A computed value, the component and the types it names do. Covered by [`tests/lsp.rs`](../tests/lsp.rs) |
-| Evidence | [`tests/view_decl.rs`](../tests/view_decl.rs): both backends, and the compile errors with spans |
+| Evidence | [`tests/view_html.rs`](../tests/view_html.rs): both backends, and the compile errors with spans |
 
 #### Markup without a fence
 
@@ -2215,7 +2214,7 @@ fn greeting(name: string) => ```html
 
 ### Typed views
 
-**Experiment.** When the view library exports `sealed type Html with [string]`, a `view` compiles to code that returns `view.Html`. No template runs at run time. Libraries without it keep the lowering above.
+**Experiment.** A `view` compiles to code that returns `view.Html`. No template runs at run time.
 
 ````kscript fragment
 export view Card(book: Book, note: string?, done: bool = false, content: view.Html? = null) {

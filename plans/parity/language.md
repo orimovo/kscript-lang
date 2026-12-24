@@ -34,7 +34,7 @@
 | 01-028 | wait: pause a script | 🔨 Partly | medium | kscript/process with the system program: process.run(["0.3"], timeout: 1m), run with --exec /bin/sleep. Queues have delays and pollMilliseconds | No sleep in the language or a library. The way round starts a program for each wait, needs a grant that takes the only --exec place, and does not work on Windows. So polling and a wait between tries are awkward | Where does sleep live, and what grants it? |
 | 01-029 | collection and item: build data as markup | ➖ Dropped |  | list and map literals |  |  |
 | 01-030 | The kscript root element | ➖ Dropped |  | a file is the script |  |  |
-| 01-031 | slot: where a layout puts the page | ✅ Works, written differently |  | A layout is a view with a parameter, such as content: Html, printed with {content} Test: tests/view_decl.rs |  |  |
+| 01-031 | slot: where a layout puts the page | ✅ Works, written differently |  | A layout is a view with a parameter, such as content: Html, printed with {content} Test: tests/view_html.rs |  |  |
 | 01-032 | strict types | ✅ Works, written differently |  | Always strict: declared parameters need types, a mistake stops before running Test: tests/language.rs |  |  |
 | 01-033 | Early mistakes: null values, lost changes, wrong names | ✅ Works |  | Check stops on each before running: KS_NULLABLE for a value that may be null, KS_IMMUTABLE for a lost push, KS_NAME, KS_LABEL, KS_MATCH, KS_FIELD for a typo on a struct. A typo on a plain map is found only at run time (KS_KEY) Test: tests/nullability.rs |  |  |
 | 01-034 | Operators: in, ??, ?., ternary, interpolation | ✅ Works |  | same; double quotes interpolate {x}, single quotes do not (docs/language.md:896) Test: tests/interpolation.rs |  |  |

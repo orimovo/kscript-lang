@@ -3166,7 +3166,6 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 .collect()
         })
         .collect();
-    let declares = view_libraries(graph);
     let html: Vec<bool> = graph.iter().map(|m| exports_html(&m.stmts)).collect();
     let keys: Vec<Option<String>> = graph.iter().map(|m| form_key(&m.stmts)).collect();
     let looks: Vec<Option<LookHook>> = graph.iter().map(|m| look_hook(&m.stmts)).collect();
@@ -3180,7 +3179,6 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
         let mut lifted = vec![];
         let mut refused = None;
         let mut unknown = None;
-        let mut views: Vec<(usize, String)> = vec![];
         let component = |alias: &str| {
             let owner = *imports.get(alias)?;
             (open[owner] && typed[owner]).then_some(hooks[owner].as_slice())
@@ -3361,22 +3359,18 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                         unknown = Some((at, span, "KS_FIELD", "Unknown component field"));
                     }
                 }
-                if children.iter().any(|c| c.name == "#html") {
-                    views.push((at, name.to_string()));
-                }
                 let forms = keys[imports[alias]]
                     .as_ref()
                     .map(|key| (alias.as_str(), key));
-                let plan =
-                    match view_plan(name, children, imports, &declares, &html, forms, stmt.start) {
-                        Ok(plan) => plan,
-                        // The markup may only fail because of the name.
-                        Err(_) if misnamed => None,
-                        Err(rejection) => {
-                            refused = refused.or(Some((at, rejection)));
-                            None
-                        }
-                    };
+                let plan = match view_plan(name, children, imports, &html, forms, stmt.start) {
+                    Ok(plan) => plan,
+                    // The markup may only fail because of the name.
+                    Err(_) if misnamed => None,
+                    Err(rejection) => {
+                        refused = refused.or(Some((at, rejection)));
+                        None
+                    }
+                };
                 let acts = methods.iter().any(|m| m.action);
                 if let Some(m) = methods.iter().find(|m| match m.name.as_str() {
                     "apply" => acts,
@@ -3432,8 +3426,8 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 Some(rejection.span),
             ));
         }
-        // The library never learns of a computed value or a look: neither is
-        // stored, and no page can ask for it.
+        // The library never learns of a computed value, a look or the markup:
+        // none is stored, and no page can ask for it.
         for stmt in module.stmts.iter_mut() {
             let value = match &mut stmt.kind {
                 S::Expr(e) | S::Bind { value: e, .. } => e,
@@ -3455,49 +3449,13 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 && matches!(&target.kind, E::Name(alias)
                     if imports.get(alias).is_some_and(|&owner| open[owner] && typed[owner]))
             {
-                // `component card` lifts nothing, so its look is an error.
+                // `component card` lifts nothing, so its look or its markup is
+                // an error.
                 let lifts = args
                     .first()
                     .and_then(syntax::Arg::implicit_name)
                     .is_some_and(|name| name.starts_with(|c: char| c.is_ascii_uppercase()));
-                children.retain(|c| !(c.computed || c.look && lifts));
-            }
-        }
-        // The checked view becomes the library's `view(self, source, refs)`
-        // hook. A view library with `Html` has compiled it to code instead.
-        let compiled = word(imports, "view").is_some_and(|(_, owner)| html[owner]);
-        for (at, block) in &views {
-            let at = *at;
-            // The private factory of a `let` block holds a copy of the value.
-            for stmt in module.stmts.iter_mut() {
-                if let S::Fn(f) = &mut stmt.kind
-                    && f.name == *block
-                    && f.result.as_deref() == Some(MODEL_FACTORY)
-                    && let [
-                        Stmt {
-                            kind: S::Return(Some(value)),
-                            ..
-                        },
-                    ] = f.body.as_mut_slice()
-                {
-                    let _ = lower_view(value, compiled);
-                }
-            }
-            let stmt = &mut module.stmts[at];
-            let (S::Expr(scope) | S::Bind { value: scope, .. }) = &mut stmt.kind else {
-                continue;
-            };
-            if let Err(rejection) = lower_view(scope, compiled) {
-                unknown = unknown.or(Some((
-                    at,
-                    rejection.span,
-                    rejection.code,
-                    // A component view parses no expression, so this is fixed text.
-                    match rejection.message {
-                        std::borrow::Cow::Borrowed(message) => message,
-                        std::borrow::Cow::Owned(_) => "Invalid component view",
-                    },
-                )));
+                children.retain(|c| !(c.computed || lifts && (c.look || c.name == "#html")));
             }
         }
         if let Some((at, span, code, message)) = unknown {
@@ -3554,36 +3512,9 @@ pub(crate) fn declares_block(kind: &S, imports: &BTreeMap<String, usize>, open: 
                 .is_some_and(|name| name.starts_with(|c: char| c.is_ascii_uppercase())))
 }
 
-/// A view library exports `declare(source, refs, values)`. Its result type
-/// names the value a `view Name(params) { … }` declaration builds.
-fn view_libraries(graph: &[Module]) -> Vec<Option<String>> {
-    graph
-        .iter()
-        .map(|m| {
-            // A library that also exports `block` owns named blocks, so its
-            // `declare` is not taken for a view library's.
-            let blocks = m
-                .stmts
-                .iter()
-                .any(|s| matches!(&s.kind, S::Fn(f) if f.export && f.name == "block"));
-            if blocks {
-                return None;
-            }
-            m.stmts.iter().find_map(|s| match &s.kind {
-                S::Fn(f) if f.export && f.name == "declare" && f.params.len() == 3 => {
-                    f.result.clone()
-                }
-                _ => None,
-            })
-        })
-        .collect()
-}
-
 /// Turn every `view` declaration into a function.
 fn link_views(graph: &mut [Module]) -> Result<()> {
-    let declares = view_libraries(graph);
-    // A view library that exports `sealed type Html with [string]` has its
-    // views compiled to code.
+    // A view library exports `sealed type Html with [string]`.
     let html: Vec<bool> = graph.iter().map(|m| exports_html(&m.stmts)).collect();
     let mut layouts = Layouts::new();
     for (number, module) in graph.iter_mut().enumerate() {
@@ -3615,7 +3546,7 @@ fn link_views(graph: &mut [Module]) -> Result<()> {
                     refused = refused.or(Some((at, rejection)));
                 }
             }
-            match lower_view_declaration(stmt, imports, &declares, &html) {
+            match lower_view_declaration(stmt, imports, &html) {
                 Some(Ok((function, layout))) => {
                     if let Some(layout) = layout {
                         wrapped.push((function.name.clone(), layout, at));
@@ -3793,16 +3724,11 @@ impl Fences<'_> {
 }
 
 /// `view BookPage(book: Book) { ```html … ``` }` in a file that imports a view
-/// library (one exporting `declare(source, refs, values)`) as `view`. It
-/// becomes `fn BookPage(book: Book): view.View` that returns
-/// `view.declare(source, refs, {book: book})`. The checker sees the
-/// parameters as slots and no handlers, and every `{book.title}` becomes a
-/// field access with the reference's span, so the compiler checks the path
-/// against the parameter's type.
+/// library as `view`. It becomes `fn BookPage(book: Book): view.Html` that
+/// returns the markup with each slot escaped for its place.
 fn lower_view_declaration(
     stmt: &Stmt,
     imports: &BTreeMap<String, usize>,
-    declares: &[Option<String>],
     html: &[bool],
 ) -> Option<
     std::result::Result<
@@ -3839,13 +3765,9 @@ fn lower_view_declaration(
     let E::Name(alias) = &target.kind else {
         return None;
     };
-    let owner = *imports.get(alias)?;
-    let typed = html[owner];
-    let result = if typed {
-        "Html"
-    } else {
-        declares.get(owner)?.as_deref()?
-    };
+    if !html[*imports.get(alias)?] {
+        return None;
+    }
     let name = args.first().and_then(Arg::implicit_name)?;
     let (start, end) = (scope.start, scope.end);
     let reject = |code, message: &'static str, span| {
@@ -3912,26 +3834,17 @@ fn lower_view_declaration(
             (start, end),
         );
     };
-    if let Some(other) = children.iter().find(|c| match c.name.as_str() {
-        "#html" | "#optional" | "#default" => false,
-        // A view kept as source reads only its parameters.
-        "#let" => !typed,
-        _ => true,
-    }) {
+    if let Some(other) = children
+        .iter()
+        .find(|c| !matches!(c.name.as_str(), "#html" | "#optional" | "#default" | "#let"))
+    {
         return reject(
             "KS_VIEW",
             "A view holds only its html fence, and let lines before it",
             (other.start, other.end),
         );
     }
-    let (mut offset, mut source) = (0, String::new());
-    for arg in &fence.args {
-        match (&arg.label.as_deref(), &arg.value.kind) {
-            (Some("offset"), E::Int(n)) => offset = *n as usize,
-            (Some("source"), E::Str(text)) => source = text.clone(),
-            _ => {}
-        }
-    }
+    let (offset, source) = fence_text(fence);
     let mut locals: Vec<Stmt> = children
         .iter()
         .filter(|c| c.name == "#let")
@@ -3943,12 +3856,7 @@ fn lower_view_declaration(
         .chain(locals.iter().filter_map(syntax::local))
         .collect();
     let at = (start, end);
-    let lowered = if typed {
-        crate::view_html::lower(&source, offset, &slots, None, alias, at)
-    } else {
-        crate::view_html::declared(source, offset, &slots, alias, at)
-            .map(|body| (body, None, false))
-    };
+    let lowered = crate::view_html::lower(&source, offset, &slots, None, alias, at);
     Some(lowered.map(|(body, layout, _)| {
         locals.extend(body);
         let function = syntax::Function {
@@ -3956,7 +3864,7 @@ fn lower_view_declaration(
             name: name.to_string(),
             export,
             params,
-            result: Some(format!("{alias}.{result}")),
+            result: Some(format!("{alias}.Html")),
             body: locals,
             generic: None,
         };
@@ -3964,66 +3872,7 @@ fn lower_view_declaration(
     }))
 }
 
-/// Replace a component's `html` fence child with the hook call
-/// `view(source, refs)`. Every `{slot}` must be a field and every `on={m}` an
-/// action (`KS_NAME`, `KS_VIEW`). The library receives the source and the
-/// checked references as data and never the markup's meaning.
-#[cfg(feature = "host")]
-fn lower_view(
-    scope: &mut syntax::Expr,
-    compiled: bool,
-) -> std::result::Result<(), crate::views::Rejection> {
-    use crate::views::check;
-    use syntax::{Arg, E, Expr};
-    let E::Scope(_, _, children) = &mut scope.kind else {
-        return Ok(());
-    };
-    let fields: Vec<String> = children
-        .iter()
-        .filter(|c| c.property.is_some())
-        .map(|c| c.name.clone())
-        .collect();
-    let component = view_component(children, None);
-    let Some(at) = children.iter().position(|c| c.name == "#html") else {
-        return Ok(());
-    };
-    let mut others = children.iter().enumerate().filter(|(i, _)| *i != at);
-    if let Some((_, second)) = others.find(|(_, c)| matches!(&*c.name, "#html" | "#let")) {
-        return Err(crate::views::Rejection {
-            code: "KS_VIEW",
-            message: "A component has one html view, and computed values, not let lines".into(),
-            span: (second.start, second.end),
-        });
-    }
-    if compiled {
-        children.remove(at);
-        return Ok(());
-    }
-    let (offset, source) = fence_text(&children[at]);
-    let slots: Vec<&str> = fields.iter().map(String::as_str).collect();
-    let refs = check(&source, offset, &slots, Some(&component))
-        .map_err(|rejection| helper_control(rejection, &source, offset, children))?;
-    let (start, end) = (children[at].start, children[at].end);
-    let literal = |kind| Expr { kind, start, end };
-    let entry =
-        |r: &crate::views::Reference| crate::view_html::reference(r, &source, offset, (start, end));
-    let arg = |value| Arg {
-        label: None,
-        value,
-        start,
-        end,
-    };
-    let child = &mut children[at];
-    child.name = "view".into();
-    child.args = vec![
-        arg(literal(E::Str(source.clone()))),
-        arg(literal(E::List(refs.iter().map(entry).collect()))),
-    ];
-    Ok(())
-}
-
 /// The byte offset and the text of an html fence child.
-#[cfg(feature = "host")]
 fn fence_text(fence: &syntax::Child) -> (usize, String) {
     use syntax::E;
     let (mut offset, mut source) = (0, String::new());
@@ -4670,27 +4519,38 @@ struct ViewPlan {
     body: Vec<Stmt>,
 }
 
-/// The checked fence of a component when the file imports a view library as
-/// `view`. One with a sealed `Html` compiles the fence to code, as for a
-/// `view` declaration. One with only `declare` receives it as data. A fence
-/// the `declare` checker refuses plans nothing: the `view` hook lowering
-/// reports it at its span.
+/// The fence of a component, compiled to code as for a `view` declaration.
 #[cfg(feature = "host")]
 fn view_plan(
     name: &str,
     children: &[syntax::Child],
     imports: &BTreeMap<String, usize>,
-    declares: &[Option<String>],
     html: &[bool],
     forms: Option<(&str, &String)>,
     start: usize,
 ) -> std::result::Result<Option<ViewPlan>, crate::views::Rejection> {
-    use syntax::{Arg, E, Expr};
-    let Some((alias, owner)) = word(imports, "view") else {
-        return Ok(None);
-    };
     let Some(fence) = children.iter().find(|c| c.name == "#html") else {
         return Ok(None);
+    };
+    let reject = |message: &'static str, span| crate::views::Rejection {
+        code: "KS_VIEW",
+        message: message.into(),
+        span,
+    };
+    let mut lines = children
+        .iter()
+        .filter(|c| matches!(&*c.name, "#html" | "#let"));
+    if let Some(second) = lines.find(|c| !std::ptr::eq(*c, fence)) {
+        return Err(reject(
+            "A component has one html view, and computed values, not let lines",
+            (second.start, second.end),
+        ));
+    }
+    let Some((alias, _)) = word(imports, "view").filter(|&(_, owner)| html[owner]) else {
+        return Err(reject(
+            "Import a view library as view to write html in a component",
+            (fence.start, fence.end),
+        ));
     };
     let (offset, source) = fence_text(fence);
     let fields: Vec<&str> = children
@@ -4700,94 +4560,22 @@ fn view_plan(
         .collect();
     let component = view_component(children, forms.map(|(library, _)| library));
     let at = (start, fence.end);
-    let expr = |kind| Expr {
-        kind,
-        start: at.0,
-        end: at.1,
-    };
-    let stmt = |kind| Stmt {
-        kind,
-        start: at.0,
-        end: at.1,
-    };
-    let property = |base: &str, field: &str| {
-        let base = Box::new(expr(E::Name(base.into())));
-        expr(E::Property(base, field.into(), false, at.0))
-    };
-    let mut body = vec![];
-    if html[owner] {
-        let (built, layout, keyed) =
-            crate::view_html::lower(&source, offset, &fields, Some(&component), alias, at)
-                .map_err(|rejection| helper_control(rejection, &source, offset, children))?;
-        if let Some(layout) = layout {
-            return Err(crate::views::Rejection {
-                code: "KS_VIEW",
-                message: "A component has no layout. Give its view to a page".into(),
-                span: layout.span,
-            });
-        }
-        body.extend(component_locals(name, children, at.0, at.1));
-        body.extend(built);
-        return Ok(Some(ViewPlan {
-            result: format!("{alias}.Html"),
-            key: forms
-                .filter(|_| keyed)
-                .map(|(library, key)| format!("{library}.{key}")),
-            body,
-        }));
+    let (built, layout, keyed) =
+        crate::view_html::lower(&source, offset, &fields, Some(&component), alias, at)
+            .map_err(|rejection| helper_control(rejection, &source, offset, children))?;
+    if let Some(layout) = layout {
+        return Err(reject(
+            "A component has no layout. Give its view to a page",
+            layout.span,
+        ));
     }
-    let Some(result) = declares[owner].as_ref() else {
-        return Ok(None);
-    };
-    let Ok(refs) = crate::views::check(&source, offset, &fields, Some(&component)) else {
-        return Ok(None);
-    };
-    // The field reads check every `{a.b}` path.
-    for r in refs.iter().filter(|r| !r.path.is_empty()) {
-        let mut access = property("this", &r.name);
-        for field in &r.path {
-            access = expr(E::Property(
-                Box::new(access),
-                field.clone(),
-                false,
-                r.span.0,
-            ));
-            (access.start, access.end) = r.span;
-        }
-        body.push(Stmt {
-            kind: S::Expr(access),
-            start: r.span.0,
-            end: r.span.1,
-        });
-    }
-    let entries = refs
-        .iter()
-        .map(|r| crate::view_html::reference(r, &source, offset, at))
-        .collect();
-    // Only the fields the markup names.
-    let values = fields
-        .iter()
-        .filter(|f| refs.iter().any(|r| &r.name == *f))
-        .map(|f| ((*f).into(), property("this", f)))
-        .collect();
-    let arg = |kind| Arg {
-        label: None,
-        value: expr(kind),
-        start: at.0,
-        end: at.1,
-    };
-    let declare = expr(E::Call(
-        Box::new(property(alias, "declare")),
-        vec![
-            arg(E::Str(source.clone())),
-            arg(E::List(entries)),
-            arg(E::Map(values, vec![])),
-        ],
-    ));
-    body.push(stmt(S::Return(Some(declare))));
+    let mut body = component_locals(name, children, at.0, at.1);
+    body.extend(built);
     Ok(Some(ViewPlan {
-        result: format!("{alias}.{result}"),
-        key: None,
+        result: format!("{alias}.Html"),
+        key: forms
+            .filter(|_| keyed)
+            .map(|(library, key)| format!("{library}.{key}")),
         body,
     }))
 }

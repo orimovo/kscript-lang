@@ -138,7 +138,6 @@ mod typed_blocks;
 mod typed_errors;
 mod update;
 mod value_rules;
-mod view_decl;
 mod view_handler;
 mod view_html;
 mod vm_loop;

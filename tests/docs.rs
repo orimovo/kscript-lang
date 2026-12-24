@@ -555,12 +555,12 @@ export fn page(site: map, path: string, text: string): string => path == "/quick
                 "exports":{".":"src/index.kscript"},"dependencies":dependencies,"capabilities":[]})
             .to_string()
         };
-        let view = "export interface View { source: string, refs: list, values: map }\n\
-            export fn declare(source: string, refs: list, values: map): View => {source: source, refs: refs, values: values}\n";
+        let view = "export sealed type Html with [string] {}\n\
+            export fn escapeValue(value: any): string => \"{value}\"\n";
         let page = "import \"kscript/view\" as view\n\
             view Hidden(title: string) {\n    ```html\n<p>{title}</p>\n    ```\n}\n\
             export view Card(title: string) {\n    ```html\n<b>{title}</b>\n    ```\n}\n\
-            export fn show(title: string): view.View => Hidden(title)\n";
+            export fn show(title: string): view.Html => Hidden(title)\n";
         let catalogue = json!({"schemaVersion":1,"files":{
             "kscript-view/kscript.json": manifest("kscript/view", json!({})),
             "kscript-view/src/index.kscript": view,
@@ -584,7 +584,7 @@ export fn page(site: map, path: string, text: string): string => path == "/quick
             .collect();
         assert_eq!(names, ["Card", "show"]);
         for function in functions {
-            assert_eq!(function["result"], "view.View");
+            assert_eq!(function["result"], "view.Html");
             assert_eq!(function["requires"], json!([]));
         }
         fs::remove_dir_all(dir).unwrap();

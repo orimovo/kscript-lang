@@ -98,7 +98,7 @@
 | 06-092 | Loops in a page, with a position, over maps, and text for an empty list | ✅ Works |  | &lt;k:for x in xs>, &lt;k:for i in 0..n>, &lt;k:for key, value in map>. For an empty list use &lt;k:if> Test: tests/view_html.rs |  |  |
 | 06-093 | Layouts with values | ✅ Works |  | &lt;k:layout Site(title: "…") /> with content: view.Html, and &lt;k:page> for the document Test: tests/view_html.rs |  |  |
 | 06-094 | Put another template or component in a page | ✅ Works |  | Call the view: {Footer(2026)}. A component is a view with a content parameter Test: tests/view_html.rs |  |  |
-| 06-095 | Declare a template's inputs, required or optional | ✅ Works |  | Typed parameters with defaults; a missing one is an error in check, not when the page runs Test: tests/view_decl.rs |  |  |
+| 06-095 | Declare a template's inputs, required or optional | ✅ Works |  | Typed parameters with defaults; a missing one is an error in check, not when the page runs Test: tests/view_html.rs |  |  |
 | 06-096 | A script beside a component that prepares its data | ✅ Works |  | Ordinary functions in the view's file, or let lines before the fence Test: tests/view_html.rs |  |  |
 | 06-097 | Markdown in a page | ✅ Works |  | `md.html` in a view, with numbered lists, pictures and task lists. For HTML of your own see 12-069 Test: tests/markdown.test.kscript in kscript-libraries |  |  |
 | 06-098 | Markdown files as pages, with front matter and a layout | 🔨 Partly | medium | A front() function of five lines reads the keys, then md.html draws the rest in a layout | Each app writes the front matter reader, for flat text keys only. Values in the text are replaced by hand, and layout: does nothing. |  |
