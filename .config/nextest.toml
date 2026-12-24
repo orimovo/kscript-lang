@@ -2,3 +2,9 @@
 [[profile.default.overrides]]
 filter = "test(=service::tests::timeout_discards_channel_without_replay)"
 threads-required = "num-test-threads"
+
+# These two time themselves against the wall clock and failed on a busy Windows
+# runner, so they run with nothing else.
+[[profile.default.overrides]]
+filter = "test(=sockets::tests::heads::whole_requests_count_until_a_worker_has_them) | test(=refinements::pattern_matching_stays_linear_on_hostile_input)"
+threads-required = "num-test-threads"
