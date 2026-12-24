@@ -26,9 +26,9 @@ Push the branch and read its run. The full suite is not needed on your own machi
 | --- | --- | --- | ---: | ---: | ---: |
 | [Branch tests](../.github/workflows/branch.yml) | Every push to a branch without an open PR | Repository checks, lint and every Rust test on Linux | 7 | 20 | 5 to 6 min |
 | Branch tests, some tests | By hand, with names | Only the Linux tests whose name holds one of the words | 2 | 2 | 2 min |
-| CI, PR behind main | Every push to a PR | Linux tests, packages, budgets and soak. Every OS for [sensitive changes](../tools/ci_platforms.py) | 26 | 60 | 6 min |
-| CI, PR that holds main | Every push to a PR | Everything, on Linux, Windows and macOS | 49 | 142 | 7 min |
-| CI by hand | By hand, for any branch | Everything a push to main runs | 48 | 151 | 7 min |
+| CI, PR behind main | Every push to a PR | Linux tests, packages, budgets, soak and the [library tests](#the-library-tests-before-a-merge). Every OS for [sensitive changes](../tools/ci_platforms.py) | 28 | 65 | 6 min |
+| CI, PR that holds main | Every push to a PR | Everything, on Linux, Windows and macOS | 51 | 147 | 7 min |
+| CI by hand | By hand, for any branch | Everything a push to main runs, and the library tests | 50 | 155 | 7 min |
 
 ```sh
 gh workflow run branch.yml --ref BRANCH                                    # the quick run
@@ -49,15 +49,29 @@ gh run view RUN_ID                                                         # nam
 | Left out | `main`, `mergify/*` and `release/*`. Documents are not left out, because tests read them |
 | Before you queue a PR | Merge main into the branch and wait for its CI run. That run covers every OS, and the queue merges on it if main has not moved. A PR behind main meets Windows and macOS for the first time in the queue, and a failure there throws it out |
 | Is a quick run enough to merge | No. It reports no `ci-ok`, and [tools/check.py](../tools/check.py) keeps that name to `ci.yml` |
+| A job that did not run | `ci-ok` fails, unless the first job said that this change does not need it. The library tests must also say how many checks passed |
 | `ci-ok` of a run by hand | It counts for a PR with the same commit until the PR's own run reports. It tests the branch, the PR's run tests the branch merged into main |
 
-The libraries have the same two runs. A change to the language can break them without failing `ci-ok` here, so try the branch with them first:
-
-```sh
-gh workflow run branch.yml -R orimovo/kscript-libraries -f compiler=BRANCH
-```
-
 `ci.yml` and `branch.yml` run the same steps from [tests.yml](../.github/workflows/tests.yml), so a new check goes there once.
+
+### The library tests before a merge
+
+A change to the language can break every library while all tests here pass. The `libraries` job of `ci.yml` runs the libraries' own tests against the change, on Linux.
+
+| Question | Answer |
+| --- | --- |
+| Which tests | [test_packages.sh](https://github.com/orimovo/kscript-libraries/blob/main/tools/test_packages.sh) and [test_services.sh](https://github.com/orimovo/kscript-libraries/blob/main/tools/test_services.sh) on kscript-libraries main, so a test they gain runs here too. [ecosystem.py](../tools/ecosystem.py) goes on after a failure and names each broken package |
+| A test that fails now and then | It runs once more. If it passes then, the run shows a warning and passes. After three failures nothing is repeated |
+| For which changes | Any that can reach a library: `src/`, the build files and `examples/`. Not documents, tests, tools or the site. The list is in [ci_platforms.py](../tools/ci_platforms.py), and a path it does not know runs them |
+| What it builds | Nothing of the compiler: it takes the CLI of the `package` job. The native service comes from a cache that only main fills, and is built when the libraries have changed it |
+| What it costs | 2.3 runner minutes, or 3.4 to 4.8 when it builds the service. It starts beside the other package checks and ends before the slowest test job, so nobody waits longer |
+| A branch without a PR | `gh workflow run branch.yml -R orimovo/kscript-libraries -f compiler=BRANCH` |
+| A change that the libraries must follow | Change the libraries first, so that they work with both compilers, then merge here |
+| When the libraries are broken on their own main | The job fails for every language change until they are repaired. The push run of [compatibility.yml](../.github/workflows/compatibility.yml) shows whether main fails too |
+
+### Line coverage
+
+[coverage.yml](../.github/workflows/coverage.yml) measures which lines the Rust tests run, every Monday and by hand with `gh workflow run coverage.yml --ref BRANCH`. It takes about 30 runner minutes. Its summary lists the files below 85% and every refusal that no test reached. It gates nothing: of 38 deliberate mistakes only 5 failed a test, and most of the others were in lines that did run.
 
 ### What the merge queue tests
 
@@ -91,7 +105,7 @@ In [release.yml](../.github/workflows/release.yml), `package` runs alongside the
 | PR and main CI, offline | Stand-in packages each test builds for itself with [`Catalogue` and `stand_in`](../tests/support/builder.rs) | The catalogue tests with `KSCRIPT_CATALOG` unset. With a release named, the same tests run against it, which is how the compatibility job compares the stand-ins with the real libraries |
 | PR and main CI, full | The release in [catalogue.json](../catalogue.json) | `python3 -B tools/catalogue.py fetch --output target`, then `cargo nextest run` with `KSCRIPT_REQUIRE_RELEASED_CATALOGUE=1` |
 | [Compatibility](../.github/workflows/compatibility.yml), nightly, on demand and before a release | Pinned, newest `catalog/*` and libraries main | Read-only, so the release can call it. [Its results workflow](../.github/workflows/compatibility-publish.yml) opens or updates one issue on failure and opens a PR that raises `catalogue.json` when it passes |
-| [Ecosystem](../.github/workflows/compatibility.yml) (`ecosystem` job), every push to `main` (ubuntu) and nightly (all three OSes), never a PR | This compiler and kscript-libraries main | Runs every libraries test and example to the end ([tools/ecosystem.py](../tools/ecosystem.py)), writes a table of broken packages with the failing check and first diagnostic code to the step summary, uploads `ecosystem.json` and fails the job |
+| [Ecosystem](../.github/workflows/compatibility.yml) (`ecosystem` job), every push to `main` (ubuntu), nightly (all three OSes) and [before a merge](#the-library-tests-before-a-merge) | This compiler and kscript-libraries main | Runs the libraries' own test lists to the end ([tools/ecosystem.py](../tools/ecosystem.py)), writes a table of broken packages with the failing check and first diagnostic code to the step summary, uploads `ecosystem.json` and fails the job |
 
 Mark a test that runs real library code with `support::needs_released_catalogue!()`. Never pin a kscript-libraries commit or action. `tools/check.py` refuses one.
 
@@ -164,8 +178,8 @@ Before accepting a compiler feature, add a pinned toolchain, committed dependenc
 - Cache by OS, architecture, toolchain, profile, feature flags and lock digest. Bind build artifacts to the exact source tree. Never promote untrusted PR caches into privileged jobs. Shard by recorded duration and run periodic cold builds to detect hidden inputs.
 - CI and docs restore `Swatinem/rust-cache`, and only pushes to main save it, so PR and merge-queue runs never write a cache. Every step sets `cache-bin: 'false'`: otherwise a saving job deletes `rustc` and `cargo` from the Cargo `bin` that jobs on one runner machine share (`tools/check.py` enforces it). Compatibility pushes to main share one concurrency group, so only the newest pending run starts.
 - Closing or merging a PR cancels its queued and running runs ([cancel-closed.yml](../.github/workflows/cancel-closed.yml)). A new push cancels older CI and docs runs of the same PR or of main. Compatibility and release runs are never cancelled in progress.
-- In CI, `frontend` runs each OS's tests as eight `cargo nextest --partition count:N/8` shards, which together run every test once; lint is on shard 1, formatter tests, parallel-read tests and example runs on shard 8. A branch run has five shards, on Linux only. Test builds carry no debug info. Beside them, `package` builds the minimal CLI and the developer tools on separate runners, then `package-install`, `package-growth` (Linux) and `package-attacks` check those binaries in parallel. Outside a release candidate the developer tools are built with thin LTO, so they are not byte-for-byte what a release ships; `release.yml` builds its own. The tests are CPU-bound on a 4-core runner, so the split shortens the slowest path rather than adding coverage.
-- `package-attacks` and `package-macos` run the [attack suite](../tests/attacks/attacks.py): hostile traffic over loopback against an application made with `kscript build` and started from a folder with only that file and `public/`, then the same cases on `kscript serve`. Linux adds the static build. The compatibility `ecosystem` job adds `--native`, SQL and sign-in cases with the real provider. Every case also checks that the same process still serves. The one that waits half a minute for the host to end a stopped client runs beside the others, on a server of its own. A case marked `known` may fail for the reason it names, and says so when it passes. The top of that file has the command to run it locally.
+- In CI, `frontend` runs each OS's tests as eight `cargo nextest --partition count:N/8` shards, which together run every test once; lint is on shard 1, the tests of the other crates on shard 2 ([tools/check.py](../tools/check.py) refuses a crate whose tests no step runs), formatter tests, parallel-read tests and example runs on shard 8. A branch run has five shards, on Linux only. Test builds carry no debug info. Beside them, `package` builds the minimal CLI and the developer tools on separate runners, then `package-install`, `package-growth` (Linux) and `package-attacks` check those binaries in parallel. Outside a release candidate the developer tools are built with thin LTO, so they are not byte-for-byte what a release ships; `release.yml` builds its own. The tests are CPU-bound on a 4-core runner, so the split shortens the slowest path rather than adding coverage.
+- `package-attacks` and `package-macos` run the [attack suite](../tests/attacks/attacks.py): hostile traffic over loopback against an application made with `kscript build` and started from a folder with only that file and `public/`, then the same cases on `kscript serve`. Linux adds the static build, and `--native` on a runner of its own, because compiling takes over a minute. `package-install` runs the samples of the home page with the packaged CLI. The compatibility `ecosystem` job adds SQL and sign-in cases with the real provider. Every case also checks that the same process still serves. The one that waits half a minute for the host to end a stopped client runs beside the others, on a server of its own. A case marked `known` may fail for the reason it names, and says so when it passes. The top of that file has the command to run it locally.
 - `soak` runs [soak.py](../tools/soak.py): one application built with `--native`, `--fast` and as a static file, each started alone in a container of 28 MB (the smallest that works), the last two also in 128 MB, and the VM in 128 MB. Each must first refuse a budget of its container's whole limit. Every round sends it more than it holds (recursion, captured values, lists, bytes and others at 80 MB each), 96 slow clients and ordinary requests beside them. It fails when the system ends the process, when memory at rest keeps growing, when an ordinary request fails or takes over 10 s, or when small requests still take over 1 s once a round is over. A shared runner may hold up one or two of those in a quarter of the rounds. CI runs each of the six on a runner of its own (`--only KIND:MB`, one matrix leg each). Locally: `python3 -B tools/soak.py check KSCRIPT`, on Linux with Docker.
 - Linux builds the Apple Silicon release binaries (`macos-binaries`) with the pinned Zig linker from [macos_cross.py](../tools/macos_cross.py), in CI and releases alike. `package-macos` then packages, installs and runs those files on a Mac. Intel macOS releases still build natively.
 - `frontend` and the `package` jobs run on [runner-warden](https://github.com/orimovo/runner-warden) when the repository variable for that OS is set: `WARDEN_LINUX` (`home-ci-linux`), `WARDEN_WINDOWS`, `WARDEN_MACOS`. Unset, they use GitHub's runners. Pull requests from forks always use GitHub's runners, so only maintainers' branches, the merge queue, main and release candidates run on home-ci. Before setting a variable, the org runner group must allow public repositories and runner-warden must serve this repo (`setup --allow-public`), or jobs queue with no runner. `performance` and `profile` stay on `ubuntu-24.04`, since their budgets are measured there.
