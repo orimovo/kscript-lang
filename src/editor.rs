@@ -1501,11 +1501,13 @@ fn guard_params<'a>(
     Some(params)
 }
 
-/// Whether `T.fromForm(fields)` can name this type.
-fn reads_form(decl: &Refinement) -> bool {
-    matches!(decl.base.as_str(), "interface" | syntax::UNION)
-        && decl.params.is_empty()
-        && !decl.error
+/// Whether to offer `ty.fromForm(fields)`. A component reads its own inputs.
+fn reads_form(decls: &[Stmt], graph: Option<&[Module]>, ty: &str) -> bool {
+    declaration(decls, graph, 0, ty).is_some_and(|d| {
+        matches!(d.base.as_str(), "interface" | syntax::UNION) && d.params.is_empty() && !d.error
+    }) && !component_members(decls, graph, ty)
+        .iter()
+        .any(|(name, _)| *name == "view")
 }
 
 fn deferred_name(name: &str) -> Option<String> {
@@ -2426,6 +2428,9 @@ pub(crate) fn complete_with(
                             offer(name, if call { parens } else { "" });
                         }
                     }
+                    if !types && reads_form(&tree, graph.as_deref(), &ty) {
+                        offer("fromForm", parens);
+                    }
                     return Ok(json!({"items":items,"start":start,"end":end}));
                 };
                 Some(Site::Fields(d))
@@ -2650,12 +2655,7 @@ pub(crate) fn complete_with(
                         offer("decode", "")
                     }
                 }
-                // A struct reads the text of a form with `T.fromForm(fields)`.
-                if !annotation
-                    && let Some(d) = declaration(&tree, graph.as_deref(), 0, receiver)
-                    && reads_form(d)
-                    && component_members(&tree, graph.as_deref(), receiver).is_empty()
-                {
+                if !annotation && reads_form(&tree, graph.as_deref(), receiver) {
                     offer("fromForm", parens)
                 }
             }

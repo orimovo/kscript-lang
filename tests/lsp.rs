@@ -3023,7 +3023,11 @@ echo plain";
         assert_eq!(found["uri"], p.uri("routes.kscript"));
         assert_eq!(
             p.renamed("page(form", 0, 0, "again"),
-            Some(source.replace("page(", "again(").replace("(page)", "(again)"))
+            Some(
+                source
+                    .replace("page(", "again(")
+                    .replace("(page)", "(again)")
+            )
         );
         // The page reads the segment, so a rename reaches its parameter too.
         let renamed = p.renamed(":id<", 0, 1, "key").unwrap();

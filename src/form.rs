@@ -227,7 +227,11 @@ pub fn showable(ty: &str, rules: &[Rule]) -> Vec<String> {
         return vec![];
     };
     let members: Vec<&Rule> = match found.base {
-        "union" => found.fields.values().filter_map(|k| rule(k, rules)).collect(),
+        "union" => found
+            .fields
+            .values()
+            .filter_map(|k| rule(k, rules))
+            .collect(),
         _ => vec![found],
     };
     let open = |rule: &Rule, key: &str| {

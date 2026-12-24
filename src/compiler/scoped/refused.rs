@@ -214,7 +214,7 @@ impl Compiler<'_, '_> {
             self.emit(Op::Unguard);
         }
         self.emit(Op::Load(s.slot));
-        // The page's markup is a reply of the block, like a handler's.
+        // A library that answers with its own reply makes one of the markup.
         if let Some(hook) = result {
             self.emit(Op::Load(s.slot));
             self.emit(Op::Load(shown));
@@ -343,10 +343,10 @@ impl Compiler<'_, '_> {
         if wanted == "string" {
             return Ok(None);
         }
-        if !self.exported(c.owner, "handleHtml") {
+        if !self.exported(c.owner, "refusedHtml") {
             return Err(refused());
         }
-        let hook = self.fixed_hook(c, "handleHtml", 2)?;
+        let hook = self.fixed_hook(c, "refusedHtml", 2)?;
         let reply = self.cx.functions[hook - 1].1;
         let made = reply.result.as_deref().unwrap_or_default();
         if self.cx.resolve(c.owner, &reply.params[1].ty) != "string"

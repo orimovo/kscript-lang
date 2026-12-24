@@ -58,7 +58,14 @@ impl Project {
             true => "--fast",
             false => "--native",
         };
-        self.ok(&["build", "main.test.kscript", "--out", &exe, mode, "--locked"]);
+        self.ok(&[
+            "build",
+            "main.test.kscript",
+            "--out",
+            &exe,
+            mode,
+            "--locked",
+        ]);
         let built = Command::new(self.0.join(&exe))
             .current_dir(&self.0)
             .output()
@@ -76,7 +83,11 @@ impl Project {
         self.ok(&["build", "main.test.kscript", "--out", &exe]);
         let built = Command::new(self.0.join(&exe)).output().unwrap();
         let text = String::from_utf8(built.stderr).unwrap();
-        assert_eq!(text.split_whitespace().next(), Some(code.as_str()), "{text}");
+        assert_eq!(
+            text.split_whitespace().next(),
+            Some(code.as_str()),
+            "{text}"
+        );
         code
     }
     /// `check` refuses `source` with `code` at `at`.
@@ -341,7 +352,11 @@ fn reading_a_form_is_refused_where_it_cannot_work() {
             "KS_ARGUMENT",
             "Book.fromForm({}, {})",
         ),
-        ("echo Book.fromForm(fields: {})", "KS_ARGUMENT", "fields: {}"),
+        (
+            "echo Book.fromForm(fields: {})",
+            "KS_ARGUMENT",
+            "fields: {}",
+        ),
         ("echo Book.fromForm(\"pages=4\")", "KS_TYPE", "\"pages=4\""),
         ("echo Book.fromForm([1])", "KS_TYPE", "[1]"),
         ("echo Book.fromForm({}->hide())", "KS_HIDDEN", "{}->hide()"),
@@ -350,7 +365,10 @@ fn reading_a_form_is_refused_where_it_cannot_work() {
         p.refuses(&format!("{head}{line}"), code, at);
     }
     // Not a struct: no such name.
-    p.put("main.test.kscript", &format!("{head}echo Page.fromForm({{}})"));
+    p.put(
+        "main.test.kscript",
+        &format!("{head}echo Page.fromForm({{}})"),
+    );
     assert_eq!(p.run(&["check", "main.test.kscript"]).0, Some(3));
     // A local binding of the same name is what the call is on.
     p.put(
@@ -711,7 +729,10 @@ fn a_page_that_cannot_answer_is_refused_where_it_is_named() {
     }
     p.put(
         "routes.kscript",
-        &ROUTES.replace("export fn form(self: State): map?", "export fn form(self: State): map"),
+        &ROUTES.replace(
+            "export fn form(self: State): map?",
+            "export fn form(self: State): map",
+        ),
     );
     p.refuses(&source, "KS_SIGNATURE", "store");
 }
@@ -726,9 +747,16 @@ fn completion_and_describe_know_form_reading_and_the_page() {
         let items = found["items"].as_array().unwrap().iter();
         items.map(|i| i.as_str().unwrap().to_owned()).collect()
     };
-    let head = "struct Book { pages: int }\nenum Color { red }\nstruct Page<T> { items: list<T> }\n";
-    assert_eq!(complete(&format!("{head}let b = Book."), ""), ["fromForm()"]);
-    assert_eq!(complete(&format!("{head}let b = Book.fro"), "({})"), ["fromForm"]);
+    let head =
+        "struct Book { pages: int }\nenum Color { red }\nstruct Page<T> { items: list<T> }\n";
+    assert_eq!(
+        complete(&format!("{head}let b = Book."), ""),
+        ["fromForm()"]
+    );
+    assert_eq!(
+        complete(&format!("{head}let b = Book.fro"), "({})"),
+        ["fromForm"]
+    );
     assert_eq!(complete(&format!("{head}let b = Color."), ""), ["red"]);
     assert!(complete(&format!("{head}let b = Page."), "").is_empty());
     let open = format!("{APP}echo routes(\"/books\") {{ post(\"/books\", store)->");
@@ -783,7 +811,8 @@ export fn reject(self: State, name: string): Reply => reply(400, name)
 export fn invalid(self: State, err: map): Reply => reply(422, "json")
 export fn refusal(self: State, err: map?): Form? => {errors: err?.errors ?? []}
 export fn handle(self: State, value: Reply): Reply => value
-export fn handleHtml(self: State, value: string): Reply => reply(200, value)
+export fn handleHtml(self: State, value: string): Reply => reply(200, "page")
+export fn refusedHtml(self: State, markup: string): Reply => reply(422, markup)
 export fn handleRefused(self: State, form: Form, page: Reply): Reply => {status: 422, body: page.body, policy: page.policy}
 export fn finish(self: State): Reply => reply(404, "")
 "#;

@@ -190,7 +190,6 @@ fn hidden_invalid_and_unrelated_receivers_supply_no_members() {
         "fn f(r: api.Request) => r->pa▏",
         "fn f(r: api.Request) => r.status.▏",
         "echo api.Hidden.▏",
-        "echo api.Request.▏",
         "echo api.Method?.▏",
         "echo other.api.Method.▏",
         "echo unknown.Method.▏",
@@ -200,6 +199,9 @@ fn hidden_invalid_and_unrelated_receivers_supply_no_members() {
     ] {
         assert_eq!(p.complete(source)["items"], json!([]), "{source}");
     }
+    // A type is no value. All it offers is to read a form.
+    let read = p.complete("echo api.Request.▏");
+    assert_eq!(read["items"], json!(["fromForm()"]));
     p.write(
         "http/index.kscript",
         "export interface Bad { field: Unknown }",
