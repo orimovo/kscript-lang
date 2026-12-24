@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::io::{self, BufRead, Read, Write};
 
 #[cfg(any(feature = "mcp", test))]
-const REQUEST_BYTES: usize = 64 * 1024;
+pub(crate) const REQUEST_BYTES: usize = 256 * 1024;
 
 pub(crate) fn from_json(value: Value) -> Result<Val, String> {
     fn decode(value: Value, depth: usize) -> Result<Val, String> {
@@ -217,7 +217,7 @@ mod tests {
 
     #[test]
     fn oversized_line_stops_before_dispatch_and_before_reading_its_tail() {
-        let line = format!("{:width$}\n", 1, width = REQUEST_BYTES - 1);
+        let line = format!("{}1\n", " ".repeat(REQUEST_BYTES - 2));
         let input = format!("{line}  {line}2\n");
         let mut rest = input.as_bytes();
         let mut output = vec![];

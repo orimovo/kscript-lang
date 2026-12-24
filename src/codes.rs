@@ -55,10 +55,13 @@ pub fn read(file: &str) -> Option<String> {
 }
 
 fn span(file: &str, start: usize, end: usize) -> Option<Value> {
-    let text = read(file)?;
-    let (line, column) = position(&text, start);
-    let (end_line, end_column) = position(&text, end.max(start));
-    Some(json!({"line":line,"column":column,"endLine":end_line,"endColumn":end_column}))
+    Some(span_in(&read(file)?, start, end))
+}
+
+pub fn span_in(text: &str, start: usize, end: usize) -> Value {
+    let (line, column) = position(text, start);
+    let (end_line, end_column) = position(text, end.max(start));
+    json!({"line":line,"column":column,"endLine":end_line,"endColumn":end_column})
 }
 
 /// Add the registry text and resolved positions to a diagnostic. The original

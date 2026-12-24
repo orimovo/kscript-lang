@@ -24,7 +24,7 @@ Keep the project tree stable during a refresh. Files are staged together and ren
 
 All builds support `kscript context` and `kscript describe`. The command list reports what the CLI understands. `environment` and `toolLibraries` identify the selected scope and build support. The [separate MCP library](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-mcp/src/index.kscript) receives the same catalogue directly from the compiler. No developer machine needs a running language server to inspect it.
 
-Install the [development toolchain](packages.md#install-and-select-tools) and run `kscript mcp --env local` inside a starter project. A client can set `KSCRIPT_ENV=dev` and invoke `kscript mcp`. The project or user declaration must include `kscript/mcp` at version `0.1.0` and its labels must survive selection. The server exposes the single read-only resource `kscript://language/calls` on stdio with a 64 KiB line limit. Production and CI reject this command. [Transcript tests](../tests/mcp.rs) compare the resource to `describe`.
+Install the [development toolchain](packages.md#install-and-select-tools) and run `kscript mcp --env local` inside a starter project. A client can set `KSCRIPT_ENV=dev` and invoke `kscript mcp`. The project or user declaration must include `kscript/mcp` at version `0.1.0` and its labels must survive selection. The [MCP chapter](mcp.md) lists its tools, resources and limits. Production and CI reject this command. The [tests](../tests/mcp/server.rs) cover the tools, the refusals and the sandbox.
 
 `kscript complete FILE OFFSET` accepts a UTF-8 byte offset. [Completion tests](../tests/completion.rs) exercise unfinished blocks, parameters, local shadowing, missing receivers, comments, strings and replacement of the full identifier under the caret.
 
@@ -140,6 +140,22 @@ Run deterministic transcript, schema, stale-index, redaction and example tests o
 
 ### Reuse the MCP implementation
 
-The [KScript package](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-mcp/kscript.json) exports `reply(request, parseError, catalog, version)`. The development host compiles the installed protocol handler once per session. It supplies bounded JSON data and a catalogue string. A null return suppresses output. The [host tests](../src/embedded.rs) exercise a second, unrelated library. The default build excludes both the handler and the protocol.
+The [KScript package](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-mcp/kscript.json) exports `reply(message, parseError, context, answers)`. It holds the protocol, the schemas of the tools, ranking and paging, and reaches nothing itself. The development host compiles it once per session.
+
+| It returns | The host |
+| --- | --- |
+| `{reply}` | sends it |
+| `{asks: [{op, …}]}` | does what is asked and calls again with `answers`, a list of `{ask, value}` or `{ask, error}` |
+| `null` | sends nothing |
+
+The [host](../src/assistant.rs) knows these asks and no other. Text of a package can therefore never become a call.
+
+| Ask | Answer |
+| --- | --- |
+| `find {words}`, `names {name}` | Entries of the docs index with their hits |
+| `read {page, from, limit}` | Lines of one guide page of the index |
+| `describe {library}` | The compiler's description of an installed library |
+| `check`, `format {code or file}` | Diagnostics or text, from a worker process |
+| `run {code}` | The result of the sandbox |
 
 For a script that tests the protocol, copy the package beneath your project and declare `"devDependencies":{"kscript/mcp":{"path":"libraries/kscript-mcp"}}`. Run the script with `--env dev`. This source dependency cannot enable the CLI service or replace the bundled code. The [transcript tests](../tests/mcp.rs) cover both installation modes.
