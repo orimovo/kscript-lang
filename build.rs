@@ -197,6 +197,7 @@ fn main() {
             "src/mapped.rs",
             "src/problems.rs",
             "src/title.rs",
+            "src/currencies.rs",
             "src/runtime.rs",
             "src/codec.rs",
             "src/assign.rs",

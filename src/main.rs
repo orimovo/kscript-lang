@@ -28,6 +28,7 @@ mod codes;
 mod compiler;
 #[cfg(feature = "host")]
 mod connect;
+mod currencies;
 #[cfg(feature = "debug")]
 mod debug;
 #[cfg(all(feature = "host", feature = "ide"))]

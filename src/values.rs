@@ -641,16 +641,9 @@ const UNITS: &[(&str, i64)] = &[
     ("ms", 1),
 ];
 
-// A finite prototype catalogue. Never guess the precision of an unknown currency.
+// Never guess the precision of an unknown currency.
 fn digits(code: &str) -> Result<u32, String> {
-    match code {
-        "JPY" | "KRW" | "XAU" | "XAG" | "XDR" | "XAF" | "XPF" | "XOF" | "VND" | "CLP" => Ok(0),
-        "GBP" | "EUR" | "USD" | "CAD" | "AUD" | "NZD" | "INR" | "CHF" | "CNY" | "HKD" | "SGD"
-        | "ZAR" | "MXN" | "BRL" | "PLN" | "SEK" | "DKK" | "NOK" | "AED" | "THB" | "CZK" | "XCD"
-        | "BTN" => Ok(2),
-        "KWD" | "BHD" | "OMR" | "JOD" | "TND" => Ok(3),
-        _ => Err("KS_CURRENCY".into()),
-    }
+    crate::currencies::decimals(code).ok_or_else(|| "KS_CURRENCY".into())
 }
 
 // Convert decimal text to an integer ratio without floating point.

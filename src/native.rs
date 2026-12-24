@@ -130,6 +130,7 @@ fn standalone_runtime_sources_match_the_stripped_files() {
         include_str!("mapped.rs"),
         include_str!("problems.rs"),
         include_str!("title.rs"),
+        include_str!("currencies.rs"),
         include_str!("runtime.rs"),
         include_str!("codec.rs"),
         include_str!("assign.rs"),
@@ -146,7 +147,7 @@ fn standalone_runtime_sources_match_the_stripped_files() {
         // The blanks before a line are gone, so no text may go over one.
         assert_eq!(text_over_a_line(file), None);
     }
-    assert_eq!(packed.len(), 22);
+    assert_eq!(packed.len(), 23);
     let host = [include_str!("sockets.rs"), include_str!("system.rs")];
     assert_eq!(packed_host(), host.map(crate::pack_codec::strip));
     assert_eq!(host.map(text_over_a_line), [None, None]);
@@ -349,6 +350,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         mapped,
         problems,
         title,
+        currencies,
         runtime,
         codec_source,
         assign,
@@ -360,8 +362,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         meter,
         cycle,
         standalone,
-    ] = <[&str; 22]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
-        .expect("twenty-two packed runtime sources");
+    ] = <[&str; 23]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
+        .expect("twenty-three packed runtime sources");
     // A function nothing calls is not written out. The others keep their
     // numbers, which a failure prints.
     let entered = program.reachable();
@@ -389,6 +391,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         ("mapped", mapped),
         ("problems", problems),
         ("title", title),
+        ("currencies", currencies),
         ("values", runtime_source(values)),
         ("runtime", runtime),
         ("words", words),

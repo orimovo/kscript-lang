@@ -21,6 +21,7 @@ mod checked {
 mod codec;
 #[cfg(feature = "host")]
 mod connect;
+mod currencies;
 #[cfg(feature = "host")]
 mod disk;
 mod domain;

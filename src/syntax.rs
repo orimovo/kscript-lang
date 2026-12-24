@@ -5712,19 +5712,13 @@ pub(crate) fn editor_tokens(source: &str) -> impl Iterator<Item = (usize, &str)>
     .take(150_000)
 }
 
-/// Currency codes with a money literal. Keep in step with the precision
-/// table in values.rs. Other words such as MAX1, UTF8 or SHA1 are names.
-pub(crate) const CURRENCIES: [&str; 38] = [
-    "AED", "AUD", "BHD", "BRL", "BTN", "CAD", "CHF", "CLP", "CNY", "CZK", "DKK", "EUR", "GBP",
-    "HKD", "INR", "JOD", "JPY", "KRW", "KWD", "MXN", "NOK", "NZD", "OMR", "PLN", "SEK", "SGD",
-    "THB", "TND", "USD", "VND", "XAF", "XAG", "XAU", "XCD", "XDR", "XOF", "XPF", "ZAR",
-];
-
 /// A known currency code and a digit start a money literal such as GBP5.
-/// An expression never reads a binding with such a name.
+/// An expression never reads a binding with such a name. Other words such as
+/// MAX1, UTF8 or SHA1 are names.
 pub(crate) fn money_literal(word: &str) -> bool {
     word.as_bytes().get(3).is_some_and(u8::is_ascii_digit)
-        && word.get(..3).is_some_and(|code| CURRENCIES.contains(&code))
+        && word.get(..3)
+            .is_some_and(|code| crate::currencies::decimals(code).is_some())
 }
 
 /// The `}` that closes a fence brace whose text starts at `from`, past any
