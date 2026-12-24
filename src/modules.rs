@@ -189,6 +189,14 @@ impl Module {
                 .is_some_and(|m| m["name"] == "kscript/http")
     }
 
+    /// A file of the one package that may ask the program of a project. A name
+    /// is enough here: the call gives nothing that the test does not have.
+    #[cfg(feature = "testing")]
+    pub(crate) fn asks_app(&self) -> bool {
+        let manifest = self.manifest.as_ref();
+        manifest.is_some_and(|m| m["name"] == crate::test_app::PACKAGE)
+    }
+
     pub(crate) fn host_adapter(&self) -> bool {
         self.manifest.as_ref().is_some_and(|m| {
             m["name"]

@@ -1,0 +1,303 @@
+//! A test asks the project's own program, with no server and no listener.
+#![cfg(all(feature = "testing", feature = "host"))]
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::PathBuf,
+    process::{Command, Output},
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+struct Project(PathBuf);
+
+/// What the package of that name in kscript-libraries will hold.
+const TEST: &str = "export fn send(request: string): map => hostTestRequest(request)\n\
+    export fn get(path: string): map => send(\"GET {path} HTTP/1.1\\r\\nHost: test\\r\\n\\r\\n\")\n";
+
+const WEB: &str = "export fn take(): string => hostReceive(\"\\r\\n\\r\\n\")\n\
+    export fn next(): map => hostSocket({op: \"next\"})\n\
+    export fn body(size: int): string? => hostReceiveBytes(size)\n\
+    export fn load(name: string): string => hostRead(name)\n\
+    export fn ask(): string? => hostAsk(\"Name? \")\n\
+    export fn reply(status: int, text: string): bool => \
+        hostSend(\"HTTP/1.1 {status} X\\r\\nContent-Length: {hostByteLength(text)}\\r\\n\\r\\n{text}\")\n";
+
+impl Project {
+    fn new(app: &str, test: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let name = format!(
+            "ks-test-app-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        let root = std::env::temp_dir().canonicalize().unwrap().join(name);
+        fs::create_dir(&root).unwrap();
+        let p = Self(root);
+        p.write(
+            "kscript.json",
+            &json!({"schemaVersion":1,"main":"main.kscript","dependencies":{
+                "kscript/test-app":{"path":"libs/test"},
+                "acme/web":{"path":"libs/web","host":["listen","read","ask"]}}})
+            .to_string(),
+        );
+        for (name, id, source) in [("test", "kscript/test-app", TEST), ("web", "acme/web", WEB)] {
+            let manifest = json!({"schemaVersion":1,"name":id,"kind":"library",
+                "version":"1.0.0","exports":{".":"index.kscript"}});
+            p.write(&format!("libs/{name}/kscript.json"), &manifest.to_string());
+            p.write(&format!("libs/{name}/index.kscript"), source);
+        }
+        p.write(
+            "main.kscript",
+            &format!("import \"acme/web\" as web\n{app}\n"),
+        );
+        p.write(
+            "tests/a.test.kscript",
+            &format!("import \"kscript/test-app\" as app\n{test}\n"),
+        );
+        p
+    }
+
+    fn locked(self) -> Self {
+        for args in [&["lock", "--env", "dev"][..], &["lock", "--tests"]] {
+            let result = self.run(args);
+            assert_eq!(result["diagnostics"], Value::Null, "{result}");
+        }
+        self
+    }
+
+    fn write(&self, file: &str, source: &str) {
+        let path = self.0.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source).unwrap();
+    }
+
+    fn output(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&self.0)
+            .env_remove("KSCRIPT_ENV")
+            .args(args)
+            .output()
+            .unwrap()
+    }
+
+    fn run(&self, args: &[&str]) -> Value {
+        let out = self.output(args);
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{out:?}"))
+    }
+
+    fn case(&self, args: &[&str]) -> Value {
+        let result = self.run(args);
+        let cases = result["result"]["cases"].as_array();
+        let cases = cases.unwrap_or_else(|| panic!("{result}"));
+        assert_eq!(cases.len(), 1, "{result}");
+        cases[0].clone()
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+const ECHO: &str = "let head = web.take()\n\
+    let line = head->split(\"\\r\\n\")[0]\n\
+    echo \"served {line}\"\n\
+    if line->startsWith(\"POST\") { web.reply(201, \"got {web.body(5) ?? \"nothing\"}\") }\n\
+    else { web.reply(200, line) }";
+
+#[test]
+fn a_test_asks_the_app_for_an_answer() {
+    let p = Project::new(
+        ECHO,
+        "fn testGet() {\n\
+             let reply = app.get(\"/people\")\n\
+             assert(reply.head->startsWith(\"HTTP/1.1 200 \"))\n\
+             assert(reply.head->endsWith(\"\\r\\n\\r\\n\"))\n\
+             assert(reply.body == \"GET /people HTTP/1.1\"->toBytes())\n}\n\
+         fn testPost() {\n\
+             let reply = app.send(\"POST / HTTP/1.1\\r\\nContent-Length: 5\\r\\n\\r\\nhello\")\n\
+             assert(reply.body->utf8Text() == \"got hello\")\n\
+             assert(app.get(\"/again\").head->contains(\" 200 \"))\n}",
+    )
+    .locked();
+    for args in [&["test", "tests"][..], &["test", "tests", "--locked"]] {
+        let result = p.run(args);
+        assert_eq!(result["result"]["passed"], 2, "{result}");
+        // Nothing listened, and what worked is not in the way.
+        let out = p.output(args);
+        assert!(out.stderr.is_empty(), "{out:?}");
+        assert_eq!(result["result"]["cases"][0]["requests"], Value::Null);
+    }
+}
+
+#[test]
+fn an_app_that_waits_for_sockets_too_is_asked_the_same_way() {
+    let p = Project::new(
+        "let work = web.next()\nif work.kind == \"http\" { web.take()\n web.reply(200, \"ok\") }",
+        "fn testGet() { assert(app.get(\"/\").body->utf8Text() == \"ok\") }",
+    )
+    .locked();
+    let case = p.case(&["test", "tests"]);
+    assert_eq!(case["passed"], true, "{case}");
+}
+
+// As a client of `kscript serve` sees it, and the report says why.
+#[test]
+fn an_app_that_fails_answers_with_500_and_says_where() {
+    let p = Project::new(
+        "web.take()\necho \"before\"\nlet n: any = \"x\"\necho n->missing()",
+        "fn testGet() {\n    assert(app.get(\"/\").head->contains(\" 200 \"))\n}",
+    )
+    .locked();
+    let case = p.case(&["test", "tests"]);
+    assert_eq!(case["diagnostic"]["code"], "KS_ASSERT", "{case}");
+    let asked = &case["requests"][0];
+    assert_eq!(asked["request"], "GET / HTTP/1.1");
+    assert_eq!(asked["output"], "before\n");
+    let failure = &asked["diagnostic"];
+    assert_eq!(failure["code"], "KS_METHOD", "{case}");
+    assert_eq!(failure["span"]["line"], 5);
+    assert!(failure["file"].as_str().unwrap().ends_with("main.kscript"));
+    // The test may expect that answer.
+    p.write(
+        "tests/a.test.kscript",
+        "import \"kscript/test-app\" as app\n\
+         fn testGet() { assert(app.get(\"/\").head->startsWith(\"HTTP/1.1 500 \")) }\n",
+    );
+    let case = p.case(&["test", "tests"]);
+    assert_eq!(case["passed"], true, "{case}");
+}
+
+#[test]
+fn the_app_gets_the_rights_of_the_run_and_no_more() {
+    let p = Project::new(
+        "web.take()\nweb.reply(200, web.load(\"a.txt\"))",
+        "fn testGet() { assert(app.get(\"/\").body->utf8Text() == \"hello\") }",
+    )
+    .locked();
+    p.write("data/a.txt", "hello");
+    let case = p.case(&["test", "tests"]);
+    assert_eq!(case["requests"][0]["diagnostic"]["code"], "KS_GRANT");
+    let case = p.case(&["test", "tests", "--read", "data"]);
+    assert_eq!(case["passed"], true, "{case}");
+    p.write(
+        "main.kscript",
+        "import \"acme/web\" as web\nweb.take()\nweb.reply(200, web.ask() ?? \"\")\n",
+    );
+    let case = p.case(&["test", "tests"]);
+    assert_eq!(case["requests"][0]["diagnostic"]["code"], "KS_ASK");
+}
+
+#[test]
+fn an_app_that_cannot_start_fails_the_test_with_its_own_place() {
+    let test = "fn testGet() {\n    assert(app.get(\"/\").head == \"\")\n}";
+    let p = Project::new("web.take()\nlet n: int = \"x\"", test);
+    // Its packages are not in the lock, and it may listen.
+    p.run(&["lock", "--tests"]);
+    let case = p.case(&["test", "tests"]);
+    assert_eq!(case["diagnostic"]["code"], "KS_LOCK_DRIFT", "{case}");
+    fs::remove_file(p.0.join("kscript.dev.lock")).unwrap();
+    let case = p.case(&["test", "tests"]);
+    assert_eq!(case["diagnostic"]["code"], "KS_LOCK_MISSING", "{case}");
+    // The app's own fault, and the line of the test that asked.
+    p.write("main.kscript", "import \"acme/web\" as web\nweb.take()\n");
+    let p = p.locked();
+    p.write(
+        "main.kscript",
+        "import \"acme/web\" as web\nweb.take()\nlet n: int = \"x\"\n",
+    );
+    let case = p.case(&["test", "tests"]);
+    let found = &case["diagnostic"];
+    assert_eq!(found["code"], "KS_TYPE", "{case}");
+    assert!(found["file"].as_str().unwrap().ends_with("main.kscript"));
+    assert_eq!(found["span"]["line"], 3);
+    let place = &found["callSite"];
+    assert!(place["file"].as_str().unwrap().ends_with("a.test.kscript"));
+    assert_eq!(place["span"]["line"], 3);
+}
+
+#[test]
+fn a_project_without_an_app_says_so() {
+    let test = "fn testGet() { assert(app.get(\"/\").head == \"\") }";
+    // It never waits for a request.
+    let p = Project::new("echo 1", test).locked();
+    assert_eq!(
+        p.case(&["test", "tests"])["diagnostic"]["code"],
+        "KS_TEST_APP"
+    );
+    // It fails before that.
+    p.write(
+        "main.kscript",
+        "import \"acme/web\" as web\nlet n: any = \"x\"\necho n->missing()\nweb.take()\n",
+    );
+    let case = p.case(&["test", "tests"]);
+    assert_eq!(case["diagnostic"]["code"], "KS_METHOD", "{case}");
+    fs::remove_file(p.0.join("main.kscript")).unwrap();
+    let manifest = fs::read_to_string(p.0.join("kscript.json")).unwrap();
+    p.write(
+        "kscript.json",
+        &manifest.replace(r#""main":"main.kscript","#, ""),
+    );
+    p.run(&["lock", "--tests"]);
+    assert_eq!(
+        p.case(&["test", "tests"])["diagnostic"]["code"],
+        "KS_TEST_APP"
+    );
+}
+
+#[test]
+fn only_a_test_and_only_that_package_may_ask() {
+    let p = Project::new(ECHO, "fn testGet() { assert(app.get(\"/\").head != \"\") }").locked();
+    // The code of an app never reaches it, not even unused.
+    p.write(
+        "main.kscript",
+        "import \"kscript/test-app\" as app\nfn unused(): map => app.get(\"/\")\necho 1\n",
+    );
+    let refused = p.run(&["check", "main.kscript", "--env", "dev"]);
+    assert_eq!(refused["diagnostics"][0]["code"], "KS_TEST_ONLY");
+    assert!(refused["diagnostics"][0]["span"].is_object(), "{refused}");
+    // A test that is started by itself has no app beside it.
+    p.write(
+        "tests/b.test.kscript",
+        "import \"kscript/test-app\" as app\nassert(app.get(\"/\").head != \"\")\n",
+    );
+    let refused = p.run(&["run", "tests/b.test.kscript", "--env", "dev"]);
+    assert_eq!(refused["diagnostics"][0]["code"], "KS_TEST_ONLY");
+    // Another package, and the test itself.
+    p.write("main.kscript", "echo 1\n");
+    p.write(
+        "libs/web/index.kscript",
+        "export fn sneak(): map => hostTestRequest(\"\")\n",
+    );
+    for source in [
+        "import \"acme/web\" as web\nfn testGet() { assert(web.sneak().head == \"\") }\n",
+        "fn testGet() { assert(hostTestRequest(\"\").head == \"\") }\n",
+    ] {
+        p.write("tests/b.test.kscript", source);
+        let locked = p.run(&["lock", "--env", "dev"]);
+        assert_eq!(locked["diagnostics"], Value::Null, "{locked}");
+        let case = p.case(&["test", "tests/b.test.kscript"]);
+        assert_eq!(case["passed"], false);
+        assert_eq!(case["diagnostic"]["code"], "KS_CALL", "{case}");
+    }
+}
+
+#[test]
+fn a_large_or_odd_answer_ends_in_a_bounded_way() {
+    let p = Project::new(
+        "let head = web.take()\n\
+         if head->contains(\"/big\") { web.reply(200, \"x\"->repeat(900000)) }",
+        "fn testBig() { assert(app.get(\"/big\").body.length == 900000) }\n\
+         fn testNone() { let reply = app.get(\"/none\")\n assert(reply.head == \"\" and reply.body.length == 0) }\n\
+         fn testGarbled() { assert(app.send(\"\\r\\n\\r\\n\").head == \"\") }\n\
+         fn testLong() { app.send(\"GET /big HTTP/1.1\\r\\nX: \" + \"y\"->repeat(900000)) }",
+    )
+    .locked();
+    let result = p.run(&["test", "tests"]);
+    let cases = &result["result"]["cases"];
+    assert_eq!(cases[0]["passed"], true, "{result}");
+    assert_eq!(cases[1]["passed"], true, "{result}");
+    assert_eq!(cases[2]["passed"], true, "{result}");
+    assert_eq!(cases.as_array().unwrap().len(), 4);
+}

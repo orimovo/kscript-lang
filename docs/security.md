@@ -62,7 +62,7 @@ export fn total(price: money, quantity: int = 1, ship: bool = false): money {
 
 Libraries may declare data-only [type refinements](native-types.md#declare-a-native-refinement-today). Rules use literal bounds and exclusions. Their validation runs without executing library functions at compile time. The loader verifies hashes of the same bytes it parsed. It permits only local source dependencies. No registry downloads, package install scripts, FFI plugins or arbitrary Rust snippets are available in this path. Native generation uses numeric function IDs and quotes source strings as data. A library can still produce bad calculations, print data passed to it or exhaust resources. Review dependencies before trusting them.
 
-**A lockfile has to come from a trusted review.** Outside `--locked` and deploy, the CLI rewrites it when your own manifest or imports change, except that a new or widened grant (listen, service or a host right) stops with `KS_LOCK_DRIFT`, naming the grant, until you run `kscript lock` to accept it. Narrowing a grant refreshes automatically. Run flags such as `--read` still decide what a process can touch, and a changed package digest never refreshes. Another program in the folder, such as a test file, may use the lock but never writes it: each package file must match in path, digest, manifest, imports and grants, and an unlisted package stops with `KS_LOCK_DRIFT` ([rules](packages.md#a-second-program-beside-the-main-one)). Review the diff of `kscript.lock` in version control and use `--locked` in automation. It covers the loaded package sources with their digests, manifests, grants and the import edges that cross from the application into a package. Application files appear only as importers of packages, without a digest, and their imports of each other are not recorded. The resolver marks a file as the application's by where it loaded it from, never by its path, so a symlink, `..` or case variant cannot make a package file look local. The lock does not certify a publisher, cover the application body or prevent a change to both the lock and the package. Require `--locked` in automation and inspect the diff before regenerating it. Paths assume a stationary filesystem. Use separate OS isolation for untrusted workspaces.
+**A lockfile has to come from a trusted review.** Outside `--locked` and deploy, the CLI rewrites it when your own manifest or imports change, except that a new or widened grant (listen, service or a host right) stops with `KS_LOCK_DRIFT`, naming the grant, until you run `kscript lock` to accept it. Narrowing a grant refreshes automatically. Run flags such as `--read` still decide what a process can touch, and a changed package digest never refreshes. Each program of a project has its own list in the lock, and the tests have one in `kscript.dev.lock` ([rules](packages.md#one-lock-for-a-project)). A program holds only the rights of the packages on its list. A run adds a package to a list only when that package holds no right. Review the diff of `kscript.lock` in version control and use `--locked` in automation. It covers the loaded package sources with their digests, manifests, grants and the import edges that cross from the application into a package. Application files appear only as importers of packages, without a digest, and their imports of each other are not recorded. The resolver marks a file as the application's by where it loaded it from, never by its path, so a symlink, `..` or case variant cannot make a package file look local. The lock does not certify a publisher, cover the application body or prevent a change to both the lock and the package. Require `--locked` in automation and inspect the diff before regenerating it. Paths assume a stationary filesystem. Use separate OS isolation for untrusted workspaces.
 
 ### 2. Validate values at the point where they acquire meaning
 
@@ -177,6 +177,22 @@ Decided 24 December (user): `--write` never touches a file that is there, and `-
 - The five seconds of a host call end between calls to the system, not inside one. A deletion that has started runs to its end, and one that fails can leave a part.
 
 Tests: [files](../tests/edit_files.rs), [host rules](../src/disk/tests.rs).
+
+#### Asking the app of a test
+
+`kscript test` can answer a made-up HTTP request with the main program of the project. The call is `hostTestRequest(text)`. It gives a map with `head` (text) and `body` (`bytes`).
+
+| Rule | Detail |
+| --- | --- |
+| Who may call it | Only a package named `kscript/test-app`, reached from a `.test.kscript` file. From other code it is `KS_TEST_ONLY` when you check, and in another package it is an unknown call. Production builds do not contain it |
+| Right needed | None. The program gets the folders, variables and service of the test run, never more, and its packages must be in `kscript.dev.lock` |
+| Listener | None. The test and the program hold the two ends of one private connection on the loopback address |
+| Each request | One run in a fresh state, with the budget of a request to `kscript serve`. The program is compiled once for each test file |
+| A program that fails | Answers with 500, as under `kscript serve`. The report of a failed test lists each request with what it printed and where it failed |
+| No program, or one that never waits for a request | `KS_TEST_APP` |
+| Limits | A request of 1 MiB. A head of 64 KiB and a body of 1 MiB, else `KS_VALUE_LIMIT` |
+
+Not built: the package `kscript/test-app` itself, which belongs in kscript-libraries, and a cookie jar. Tests: [test_app.rs](../tests/test_app.rs).
 
 #### Asking a person
 

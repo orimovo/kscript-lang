@@ -32,6 +32,8 @@ pub(crate) struct Run<'a> {
 struct Outcome {
     output: String,
     failure: Option<Value>,
+    /// What the program of the project did, when the case asked it.
+    requests: Vec<Value>,
 }
 
 impl From<Value> for Outcome {
@@ -39,6 +41,7 @@ impl From<Value> for Outcome {
         Self {
             output: String::new(),
             failure: Some(failure),
+            requests: Vec::new(),
         }
     }
 }
@@ -57,18 +60,52 @@ fn execute(graph: &[modules::Module]) -> Outcome {
     );
     #[cfg(feature = "host")]
     crate::ahead::finish();
-    let failure = result.err().map(|fault| {
-        let mut e = code.diagnostic(fault);
-        if e["code"] == "KS_GRANT" {
-            e["help"] = json!(
-                "Give the right when you start the tests: --read DIR, --write DIR, --edit DIR, --read-env NAME or --service FILE. A test gets no listener, connection or other program."
-            );
+    let mut failure = result.err().map(|fault| code.diagnostic(fault));
+    #[cfg(feature = "host")]
+    let requests = {
+        let (mut requests, broken) = crate::test_app::told();
+        for request in &mut requests {
+            if let Some(e) = request.get_mut("diagnostic") {
+                rights(e);
+            }
         }
-        e
-    });
+        // Its own fault, and the line of the test that asked it.
+        if let (Some(e), Some(mut app)) = (&mut failure, broken)
+            && e["code"] == app["code"]
+        {
+            let asked = match e["callSite"].take() {
+                Value::Null => json!({"file":e["file"],"start":e["start"],"end":e["end"]}),
+                place => place,
+            };
+            if app["file"].is_null() {
+                for key in ["file", "start", "end"] {
+                    app[key] = asked[key].clone();
+                }
+            } else {
+                app["callSite"] = asked;
+            }
+            *e = app;
+        }
+        requests
+    };
+    #[cfg(not(feature = "host"))]
+    let requests = Vec::new();
+    if let Some(e) = &mut failure {
+        rights(e);
+    }
     Outcome {
         output: output.text,
         failure,
+        requests,
+    }
+}
+
+/// Names the flags of this command, not those of `kscript run`.
+fn rights(e: &mut Value) {
+    if e["code"] == "KS_GRANT" {
+        e["help"] = json!(
+            "Give the right when you start the tests: --read DIR, --write DIR, --edit DIR, --read-env NAME or --service FILE. A test gets no listener, connection or other program."
+        );
     }
 }
 
@@ -299,6 +336,12 @@ fn suite(file: &Path, run: &Run, mut report: impl FnMut(&str, Outcome)) -> Resul
     let mut graph = modules::load(file, true)?;
     locked(&graph, strict, false)?;
     grant(run.grants)?;
+    #[cfg(feature = "host")]
+    crate::test_app::offer(
+        graph[0].is_local().then_some(&*graph[0].project.root),
+        run.grants,
+        strict,
+    );
     let mut cases = Vec::new();
     for stmt in &graph[0].stmts {
         if let S::Fn(f) = &stmt.kind
@@ -365,9 +408,26 @@ fn show(out: &mut impl Write, file: &Path, case: &Value) -> std::io::Result<()> 
         if case["outputTruncated"] == true {
             writeln!(out, "  | …")?;
         }
-        for line in case["output"].as_str().unwrap_or_default().lines() {
-            let words: Vec<_> = line.split('\t').map(clean).collect();
-            writeln!(out, "  | {}", words.join("\t"))?;
+        let mut lines = |text: &Value| {
+            text.as_str()
+                .unwrap_or_default()
+                .lines()
+                .try_for_each(|line| {
+                    let words: Vec<_> = line.split('\t').map(clean).collect();
+                    writeln!(out, "  | {}", words.join("\t"))
+                })
+        };
+        lines(&case["output"])?;
+        for request in case["requests"].as_array().into_iter().flatten() {
+            lines(&request["request"])?;
+            lines(&request["output"])?;
+            let failure = &request["diagnostic"];
+            if let Some(code) = failure["code"].as_str() {
+                let (file, line) = (&failure["file"], &failure["span"]["line"]);
+                let file = file.as_str().unwrap_or_default();
+                let name = Path::new(file).file_name().unwrap_or_default();
+                lines(&json!(format!("{code} {}:{line}", name.to_string_lossy())))?;
+            }
         }
         writeln!(out, "{}", codes::render(&case["diagnostic"]))?;
     }
@@ -452,6 +512,7 @@ fn run(asked: &Run, human: bool) -> Result<std::process::ExitCode> {
             let Outcome {
                 mut output,
                 failure,
+                requests,
             } = outcome;
             let mut case = json!({"file":file,"name":name,"passed":failure.is_none()});
             match failure {
@@ -464,6 +525,9 @@ fn run(asked: &Run, human: bool) -> Result<std::process::ExitCode> {
                     if kept.len() < output.len() {
                         output = kept.to_owned();
                         case["outputTruncated"] = json!(true);
+                    }
+                    if !requests.is_empty() {
+                        case["requests"] = json!(requests);
                     }
                 }
             }
@@ -480,6 +544,8 @@ fn run(asked: &Run, human: bool) -> Result<std::process::ExitCode> {
         if let Err(e) = suite(&file, asked, &mut report) {
             report("suite", e.into());
         }
+        #[cfg(feature = "host")]
+        crate::test_app::withdraw();
         if broken {
             return Err(json!({"code":"KS_OUTPUT"}));
         }

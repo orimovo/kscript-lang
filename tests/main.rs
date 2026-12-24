@@ -126,6 +126,7 @@ mod sockets;
 mod struct_unions;
 mod stylesheets;
 mod tagged_enums;
+mod test_app;
 mod test_grants;
 mod test_reports;
 mod test_runner;

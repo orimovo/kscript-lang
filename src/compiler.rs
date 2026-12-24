@@ -5021,6 +5021,26 @@ impl Compiler<'_, '_> {
         }
         let lifted: String;
         let (owner, name) = match &target.kind {
+            // What it runs has the rights of the test and no listener, so the
+            // package needs none.
+            #[cfg(all(feature = "host", feature = "testing"))]
+            E::Name(n)
+                if n == crate::test_app::CALL
+                    && self.module != 0
+                    && self.cx.modules[self.module].asks_app() =>
+            {
+                if !crate::modules::is_test_source(&self.cx.modules[0].path) {
+                    let message = "Only a test may ask the program of the project";
+                    return Err(err("KS_TEST_ONLY", span(target), message));
+                }
+                let [request] = args else {
+                    return Err(err("KS_ARGUMENT", span(target), "Invalid host operands"));
+                };
+                self.expr(&request.value)?;
+                let key = self.key(n);
+                self.emit(Op::Host(key));
+                return Ok("map".into());
+            }
             #[cfg(feature = "host")]
             E::Name(n)
                 if self.module != 0

@@ -1000,7 +1000,7 @@ Not built: explicit arguments in an expression, bounds on a struct variable, gen
 
 ### Test assertions
 
-Use `assert(condition)` only in a file ending in `.test.kscript`. A false condition stops that case with `KS_ASSERT`. The [runner](guide.md#add-a-test) continues with the other cases. A production file cannot import a test module or call the built-in, even inside an unused function or an unreachable branch. The compiler and language server report `KS_TEST_ONLY` at the call. A test importing a library does not change the library's status.
+Use `assert(condition)` only in a file ending in `.test.kscript`. A false condition stops that case with `KS_ASSERT`. For a comparison the [report](testing.md#when-a-test-fails) shows both sides. The [runner](guide.md#add-a-test) continues with the other cases. A production file cannot import a test module or call the built-in, even inside an unused function or an unreachable branch. The compiler and language server report `KS_TEST_ONLY` at the call. A test importing a library does not change the library's status.
 
 Use a [refined type](native-types.md) for a value constraint. For a decision involving several inputs, return a result, use a policy or throw a descriptive error the caller can handle.
 

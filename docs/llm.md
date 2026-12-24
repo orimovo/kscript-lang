@@ -76,7 +76,7 @@ In VS Code, the 0.4.1 preview extension and matching preview CLI support **KScri
 kscript lsp --workspace ./shop --env dev
 ```
 
-The [workspace index](../src/lsp/workspace.rs) takes one read-only snapshot. It considers the first 64 non-hidden top-level `.kscript` files in filename order. Each entry must pass development package selection, any existing development lock and compilation. Only resolved imports and declared contract parts join the index. Keep paths stationary. Linked paths are rejected and client-provided workspace folders cannot grant access. The directory can contain up to 4,096 entries. The index admits at most 512 files and has a 4 MiB source budget across graphs. Over-budget graphs are skipped.
+The [workspace index](../src/lsp/workspace.rs) takes one read-only snapshot. It considers the first 64 non-hidden top-level `.kscript` files in filename order, then the test files in its folders and the programs that `kscript.dev.lock` lists. A folder with its own `kscript.json` is another project and is left out. A project above the chosen folder is not read. Each entry must pass development package selection, any existing development lock and compilation. Only resolved imports and declared contract parts join the index. Keep paths stationary. Linked paths are rejected and client-provided workspace folders cannot grant access. The directory can contain up to 4,096 entries. The index admits at most 512 files and has a 4 MiB source budget across graphs. Over-budget graphs are skipped.
 
 Workspace symbol search, hover, definitions and direct references use these snapshots. Type definitions point to the original contract file. Entry diagnostics and completions use the checked graph while the same imports remain in place. An open document with the same file URI takes precedence until closed. Restart the server after changing dependencies or files on disk. Run `kscript check FILE --env dev` for a fresh project check.
 
@@ -104,7 +104,7 @@ Proposed CLI contract, also available as read-only MCP queries and editor action
 
 **Status (17 December).** `kscript explain CODE` prints the title, the rule (`why`) and a fix (`help`) for every code, from the same offline registry ([codes.tsv](../src/codes.tsv)) that adds `title`, `why`, `help`, `explain` and a one-based `span` (line, column) to JSON diagnostics. A fault inside a package also carries `callSite`, the application's own call. Examples and migration notes per code are not written yet. A test fails when `src/` emits a code without an entry.
 | `kscript check --json` | Ordered diagnostics with stable IDs, source spans, related sites and safe edits |
-| `kscript test --json` | Case IDs, expected and actual results, filtered rerun command and redacted trace |
+| `kscript test --json` | For each case the output, the code, the place and both sides of a failed comparison. Case IDs and a rerun command are planned |
 
 Keep human output readable. Version JSON schemas, define zero-based UTF-8 byte ranges with exclusive ends, include source hashes for edits and map to editor coordinates. Keep stdout machine-readable, stderr for progress and documented exit codes for success, invalid input and tool failure. Support bounded queries and pagination. Stale or mismatched catalogues must report version drift.
 
