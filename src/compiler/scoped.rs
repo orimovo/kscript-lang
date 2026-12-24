@@ -2,6 +2,9 @@
 //! are separate bodies attached to the completed interface value.
 use super::*;
 use crate::syntax::{Child, FIELD_TYPE};
+
+/// The `FieldType` member that says whether a field has a default.
+const HAS_DEFAULT: &str = "hasDefault";
 #[cfg(feature = "host")]
 mod inject;
 
@@ -393,7 +396,7 @@ impl Compiler<'_, '_> {
                     };
                     let typed = self.cx.functions[id - 1].1.typed_field();
                     let ty = if typed {
-                        self.field_type(owner, kind, *type_start, child, record)?
+                        self.field_type(owner, kind, *type_start, child, None, record)?
                     } else if let Some(flag) = child.modifiers.first() {
                         return Err(err(
                             "KS_ARGUMENT",
@@ -527,10 +530,14 @@ impl Compiler<'_, '_> {
         let id = record
             .and_then(|name| self.cx.lookup(self.module, name))
             .ok_or_else(|| err("KS_TYPE", self.at, "Expected a model type"))?;
+        // What a record of this model takes for a field it leaves out.
+        let defaults = self.left_out(id, &HashSet::new(), true);
+        let mut told = HashSet::new();
         for t in self.cx.traits(id, self.at)? {
             let (module, decl) = (self.cx.owner_of(t), self.cx.declarations[t]);
             for (key, kind) in decl.members.iter().filter(|(key, _)| key != "#class") {
-                if own.contains(&key.as_str()) {
+                // Structs that share a field agree on its type.
+                if own.contains(&key.as_str()) || !told.insert(key) {
                     continue;
                 }
                 let hook = self.fixed_hook(contract, "field", 3)?;
@@ -564,8 +571,10 @@ impl Compiler<'_, '_> {
                         "Write a relation that has options in this model",
                     ));
                 }
+                let default = defaults.iter().find(|(name, ..)| *name == key);
+                let default = default.map(|&(_, from, d)| self.composed_default(from, &kind, d));
                 let spelled = Child::new(key.clone(), at.0, at.1);
-                let ty = self.field_type(owner, &kind, at.0, &spelled, record)?;
+                let ty = self.field_type(owner, &kind, at.0, &spelled, default, record)?;
                 let text = Arg {
                     label: None,
                     start: at.0,
@@ -591,17 +600,35 @@ impl Compiler<'_, '_> {
         Ok(())
     }
 
+    /// The value of a default another file may have written, which that file
+    /// checked.
+    fn composed_default(&self, from: usize, kind: &str, default: &Expr) -> Expr {
+        let kind = kind.strip_prefix("hidden ").unwrap_or(kind);
+        let mut value = default.clone();
+        value.kind = match self.cx.default_value(from, default, kind) {
+            Ok(Ok(Val::Int(n))) => E::Int(n),
+            Ok(Ok(Val::Float(n))) => E::Float(n),
+            Ok(Ok(Val::Bool(b))) => E::Bool(b),
+            Ok(Ok(Val::Str(text))) => E::Str(text.to_string()),
+            _ => value.kind,
+        };
+        value
+    }
+
     /// Describe a typed block field as data: `{name, nullable, refinement,
-    /// default}`. The default must be a literal of the field type.
+    /// default}`. The default must be a literal of the field type. A composed
+    /// field's `default` was checked where it is written.
     fn field_type(
         &self,
         owner: usize,
         kind: &str,
         start: usize,
         child: &Child,
+        composed: Option<Expr>,
         record: Option<&str>,
     ) -> Result<Expr> {
         let default = child.args.first();
+        let defaulted = default.is_some() || composed.is_some();
         let at = (start, start + kind.len());
         // `Post.Id | Video.Id` was declared as the union `Comment.target`.
         let union = record.map(|record| format!("{record}.{}", child.name));
@@ -632,7 +659,7 @@ impl Compiler<'_, '_> {
                     .check_constant(self.module, Some(plain), &arg.value)?;
                 arg.value.clone()
             }
-            None => expr(E::Null),
+            None => composed.unwrap_or_else(|| expr(E::Null)),
         };
         let refinement = match rule_id(&resolved) {
             // An inline field rule is named `Struct.field`, never its rule ID.
@@ -679,6 +706,10 @@ impl Compiler<'_, '_> {
         if covered && declared.is_some_and(|d| d.optional.iter().any(|n| n == "hidden")) {
             fields.push(("hidden".into(), expr(E::Bool(true))));
         }
+        // `= null` is a default too, which `default` alone cannot say.
+        if declared.is_some_and(|d| d.members.iter().any(|(n, _)| n == HAS_DEFAULT)) {
+            fields.push((HAS_DEFAULT.into(), expr(E::Bool(defaulted))));
+        }
         let options: Vec<_> = child.modifiers.iter().filter(|m| m.option()).collect();
         if let Some(relation) = self.relation(owner, &resolved, record, &options, at)? {
             fields.push(("relation".into(), relation));
@@ -713,6 +744,7 @@ impl Compiler<'_, '_> {
         for flag in child.modifiers.iter().filter(|m| !m.option()) {
             let at = (flag.start, flag.end);
             let known = flag.name != "hidden"
+                && flag.name != HAS_DEFAULT
                 && declared.is_some_and(|d| {
                     d.optional.contains(&flag.name)
                         && d.members
@@ -849,6 +881,7 @@ impl Compiler<'_, '_> {
             model: None,
             receiver_model: None,
             self_checks: vec![],
+            catching: false,
             result_model: None,
             live: 0,
             body: Body {

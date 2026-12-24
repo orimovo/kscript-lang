@@ -518,6 +518,22 @@ An add-on without a body is refused where it is used, never dropped in silence. 
 
 An exposed model cannot compose an unexposed one with `with [...]`. ⚠️ An exposed model or a struct that declares the same fields itself, or derives them with `from`, still accepts an unexposed model's value and sends those fields: types are matched by shape, and the written fields are the author's decision to publish them.
 
+## Records given to a model library
+
+A verb that takes [`Self`](language.md#query-fields) gets a record the compiler checked: the model's fields and nothing else, relations removed, hidden values still covered, every rule passed. The library's code does not run for a record that fails.
+
+| Input | Guard |
+| --- | --- |
+| JSON or a `map` given whole to `add` | Extra keys are dropped and a `private` key is `KS_PRIVATE`. ⚠️ Every public field is taken, so a sender can set `role`. Name the fields, or check the data as a struct of the public ones first |
+| JSON or a `map` given to `where` or `update` (`Self.Partial`) | Refused while compiling: the sender would choose the columns |
+| Another struct's value given to `Self.Partial` | A field that is `private` or `private set` in the model is `KS_PRIVATE` while compiling, also in the file that declares it: that struct may hold data |
+| ⚠️ Fields by name, `Note->add(id: 1, balance: 3)` | Not guarded: any file can set the model's `private` and `private set` fields this way, as in 0.16.0. The record forms refuse it. Closing it breaks calls that work today, so it needs a decision |
+| `catch Type` | `err` names declared fields and types, never a value |
+| A path such as `.books.notes` | Written in the source, so input cannot choose what is loaded |
+| A change that names one side of a rule | ⚠️ Not checked against the stored row |
+
+Regressions: [`tests/model_records.rs`](../tests/model_records.rs) and [`tests/model_paths.rs`](../tests/model_paths.rs).
+
 ## Declared errors: the payload is checked at the handler
 
 `catch Name as e` for an `error Name { ... }` checks the caught failure against the declaration before it types `e`, so a map that only claims `type: "Name"` (built apart from a throw, decoded from JSON or thrown by another module with the same name) cannot give a handler a field of the wrong type. A mismatch is fatal (`KS_TYPE` or `KS_FIELD`) and no handler runs. A bare `throw` in that handler rethrows the checked copy, so undeclared keys of a forged map do not reach an outer untyped `catch`. A private error is not nameable from another module. A tagged enum in a payload is rejected unless it was constructed or decoded, and a payload never appears in a diagnostic. Do not use an error's payload as proof of identity: the `type` is only a name.
