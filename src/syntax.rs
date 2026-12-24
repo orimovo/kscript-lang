@@ -3649,6 +3649,7 @@ impl<'a> Parser<'a> {
                     item = rest.to_owned();
                     wrap += 1;
                 }
+                error["certain"] = json!(true);
                 error["fix"] = json!(format!(
                     "{}{item}{}",
                     "list<".repeat(wrap),

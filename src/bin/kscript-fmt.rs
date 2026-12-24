@@ -1,4 +1,6 @@
 //! Standalone source formatter. Use the compiler's grammar without loading modules.
+#[path = "../in_place.rs"]
+mod in_place;
 #[path = "../json.rs"]
 #[allow(dead_code)]
 mod json;
@@ -9,12 +11,14 @@ mod maps;
 #[allow(dead_code)]
 mod syntax;
 
-use crate::json::json;
+use crate::{
+    in_place::{installed, is_link, named_link, read, write},
+    json::json,
+};
 use serde_json::Value;
 use std::{
     collections::BTreeSet,
     env, fs,
-    io::{Read, Write},
     path::{Path, PathBuf},
     process::ExitCode,
 };
@@ -24,7 +28,6 @@ type Result<T> = std::result::Result<T, Value>;
 const FILES: usize = 10_000;
 const DEPTH: usize = 64;
 const NAMES: usize = 4096;
-const SOURCE: u64 = 4 * 1024 * 1024;
 const MANIFEST: &str = "kscript.json";
 
 #[derive(Clone, Copy, PartialEq)]
@@ -47,67 +50,6 @@ fn at(mut error: Value, path: &Path) -> Value {
     error
 }
 
-fn is_link(meta: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if meta.file_attributes() & 0x400 != 0 {
-            return true;
-        }
-    }
-    meta.is_symlink()
-}
-
-/// The text of one file. Its name must not be a link, so nothing outside the
-/// folder that was given is read or replaced.
-fn read(path: &Path) -> Result<(String, fs::Metadata)> {
-    let unreadable = || failure("KS_INPUT", "Cannot read UTF-8 source");
-    let meta = path.symlink_metadata().map_err(|_| unreadable())?;
-    if is_link(&meta) || named_link(path) {
-        return Err(failure(
-            "KS_INPUT",
-            "This is a link. Name the file that it leads to.",
-        ));
-    }
-    if !meta.is_file() {
-        return Err(unreadable());
-    }
-    if meta.len() > SOURCE {
-        return Err(failure("KS_LIMIT", "A source file has at most 4 MiB"));
-    }
-    let file = fs::File::open(path).map_err(|_| unreadable())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let open = file.metadata().map_err(|_| unreadable())?;
-        if (open.dev(), open.ino()) != (meta.dev(), meta.ino()) {
-            return Err(changed());
-        }
-    }
-    let mut text = String::new();
-    file.take(SOURCE + 1)
-        .read_to_string(&mut text)
-        .map_err(|_| unreadable())?;
-    if text.len() as u64 > SOURCE {
-        return Err(failure("KS_LIMIT", "A source file has at most 4 MiB"));
-    }
-    Ok((text, meta))
-}
-
-fn changed() -> Value {
-    failure(
-        "KS_IO",
-        "The file changed while it was formatted. It was left as it is.",
-    )
-}
-
-/// A link that was named must say so, also when it leads to a folder and was
-/// written with a slash behind it.
-fn named_link(path: &Path) -> bool {
-    let plain: PathBuf = path.components().collect();
-    plain.symlink_metadata().is_ok_and(|meta| is_link(&meta))
-}
-
 /// A file that ends every line with `\r\n`, as a checkout on Windows does,
 /// keeps that. In any other the text inside a block keeps its own.
 fn own_endings(before: &str, after: String) -> String {
@@ -116,42 +58,6 @@ fn own_endings(before: &str, after: String) -> String {
         return after;
     }
     after.replace("\r\n", "\n").replace('\n', "\r\n")
-}
-
-/// Replaces a file in one step, so a reader sees the old text or the new one.
-fn write(path: &Path, before: &str, after: &str, meta: &fs::Metadata) -> Result<()> {
-    let refused = || {
-        failure(
-            "KS_IO",
-            "Cannot write the file. Check the rights on it and its folder.",
-        )
-    };
-    if meta.permissions().readonly() {
-        return Err(refused());
-    }
-    let name = path.file_name().ok_or_else(refused)?.to_string_lossy();
-    let beside = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    // Until it has the rights of the old file, only its owner reads it.
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(&beside).map_err(|_| refused())?;
-    let done = (|| {
-        file.write_all(after.as_bytes()).map_err(|_| refused())?;
-        file.set_permissions(meta.permissions())
-            .map_err(|_| refused())?;
-        file.sync_all().map_err(|_| refused())?;
-        drop(file);
-        if read(path)?.0 != before {
-            return Err(changed());
-        }
-        fs::rename(&beside, path).map_err(|_| refused())
-    })();
-    if done.is_err() {
-        let _ = fs::remove_file(&beside);
-    }
-    done
 }
 
 /// The current folder has an empty path, which no call of the system takes.
@@ -192,29 +98,11 @@ impl Files {
         Ok(())
     }
 
-    /// Notes the libraries that `kscript lib add` installed for this project.
-    /// It pins those. One that is named by its path alone is the project's own.
-    fn installed(&mut self, folder: &Path) {
-        let mut text = String::new();
-        let manifest = fs::File::open(folder.join(MANIFEST))
-            .and_then(|file| file.take(64 * 1024).read_to_string(&mut text))
-            .ok()
-            .and_then(|_| serde_json::from_str::<Value>(&text).ok())
-            .unwrap_or_default();
-        for field in ["dependencies", "devDependencies"] {
-            for (_, package) in manifest[field].as_object().into_iter().flatten() {
-                if let (Some(path), Some(_)) = (package["path"].as_str(), package.get("pin")) {
-                    self.installed.extend(folder.join(path).canonicalize());
-                }
-            }
-        }
-    }
-
     /// The installed libraries of every project that a named path is in.
     fn around(&mut self, path: &Path) {
         let real = or_here(path).canonicalize().unwrap_or_default();
         for folder in real.ancestors().skip(1).take(DEPTH) {
-            self.installed(folder);
+            self.installed.extend(installed(folder));
         }
     }
 
@@ -230,7 +118,7 @@ impl Files {
         if depth > DEPTH {
             return Err(Self::limit(folder));
         }
-        self.installed(folder);
+        self.installed.extend(installed(folder));
         let unreadable = |_| at(failure("KS_INPUT", "Cannot read this folder"), folder);
         let mut names = vec![];
         for entry in fs::read_dir(or_here(folder)).map_err(unreadable)? {

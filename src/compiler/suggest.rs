@@ -34,6 +34,23 @@ const WORDS: &[(&str, &str)] = &[
     ("uppercase", "upper"),
 ];
 
+/// Those of `WORDS` that mean just the same, so that a tool can write them.
+const SAME: &[&str] = &[
+    "append",
+    "count",
+    "includes",
+    "len",
+    "length",
+    "lowercase",
+    "size",
+    "str",
+    "string",
+    "strip",
+    "toLowerCase",
+    "toUpperCase",
+    "uppercase",
+];
+
 // Source is untrusted and a name can be long.
 pub(super) const LONGEST: usize = 64;
 
@@ -43,6 +60,26 @@ fn word(name: &str, has: impl Fn(&str) -> bool) -> Option<&'static str> {
 }
 
 impl Compiler<'_, '_> {
+    #[cold]
+    pub(super) fn unknown_name(&self, name: &str) -> Value {
+        let text = format!("Unknown name {name}");
+        let near = |known: &&String| {
+            !known.contains(['#', '@', '.']) && near_miss(name.as_bytes(), known.as_bytes())
+        };
+        let known = self.scopes.iter().flat_map(|scope| scope.keys());
+        let near = known.filter(near).min().filter(|_| name.len() <= LONGEST);
+        let Some(near) = near else {
+            return err("KS_NAME", self.at, &text);
+        };
+        let text = format!("{text}. Did you mean {near}?");
+        let mut error = err("KS_NAME", self.at, &text);
+        // The place can be the statement around the name.
+        if self.at.1 - self.at.0 == name.len() {
+            error["fix"] = json!(near);
+        }
+        error
+    }
+
     /// `value->name(..)` where the type has no such built-in.
     pub(super) fn unknown_method(&self, call: &Expr, t: &str, base: &str) -> Value {
         let E::Method(target, name, args, at) = &call.kind else {
@@ -113,6 +150,7 @@ impl Compiler<'_, '_> {
         error["suggestion"] = json!(suggestion);
         if exact {
             error["fix"] = json!(better);
+            error["certain"] = json!(own || SAME.contains(&name.as_str()));
         }
         error
     }
@@ -176,6 +214,7 @@ impl Compiler<'_, '_> {
                 error["suggestion"] = json!(call);
                 if let Some(fix) = fix {
                     error["fix"] = json!(fix);
+                    error["certain"] = json!(SAME.contains(&name));
                 }
                 error
             }

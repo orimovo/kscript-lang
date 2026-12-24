@@ -45,7 +45,7 @@ main.kscript:9  price  return n * 500
 1500
 ```
 
-It runs the file and stands at the first statement. The script's own words and the rights follow the file, as in `kscript run main.kscript --count 3 --read data`.
+It runs the file and stands at the first statement. The script's own words and the rights follow the file, as in `kscript run main.kscript notes.txt --read data`.
 
 | Type | Short | It does |
 | --- | --- | --- |

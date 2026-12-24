@@ -97,7 +97,7 @@ Full parity with the C# server remains open. Field names, enum members, exported
 
 ### Inspect a paused VM
 
-Start `kscript debug --env dev` over stdio and launch an absolute `.kscript` path from a trusted client. The [debug adapter tests](../tests/debug.rs) cover stepping through imported functions, one-based UTF-16 stack positions and expandable list and map values. Request up to 128 variables per page. Up to 4,096 collection handles are valid per stop and expire on resume. Breakpoints can target only files in the loaded program. `evaluate` answers [expressions that only read](debugging.md#ask-while-paused). Rights come from the [command line](debugging.md#use-another-debugger-client) and never from a request.
+Start `kscript debug --env dev` over stdio and launch an absolute `.kscript` path from a trusted client. The [debug adapter tests](../tests/debug.rs) cover stepping through imported functions, one-based UTF-16 stack positions and expandable list and map values. Request up to 128 variables per page. Up to 4,096 collection handles are valid per stop and expire on resume. Breakpoints can target only files in the loaded program. `evaluate` answers [expressions that only read](debugging.md#ask-while-paused). Rights come from the [command line](debugging.md#use-another-editor) and never from a request.
 
 ## First five minutes
 

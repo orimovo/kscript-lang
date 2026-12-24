@@ -242,16 +242,20 @@ pub(super) fn suggested(modules: &[Module], mut e: Value) -> Value {
         .get(at("start")..at("end"))
         .unwrap_or_default();
     let (name, _) = written.split_once('.').unwrap_or((written, ""));
-    let bundle = module.imports.iter().find(|(alias, owner)| {
+    let mut bundles = module.imports.iter().filter(|(alias, owner)| {
         !alias.contains(['#', '.']) && modules[**owner].member(name).is_some()
     });
-    if let Some((alias, _)) = bundle.filter(|_| !module.imports.contains_key(name)) {
+    if let Some((alias, _)) = bundles
+        .next()
+        .filter(|_| !module.imports.contains_key(name))
+    {
         let fix = format!("{alias}.{written}");
         e["suggestion"] = json!(format!("{alias}.{name}"));
         e["help"] = json!(format!(
             "{name} is a member of {alias}. Write {alias}.{name}."
         ));
         e["fix"] = json!(fix);
+        e["certain"] = json!(bundles.next().is_none());
     }
     e
 }

@@ -263,50 +263,13 @@ impl Analysis<'_> {
         {
             return None;
         }
-        // A renamed or misspelt name: apply the `fix` text.
-        if let Some("KS_RENAMED" | "KS_FIELD" | "KS_METHOD" | "KS_CALL") = issue["code"].as_str() {
-            let fix = issue["fix"].as_str()?;
-            return Some(
-                json!({"name":fix,"kind":"quickfix","range":self.range(&(start..end)),"newText":fix}),
-            );
-        }
-        // `KS_MATCH`: add an arm for each variant the match leaves out.
-        if issue["code"] != "KS_MATCH" {
-            return None;
-        }
-        let arms = issue["arms"].as_array()?;
-        let arms: Vec<_> = arms.iter().filter_map(Value::as_str).collect();
-        if arms.is_empty() {
-            return None;
-        }
-        // A `rule match` line refuses until its fields are written.
-        let result = issue["result"].as_str().unwrap_or("null");
-        let line = self.source[..start].rfind('\n').map_or(0, |i| i + 1);
-        let before = &self.source[line..start];
-        let (at, text) = if before.trim().is_empty() {
-            // The brace has its own line: one arm a line above it.
-            let eol = if self.source[..line].ends_with("\r\n") {
-                "\r\n"
-            } else {
-                "\n"
-            };
-            let text: String = arms
-                .iter()
-                .map(|arm| format!("{before}    {arm} => {result}{eol}"))
-                .collect();
-            (line, text)
-        } else {
-            let head = self.source[..start].trim_end();
-            let sep = if head.ends_with(',') { " " } else { ", " };
-            let text: Vec<_> = arms
-                .iter()
-                .map(|arm| format!("{arm} => {result}"))
-                .collect();
-            (head.len(), format!("{sep}{}", text.join(", ")))
+        let edit = crate::fixes::edit(self.source, issue)?;
+        let name = match issue["code"].as_str() {
+            Some("KS_MATCH") => "Add the missing match arms",
+            _ => &*edit.text,
         };
-        Some(
-            json!({"name":"Add the missing match arms","kind":"quickfix","range":self.range(&(at..at)),"newText":text}),
-        )
+        let range = self.range(&(edit.start..edit.end));
+        Some(json!({"name":name,"kind":"quickfix","range":range,"newText":edit.text}))
     }
 
     fn actions(&self, uri: &str, params: &Value) -> Option<Value> {

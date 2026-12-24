@@ -2477,6 +2477,7 @@ impl<'a> Graph<'a> {
                 Some((old.start, old.start + "app".len())),
             );
             e["fix"] = json!("bootstrap");
+            e["certain"] = json!(true);
             return Err(e);
         }
         let Some(pos) = stmts.iter().position(is_app) else {

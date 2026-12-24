@@ -39,6 +39,7 @@ mod embedded;
 mod entry;
 #[cfg(feature = "host")]
 mod files;
+mod fixes;
 mod form;
 mod frontend;
 mod gc;
@@ -51,6 +52,8 @@ mod image;
 #[cfg(feature = "fast-build")]
 mod image_codec;
 // Plan step 11 prototype. No build can read or write one yet.
+#[cfg(feature = "lsp")]
+mod in_place;
 #[cfg(test)]
 mod ir;
 #[cfg(feature = "host")]
@@ -62,6 +65,8 @@ mod lsp;
 mod make;
 mod maps;
 mod memory;
+#[cfg(feature = "lsp")]
+mod mend;
 mod migrate;
 mod modules;
 mod naming;
@@ -1357,13 +1362,41 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             runtime::Printing::Live
         });
     }
-    let data = command(
-        &args,
-        environment,
-        script && !json_mode || human,
-        #[cfg(all(feature = "host", feature = "ide"))]
-        lifecycle,
-    )?;
+    let mut fix = false;
+    if args.first().is_some_and(|action| action == "check") {
+        let count = args.len();
+        args.retain(|flag| flag != "--fix");
+        fix = args.len() < count;
+    }
+    if fix && !implicit && environment == "prod" {
+        return Err(diagnostic(
+            "KS_TOOL_ENVIRONMENT",
+            "Fix mistakes with --env dev, before the program is released.",
+        ));
+    }
+    #[allow(unused_mut)] // Without tools there is nothing to take.
+    let mut run = || {
+        command(
+            &args,
+            environment,
+            script && !json_mode || human,
+            #[cfg(all(feature = "host", feature = "ide"))]
+            lifecycle.take(),
+        )
+    };
+    #[cfg(feature = "lsp")]
+    let data = match args.get(1) {
+        Some(file) if fix => mend::run(Path::new(file), &mut run),
+        _ => run(),
+    }?;
+    #[cfg(not(feature = "lsp"))]
+    let data = match fix {
+        true => Err(diagnostic(
+            "KS_FIX_UNAVAILABLE",
+            "Fix mistakes with the developer CLI. This one lists them.",
+        )),
+        false => run(),
+    }?;
     if let Value::String(output) = &data {
         // With nothing to add it does not wait for whoever reads the rest.
         if !output.is_empty() && !runtime::stuck() {
@@ -1444,10 +1477,14 @@ fn script_words(mut args: Vec<String>) -> std::result::Result<Vec<String>, words
 /// The document of a failure, with everything else that is wrong.
 fn report(first: Value) -> Value {
     let (mut mistakes, more) = modules::mistakes::split(first);
+    let fixed = mistakes[0].as_object_mut().and_then(|e| e.remove("fixed"));
     mistakes.iter_mut().for_each(codes::enrich);
     let mut report = json!({"schemaVersion":1,"diagnostics":mistakes});
     if !more.is_null() {
         report["more"] = more;
+    }
+    if let Some(fixed) = fixed {
+        report["fixed"] = fixed;
     }
     report
 }

@@ -2973,7 +2973,7 @@ impl Compiler<'_, '_> {
             .rev()
             .find_map(|scope| scope.get(name))
             .cloned()
-            .ok_or_else(|| err("KS_NAME", self.at, &format!("Unknown name {name}")))
+            .ok_or_else(|| self.unknown_name(name))
     }
     fn cast(&mut self, actual: &str, expected: &str, value: Option<&Expr>) -> Result<()> {
         self.cast_argument(actual, expected, value, false)
@@ -4971,17 +4971,12 @@ impl Compiler<'_, '_> {
                 if let Some(id) = rule_id(&t)
                     && self.cx.program.rules[id].base == "map"
                 {
-                    let mut kind = self.cx.program.rules[id]
-                        .fields
-                        .get(name)
-                        .cloned()
-                        .ok_or_else(|| {
-                            err(
-                                "KS_FIELD",
-                                (*at, at + name.len()),
-                                "Unknown interface field",
-                            )
-                        })?;
+                    let rule = &self.cx.program.rules[id];
+                    let mut kind = rule.fields.get(name).cloned().ok_or_else(|| {
+                        let own = |field: &&String| rule.private(field) != Some(true);
+                        let fields = rule.fields.keys().filter(own);
+                        literals::unknown_field((*at, at + name.len()), name, fields)
+                    })?;
                     if *optional && t.ends_with('?') && !kind.ends_with('?') {
                         kind.push('?');
                     }

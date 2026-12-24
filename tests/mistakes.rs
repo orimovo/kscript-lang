@@ -431,3 +431,172 @@ fn mistakes_with_bytes_are_listed_together() {
         ],
     );
 }
+
+/// Each edit of a mistake as `from -> to`, and whether it is certain.
+fn edits(source: &str) -> Vec<(String, String, bool)> {
+    let report = Project::new(&[("main.kscript", source)]).json(&["check", "main.kscript"]);
+    let all = report["diagnostics"].as_array().unwrap();
+    all.iter()
+        .filter(|mistake| mistake["edits"].is_array())
+        .map(|mistake| {
+            let edit = &mistake["edits"][0];
+            let at = |key: &str| edit[key].as_u64().unwrap() as usize;
+            (
+                source[at("start")..at("end")].to_owned(),
+                edit["text"].as_str().unwrap().to_owned(),
+                mistake["certain"].as_bool().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_mistake_carries_the_edit_that_puts_it_right() {
+    let edit = |from: &str, to: &str, certain| (from.to_owned(), to.to_owned(), certain);
+    let user =
+        "struct User { name: string, tags: list<int> }\nlet user = User(name: \"é\", tags: [1])\n";
+    let source = format!(
+        "{user}echo user.nam\necho user.name->toUpperCase()\necho user.tags->size()\necho usr\necho user.tags->sort()\necho len(user.name)\necho \"a\"->tirm()\necho nothing\n"
+    );
+    assert_eq!(
+        edits(&source),
+        [
+            edit("nam", "name", false),
+            edit("toUpperCase", "upper", true),
+            edit("->size()", ".length", true),
+            edit("usr", "user", false),
+            edit("sort", "sortBy", false),
+            edit("len(user.name)", "user.name.length", true),
+            edit("tirm", "trim", false),
+        ]
+    );
+    assert_eq!(
+        edits("fn f(all: int[]) { echo all }\n"),
+        [edit("int[]", "list<int>", true)]
+    );
+    // An arm that was left out has no value yet, so it is not certain.
+    let open =
+        "enum State { On, Off }\nlet state = State.On\necho match state {\n    State.On => 1\n}\n";
+    let found = edits(open);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(!found[0].2 && found[0].1.contains("Off"), "{found:?}");
+}
+
+#[cfg(feature = "lsp")]
+mod fix {
+    use super::*;
+
+    impl Project {
+        fn text(&self, file: &str) -> String {
+            fs::read_to_string(self.0.join(file)).unwrap()
+        }
+
+        fn fix(&self, args: &[&str]) -> (Option<i32>, Value) {
+            let out = self.run(&[&["check"], args, &["--fix", "--json"]].concat());
+            let report = serde_json::from_slice(&out.stdout);
+            (
+                out.status.code(),
+                report.unwrap_or_else(|_| panic!("{out:?}")),
+            )
+        }
+    }
+
+    #[test]
+    fn what_is_certain_is_written_and_the_rest_is_reported() {
+        let project = Project::new(&[
+            (
+                "main.kscript",
+                "import \"./lib/a.kscript\" as a\r\nstruct U { tags: int[] }\r\nlet e = \"é\"\r\necho U(tags: [1]).tags->len() + len(e)\r\necho a.size([1])\r\n",
+            ),
+            (
+                "lib/a.kscript",
+                "export fn size(all: list<int>): int {\n    return all->size()\n}\n",
+            ),
+        ]);
+        let (status, report) = project.fix(&["main.kscript"]);
+        assert_eq!(status, Some(0), "{report}");
+        // The type hid the calls, which a second round finds.
+        assert_eq!(report["result"]["fixed"].as_array().unwrap().len(), 4);
+        assert_eq!(
+            project.text("main.kscript"),
+            "import \"./lib/a.kscript\" as a\r\nstruct U { tags: list<int> }\r\nlet e = \"é\"\r\necho U(tags: [1]).tags.length + e.length\r\necho a.size([1])\r\n"
+        );
+        assert!(project.text("lib/a.kscript").contains("all.length"));
+        assert!(project.check("main.kscript").is_empty());
+        // Nothing is left to do.
+        let (status, report) = project.fix(&["main.kscript"]);
+        assert_eq!((status, &report["result"]["fixed"]), (Some(0), &json!([])));
+
+        let source = "let total = 1\necho totl\necho \"a\"->tirm()\necho \"a\"->uppercase()\n";
+        let project = Project::new(&[("main.kscript", source)]);
+        let (status, report) = project.fix(&["main.kscript"]);
+        assert_eq!(status, Some(3));
+        assert_eq!(report["fixed"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            listed(&report)
+                .into_iter()
+                .map(|(_, line, code)| (line, code))
+                .collect::<Vec<_>>(),
+            [(2, "KS_NAME".to_owned()), (3, "KS_METHOD".to_owned())]
+        );
+        assert_eq!(
+            project.text("main.kscript"),
+            source.replace("uppercase", "upper")
+        );
+    }
+
+    #[test]
+    fn only_files_of_the_project_are_changed() {
+        let bad = "export fn f(all: int[]): int { return 1 }\n";
+        let project = Project::new(&[
+            (
+                "app/kscript.json",
+                "{\"name\":\"me/app\",\"version\":\"0.1.0\",\"main\":\"main.kscript\"}",
+            ),
+            (
+                "app/main.kscript",
+                "import \"../shared.kscript\" as s\necho s.f([1])\n",
+            ),
+            ("shared.kscript", bad),
+        ]);
+        let (status, report) = project.fix(&["app/main.kscript"]);
+        assert_eq!(status, Some(3), "{report}");
+        assert_eq!(project.text("shared.kscript"), bad);
+        // Released code is not changed.
+        let project = Project::new(&[("main.kscript", bad)]);
+        let (status, report) = project.fix(&["main.kscript", "--env", "prod"]);
+        assert_eq!(status, Some(3));
+        assert_eq!(report["diagnostics"][0]["code"], "KS_TOOL_ENVIRONMENT");
+        assert_eq!(project.text("main.kscript"), bad);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_and_a_locked_file_are_left_as_they_are() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let bad = "echo \"a\"->uppercase()\n";
+        let project = Project::new(&[("real/other.kscript", bad), ("main.kscript", bad)]);
+        fs::set_permissions(
+            project.0.join("main.kscript"),
+            fs::Permissions::from_mode(0o444),
+        )
+        .unwrap();
+        assert_eq!(project.fix(&["main.kscript"]).0, Some(3));
+        assert_eq!(project.text("main.kscript"), bad);
+        symlink("real/other.kscript", project.0.join("link.kscript")).unwrap();
+        // The program is the file that the link leads to.
+        project.fix(&["link.kscript"]);
+        assert!(project.0.join("link.kscript").is_symlink());
+    }
+}
+
+#[cfg(not(feature = "lsp"))]
+#[test]
+fn the_small_command_leaves_the_source_alone() {
+    let source = "echo \"a\"->uppercase()\n";
+    let project = Project::new(&[("main.kscript", source)]);
+    let report = project.json(&["check", "main.kscript", "--fix"]);
+    assert_eq!(report["diagnostics"][0]["code"], "KS_FIX_UNAVAILABLE");
+    let left = fs::read_to_string(project.0.join("main.kscript")).unwrap();
+    assert_eq!(left, source);
+}

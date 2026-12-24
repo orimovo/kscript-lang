@@ -16,10 +16,29 @@ pub fn clean(s: &str) -> String {
 
 /// One mistake in full, or several as a list.
 pub fn diagnostics(report: &Value) {
+    eprint!("{}", fixed(report));
     match report["diagnostics"].as_array().map(Vec::as_slice) {
         Some([error]) if report["more"].is_null() => eprint!("{}", crate::codes::render(error)),
         _ => eprint!("{}", mistakes(report)),
     }
+}
+
+/// What `kscript check --fix` changed, a line each.
+fn fixed(report: &Value) -> String {
+    let text = |fix: &Value, key: &str| clean(fix[key].as_str().unwrap_or_default());
+    let mut out = String::new();
+    for fix in report["fixed"].as_array().into_iter().flatten() {
+        let file = clean(&crate::codes::shorten(&text(fix, "file")));
+        let at = |key: &str| fix["span"][key].as_u64().unwrap_or_default();
+        out += &format!(
+            "Fixed  {file}:{}:{}  {} -> {}\n",
+            at("line"),
+            at("column"),
+            text(fix, "from"),
+            text(fix, "to")
+        );
+    }
+    out
 }
 
 /// Mistakes by file and line, a line each, with a count. One without a place,
@@ -89,6 +108,7 @@ pub fn result(args: &[String], value: &Value, human: bool) {
             crate::make::display(value)
         }
         "check" => {
+            print!("{}", fixed(value));
             for warning in value["diagnostics"].as_array().into_iter().flatten() {
                 let text = |key: &str| warning[key].as_str().map(clean).unwrap_or_default();
                 let at = warning["start"].as_u64().unwrap_or_default();
