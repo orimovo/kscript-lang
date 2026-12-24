@@ -6,6 +6,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeSet,
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -62,38 +63,72 @@ fn end(text: &str) -> &str {
     }
 }
 
-fn discover(path: &Path, depth: usize, budget: &mut usize, files: &mut Vec<PathBuf>) -> Result<()> {
-    let invalid = |_| json!({"code":"KS_TEST_PATH","file":path});
-    *budget = budget
-        .checked_sub(1)
-        .ok_or_else(|| json!({"code":"KS_TEST_LIMIT"}))?;
-    if depth > 32 || files.len() >= 4096 {
-        return Err(json!({"code":"KS_TEST_LIMIT"}));
-    }
-    let meta = path.symlink_metadata().map_err(invalid)?;
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if meta.file_attributes() & 0x400 != 0 {
-            return Ok(());
+/// Walks the folders of a project. A package it declares has its own tests, so
+/// they are left out unless the walk starts in that package.
+#[derive(Default)]
+struct Discovery {
+    files: Vec<PathBuf>,
+    entries: usize,
+    packages: BTreeSet<PathBuf>,
+}
+
+impl Discovery {
+    fn of(path: &Path) -> Result<Vec<PathBuf>> {
+        let mut found = Self::default();
+        // The links in the path a person gives are followed. No other is.
+        let real = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+        let from = if real.is_dir() {
+            Some(real.as_path())
+        } else {
+            real.parent()
+        };
+        if let Some(from) = from
+            && let Some(root) = modules::project_root(from)?
+        {
+            found.packages.extend(modules::package_folders(root));
         }
+        found.walk(path, &real, 0)?;
+        found.files.sort();
+        Ok(found.files)
     }
-    if meta.is_dir() {
-        for item in fs::read_dir(path).map_err(invalid)? {
-            let entry = item.map_err(invalid)?;
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if !name.starts_with('.') && !matches!(name.as_ref(), "target" | "node_modules") {
-                discover(&entry.path(), depth + 1, budget, files)?;
+
+    fn walk(&mut self, path: &Path, real: &Path, depth: usize) -> Result<()> {
+        let invalid = |_| json!({"code":"KS_TEST_PATH","file":path});
+        self.entries += 1;
+        if self.entries > 100_000 || depth > 32 || self.files.len() >= 4096 {
+            return Err(json!({"code":"KS_TEST_LIMIT"}));
+        }
+        let meta = path.symlink_metadata().map_err(invalid)?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if meta.file_attributes() & 0x400 != 0 {
+                return Ok(());
             }
         }
-    } else if meta.is_file()
-        && (modules::is_test_source(path)
-            || path.extension().is_some_and(|e| e == "kscript") && has_examples(path))
-    {
-        files.push(path.to_owned());
+        if meta.is_dir() {
+            if depth > 0 && self.packages.contains(real) {
+                return Ok(());
+            }
+            if depth > 0 && modules::has_manifest(path)? {
+                self.packages.extend(modules::package_folders(real));
+            }
+            for item in fs::read_dir(path).map_err(invalid)? {
+                let entry = item.map_err(invalid)?;
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if !name.starts_with('.') && !matches!(name.as_ref(), "target" | "node_modules") {
+                    self.walk(&entry.path(), &real.join(entry.file_name()), depth + 1)?;
+                }
+            }
+        } else if meta.is_file()
+            && (modules::is_test_source(path)
+                || path.extension().is_some_and(|e| e == "kscript") && has_examples(path))
+        {
+            self.files.push(path.to_owned());
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 fn has_examples(path: &Path) -> bool {
@@ -254,9 +289,7 @@ pub(crate) fn run(
     path: &Path,
     filter: Option<&str>,
 ) -> Result<std::process::ExitCode> {
-    let mut files = Vec::new();
-    discover(path, 0, &mut 100_000, &mut files)?;
-    files.sort();
+    let files = Discovery::of(path)?;
     if files.is_empty() {
         return Err(json!({"code":"KS_TEST_EMPTY","file":path}));
     }

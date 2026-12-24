@@ -462,7 +462,7 @@ pub(crate) fn run(args: &[String], dev: bool, json_mode: bool, human: bool) -> R
     } else {
         compiler::compile(&graph)?;
     }
-    let root = graph[0].path.parent().ok_or_else(conflict)?;
+    let root = &graph[0].project.root;
     let block = section(&relative(root, &graph[0].path)?);
     if option == "--print" {
         if json_mode {

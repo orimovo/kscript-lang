@@ -166,9 +166,7 @@ fn usage() -> Value {
 #[cfg(feature = "host")]
 fn web_entry(modules: &[modules::Module]) -> bool {
     let entry = &modules[0];
-    let Some(root) = entry.path.parent() else {
-        return false;
-    };
+    let root = &entry.project.root;
     let main = fs::read(root.join("kscript.json"))
         .ok()
         .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())

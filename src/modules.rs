@@ -22,9 +22,30 @@ mod named;
 #[cfg(feature = "host")]
 use grants::Grants;
 
+/// The project a program belongs to. Its locks are beside its kscript.json.
+#[derive(Debug, Default)]
+pub(crate) struct Project {
+    pub(crate) root: PathBuf,
+    /// `main` of the manifest.
+    main: Option<String>,
+    /// The packages that only development may load.
+    dev: Vec<String>,
+}
+
+impl Project {
+    /// The main program as a path from the root: `main` of the manifest, else
+    /// main.kscript, as `kscript run` without a file chooses it.
+    fn main(&self) -> Option<&str> {
+        const MAIN: &str = "main.kscript";
+        let found = || self.root.join(MAIN).symlink_metadata().is_ok();
+        self.main.as_deref().or_else(|| found().then_some(MAIN))
+    }
+}
+
 #[derive(Debug)]
 #[cfg_attr(feature = "lsp", derive(Clone))]
 pub struct Module {
+    pub(crate) project: Rc<Project>,
     pub path: PathBuf,
     #[cfg(feature = "lsp")]
     pub(crate) parts: Vec<(PathBuf, String)>,
@@ -39,6 +60,9 @@ pub struct Module {
     // The resolver placed this file in the application package itself, not
     // in a dependency. Never derived from a path or the lockfile.
     local: bool,
+    // The file is a package's. A library's own test reads its files without
+    // the application's rights, so those are neither local nor a package's.
+    package: bool,
     dev: bool,
     pub source: String,
     pub imports: BTreeMap<String, usize>,
@@ -547,7 +571,9 @@ pub(crate) fn memory_source(source: &str, test: bool) -> Result<Module> {
         listed: Vec::new(),
         part_starts: Vec::new(),
         manifest: None,
+        project: Rc::default(),
         local: true,
+        package: false,
         #[cfg(feature = "lsp")]
         pinned: false,
         dev: false,
@@ -692,7 +718,9 @@ fn catalogue_visit(
         #[cfg(feature = "lsp")]
         parts: part_texts,
         manifest: Some(Rc::new(manifest)),
+        project: Rc::default(),
         local: false,
+        package: true,
         #[cfg(feature = "lsp")]
         pinned: false,
         dev: false,
@@ -866,6 +894,7 @@ struct Package {
     name: Option<String>,
     root: PathBuf,
     entry: PathBuf,
+    main: Option<String>,
     dependencies: BTreeMap<String, Dependency>,
     dependency_roots: BTreeSet<PathBuf>,
     parts: Vec<PathBuf>,
@@ -1159,6 +1188,7 @@ impl Package {
             name: None,
             root,
             entry,
+            main: None,
             dependencies: BTreeMap::new(),
             dependency_roots: BTreeSet::new(),
             has_commands: false,
@@ -1238,6 +1268,7 @@ impl Package {
                 return Err(manifest_error());
             }
             let main = script_name(main).ok_or_else(manifest_error)?;
+            self.main = Some(main.to_owned());
             if cfg!(feature = "host") && self.entry.as_os_str().is_empty() {
                 self.entry = self.root.join(main);
             }
@@ -1571,6 +1602,10 @@ pub fn lib_get(root: &Path, omit: &[String]) -> Result<Value> {
 
 struct Graph<'a> {
     app: &'a Package,
+    project: Rc<Project>,
+    /// The library whose test or example this is. The program's relative
+    /// imports are that library's files, and stay inside it.
+    library: Option<PathBuf>,
     omit: Labels,
     dev: bool,
     partial: Option<Vec<Stmt>>,
@@ -1600,8 +1635,16 @@ impl<'a> Graph<'a> {
         if let Some(name) = &app.name {
             packages.insert(name.clone(), Rc::clone(app));
         }
+        let labelled = app.dependencies.iter().filter(|(_, dep)| dep.dev_only());
+        let project = Project {
+            root: app.root.clone(),
+            main: app.main.clone(),
+            dev: labelled.map(|(name, _)| name.clone()).collect(),
+        };
         Self {
             app,
+            project: Rc::new(project),
+            library: None,
             omit,
             dev,
             partial,
@@ -1628,6 +1671,10 @@ impl<'a> Graph<'a> {
     ) -> Result<usize> {
         if spec.starts_with("./") || spec.starts_with("../") {
             let path = resolve_path(package, from.parent().ok_or_else(denied)?, spec, false)?;
+            let library = self.library.as_ref();
+            if std::ptr::eq(package, self.app) && library.is_some_and(|l| !path.starts_with(l)) {
+                return Err(denied());
+            }
             return self.visit(package, path, depth);
         }
         let dependency = self.library(package, spec)?;
@@ -1825,7 +1872,9 @@ impl<'a> Graph<'a> {
             dev: self.dev,
             part_starts,
             manifest,
-            local: std::ptr::eq(package, self.app),
+            project: Rc::clone(&self.project),
+            local: std::ptr::eq(package, self.app) && (depth == 0 || self.library.is_none()),
+            package: !std::ptr::eq(package, self.app),
             #[cfg(feature = "lsp")]
             pinned: self.app.dependencies.values().any(|dep| {
                 dep.pin.is_some()
@@ -1909,7 +1958,10 @@ impl<'a> Graph<'a> {
         #[cfg(feature = "host")]
         if depth == 0 {
             self.app_parts(package, id, &path, &mut stmts, &mut imports, &mut targets)?;
-            self.folder_parts(package, &path, &mut imports, &mut targets)?;
+            // A library's test never loads the folders of the project around it.
+            if self.library.is_none() {
+                self.folder_parts(package, &path, &mut imports, &mut targets)?;
+            }
         }
         self.modules[id].stmts = stmts;
         self.modules[id].imports = imports;
@@ -1949,7 +2001,10 @@ impl<'a> Graph<'a> {
             .collect();
         names.sort();
         names.dedup();
-        if let Some(extra) = package.paths.keys().find(|k| !names.contains(k)) {
+        // Another program of the project need not use every folder.
+        let main = self.project.main();
+        let other = main.is_some_and(|main| package.root.join(main) != path);
+        if let Some(extra) = package.paths.keys().find(|k| !other && !names.contains(k)) {
             return Err(bad(&format!(
                 "paths names a folder that no imported library declares: {extra}"
             )));
@@ -1992,6 +2047,7 @@ impl<'a> Graph<'a> {
                     continue;
                 };
                 if kind.is_file()
+                    && full.join(&file) != path
                     && file.ends_with(".kscript")
                     && !file.ends_with(".test.kscript")
                     && local_path(&file)
@@ -2007,7 +2063,7 @@ impl<'a> Graph<'a> {
                 let spec = format!("./{dir}/{file}");
                 // A folder file may hold one top-level block, like a routes file.
                 self.part = true;
-                let target = self.import(package, path, &spec, 1);
+                let target = self.import(package, &package.root.join(MANIFEST), &spec, 1);
                 self.part = false;
                 let target = target?;
                 test_only(path, &self.modules[target].path)?;
@@ -2238,11 +2294,14 @@ pub fn load_with(path: &Path, partial: Option<Vec<Stmt>>, dev: bool) -> Result<V
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let root = dir.canonicalize().map_err(|_| input())?;
-    let entry = root.join(path.file_name().ok_or_else(input)?);
+    let dir = dir.canonicalize().map_err(|_| input())?;
+    let entry = dir.join(path.file_name().ok_or_else(input)?);
     entry.symlink_metadata().map_err(|_| input())?;
-    let app = Rc::new(Package::load(root, None, entry)?);
-    let mut graph = Graph::new(&app, app.selection(false)?, dev, partial);
+    let (app, library) = program_package(dir, entry)?;
+    let omit = app.selection(false)?;
+    let app = Rc::new(app);
+    let mut graph = Graph::new(&app, omit, dev, partial);
+    graph.library = library;
     graph.visit(&app, app.entry.clone(), 0)?;
     link_factories(&mut graph.modules)?;
     #[cfg(feature = "host")]
@@ -2263,84 +2322,81 @@ pub(crate) fn load_beside(sibling: &Path, source: &str) -> Result<Vec<Module>> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let root = dir.canonicalize().map_err(|_| input())?;
-    let entry = root.join(".example.test.kscript");
+    let dir = dir.canonicalize().map_err(|_| input())?;
+    let entry = dir.join(".example.test.kscript");
     let stmts = syntax::parse_source(source, true).map_err(|e| at(e, &entry, None))?;
-    let (app, omit, owner) = match example_environment(&root, &entry)? {
-        Some((app, omit, owner)) => (Rc::new(app), omit, Some(owner)),
-        None => {
-            let app = Rc::new(Package::load(root, None, entry)?);
-            let omit = app.selection(false)?;
-            (app, omit, None)
-        }
-    };
+    let (app, library) = program_package(dir, entry)?;
+    let omit = app.selection(false)?;
+    let app = Rc::new(app);
     let mut graph = Graph::new(&app, omit, true, Some(stmts));
+    graph.library = library;
     graph.text = Some(source.to_owned());
     graph.visit(&app, app.entry.clone(), 0)?;
-    // The project root is only where dependencies are found. Relative
-    // imports stay inside the package under test or a dependency package.
-    if let Some(owner) = owner {
-        let inside = |path: &Path| {
-            path.starts_with(&owner) || graph.packages.values().any(|p| path.starts_with(&p.root))
-        };
-        if !graph.modules.iter().all(|m| inside(&m.path)) {
-            return Err(denied());
-        }
-        // The example's relative imports are the library's files, not the
-        // consuming project's, so they never share the application's rights.
-        for module in graph.modules.iter_mut().skip(1) {
-            if module.path.starts_with(&owner) {
-                module.local = false;
-            }
-        }
-    }
     link_factories(&mut graph.modules)?;
     Ok(graph.modules)
 }
 
-/// A library's own examples import what its source imports. A library
-/// cannot choose its shared dependencies, so they come from the nearest
-/// enclosing project that declares them. Only the libraries this package
-/// declares, and what those declare in turn, are visible. Nothing else in
-/// that project is. A library with no enclosing project, or whose
-/// dependencies are not declared there, resolves nothing and is denied as a
-/// consumer would be.
-#[cfg(feature = "testing")]
-fn example_owner(dir: &Path) -> Result<Option<(PathBuf, Value, PathBuf)>> {
-    let Some(owner) = [Some(dir), dir.parent()]
-        .into_iter()
-        .flatten()
-        .find(|d| has_manifest(d).unwrap_or(false))
-    else {
-        return Ok(None);
-    };
-    let path = owner.join(MANIFEST);
-    let text = read(&path, &mut (64 * 1024)).map_err(|e| at(e, &path, None))?;
-    let manifest: Value = serde_json::from_str(&text).map_err(|_| manifest_error())?;
-    if manifest["kind"] != "library" {
-        return Ok(None);
+/// How far above a file its project may be.
+const PROJECT_DEPTH: usize = 8;
+
+/// The nearest folder with a kscript.json, from `dir` up. A folder above
+/// that cannot be read holds no project of this file.
+pub(crate) fn project_root(dir: &Path) -> Result<Option<&Path>> {
+    if has_manifest(dir)? {
+        return Ok(Some(dir));
     }
-    // The project is the nearest folder above the package with a manifest.
-    let Some(project) = owner
+    Ok(dir
         .ancestors()
         .skip(1)
-        .take(8)
-        .find(|d| has_manifest(d).unwrap_or(false))
-    else {
-        return Ok(None);
-    };
-    // A library cannot be the environment of another.
-    let text = read(&project.join(MANIFEST), &mut (64 * 1024))?;
-    if serde_json::from_str::<Value>(&text).is_ok_and(|m| m["kind"] == "library") {
-        return Ok(None);
-    }
-    Ok(Some((owner.to_owned(), manifest, project.to_owned())))
+        .take(PROJECT_DEPTH)
+        .find(|d| has_manifest(d).unwrap_or(false)))
 }
 
-#[cfg(feature = "testing")]
-fn example_environment(dir: &Path, entry: &Path) -> Result<Option<(Package, Labels, PathBuf)>> {
+/// The manifest of `root` when it is a library's. `Package::load` reports
+/// one that cannot be read.
+fn library_manifest(root: &Path) -> Option<Value> {
+    let text = read(&root.join(MANIFEST), &mut (64 * 1024)).ok()?;
+    serde_json::from_str::<Value>(&text)
+        .ok()
+        .filter(|manifest| manifest["kind"] == "library")
+}
+
+/// The package whose files and dependencies a program may import, and the
+/// library it is a test of, if any.
+fn program_package(dir: PathBuf, entry: PathBuf) -> Result<(Package, Option<PathBuf>)> {
+    let root = project_root(&dir)?.unwrap_or(&dir);
+    let Some(manifest) = library_manifest(root) else {
+        return Ok((Package::load(root.to_owned(), None, entry)?, None));
+    };
+    if !is_test_source(&entry) {
+        // A library is not an application, so its folder is not a project
+        // to any other file in it.
+        return Ok((Package::load(dir, None, entry)?, None));
+    }
+    let root = root.to_owned();
+    let app = match library_environment(&root, &manifest, &entry)? {
+        Some(app) => app,
+        // Nothing uses the library. Only its own files are in reach.
+        None => {
+            let name = manifest["name"].as_str().ok_or_else(manifest_error)?;
+            let mut app = Package::load(root.clone(), Some(name), PathBuf::new())?;
+            app.name = None;
+            app.entry = entry;
+            app.parts.clear();
+            app
+        }
+    };
+    Ok((app, Some(root)))
+}
+
+/// A library's own tests and examples import what its source imports. A
+/// library cannot choose its shared dependencies, so they come from the
+/// nearest enclosing project that declares them. Only the libraries this
+/// package declares, and what those declare in turn, are visible. Nothing
+/// else in that project is.
+fn library_environment(owner: &Path, manifest: &Value, entry: &Path) -> Result<Option<Package>> {
     const LIMIT: usize = 64;
-    let Some((owner, manifest, project)) = example_owner(dir)? else {
+    let Some(project) = library_project(owner)? else {
         return Ok(None);
     };
     let declared = |value: &Value| -> Vec<String> {
@@ -2349,7 +2405,7 @@ fn example_environment(dir: &Path, entry: &Path) -> Result<Option<(Package, Labe
             .map(|d| d.keys().cloned().collect())
             .unwrap_or_default()
     };
-    let mut allowed: BTreeSet<String> = declared(&manifest).into_iter().collect();
+    let mut allowed: BTreeSet<String> = declared(manifest).into_iter().collect();
     if allowed.len() >= LIMIT {
         return Err(error("KS_MODULE_LIMIT", "Too many example dependencies"));
     }
@@ -2363,10 +2419,9 @@ fn example_environment(dir: &Path, entry: &Path) -> Result<Option<(Package, Labe
         .and_then(|id| app.dependencies.get(id))
         .and_then(|d| d.path.as_deref())
         .and_then(|path| resolve_path(&app, &app.root, path, true).ok());
-    if listed.as_deref() != Some(owner.as_path()) {
+    if listed.as_deref() != Some(owner) {
         return Ok(None);
     }
-    let omit = app.selection(false)?;
     let mut work: Vec<String> = allowed.iter().cloned().collect();
     while let Some(id) = work.pop() {
         let Some(path) = app.dependencies.get(&id).and_then(|d| d.path.as_deref()) else {
@@ -2384,7 +2439,34 @@ fn example_environment(dir: &Path, entry: &Path) -> Result<Option<(Package, Labe
         }
     }
     app.dependencies.retain(|id, _| allowed.contains(id));
-    Ok(Some((app, omit, owner)))
+    Ok(Some(app))
+}
+
+/// The nearest project above a library. Another library is not one.
+fn library_project(owner: &Path) -> Result<Option<PathBuf>> {
+    let Some(above) = owner.parent() else {
+        return Ok(None);
+    };
+    let project = project_root(above)?;
+    Ok(project
+        .filter(|root| library_manifest(root).is_none())
+        .map(Path::to_owned))
+}
+
+/// The folders that the manifest of `root` declares packages in. Their tests
+/// are theirs, so discovery in the project leaves them out.
+#[cfg(feature = "testing")]
+pub(crate) fn package_folders(root: &Path) -> Vec<PathBuf> {
+    let manifest = read(&root.join(MANIFEST), &mut (64 * 1024))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .unwrap_or_default();
+    ["dependencies", "devDependencies"]
+        .iter()
+        .filter_map(|field| manifest[field].as_object())
+        .flat_map(|all| all.values().filter_map(|dep| dep["path"].as_str()))
+        .map(|path| root.join(path))
+        .collect()
 }
 
 /// The name a consumer imports `file` by, when it is the main export of a
@@ -2394,14 +2476,15 @@ fn example_environment(dir: &Path, entry: &Path) -> Result<Option<(Package, Labe
 pub(crate) fn example_import(file: &Path) -> Option<String> {
     let dir = file.parent().filter(|p| !p.as_os_str().is_empty())?;
     let dir = dir.canonicalize().ok()?;
-    let (owner, manifest, project) = example_owner(&dir).ok()??;
+    let owner = project_root(&dir).ok()??;
+    let manifest = library_manifest(owner)?;
     let id = manifest["name"].as_str()?;
     let main = manifest["exports"]["."].as_str()?;
     let file = dir.join(file.file_name()?);
     if owner.join(main) != file {
         return None;
     }
-    let app = Package::load(project, None, PathBuf::new()).ok()?;
+    let app = Package::load(library_project(owner).ok()??, None, PathBuf::new()).ok()?;
     let path = app.dependencies.get(id)?.path.as_deref()?;
     (resolve_path(&app, &app.root, path, true).ok()? == owner).then(|| id.to_owned())
 }
@@ -5432,7 +5515,7 @@ fn lock_path(root: &Path, p: &Path) -> Result<String> {
 
 /// The lock the graph computes, and the app-local paths it left out.
 fn lock_data(modules: &[Module]) -> Result<(Value, BTreeSet<String>)> {
-    let root = modules[0].path.parent().ok_or_else(denied)?;
+    let root = &modules[0].project.root;
     let relative = |p: &Path| lock_path(root, p);
     // The lock pins what a dependency review covers: the app manifest, every
     // package file with its digest, and each app file's imports of packages.
@@ -5477,7 +5560,7 @@ fn lock_name(modules: &[Module]) -> &'static str {
 
 // Pin the actual bytes parsed, not a second read of potentially changed files.
 pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
-    let root = modules[0].path.parent().ok_or_else(denied)?;
+    let root = &modules[0].project.root;
     let filename = lock_name(modules);
     let path = root.join(filename);
     let exists = lock_exists(&path)?;
@@ -5612,7 +5695,7 @@ pub(crate) fn lock_covers(modules: &[Module], required: bool, refresh: bool) -> 
     if e["code"] != "KS_LOCK_DRIFT" || e.get("package").is_some() {
         return found;
     }
-    let root = modules[0].path.parent().ok_or_else(denied)?;
+    let root = &modules[0].project.root;
     let filename = lock_name(modules);
     let path = root.join(filename);
     let raw = read(&path, &mut (4 * 1024 * 1024))?;
@@ -5725,7 +5808,7 @@ pub(crate) fn lock_covers(modules: &[Module], required: bool, refresh: bool) -> 
 /// it against an existing lock. Never demand one.
 #[cfg(feature = "testing")]
 pub(crate) fn lock_if_present(modules: &[Module]) -> Result<()> {
-    let root = modules[0].path.parent().ok_or_else(denied)?;
+    let root = &modules[0].project.root;
     if lock_exists(&root.join(lock_name(modules)))? {
         lock_covers(modules, false, false)?;
     }
@@ -5777,7 +5860,7 @@ pub fn why(modules: &[Module], package: &str) -> Result<Value> {
             }
         }
     };
-    let root = modules[0].path.parent().ok_or_else(denied)?;
+    let root = &modules[0].project.root;
     let entry = lock_path(root, &modules[found].path)?;
     let entry = files.get_key_value(&entry).ok_or_else(missing)?.0.as_str();
     let mut chain = Vec::new();
