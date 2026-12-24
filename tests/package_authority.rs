@@ -230,6 +230,15 @@ fn host_operations_are_independent() {
         ("listen", "hostReceive('x')"),
         ("listen", "hostReceiveBytes(10)"),
         ("listen", "hostSend('x')"),
+        ("read", "hostStat('sample')"),
+        ("read", "hostList('', true)"),
+        ("write", "hostCreateFolder('x')"),
+        ("edit", "hostReplace('sample','x')"),
+        ("edit", "hostAppend('sample','x')"),
+        ("edit", "hostMove('sample','x')"),
+        ("edit", "hostDelete('sample',true)"),
+        ("ask", "hostAsk('x')"),
+        ("ask", "hostAskHidden('x')"),
     ] {
         a.put(
             "reader/index.kscript",

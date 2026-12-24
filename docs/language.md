@@ -1035,7 +1035,7 @@ Only three failures are catchable: a `throw` with text `type` and `message`, `KS
 | Values | `KS_TYPE` outside a method call or a catchable typed boundary, `KS_MONEY`, `KS_MONEY_PRECISION`, `KS_CURRENCY`, `KS_DURATION`, `KS_DURATION_PRECISION`, `KS_HANDLE`, `KS_EMAIL`, `KS_UUID`, `KS_UUID_VERSION`, `KS_UUID_VARIANT`, `KS_IP`, `KS_IP_VERSION`, `KS_CIDR`, `KS_MAC`, `KS_PORT`, `KS_HEX`, `KS_SLUG`, `KS_SEMVER`, `KS_SEMVER_RANGE`, `KS_ENUM`, `KS_REFINEMENT`, `KS_HIDDEN`, `KS_PRIVATE` (a private field, catchable at a typed boundary) |
 | Failures | `KS_THROW` for an uncaught failure or a thrown value without text `type` and `message`, `KS_ASSERT` |
 | Limits | `KS_VALUE_LIMIT`, `KS_RESOURCE_LIMIT`, `KS_MEMORY`, `KS_STEP_LIMIT`, `KS_TIMEOUT`, `KS_PROCESS_TIMEOUT`, `KS_CANCELLED` |
-| Host services | `KS_GRANT`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_READ_ONLY`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION` |
+| Host services | `KS_GRANT`, `KS_IO`, `KS_UTF8`, `KS_EXISTS`, `KS_FILE_MISSING`, `KS_EDIT`, `KS_NOT_EMPTY`, `KS_ASK`, `KS_STREAM`, `KS_SERVE`, `KS_SERVICE`, `KS_READ_ONLY`, `KS_CLEANUP`, `KS_COPY`, `KS_SOURCE`, `KS_DESTINATION` |
 | Internal | `KS_STACK`, `KS_INSTRUCTION`, and `KS_OUTPUT` or `KS_RETURN` from a tool handler |
 
 **Open question.** Should arithmetic and access faults such as `KS_DIV_ZERO`, `KS_OVERFLOW` and `KS_INDEX` become catchable types? Today a guard such as `if divisor == 0` or `list->first()` avoids them. Decide before relying on either behaviour.
@@ -1142,7 +1142,7 @@ Take the person from a provider or another trusted source. A path segment is the
 
 A library wraps behaviour around functions. The add-on has an ordinary body and `next()` runs the function it wraps. A function takes it with `->name()` after its guards.
 
-```kscript fragment
+```kscript
 export modifier retry<T>(times: int = 2) on fn(..): T {
     for i in 0..times {
         try { return next() } catch { echo "Trying again" }
@@ -1175,7 +1175,7 @@ fn rates(day: string): string->retry(5) => load(day)
 
 `call.key` is a digest of the wrapped function and every argument of this call. `slot` keeps a result under it, in the process's memory.
 
-```kscript fragment
+```kscript
 export modifier cache<T>(age: duration = 5m) on fn(..): T {
     let kept = slot.get(call.key)
     if kept != null { return kept }

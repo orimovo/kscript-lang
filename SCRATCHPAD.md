@@ -406,3 +406,16 @@ Pre-existing on `main` (6db49c78), not from this change: `a_run_is_charged_for_w
 | `head` and `body` cannot end early, repeat or sit in a branch | `document` in `src/views.rs`, `a_page_is_the_whole_view_and_its_parts_come_once` |
 | Only the library's own type reaches `page` | `Markup::Page` in `src/compiler/markup.rs`, `the_value_of_a_page_is_the_librarys_page` |
 | `let` lines before the fence give no other way to make `Html` | `lower_fence_function` in `src/modules.rs`, `let_lines_before_the_fence_are_locals_of_the_view` |
+
+### FILES-1 · Changing files and asking a person, security review · Open
+
+24 December · Compiler maintainers · base `5f36371f`. New host operations, `--edit`, the `ask` right and system calls in `meter`. No independent review yet. [Files](docs/security.md#changing-files), [asking](docs/security.md#asking-a-person), [progress](progress/2026-12-24-files-and-asking.md).
+
+| To check | Where |
+| --- | --- |
+| No name outside a grant gives another answer when something is there | `resolve` and `metadata` in `src/system.rs`, `src/disk/tests.rs` |
+| No order of calls moves or deletes a granted folder, on a disk that ignores case too | `holds` in `src/disk.rs` |
+| Swapped folders and files between check and call, and what `remove_dir_all` follows | `open`, `replace` and `delete` in `src/disk.rs` |
+| A package reaches a question only with `ask`: directly, through a function value, a block, an add-on | `check_asking` in `src/compiler/scoped.rs`, `tests/asking.rs`, `tests/terminal.py` in kscript-libraries |
+| Echo comes back on every way out, and the handlers call only what a handler may | `meter/src/terminal.rs` |
+| The Windows calls. Nobody has run them | `meter/src/terminal.rs` |

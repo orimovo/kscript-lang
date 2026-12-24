@@ -80,7 +80,7 @@ mkdir out
 kscript run main.kscript --write out
 ```
 
-`--write` names the folder the script may create files in. The file is written to `out/invoice.tex`. It only creates new files, so remove the old one before you run again. Turn it into a PDF with a tool you installed, such as `pdflatex`.
+`--write` names the folder the script may create files in. The file is written to `out/invoice.tex`. It only creates new files. To write the invoice again, call `io.replaceText` and run with `--edit out`. Turn it into a PDF with a tool you installed, such as `pdflatex`.
 
 ## Text from other people
 

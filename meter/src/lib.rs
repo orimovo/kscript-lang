@@ -1,8 +1,8 @@
 //! The system allocator, counting what the process holds and what each run may
-//! still take. This is the only unsafe code of KScript (docs/security.md,
-//! "Memory budget"): it forwards every call unchanged, decides nothing and
-//! never refuses an allocation. The runtime asks `left` between operations and
-//! stops there.
+//! still take. With the calls in `terminal` this is the only unsafe code of
+//! KScript (docs/security.md, "Memory budget"): it forwards every call
+//! unchanged, decides nothing and never refuses an allocation. The runtime
+//! asks `left` between operations and stops there.
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
@@ -299,3 +299,7 @@ unsafe impl GlobalAlloc for Meter {
 
 #[cfg(test)]
 mod tests;
+
+// Last, because a generated program carries the text above and adds this file
+// only when it needs it.
+pub mod terminal;

@@ -129,6 +129,8 @@ Give the application this `kscript.json`. A library cannot add permissions to it
 {"schemaVersion":1,"dependencies":{"acme/config":{"path":"config","host":["read"]}}}
 ```
 
+The list takes `read`, `write`, `edit`, `ask`, `connect`, `listen`, `exec` and `service` ([what each permits](security.md#third-party-host-operations)). A package that asks questions with `kscript/terminal` needs `ask`.
+
 The same list delegates the [clock and named environment variables](security.md#clock-and-environment), as in `"host":["clock","env:API_KEY"]`. Adding a name needs `kscript lock` again. Run with `--read-env API_KEY`.
 
 Import it in `main.kscript`.

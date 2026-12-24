@@ -1,0 +1,100 @@
+//! A question to the person who runs a script, and what their terminal can
+//! show. Who may ask is decided in system.rs. An answer is text from outside:
+//! bounded, checked and without what could command a terminal.
+use crate::{gc::Shared, meter::terminal, system::Checked, values::Val};
+use std::{
+    collections::BTreeMap,
+    io::{self, BufRead, IsTerminal, Read, Write},
+};
+
+/// The longest answer. A terminal itself passes on about 1000 characters.
+const LINE: u64 = 64 * 1024;
+
+/// Whether what the program prints goes to a terminal as it comes.
+fn printing() -> bool {
+    crate::runtime::live() && io::stdout().is_terminal()
+}
+
+/// Where a person sees it, and never in output that goes to a pipe or a file.
+fn show(text: &str) -> Checked<()> {
+    fn write(mut out: impl Write, text: &str) -> io::Result<()> {
+        out.write_all(text.as_bytes())?;
+        out.flush()
+    }
+    if printing() {
+        write(io::stdout().lock(), text)
+    } else {
+        write(io::stderr().lock(), text)
+    }
+    .map_err(|_| "KS_IO")
+}
+
+/// One line of standard input, or nothing at its end.
+pub fn ask(question: &str, hidden: bool) -> Checked<Val> {
+    let input = io::stdin();
+    let typed = input.is_terminal();
+    // Before the question: whoever answers at once is not shown either.
+    let quiet = match hidden && typed {
+        true => Some(terminal::quiet().ok_or("KS_IO")?),
+        false => None,
+    };
+    show(question)?;
+    let mut line = Vec::new();
+    let read = input
+        .lock()
+        .take(LINE + 1)
+        .read_until(b'\n', &mut line)
+        .map_err(|_| "KS_IO");
+    drop(quiet);
+    // Nobody saw the line end, so what follows would stand beside the question.
+    if hidden || !typed || !line.ends_with(b"\n") {
+        show("\n")?;
+    }
+    if read? == 0 {
+        return Ok(Val::Null);
+    }
+    if line.len() as u64 > LINE {
+        return Err("KS_VALUE_LIMIT");
+    }
+    let line = String::from_utf8(line).map_err(|_| "KS_UTF8")?;
+    let answer = Val::Str(plain(&line).into());
+    Ok(if hidden { answer.hide() } else { answer })
+}
+
+/// Without control characters, the end of the line among them, and without
+/// what an arrow or function key sends. The tab stays.
+fn plain(line: &str) -> String {
+    let mut kept = String::with_capacity(line.len());
+    let mut rest = line.chars().peekable();
+    while let Some(c) = rest.next() {
+        if c == '\u{1b}' {
+            match rest.next_if(|c| matches!(c, '[' | 'O')) {
+                Some('[') => while rest.next_if(|c| (' '..='?').contains(c)).is_some() {},
+                Some(_) => {}
+                None => continue,
+            }
+            rest.next_if(|c| ('@'..='~').contains(c));
+        } else if c == '\t' || !c.is_control() {
+            kept.push(c);
+        }
+    }
+    kept
+}
+
+/// `{input, output, error, colour, width}`. `asks` is whether this run may ask.
+pub fn screen(asks: bool) -> Val {
+    let set = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+    let output = printing();
+    let colour = set("NO_COLOR").is_none() && set("TERM").is_none_or(|term| term != "dumb");
+    let width = output.then(terminal::columns).flatten();
+    Val::Map(Shared::new(BTreeMap::from([
+        ("input".into(), Val::Bool(asks && io::stdin().is_terminal())),
+        ("output".into(), Val::Bool(output)),
+        ("error".into(), Val::Bool(io::stderr().is_terminal())),
+        ("colour".into(), Val::Bool(colour)),
+        (
+            "width".into(),
+            width.map_or(Val::Null, |n| Val::Int(n.into())),
+        ),
+    ])))
+}

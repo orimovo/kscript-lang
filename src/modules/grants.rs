@@ -6,13 +6,13 @@ use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Grants {
-    bits: u8,
+    bits: u16,
     // Each name is its own delegation. There is no wildcard.
     env: BTreeSet<String>,
 }
 
-const NAMES: [&str; 7] = [
-    "read", "write", "connect", "listen", "exec", "service", "clock",
+const NAMES: [&str; 9] = [
+    "read", "write", "connect", "listen", "exec", "service", "clock", "edit", "ask",
 ];
 const MAX_ENV: usize = 16;
 
@@ -43,7 +43,7 @@ impl Grants {
         Ok(grants)
     }
 
-    fn bit(name: &str) -> Option<u8> {
+    fn bit(name: &str) -> Option<u16> {
         NAMES.iter().position(|&n| n == name).map(|i| 1 << i)
     }
 
@@ -58,6 +58,10 @@ impl Grants {
 
     pub(crate) fn listens(&self) -> bool {
         self.has("listen")
+    }
+
+    pub(crate) fn asks(&self) -> bool {
+        self.has("ask")
     }
 
     pub(crate) fn any(&self) -> bool {
@@ -78,15 +82,19 @@ impl Grants {
 
     pub(crate) fn allows(&self, primitive: &str) -> bool {
         match primitive {
-            "hostRead" => self.has("read"),
-            "hostWrite" => self.has("write"),
+            "hostRead" | "hostStat" | "hostList" => self.has("read"),
+            "hostWrite" | "hostCreateFolder" => self.has("write"),
+            // What it creates is a copy of what it reads.
+            "hostCopy" => self.has("read") && self.has("write"),
+            "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => self.has("edit"),
+            "hostAsk" | "hostAskHidden" => self.has("ask"),
             "hostExchange" | "hostRedisRead" => self.has("connect"),
             "hostReceive" | "hostReceiveBytes" | "hostSend" | "hostSocket" => self.has("listen"),
             "hostProcess" => self.has("exec"),
             "hostService" | "hostServiceRead" => self.has("service"),
             "hostClock" => self.has("clock"),
             "hostEnv" => !self.env.is_empty(),
-            "hostByteLength" => self.any(),
+            "hostByteLength" | "hostTerminal" | "hostPrintError" => self.any(),
             _ => false,
         }
     }

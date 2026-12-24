@@ -44,6 +44,20 @@ echo names->map(fn(n) => n->upper())->join(", ")
 
 It prints `example.com owes GBP37.50` and then `ADA, JOAN, LIN`. Set `seats` to `0` and `kscript check main.kscript` reports the refinement before anything runs.
 
+## Ask and answer
+
+⚠️ Needs a KScript newer than 0.16.0. Run `kscript lib add kscript/terminal@rc` first.
+
+```kscript fragment
+import "kscript/terminal" as terminal
+
+let name = terminal.ask("What is your name?")
+let cups = terminal.askInt("How many cups?", default: 1, min: 1, max: 6)
+if terminal.confirm("Make {cups} for {name}?") => echo "Coming up."
+```
+
+Your own script needs no permission to ask. There is also `password`, `choose` and `chooseMany`. Answers can come from a pipe: `kscript tea.kscript < answers.txt`.
+
 ## Common mistakes from PHP or Go
 
 | Habit | In KScript |
@@ -60,6 +74,7 @@ It prints `example.com owes GBP37.50` and then `ADA, JOAN, LIN`. Set `seats` to 
 
 ## Next steps
 
+- [Read and change files](storage.md) in folders that you allow with `--read`, `--write` and `--edit`.
 - `kscript make app shop --web` creates a project. `kscript make --list` shows generators.
 - `kscript describe kscript/NAME --json` lists a library's exports, doc comments and required grants.
 - `kscript check FILE --json` reports diagnostics with stable codes and byte spans.

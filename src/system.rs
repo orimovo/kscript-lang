@@ -26,9 +26,12 @@ const DENIED: &str = "KS_GRANT";
 // A helper thread was told to stop. No program sees this.
 const STOPPED: &str = "KS_CANCELLED";
 const LIMIT: &str = "KS_VALUE_LIMIT";
+const MISSING: &str = "KS_FILE_MISSING";
 const MAX_ENV: usize = 16;
 const MAX_ENV_BYTES: usize = 16 * 1024;
 pub(crate) type Checked<T> = Result<T, &'static str>;
+/// Tells a program started by `--service` what its standard input carries.
+pub(crate) const FRAMES: (&str, &str) = ("KSCRIPT_STDIN", "frames");
 /// The reads outside this process that a `parallel` block may start early.
 /// Each is a listed read of the compiler, and the only host operations a
 /// helper thread can call besides measuring text.
@@ -172,6 +175,10 @@ struct Host {
     service: crate::service::Service,
     read: Option<PathBuf>,
     write: Option<PathBuf>,
+    // What is there may change. `write` is then the same folder.
+    edit: Option<PathBuf>,
+    // Standard input belongs to a person or a pipe, not to a service.
+    ask: bool,
     // Static files the HTTP adapter may serve, and their remembered hashes.
     assets: Option<PathBuf>,
     files: crate::files::Files,
@@ -370,6 +377,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
                 env: host.env.clone(),
                 read: host.read.clone(),
                 write: host.write.clone(),
+                edit: host.edit.clone(),
                 assets: host.assets.clone(),
                 listen: host.listen,
                 listener: host.listener.clone(),
@@ -544,6 +552,7 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
             }
             "--read" if host.read.is_none() => host.read = Some(root(value)?),
             "--write" if host.write.is_none() => host.write = Some(root(value)?),
+            "--edit" if host.edit.is_none() => host.edit = Some(root(value)?),
             "--public" if host.assets.is_none() => host.assets = Some(root(value)?),
             "--port" if serve_command && host.listen.is_none() => {
                 let port = value
@@ -569,6 +578,17 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
                 host.public = flag == "--listen-public";
             }
             _ => return Err(DENIED.into()),
+        }
+    }
+    // A file created in one folder and changed in another would be two files.
+    if let Some(edit) = &host.edit {
+        if host.write.get_or_insert_with(|| edit.clone()) != edit {
+            return Err(DENIED.into());
+        }
+        // Replacing a granted program would grant every other one.
+        let mut programs = host.exec.iter().chain(&host.provider);
+        if programs.any(|program| program.starts_with(edit)) {
+            return Err(DENIED.into());
         }
     }
     // A writable public folder would publish whatever the program stores.
@@ -604,6 +624,7 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
     if host.serve || host.memory.is_some() {
         crate::memory::configure(host.memory.as_deref())?;
     }
+    host.ask = !host.serve && host.listen.is_none() && std::env::var_os(FRAMES.0).is_none();
     HOST.set(host);
     Ok(())
 }
@@ -687,8 +708,10 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         | "hostReceiveBytes" | "hostByteLength" | "hostSend" | "hostFileInfo" | "hostSocket" => 1,
         "hostSendFile" => 3,
         "hostExchange" | "hostWrite" | "hostProcess" => 2,
-        "hostEnv" => 1,
-        "hostClock" => 0,
+        "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
+        | "hostPrintError" => 1,
+        "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => 2,
+        "hostClock" | "hostTerminal" => 0,
         _ => return Err(DENIED.into()),
     };
     let start = stack.len().checked_sub(count).ok_or("KS_STACK")?;
@@ -697,14 +720,23 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     if args.as_slice().iter().any(Val::holds_hidden) {
         return Err("KS_HIDDEN".into());
     }
+    if let ("hostAsk" | "hostAskHidden", [Val::Str(question)]) = (name, args.as_slice()) {
+        return ask(question, name == "hostAskHidden").map_err(str::to_owned);
+    }
     // Before the first receive, all workers must follow the same startup path.
     // In particular do not duplicate an effect for every idle worker.
-    // Reading the clock or a granted variable is not an effect.
+    // Reading the clock or a granted variable is not an effect, and a line on
+    // standard error is one that `echo` has too.
     if parallel()
         && !deadline_active()
         && !matches!(
             name,
-            "hostReceive" | "hostByteLength" | "hostClock" | "hostEnv"
+            "hostReceive"
+                | "hostByteLength"
+                | "hostClock"
+                | "hostEnv"
+                | "hostTerminal"
+                | "hostPrintError"
         )
         && !matches!(args.as_slice(), [Val::Map(m)] if name == "hostSocket" && matches!(m.get("op"), Some(Val::Str(op)) if &**op == "next"))
     {
@@ -793,6 +825,11 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             }
             Ok(Val::Bool(true))
         }
+        ("hostTerminal", []) => Ok(crate::asking::screen(host.ask)),
+        ("hostPrintError", [Val::Str(text)]) => {
+            crate::runtime::report(format_args!("{}", &**text));
+            Ok(Val::Bool(true))
+        }
         ("hostSocket", [Val::Map(request)]) => host.socket(request, deadline),
         ("hostReceive", [Val::Str(delimiter)]) => host.receive(delimiter, deadline),
         ("hostReceiveBytes", [Val::Int(size)]) => host.receive_bytes(*size, deadline),
@@ -824,9 +861,41 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             host.deliver(stream, bytes, None, deadline)?;
             Ok(Val::Bool(true))
         }
-        _ => Err("KS_TYPE"),
+        (_, args) => {
+            let folders = Folders {
+                read: &host.read,
+                write: &host.write,
+                edit: &host.edit,
+                public: &host.assets,
+            };
+            crate::disk::call(name, args, &folders, deadline)
+        }
     })
     .map_err(String::from)
+}
+
+/// The folders this run was granted.
+pub(crate) struct Folders<'a> {
+    pub(crate) read: &'a Option<PathBuf>,
+    pub(crate) write: &'a Option<PathBuf>,
+    pub(crate) edit: &'a Option<PathBuf>,
+    pub(crate) public: &'a Option<PathBuf>,
+}
+
+/// The time a person takes to answer is not the script's.
+fn ask(question: &str, hidden: bool) -> Checked<Val> {
+    if !HOST.with_borrow(|host| host.ask) {
+        return Err("KS_ASK");
+    }
+    check_run()?;
+    let asked = Instant::now();
+    let answer = crate::asking::ask(question, hidden);
+    HOST.with_borrow_mut(|host| {
+        if let Some(until) = &mut host.until {
+            *until += asked.elapsed();
+        }
+    });
+    answer
 }
 
 /// The one way a script's file name becomes an open file to read.
@@ -837,15 +906,8 @@ pub(crate) fn open_text(
 ) -> Checked<fs::File> {
     let path = resolve(root, name, deadline)?;
     let meta = metadata(&path)?;
-    if !meta.is_file() {
+    if !regular(&meta) {
         return Err(DENIED);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if meta.nlink() != 1 {
-            return Err(DENIED);
-        }
     }
     if meta.len() > MAX_BYTES as u64 {
         return Err(LIMIT);
@@ -853,8 +915,22 @@ pub(crate) fn open_text(
     fs::File::open(path).map_err(|_| "KS_IO")
 }
 
+/// A file under one name. Another name could be outside the granted folder.
+pub(crate) fn regular(meta: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    let one = std::os::unix::fs::MetadataExt::nlink(meta) == 1;
+    #[cfg(not(unix))]
+    let one = true;
+    meta.is_file() && one
+}
+
+/// What is at a path itself, never where a link leads. `KS_FILE_MISSING` when
+/// the name is free.
 pub(crate) fn metadata(path: &Path) -> Checked<fs::Metadata> {
-    let meta = path.symlink_metadata().map_err(|_| DENIED)?;
+    let meta = path.symlink_metadata().map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => MISSING,
+        _ => DENIED,
+    })?;
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -886,7 +962,7 @@ pub(crate) fn root(value: &str) -> Checked<PathBuf> {
     // call follow a final link, so rebuild the path from its components.
     let path: PathBuf = path.components().collect();
     for part in path.ancestors().collect::<Vec<_>>().into_iter().rev() {
-        if !metadata(part)?.is_dir() {
+        if !metadata(part).map_err(|_| DENIED)?.is_dir() {
             return Err(DENIED);
         }
     }
@@ -898,35 +974,45 @@ pub(crate) fn resolve(root: &Option<PathBuf>, name: &str, deadline: Instant) -> 
     if name.len() > MAX_BYTES {
         return Err(LIMIT);
     }
-    let mut parts = name.split('/').peekable();
-    while let Some(part) = parts.next() {
+    // The whole name before the disk: what a name outside the folder is
+    // refused with must not depend on what is there.
+    for part in name.split('/') {
         check(deadline)?;
-        // Use one relative path grammar across platforms. Exclude Windows
-        // drive names, alternate streams, device files and dot/space aliases.
-        if part.is_empty() || part.ends_with(['.', ' ']) || part.contains(['\\', ':', '\0']) {
-            return Err(DENIED);
-        }
-        let base = part
-            .split('.')
-            .next()
-            .unwrap()
-            .trim_end()
-            .to_ascii_uppercase();
-        if matches!(
-            base.as_str(),
-            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-        ) || ["COM", "LPT"].iter().any(|prefix| {
-            base.strip_prefix(prefix)
-                .is_some_and(|n| "0123456789¹²³".contains(n) && n.chars().count() == 1)
-        }) {
-            return Err(DENIED);
-        }
-        path.push(part);
-        if parts.peek().is_some() && !metadata(&path)?.is_dir() {
+        if !plain(part) {
             return Err(DENIED);
         }
     }
+    let mut parts = name.split('/').peekable();
+    while let Some(part) = parts.next() {
+        check(deadline)?;
+        path.push(part);
+        // A file has nothing below it, and a link is refused by `metadata`.
+        if parts.peek().is_some() && !metadata(&path)?.is_dir() {
+            return Err(MISSING);
+        }
+    }
     Ok(path)
+}
+
+/// Use one relative path grammar across platforms. Exclude Windows drive
+/// names, alternate streams, device files and dot/space aliases.
+pub(crate) fn plain(part: &str) -> bool {
+    if part.is_empty() || part.ends_with(['.', ' ']) || part.contains(['/', '\\', ':', '\0']) {
+        return false;
+    }
+    let base = part
+        .split('.')
+        .next()
+        .unwrap()
+        .trim_end()
+        .to_ascii_uppercase();
+    !(matches!(
+        base.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || ["COM", "LPT"].iter().any(|prefix| {
+        base.strip_prefix(prefix)
+            .is_some_and(|n| "0123456789¹²³".contains(n) && n.chars().count() == 1)
+    }))
 }
 
 /// Sends what the client takes right now.
@@ -1315,7 +1401,7 @@ impl Host {
     }
 }
 
-fn check(deadline: Instant) -> Checked<()> {
+pub(crate) fn check(deadline: Instant) -> Checked<()> {
     if Instant::now() >= deadline {
         return Err("KS_TIMEOUT");
     }

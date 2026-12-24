@@ -3210,15 +3210,12 @@ impl Context<'_> {
         Ok(())
     }
 
-    // A library can invoke any implementation of a signature that flows
-    // through a value. Check every possible edge, including indirect calls
-    // through private application helpers. Never rely on a runtime branch.
-    pub(super) fn check_deferred_grants(&self, sources: &[(String, Vec<Span>)]) -> Result<()> {
-        if self.deferred.is_empty() {
-            return Ok(());
-        }
-        let bodies: Vec<_> = self
-            .program
+    /// Every body, with its module and spans, in the order of its number.
+    fn bodies<'a>(
+        &'a self,
+        sources: &'a [(String, Vec<Span>)],
+    ) -> Vec<(usize, &'a Body, &'a Vec<Span>)> {
+        self.program
             .bodies
             .iter()
             .enumerate()
@@ -3227,7 +3224,68 @@ impl Context<'_> {
                 (owner, body, &sources[i].1)
             })
             .chain(self.deferred.iter().map(|d| (d.module, &d.body, &d.spans)))
-            .collect();
+            .collect()
+    }
+
+    /// The bodies that can ask the person who runs the program. Any package may
+    /// use the reviewed `kscript/terminal` to print. A question in somebody
+    /// else's name could be for a password, so that needs the `ask` right.
+    pub(super) fn check_asking(&self, sources: &[(String, Vec<Span>)]) -> Result<HashSet<usize>> {
+        let question = |name: &str| matches!(name, "hostAsk" | "hostAskHidden");
+        let mut asking = HashSet::new();
+        if !self.program.strings.iter().any(|name| question(name)) {
+            return Ok(asking);
+        }
+        let bodies = self.bodies(sources);
+        let asks = |op: &Op| matches!(*op, Op::Host(k) if question(&self.program.strings[k]));
+        let reached = |op: &Op| match *op {
+            Op::Call(id, _)
+            | Op::Closure(id, _, _)
+            | Op::Attach(_, id, _)
+            | Op::Invoke(id, _, _) => Some(id),
+            _ => None,
+        };
+        loop {
+            let known = asking.len();
+            for (id, &(_, body, _)) in bodies.iter().enumerate() {
+                if body
+                    .ops
+                    .iter()
+                    .any(|op| asks(op) || reached(op).is_some_and(|id| asking.contains(&id)))
+                {
+                    asking.insert(id);
+                }
+            }
+            if asking.len() == known {
+                break;
+            }
+        }
+        for &(module, body, spans) in &bodies {
+            let caller = &self.modules[module];
+            if self.application(module) || caller.grants.asks() || caller.host_adapter() {
+                continue;
+            }
+            for (op, &at) in body.ops.iter().zip(spans) {
+                if reached(op).is_some_and(|id| asking.contains(&id)) {
+                    return Err(in_module(caller, may_not_ask(at)));
+                }
+            }
+        }
+        Ok(asking)
+    }
+
+    // A library can invoke any implementation of a signature that flows
+    // through a value. Check every possible edge, including indirect calls
+    // through private application helpers. Never rely on a runtime branch.
+    pub(super) fn check_deferred_grants(
+        &self,
+        sources: &[(String, Vec<Span>)],
+        asking: &HashSet<usize>,
+    ) -> Result<()> {
+        if self.deferred.is_empty() {
+            return Ok(());
+        }
+        let bodies = self.bodies(sources);
         let mut implementations: HashMap<usize, Vec<usize>> = HashMap::new();
         let mut invocations = BTreeMap::new();
         for &(module, body, spans) in &bodies {
@@ -3267,6 +3325,10 @@ impl Context<'_> {
                 let (owner, body, _) = bodies[id];
                 self.check_grants(caller, owner, at)
                     .map_err(|e| in_module(&self.modules[caller], e))?;
+                let invoker = &self.modules[caller];
+                if asking.contains(&id) && !invoker.grants.asks() {
+                    return Err(in_module(invoker, may_not_ask(at)));
+                }
                 // Non-root libraries have already checked their callees
                 // against their own grants. The application has no such
                 // restriction, so inspect its calls on the invoker's behalf.
@@ -3297,6 +3359,15 @@ impl Context<'_> {
         }
         Ok(())
     }
+}
+
+#[cfg(feature = "host")]
+fn may_not_ask(at: Span) -> Value {
+    err(
+        "KS_GRANT",
+        at,
+        "Only the application may ask the person who runs it. Its manifest can allow a package to",
+    )
 }
 
 /// The first argument when it is an unlabelled literal path, `Some("")` for
