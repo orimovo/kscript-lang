@@ -844,8 +844,10 @@ fn a_thrown_message_is_harmless_bounded_and_the_only_part_told() {
         assert_eq!(ran.status, Some(3));
         let all = format!("{}{}", ran.stdout, ran.stderr);
         assert!(!all.contains("p4yload"), "{all}");
+        // JSON escapes a line break. A path on Windows can hold the same `\r`,
+        // so look for the one after the text.
         for bad in [
-            "\u{1b}", "\\u001b", "\r", "\\r", "\u{7}", "\u{9b}", "\u{202e}",
+            "\u{1b}", "\\u001b", "\r", "[31mb\\r", "\u{7}", "\u{9b}", "\u{202e}",
         ] {
             assert!(!all.contains(bad), "{bad:?} {all}");
         }
