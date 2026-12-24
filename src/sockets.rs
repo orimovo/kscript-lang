@@ -1294,9 +1294,7 @@ impl Table {
     fn end_head(&mut self, head: &mut Head, old: usize) -> bool {
         let size = self.delimiter.len();
         let from = old.saturating_sub(size.saturating_sub(1));
-        let found = head.bytes[from..]
-            .windows(size)
-            .position(|w| w == self.delimiter);
+        let found = crate::system::find(&head.bytes[from..], &self.delimiter);
         let end = found.map(|i| from + i + size);
         if end.is_none() && head.bytes.len() <= MAX_HEAD_BYTES {
             return true;
