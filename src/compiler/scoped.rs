@@ -126,6 +126,15 @@ struct Contract<'a> {
     // The handler's own `->can` policies, asked before a rejection that
     // would otherwise tell a refused caller about the body or a record.
     deferred: Option<Deferred>,
+    // The hook that reads the leaf's form with files, called for its typed
+    // body, and the jumps of a form it refuses.
+    #[cfg(feature = "host")]
+    take: Option<usize>,
+    #[cfg(feature = "host")]
+    refused: Vec<usize>,
+    // The slots that got the raw request before that.
+    #[cfg(feature = "host")]
+    requests: Vec<usize>,
     // One past the highest shared slot, cleared where the exits land.
     top: usize,
     // The literal path of each enclosing group, `None` when not literal.
@@ -344,6 +353,12 @@ impl Compiler<'_, '_> {
             typed: vec![],
             unchecked: vec![],
             deferred: None,
+            #[cfg(feature = "host")]
+            take: None,
+            #[cfg(feature = "host")]
+            refused: vec![],
+            #[cfg(feature = "host")]
+            requests: vec![],
             top: 0,
             paths: vec![],
             keyed: None,
@@ -1101,8 +1116,8 @@ impl Compiler<'_, '_> {
             args = rest;
             reference = Some(&last.value);
         }
-        // The route says how much its handler takes before it is chosen, and
-        // a form of that size is read after its guards.
+        // The route says how much its handler takes before it is chosen. A
+        // form of that size is read once nobody can refuse the request any more.
         #[cfg(feature = "host")]
         let files = match reference {
             Some(target) => self.expected_files(c, target)?,
@@ -1297,11 +1312,6 @@ impl Compiler<'_, '_> {
                 }
             }
         }
-        #[cfg(feature = "host")]
-        if let Some((_, take, _)) = files {
-            let layout = self.layout(vec![0]);
-            self.emit(Op::Call(take, layout));
-        }
         self.at = member;
         if child.children.is_some() || (!selection && child.body.is_some()) {
             return Err(err("KS_SIGNATURE", member, "Unexpected child body"));
@@ -1317,6 +1327,11 @@ impl Compiler<'_, '_> {
             ));
         }
         let s = c.selection.unwrap();
+        #[cfg(feature = "host")]
+        {
+            c.take = files.map(|(_, take, _)| take);
+            c.requests.clear();
+        }
         self.emit(Op::Store(s.slot));
         self.emit(Op::Load(s.slot));
         self.emit(Op::Call(s.test, s.one));
@@ -1380,6 +1395,10 @@ impl Compiler<'_, '_> {
             c.exits.push(self.emit(Op::Jump(0)));
         }
         self.patch(next);
+        #[cfg(feature = "host")]
+        for refused in std::mem::take(&mut c.refused) {
+            self.patch(refused);
+        }
         self.clear_from(base);
         self.live = base;
         c.shared.clear();
@@ -1388,6 +1407,11 @@ impl Compiler<'_, '_> {
         c.keyed = None;
         c.leaf = None;
         self.emit(Op::Load(s.slot));
+        // What this route takes says nothing about the next one.
+        #[cfg(feature = "host")]
+        if let Some(take) = c.take.take() {
+            self.emit(Op::Call(take, s.one));
+        }
         Ok(())
     }
 
@@ -2315,7 +2339,14 @@ impl Compiler<'_, '_> {
             let filling = Site { hook, ..site };
             // What a policy reads, and who is asking, come first. Every later
             // rejection asks the policy before it answers.
-            let (early, late): (Vec<_>, Vec<_>) = rest.iter().cloned().partition(|p| {
+            #[cfg_attr(not(feature = "host"), allow(unused_mut))]
+            let mut rest = rest.to_vec();
+            // Nor does a form come before the parameters that can refuse it.
+            #[cfg(feature = "host")]
+            if c.take.is_some() {
+                rest.sort_by_key(|p| self.bodied(c, owner, p));
+            }
+            let (early, late): (Vec<_>, Vec<_>) = rest.into_iter().partition(|p| {
                 deferred.is_none()
                     || policy_params.contains(&p.name)
                     || self.injected(c, owner, p) && !self.bodied(c, owner, p)
