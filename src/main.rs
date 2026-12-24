@@ -4,6 +4,8 @@ mod agents;
 mod ahead;
 #[cfg(any(feature = "host", feature = "parallel-exec"))]
 mod arm;
+#[cfg(feature = "host")]
+mod asking;
 mod assign;
 mod backend;
 #[cfg(any(feature = "lsp", feature = "mcp", feature = "host"))]
@@ -18,6 +20,8 @@ mod compiler;
 mod connect;
 #[cfg(feature = "debug")]
 mod debug;
+#[cfg(feature = "host")]
+mod disk;
 #[cfg(any(feature = "lsp", feature = "testing"))]
 mod doc;
 #[cfg(feature = "docs")]

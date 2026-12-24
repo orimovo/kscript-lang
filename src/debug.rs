@@ -215,7 +215,13 @@ impl Session {
             .bodies
             .iter()
             .flat_map(|b| &b.ops)
-            .any(|op| matches!(op, crate::vm::Op::Host(_)))
+            // Knowing the terminal and a line on standard error are neither.
+            .any(|op| {
+                matches!(op, crate::vm::Op::Host(k) if !matches!(
+                    &*compiled.program.strings[*k],
+                    "hostTerminal" | "hostPrintError"
+                ))
+            })
         {
             return Err(json!({"code":"KS_DEBUG_HOST"}));
         }

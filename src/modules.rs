@@ -130,6 +130,8 @@ impl Module {
         match target.manifest.as_ref().and_then(|m| m["name"].as_str()) {
             Some("kscript/service") => self.service_access,
             Some("kscript/http" | "kscript/socket") => self.listen_access,
+            // Only its questions need a right: see `check_asking`.
+            Some("kscript/terminal") => true,
             _ => false,
         }
     }
@@ -238,7 +240,16 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
             && entries.contains(&digest(source).as_str());
     }
     let expected = match name {
-        "kscript/io" => "dcc7f7df6518a2bb2eb853d1b62ca09441eeabf8c9c9324f03818c07dfa153a7",
+        // Preserve 0.1.1 project locks beside 0.2.0, which also lists and edits.
+        "kscript/io" => {
+            return matches!(
+                digest(source).as_str(),
+                "dcc7f7df6518a2bb2eb853d1b62ca09441eeabf8c9c9324f03818c07dfa153a7"
+                    | "94076a7220ef74fc26a48cb7adf5c86eb7f3e37269102b09de94e656331d157a"
+            );
+        }
+        // 0.1.0-rc.1 has no host operation, so it needs no review.
+        "kscript/terminal" => "09f40e10a387d7dd463f01cb376605c37e03087900b8c36ce104eded51baf8dd",
         "kscript/net" => "0432916e55530f2d2fcbc4442c4181127078f38b9290ee9f2e4805757afed7af",
         "kscript/redis" => {
             return matches!(

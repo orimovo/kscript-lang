@@ -81,6 +81,7 @@ On Windows use `--out invoice.exe` and run `.\invoice.exe`. The executable inclu
 
 ## Next steps
 
+- [Ask the person who runs your script](quickstart.md#ask-and-answer) and [change files](storage.md#change-files).
 - [Create a web application](packages.md#web-starter) with a local-only listener and a file read grant.
 - [Explore named and optional arguments](language.md#calls-are-a-language-feature) or [define a native type](native-types.md).
 - Split a project with `bootstrap {}` and handlers that declare only what they use: [bootstrap](language.md#bootstrap-and-project-folders) and [handlers by kind](language.md#handlers-by-kind).
