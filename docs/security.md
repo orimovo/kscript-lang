@@ -743,6 +743,25 @@ flowchart TD
 
 The [process adapter](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-process/src/index.kscript) accepts separate strings, clears the child environment, closes stdin and caps each UTF-8 stream at 1 MiB. Its [time limit](#process-time-limit) is five seconds unless the call sets another. Project command execution uses a five-minute deadline, passes the planned input over stdin and grants only explicitly named required variables. A plan may hold [several steps](packages.md#plans-with-several-steps), each at most fifteen minutes. `--exec` is then given once for each program, and a missing or unused grant stops the plan before any step. A granted program may run in several steps, with any arguments the locked plan gives it. The only output that a later step sees is one `sha256:` digest. Child streams are withheld from CLI results. The child and any tools it calls may still log or persist secrets. A timeout attempts to stop the direct child. Descendants and external changes may survive. On Windows, inherited handles can keep a caller’s capture pipe open after the CLI exits. Use process exit to measure the deadline and redirect output to files when testing that case.
 
+### The assistant server
+
+`kscript mcp` answers an assistant that may repeat text from anywhere. [What it can do](mcp.md#what-code-may-do) is fixed in the host.
+
+| Threat | Answer |
+| --- | --- |
+| The library or a message asks for more | The host knows seven asks. Any other is refused |
+| Code from the assistant reads files or connects | It runs in a process of its own without any grant, delegation or variable, in an empty folder |
+| A check starts something | Checks and formatting never run code. A `file` stays below the project folder and is no link |
+| `file` is used to find out what exists | Every refused name gets the same code, and no path is in the answer |
+| A web page calls the HTTP server | Loopback only, a new token at each start, an exact `Host`, no `Origin`, no bare line feed in a header and only `application/json` |
+| A batch keeps the server busy | Nothing starts later than 15 seconds after its message came |
+| A refused run makes the assistant open the project | The answer names the missing right, and not how to add it to `kscript.json` |
+| `.mcp.json` of a user is broken | Only the `kscript` entry is added. A link or other JSON is left alone |
+
+Other programs of the same user can read the token from the terminal, as they can read the project itself. It is in no argument, variable or file.
+
+The token is 256 bits. On Linux and macOS it comes from `/dev/urandom`. On Windows it is the SHA-256 of eight SipHash results under four keys of 128 bits, one for each new thread, which the Rust standard library takes from `ProcessPrng` of the system. Rust documents those keys as random, not as fit for secrets. They are, in the pinned toolchain. Read `hashmap_random_keys` again when the toolchain changes, or take the `getrandom` crate.
+
 ### Process time limit
 
 A program started by `p.run` is stopped after five seconds. Set `timeout:` to change that, from `1ms` to `15m`.

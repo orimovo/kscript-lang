@@ -1758,6 +1758,16 @@ impl Package {
     }
 }
 
+/// Whether the manifest names the assistant server, whatever this computer selects.
+#[cfg(feature = "host")]
+pub(crate) fn declares_mcp(root: &Path) -> Result<bool> {
+    let app = Package::load(root.to_owned(), None, PathBuf::new())?;
+    Ok(app
+        .dependencies
+        .get(MCP)
+        .is_some_and(|dep| dep.path.is_none()))
+}
+
 /// Verify the tool declaration without loading any source libraries.
 pub fn require_mcp(root: &Path) -> Result<()> {
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;
@@ -2668,7 +2678,7 @@ fn spelled(typed: PathBuf) -> PathBuf {
 }
 
 /// The file that an example is taken for: a test beside its source.
-#[cfg(feature = "testing")]
+#[cfg(any(feature = "testing", feature = "mcp"))]
 pub(crate) const EXAMPLE: &str = ".example.test.kscript";
 
 /// Loads source that has no file as the entry of an application.
@@ -2686,17 +2696,24 @@ fn probe(app: &Rc<Package>, omit: Labels, source: String) -> Result<Vec<Module>>
 /// is written to disk.
 #[cfg(feature = "testing")]
 pub(crate) fn load_beside(sibling: &Path, source: &str) -> Result<Vec<Module>> {
-    let input = || error("KS_INPUT", "Cannot read source file");
-    if source.len() as u64 > MAX_BYTES {
-        return Err(error("KS_MODULE_LIMIT", "Module exceeds size limit"));
-    }
     let dir = sibling
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
+    load_text(dir, EXAMPLE, source)
+}
+
+/// Loads source as if it were the file `name` in `dir`. It is never written.
+#[cfg(any(feature = "testing", feature = "mcp"))]
+pub(crate) fn load_text(dir: &Path, name: &str, source: &str) -> Result<Vec<Module>> {
+    let input = || error("KS_INPUT", "Cannot read source file");
+    if source.len() as u64 > MAX_BYTES {
+        return Err(error("KS_MODULE_LIMIT", "Module exceeds size limit"));
+    }
     let dir = dir.canonicalize().map_err(|_| input())?;
-    let entry = dir.join(EXAMPLE);
-    let stmts = syntax::parse_source(source, true).map_err(|e| at(e, &entry, None))?;
+    let entry = dir.join(name);
+    let stmts =
+        syntax::parse_source(source, is_test_source(&entry)).map_err(|e| at(e, &entry, None))?;
     let (app, library) = program_package(dir, entry)?;
     let omit = app.selection(false)?;
     let app = Rc::new(app);
