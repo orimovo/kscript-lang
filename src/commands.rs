@@ -261,6 +261,9 @@ fn dependency(
         // The user may keep custom labels on an existing declaration.
         json!({"version":tool_version, "labels":if name==FMT { FMT_LABELS } else { DEV_LABELS }})
     };
+    // Whether the manifest wants exactly this version and these bytes.
+    let listed =
+        existing.is_some_and(|dep| dep.pin.is_none() || dep.pin.as_ref() == declaration.get("pin"));
     if existing.is_none() {
         data["dependencies"][name] = declaration;
 
@@ -286,6 +289,11 @@ fn dependency(
             return Err(explain_missing(e, &app, name, text));
         }
     } else {
+        // The manifest lists this copy already. A project that lost several
+        // folders gets them back one add at a time.
+        if listed {
+            made.0.clear();
+        }
         lib_get(root, &omit).map_err(|e| explain_missing(e, &app, name, text))?;
     }
     made.keep();

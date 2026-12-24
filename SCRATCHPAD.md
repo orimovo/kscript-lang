@@ -19,7 +19,7 @@ Observation and reproduction command
 Evidence, remaining checks and next owner
 ```
 
-### LOCKS-1 · Second program and failed add · Review owed
+### LOCKS-1 · Second program and failed add · Reviewed, other platforms owed
 
 24 December · Compiler maintainers · `fix/everyday-bugs`. Files: `src/modules.rs` (`lock_covers`, `rights`), `src/commands.rs` (`Made`), `src/main.rs` (`managed_site`).
 
@@ -28,7 +28,18 @@ Evidence, remaining checks and next owner
 | Without `--locked`, another file in the folder runs on the main program's lock | Same package bytes, versions, paths, imports and grants as the lock. An unlisted package is refused and the lock is never written |
 | A failed `kscript lib add` deletes what it copied | Only paths that command created. A folder that is not empty stays |
 
-Reproduce with `cargo test --locked --features host,ide,fast-build --test it -- packages:: package_authority:: commands::`. The author tested denied packages, grants, stale and hand-edited locks on macOS. No independent reviewer has looked at it, and Linux and Windows are untested.
+Reproduce with `cargo test --locked --features host,ide,fast-build --test it -- packages:: package_authority:: commands::`. Linux and Windows are untested.
+
+Independent review, 24 December, on macOS. No way past the lock was found.
+
+| Checked | How | Result |
+| --- | --- | --- |
+| Changed bytes, version, manifest, path or import. Grants added, removed or swapped. Links, renamed files, edited locks, `--locked`, dev locks, standalone builds | Run | Refused, or covered where the rules say so. A second program never wrote the lock |
+| Failed adds with existing folders, links in their place and read-only folders | Run | Nothing of the user's was removed or followed |
+| 60 adds stopped with Ctrl+C | Run | The next add worked. Some left a hidden `libraries/.add-PID` folder, as before this change. Open |
+| A project that lost two library folders | Run | Each add removed its own copy again. Fixed: `commands::lost_library_folders_come_back_one_add_at_a_time` |
+| Advice for a dev lock | Run | It named the command for the other lock. Fixed: `packages::the_advice_for_a_lock_rewrites_that_lock` |
+| `managed_site`, `src/agents.rs`, `src/debug.rs` | Read only | Agents still require an exact lock |
 
 ### PLAN-1 · Record construction and projection · Open
 

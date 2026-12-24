@@ -2499,6 +2499,53 @@ echo plain";
         c.finish();
     }
 
+    // A nested function that is one html fence is a view too, so its slots are
+    // uses of the names around it.
+    #[test]
+    fn slots_of_nested_views_share_the_symbol_model() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let fence = "```html\n<p title=\"{title}\">{n}</p>\n```\n";
+        for (i, (nested, call)) in [
+            (format!("fn card(n: int) => {fence}"), "card(1)"),
+            (format!("let card = fn(n: int) => {fence}"), "card(1)"),
+            (
+                format!("let cards = [1]->map(fn(n: int) => {fence})\n"),
+                "cards[0]",
+            ),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let uri = format!("file:///folder/nested{i}.kscript");
+            let source = format!(
+                "import './view.kscript' as view\nfn page(title: string): view.Html {{\n{nested}return {call}\n}}\n"
+            );
+            c.open(&uri, &source);
+            let mut references = |line: u32, needle: &str| {
+                let at = point(&uri, line, column(&source, line as usize, needle, 0));
+                let refs = c.request("textDocument/references", at);
+                let lines = refs.as_array().unwrap().iter();
+                let mut lines: Vec<_> = lines
+                    .map(|r| r["range"]["start"]["line"].as_u64().unwrap())
+                    .collect();
+                lines.sort_unstable();
+                lines
+            };
+            assert_eq!(references(1, "title"), [1, 3], "{nested}");
+            assert_eq!(references(2, "n: int"), [2, 3], "{nested}");
+            // Completion in a slot offers the names around the function.
+            let partial = source.replace("{n}", "{ti");
+            let uri = format!("file:///folder/partial{i}.kscript");
+            c.open(&uri, &partial);
+            let at = column(&partial, 3, "{ti", 3);
+            let found = labels(&c.request("textDocument/completion", point(&uri, 3, at)));
+            assert_eq!(found, ["title"], "{nested}");
+        }
+        c.finish();
+    }
+
     #[test]
     fn view_k_tags_pair_complete_and_highlight_as_code() {
         let Some(mut c) = Client::editor() else {

@@ -1,7 +1,11 @@
 #![cfg(feature = "ide")]
 use crate::support;
 use serde_json::{Value, json};
-use std::{fs, path::PathBuf, process::Command};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 struct Project(PathBuf, Option<PathBuf>);
 impl Project {
     fn new(name: &str) -> Self {
@@ -170,6 +174,47 @@ fn a_failed_add_leaves_no_package_and_names_the_missing_one() {
     assert_eq!(add("kscript/needs")["missing"], json!(["kscript/base"]));
     assert!(folder.join("src/index.kscript").exists());
     assert_eq!(fs::read_to_string(&manifest).unwrap(), before);
+}
+
+// A copy the manifest pins is no leftover. Removing it would leave a project
+// that lost two folders with no way to get either back.
+#[test]
+fn lost_library_folders_come_back_one_add_at_a_time() {
+    let catalogue = |version: &str| {
+        let package = |name: &str| {
+            support::Package::new(name, version)
+                .file("src/index.kscript", "export fn one(): int => 1")
+        };
+        support::Catalogue::new()
+            .add(package("kscript/one"))
+            .add(package("kscript/two"))
+            .build()
+    };
+    let p = Project::new("restore-folders");
+    let add = |name: &str, libraries: &Path| {
+        let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .env("KSCRIPT_CATALOG", libraries)
+            .env_remove("KSCRIPT_ENV")
+            .env("KSCRIPT_HOME", p.0.join("home"))
+            .current_dir(&p.0)
+            .args(["lib", "add", name])
+            .output()
+            .unwrap();
+        output.status.success()
+    };
+    let (first, second) = (catalogue("0.1.0"), catalogue("0.2.0"));
+    assert!(add("kscript/one", &first) && add("kscript/two", &first));
+    let manifest = fs::read_to_string(p.0.join("kscript.json")).unwrap();
+    let folder = p.0.join("libraries");
+    fs::remove_dir_all(&folder).unwrap();
+    // Another version is not the copy the manifest pins, so it does not stay.
+    assert!(!add("kscript/one", &second));
+    assert!(!folder.exists());
+    assert!(!add("kscript/one", &first));
+    assert!(folder.join("kscript-one/src/index.kscript").exists());
+    assert!(add("kscript/two", &first));
+    let after = fs::read_to_string(p.0.join("kscript.json")).unwrap();
+    assert_eq!(after, manifest);
 }
 
 #[test]

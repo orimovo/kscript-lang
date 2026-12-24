@@ -768,6 +768,32 @@ fn a_second_program_needs_a_canonical_lock_of_its_environment() {
     assert_eq!(on(&project, &["check", "other.kscript"]).0, Some(0));
 }
 
+// The command a refusal advises has to write the lock that refused.
+#[cfg(feature = "host")]
+#[test]
+fn the_advice_for_a_lock_rewrites_that_lock() {
+    for env in ["prod", "dev"] {
+        let (project, _) = second_program();
+        let check = |file: &str| on(&project, &["check", file, "--env", env]).1;
+        let (status, _, _) = on(&project, &["lock", "--env", env]);
+        assert_eq!(status, Some(0));
+        fs::write(project.0.join(HELPER), "export fn value() => 43").unwrap();
+        for file in ["main.kscript", "other.kscript"] {
+            let found = check(file)["diagnostics"][0].clone();
+            assert_eq!(found["fix"], "package-changed", "{found}");
+            let help = found["help"].as_str().unwrap();
+            let (_, rest) = help.split_once("kscript lock").unwrap();
+            let advised: Vec<_> = match rest.trim_start().strip_prefix("--env ") {
+                Some(rest) => vec!["lock", "--env", rest.split(' ').next().unwrap()],
+                None => vec!["lock"],
+            };
+            assert_eq!(on(&project, &advised).0, Some(0), "{advised:?}");
+            assert_eq!(check(file)["diagnostics"], Value::Null, "{env} {file}");
+            fs::write(project.0.join(HELPER), "export fn value() => 42").unwrap();
+        }
+    }
+}
+
 #[cfg(feature = "testing")]
 #[test]
 fn a_test_file_beside_the_main_program_runs_with_its_dev_lock() {

@@ -869,7 +869,7 @@ impl<'a> Analysis<'a> {
                     }
                     self.statements(&f.body, s.end);
                     // Its slots see the `let` lines before the fence.
-                    self.returned_view(f, id);
+                    self.returned_view(f);
                     self.parent = None;
                     self.builder = None;
                     self.scopes = outside;
@@ -1207,6 +1207,7 @@ impl<'a> Analysis<'a> {
                 .insert(param.name.clone(), id);
         }
         self.statements(&f.body, end);
+        self.returned_view(f);
         self.scopes.pop();
     }
 
@@ -1594,8 +1595,9 @@ impl<'a> Analysis<'a> {
     }
 
     /// A function that returns an html fence, in a file that imports a view
-    /// library, names its parameters in `{…}` as a `view` block does.
-    fn returned_view(&mut self, f: &syntax::Function, id: usize) {
+    /// library, names its parameters in `{…}` as a `view` block does. A nested
+    /// one also names what is around it, so its slots are every open scope.
+    fn returned_view(&mut self, f: &syntax::Function) {
         if !self.imports.iter().any(|(_, _, alias)| alias == "view") {
             return;
         }
@@ -1607,8 +1609,15 @@ impl<'a> Analysis<'a> {
         {
             return;
         }
-        let mut slots = self.symbols[id].parameters.clone();
-        slots.extend(self.scope_ids(&f.body));
+        // An inner name hides an outer one.
+        let names: Scope = self
+            .scopes
+            .iter()
+            .flatten()
+            .map(|(n, &id)| (n.clone(), id))
+            .collect();
+        let mut slots: Vec<_> = names.into_values().collect();
+        slots.sort_unstable();
         self.fence_code(base, text, &[]);
         self.fences.push(Fence {
             body: base..base + text.len(),

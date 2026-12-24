@@ -5318,7 +5318,7 @@ pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
                         .then_some((path.as_str(), "package-changed"))
                 })
             });
-            return Err(drift(filename, changed));
+            return Err(drift(filename, changed, ""));
         }
     }
     Ok(data)
@@ -5327,27 +5327,35 @@ pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
 /// A lock that does not cover the graph: the package at fault and the kind of
 /// change. The advice names no program. `kscript lock` alone takes the main
 /// one, so following it never hands the lock to another file.
-fn drift(filename: &str, blocked: Option<(&str, &str)>) -> Value {
+fn drift(filename: &str, blocked: Option<(&str, &str)>, gained: &str) -> Value {
     let mut e = error(
         "KS_LOCK_DRIFT",
         &format!("Dependency graph or content changed. Review before regenerating {filename}"),
     );
     let help = match blocked {
         Some((_, "package-changed")) => {
-            "A package differs from the lock. Review the package change, then run kscript lib add NAME or kscript lock to accept it."
+            "A package differs from the lock. Review it, then run kscript lib add NAME or"
+        }
+        Some((_, "grant-widened")) => {
+            ". Remove the grant from kscript.json or, to accept the new authority, run"
         }
         Some(_) => {
-            "The lock belongs to the main program of this folder and does not list this package. Import the package there, then run kscript lock."
+            "The lock of the main program does not list this package. Import it there, then run"
         }
         None => {
-            "The project changed since the lock was written. Run kscript lock to review and rewrite it. Another program beside the main one uses its lock without --locked."
+            "The project changed since the lock was written. Only its own program may use --locked. To review and rewrite it, run"
         }
     };
     if let Some((package, fix)) = blocked {
         e["package"] = json!(package);
         e["fix"] = json!(fix);
     }
-    e["help"] = json!(help);
+    // Without the flag it writes the other lock, and this one still differs.
+    let command = match filename {
+        "kscript.lock" => "kscript lock",
+        _ => "kscript lock --env dev",
+    };
+    e["help"] = json!(format!("{gained}{help} {command}"));
     e
 }
 
@@ -5428,15 +5436,12 @@ pub(crate) fn lock_covers(modules: &[Module], required: bool, refresh: bool) -> 
     {
         return found;
     }
-    let pinned = |v: &Value| {
-        let m = &v["manifest"];
-        json!([
-            m["name"],
-            m["version"],
-            m["sha256"],
-            m["parts"],
-            v["sha256"]
-        ])
+    let same = |v: &Value, file: &Value| {
+        let (a, b) = (&v["manifest"], &file["manifest"]);
+        v["sha256"] == file["sha256"]
+            && ["name", "version", "sha256", "parts"]
+                .iter()
+                .all(|key| a[key] == b[key])
     };
     let empty = serde_json::Map::new();
     let old = stored["files"].as_object().unwrap_or(&empty);
@@ -5449,18 +5454,19 @@ pub(crate) fn lock_covers(modules: &[Module], required: bool, refresh: bool) -> 
                  others: &serde_json::Map<String, Value>| {
         for (path, file) in files.iter().filter(|(_, f)| f.get("sha256").is_some()) {
             let name = &file["manifest"]["name"];
-            if others.get(path).is_some_and(|v| {
-                pinned(v) == pinned(file) && (own || v["imports"] == file["imports"])
-            }) {
+            if others
+                .get(path)
+                .is_some_and(|v| same(v, file) && (own || v["imports"] == file["imports"]))
+            {
                 continue;
             }
             let mut packages = others.values().filter(|v| v.get("sha256").is_some());
             if packages.any(|v| v["manifest"]["name"] == *name) {
-                return Err(drift(filename, Some((path, "package-changed"))));
+                return Err(drift(filename, Some((path, "package-changed")), ""));
             }
             if !own {
                 let name = name.as_str().unwrap_or(path);
-                return Err(drift(filename, Some((name, "package-unlisted"))));
+                return Err(drift(filename, Some((name, "package-unlisted")), ""));
             }
         }
         Ok(())
@@ -5484,12 +5490,9 @@ pub(crate) fn lock_covers(modules: &[Module], required: bool, refresh: bool) -> 
             .filter(|right| before.get(right).is_none())
             .collect();
         if !wider.is_empty() {
-            let mut e = drift(filename, Some((name, "grant-widened")));
+            let gained = format!("{name} gained {}", wider.join(", "));
+            let mut e = drift(filename, Some((name, "grant-widened")), &gained);
             e["grant"] = json!(wider);
-            e["help"] = json!(format!(
-                "{name} gained {}. Run kscript lock to accept the new authority, or remove the grant from kscript.json.",
-                wider.join(", ")
-            ));
             return Err(e);
         }
         equal &= before == held;
