@@ -17,6 +17,8 @@ use std::{
 #[cfg(feature = "host")]
 pub(crate) mod environment;
 #[cfg(feature = "host")]
+pub(crate) mod http;
+#[cfg(feature = "host")]
 mod grants;
 pub(crate) mod index;
 mod locks;
@@ -444,28 +446,44 @@ pub(crate) fn policy_lines(root: &Module) -> String {
 // Adapters that apply `http.sessionSameSite`. An older one would ignore the
 // key and send Lax cookies, so the application is refused instead.
 #[cfg(feature = "host")]
-const SESSION_POLICY_ADAPTERS: [&str; 3] = [
+const SESSION_POLICY_ADAPTERS: [&str; 4] = [
     // 0.3.0-rc.3
     "d7746bc847c72dbb25fccc2880dc87dcbbf8cd9cb494966cf042dc43256f2f4e",
     // 0.3.0-rc.4
     "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505",
     // 0.3.0-rc.5
     "546b629209e851e3e58df87509c838232d7c2c82ebd1379a1a204db56102b936",
+    HTTP_ADAPTER,
 ];
+
+/// 0.3.0-rc.6 also has headers for every answer, other sites and body limits.
+#[cfg(feature = "host")]
+const HTTP_ADAPTER: &str = "32cce0f3f2772c286a7b7674a3aa6e479111e6782d8ab00a3aa8b7360d26fb6e";
+#[cfg(feature = "host")]
+const HTTP_TYPES: &str = "0d6c8668d9f7ac67f7fc0d94bae688f8ddbcc0144c7b530c1c530237b6ecc81a";
+#[cfg(feature = "host")]
+const HTTP_STATUS: &str = "09e4717632283a2e2f97f2fbc7f0084c3bdb376261d394c4592e02844121a837";
 
 #[cfg(feature = "host")]
 fn session_policy(modules: &[Module]) -> Result<()> {
-    let declared = modules[0]
-        .manifest
-        .as_ref()
-        .is_some_and(|m| m["httpPolicy"].get("sessionSameSite").is_some());
-    let ignored = modules.iter().any(|module| {
-        module.manifest.as_ref().is_some_and(|m| {
-            m["name"] == "kscript/http"
-                && !SESSION_POLICY_ADAPTERS.contains(&digest(&module.source).as_str())
+    let policy = modules[0].manifest.as_ref().map(|m| &m["httpPolicy"]);
+    let declared = |key: &str| policy.is_some_and(|p| p.get(key).is_some());
+    let across = ["corsOrigins", "headers", "bodyLimit", "uploadLimit"];
+    let newest = across.into_iter().find(|key| declared(key));
+    let ignored = |known: &[&str]| {
+        modules.iter().any(|module| {
+            module.manifest.as_ref().is_some_and(|m| {
+                m["name"] == "kscript/http" && !known.contains(&digest(&module.source).as_str())
+            })
         })
-    });
-    if declared && ignored {
+    };
+    if let Some(key) = newest.filter(|_| ignored(&[HTTP_ADAPTER])) {
+        return Err(error(
+            "KS_MANIFEST",
+            &format!("http.{key} needs kscript/http 0.3.0-rc.6 or later"),
+        ));
+    }
+    if declared("sessionSameSite") && ignored(&SESSION_POLICY_ADAPTERS) {
         return Err(error(
             "KS_MANIFEST",
             "http.sessionSameSite needs kscript/http 0.3.0-rc.3 or later",
@@ -567,90 +585,6 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
     digest(source) == expected
 }
 
-// The root manifest's `http` object. Every entry is an exact value the
-// reviewed HTTP adapter may emit beyond its strict defaults.
-#[cfg(feature = "host")]
-fn http_policy(policy: &Value) -> bool {
-    let Some(fields) = policy.as_object() else {
-        return false;
-    };
-    fields.iter().all(|(key, values)| {
-        let valid: fn(&str) -> bool = match key.as_str() {
-            "contentSecurityPolicy"
-            | "cacheControl"
-            | "referrerPolicy"
-            | "openerPolicy"
-            | "permissionsPolicy" => header_text,
-            "cookieDomains" => domain_name,
-            "redirectOrigins" => https_origin,
-            "sessionSameSite" => same_site,
-            _ => return false,
-        };
-        let Some(list) = values.as_array() else {
-            return false;
-        };
-        let mut seen = BTreeSet::new();
-        // One answer only, so a manifest can never hold both.
-        let limit = if key == "sessionSameSite" { 1 } else { 16 };
-        (1..=limit).contains(&list.len())
-            && list
-                .iter()
-                .all(|v| v.as_str().is_some_and(|v| valid(v) && seen.insert(v)))
-    })
-}
-
-#[cfg(feature = "host")]
-// The sign-in cookies' SameSite. `None` and other spellings are never accepted.
-fn same_site(value: &str) -> bool {
-    matches!(value, "Lax" | "Strict")
-}
-
-#[cfg(feature = "host")]
-// Printable ASCII only, so a value can never end a header or a policy line.
-fn header_text(value: &str) -> bool {
-    (1..=4096).contains(&value.len())
-        && value.bytes().all(|b| (b' '..=b'~').contains(&b))
-        && value.trim() == value
-}
-
-#[cfg(feature = "host")]
-// A lowercase DNS name with at least two labels. No IP address, wildcard,
-// leading dot or trailing dot.
-fn domain_name(value: &str) -> bool {
-    value.len() <= 253
-        && value.contains('.')
-        && value.split('.').all(|label| {
-            (1..=63).contains(&label.len())
-                && !label.starts_with('-')
-                && !label.ends_with('-')
-                && label
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        })
-        && value
-            .rsplit('.')
-            .next()
-            .is_some_and(|last| last.bytes().any(|b| b.is_ascii_lowercase()))
-}
-
-#[cfg(feature = "host")]
-// `https://host` or `https://host:port` in canonical form. No path, query,
-// user information or default port.
-fn https_origin(value: &str) -> bool {
-    let Some(authority) = value.strip_prefix("https://") else {
-        return false;
-    };
-    match authority.split_once(':') {
-        None => domain_name(authority),
-        Some((host, port)) => {
-            domain_name(host)
-                && port
-                    .parse::<u16>()
-                    .is_ok_and(|p| p != 0 && p != 443 && p.to_string() == port)
-        }
-    }
-}
-
 // The adapter, its types and its status constants are reviewed together.
 // 0.3.0-rc.1 adds checked headers, typed cookies, declared redirect origins,
 // an explicit failure body and the `Cookie` type. 0.3.0-rc.2 adds
@@ -678,6 +612,7 @@ fn http_set(types: &str, status: &str, source: &str) -> bool {
             status == "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"
                 && source == "546b629209e851e3e58df87509c838232d7c2c82ebd1379a1a204db56102b936"
         }
+        HTTP_TYPES => status == HTTP_STATUS && source == HTTP_ADAPTER,
         _ => false,
     }
 }
@@ -1688,9 +1623,17 @@ impl Package {
                 }
                 info["port"] = port;
             }
-            if !http_policy(&policy) {
-                return Err(manifest_error());
-            }
+            let policy = http::policy(&policy).map_err(|(key, help)| {
+                let mut found = manifest::locate(manifest_error(), text, &key, true);
+                if !help.is_empty() {
+                    let name = key.trim_start_matches("/http/");
+                    found["reason"] = json!("value");
+                    found["message"] =
+                        json!(format!("{name} in kscript.json has a value that is not allowed"));
+                    found["help"] = json!(help);
+                }
+                found
+            })?;
             if policy.as_object().is_some_and(|p| !p.is_empty()) || info.get("port").is_none() {
                 info["httpPolicy"] = policy;
             }
@@ -2529,8 +2472,14 @@ impl<'a> Graph<'a> {
         else {
             unreachable!()
         };
-        if !args.is_empty() {
-            return Err(at_span(bad(), path, Some((start, end))));
+        // `after:` sees every answer. A guard covers every route.
+        let (mut after, mut guards) = (vec![], vec![]);
+        for arg in std::mem::take(args) {
+            match arg.label.as_deref() {
+                Some("after") => after.push(arg),
+                None | Some("prefix") => return Err(at_span(bad(), path, Some((start, end)))),
+                Some(_) => guards.push(arg),
+            }
         }
         let children = std::mem::take(children);
         let mut library = None;
@@ -2652,10 +2601,17 @@ impl<'a> Graph<'a> {
             return Ok(());
         };
         imports.insert("#routes".into(), lib);
+        if !guards.is_empty() {
+            let mut group = syntax::module_child(id, joined, (start, end));
+            group.name = "group".into();
+            group.args[0].value.kind = E::Str("/".into());
+            group.args.extend(guards);
+            joined = vec![syntax::module_child(id, vec![group], (start, end))];
+        }
         let at = |kind| syntax::Expr { kind, start, end };
         stmts[pos].kind = S::Expr(at(E::Scope(
             Box::new(at(E::Name("#routes".into()))),
-            vec![],
+            after,
             joined,
         )));
         Ok(())

@@ -35,6 +35,8 @@ mod packed;
 mod problems;
 #[cfg(feature = "host")]
 mod process;
+#[cfg(feature = "host")]
+mod proxy;
 mod refinement;
 mod runtime;
 #[cfg(feature = "host")]

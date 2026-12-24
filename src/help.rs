@@ -129,6 +129,8 @@ The default URL is http://127.0.0.1:8000/ and no certificate is required.
   --socket-idle SECONDS      Close sockets silent this long (1..3600, default 300)
   --socket-head SECONDS      Time for a request head (1..5, default 5)
   --socket-per-ip N          Connections and sockets per address (1..256, default 16, 256 on loopback)
+  --trust-proxy WHO          Believe X-Forwarded-For of your proxy: 127.0.0.1, 10.0.0.0/8 or env:NAME
+  --dev                      Say why an answer failed, also without a terminal
   --locked                   Require the matching dependency lock (give it last)
 
 Choose at most one listener option. Use a TLS reverse proxy for public HTTPS.

@@ -73,6 +73,8 @@ mod packed;
 mod problems;
 #[cfg(feature = "host")]
 mod process;
+#[cfg(feature = "host")]
+mod proxy;
 mod prune;
 mod refinement;
 mod runtime;
@@ -436,8 +438,13 @@ fn command(
         let own = extra.iter().any(|flag| flags.contains(&flag.as_str()));
         let port = modules[0].port(chosen).filter(|_| !own);
         let port = port.into_iter();
+        // Somebody who watches a terminal develops, unless they run production.
+        let shown = modules::environment::developing();
+        let watched = std::io::IsTerminal::is_terminal(&std::io::stderr());
+        let dev = shown && (watched || extra.iter().any(|flag| flag == "--dev"));
         port.flat_map(|port| ["--port".to_owned(), port.to_string()])
-            .chain(extra.iter().cloned())
+            .chain(extra.iter().filter(|flag| *flag != "--dev").cloned())
+            .chain(dev.then(|| "--dev".to_owned()))
             .collect()
     };
     if action == "run" && extra.iter().any(|flag| flag == "--help" || flag == "-h") {

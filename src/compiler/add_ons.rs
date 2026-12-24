@@ -806,6 +806,7 @@ impl<'a> Context<'a> {
                                 | "hostBodyParts"
                                 | "hostBodyBytes"
                                 | "hostBodySave"
+                                | "hostPeer"
                         ) =>
                     {
                         reason[id].get_or_insert(

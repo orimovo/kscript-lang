@@ -80,6 +80,38 @@ fn one_address_waits_for_its_own_connections_to_end() {
 }
 
 #[test]
+fn a_visitor_behind_a_trusted_proxy_counts_alone() {
+    let mut trust = crate::proxy::Trust::default();
+    trust.add("127.0.0.1").unwrap();
+    let (sockets, address) = serve(2, 1);
+    sockets.trust(trust);
+    let ask = |visitor: &str| {
+        let mut stream = connect(address);
+        let from = format!("X-Forwarded-For: {visitor}");
+        write!(stream, "GET / HTTP/1.1\r\n{from}\r\n\r\n").unwrap();
+        stream
+    };
+    let mut held = vec![];
+    // Two are the most of one visitor, and of one network with IPv6.
+    for visitor in ["203.0.113.9", "2001:db8:1:2::1", "203.0.113.9", "2001:db8:1:2::2"] {
+        let client = ask(visitor);
+        let got = ready(&sockets, Duration::from_secs(2)).expect(visitor);
+        assert!(got.seen.unwrap().proxied);
+        held.push((client, got));
+    }
+    for visitor in ["203.0.113.9", "2001:db8:1:2::3"] {
+        let mut reply = String::new();
+        ask(visitor).read_to_string(&mut reply).unwrap();
+        assert!(reply.starts_with("HTTP/1.1 503"), "{reply}");
+    }
+    let other = ask("203.0.113.10");
+    let got = ready(&sockets, Duration::from_secs(2)).unwrap();
+    assert_eq!(got.seen.unwrap().network(), "203.0.113.10");
+    drop((other, got, held));
+    assert!(sockets.lock().ips.is_empty());
+}
+
+#[test]
 fn a_full_address_is_answered_after_a_while() {
     let (sockets, address) = serve(1, 1);
     let mut first = connect(address);
@@ -318,6 +350,7 @@ fn waits(head: &str) -> Ready {
         claim: None,
         unread: false,
         body: None,
+        seen: None,
         ip: HERE,
         since: Duration::ZERO,
     }
@@ -390,6 +423,7 @@ fn the_last_place_is_given_once() {
             claim: None,
             unread: false,
             body: None,
+            seen: None,
             ip: HERE,
             since: Duration::ZERO,
         });
@@ -837,6 +871,7 @@ fn upload(got: Ready, size: usize) -> Upload {
         stream: got.stream,
         head: got.head,
         claim: got.claim,
+        seen: got.seen,
         incoming: crate::bodies::Incoming {
             file: crate::bodies::nameless(&folder).unwrap(),
             size: size as u64,

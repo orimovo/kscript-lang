@@ -446,8 +446,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             #[derive(Clone, Default)] pub struct Sockets;
             pub struct Claim;
             pub struct Unsent { pub stream: TcpStream, pub claim: Option<Claim>, pub bytes: Vec<u8>, pub rest: Option<crate::files::Rest> }
-            pub struct Ready { pub stream: TcpStream, pub head: String, pub remainder: Vec<u8>, pub claim: Option<Claim>, pub unread: bool, pub body: Option<crate::bodies::Spool> }
-            pub struct Upload { pub stream: TcpStream, pub head: String, pub claim: Option<Claim>, pub incoming: crate::bodies::Incoming }
+            pub struct Ready { pub stream: TcpStream, pub head: String, pub remainder: Vec<u8>, pub claim: Option<Claim>, pub unread: bool, pub body: Option<crate::bodies::Spool>, pub seen: Option<crate::proxy::Seen> }
+            pub struct Upload { pub stream: TcpStream, pub head: String, pub claim: Option<Claim>, pub incoming: crate::bodies::Incoming, pub seen: Option<crate::proxy::Seen> }
             pub enum Next { Socket(u64, Val), Http(Ready) }
             pub fn http(head: Val) -> Val { head }
             impl Sockets {
@@ -459,14 +459,29 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 pub fn receive(&self, _: Upload) -> Result<Option<Upload>, &'static str> { Err("KS_GRANT") }
                 pub fn linger(&self, _: TcpStream) {}
                 pub fn configure(&self, _: Option<u64>, _: Option<u64>, _: Option<u64>) {}
+                pub fn trust(&self, _: crate::proxy::Trust) {}
                 pub fn release(&self, _: u64) {}
                 pub fn fail(&self, _: u64) {}
                 pub fn wait(&self, _: Duration) {}
-                pub fn upgrade(&self,_:&TcpStream,_:Vec<u8>,_:&str,_:&BTreeMap<String,Val>)->Result<Val,&'static str>{Err("KS_GRANT")}
+                pub fn upgrade(&self,_:&TcpStream,_:Option<crate::proxy::Seen>,_:Vec<u8>,_:&str,_:&BTreeMap<String,Val>)->Result<Val,&'static str>{Err("KS_GRANT")}
                 pub fn command(&self,_:&str,_:&BTreeMap<String,Val>,_:std::time::Instant)->Result<Val,&'static str>{Err("KS_GRANT")}
             }"#
         };
         writeln!(source, "mod sockets {{\n{sockets}\n}}").unwrap();
+        let proxy = if uses("hostSocket") || uses("hostReceive") {
+            runtime_source(include_str!("proxy.rs"))
+        } else {
+            r#"use std::net::IpAddr;
+            #[derive(Clone, Default)] pub struct Trust;
+            #[derive(Clone, Copy)] pub struct Seen { pub ip: IpAddr, pub https: bool, pub proxied: bool, pub forwarded: bool }
+            impl Seen { pub fn network(&self) -> String { String::new() } }
+            impl Trust {
+                pub fn add(&mut self, _: &str) -> Result<(), &'static str> { Err("KS_GRANT") }
+                pub fn is_empty(&self) -> bool { true }
+                pub fn read(&self, ip: IpAddr, _: &mut String) -> Seen { Seen { ip, https: false, proxied: false, forwarded: false } }
+            }"#
+        };
+        writeln!(source, "mod proxy {{\n{proxy}\n}}").unwrap();
         writeln!(
             source,
             "pub mod system {{\n{}\n}}",

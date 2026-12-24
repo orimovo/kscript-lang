@@ -6,6 +6,8 @@ use crate::syntax::{Child, FIELD_TYPE};
 /// The `FieldType` member that says whether a field has a default.
 const HAS_DEFAULT: &str = "hasDefault";
 #[cfg(feature = "host")]
+mod after;
+#[cfg(feature = "host")]
 mod asks;
 #[cfg(feature = "host")]
 mod inject;
@@ -192,6 +194,14 @@ struct Contract<'a> {
     budget: Option<asks::Budget>,
     #[cfg(feature = "host")]
     edited: Vec<asks::Edited>,
+    // Every child of the block and the module that has it, for `to: signIn`.
+    #[cfg(feature = "host")]
+    tree: &'a [Child],
+    #[cfg(feature = "host")]
+    home: usize,
+    // The declared function of the current leaf.
+    #[cfg(feature = "host")]
+    handler: Option<(usize, usize)>,
 }
 
 #[derive(Clone, Copy)]
@@ -202,6 +212,9 @@ struct Selection {
     text: Option<usize>,
     miss: usize,
     fail: Option<usize>,
+    // The optional `send(self, answer)` hook, which ends every answer.
+    #[cfg(feature = "host")]
+    send: Option<usize>,
     slot: usize,
     one: usize,
     two: usize,
@@ -367,6 +380,19 @@ impl Compiler<'_, '_> {
             _ => {}
         }
         self.exposure_flag(owner, args)?;
+        // `routes(after: stamp) { .. }` covers every answer, a 404 too.
+        #[cfg(feature = "host")]
+        let (mut afters, mut own) = (vec![], args.to_vec());
+        #[cfg(feature = "host")]
+        own.retain(|arg| {
+            let after = arg.label.as_deref().is_some_and(|l| self.is_after(owner, l));
+            if after {
+                afters.push(self.after(&arg.value));
+            }
+            !after
+        });
+        #[cfg(feature = "host")]
+        let args = own.as_slice();
         let state = match self.default_table(owner, block, args)? {
             Some(table) => {
                 let args: Vec<Arg> = args.iter().cloned().chain([table]).collect();
@@ -417,6 +443,12 @@ impl Compiler<'_, '_> {
             budget: None,
             #[cfg(feature = "host")]
             edited: vec![],
+            #[cfg(feature = "host")]
+            tree: children,
+            #[cfg(feature = "host")]
+            home: self.module,
+            #[cfg(feature = "host")]
+            handler: None,
             record: args
                 .first()
                 .and_then(|arg| arg.implicit_name())
@@ -566,16 +598,34 @@ impl Compiler<'_, '_> {
                     "Selection blocks cannot store methods",
                 ));
             }
+            #[cfg(feature = "host")]
+            if s.send.is_some() {
+                self.emit(Op::Store(s.slot));
+                self.emit(Op::Load(s.slot));
+            }
             self.emit(Op::Call(s.miss, s.one));
-            for i in contract.exits {
+            for i in std::mem::take(&mut contract.exits) {
                 self.patch(i)
+            }
+            #[cfg(feature = "host")]
+            if let Some(send) = s.send {
+                self.run_after(&contract, &afters)?;
+                let answer = self.slot()?;
+                self.emit(Op::Store(answer));
+                self.emit(Op::Load(s.slot));
+                self.emit(Op::Load(answer));
+                self.emit(Op::Call(send, s.two));
             }
             self.live = self.live.max(contract.top);
             self.clear_from(s.slot);
             self.live = s.slot;
+            #[cfg(feature = "host")]
+            let last = s.send.unwrap_or(s.miss);
+            #[cfg(not(feature = "host"))]
+            let last = s.miss;
             return Ok(self.cx.resolve(
                 owner,
-                self.cx.functions[s.miss - 1].1.result.as_deref().unwrap(),
+                self.cx.functions[last - 1].1.result.as_deref().unwrap(),
             ));
         }
         for callback in callbacks {
@@ -1130,6 +1180,13 @@ impl Compiler<'_, '_> {
         let mut lazy: Vec<(usize, Arg, Vec<Arg>)> = vec![];
         #[cfg(feature = "host")]
         let budgets = c.budgets.len();
+        // What an `after` of this child covers starts here.
+        #[cfg(feature = "host")]
+        let mut afters = if group || !selection {
+            vec![]
+        } else {
+            self.leaf_after(c, child)?
+        };
         let filtered: Vec<Arg>;
         let mut args = child.args.as_slice();
         if group {
@@ -1170,6 +1227,15 @@ impl Compiler<'_, '_> {
                     ));
                 }
                 #[cfg(feature = "host")]
+                if self.is_after(c.owner, label) {
+                    if !afters.is_empty() {
+                        let at = (arg.start, arg.end);
+                        return Err(err("KS_DUPLICATE", at, "List the functions: after: [a, b]"));
+                    }
+                    afters.push(self.after(&arg.value));
+                    continue;
+                }
+                #[cfg(feature = "host")]
                 if self.is_budget(c, label) {
                     if c.budgets.len() > budgets {
                         let at = (arg.start, arg.end);
@@ -1197,6 +1263,13 @@ impl Compiler<'_, '_> {
             filtered = kept;
             args = &filtered;
         }
+        #[cfg(feature = "host")]
+        let covered = if afters.is_empty() {
+            None
+        } else {
+            self.selection_hooks(c, member)?;
+            Some((c.exits.len(), self.before_covered(c)?))
+        };
         let mut reference = None;
         if selection
             && !group
@@ -1284,6 +1357,10 @@ impl Compiler<'_, '_> {
             c.typed.truncate(outer);
             self.at = member;
             self.bind_call(c.owner, end, &[], Some((&c.state, c.alias)))?;
+            #[cfg(feature = "host")]
+            if let Some((mark, past)) = covered {
+                self.after_covered(c, mark, past, &afters)?;
+            }
             return Ok(());
         }
         #[cfg(feature = "host")]
@@ -1301,6 +1378,10 @@ impl Compiler<'_, '_> {
         }
         if selection {
             self.selection_hooks(c, member)?;
+        }
+        #[cfg(feature = "host")]
+        {
+            c.handler = reference.and_then(|target| self.declared_function(target));
         }
         // F16: one shared slot per model the guards bind, null until bound.
         let base = self.live;
@@ -1391,6 +1472,7 @@ impl Compiler<'_, '_> {
             #[cfg(feature = "host")]
             if c.page.is_some() && self.shows_again(c, m)
                 || self.is_budget(c, &m.name)
+                || self.is_after(c.owner, &m.name)
                 || c.reads.is_some() && self.is_reads(c, &m.name)
             {
                 continue;
@@ -1534,6 +1616,10 @@ impl Compiler<'_, '_> {
         if let Some(take) = c.take.take() {
             self.emit(Op::Call(take, s.one));
         }
+        #[cfg(feature = "host")]
+        if let Some((mark, past)) = covered {
+            self.after_covered(c, mark, past, &afters)?;
+        }
         Ok(())
     }
 
@@ -1582,6 +1668,8 @@ impl Compiler<'_, '_> {
                 None
             };
             c.selection = Some(Selection {
+                #[cfg(feature = "host")]
+                send: self.send_hook(c, miss)?,
                 test,
                 hit,
                 text,
@@ -2090,6 +2178,12 @@ impl Compiler<'_, '_> {
         self.emit(Op::Load(state));
         self.emit(Op::Call(test, one));
         let skip = self.emit(Op::BranchFalse(0));
+        // Whoever sends or changes the answer finds the state here.
+        #[cfg(feature = "host")]
+        if let Some(s) = c.selection.filter(|s| s.send.is_some()) {
+            self.emit(Op::Load(state));
+            self.emit(Op::Store(s.slot));
+        }
         // A guard that throws is answered like a handler that throws. The
         // handler and the guards after it never run.
         let fail = c.selection.and_then(|s| s.fail);
@@ -2132,6 +2226,9 @@ impl Compiler<'_, '_> {
                 end: at.1,
             },
         }];
+        #[cfg(feature = "host")]
+        args.extend(self.send_to(c, hook, check, rest)?);
+        #[cfg(not(feature = "host"))]
         args.extend(rest.iter().cloned());
         self.bind_call(c.owner, hook, &args, Some((&c.state, c.alias)))?;
         self.emit(Op::Store(state));
@@ -3729,7 +3826,8 @@ fn reached(op: &Op) -> Option<usize> {
 /// a child without arguments and `None` when the path is computed or
 /// labelled, which leaves the segment check to run time.
 fn literal_path(args: &[Arg]) -> Option<String> {
-    if args.iter().any(|a| a.label.is_some()) {
+    let flag = |a: &Arg| matches!(a.value.kind, E::Bool(_));
+    if args.iter().any(|a| a.label.is_some() && !flag(a)) {
         return None;
     }
     match args.first() {

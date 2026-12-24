@@ -230,6 +230,17 @@ pub(crate) fn guarded(name: &str) -> bool {
     GUARDED.contains(&name)
 }
 
+/// Whether nothing names production: no environment, flag or shell.
+pub(crate) fn developing() -> bool {
+    let shell = env::var("KSCRIPT_ENV").ok();
+    let (asked, chosen) = STATE.with_borrow(|s| {
+        let chosen = s.chosen.as_ref().and_then(|(_, c)| c.name.clone());
+        (s.asked.as_ref().map(|(name, _)| name.clone()), chosen)
+    });
+    let mut named = [shell, asked, chosen].into_iter().flatten();
+    named.all(|name| !guarded(&name))
+}
+
 /// Take `--env NAME`, or a `KSCRIPT_ENV` that is not one of the CLI's own
 /// profiles, when the project knows that name. A profile's name also names the
 /// environment, and `main` goes on to apply the profile.

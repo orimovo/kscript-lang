@@ -5138,6 +5138,8 @@ impl Compiler<'_, '_> {
                     "hostBodyParts" if adapter => (1, "any"),
                     "hostBodyBytes" if adapter => (3, "bytes"),
                     "hostBodySave" if adapter => (2, "bool"),
+                    "hostPeer" if adapter => (0, "map?"),
+                    "hostNote" if adapter => (2, "bool"),
                     "hostRead" | "hostReceive" => (1, "string"),
                     "hostReadBytes" => (3, "bytes"),
                     "hostReceiveBytes" => (1, "string?"),
@@ -5182,6 +5184,8 @@ impl Compiler<'_, '_> {
                             | "hostBodyParts"
                             | "hostBodyBytes"
                             | "hostBodySave"
+                            | "hostPeer"
+                            | "hostNote"
                     );
                 if !files && (explicit || grants.any()) && !grants.allows(n) {
                     let mut refusal = err(

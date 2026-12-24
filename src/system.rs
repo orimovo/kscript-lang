@@ -215,6 +215,9 @@ struct Host {
     socket_per_ip: Option<u64>,
     // Names granted with --read-env. Values are never stored.
     env: Vec<String>,
+    trust: crate::proxy::Trust,
+    // A person develops here, and sees why something fails.
+    dev: bool,
     #[cfg(any(feature = "ide", feature = "testing"))]
     pending: Option<(TcpStream, std::net::SocketAddr)>,
     // A test hands over each connection in `pending`. It never listens.
@@ -222,6 +225,9 @@ struct Host {
     private: bool,
     stream: Option<Connection>,
     sockets: crate::sockets::Sockets,
+    // Who asked, and whether that is the developer on this computer.
+    seen: Option<crate::proxy::Seen>,
+    near: bool,
     // The socket whose event this request runs, held back from other workers.
     current: Option<u64>,
     // The socket this request upgraded. An error after the upgrade closes it.
@@ -254,6 +260,8 @@ struct Connection {
     claim: Option<crate::sockets::Claim>,
     // The client sends a body that nobody has read.
     unread: bool,
+    // Who asks, as far as the host believes it.
+    seen: Option<crate::proxy::Seen>,
 }
 
 fn http(head: &str) -> bool {
@@ -412,6 +420,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
                 public: host.public,
                 workers: host.workers,
                 sockets: host.sockets.clone(),
+                dev: host.dev,
                 ..Host::default()
             });
             // A host with a lower thread quota can still serve requests with
@@ -577,6 +586,10 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
             host.serve = true;
             continue;
         }
+        if flag == "--dev" && serve_command {
+            host.dev = true;
+            continue;
+        }
         let value = args
             .next()
             .filter(|v| !v.is_empty() && !v.starts_with('-'))
@@ -611,6 +624,10 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
             "--socket-per-ip" if host.socket_per_ip.is_none() => {
                 host.socket_per_ip = Some(budget(value, 256)?);
             }
+            "--trust-proxy" => host.trust.add(value).map_err(|why| {
+                crate::runtime::report(format_args!("{why}"));
+                DENIED
+            })?,
             "--connect" if host.connect.is_none() => {
                 host.connect = Some(crate::connect::grant(value)?)
             }
@@ -678,12 +695,14 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
     if !host.serve
         && (host.socket_idle.is_some()
             || host.socket_head.is_some()
-            || host.socket_per_ip.is_some())
+            || host.socket_per_ip.is_some()
+            || !host.trust.is_empty())
     {
         return Err(DENIED.into());
     }
     host.sockets
         .configure(host.socket_idle, host.socket_head, host.socket_per_ip);
+    host.sockets.trust(host.trust.clone());
     // Run budgets are for trusted workers. Request handling keeps its own.
     if (host.serve && host.listen.is_none())
         || (host.workers.is_some() && !host.serve)
@@ -850,8 +869,9 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         | "hostBodySave" | "hostServiceBytes" => 2,
         "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
         | "hostPrintError" => 1,
-        "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => 2,
-        "hostClock" | "hostTerminal" => 0,
+        "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete"
+        | "hostNote" => 2,
+        "hostClock" | "hostTerminal" | "hostPeer" => 0,
         #[cfg(feature = "testing")]
         crate::test_app::CALL => 1,
         _ => return Err(DENIED.into()),
@@ -892,6 +912,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                 | "hostEnv"
                 | "hostTerminal"
                 | "hostPrintError"
+                | "hostNote"
         )
         && !matches!(args.as_slice(), [Val::Map(m)] if name == "hostSocket" && matches!(m.get("op"), Some(Val::Str(op)) if &**op == "next"))
     {
@@ -1001,6 +1022,22 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         ("hostPrintError", [Val::Str(text)]) => {
             crate::runtime::report(format_args!("{}", &**text));
             Ok(Val::Bool(true))
+        }
+        ("hostPeer", []) => Ok(host.seen.map_or(Val::Null, |seen| {
+            let scheme = if seen.https { "https" } else { "http" };
+            let field = |name: &str, value: String| (name.to_owned(), Val::Str(value.into()));
+            Val::Map(Shared::new(BTreeMap::from([
+                field("ip", seen.ip.to_string()),
+                field("scheme", scheme.into()),
+                field("visitor", seen.network()),
+            ])))
+        })),
+        // What an answer got wrong is for the developer alone.
+        ("hostNote", [Val::Str(text), Val::Bool(always)]) => {
+            if !text.is_empty() && (*always || host.near) {
+                crate::runtime::report(format_args!("{}", &**text));
+            }
+            Ok(Val::Bool(host.near))
         }
         ("hostSocket", [Val::Map(request)]) => host.socket(request, deadline),
         ("hostReceive", [Val::Str(delimiter)]) => host.receive(delimiter, deadline),
@@ -1606,6 +1643,24 @@ impl Host {
         self.admit(stream, peer, addr, delimiter, deadline, false)
     }
 
+    // Knows who asks. A page that another computer or another name leads to is
+    // not the developer's own, however this program was started.
+    fn meet(&mut self, seen: Option<crate::proxy::Seen>, head: &str) {
+        self.seen = seen;
+        let own = |line: &str| {
+            let host = line.split_once(':').filter(|(name, _)| name.eq_ignore_ascii_case("host"));
+            host.is_some_and(|(_, host)| {
+                let host = host.trim();
+                let port = host.rsplit_once(':').filter(|(_, port)| !port.ends_with(']'));
+                matches!(port.map_or(host, |p| p.0), "localhost" | "127.0.0.1" | "[::1]")
+            })
+        };
+        self.near = self.dev
+            && !self.public
+            && seen.is_some_and(|seen| seen.ip.is_loopback() && !seen.forwarded)
+            && head.lines().skip(1).any(own);
+    }
+
     // Work is in: the usual budget, no more.
     fn begin(&mut self) -> Instant {
         let until = Instant::now() + TIMEOUT;
@@ -1637,11 +1692,20 @@ impl Host {
         if !serve || replay {
             stream.set_nonblocking(false).map_err(|_| "KS_IO")?;
         }
-        let (value, remainder) = read_text(
+        let (mut value, remainder) = read_text(
             TimedSocket(&stream, deadline),
             Some(delimiter.as_bytes()),
             deadline,
         )?;
+        let mut seen = None;
+        if let Val::Str(head) = &value
+            && http(head)
+        {
+            let mut head = head.to_string();
+            seen = Some(self.trust.read(peer.ip(), &mut head));
+            self.meet(seen, &head);
+            value = Val::Str(head.into());
+        }
         let head = match (&value, replay) {
             (Val::Str(head), true) => Some(head.to_string()),
             _ => None,
@@ -1654,6 +1718,7 @@ impl Host {
             head: head.clone(),
             replay: head,
             unread: false,
+            seen,
         });
         Ok(value)
     }
@@ -1740,8 +1805,10 @@ impl Host {
             claim,
             unread,
             body,
+            seen,
             ..
         } = ready;
+        self.meet(seen, &head);
         stream.set_nonblocking(false).map_err(|_| "KS_IO")?;
         self.begin();
         BODY.set(body.map(Into::into));
@@ -1755,6 +1822,7 @@ impl Host {
             replay: again,
             claim,
             unread,
+            seen,
         });
         let head = Val::Str(head.into());
         Ok(if next {
@@ -1777,6 +1845,8 @@ impl Host {
 
     fn release(&mut self) {
         self.upgraded = None;
+        self.seen = None;
+        self.near = false;
         BODY.take();
         if let Some(id) = self.current.take() {
             self.sockets.release(id);
@@ -1798,7 +1868,7 @@ impl Host {
                 let remainder = connection.remainder.clone().unwrap_or_default();
                 let result = self
                     .sockets
-                    .upgrade(&connection.socket, remainder, head, request)?;
+                    .upgrade(&connection.socket, connection.seen, remainder, head, request)?;
                 // The host owns the connection now. Its first event waits
                 // for this request to finish.
                 if let Val::Map(m) = &result
@@ -1895,6 +1965,7 @@ impl Host {
             head: connection.head.take().ok_or("KS_STREAM")?,
             claim: connection.claim.take(),
             incoming,
+            seen: connection.seen,
         };
         let Some(back) = self.sockets.receive(upload)? else {
             return Err(STOPPED);
@@ -1907,6 +1978,7 @@ impl Host {
             http: true,
             claim: back.claim,
             unread: true,
+            seen: back.seen,
         });
         Ok(Val::Null)
     }
