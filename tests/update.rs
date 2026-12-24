@@ -1,3 +1,4 @@
+use crate::support;
 use serde_json::Value;
 use std::{env, fs, process::Command, sync::Mutex};
 
@@ -13,7 +14,7 @@ fn update_is_reserved_and_refuses_redirects_and_unmanaged_installations() {
     fs::create_dir(&root).unwrap();
     fs::create_dir(&bin).unwrap();
     let cli = bin.join(format!("kscript{}", env::consts::EXE_SUFFIX));
-    fs::copy(env!("CARGO_BIN_EXE_kscript"), &cli).unwrap();
+    support::copy_program(env!("CARGO_BIN_EXE_kscript"), &cli);
     let marker = bin.join(".kscript-install");
     let project = root.join("project");
     fs::create_dir(&project).unwrap();
@@ -75,7 +76,7 @@ fn chrome_is_developer_only_and_never_uses_project_commands() {
     let dir = env::temp_dir().join(format!("kscript-chrome-cli-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let cli = dir.join(format!("kscript{}", env::consts::EXE_SUFFIX));
-    fs::copy(env!("CARGO_BIN_EXE_kscript"), &cli).unwrap();
+    support::copy_program(env!("CARGO_BIN_EXE_kscript"), &cli);
 
     let run = |args: &[&str]| {
         let output = Command::new(&cli)

@@ -52,6 +52,19 @@ macro_rules! needs_released_catalogue {
 #[allow(unused_imports)]
 pub(crate) use needs_released_catalogue;
 
+/// Copies a program that the test then starts. A thread that starts another
+/// program at the same moment would hand it the open copy, and Linux does not
+/// run a file that is open for writing. So a process of its own writes it.
+pub fn copy_program(from: impl AsRef<Path>, to: impl AsRef<Path>) {
+    let (from, to) = (from.as_ref(), to.as_ref());
+    if cfg!(unix) {
+        let status = std::process::Command::new("cp").args([from, to]).status();
+        assert!(status.unwrap().success(), "{from:?} {to:?}");
+    } else {
+        std::fs::copy(from, to).unwrap();
+    }
+}
+
 /// Copies a catalogue package into `dest`. The reviewed host adapters exist
 /// only in a released catalogue. A build without `host` uses a forged adapter
 /// to show that it is refused.

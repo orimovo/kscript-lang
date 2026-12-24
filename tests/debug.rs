@@ -30,7 +30,7 @@ fn optional_debug_adapter_requires_development() {
         let root = std::env::temp_dir().join(format!("ks-no-debug-{}", std::process::id()));
         std::fs::create_dir(&root).unwrap();
         let exe = root.join(format!("kscript{}", std::env::consts::EXE_SUFFIX));
-        std::fs::copy(env!("CARGO_BIN_EXE_kscript"), &exe).unwrap();
+        support::copy_program(env!("CARGO_BIN_EXE_kscript"), &exe);
         let missing = Command::new(&exe)
             .env_remove("KSCRIPT_CATALOG")
             .args(["debug", "--env", "dev"])

@@ -1,5 +1,6 @@
 #![cfg(feature = "ide")]
 
+use crate::support;
 use serde_json::{Value, json};
 use std::{
     env, fs,
@@ -41,7 +42,7 @@ fn only_an_unmanaged_cli_without_a_sibling_accepts_an_absolute_catalogue() {
     let bin = root.join("bin");
     fs::create_dir(&bin).unwrap();
     let cli = bin.join(format!("kscript{}", env::consts::EXE_SUFFIX));
-    fs::copy(env!("CARGO_BIN_EXE_kscript"), &cli).unwrap();
+    support::copy_program(env!("CARGO_BIN_EXE_kscript"), &cli);
     let external = root.join("external.json");
     fs::write(&external, catalogue("external")).unwrap();
     let sibling = bin.join(FILE);
