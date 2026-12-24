@@ -19,19 +19,6 @@ Observation and reproduction command
 Evidence, remaining checks and next owner
 ```
 
-### SIZE-1 · One copy of the same code · Review owed
-
-24 December · Compiler maintainers · `perf/smaller-command`. Files: `build.rs` (`link_once`), `meter/src/lib.rs` (`unwind`), `src/maps.rs`, `src/json.rs`.
-
-| Change to review | Rule it must keep |
-| --- | --- |
-| The compiler, the loader, locks and grants use the maps and sets of `src/maps.rs` | The same answers as the standard library's, also after removals. Names that a package chooses cannot make a search slow: one random seed for the process |
-| `json!` comes from `src/json.rs` | The same JSON as `serde_json::json!`, so locks and diagnostics keep their bytes |
-| `--icf=all` gives functions with equal code one address | Nothing compares the addresses of functions |
-| Release builds for glibc answer "no frames" to the standard library | The message, place and exit status of a panic stay. Programs from `build --fast` too |
-
-Reproduce with `cargo test --locked --bin kscript -- maps:: json::tests`. Executed: the full run on three systems, and a small program that panics in a glibc release build on ARM64, before and after. Not executed: the same on x86-64.
-
 ### OLD-1 · Code for earlier native versions · Review owed
 
 24 December · Compiler maintainers · `perf/drop-old-version-code`. Files: `src/modules.rs` (`REVIEWED`, `session_policy`, `view_plan`), `src/views.rs`, `src/view_html.rs`.
