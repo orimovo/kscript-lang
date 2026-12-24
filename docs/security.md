@@ -408,6 +408,24 @@ A struct's `rule` lines compile to a term list that the check evaluates over tha
 
 A `rule match` is the same term list with three more terms, evaluated line by line and still one pass. A test with a literal the field can never hold is refused at build time, since the `refuse` behind it would never run. It fails closed: no line applying, an unknown test result or forged terms all fail the check. A failure names fields only. `describe` omits it when a line tests a `hidden` field, but may list a hidden field as required. The build's coverage check stops at a fixed number of steps (`KS_LIMIT`), since source is untrusted. Regression: [`tests/rule_match.rs`](../tests/rule_match.rs).
 
+## Forms that ask the database
+
+An [`ask` line](language.md#ask-a-model-about-a-field) lets a request start a query before the handler runs, often before any sign-in.
+
+| Threat | Rule |
+| --- | --- |
+| Someone lists the emails that are taken | A route that asks does not compile without a budget. It is asked before the first question, and a request over it gets 429 without any query |
+| A flood of queries | At most 8 lines for a struct, one query each, at most 100 values in a list. Only for a field that passed its own rules, so broken input costs none |
+| A reply that says more than taken or missing | `errors` has the word, the path and the declared type, never a value. A hidden or private field cannot be asked about, on either side. The library makes the same query for a taken and a free value |
+| A form that names the record to leave out | `free` leaves out the key of the record the handler holds, from a literal path segment or a provider. A record from the query is refused at build |
+| ⚠️ A route without a guard on that record | Whoever may send the form learns whether the value belongs to the record in the path. Put `->use` or `->can` on it, as for the change itself |
+| A database that is down, slow or not granted | A failure of the server. It never passes and never says "taken" |
+| A caller the policy refuses | Asks nothing, and spends no try |
+| A library that gets more access | The application calls the model. `kscript/routes` learns only that the budget said no |
+| Two requests at once | Both may find a value free. The unique index decides when the record is saved |
+
+The budget sees what a guard sees. `X-Real-IP` is only true behind a proxy that sets it, so count by something the client cannot choose. Regression: [`tests/asks.rs`](../tests/asks.rs), and `tests/form_asks.py` of kscript-libraries over HTTP.
+
 ## Private fields are set by their own file
 
 `balance: private set int` is read anywhere and written only by the file that declares it. `secret: private string` is neither read nor written elsewhere and is never written to JSON ([rules](language.md#private-fields)).

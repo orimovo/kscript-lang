@@ -306,6 +306,62 @@ echo Payment(method: "card", country: "US", zip: "90210").zip
 
 `describe` gives `{fields, match, lines}` for it, each line with `where` or `any: true` and `requires` or `refuse: true`. It is left out when a line tests a `hidden` field. Completion knows each place in the block. There are no `rule X when Y` lines and no positional arms. Tests: `tests/rule_match.rs`.
 
+### Ask a model about a field
+
+**Experiment, `host` builds run it.** Some answers are only in the database: an email is free, a team exists. An `ask` line of the `struct` says which. Only the body of a [typed handler](#handlers-by-kind) asks, and the answer is in the same report as every other problem of the form.
+
+```kscript fragment
+orm Team { id: orm.Id, name: string }
+orm User { id: orm.Id, email: email(unique), team: Team.Id, password: hidden string }
+
+struct Signup {
+    email: email
+    team: Team.Id
+    password: hidden string with { min: 15 }
+    ask email free in User.email
+    ask team exists in Team
+}
+
+routes {
+    post("/users", signup)->asks(budget)
+}
+```
+
+| Part | Meaning |
+| --- | --- |
+| `ask email free in User.email` | No record has the value |
+| `ask team exists in Team` | A record has it as its key. `in Team.slug` names another field |
+| The field | One scalar, or for `exists` a `list` of scalars: every item must be there, up to 100 |
+| The word | Belongs to the library that declares the model. `kscript/orm` has `free` and `exists` |
+| The model | One that a library declares, from this file or an import |
+
+| Rule | Behaviour |
+| --- | --- |
+| When | After the whole body was read and checked. Each line asks in turn, with the checked value |
+| Skipped | A field that was not sent, is null or an empty list, or that another problem names, in `path` or `fields`. The other lines still ask |
+| "No" | An entry `{code: "free", path: "email", expected: "email"}` in `errors`. The handler does not run |
+| Other checks of the struct | A constructor, a literal, a typed binding, `fromForm`, a parameter: only the rules, and never a query |
+| Editing | When the handler takes a record of that model, from the path or a [provider](#handlers-by-kind), `free` leaves this record out. Nothing in the body can name it |
+| `->asks(budget)`, or `asks: budget` on a group | ⚠️ Required. A declared function that returns `bool` and takes what a guard takes. It is called at most once for a request, just before the first question. The nearest one counts |
+| The budget says no | Nothing is asked. Known problems are answered as usual, and otherwise `errors` holds one entry with the code `limit` and an empty `path` |
+| The question fails | The route's `fail` hook, so 500. Never a passed check |
+| The policy of the handler | Asked before the first question, and once more when the handler is called |
+
+| Mistake | Code |
+| --- | --- |
+| Unknown model, field or word | `KS_NAME`, `KS_FIELD`, `KS_CALL` |
+| Not a model of a library, a field of another type, `free` on a list | `KS_TYPE` |
+| A `hidden` or `private` field on either side | `KS_HIDDEN`, `KS_PRIVATE` |
+| The same word twice for a field, or more than 8 lines with the composed ones | `KS_DUPLICATE`, `KS_LIMIT` |
+| On an `interface`, a generic struct or in `with { }` | `KS_SYNTAX` |
+| A route without a budget, or a budget that is not a function | `KS_MISSING`, `KS_ARGUMENT` |
+| Two records of the model, a record from the query, or `->asks` where nothing asks | `KS_ROUTE_PARAM` |
+| An `ask` line in a struct inside the body, or in one struct of a union body | `KS_TYPE`: nobody would run it |
+
+⚠️ Keep the `unique` index and `->orRefuse()`. Two requests can both find a value free, and the index decides.
+
+`describe` lists `asks: [{field, ask, in, column}]`, with `column` null for the key. Completion offers the fields, the words, the models and their fields. The hooks are in the [block table](#typed-blocks-from-libraries). Tests: `tests/asks.rs`.
+
 ## Private fields
 
 A `struct` field is `private set` (others read it) or `private` (others neither read nor write it). Write it before the type.
@@ -1725,6 +1781,8 @@ For a block returning an exported interface `S`, the library controls the availa
 | `group(self: S, prefix: string): S` and `leaveGroup(self: S): S` | Enter a nested group, process its children and restore the enclosing state when execution continues past the group. |
 | `modifyUse(self: S, guard: Guard): S` | Allow `->use(guard)` on a leaf. Apply modifiers in order before testing for a match. |
 | `guardUse(self: S, allowed: bool, …options): S` | Make `->use(check, …)` on a leaf and `use: check` on a group lazy guards. The application calls `check(context(self))` only once `matches(self)` holds and passes the decision. Group labels such as `failure:` bind to the preceding guard. Requires `matches` and `context`. A library cannot export both `modifyUse` and `guardUse` |
+| `guardAsks(self: S, allowed: bool): S` | Make `->asks(check)` and `asks: check` the budget of the [`ask` lines](#ask-a-model-about-a-field) of a body. Called only with `false`, before `invalid` or `refusal` gets the entry `limit`. The questions run in the application, so the library needs no grant for them |
+| `ask<Word>(self: M, column: Self.Field?, values: list, except: any): bool` | On the library of a model: the word of an `ask` line, such as `askFree` for `free`. `column` is null for the key, `values` has one item for a scalar, and `except` is the key of the record that is being edited, or null. `true` passes. A throw is a failure of the server |
 | `context(self: S): Context` | Supply an argument to the selected handler when it accepts a context. |
 | `param(self: S, name: string): string?` and `reject(self: S, name: string): R` | Fill each named handler parameter after the context by name, then convert the text to the declared type. See [typed handler parameters](#typed-handler-parameters). |
 
@@ -1810,6 +1868,7 @@ fn owns(user: auth.User, book: Book): bool => book.owner == user.id
 | Identity | A provider is chosen by the **declaration** of the parameter's type, never its name. A local `interface User` never reaches `auth.provide`. The routes module must import the provider's library itself, else `KS_TYPE`. The library never receives a function |
 | Shared | A model or provided value that a guard supplies is reused by later guards and the handler: one `bind`, one `provide` per request |
 | Guards | A guard takes the same kinds (`fn owns(user: User, book: Book)`), but never the body (`KS_ROUTE_PARAM`). Scalars are path only |
+| Questions | The [`ask` lines](#ask-a-model-about-a-field) of the body run last, after the other parameters are bound, whatever their order |
 | One body | A handler binds at most one body parameter. Fields the interface does not declare are dropped. A library without `form` gives both kinds through `input`, and then text converts to a number in JSON too. A function `form` that takes more than the block is the library's own and no hook. A body type that shares a name with an imported provider's type is `KS_TYPE`: qualify the provider |
 | Results | The declared result picks the hook: an exact `handleX(self, value: T)` (such as `handleRedirect`), `handleText` for text, `handle` for the library's response type, else `handleJson(self, value: any)` for data. A hook must return the type `handle` returns, else `KS_SIGNATURE`. An inline body such as `get("/login") { return routes.external(url) }` uses the same exact `handleX`, and every `return` in it must give one kind of result (`KS_TYPE`). ⚠️ It has no `handleJson`: a struct of your own must fit the response type, or fails with `KS_FIELD` when the route runs. Use a named handler for data |
 | Older handlers | A parameter whose type is the block library's own `Context` is `KS_RENAMED`. The diagnostic carries `fix`, and the editor offers it as a quick fix. A library that still exports `context` keeps the older shape |

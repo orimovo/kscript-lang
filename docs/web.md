@@ -196,6 +196,8 @@ routes {
 }
 ````
 
+To say "that email is taken" beside the other problems, let the type [ask the database](http.md#ask-the-database-about-a-form).
+
 ⚠️ A `hidden` or `private` field is never shown again. Mark a field that holds a secret `hidden`. The [guide of kscript/routes](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-routes/README.md#show-a-refused-form-again) has every case.
 
 ⚠️ A plain form has no CSRF protection. Anything that changes data for a signed-in person needs a token and an origin check. Use [sign-in](auth.md), which gives you both.

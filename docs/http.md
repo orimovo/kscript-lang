@@ -105,6 +105,41 @@ For a redirect to another site, use `routes.external("https://...")`. List that 
 
 `web.refuse("title", "That title is taken")` ends a handler with 422 and names the field. The client gets your words in the JSON, or the person gets [the form back](web.md#show-a-refused-form-again).
 
+## Ask the database about a form
+
+`->asks(budget)` lets the declared type of the body ask a model: is this email free, does this team exist. The client gets those problems together with all others.
+
+```kscript fragment
+struct Signup {
+    email: email
+    team: Team.Id
+    ask email free in User.email
+    ask team exists in Team
+}
+
+fn budget(request: http.Request): bool {
+    let who = request->header("X-Real-IP") ?? "unknown"
+    return shared.take("asks:{who}", limit: 20, per: 1m).allowed
+}
+
+fn signup(input: Signup): routes.Redirect {
+    User->create(input)->orRefuse()
+    return routes.redirect(users)
+}
+
+routes {
+    post("/users", signup)->asks(budget)
+}
+```
+
+| Case | Answer |
+| --- | --- |
+| The email is taken and the team is missing | 422 with both, or the page of [`->refused(page)`](web.md#show-a-refused-form-again) |
+| The budget is spent | 429, and the handler does not run |
+| The database does not answer | 500 without a body |
+
+A route that asks must name a budget. The [language reference](language.md#ask-a-model-about-a-field) has every rule. Needs `kscript/routes` 0.6.0-rc.7, `kscript/orm` 0.1.0-rc.19 and a KScript after 0.16.0.
+
 ## Guards and groups
 
 A guard is a function that returns `bool`. It runs only when its route matches. It can take path values, the request or the signed-in user.
