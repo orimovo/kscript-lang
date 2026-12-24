@@ -90,13 +90,20 @@ impl Graph<'_> {
                     continue;
                 };
                 let what = what.to_owned();
-                let found = self.blocks(&package, &what).map_err(|e| {
-                    // An error in a file of the project keeps that file.
-                    if e["file"].is_string() {
-                        return e;
-                    }
-                    at_span(e, &self.modules[id].path, Some(span))
-                })?;
+                // What a library's own blocks are is for its command. No other
+                // program carries them for it.
+                let own = package.name.as_deref() == Some(what.as_str());
+                let found = if own && self.command.as_ref() != Some(&what) {
+                    vec![]
+                } else {
+                    self.blocks(&package, &what).map_err(|e| {
+                        // An error in a file of the project keeps that file.
+                        if e["file"].is_string() {
+                            return e;
+                        }
+                        at_span(e, &self.modules[id].path, Some(span))
+                    })?
+                };
                 let mut items = vec![];
                 for (module, name, file) in found {
                     let alias = format!("{ALIAS}{module}");
@@ -165,7 +172,8 @@ impl Graph<'_> {
             found.sort_by(|a, b| a.2.cmp(&b.2));
             return Ok(found);
         }
-        let owner = package.dependencies.contains_key(what).then(|| {
+        let own = package.name.as_deref() == Some(what);
+        let owner = (own || package.dependencies.contains_key(what)).then(|| {
             let library = self.packages.get(what)?;
             self.seen.get(&library.entry).copied().flatten()
         });
@@ -218,6 +226,24 @@ impl Graph<'_> {
         Ok(found)
     }
 
+    /// Takes what the entry declares, without what it does: neither its
+    /// statements nor its `main` run.
+    #[cfg(feature = "ide")]
+    pub(super) fn declared(&mut self) -> Vec<Stmt> {
+        let stmts = std::mem::take(&mut self.modules[0].stmts);
+        let imports = self.modules[0].imports.clone();
+        let keep = |stmt: &Stmt| match &stmt.kind {
+            S::Import { .. } | S::Reexport { .. } => true,
+            S::Fn(f) if f.name == "main" => false,
+            S::Fn(_) | S::Type(_) | S::AddOn(_) | S::Constant { .. } => true,
+            S::Bind { value, .. } if views_block(value) => true,
+            S::Bind { value, .. } | S::Expr(value) if self.opens_members(&imports, value) => true,
+            // `find_blocks` looks at it, and building it does no work.
+            _ => scope(stmt).is_some(),
+        };
+        stmts.into_iter().filter(keep).collect()
+    }
+
     /// Makes the program one call of a library, `command(["migrate"])`. What
     /// the entry declares stays, and nothing it would do runs.
     #[cfg(feature = "ide")]
@@ -227,21 +253,18 @@ impl Graph<'_> {
             .get(library)
             .and_then(|package| self.seen.get(&package.entry).copied().flatten());
         let Some(target) = target else { return };
-        let stmts = std::mem::take(&mut self.modules[0].stmts);
-        let imports = self.modules[0].imports.clone();
-        let mut kept: Vec<Stmt> = stmts
-            .into_iter()
-            .filter(|stmt| match &stmt.kind {
-                S::Import { .. } | S::Reexport { .. } => true,
-                S::Fn(_) | S::Type(_) | S::AddOn(_) | S::Constant { .. } => true,
-                S::Bind { value, .. } if views_block(value) => true,
-                S::Bind { value, .. } | S::Expr(value) if self.opens_members(&imports, value) => {
-                    true
-                }
-                // `find_blocks` looks at it, and building it does no work.
-                _ => scope(stmt).is_some(),
-            })
-            .collect();
+        let mut kept = self.declared();
+        let own = |stmt: &Stmt| wanted(stmt).is_some_and(|(what, _)| what == library);
+        if self.modules[target].stmts.iter().any(own) {
+            // Its blocks can name each other, which only functions can. No
+            // other block of the entry is a part of the command then.
+            self.export_blocks(&mut kept, &[Some(target)]);
+            kept.retain(|stmt| {
+                !matches!(&stmt.kind, S::Bind { value, .. } if !views_block(value))
+                    || scope(stmt).is_none()
+            });
+            self.command = Some(library.to_owned());
+        }
         let zero = (0, 0);
         let alias = "#command";
         let words = args.iter().map(|word| expr(E::Str(word.clone()), zero));
@@ -269,7 +292,7 @@ impl Graph<'_> {
     }
 }
 
-fn factory(name: String, value: &Expr) -> Stmt {
+pub(super) fn factory(name: String, value: &Expr) -> Stmt {
     Stmt {
         start: value.start,
         end: value.end,
@@ -289,18 +312,11 @@ fn factory(name: String, value: &Expr) -> Stmt {
     }
 }
 
-/// The project's main program with one call of `library` in place of what it
-/// does.
+/// The statements of the entry, which imports `library` in any case.
 #[cfg(feature = "ide")]
-pub(crate) fn load_call(
-    entry: &Path,
-    library: &str,
-    function: &str,
-    args: &[String],
-) -> Result<Vec<Module>> {
-    let (app, _) = application(entry)?;
-    let source = read(&app.entry, &mut { MAX_BYTES })?;
-    let mut stmts = syntax::parse_source(&source, false).map_err(|e| at(e, &app.entry, None))?;
+pub(super) fn with_import(entry: &Path, library: &str) -> Result<Vec<Stmt>> {
+    let source = read(entry, &mut { MAX_BYTES })?;
+    let mut stmts = syntax::parse_source(&source, false).map_err(|e| at(e, entry, None))?;
     let imported = stmts
         .iter()
         .any(|stmt| matches!(&stmt.kind, S::Import { path, .. } if path == library));
@@ -318,6 +334,20 @@ pub(crate) fn load_call(
             },
         );
     }
+    Ok(stmts)
+}
+
+/// The project's main program with one call of `library` in place of what it
+/// does.
+#[cfg(feature = "ide")]
+pub(crate) fn load_call(
+    entry: &Path,
+    library: &str,
+    function: &str,
+    args: &[String],
+) -> Result<Vec<Module>> {
+    let (app, _) = application(entry)?;
+    let stmts = with_import(&app.entry, library)?;
     let mut graph = Graph::new(&app, app.selection(false)?, true, Some(stmts));
     graph.visit(&app, app.entry.clone(), 0)?;
     graph.only_call(library, function, args);

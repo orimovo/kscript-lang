@@ -3442,7 +3442,7 @@ impl Context<'_> {
     /// The application: the entry and every file of its own package that
     /// relative imports or `bootstrap` listings reach. Package files are
     /// never among them, so libraries are still checked against grants.
-    fn application(&self, module: usize) -> bool {
+    pub(super) fn application(&self, module: usize) -> bool {
         module == 0 || self.modules[module].is_local()
     }
 
@@ -3557,9 +3557,13 @@ impl Context<'_> {
             return Ok(());
         }
         let bodies = self.bodies(sources);
+        // Only library code that this application can run borrows a right. An
+        // application that queues a job never runs the part that handles one.
+        let live = self.live(&bodies);
         let mut implementations: HashMap<usize, Vec<usize>> = HashMap::new();
         let mut invocations = maps::BTreeMap::new();
-        for &(module, body, spans) in &bodies {
+        for (id, &(module, body, spans)) in bodies.iter().enumerate() {
+            let live = live.contains(&id);
             for (&op, &at) in body.ops.iter().zip(spans) {
                 match op {
                     Op::Attach(signature, id, _) => {
@@ -3567,10 +3571,10 @@ impl Context<'_> {
                     }
                     // Any function value can reach any `Apply`.
                     Op::Closure(id, _, _) => implementations.entry(FUNCTIONS).or_default().push(id),
-                    Op::Invoke(signature, _, _) if !self.application(module) => {
+                    Op::Invoke(signature, _, _) if live && !self.application(module) => {
                         invocations.entry((module, signature)).or_insert(at);
                     }
-                    Op::Apply(_) if !self.application(module) => {
+                    Op::Apply(_) if live && !self.application(module) => {
                         invocations.entry((module, FUNCTIONS)).or_insert(at);
                     }
                     _ => {}

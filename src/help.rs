@@ -219,6 +219,27 @@ The options are those of 'kscript help run'. A queue needs --service FILE.
 Example
   kscript schedule --service /srv/app/kscript-services"#
         }
+        #[cfg(all(feature = "host", feature = "ide"))]
+        "worker" => {
+            r#"kscript worker [WORDS] [OPTIONS]
+  kscript build worker --out FILE [--locked]
+
+Run the jobs of the project's queues: every job of a file that the main
+program imports. Ctrl-C lets the running job finish. Press it again to stop now.
+
+  (no words)     Keep running and wait for jobs
+  once           Do the jobs that are ready and end
+  list           Show the queues and their jobs
+  --queue A,B    Only these queues, the first one first
+  --workers N    Work on up to N jobs at once (1..16, default 1)
+  --json         One JSON line for each job
+
+The other options are those of 'kscript help run'. A handler has the rights
+that you give here. Build the worker to run it in production.
+
+Example
+  kscript worker --service /srv/app/kscript-services --read covers"#
+        }
         #[cfg(feature = "host")]
         "make" => {
             r#"kscript make [--list]

@@ -51,6 +51,8 @@ pub(crate) fn bind(graph: &mut [Module]) -> Result<()> {
                 members: None,
                 clash: None,
                 views: None,
+                #[cfg(all(feature = "host", feature = "ide"))]
+                jobs: None,
             };
             let mut clash = None;
             for (index, stmt) in stmts.iter_mut().enumerate() {
@@ -127,6 +129,9 @@ pub(super) struct Walk<'a, 'm> {
     pub(super) clash: Option<(usize, usize)>,
     /// Lowers the functions that return a fence, on a walk of its own.
     pub(super) views: Option<super::Fences<'a>>,
+    /// Calls the handler of a job where the job is dispatched.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    pub(super) jobs: Option<&'a super::at_once::Jobs>,
 }
 
 impl Walk<'_, '_> {
@@ -413,6 +418,10 @@ impl Walk<'_, '_> {
                 self.expr(receiver);
                 for arg in args {
                     self.expr(&mut arg.value);
+                }
+                #[cfg(all(feature = "host", feature = "ide"))]
+                if let Some(jobs) = self.jobs {
+                    super::at_once::call(e, jobs);
                 }
             }
             E::Scope(target, args, children) => {

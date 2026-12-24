@@ -96,13 +96,39 @@ pub(crate) fn tag_number(tag: &str) -> Option<(u64, u64)> {
     (pair.0 > 0 && pair.1 > 0 && format!("catalog/{}.{}", pair.0, pair.1) == tag).then_some(pair)
 }
 
+/// The release tag, and the digest that the index of the release lists for one
+/// of its files. A build with a publisher key checks who signed the index. Any
+/// other checks that it is the index of this catalogue.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn listed(asset: &str) -> Result<(Option<String>, Option<String>)> {
+    use sha2::{Digest, Sha256};
+    let catalogue = Catalogue::load()?;
+    let path = Catalogue::place()?;
+    let index = path.with_file_name(INDEX);
+    if !fs::symlink_metadata(&index).is_ok_and(|m| m.is_file() && m.len() <= 16384) {
+        return Ok((catalogue.1, None));
+    }
+    let bytes = fs::read(&path).map_err(|_| invalid())?;
+    let index: Value = fs::read(&index)
+        .ok()
+        .and_then(|index| serde_json::from_slice(&index).ok())
+        .ok_or_else(invalid)?;
+    let files = &index["sha256"];
+    if files[FILE] != format!("{:x}", Sha256::digest(&bytes)) {
+        return Err(invalid());
+    }
+    let tag = index["tag"].as_str().filter(|tag| tag_number(tag).is_some());
+    let digest = files[asset].as_str().map(str::to_owned);
+    Ok((tag.map(str::to_owned), digest))
+}
+
 pub(crate) struct Catalogue(
     Value,
     #[cfg_attr(not(feature = "ide"), allow(dead_code))] Option<String>,
 );
 
 impl Catalogue {
-    pub(crate) fn load() -> Result<Self> {
+    fn place() -> Result<PathBuf> {
         let exe = env::current_exe().map_err(|_| invalid())?;
         let mut path = exe.with_file_name(FILE);
         // Source-tree tools can supply an absolute path. Never substitute a
@@ -121,6 +147,11 @@ impl Catalogue {
         {
             return Err(invalid());
         }
+        Ok(path)
+    }
+
+    pub(crate) fn load() -> Result<Self> {
+        let path = Self::place()?;
         let bytes = fs::read(&path).map_err(|_| invalid())?;
         let tag = match PUBLISHER {
             Some(key) => Some(signed_tag(&bytes, &path, key)?),
