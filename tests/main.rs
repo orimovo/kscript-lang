@@ -128,6 +128,7 @@ mod refinements;
 mod resource_routes;
 mod route_literals;
 mod rule_match;
+mod schedule;
 mod scope;
 mod script_arguments;
 mod sealed;

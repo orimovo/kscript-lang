@@ -116,9 +116,14 @@ fn generate(root: &Path, kind: &str, args: &[String]) -> Result<BTreeMap<String,
             return Err(invalid());
         }
     } else {
-        let [input] = args else { return Err(invalid()) };
         let &(_, pattern, _, source) =
             TEMPLATES.iter().find(|t| t.0 == kind).ok_or_else(invalid)?;
+        // One file of its kind needs no name. The editor asks for one anyway.
+        let input = match args {
+            [input] => input.as_str(),
+            [] if !pattern.contains("{{file}}") => "Only",
+            _ => return Err(invalid()),
+        };
         let template = format!("_templates/{kind}.kscript");
         parents(root, &template, false)?;
         let path = root.join(&template);

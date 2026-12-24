@@ -80,10 +80,11 @@ kscript make model Invoice,Customer
 kscript make guard InvoiceOwner
 kscript make middleware Access
 kscript make test Invoice
+kscript make schedule
 kscript test
 ```
 
-Open `_components/invoice-card.kscript` and import the component in a page as needed. Generators leave permissions and dependencies unchanged. The deployment command discovers generated environment files automatically. Inspect each file before use. The generators produce source code. For example, generating a job creates its data and state transitions. It does not start a background worker.
+Open `_components/invoice-card.kscript` and import the component in a page as needed. Generators leave permissions and dependencies unchanged. The deployment command discovers generated environment files automatically. Inspect each file before use. The generators produce source code. For example, generating a job creates its data and state transitions. It does not start a background worker. `kscript make schedule` takes no name: it writes the one `schedule.kscript` that [`kscript schedule`](scheduling.md) runs.
 
 The guard checks whether a verified subject owns a record. The middleware turns a policy decision and public failure status into a typed guard. Wire them into the [middleware pipeline](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-middleware) before the controller runs. Scope database writes to the same identity.
 

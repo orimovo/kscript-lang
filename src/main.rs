@@ -74,6 +74,8 @@ mod process;
 mod prune;
 mod refinement;
 mod runtime;
+#[cfg(all(feature = "host", feature = "ide"))]
+mod schedule;
 #[cfg(feature = "host")]
 mod service;
 mod sha256;
@@ -138,6 +140,8 @@ const COMMANDS: &[&str] = &[
     "run",
     #[cfg(feature = "host")]
     "serve",
+    #[cfg(all(feature = "host", feature = "ide"))]
+    "schedule",
     "emit-rust",
     "build",
     "bench",
@@ -976,6 +980,12 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     entry::expand(&mut args)?;
     if help::show(&args, json_mode)? {
         return Ok(ExitCode::SUCCESS);
+    }
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if let [name, rest @ ..] = args.as_slice()
+        && name == "schedule"
+    {
+        return schedule::run(rest, json_mode);
     }
     if let [name, rest @ ..] = args.as_slice()
         && name == "update"

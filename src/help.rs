@@ -202,6 +202,23 @@ references in .kscript/agents from the application entry and its imports.
   --print    Print the generated section without writing files
   --check    Report missing or stale files without writing (exit 1 on drift)"#
         }
+        #[cfg(all(feature = "host", feature = "ide"))]
+        "schedule" => {
+            r#"kscript schedule [WORDS] [OPTIONS]
+
+Run the scheduled tasks of schedule.kscript, beside kscript.json.
+'kscript make schedule' writes a first one. Ctrl-C ends it.
+
+  (no words)   Keep running and do what is due
+  once         Do what is due and end, for cron or a systemd timer
+  list         Show each task and when it is next
+  run NAME     Do one task now
+
+The options are those of 'kscript help run'. A queue needs --service FILE.
+
+Example
+  kscript schedule --service /srv/app/kscript-services"#
+        }
         #[cfg(feature = "host")]
         "make" => {
             r#"kscript make [--list]
@@ -217,6 +234,7 @@ Examples
   kscript make test Invoice
   kscript make route Ping --dry-run
   kscript make env Staging --dry-run
+  kscript make schedule
 
 Route files use kscript/routes with explicit listener delegation and a lock.
 Use the generated .routes.kscript file as an entry or copy the GET into a routes block.
@@ -374,6 +392,12 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
     #[cfg(feature = "ide")]
     if name.is_none() {
         text = text.replace("  fmt         Format a source file\n", "");
+        #[cfg(feature = "host")]
+        {
+            let serve = "  serve       Serve an HTTP application on loopback by default\n";
+            let schedule = "  schedule    Run the scheduled tasks of schedule.kscript\n";
+            text = text.replace(serve, &format!("{serve}{schedule}"));
+        }
         let commands = crate::modules::commands::discovery();
         // A library command owns its name, so the core line would list it twice.
         if commands.iter().any(|c| c["command"] == "ide") {
