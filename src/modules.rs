@@ -590,7 +590,9 @@ pub(crate) fn memory_source(source: &str, test: bool) -> Result<Module> {
         service_access: false,
         #[cfg(feature = "host")]
         listen_access: false,
+        #[cfg(feature = "host")]
         write_access: false,
+        #[cfg(feature = "host")]
         edit_access: false,
         #[cfg(feature = "host")]
         grants: Grants::default(),
@@ -743,7 +745,9 @@ fn catalogue_visit(
         service_access: analysis,
         #[cfg(feature = "host")]
         listen_access: analysis,
+        #[cfg(feature = "host")]
         write_access: analysis,
+        #[cfg(feature = "host")]
         edit_access: analysis,
         #[cfg(feature = "host")]
         grants: Grants::default(),
