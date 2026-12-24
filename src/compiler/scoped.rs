@@ -356,7 +356,11 @@ impl Compiler<'_, '_> {
         for child in children {
             self.at = (child.start, child.start + child.name.len());
             if child.look {
-                return Err(err("KS_SIGNATURE", self.at, "Only a component has a look"));
+                return Err(err(
+                    "KS_SIGNATURE",
+                    self.at,
+                    "Only a component such as Card has a look",
+                ));
             }
             if child.name == "#with" {
                 let own = children.iter().filter(|c| c.property.is_some());

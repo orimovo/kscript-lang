@@ -262,27 +262,26 @@ impl Compiler<'_, '_> {
                     .map(|&id| Rc::new(Lambda::declared(self.module, id))),
             },
             E::Property(receiver, name, false, _) => {
-                // `cards.Card.ui`, a function a block of another file lifted.
-                if let Some((owner, lifted)) = self.imported_variant(receiver, name) {
-                    return Ok(self.cx.names[owner]
-                        .get(lifted.as_str())
-                        .map(|&id| Rc::new(Lambda::declared(owner, id))));
-                }
-                let E::Name(alias) = &receiver.kind else {
-                    return Ok(None);
-                };
-                if self.scopes.iter().any(|s| s.contains_key(alias)) {
-                    return Ok(None);
-                }
-                let (owner, id) = match self.cx.modules[self.module].imports.get(alias) {
-                    Some(&owner) => (owner, self.cx.names[owner].get(name.as_str())),
-                    // `Card.ui`, which a block of this file lifted.
+                let (owner, name) = match self.imported_variant(receiver, name) {
+                    // `cards.Card.ui`, a function a block of another file lifted.
+                    Some(lifted) => lifted,
                     None => {
-                        let lifted = format!("{alias}.{name}");
-                        (self.module, self.cx.names[self.module].get(lifted.as_str()))
+                        let E::Name(alias) = &receiver.kind else {
+                            return Ok(None);
+                        };
+                        if self.scopes.iter().any(|s| s.contains_key(alias)) {
+                            return Ok(None);
+                        }
+                        match self.cx.modules[self.module].imports.get(alias) {
+                            Some(&owner) => (owner, name.clone()),
+                            // `Card.ui`, which a block of this file lifted.
+                            None => (self.module, format!("{alias}.{name}")),
+                        }
                     }
                 };
-                id.map(|&id| Rc::new(Lambda::declared(owner, id)))
+                self.cx.names[owner]
+                    .get(name.as_str())
+                    .map(|&id| Rc::new(Lambda::declared(owner, id)))
             }
             _ => None,
         };

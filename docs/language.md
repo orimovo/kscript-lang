@@ -1907,7 +1907,7 @@ terminal.print(RecipeCard.terminal(card))
 |---|---|
 | Generated | `RecipeCard.ui(this: RecipeCard)`, with the result type of the library's `look`. It can be called or passed as a value |
 | Body | `=>` and one expression, or a block with `return`. Not checked by the view library, so no `html` fence is needed beside it |
-| What it reads | Each field as a local, each `computed` as `name()`, and each `action` and `fn` as a function |
+| What it reads | Each field as a local, each `computed` as `name()`, and each `action` and `fn` as a function. Call one with a type parameter as `RecipeCard.name(this, …)` |
 | Actions | `like()` returns the whole next state and changes nothing. Its parameters are the inputs without a default. A `->can` guard still runs on every call |
 | The library | Opts in with `export fn look(value: T): R`. `T` and `R` are `string` or a type the library exports. It is given what the body returns and may check or clean it |
 | Another file | An exported component exports its looks: `cards.RecipeCard.ui(card)` |
@@ -1916,10 +1916,11 @@ terminal.print(RecipeCard.terminal(card))
 |---|---|
 | `look window` with no import called `window` | `KS_IMPORT` |
 | An import that exports no such `look` | `KS_SIGNATURE` |
-| Two looks for one import, or a field or method with its name | `KS_DUPLICATE` |
+| Two looks for one import, or a member with its name | `KS_DUPLICATE` at the look |
+| A field, `computed` or handler named `this`, or as any other import of the file, in a component with a look | `KS_DUPLICATE` at the member |
 | A body that returns something else than `T` | `KS_TYPE` |
 
-`look` is a word only before a name and `=>` or `{` inside a named block. ⚠️ `ui` inside the look is the import, so no field can be called `ui` in that component.
+`look` is a word only before a name and `=>` or `{` inside a named block. ⚠️ `ui` inside the look is the import, so no field can be called `ui` in that component. The component's own names (`apply`, `view`, `dispatch`, `Action`, `Patch`, `Field`) cannot name a look.
 
 Check: `cargo test --locked --all-features --test it component_looks::`.
 
@@ -1951,7 +1952,7 @@ The markup, guards and imports are those of the file that declares the component
 | An input that is missing, mistyped or not declared by the action | A catchable `Validation`. The action never runs |
 | A returned field that breaks its refinement or type | A catchable `Validation`, unless the action writes its own result type |
 | `->can(policy)` on an action where the policy takes a parameter | `KS_SIGNATURE`: it would check what the client sent. The guard also holds for `apply`, `dispatch` and a direct call |
-| `action`, `computed` or `look` in any other block | `KS_SIGNATURE` |
+| `action`, `computed` or `look` in any other block | `KS_SIGNATURE`, or `KS_VIEW` in a `view` |
 | An action called `apply`, or a member called `view` or `dispatch` beside a view library | `KS_DUPLICATE` |
 
 `kscript/component` runs this through its page lifecycle: `component.declared` checks the token, origin, instance, revision and allowed action before you call `apply` ([guide](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-component/README.md)).

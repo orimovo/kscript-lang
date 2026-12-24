@@ -182,6 +182,103 @@ fn a_look_is_checked_where_it_is_written() {
         "KS_DUPLICATE"
     );
     assert_eq!(case("fn clear()", "fn ui()").0, "KS_DUPLICATE");
+    // `Card.Field` is the component's own type.
+    let own = CARD
+        .replace("' as ui\n", "' as Field\n")
+        .replace("look ui", "look Field")
+        .replace("ui.button", "Field.button")
+        .replace("ui.slider", "Field.slider");
+    assert_eq!(p.refused(&own), ("KS_DUPLICATE".into(), "Field".into()));
+}
+
+#[test]
+fn a_member_a_look_cannot_name_is_refused_at_its_name() {
+    let p = Project::new("members");
+    let card = CARD.replace("ui.kscript' as ui", "ui.kscript' as ui { button }");
+    for (member, name) in [
+        ("action terminal() => {count: 0}", "terminal"),
+        ("computed terminal(): string => title", "terminal"),
+        ("action button() => {count: 0}", "button"),
+        ("computed button(): string => title", "button"),
+        ("fn this() => {count: 0}", "this"),
+    ] {
+        let source = card.replace("    action up()", &format!("    {member}\n    action up()"));
+        // Only the `ui` look is left, so the name is no look's own.
+        let source = format!(
+            "{}}}\n",
+            &source[..source.find("    look terminal").unwrap()]
+        );
+        let expected = ("KS_DUPLICATE".to_owned(), name.to_owned());
+        assert_eq!(p.refused(&source), expected, "{member}");
+    }
+    // A method with a type parameter is no handler, so it hides nothing.
+    let generic = "    fn component<T>(by: T) => {count: 0}\n    action up()";
+    p.put(&CARD.replace("    action up()", generic));
+    p.ok(&["check", "main.kscript"]);
+}
+
+#[test]
+fn a_block_that_lifts_nothing_refuses_a_look() {
+    let p = Project::new("lower");
+    let source = "import './component.kscript' as component\ncomponent card {\n    title: string\n    look nope => zzz\n}\n";
+    assert_eq!(p.refused(source), ("KS_SIGNATURE".into(), "nope".into()));
+}
+
+#[test]
+fn a_large_look_uses_many_handlers() {
+    let p = Project::new("large");
+    let actions: String = (0..20)
+        .map(|i| format!("    action a{i}() => {{count: {i}}}\n"))
+        .collect();
+    let buttons: String = (0..200)
+        .map(|i| {
+            format!(
+                "            ui.button(\"button number {i} of {{count}}\", a{}),\n",
+                i % 20
+            )
+        })
+        .collect();
+    p.put(&format!(
+        "import './component.kscript' as component\nimport './ui.kscript' as ui\ncomponent Card {{\n    count: int\n{actions}    look ui {{\n        let all = [\n{buttons}        ]\n        return all[7]\n    }}\n}}\nlet s: Card = {{count: 1}}\necho ui.window(s, Card.ui).count\n"
+    ));
+    assert_eq!(p.ok(&["run", "main.kscript"])["output"], "7");
+}
+
+#[test]
+fn a_page_reaches_no_look() {
+    let p = Project::new("page");
+    for (use_, name) in [
+        ("Card.Action.ui", "ui"),
+        ("Card.apply(s, \"ui\", {})", "\"ui\""),
+    ] {
+        let (code, at) = p.refused(&format!("{CARD}{STATE}echo {use_}\n"));
+        assert_eq!((code.as_str(), at.as_str()), ("KS_ENUM", name));
+    }
+    let (code, _) = p.refused(&CARD.replace("on={up}", "on={ui}"));
+    assert_eq!(code, "KS_NAME");
+}
+
+/// `[lib.Outer.Token]` once gave a constructor that set a `private set` field.
+#[test]
+fn a_nested_struct_with_private_fields_has_no_constructor_value() {
+    let p = Project::new("private");
+    let lib = "export struct Outer {\n    x: int\n    struct Token {\n        ok: private set bool\n    }\n}\nexport fn check(t: Outer.Token): bool => t.ok\n";
+    fs::write(p.0.join("lib.kscript"), lib).unwrap();
+    for (head, name) in [
+        ("import './lib.kscript' as lib", "lib.Outer.Token"),
+        ("import './lib.kscript' { Outer }", "Outer.Token"),
+    ] {
+        assert_eq!(
+            p.refused(&format!(
+                "{head}\nlet make = [{name}]\necho make[0](true, 1)\n"
+            )),
+            ("KS_PRIVATE".into(), name.into())
+        );
+    }
+    assert_eq!(
+        p.refused(&format!("{lib}let make = [Outer.Token]\n")),
+        ("KS_PRIVATE".into(), "Outer.Token".into())
+    );
 }
 
 #[test]

@@ -1353,6 +1353,8 @@ impl<'a> Analysis<'a> {
             for &id in &names.looks {
                 let s = &mut self.symbols[id];
                 s.exported = exported;
+                // Its name is the import's, so it is not renamed here.
+                s.wire = true;
                 methods.insert(s.name.clone(), id);
             }
             self.methods.insert(ty, methods);
@@ -1553,16 +1555,20 @@ impl<'a> Analysis<'a> {
         (!action || self.symbols[id].signature.starts_with("action ")).then_some(id)
     }
 
+    /// The type of the component whose method or look this is.
+    fn component_of(&self, id: usize) -> Option<usize> {
+        let mut owners = self.methods.iter();
+        owners
+            .find(|(_, methods)| methods.values().any(|&m| m == id))
+            .map(|(&ty, _)| ty)
+    }
+
     /// How another file writes a symbol after the import's alias.
     pub(super) fn outside_names(&self, id: usize) -> Vec<String> {
         let name = &self.symbols[id].name;
-        let owner = self
-            .methods
-            .iter()
-            .find(|(_, methods)| methods.values().any(|&m| m == id));
-        owner.map_or_else(
+        self.component_of(id).map_or_else(
             || vec![name.clone()],
-            |(&ty, _)| {
+            |ty| {
                 let card = &self.symbols[ty].name;
                 vec![format!("{card}.{name}"), format!("{card}.Action.{name}")]
             },
@@ -1572,9 +1578,11 @@ impl<'a> Analysis<'a> {
     /// An exported action written `Card.add` or `Card.Action.add` elsewhere.
     pub(super) fn exported_method(&self, name: &str) -> Option<usize> {
         let (outer, name) = name.split_once('.')?;
-        let name = name.strip_prefix("Action.").unwrap_or(name);
-        let id = *self.methods.get(self.types.get(outer)?)?.get(name)?;
-        self.symbols[id].exported.then_some(id)
+        let action = name.strip_prefix("Action.");
+        let methods = self.methods.get(self.types.get(outer)?)?;
+        let id = *methods.get(action.unwrap_or(name))?;
+        let s = &self.symbols[id];
+        (s.exported && (action.is_none() || s.signature.starts_with("action "))).then_some(id)
     }
 
     /// Reads each `{slot.path}` and `on={action}` in its html fence as the
@@ -1919,7 +1927,10 @@ impl<'a> Analysis<'a> {
                 if let Some(at) = name_span(self.source, span, name) {
                     if let Some(id) = self.lookup(name).or_else(|| self.types.get(name).copied()) {
                         self.record(at, id, false);
-                        ty = self.symbols[id].ty.clone();
+                        ty = match self.symbols[id].kind {
+                            "action" => "function".into(),
+                            _ => self.symbols[id].ty.clone(),
+                        };
                     } else {
                         self.external.push(External {
                             name: &self.source[at.clone()],
@@ -2016,15 +2027,21 @@ impl<'a> Analysis<'a> {
             E::Call(target, args) => {
                 let mut function = None;
                 if let E::Name(name) = &target.kind {
-                    // A computed value of the component comes before a function.
-                    let slot = self
+                    // A computed value of the component comes before a function,
+                    // and so does a method in a look.
+                    let own = self
                         .lookup(name)
-                        .filter(|&id| self.symbols[id].kind == "slot");
-                    function = slot.or_else(|| self.functions.get(name).copied());
+                        .filter(|&id| matches!(self.symbols[id].kind, "slot" | "action"));
+                    function = own.or_else(|| self.functions.get(name).copied());
                     if let Some(at) = name_span(self.source, target.start..target.end, name) {
                         if let Some(id) = function {
                             self.record(at, id, false);
-                            ty = self.symbols[id].ty.clone();
+                            // A method gives the component's next state.
+                            let state = match self.symbols[id].kind {
+                                "action" => self.component_of(id).unwrap_or(id),
+                                _ => id,
+                            };
+                            ty = self.symbols[state].ty.clone();
                         } else if matches!(name.as_str(), "assert" | "change") {
                             self.builtin.insert(at.start, (at, name.clone()));
                         } else if let Some(alias) = self.listed.get(name).cloned() {

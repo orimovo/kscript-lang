@@ -2904,6 +2904,11 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
     let looks: Vec<Option<LookHook>> = graph.iter().map(|m| look_hook(&m.stmts)).collect();
     for module in graph {
         let imports = &module.imports;
+        let listed = module.stmts.iter().filter_map(|s| match &s.kind {
+            S::Import { names, .. } => Some(names),
+            _ => None,
+        });
+        let listed: Vec<String> = listed.flatten().map(|(name, ..)| name.clone()).collect();
         let mut lifted = vec![];
         let mut refused = None;
         let mut unknown = None;
@@ -3028,6 +3033,18 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                     if let Some((code, message)) = look_error(c, children, hook) {
                         let span = (c.start, c.start + c.name.len());
                         unknown = unknown.or(Some((at, span, code, message)));
+                    } else if let Some(m) = children.iter().find(|m| {
+                        let name = &m.name;
+                        // A method with a type parameter is no handler.
+                        !m.look
+                            && m.method.as_ref().is_none_or(|f| f.generic.is_none())
+                            && (name == "this"
+                                || imports.contains_key(name)
+                                || listed.contains(name))
+                    }) {
+                        let message = "A look has this name already. Rename the member";
+                        let span = (m.start, m.start + m.name.len());
+                        unknown = unknown.or(Some((at, span, "KS_DUPLICATE", message)));
                     } else if let Some(Some(hook)) = hook {
                         let [inner, outer] = lower_look(name, c, children, &methods, hook);
                         for mut f in [inner, outer] {
@@ -3165,11 +3182,16 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 }
                 _ => continue,
             };
-            if let E::Scope(target, _, children) = &mut value.kind
+            if let E::Scope(target, args, children) = &mut value.kind
                 && matches!(&target.kind, E::Name(alias)
                     if imports.get(alias).is_some_and(|&owner| open[owner] && typed[owner]))
             {
-                children.retain(|c| !c.computed && !c.look);
+                // `component card` lifts nothing, so its look is an error.
+                let lifts = args
+                    .first()
+                    .and_then(syntax::Arg::implicit_name)
+                    .is_some_and(|name| name.starts_with(|c: char| c.is_ascii_uppercase()));
+                children.retain(|c| !(c.computed || c.look && lifts));
             }
         }
         // The checked view becomes the library's `view(self, source, refs)`
@@ -3840,7 +3862,7 @@ fn look_error(
     }
     let reserved = matches!(
         c.name.as_str(),
-        "this" | "apply" | "view" | "dispatch" | "Action" | "Patch"
+        "this" | "apply" | "view" | "dispatch" | "Action" | "Patch" | "Field"
     );
     // A field or method of that name would hide the library in the look.
     let hidden = children.iter().filter(|other| other.name == c.name).count() > 1;
@@ -3852,7 +3874,8 @@ fn look_error(
 
 /// `Card.ui(this: Card): ui.Element`, which gives the library's `look` what
 /// the written body returns. The body sees each field, each computed value,
-/// and each method as a handler that returns the next state.
+/// and each method as a handler that returns the next state. A method with a
+/// type parameter is no handler.
 #[cfg(feature = "host")]
 fn lower_look(
     name: &str,
@@ -3909,12 +3932,12 @@ fn lower_look(
         let next = call(local(&format!("{name}.{}", method.name)), given);
         let ret = vec![stmt(S::Return(Some(next)))];
         let handler = function(String::new(), params, name.into(), ret);
-        body.push(stmt(S::Bind {
-            mode: "let".into(),
-            name: method.name.clone(),
-            ty: None,
-            value: expr(E::Fn(Box::new(handler))),
-        }));
+        // As for a computed value, its size is one call and not the look.
+        body.push(Stmt {
+            kind: S::Lambda(method.name.clone(), Box::new(handler)),
+            start,
+            end: start,
+        });
     }
     body.extend(c.body.clone().unwrap_or_default());
     let this = || vec![component_param("this", name, start, end)];
