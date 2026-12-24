@@ -1733,17 +1733,7 @@ See the [injection tests](../tests/handler_injection.rs).
 
 **Experiment, `host` builds.** `->refused(page)` names a function of the application that shows a refused form again. The compiler calls it as it calls a guard, so the library never holds the function.
 
-```kscript fragment
-fn bookPage(form: web.Form): view.Html => BookPage(form)
-fn store(input: NewBook): routes.Redirect {
-    if taken(input.title) => web.refuse("title", "That title is taken")
-    return routes.redirect(books)
-}
-
-routes {
-    post("/books", store)->refused(bookPage)
-}
-```
+The line in the plan is `post("/books", store)->refused(bookPage)`, with `fn bookPage(form: web.Form): view.Html`. The [web chapter](web.md#show-a-refused-form-again) has the whole program.
 
 | Refused by | What happens |
 | --- | --- |
@@ -2127,7 +2117,7 @@ Comments (`<!-- -->`), `k:` tag headers and `<k:raw>` bodies keep their braces. 
 
 A function whose whole body returns one `html`, `css` or `javascript` fence needs no result type, and `kscript check` warns (`KS_RETURN_TYPE`) when one is written. `css` and `javascript` fences are `string`s. In a file that imports a typed view library as `view`, an html fence is a [typed view](#typed-views) returning `view.Html`:
 
-````kscript fragment
+````kscript
 fn greeting(name: string) => ```html
 <p>Hello {name}</p>
 ```
