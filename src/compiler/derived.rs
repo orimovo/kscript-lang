@@ -4,11 +4,11 @@ use super::{
     Compiler, Context, Op, Result, Span, accepts_null, err, is_hidden, present, private_error,
     rule_id, span, type_owner,
 };
+use crate::maps::{HashMap, HashSet};
 use crate::{
     modules::Module,
     syntax::{Arg, E, Expr, Refinement, S},
 };
-use std::collections::{HashMap, HashSet};
 
 /// How a derived member's type is written, as `from Type.field`.
 pub(super) const FROM: &str = "from ";

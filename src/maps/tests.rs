@@ -1,0 +1,90 @@
+use super::*;
+use std::collections;
+
+/// The same few thousand steps on every run.
+struct Dice(u64);
+impl Dice {
+    fn roll(&mut self, sides: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % sides
+    }
+}
+
+macro_rules! same_as_std {
+    ($name:ident, $Map:ident, $sorted:expr) => {
+        #[test]
+        fn $name() {
+            for keys in [6, 40, 900] {
+                let mut dice = Dice(0x9e37_79b9_7f4a_7c15);
+                let mut ours = $Map::new();
+                let mut std = collections::BTreeMap::new();
+                for step in 0..6_000u64 {
+                    let key = format!("k{}", dice.roll(keys));
+                    match dice.roll(9) {
+                        0..=3 => assert_eq!(ours.insert(key.clone(), step), std.insert(key, step)),
+                        4 | 5 => assert_eq!(ours.remove(&key), std.remove(&key)),
+                        6 => {
+                            let added = ours.entry(key.clone()).and_modify(|n| *n += 1);
+                            let (a, b) = (added.or_insert(step), std.entry(key));
+                            assert_eq!(a, b.and_modify(|n| *n += 1).or_insert(step));
+                        }
+                        7 if step % 50 == 0 => {
+                            ours.retain(|_, n| *n % 3 != 0);
+                            std.retain(|_, n| *n % 3 != 0);
+                        }
+                        _ => assert_eq!(ours.get(key.as_str()), std.get(&key)),
+                    }
+                    assert_eq!(ours.len(), std.len());
+                }
+                let mut left: Vec<_> = ours.clone().into_iter().collect();
+                if !$sorted {
+                    left.sort();
+                }
+                assert_eq!(left, std.clone().into_iter().collect::<Vec<_>>());
+                assert!(std.iter().all(|(key, n)| ours[key.as_str()] == *n));
+                assert!(ours.iter().all(|(key, n)| std.get(key) == Some(n)));
+            }
+        }
+    };
+}
+same_as_std!(a_hash_map_answers_as_the_standard_one, HashMap, false);
+same_as_std!(an_ordered_map_answers_as_the_standard_one, BTreeMap, true);
+
+#[test]
+fn a_range_has_the_entries_between_its_edges() {
+    let keys = [2, 3, 5, 8, 13];
+    let (ours, std) = (BTreeSet::from(keys), collections::BTreeSet::from(keys));
+    for from in 0..15 {
+        for to in from..15 {
+            let pairs = [
+                (ours.range(from..to).count(), std.range(from..to).count()),
+                (ours.range(from..=to).count(), std.range(from..=to).count()),
+            ];
+            assert!(pairs.iter().all(|(a, b)| a == b), "{from} {to}");
+        }
+        assert_eq!(ours.range(from..).next(), std.range(from..).next());
+        assert_eq!(
+            ours.range(..from).next_back(),
+            std.range(..from).next_back()
+        );
+    }
+}
+
+#[test]
+fn sets_compare_as_the_standard_ones() {
+    let (all, some) = (BTreeSet::from([1, 2, 3, 4]), BTreeSet::from([2, 4]));
+    assert_eq!(all.difference(&some).copied().collect::<Vec<_>>(), [1, 3]);
+    assert!(some.is_subset(&all) && !all.is_subset(&some));
+    assert!(!some.is_disjoint(&all) && some.is_disjoint(&BTreeSet::from([1, 5])));
+    let mut seen = HashSet::from(["a"]);
+    assert!(!seen.insert("a") && seen.insert("b") && seen.contains("b") && seen.remove("a"));
+    assert_eq!(seen.into_iter().collect::<Vec<_>>(), ["b"]);
+}
+
+#[test]
+fn the_last_of_two_pairs_with_one_key_counts() {
+    let map = ordered([("b", 1), ("a", 2), ("b", 3)]);
+    assert_eq!(map.into_iter().collect::<Vec<_>>(), [("a", 2), ("b", 3)]);
+}

@@ -4,7 +4,7 @@
 use super::*;
 use crate::naming::{Item, visit};
 
-pub(super) type Facts = BTreeSet<(usize, String)>;
+pub(super) type Facts = maps::BTreeSet<(usize, String)>;
 
 // Branches copy the facts, so their number bounds compile time. A fact left
 // out only means the source has to check again.

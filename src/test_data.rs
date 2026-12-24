@@ -1,8 +1,8 @@
 //! Data of its own for each test file. The service program is copied into a
 //! private folder and gets a configuration there that names fresh files, so
 //! neither the configuration beside the program nor its data is ever read.
+use crate::json::json;
 use crate::{Result, diagnostic};
-use serde_json::json;
 use std::{
     fs,
     io::{ErrorKind, Write},

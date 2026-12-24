@@ -1,16 +1,15 @@
+use crate::json::json;
 #[cfg(feature = "lsp")]
 use crate::modules::Member;
 use crate::{
     compiler::{self, Extension},
+    maps::{BTreeMap, HashMap},
     modules::{self, Module},
     syntax::{self, E, Expr, Refinement, S, Stmt},
     values::FIELDS,
 };
-use serde_json::{Value, json};
-use std::{
-    collections::{BTreeMap, HashMap},
-    path::Path,
-};
+use serde_json::Value;
+use std::path::Path;
 
 #[cfg(feature = "lsp")]
 mod bundles;

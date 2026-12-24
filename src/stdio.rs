@@ -141,7 +141,7 @@ pub(crate) fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use crate::json::json;
     use std::io::BufReader;
 
     #[test]

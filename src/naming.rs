@@ -4,12 +4,13 @@
 //! syntax-level error instead, since a capitalised `catch` word filters by type.
 //! External spellings keep their form: import aliases, map keys, record and
 //! interface fields, named arguments and library block hooks.
+use crate::json::json;
+use crate::maps::BTreeSet;
 use crate::{
     modules::Module,
     syntax::{Arg, Child, E, Expr, Function, S, Stmt},
 };
-use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use serde_json::Value;
 
 const NAMING: &str = "KS_NAMING";
 const CATCH: &str = "KS_CATCH";

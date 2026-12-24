@@ -1,6 +1,6 @@
 // Offline help must work even in a broken project and never start a tool.
+use crate::json::json;
 use crate::{COMMANDS, Result};
-use serde_json::json;
 const OVERVIEW: &str = r#"
 Usage
   kscript FILE.kscript [WORDS]       Run a script and print its output
