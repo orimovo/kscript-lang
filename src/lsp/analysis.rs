@@ -326,6 +326,14 @@ impl<'a> Analysis<'a> {
         }
         this.statements(&tree, source.len());
         this.link_segments();
+        for (&(start, end), (model, text)) in &this.doc.types.paths {
+            let owner = model.as_ref().and_then(|name| this.types.get(name));
+            let fields = owner.and_then(|id| this.members.get(id));
+            match fields.and_then(|fields| fields.get(&source[start..end])) {
+                Some(&id) => this.record(start..end, id, false),
+                None => this.fields.push((start..end, text.clone())),
+            }
+        }
         this.uses.sort_unstable_by_key(|u| u.span.start);
         this.hints.sort_by_key(|hint| hint.0);
         this
