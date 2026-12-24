@@ -316,6 +316,8 @@ fn waits(head: &str) -> Ready {
         head: head.into(),
         remainder: Vec::new(),
         claim: None,
+        unread: false,
+        body: None,
         ip: HERE,
         since: Duration::ZERO,
     }
@@ -386,6 +388,8 @@ fn the_last_place_is_given_once() {
             head: String::new(),
             remainder: Vec::new(),
             claim: None,
+            unread: false,
+            body: None,
             ip: HERE,
             since: Duration::ZERO,
         });
@@ -818,4 +822,169 @@ fn a_worker_that_ends_is_not_busy() {
         assert!(started.elapsed() < Duration::from_secs(5));
         std::thread::sleep(Duration::from_millis(1));
     }
+}
+
+fn large(size: usize) -> Vec<u8> {
+    let mut body = b"--x7\r\na: 1\r\n\r\n".to_vec();
+    body.resize(size - 10, b'z');
+    body.extend_from_slice(b"\r\n--x7--\r\n");
+    body
+}
+
+fn upload(got: Ready, size: usize) -> Upload {
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    Upload {
+        stream: got.stream,
+        head: got.head,
+        claim: got.claim,
+        incoming: crate::bodies::Incoming {
+            file: crate::bodies::nameless(&folder).unwrap(),
+            size: size as u64,
+            boundary: "x7".into(),
+            begun: got.remainder,
+        },
+    }
+}
+
+#[test]
+fn a_large_body_takes_no_worker_and_its_request_comes_again() {
+    let (sockets, address) = serve(16, 5);
+    let size = 3 * crate::values::MAX_BYTES;
+    let mut client = connect(address);
+    let body = large(size);
+    write!(client, "POST /x HTTP/1.1\r\nContent-Length: {size}\r\n\r\n").unwrap();
+    client.write_all(&body[..1000]).unwrap();
+    let got = ready(&sockets, Duration::from_secs(2)).expect("the head alone");
+    assert!(got.unread && got.body.is_none());
+    assert!(sockets.receive(upload(got, size)).unwrap().is_none());
+    // It keeps its place meanwhile, and others are served.
+    let mut other = connect(address);
+    other.write_all(b"GET /y HTTP/1.1\r\n\r\n").unwrap();
+    let between = ready(&sockets, Duration::from_secs(2)).expect("another request");
+    assert!(between.head.starts_with("GET /y") && !between.unread);
+    drop(between);
+    client.write_all(&body[1000..]).unwrap();
+    let got = ready(&sockets, Duration::from_secs(10)).expect("the whole request");
+    assert!(got.head.starts_with("POST /x") && !got.unread && got.remainder.is_empty());
+    let mut whole = crate::bodies::Body::from(got.body.unwrap());
+    let parts = whole.parts("x7").unwrap().unwrap();
+    assert_eq!(parts.len(), 1);
+    assert_eq!(parts[0].size as usize, size - 14 - 10);
+    drop(got.claim);
+    assert!(sockets.lock().ips.is_empty());
+}
+
+/// Its file is on the disk until the request ends, not until it is read.
+#[test]
+fn a_large_body_keeps_its_place_until_its_request_ends() {
+    let (sockets, address) = serve(64, 5);
+    let size = 2 * crate::values::MAX_BYTES;
+    let mut clients: Vec<_> = (0..MAX_UPLOADS)
+        .map(|_| {
+            let client = post(address, size, size);
+            let got = ready(&sockets, Duration::from_secs(2)).expect("the head alone");
+            assert!(sockets.receive(upload(got, size)).unwrap().is_none());
+            client
+        })
+        .collect();
+    for client in &mut clients {
+        client.write_all(&large(size)).unwrap();
+    }
+    // All are there. One waits for a worker, the others have one.
+    let mut running: Vec<_> = (1..clients.len())
+        .map(|_| {
+            let got = ready(&sockets, Duration::from_secs(10)).expect("a whole request");
+            crate::bodies::Body::from(got.body.unwrap())
+        })
+        .collect();
+    while sockets.lock().ready.is_empty() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    for _ in 0..2 {
+        assert!(sockets.lock().ready[0].body.is_some());
+        let _client = post(address, size, size);
+        while sockets.lock().ready.len() == 1 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut got = sockets.lock().ready.pop_back().unwrap();
+        got.claim = Some(Claim {
+            inner: Arc::clone(&sockets.0),
+            ip: got.ip,
+        });
+        let back = sockets.receive(upload(got, size)).unwrap();
+        // The second time a request has ended.
+        assert_eq!(back.is_some(), running.len() == MAX_UPLOADS - 1);
+        running.pop();
+    }
+}
+
+/// Others can still send a file while one address keeps all that it may.
+#[test]
+fn one_address_has_half_of_the_places_for_large_bodies() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let size = 2 * crate::values::MAX_BYTES;
+    // Behind a proxy here, or one the operator speaks of, all have one address.
+    for (loopback, per_ip, most) in [
+        (false, None, MAX_UPLOADS / 2),
+        (true, None, MAX_UPLOADS),
+        (false, Some(64), MAX_UPLOADS),
+    ] {
+        let sockets = Sockets::default();
+        sockets.configure(None, None, per_ip);
+        sockets.lock().loopback = loopback;
+        let ask = |ip| {
+            let client = connect(address);
+            let claim = Claim {
+                inner: Arc::clone(&sockets.0),
+                ip,
+            };
+            *sockets.lock().ips.entry(ip).or_default() += 1;
+            let mut got = waits("POST /x HTTP/1.1\r\n\r\n");
+            got.stream = listener.accept().unwrap().0;
+            got.claim = Some(claim);
+            (client, sockets.receive(upload(got, size)).unwrap())
+        };
+        let mut clients = Vec::new();
+        for _ in 0..most {
+            let (client, back) = ask(HERE);
+            assert!(back.is_none());
+            clients.push(client);
+        }
+        assert!(ask(HERE).1.is_some());
+        assert_eq!(ask(THERE).1.is_some(), most == MAX_UPLOADS);
+    }
+}
+
+#[test]
+fn a_large_body_that_stops_is_answered_and_one_too_many_goes_back() {
+    let (sockets, address) = serve(16, 5);
+    let size = 2 * crate::values::MAX_BYTES;
+    let begin = || {
+        let mut client = connect(address);
+        write!(client, "POST /x HTTP/1.1\r\nContent-Length: {size}\r\n\r\n").unwrap();
+        let got = ready(&sockets, Duration::from_secs(2)).expect("the head alone");
+        (client, sockets.receive(upload(got, size)).unwrap())
+    };
+    let clients: Vec<_> = (0..MAX_UPLOADS)
+        .map(|_| {
+            let (client, back) = begin();
+            assert!(back.is_none());
+            client
+        })
+        .collect();
+    let (_last, back) = begin();
+    assert!(back.is_some_and(|back| back.claim.is_some()));
+    let mut clients = clients.into_iter();
+    // One leaves and one falls silent.
+    let gone = clients.next().unwrap();
+    drop(gone);
+    let mut silent = clients.next().unwrap();
+    silent
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let mut reply = String::new();
+    silent.read_to_string(&mut reply).unwrap();
+    assert!(reply.starts_with("HTTP/1.1 408"));
+    assert!(ready(&sockets, Duration::from_millis(50)).is_none());
 }

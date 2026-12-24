@@ -104,6 +104,11 @@ pub struct Module {
     pub(crate) service_access: bool,
     #[cfg(feature = "host")]
     pub(crate) listen_access: bool,
+    // May keep files through a reviewed adapter: new ones, or over others.
+    #[cfg(feature = "host")]
+    write_access: bool,
+    #[cfg(feature = "host")]
+    edit_access: bool,
     #[cfg(feature = "host")]
     pub(crate) grants: Grants,
 }
@@ -209,7 +214,7 @@ impl Module {
         match target.manifest.as_ref().and_then(|m| m["name"].as_str()) {
             Some("kscript/service") => self.service_access,
             Some("kscript/http" | "kscript/socket") => self.listen_access,
-            // Only its questions need a right: see `check_asking`.
+            // Only its questions need a right: see `RIGHTS`.
             Some("kscript/terminal") => true,
             _ => false,
         }
@@ -251,6 +256,16 @@ impl Module {
     /// The manifest gave this package the `listen` right or delegation.
     pub(crate) fn may_listen(&self) -> bool {
         self.listen_access || self.grants.listens()
+    }
+
+    /// The manifest lets this package save new files.
+    pub(crate) fn may_write(&self) -> bool {
+        self.write_access || self.grants.writes()
+    }
+
+    /// The manifest lets this package replace files.
+    pub(crate) fn may_edit(&self) -> bool {
+        self.edit_access || self.grants.edits()
     }
 
     #[cfg(feature = "host")]
@@ -365,11 +380,13 @@ pub(crate) fn policy_lines(root: &Module) -> String {
 // Adapters that apply `http.sessionSameSite`. An older one would ignore the
 // key and send Lax cookies, so the application is refused instead.
 #[cfg(feature = "host")]
-const SESSION_POLICY_ADAPTERS: [&str; 2] = [
+const SESSION_POLICY_ADAPTERS: [&str; 3] = [
     // 0.3.0-rc.3
     "d7746bc847c72dbb25fccc2880dc87dcbbf8cd9cb494966cf042dc43256f2f4e",
     // 0.3.0-rc.4
     "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505",
+    // 0.3.0-rc.5
+    "3d6f9b0745858dc1fc5db2984d1f8018e985724d905ef0568e07e1e54a7efc5d",
 ];
 
 #[cfg(feature = "host")]
@@ -408,7 +425,18 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
                     &digest(source),
                 );
         }
+        // Types and the adapter are reviewed as a pair.
+        let types = parts["types.kscript"].as_str().unwrap_or("");
         let (entries, types): (&[&str], _) = match name {
+            "kscript/service"
+                if types == "a7588c26065cf1a83ad2bab20408b451d6ae960804a0d3949238c0b044d93c2c" =>
+            {
+                (
+                    // 0.1.0-rc.4 carries bytes.
+                    &["4847959d7c2752f93ec971aafc26fc0a554fb06b32814bba4e91aef2b344f9b7"],
+                    types,
+                )
+            }
             "kscript/service" => (
                 &[
                     "53f51991cbfd33f810dc3cf212dfe71553fc7328e5321d5da221a32aebfdc9d0",
@@ -435,6 +463,8 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
                 digest(source).as_str(),
                 "dcc7f7df6518a2bb2eb853d1b62ca09441eeabf8c9c9324f03818c07dfa153a7"
                     | "94076a7220ef74fc26a48cb7adf5c86eb7f3e37269102b09de94e656331d157a"
+                    // 0.3.0 reads and writes bytes.
+                    | "24296f8b7e39a85e4f5558ad08f97c13f1d3955997551afcaa8aa3798bf43cba"
             );
         }
         // 0.1.0-rc.1 has no host operation, so it needs no review.
@@ -577,6 +607,11 @@ fn http_set(types: &str, status: &str, source: &str) -> bool {
                     // 0.3.0-rc.4 serves `.webmanifest` files.
                     | "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505"
                 )
+        }
+        // 0.3.0-rc.5 sends and takes files.
+        "bfc54f9f5c317794e0efaf346bc85d363edf0e7e1e8d0ab94099e606ff1d2ef7" => {
+            status == "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"
+                && source == "3d6f9b0745858dc1fc5db2984d1f8018e985724d905ef0568e07e1e54a7efc5d"
         }
         _ => false,
     }
@@ -749,6 +784,10 @@ pub(crate) fn memory_source(source: &str, test: bool) -> Result<Module> {
         service_access: false,
         #[cfg(feature = "host")]
         listen_access: false,
+        #[cfg(feature = "host")]
+        write_access: false,
+        #[cfg(feature = "host")]
+        edit_access: false,
         #[cfg(feature = "host")]
         grants: Grants::default(),
         source: source.into(),
@@ -937,6 +976,10 @@ fn catalogue_visit(
         service_access: analysis,
         #[cfg(feature = "host")]
         listen_access: analysis,
+        #[cfg(feature = "host")]
+        write_access: analysis,
+        #[cfg(feature = "host")]
+        edit_access: analysis,
         #[cfg(feature = "host")]
         grants: Grants::default(),
     });
@@ -1130,6 +1173,8 @@ struct Dependency {
     tool_version: Option<String>,
     service: bool,
     listen: bool,
+    write: bool,
+    edit: bool,
     #[cfg(feature = "host")]
     grants: Grants,
     // Only source libraries have a local path. Tools never enter a source graph.
@@ -1155,6 +1200,7 @@ impl Dependency {
         let shared = fields.get("shared");
         let service = fields.get("service");
         let listen = fields.get("listen");
+        let (write, edit) = (fields.get("write"), fields.get("edit"));
         #[cfg(feature = "host")]
         let grants = match fields.get("host") {
             None => Grants::default(),
@@ -1166,7 +1212,7 @@ impl Dependency {
             Some(_) => return Err(manifest_error()),
         };
         if shared.is_some_and(|v| v != true || application || !identity(id))
-            || [service, listen]
+            || [service, listen, write, edit]
                 .into_iter()
                 .flatten()
                 .any(|v| v != true || !application || !fields.contains_key("path"))
@@ -1199,6 +1245,8 @@ impl Dependency {
                 + usize::from(pin.is_some())
                 + usize::from(service.is_some())
                 + usize::from(listen.is_some())
+                + usize::from(write.is_some())
+                + usize::from(edit.is_some())
         {
             return Err(manifest_error());
         }
@@ -1254,6 +1302,8 @@ impl Dependency {
             pin: pin.cloned(),
             service: service.is_some(),
             listen: listen.is_some(),
+            write: write.is_some(),
+            edit: edit.is_some(),
             #[cfg(feature = "host")]
             grants,
             tool_version: value["version"].as_str().map(str::to_owned),
@@ -2091,6 +2141,8 @@ impl<'a> Graph<'a> {
             });
         let service_access = direct.is_some_and(|d| d.service);
         let listen_access = direct.is_some_and(|d| d.listen);
+        let write_access = direct.is_some_and(|d| d.write);
+        let edit_access = direct.is_some_and(|d| d.edit);
         #[cfg(feature = "host")]
         let grants = direct.map(|d| d.grants.clone()).unwrap_or_default();
         #[cfg(feature = "host")]
@@ -2099,11 +2151,15 @@ impl<'a> Graph<'a> {
         {
             Rc::make_mut(info)["hostDelegated"] = json!(grants.names());
         }
-        if service_access && let Some(info) = manifest.as_mut() {
-            Rc::make_mut(info)["serviceDelegated"] = json!(true);
-        }
-        if listen_access && let Some(info) = manifest.as_mut() {
-            Rc::make_mut(info)["listenDelegated"] = json!(true);
+        for (given, key) in [
+            (service_access, "serviceDelegated"),
+            (listen_access, "listenDelegated"),
+            (write_access, "writeDelegated"),
+            (edit_access, "editDelegated"),
+        ] {
+            if given && let Some(info) = manifest.as_mut() {
+                Rc::make_mut(info)[key] = json!(true);
+            }
         }
         self.seen.insert(path.clone(), None);
         self.modules.push(Module {
@@ -2129,6 +2185,10 @@ impl<'a> Graph<'a> {
             service_access,
             #[cfg(feature = "host")]
             listen_access,
+            #[cfg(feature = "host")]
+            write_access,
+            #[cfg(feature = "host")]
+            edit_access,
             #[cfg(feature = "host")]
             grants,
             path: path.clone(),

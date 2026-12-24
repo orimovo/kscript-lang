@@ -3,6 +3,44 @@
 //! body come from block hooks and an application call, never from a function
 //! value the library holds. Host builds only.
 use super::*;
+
+/// How many files a field for several has room for.
+const FILES: i64 = 16;
+
+impl Context<'_> {
+    /// The most bytes of a file that this type takes, when it is the upload of
+    /// the HTTP library or composes it.
+    fn largest_file(&self, kind: &str) -> Option<i64> {
+        let id = rule_id(kind)?;
+        let gid = self.base_of(id);
+        let upload = |t: &usize| {
+            self.declarations[*t].name == "Upload" && self.modules[self.owner_of(*t)].http_adapter()
+        };
+        if self.program.rules[id].base != "map"
+            || !self.contributors(gid, (0, 0)).ok()?.iter().any(upload)
+        {
+            return None;
+        }
+        let checks = &self.program.rules[id].checks;
+        let lines = checks.split(|term| term == ";").filter_map(|line| {
+            let [field, most, op] = line else {
+                return None;
+            };
+            let most: i64 = most.strip_prefix('#')?.parse().ok()?;
+            match (field.as_str(), op.as_str()) {
+                (".size", "<=") => Some(most),
+                (".size", "<") => Some(most - 1),
+                _ => None,
+            }
+        });
+        Some(
+            lines
+                .min()
+                .unwrap_or(crate::values::MAX_BYTES as i64)
+                .max(0),
+        )
+    }
+}
 use crate::syntax::Param;
 
 /// Result hooks by the exact type each one takes.
@@ -128,6 +166,59 @@ impl Compiler<'_, '_> {
             && self.exported(c.owner, "input")
     }
 
+    /// The hooks of a route whose handler takes files, before it is chosen and
+    /// before its body is read, and the most bytes that those files may hold:
+    /// the `rule size` lines of their types, or one value for a type without any.
+    pub(super) fn expected_files(
+        &self,
+        c: &Contract,
+        target: &Expr,
+    ) -> Result<Option<(usize, usize, i64)>> {
+        if !self.exported(c.owner, "expectFiles") || !self.exported(c.owner, "takeFiles") {
+            return Ok(None);
+        }
+        let Some((owner, id)) = self.declared_function(target) else {
+            return Ok(None);
+        };
+        let params = &self.cx.functions[id - 1].1.params;
+        let Some(body) = params.iter().find(|p| self.bodied(c, owner, p)) else {
+            return Ok(None);
+        };
+        let rules = &self.cx.program.rules;
+        let of = |kind: &str| rule_id(kind).map(|id| &rules[id]);
+        let Some(body) = of(&self.cx.resolve(owner, &body.ty)) else {
+            return Ok(None);
+        };
+        // A union takes one of its types, so the largest of them counts.
+        let types: Vec<_> = match body.base {
+            UNION => body.fields.values().filter_map(|kind| of(kind)).collect(),
+            _ => vec![body],
+        };
+        let most = types.into_iter().filter_map(|ty| {
+            let files = ty.fields.values().filter_map(|kind| {
+                let kind = kind.trim_end_matches('?');
+                let many = kind.strip_suffix("[]").map(|k| k.trim_end_matches('?'));
+                let largest = self.cx.largest_file(many.unwrap_or(kind))?;
+                Some(largest.saturating_mul(if many.is_some() { FILES } else { 1 }))
+            });
+            files.reduce(i64::saturating_add)
+        });
+        let Some(most) = most.max() else {
+            return Ok(None);
+        };
+        let most = most.min(crate::bodies::LARGEST as i64);
+        let expect = self.fixed_hook(c, "expectFiles", 2)?;
+        let take = self.fixed_hook(c, "takeFiles", 1)?;
+        let f = self.cx.functions[expect - 1].1;
+        if !scope_hook(c.block, f)
+            || !scope_hook(c.block, self.cx.functions[take - 1].1)
+            || f.params[1].ty != "int"
+        {
+            return Err(err("KS_SIGNATURE", self.at, "Invalid block hook"));
+        }
+        Ok(Some((expect, take, most)))
+    }
+
     fn reject_tail(
         &mut self,
         c: &mut Contract,
@@ -212,6 +303,7 @@ impl Compiler<'_, '_> {
                 self.emit(Op::Call(hook, s.one));
                 let slot = self.declare(&hidden, ty, false)?;
                 self.emit(Op::Store(slot));
+                c.requests.push(slot);
                 args.push(self.hidden(p));
                 return Ok(true);
             }
@@ -327,6 +419,42 @@ impl Compiler<'_, '_> {
         Ok(())
     }
 
+    /// Reads a form with files. By now the guards of the route, the parameters
+    /// that say who asks and the handler's own policies have let it in. One
+    /// that is refused leaves the handler as if the route did not match.
+    fn take_form(&mut self, c: &mut Contract, s: Site, first: usize) -> Result<()> {
+        let (Some(take), Some(selection)) = (c.take, c.selection) else {
+            return Ok(());
+        };
+        self.deferred_policy(c, self.at)?;
+        self.emit(Op::Load(s.slot));
+        self.emit(Op::Call(take, s.one));
+        self.emit(Op::Store(s.slot));
+        // The state that waits for the result is the one before the form.
+        self.emit(Op::Pop);
+        self.emit(Op::Load(s.slot));
+        self.emit(Op::Load(s.slot));
+        self.emit(Op::Call(selection.test, s.one));
+        let refused = self.emit(Op::BranchFalse(0));
+        let taken = self.emit(Op::Jump(0));
+        self.patch(refused);
+        if s.guarded {
+            self.emit(Op::Unguard);
+        }
+        self.emit(Op::Pop);
+        self.clear_from(first);
+        c.refused.push(self.emit(Op::Jump(0)));
+        self.patch(taken);
+        // A handler that also takes the raw request sees the form in it.
+        for slot in std::mem::take(&mut c.requests) {
+            let request = self.fixed_hook(c, "request", 1)?;
+            self.emit(Op::Load(s.slot));
+            self.emit(Op::Call(request, s.one));
+            self.emit(Op::Store(slot));
+        }
+        Ok(())
+    }
+
     /// A validated request body. Absent or undecodable input rejects. A value
     /// that fails the declared type reaches `invalid`, which reports the
     /// path and expected type only.
@@ -401,6 +529,7 @@ impl Compiler<'_, '_> {
         let hidden = format!("#{}", p.name);
         let slot = self.declare(&hidden, base.to_owned(), false)?;
         let errslot = self.declare(&format!("#body:{}", p.name), "map".into(), false)?;
+        self.take_form(c, s, first)?;
         let guard = self.emit(Op::Guard(0));
         self.emit(Op::Load(s.slot));
         self.emit(Op::Call(input, s.one));

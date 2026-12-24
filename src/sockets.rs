@@ -12,7 +12,7 @@ use std::{
     io::{self, Read, Write},
     net::{IpAddr, TcpListener, TcpStream},
     sync::{
-        Arc, Condvar, Mutex, MutexGuard,
+        Arc, Condvar, Mutex, MutexGuard, Weak,
         atomic::{AtomicU64, Ordering},
         mpsc::{Receiver, Sender},
     },
@@ -72,9 +72,12 @@ const DEFAULT_PER_IP: usize = 16;
 const MAX_HEADS: usize = 256;
 // Connections past their address's limit, which wait for one of its own to
 // end. An address has at most four times its limit here.
-const MAX_PARKED: usize = 128;
+const MAX_PARKED: usize = 112;
 // Replies the host sends for the workers.
 const MAX_REPLIES: usize = 128;
+// Large bodies in a file, from the first byte until their request ends. While
+// one arrives a thread waits for it.
+const MAX_UPLOADS: usize = 8;
 // When there is no room for more, whoever is further behind than this gives
 // way: a request that is not all here, or a reply taken slower than MIN_RATE.
 const BEHIND: Duration = Duration::from_secs(1);
@@ -93,8 +96,10 @@ const MAX_HEAD_BYTES: usize = 64 * 1024;
 const MAX_REFUSED: usize = 32;
 // Many systems let a process have 1024 descriptors. A reply can hold a file
 // too, and the program needs some of its own.
-const _: () =
-    assert!(MAX_HEADS + MAX_PARKED + 2 * MAX_REPLIES + MAX_SOCKETS + MAX_REFUSED <= 1024 - 96);
+const _: () = assert!(
+    MAX_HEADS + MAX_PARKED + 2 * (MAX_REPLIES + MAX_UPLOADS) + MAX_SOCKETS + MAX_REFUSED
+        <= 1024 - 96
+);
 const REFUSED_FOR: Duration = Duration::from_secs(2);
 // Timers: a floor so a timer cannot become a busy loop, a ceiling for sanity,
 // and a few per socket.
@@ -255,6 +260,8 @@ struct Head {
     /// The head once it is complete. `bytes` is then its body.
     head: Option<String>,
     body: usize,
+    /// Its body is too large to read here.
+    unread: bool,
 }
 
 impl Head {
@@ -271,8 +278,20 @@ pub struct Ready {
     pub remainder: Vec<u8>,
     /// Always there once a worker has it.
     pub claim: Option<Claim>,
+    /// The client sends a body that is too large to wait for here.
+    pub unread: bool,
+    /// Such a body once a worker asked for it and all of it is in.
+    pub body: Option<crate::bodies::Spool>,
     ip: IpAddr,
     since: Time,
+}
+
+/// A request whose body goes into a file before a worker sees it again.
+pub struct Upload {
+    pub stream: TcpStream,
+    pub head: String,
+    pub claim: Option<Claim>,
+    pub incoming: crate::bodies::Incoming,
 }
 
 /// A place among its address's connections, given back when the connection
@@ -530,6 +549,8 @@ struct Table {
     ready: VecDeque<Ready>,
     parked: VecDeque<(TcpStream, IpAddr, Time)>,
     replies: Vec<Reply>,
+    /// Large bodies that are in a file or on their way into one.
+    uploads: Vec<(IpAddr, Weak<()>)>,
     load: Load,
     /// When a worker was last asked for, from those that wait for memory.
     asked: Option<Time>,
@@ -838,6 +859,21 @@ impl Table {
         })
     }
 
+    /// A place for a large body, which ends with what it is given to. Whoever
+    /// sends slowly could keep all of them for hours, so an address that stands
+    /// for one client has half.
+    fn upload_place(&mut self, ip: IpAddr) -> Option<Arc<()>> {
+        self.uploads.retain(|(_, place)| place.strong_count() > 0);
+        let one = !self.loopback && self.limits.per_ip.is_none();
+        let own = self.uploads.iter().filter(|(other, _)| *other == ip);
+        if self.uploads.len() == MAX_UPLOADS || one && own.count() == MAX_UPLOADS / 2 {
+            return None;
+        }
+        let place = Arc::new(());
+        self.uploads.push((ip, Arc::downgrade(&place)));
+        Some(place)
+    }
+
     fn sockets_of(&self, ip: IpAddr) -> usize {
         self.sockets.values().filter(|s| s.ip == ip).count()
     }
@@ -1039,9 +1075,13 @@ impl Table {
     }
 
     fn drain_refused(&mut self) {
+        if self.refused.is_empty() {
+            return;
+        }
         let now = self.now;
+        // Not on the stack, where the thread would keep the room for good.
+        let mut buf = vec![0; 16 * 1024];
         self.refused.retain_mut(|(stream, since)| {
-            let mut buf = [0u8; 1024];
             for _ in 0..8 {
                 match Read::read(stream, &mut buf) {
                     Ok(0) => return false,
@@ -1086,6 +1126,7 @@ impl Table {
             bytes: Vec::new(),
             head: None,
             body: 0,
+            unread: false,
         };
         // Most clients have sent their request by now.
         if let Some(head) = self.read_head(head).1 {
@@ -1231,6 +1272,8 @@ impl Table {
                 head: text,
                 remainder: head.bytes,
                 claim: None,
+                unread: head.unread,
+                body: None,
                 ip: head.ip,
                 since: self.now,
             }),
@@ -1261,7 +1304,7 @@ impl Table {
             return false;
         };
         if self.http() {
-            head.body = body(&text);
+            (head.body, head.unread) = body(&text);
         }
         head.head = Some(text);
         head.since = self.now;
@@ -1279,7 +1322,11 @@ impl Table {
             active = true;
         }
         'replies: for mut reply in std::mem::take(&mut self.replies) {
-            let mut ended = now > reply.until;
+            // A file of any size: who falls behind ends now, not when all of
+            // it would have been due.
+            let steady = reply.rest.as_ref().is_some_and(|rest| rest.steady());
+            let late = steady && reply.behind(now) > crate::files::STALL;
+            let mut ended = late || now > reply.until;
             for _ in 0..16 {
                 if ended {
                     break;
@@ -2200,7 +2247,11 @@ impl Sockets {
             bytes,
             rest,
         } = unsent;
-        let size = bytes.len() as u64 + rest.as_ref().map_or(0, |rest| rest.left());
+        let size = bytes.len() as u64;
+        let allowance = match &rest {
+            Some(rest) => rest.allowance(size),
+            None => crate::files::allowance(size),
+        };
         crate::memory::sent(bytes.capacity());
         // The table gives the place back from here on.
         let ip = claim.as_ref().map(|claim| claim.ip);
@@ -2216,13 +2267,78 @@ impl Sockets {
             taken: 0,
             rest,
             since: now,
-            until: now + crate::files::allowance(size),
+            until: now + allowance,
             progress: now,
         });
         drop(table);
         drop(claim);
         self.0.wake.notify_all();
         None
+    }
+
+    /// Reads a large body into its file on a thread of its own. The request
+    /// then waits for a worker as if it had just arrived. Without a place for
+    /// it the caller has it back.
+    pub fn receive(&self, upload: Upload) -> Checked<Option<Upload>> {
+        let ip = upload.claim.as_ref().map(|claim| claim.ip);
+        let place = ip.and_then(|ip| self.lock().upload_place(ip));
+        let Some(place) = place else {
+            return Ok(Some(upload));
+        };
+        let sockets = self.clone();
+        let read = move || {
+            let Upload {
+                stream,
+                head,
+                claim,
+                incoming,
+            } = upload;
+            let done = incoming.receive(&stream);
+            let _ = stream.set_nonblocking(true);
+            let mut table = sockets.lock();
+            table.refresh();
+            match (done, ip) {
+                (Ok(mut body), Some(ip)) => {
+                    body.holds(place);
+                    // The table gives the place back from here on.
+                    *table.ips.entry(ip).or_default() += 1;
+                    let since = table.now;
+                    table.ready.push_back(Ready {
+                        stream,
+                        head,
+                        remainder: Vec::new(),
+                        claim: None,
+                        unread: false,
+                        body: Some(body),
+                        ip,
+                        since,
+                    });
+                }
+                (Err("KS_STREAM"), _) => {}
+                (Err("KS_TIMEOUT"), _) => table.turn_away(&stream, "408 Request Timeout"),
+                _ => table.turn_away(&stream, "500 Internal Server Error"),
+            }
+            drop(table);
+            drop(claim);
+            sockets.0.ready.notify_all();
+            sockets.0.wake.notify_all();
+        };
+        let thread = thread::Builder::new().name("kscript-upload".into());
+        thread.spawn(read).map_err(|_| "KS_IO")?;
+        Ok(None)
+    }
+
+    /// Reads and drops what a client still sends after its reply, for a
+    /// moment. Without that it would see a reset and not the reply.
+    pub fn linger(&self, stream: TcpStream) {
+        let mut table = self.lock();
+        if table.refused.len() < MAX_REFUSED {
+            table.refresh();
+            let now = table.now;
+            table.refused.push((stream, now));
+            drop(table);
+            self.0.wake.notify_all();
+        }
     }
 
     /// What a test lets the host keep.
@@ -2652,9 +2768,9 @@ impl Sockets {
 // every few milliseconds while busy, and every `SCAN_QUIET` once nothing has
 // moved for `QUIET_AFTER`, which keeps 256 idle sockets cheap. New
 // connections are checked at the shorter interval either way.
-/// The length of the body the host reads ahead. Anything it is not sure of is
-/// left for the program to judge.
-fn body(head: &str) -> usize {
+/// The length of the body the host reads ahead, and whether it is too large for
+/// that. Anything it is not sure of is left for the program to judge.
+fn body(head: &str) -> (usize, bool) {
     let mut found = None;
     for line in head.lines().skip(1) {
         let Some((name, value)) = line.split_once(':') else {
@@ -2665,21 +2781,23 @@ fn body(head: &str) -> usize {
             .iter()
             .any(|other| name.eq_ignore_ascii_case(other))
         {
-            return 0;
+            return (0, false);
         }
         if name.eq_ignore_ascii_case("content-length") {
             if found.is_some() {
-                return 0;
+                return (0, false);
             }
             found = Some(value.trim());
         }
     }
-    found
+    let size: Option<u64> = found
         .filter(|size| size.bytes().all(|b| b.is_ascii_digit()))
-        .and_then(|size| size.parse().ok())
-        // The program refuses a larger one without reading it.
-        .filter(|size| *size <= crate::values::MAX_BYTES)
-        .unwrap_or(0)
+        .and_then(|size| size.parse().ok());
+    match size {
+        // The program says whether it takes a larger one.
+        Some(size) if size > crate::values::MAX_BYTES as u64 => (0, true),
+        size => (size.unwrap_or(0) as usize, false),
+    }
 }
 
 /// Waits in the system for new connections, so an idle service does nothing.
