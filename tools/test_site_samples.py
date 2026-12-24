@@ -48,6 +48,9 @@ def write(*fields):
 while True:
     fields = read()
     log.write(json.dumps(fields) + "\\n"); log.flush()
+    # A call that only reads names the operation after this word.
+    if fields[0] == "read":
+        del fields[0]
     if fields[0] == "http.request":
         method, url = fields[1:3]
         sent = urllib.request.Request(url, method=method, headers=dict(zip(fields[6::2], fields[7::2])))
