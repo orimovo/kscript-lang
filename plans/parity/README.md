@@ -22,7 +22,7 @@ A way round does not close a row (decided 24 December). When a library cannot do
 | [Graphs and maths](graphs-math.md) | 70 | 32 | 26 | 12 | 0 | 6 |
 | [Terminal, files and network](terminal-io-net.md) | 76 | 17 | 49 | 10 | 0 | 19 |
 | [Web server and pages](http-web.md) | 134 | 50 | 71 | 13 | 0 | 25 |
-| [Components and styles](components-style.md) | 86 | 37 | 26 | 22 | 1 | 5 |
+| [Components and styles](components-style.md) | 86 | 37 | 27 | 21 | 1 | 5 |
 | [Sign-in](auth.md) | 85 | 39 | 32 | 14 | 0 | 18 |
 | [Databases and search](data-search.md) | 131 | 48 | 76 | 7 | 0 | 19 |
 | [Cache, queues and storage](cache-queue-storage.md) | 103 | 41 | 58 | 4 | 0 | 24 |
@@ -32,9 +32,9 @@ A way round does not close a row (decided 24 December). When a library cannot do
 | [Tests, debugging and errors](devtools.md) | 150 | 47 | 68 | 34 | 1 | 23 |
 | [Commands and projects](cli-projects.md) | 198 | 63 | 98 | 36 | 1 | 45 |
 | [Found at the end](critic.md) | 23 | 9 | 6 | 8 | 0 | 3 |
-| **Total** | **1627** | **627** | **753** | **239** | **8** | **265** |
+| **Total** | **1627** | **627** | **754** | **238** | **8** | **265** |
 
-Rows for `kscript/calendar`, `kscript/i18n` and `kscript/desktop` already include their changes of 24 December.
+Rows for dates, numbers and money, desktop windows, component looks and defaults in typed literals already include what merged on 24 December, after 0.16.0.
 
 ## Keep it true
 
