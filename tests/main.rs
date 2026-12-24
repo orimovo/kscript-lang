@@ -132,9 +132,3 @@ mod view_handler;
 mod view_html;
 mod vm_loop;
 mod vm_recurrence;
-
-#[test]
-fn deliberate_failure_to_show_the_report() {
-    let two = std::hint::black_box(1) + 1;
-    assert_eq!(two, 3);
-}

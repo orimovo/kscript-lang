@@ -1,12 +1,14 @@
 """Offline repository checks and optional legacy KScript compatibility tests."""
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 import unittest
 
+import failed_tests
 import parity
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -236,4 +238,6 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except (ValueError, OSError, subprocess.TimeoutExpired) as error:
+        if os.environ.get("GITHUB_ACTIONS"):
+            print(f"::error title=Repository check failed::{failed_tests.escape(str(error))}")
         sys.exit(str(error))
