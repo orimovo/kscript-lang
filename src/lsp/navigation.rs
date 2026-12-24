@@ -126,6 +126,7 @@ impl Server {
                 || project_only && !self.workspace.files.contains_key(other)
                 || !(doc.text.contains(&symbol.name)
                     || matches!(symbol.name.as_str(), "block" | "field") && doc.text.contains('{')
+                    || symbol.name == "handleRefused" && doc.text.contains("refused")
                     || ["optional", "required", "modify", "guard"]
                         .iter()
                         .any(|prefix| {

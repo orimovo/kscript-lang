@@ -315,6 +315,50 @@ echo Payment(method: "card", country: "US", zip: "90210").zip
 
 `describe` gives `{fields, match, lines}` for it, each line with `where` or `any: true` and `requires` or `refuse: true`. It is left out when a line tests a `hidden` field. Completion knows each place in the block. There are no `rule X when Y` lines and no positional arms. Tests: `tests/rule_match.rs`.
 
+### Ask a model about a field
+
+**Experiment, `host` builds run it.** Some answers are only in the database: an email is free, a team exists. An `ask` line of the `struct` says which. Only the body of a [typed handler](#handlers-by-kind) asks, and the answer is in the same report as every other problem of the form.
+
+The [HTTP chapter](http.md#ask-the-database-about-a-form) has a whole example. The lines stand in the `struct`, after its fields:
+
+| Part | Meaning |
+| --- | --- |
+| `ask email free in User.email` | No record has the value |
+| `ask team exists in Team` | A record has it as its key. `in Team.slug` names another field |
+| The field | One scalar, or for `exists` a `list` of scalars: every item must be there, up to 100 |
+| The word | Belongs to the library that declares the model. `kscript/orm` has `free` and `exists` |
+| The model | One that a library declares, from this file or an import |
+
+| Rule | Behaviour |
+| --- | --- |
+| When | After the whole body was read and checked. Each line asks in turn, with the checked value |
+| Before that | Guards, the policy of the handler and every [typed segment](#typed-route-literals) of the path |
+| Skipped | A field that was not sent, is null or an empty list, or that another problem names, in `path` or `fields`. The other lines still ask |
+| "No" | An entry `{code: "free", path: "email", expected: "email"}` in `errors`. The handler does not run |
+| A hidden value from the block library | No model may see it, so the field has the entry `KS_HIDDEN`. Without an `ask` line a `string` field takes it |
+| `with [Signup]` and `email from Signup` | The first brings the `ask` lines. The second copies the type of the field only, as for a [`rule`](#cross-field-rules) |
+| Other checks of the struct | A constructor, a literal, a typed binding, `fromForm`, a parameter: only the rules, and never a query |
+| Editing | When the handler takes a record of that model, from the path or a [provider](#handlers-by-kind), `free` leaves this record out. Nothing in the body can name it |
+| `->asks(budget)`, or `asks: budget` on a group | ⚠️ Required. A declared function that returns `bool` and takes what a guard takes. It is called at most once for a request, just before the first question. The nearest one counts |
+| The budget says no | Nothing is asked. Known problems are answered as usual, and otherwise `errors` holds one entry with the code `limit` and an empty `path` |
+| The question fails | The route's `fail` hook, so 500. Never a passed check |
+| The policy of the handler | Asked before the first question, and once more when the handler is called |
+
+| Mistake | Code |
+| --- | --- |
+| Unknown model, field or word | `KS_NAME`, `KS_FIELD`, `KS_CALL` |
+| Not a model of a library, a field of another type, `free` on a list | `KS_TYPE` |
+| A `hidden` or `private` field on either side | `KS_HIDDEN`, `KS_PRIVATE` |
+| The same word twice for a field, or more than 8 lines with the composed ones | `KS_DUPLICATE`, `KS_LIMIT` |
+| On an `interface`, a generic struct or in `with { }` | `KS_SYNTAX` |
+| A route without a budget, or a budget that is not a function | `KS_MISSING`, `KS_ARGUMENT` |
+| Two records of the model, a record from the query or from a segment that only the budget reads, or `->asks` where nothing asks | `KS_ROUTE_PARAM` |
+| An `ask` line in a struct inside the body, or in one struct of a union body | `KS_TYPE`: nobody would run it |
+
+⚠️ Keep the `unique` index. Two requests can both find a value free. The index decides, and `create` answers 422 at the same field.
+
+`describe` lists `asks: [{field, ask, in, column}]`, with `column` null for the key. Completion offers the fields, the words, the models and their fields. The hooks are in the [block table](#typed-blocks-from-libraries). Tests: `tests/asks.rs`.
+
 ## Private fields
 
 A `struct` field is `private set` (others read it) or `private` (others neither read nor write it). Write it before the type.
@@ -544,15 +588,72 @@ This prints `{"plan_name":"pro","seats":3}`. Read through `StrictPlan`, the same
 
 `json` stays an ordinary name anywhere else. Not built: a typed body that reads through a mapping, lists of a mapped struct and renaming a tagged enum's `#tag`. To accept more keys, declare them, with [`with`](#field-rules) to compose another struct.
 
+## Read a form
+
+A form sends only text. `T.fromForm(fields)` reads each field as the type `T` declares for it, so nothing is named twice.
+
+```kscript
+type Title with [string] { min: 1, max: 40 }
+struct NewNote {
+    title: Title
+    tags: list<string>
+    ids: list<int>
+    pinned: bool
+    remind?: int
+    code: hidden string
+}
+
+fn read(fields: map): string {
+    let note: NewNote = NewNote.fromForm(fields) catch Type => return err.errors->map(fn(e) => "{e.path}: {e.expected}")->join(", ")
+    return note->toJson()
+}
+echo read({title: "Tea", tags: "hot", ids: ["7", "8"], pinned: "on", remind: "", code: "4711"})
+echo read({title: "", ids: ["7", "x"], code: "4711"})
+```
+
+It prints `{"ids":[7,8],"pinned":true,"tags":["hot"],"title":"Tea"}` and `ids[1]: int, title: Title`.
+
+`fields` is what the form library decoded: a name sent once is one text, a name sent more than once is a list of texts. [`kscript/web`](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-web/README.md#show-a-form-again) gives it as `form.values`.
+
+| Declared | Reads |
+| --- | --- |
+| `int`, a refinement of it | Whole decimals such as `12` or `-3`, in 64 bits. Not `012`, `+3`, `-0`, `3.0`, `3e0` or a space |
+| `float` | `12`, `-1.50`, `0.5`: at most 15 digits on each side of the point. No exponent and no zero in front |
+| `bool` | `on`, `true` and `1`, or `off`, `false` and `0`. Not sent is `false`, and null for `bool?` |
+| Text, an enum or another text type | The text, checked by the type |
+| `list<T>` | One text is a list of one. Each item is read as `T`. Not sent is `[]`, and null for an optional list |
+| Any optional field, blank | Not sent. A list is optional as a whole, so a blank item is still an item |
+| A required field, blank | The type decides, so `string` accepts it. A refusal is `KS_FIELD` |
+| One value, sent twice | `KS_TYPE` |
+| Anything that is not text | Left as it is and checked by the type |
+
+| Rule | Detail |
+| --- | --- |
+| Where | A struct, or a union of structs that a literal field tells apart. A generic struct, an error and a model have none. A component reads its inputs with `apply` |
+| Names | Only top-level fields. A name the type does not declare is dropped, `address.city` included. A `private` field that is sent is `KS_PRIVATE` |
+| Failure | A `Type` failure as at a [catchable typed boundary](#catchable-typed-boundary), with every field in `errors`. Without a `catch` the program ends with the first code |
+| `err.showable` | The fields a page may show again: every declared one but `hidden`, `private` and nested ones. It holds names, never a value |
+| The argument | A map. A hidden value is `KS_HIDDEN`, anything else `KS_TYPE`. ⚠️ Its texts are not marked hidden before the type is checked, so do not print or log it |
+| The same rules | A [typed handler](#handlers-by-kind) whose body is a form, and the inputs of a [component action](#component-actions) |
+
+⚠️ Only a form is read this way. In JSON, a query value and an ordinary typed binding `"12"` stays text, so an `int` refuses it.
+
+Check: `cargo test --locked --features host --test it typed_forms::`.
+
 ## Exports
 
 A declaration is private to its file unless it is exported, either at the declaration (`export fn`, `export type`, `export view`) or by name in a list.
 
-```kscript fragment
-export { total, Price, Card }
+```kscript
+enum Currency { gbp, eur }
+struct Price { amount: int, currency: Currency }
+
+fn total(prices: list<Price>): int => prices->map(.amount)->sum()
+fn cheapest(prices: list<Price>): Price? => prices->sortBy(.amount)->first()
+
+export { total, Price, Currency }
 export {
-    Currency,
-    checkout,
+    cheapest,
 }
 ```
 
@@ -1163,7 +1264,7 @@ fn parse(input: map): string {
 echo parse({title: "Dune", pages: 0})
 ```
 
-The output is `pages must be Pages`. `err` has `type` (`Type`), a fixed `message`, `code` (such as `KS_FIELD`, `KS_TYPE` or `KS_REFINEMENT`), `path` and `expected`. `path` names the first failing declared field, dotted for nested interfaces, and is empty when the whole value is wrong. `expected` is that field's declared type. Both come from declarations, never from the input. `errors` lists every failing field as `{code, path, expected}`, at most 64, so one reply can report them all. Its first entry is the field `path` names. A fallback value is checked outside the handler, so a fallback of the wrong type stays fatal. Without such a `catch`, with a handler such as `catch Validation`, or for a limit such as `KS_RESOURCE_LIMIT` past depth 48, the boundary stays fatal. `return` in a recovery is accepted only as the handler of a whole binding and reports `KS_RETURN` elsewhere. A conversion overflow such as an oversized money amount is caught here too, as `KS_OVERFLOW`. A map or list literal is checked as one value, so a failing field is caught. Text is not parsed into numbers here: `"12"` for an `int` field is `KS_TYPE`. Inside a block handler the binding's `catch` answers first, so an F9 `fail` hook sees the failure only if the handler rethrows it. The [boundary tests](../tests/boundary.rs) run every case on the VM and standalone.
+The output is `pages must be Pages`. `err` has `type` (`Type`), a fixed `message`, `code` (such as `KS_FIELD`, `KS_TYPE` or `KS_REFINEMENT`), `path` and `expected`. `path` names the first failing declared field, dotted for nested interfaces, and is empty when the whole value is wrong. `expected` is that field's declared type, such as `Title` or `list<int>`. Both come from declarations, never from the input. `errors` lists every failing field as `{code, path, expected}`, at most 64, so one reply can report them all. Its first entry is the field `path` names. A fallback value is checked outside the handler, so a fallback of the wrong type stays fatal. Without such a `catch`, with a handler such as `catch Validation`, or for a limit such as `KS_RESOURCE_LIMIT` past depth 48, the boundary stays fatal. `return` in a recovery is accepted only as the handler of a whole binding and reports `KS_RETURN` elsewhere. A conversion overflow such as an oversized money amount is caught here too, as `KS_OVERFLOW`. A map or list literal is checked as one value, so a failing field is caught. Text is not parsed into numbers here: `"12"` for an `int` field is `KS_TYPE`. [`T.fromForm`](#read-a-form) reads the text of a form. Inside a block handler the binding's `catch` answers first, so an F9 `fail` hook sees the failure only if the handler rethrows it. The [boundary tests](../tests/boundary.rs) run every case on the VM and standalone.
 
 A record [given to a model library](#query-fields), and a `Self` or `Paged<Self>` that comes back, is checked by the same handler. The binding needs no type: `let saved = Note->add(id: next, title: form.title) catch Type => return invalid(err.errors)`.
 
@@ -1784,6 +1885,8 @@ For a block returning an exported interface `S`, the library controls the availa
 | `group(self: S, prefix: string): S` and `leaveGroup(self: S): S` | Enter a nested group, process its children and restore the enclosing state when execution continues past the group. |
 | `modifyUse(self: S, guard: Guard): S` | Allow `->use(guard)` on a leaf. Apply modifiers in order before testing for a match. |
 | `guardUse(self: S, allowed: bool, …options): S` | Make `->use(check, …)` on a leaf and `use: check` on a group lazy guards. The application calls `check(context(self))` only once `matches(self)` holds and passes the decision. Group labels such as `failure:` bind to the preceding guard. Requires `matches` and `context`. A library cannot export both `modifyUse` and `guardUse` |
+| `guardAsks(self: S, allowed: bool): S` | Make `->asks(check)` and `asks: check` the budget of the [`ask` lines](#ask-a-model-about-a-field) of a body. Called only with `false`, before `invalid` or `refusal` gets the entry `limit`. The questions run in the application, so the library needs no grant for them |
+| `ask<Word>(self: M, column: Self.Field?, values: list, except: any): bool` | On the library of a model: the word of an `ask` line, such as `askFree` for `free`. `column` is null for the key, `values` has one item for a scalar, and `except` is the key of the record that is being edited, or null. `true` passes. A throw is a failure of the server |
 | `context(self: S): Context` | Supply an argument to the selected handler when it accepts a context. |
 | `param(self: S, name: string): string?` and `reject(self: S, name: string): R` | Fill each named handler parameter after the context by name, then convert the text to the declared type. See [typed handler parameters](#typed-handler-parameters). |
 
@@ -1859,7 +1962,7 @@ fn owns(user: auth.User, book: Book): bool => book.owner == user.id
 |---|---|---|---|
 | The `request` hook's result type | The raw request | `request(self): Request` | none |
 | A type `T` whose declaring module exports `provide(request): T?`, from a library the routes module **imports** | That library, called in the application | `unauthorized(self, name)`, else `reject` | non-nullable and `null`: the hook (401 in `kscript/routes`) |
-| An interface (not a model) | The request body, checked at a typed boundary | `input(self): map?`, `invalid(self, err: map)`, `reject` | no body: `reject`. Wrong shape: `invalid` with the path and expected type, never the value |
+| An interface (not a model) | A form, [read by the declared types](#read-a-form), else the JSON object, checked as it is | `form(self): map?`, then `input(self): map?`, `invalid(self, err: map)`, `reject` | no body: `reject`. Wrong shape: `invalid` with the path and expected type, never the value |
 | A path name or block-declared model | The path (`pathParam`, `bind`) | `param`, `reject` | 404 |
 | A scalar with a default or a nullable one | The query, **unguarded routes only** | `param` | 422 |
 | Anything else | none | | `KS_ROUTE_PARAM` at the handler reference when the route's path is literal |
@@ -1869,13 +1972,40 @@ fn owns(user: auth.User, book: Book): bool => book.owner == user.id
 | Identity | A provider is chosen by the **declaration** of the parameter's type, never its name. A local `interface User` never reaches `auth.provide`. The routes module must import the provider's library itself, else `KS_TYPE`. The library never receives a function |
 | Shared | A model or provided value that a guard supplies is reused by later guards and the handler: one `bind`, one `provide` per request |
 | Guards | A guard takes the same kinds (`fn owns(user: User, book: Book)`), but never the body (`KS_ROUTE_PARAM`). Scalars are path only |
-| One body | A handler binds at most one body parameter. Fields the interface does not declare are dropped from a form body. A body type that shares a name with an imported provider's type is `KS_TYPE`: qualify the provider |
+| Questions | The [`ask` lines](#ask-a-model-about-a-field) of the body run last, after the other parameters are bound, whatever their order |
+| One body | A handler binds at most one body parameter. Fields the interface does not declare are dropped. A library without `form` gives both kinds through `input`, and then text converts to a number in JSON too. A function `form` that takes more than the block is the library's own and no hook. A body type that shares a name with an imported provider's type is `KS_TYPE`: qualify the provider |
 | Results | The declared result picks the hook: an exact `handleX(self, value: T)` (such as `handleRedirect`), `handleText` for text, `handle` for the library's response type, else `handleJson(self, value: any)` for data. A hook must return the type `handle` returns, else `KS_SIGNATURE`. An inline body such as `get("/login") { return routes.external(url) }` uses the same exact `handleX`, and every `return` in it must give one kind of result (`KS_TYPE`). ⚠️ It has no `handleJson`: a struct of your own must fit the response type, or fails with `KS_FIELD` when the route runs. Use a named handler for data |
 | Older handlers | A parameter whose type is the block library's own `Context` is `KS_RENAMED`. The diagnostic carries `fix`, and the editor offers it as a quick fix. A library that still exports `context` keeps the older shape |
 | Editor | In a handler's parameter list, completion offers the path names, `request` and the lowercase name of each imported provider's type |
 | Production | The resolver, providers, body binding and result hooks need a `host` build. The production CLI keeps F4 behaviour |
 
 See the [injection tests](../tests/handler_injection.rs).
+
+#### A page for a refused form
+
+**Experiment, `host` builds.** `->refused(page)` names a function of the application that shows a refused form again. The compiler calls it as it calls a guard, so the library never holds the function.
+
+The line in the plan is `post("/books", store)->refused(bookPage)`, with `fn bookPage(form: web.Form): view.Html`. The [web chapter](web.md#show-a-refused-form-again) has the whole program.
+
+| Refused by | What happens |
+| --- | --- |
+| The declared types | `refusal(self, err: map?): Form?` turns the failure into the form to show. `null` gives the answer of a route without a page, so a client that wants JSON gets it |
+| A body that cannot be read | The same with `err` null. The library keeps the status, such as 413 |
+| The handler: a thrown `Validation` with a list in `errors` | The same. `web.refuse` and a refused `Book->create(…)` throw one. Without `errors` it goes to `fail` |
+| A guard, a path value, any other failure | No page. It answers as before |
+
+| Rule | Detail |
+| --- | --- |
+| The page's parameters | The library's form once, then path segments, models, the request and provided values. What a guard or the handler bound is used again. A body is `KS_ROUTE_PARAM` |
+| Its result | Markup of a view, or the library's own reply type. Plain text is `KS_SIGNATURE` |
+| The reply | `handleRefused(self, form: Form, page: P)`, with the result of `handle`. `P` is `string` for markup or the library's reply. For a reply, `refusedHtml(self, markup: string): P` turns markup into one |
+| `err.showable` | In every failure that reaches `invalid` or `refusal`, thrown ones too. It comes from the type of the handler's parameter |
+| A failing page | Answers through `fail`. The page is called once |
+| Mistakes | No body to refuse, `KS_ROUTE_PARAM`. Two pages, `KS_DUPLICATE`. A library without the hooks, `KS_SIGNATURE` |
+
+⚠️ The page runs for a request that was refused, so nothing it shows may depend on the input being true. ⚠️ A thrown `Validation` can carry words of the application in `errors[].message`. The library shows them only for an entry with an empty `code`.
+
+See the [form tests](../tests/typed_forms.rs).
 
 ### Block-declared types
 
@@ -2070,9 +2200,9 @@ let next: Counter = Counter.apply(state, Counter.Action.add, input) catch Valida
 | Placement | First in a lower-case `<form` tag of a component's typed view, outside `select` and any other form. The form closes in the same block. It holds no other form, `template`, `method` or `on=` button (`KS_VIEW`) |
 | Where a form posts | ⚠️ No component's `html` fence can hold `formaction`, `formmethod` or `<base>`, with or without actions (`KS_VIEW`). They would send the token elsewhere or put it in the address. Markup inserted from another view is not checked for them |
 | Failed inputs | The `Validation` has `errors`, a list of `{code, path, expected}`. `path` is the declared input. It is empty for an input the action does not declare, whose name is not repeated. No submitted value is included |
-| `int` inputs | `int`, a refinement of it and `int?` accept the number or its canonical text: `12`, `-3`. `012`, `+3`, `-0`, `3.0`, `3e0`, spaces, empty text and a number out of range are `KS_TYPE` at that input |
-
-Only action inputs read text as `int`. An ordinary typed binding still refuses it.
+| Inputs from a form | An input is read [as a form field](#read-a-form) of its type: `int`, `float`, `bool`, `list<T>` and text. A value that already has the type is taken as it is. A failing item is named, such as `ids[1]` |
+| Left blank | ⚠️ Unlike in a form, a blank `int?` or `by?: int` is `KS_TYPE`, and a text input is the empty text |
+| Not sent | `KS_FIELD`, except a `bool`, which is `false`, and a list, which is `[]` |
 
 #### Bound inputs, clicks and computed values
 
@@ -2191,7 +2321,7 @@ The markup, guards and imports are those of the file that declares the component
 
 `action` is a word only before a name and `(` inside a named block, so fields and variables may use it. A typed view asks its library for the button's attributes through `control(name: string): string`. A handler can return the view itself: `Html`, or a `declare` result when the block exports `handleHtml(self, value: string)`. A `declare` result without that hook is `KS_TYPE`, so it never falls through to `handleJson`.
 
-⚠️ Input is checked before an action's `->can`, so a refused caller with bad input gets `Validation`, not `Forbidden`. ⚠️ A policy on a `fn` that an action calls does see what the action passes it, so never pass client input to a permission check. ⚠️ An action that returns a `map` it was sent lets the client set any field. The application still checks the session, CSRF token, origin and permission, loads `this` from its own store and never from the request, and writes the result under a revision check. ⚠️ An action parameter with a default or `?` flag must be sent. ⚠️ Arithmetic overflow stays a fatal limit. ⚠️ A sealed field type such as `view.Html` is refused.
+⚠️ Input is checked before an action's `->can`, so a refused caller with bad input gets `Validation`, not `Forbidden`. ⚠️ A policy on a `fn` that an action calls does see what the action passes it, so never pass client input to a permission check. ⚠️ An action that returns a `map` it was sent lets the client set any field. The application still checks the session, CSRF token, origin and permission, loads `this` from its own store and never from the request, and writes the result under a revision check. ⚠️ An action parameter with a default or `?` flag must be sent, a `bool` or a list excepted. ⚠️ Arithmetic overflow stays a fatal limit. ⚠️ A sealed field type such as `view.Html` is refused.
 
 Evidence: [`tests/component_actions.rs`](../tests/component_actions.rs), [`tests/component_dispatch.rs`](../tests/component_dispatch.rs), [`tests/view_handler.rs`](../tests/view_handler.rs).
 
@@ -2240,7 +2370,7 @@ Comments (`<!-- -->`), `k:` tag headers and `<k:raw>` bodies keep their braces. 
 
 A function whose whole body returns one `html`, `css` or `javascript` fence needs no result type, and `kscript check` warns (`KS_RETURN_TYPE`) when one is written. `css` and `javascript` fences are `string`s. In a file that imports a typed view library as `view`, an html fence is a [typed view](#typed-views) returning `view.Html`:
 
-````kscript fragment
+````kscript
 fn greeting(name: string) => ```html
 <p>Hello {name}</p>
 ```
