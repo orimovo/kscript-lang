@@ -720,6 +720,16 @@ pub fn uncaught(code: &str) -> Option<(String, Vec<Place>)> {
     }
 }
 
+/// What the failure that ended a run found wrong, unless a service ran it.
+pub fn problems(code: &str) -> crate::problems::Listed {
+    let found = crate::problems::take(code);
+    if LOG.lock().on {
+        Default::default()
+    } else {
+        found
+    }
+}
+
 /// One bounded line that a terminal shows and never obeys.
 pub fn shown(text: &str, most: usize) -> String {
     let mut line: String = text

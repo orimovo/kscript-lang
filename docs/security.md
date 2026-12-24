@@ -632,7 +632,7 @@ A `throw` that nothing catches shows its `message` to the person who started the
 | --- | --- |
 | A service never tells it | `kscript serve`, `--serve` and their workers keep the code only. A visitor gets a status with an empty body, and the log has no message. A run that answers one request (`--listen` without `--serve`) tells the person who started it, not the visitor |
 | Hidden values | They are `<hidden>` in the message |
-| Only `message` | The other fields of a payload, and its `cause`, are not shown |
+| Only `message` | The other fields of a payload, and its `cause`, are not shown. A `Validation` or `Type` failure also shows `path`, `code`, `expected`, `message` and `fields` of each entry in `errors`, and nothing else of it. Regression: [`tests/uncaught_problems.rs`](../tests/uncaught_problems.rs) |
 | Control characters | Replaced, as are the characters that turn text around, so a message cannot move the cursor or hide text. It is one line of at most 1,000 characters |
 | Places in a built program | The program holds the file names, function names and lines of its `throw` statements and calls, relative to the project. It holds no path of the computer that built it. A program that answers requests holds none |
 

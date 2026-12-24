@@ -67,7 +67,9 @@ A final `:name*` segment takes the rest of the path. You can also type a path: `
 
 A webhook has its own names, often in nested objects. Say once where each field comes from, and the handler keeps a struct of your own.
 
-```kscript fragment
+```kscript service
+import "kscript/routes" as routes
+
 struct Repo { name: string, stars: int, login: string }
 json RepoApi for Repo {
     stars: "stargazers_count"

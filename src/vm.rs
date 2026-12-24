@@ -128,6 +128,8 @@ pub struct Fault {
     /// What an exception nothing caught says. The rest is then where it was
     /// thrown, not where a handler passed it on.
     pub message: Option<String>,
+    /// What a failure of a form or a document found wrong.
+    pub problems: crate::problems::Listed,
 }
 #[derive(Default)]
 pub(crate) struct Frame {
@@ -229,6 +231,7 @@ impl Program {
                 pc: 0,
                 callers: Vec::new(),
                 message: None,
+                problems: Default::default(),
             });
         }
         result.map(|()| output.end())
@@ -259,7 +262,8 @@ impl Program {
             .and_then(runtime::exit)
             .map_err(crate::memory::cause);
         // Also when it ends well: a caught exception does not outlive its run.
-        let thrown = runtime::uncaught(result.as_ref().err().map_or("", String::as_str));
+        let ended = result.as_ref().err().map_or("", String::as_str);
+        let (thrown, problems) = (runtime::uncaught(ended), runtime::problems(ended));
         result.map_err(|code| {
             let mut fault = Fault {
                 code,
@@ -270,6 +274,7 @@ impl Program {
                     .map(|f| (f.body, f.pc.saturating_sub(1)))
                     .collect(),
                 message: None,
+                problems,
             };
             if let Some((message, places)) = thrown
                 && let [(body, pc), callers @ ..] = places.as_slice()
@@ -416,7 +421,9 @@ impl Program {
                 let Some((depth, height, dest)) = guards.pop() else {
                     #[cfg(feature = "testing")]
                     crate::checked::threw(&exception);
-                    return Err($code.into());
+                    let code: std::string::String = $code.into();
+                    crate::problems::note(&exception, &code);
+                    return Err(code);
                 };
                 // The handler may re-enter a loop this exception interrupted.
                 ranges.cycle = Default::default();

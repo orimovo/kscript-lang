@@ -70,6 +70,7 @@ mod native;
 mod pack_codec;
 #[cfg(any(feature = "host", feature = "parallel-exec"))]
 mod packed;
+mod problems;
 #[cfg(feature = "host")]
 mod process;
 mod prune;

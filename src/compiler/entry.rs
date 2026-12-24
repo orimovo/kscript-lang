@@ -120,6 +120,23 @@ impl Compiler<'_, '_> {
     }
 }
 
+/// One problem of the failure that ended a program. Only the texts that it has.
+fn told(problem: &crate::problems::Problem) -> Value {
+    let mut entry = json!({"path": problem.path, "code": problem.code});
+    for (name, text) in [
+        ("expected", &problem.expected),
+        ("message", &problem.message),
+    ] {
+        if !text.is_empty() {
+            entry[name] = json!(text);
+        }
+    }
+    if !problem.fields.is_empty() {
+        entry["fields"] = json!(problem.fields);
+    }
+    entry
+}
+
 impl Compiled {
     /// The name a person knows a function by, or nothing for the script
     /// itself and for functions without one.
@@ -141,6 +158,7 @@ impl Compiled {
     /// uncaught exception says and what called the function that failed.
     pub fn report(&self, mut fault: Fault) -> Value {
         let message = fault.message.take();
+        let (found, all) = std::mem::take(&mut fault.problems);
         let calls = fault.callers.iter().rev().copied();
         let calls: Vec<_> = calls.filter(|&at| !self.implicit(at)).take(16).collect();
         let mut error = self.diagnostic(fault);
@@ -153,6 +171,12 @@ impl Compiled {
         }
         if let Some(message) = message {
             error["message"] = json!(message);
+        }
+        if all > 0 {
+            error["problems"] = found.iter().map(told).collect();
+            if all > found.len() {
+                error["problemsLeftOut"] = json!(all - found.len());
+            }
         }
         error
     }

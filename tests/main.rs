@@ -149,6 +149,7 @@ mod test_runner;
 mod typed_blocks;
 mod typed_errors;
 mod typed_forms;
+mod uncaught_problems;
 mod update;
 mod value_rules;
 mod value_tables;

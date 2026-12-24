@@ -503,6 +503,9 @@ impl Session {
                 if let Some(message) = fault.message {
                     text += &format!(" {message}");
                 }
+                for problem in crate::problems::lines(&fault.problems) {
+                    text += &format!("\n  = {problem}");
+                }
                 io.output("stderr", &(text + "\n"))?;
                 3
             }
