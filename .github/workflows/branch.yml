@@ -39,6 +39,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           BRANCH: ${{ github.ref_name }}
+          CI: ci.yml
         run: |
           decide() { echo "run=$1" >> "$GITHUB_OUTPUT"; echo "$2" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; }
           count() {
@@ -52,7 +53,7 @@ jobs:
           # GitHub starts no run for a pull request that conflicts with its
           # target, so look for the run and not only for the pull request.
           for _ in 1 2 3 4 5 6; do
-            [ "$(count actions/workflows/ci.yml/runs .total_count -f event=pull_request -f "head_sha=$GITHUB_SHA")" = 0 ] ||
+            [ "$(count "actions/workflows/$CI/runs" .total_count -f event=pull_request -f "head_sha=$GITHUB_SHA")" = 0 ] ||
               decide false "The CI run of the pull request tests this commit, so this run stops here."
             sleep 5
           done
