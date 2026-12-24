@@ -391,6 +391,47 @@ fn leaving_out_never_widens_what_may_be_returned() {
     }
 }
 
+// Nothing can take a field out of a list of lists, so it is refused in every
+// way a handler can come to one, never sent with the field.
+#[test]
+fn a_list_of_lists_of_a_model_is_refused() {
+    let p = Project::new("nested-lists");
+    let head = format!(
+        "{BOOK}orm Shelf(exposed) {{ id: int, book: Book }}\nstruct Box<T> {{ item: T }}\n\
+         fn shelf(): Shelf => {{id: 5, book: {{id: 1, hash: 'x'}}}}\n"
+    );
+    let show = "get(\"/a\", show)";
+    for (declarations, route, code) in [
+        ("", "get(\"/a\") { return [[shelf()]] }", "KS_EXPOSE"),
+        (
+            "fn shelves(): list<Shelf> => [shelf()]",
+            "get(\"/a\") { return shelves()->chunk(1) }",
+            "KS_EXPOSE",
+        ),
+        ("fn show() => [[shelf()]]", show, "KS_EXPOSE"),
+        (
+            "fn show(): list<list<Box<Shelf>>> {\n    let raw: any = [[{item: shelf()}]]\n    return raw\n}",
+            show,
+            "KS_EXPOSE",
+        ),
+        // No type holds these at all.
+        (
+            "fn show(): list<list<Shelf>> => [[shelf()]]",
+            show,
+            "KS_TYPE",
+        ),
+        (
+            "struct Page<T> { rows: list<T> }\nfn show(): Page<list<Shelf>> => {rows: [[shelf()]]}",
+            show,
+            "KS_TYPE",
+        ),
+    ] {
+        let source = app(&format!("{head}{declarations}"), route);
+        let d = p.diagnostic(&source);
+        assert_eq!(d["code"], code, "{source}\n{d}");
+    }
+}
+
 const WEB: &str = r#"
 export interface Response { body: string, headers?: map }
 export interface State { url: string, path: string }

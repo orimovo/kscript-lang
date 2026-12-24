@@ -84,6 +84,18 @@ impl Drop for Permit {
     }
 }
 
+/// Starts a program. macOS cannot make a pipe and keep it from other programs
+/// in one step, so one that starts at that moment would hold the pipe open and
+/// the first caller would wait for a stranger. There the starts take turns.
+/// `spawn` returns once the program runs, so none waits for another to end.
+pub(crate) fn start(command: &mut Command) -> std::io::Result<Child> {
+    #[cfg(target_vendor = "apple")]
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    #[cfg(target_vendor = "apple")]
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    command.spawn()
+}
+
 fn read_stream(stream: impl Read) -> Checked<String> {
     let mut bytes = Vec::new();
     stream
@@ -232,7 +244,7 @@ pub(crate) fn invoke_in(
     }
     let permit = Permit::acquire()?;
     remaining(deadline)?;
-    let mut child = command
+    command
         .current_dir(directory)
         .env_clear()
         .envs(variables)
@@ -242,9 +254,8 @@ pub(crate) fn invoke_in(
             Stdio::null()
         })
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|_| "KS_IO")?;
+        .stderr(Stdio::piped());
+    let mut child = start(&mut command).map_err(|_| "KS_IO")?;
     let result = collect(&mut child, deadline, &permit, input);
     if result.is_err() {
         terminate(child, permit);
@@ -262,3 +273,6 @@ pub(crate) fn terminate<T: Send + 'static>(mut child: Child, permit: T) {
         });
     }
 }
+
+#[cfg(test)]
+mod tests;

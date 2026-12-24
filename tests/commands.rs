@@ -256,7 +256,7 @@ fn installed_libraries_pin_both_files_and_reject_unreviewed_edits() {
         assert!(graph[key].is_string());
         assert_eq!(lock["packages"]["kscript/graph"][key], graph[key]);
     }
-    fs::write(p.0.join("main.kscript"), "import 'kscript/graph' as g\nlet roads: g.Graph = g.docblock('a--b')\necho g.path(roads, 'a', 'b')?.steps").unwrap();
+    fs::write(p.0.join("main.kscript"), "import 'kscript/graph' as g\nlet roads = g.docblock('a--b')\necho g.path(roads, 'a', 'b')?.steps").unwrap();
     assert_eq!(p.invoke(&["run", "main.kscript"], true)["output"], "1");
     for file in ["src/index.kscript", "kscript.json"] {
         let path = p.0.join("libraries/kscript-graph").join(file);
@@ -1072,6 +1072,22 @@ environment test(extends: local) { fn build(setup: Setup) => setup->without([myS
         p.invoke(&["main.kscript", "--env", "test"], true)["output"],
         "main"
     );
+    // The file can also come after the environment, then with its own words.
+    assert_eq!(
+        p.invoke(&["run", "--env", "test", "main.kscript"], true)["output"],
+        "main"
+    );
+    fs::write(
+        p.0.join("hi.kscript"),
+        "fn main(name: string) { echo name }",
+    )
+    .unwrap();
+    for args in [
+        ["run", "--env", "test", "hi.kscript", "Joan"],
+        ["run", "hi.kscript", "Joan", "--env", "test"],
+    ] {
+        assert_eq!(p.invoke(&args, true)["output"], "Joan");
+    }
     assert_eq!(
         p.invoke(&["run", "--env", "test", "--env", "dev"], false),
         "KS_USAGE"

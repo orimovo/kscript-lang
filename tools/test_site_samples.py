@@ -2,16 +2,15 @@
 
 The samples are the highlighted fragments in site/_components. This strips the
 highlighting, writes each one to a file and runs `kscript check` on it. Set
-KSCRIPT to the compiler to use, or build target/debug/kscript first. The test
-skips when no compiler is available. Samples that import a library need the
-installed catalogue, which CI provides. Samples that import the desktop library
-also need a compiler built with `--features host`, and are skipped without it.
-A KS_RENAMED failure usually means the kscript-libraries checkout is out of date.
+KSCRIPT to the compiler to use, as ci.yml does: then nothing is skipped. Or build
+target/debug/kscript first. Without a compiler these tests skip. The libraries
+that samples import come from the catalogue that KSCRIPT_CATALOG names, or from a
+kscript-libraries checkout. The desktop library also needs a compiler built with
+`--features host`. A KS_RENAMED failure usually means that the checkout is old.
 """
 import html
 import json
 import os
-import shutil
 from pathlib import Path
 import re
 import subprocess
@@ -24,6 +23,7 @@ SOURCE = re.compile(r"let source = ```html\n(.*?)\n```\n\s*return window\.render
 FRAGMENT = re.compile(r"<pre><code>(.*?)</code></pre>", re.S)
 # What a compiler built without `--features host` says about a service library.
 NO_HOST = "Unknown function hostService"
+PACKAGES = ("kscript-html", "kscript-desktop", "kscript-service")
 IMPORTS = {"html.": 'import "kscript/html" as html\n', "desktop.": 'import "kscript/desktop" as desktop\n'}
 
 
@@ -46,26 +46,32 @@ def samples():
 
 
 def compiler():
-    named = os.environ.get("KSCRIPT")
-    for candidate in (Path(named) if named else None, ROOT / "target/debug/kscript", ROOT / "target/release/kscript"):
-        if candidate and candidate.is_file():
+    if named := os.environ.get("KSCRIPT"):
+        return Path(named).resolve(strict=True)
+    for candidate in (ROOT / "target/debug/kscript", ROOT / "target/release/kscript"):
+        if candidate.is_file():
             return candidate
     return None
 
 
 def libraries():
-    """The kscript-libraries sources the samples import, or None when no checkout is at hand."""
-    named = os.environ.get("KSCRIPT_LIBRARIES")
+    """The text of each library file the samples import, by path, or None when there is no copy at hand."""
+    named, catalogue = os.environ.get("KSCRIPT_LIBRARIES"), os.environ.get("KSCRIPT_CATALOG")
+    if catalogue and not named:
+        files = json.loads(Path(catalogue).read_text(encoding="utf-8"))["files"]
+        return {path: text for path, text in files.items() if path.startswith(tuple(name + "/" for name in PACKAGES))}
     for folder in ([Path(named)] if named else [parent / "kscript-libraries/libraries" for parent in ROOT.parents]):
-        if (folder / "kscript-html/src/index.kscript").is_file() and (folder / "kscript-desktop/src/index.kscript").is_file():
-            return folder
+        if all((folder / name / "src/index.kscript").is_file() for name in PACKAGES):
+            return {path.relative_to(folder).as_posix(): path.read_text(encoding="utf-8") for name in PACKAGES
+                    for path in (folder / name).rglob("*") if path.suffix in (".kscript", ".json") and "tests" not in path.parts}
     return None
 
 
-def project(folder, source):
+def project(folder, files):
     """A project that declares the libraries the samples import."""
-    for package in ("kscript-html", "kscript-desktop", "kscript-service"):
-        shutil.copytree(source / package, folder / package, ignore=shutil.ignore_patterns("tests", "*.md"))
+    for path, text in files.items():
+        (folder / path).parent.mkdir(parents=True, exist_ok=True)
+        (folder / path).write_text(text, encoding="utf-8")
     (folder / "kscript.json").write_text(json.dumps({"schemaVersion": 1, "dependencies": {
         "kscript/html": {"path": "kscript-html"}, "kscript/desktop": {"path": "kscript-desktop", "service": True}, "kscript/service": {"path": "kscript-service"}}}), encoding="utf-8")
 
@@ -93,7 +99,7 @@ class HomeSamples(unittest.TestCase):
                     source.write_text(code, encoding="utf-8")
                     run = subprocess.run([str(cli), "check", str(source), "--json"], cwd=folder, capture_output=True, timeout=60)
                     reply = json.loads(run.stdout)
-                    if any(d.get("message") == NO_HOST for d in reply.get("diagnostics", [])):
+                    if "KSCRIPT" not in os.environ and any(d.get("message") == NO_HOST for d in reply.get("diagnostics", [])):
                         self.skipTest("compiler built without --features host")
                     self.assertEqual(run.returncode, 0, [d.get("code") for d in reply.get("diagnostics", [])])
 

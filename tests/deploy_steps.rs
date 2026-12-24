@@ -31,6 +31,24 @@ fn main() {
         "read" => assert_eq!(fs::read_to_string(Path::new(&args[1]).join("state")).unwrap(), "kept"),
         "make" => fs::write(&args[1], "made").unwrap(),
         "sleep" => std::thread::sleep(std::time::Duration::from_secs(20)),
+        // As if nobody had used the folder for this many minutes.
+        "age" => {
+            let mut open = fs::OpenOptions::new();
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                // A folder, and only its times.
+                open.access_mode(0x100).custom_flags(0x0200_0000);
+            }
+            #[cfg(unix)]
+            open.read(true);
+            let ago = std::time::Duration::from_secs(args[2].parse::<u64>().unwrap() * 60);
+            open.open(&args[1]).unwrap().set_modified(std::time::SystemTime::now() - ago).unwrap();
+        }
+        "used" => {
+            let changed = fs::metadata(&args[1]).unwrap().modified().unwrap();
+            assert!(changed.elapsed().map_or(true, |age| age.as_secs() < 600));
+        }
         _ => {}
     }
 }
@@ -388,4 +406,130 @@ fn a_fault_in_a_later_step_starts_none() {
         assert_eq!(p.deploy(&["builder"], &[], &[]), "KS_GRANT", "{step}");
         assert!(p.log().is_empty(), "{step}");
     }
+}
+
+fn age(folder: &Path, minutes: u32) {
+    let done = Command::new(fake())
+        .arg("age")
+        .arg(folder)
+        .arg(minutes.to_string())
+        .output()
+        .unwrap();
+    assert!(done.status.success(), "{done:?}");
+}
+
+// A killed run cannot remove its folder of private files, so the next one does.
+#[test]
+fn the_private_folder_of_a_killed_run_is_removed_and_one_in_use_is_not() {
+    let p = Project::new(
+        "sweep",
+        r#"{program: "builder", args: ["keep", '${temp:STATE}'], input: "", required: []}"#,
+    );
+    let temp = p.0.join("temp");
+    let outside = p.0.join("outside");
+    fs::create_dir(&outside).unwrap();
+    for (name, minutes) in [
+        ("kscript-4001-18a0f", 60),
+        ("kscript-4002-18a0f", 21),
+        // A step can take fifteen minutes.
+        ("kscript-4003-18a0f", 16),
+        ("kscript-4004-18a0f", 0),
+        // Names that no run gives.
+        ("kscript-notes-18a0f", 60),
+        ("kscript-4005-notes", 60),
+        ("other-4006-18a0f", 60),
+        ("kscript-4007", 60),
+    ] {
+        let folder = temp.join(name);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("app_key"), "left").unwrap();
+        age(&folder, minutes);
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, temp.join("kscript-4008-18a0f")).unwrap();
+    fs::write(outside.join("app_key"), "left").unwrap();
+    age(&outside, 60);
+    let place = temp.to_str().unwrap();
+    let vars = [("TMPDIR", place), ("TMP", place), ("TEMP", place)];
+    assert_eq!(p.deploy(&["builder"], &[], &vars), "");
+    assert_eq!(p.log().len(), 1);
+    let mut left: Vec<String> = fs::read_dir(&temp)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| !name.starts_with("kscript-4008"))
+        .collect();
+    left.sort();
+    assert_eq!(
+        left,
+        [
+            "kscript-4003-18a0f",
+            "kscript-4004-18a0f",
+            "kscript-4005-notes",
+            "kscript-4007",
+            "kscript-notes-18a0f",
+            "other-4006-18a0f"
+        ]
+    );
+    assert!(outside.join("app_key").exists());
+}
+
+// Another run removes a folder that nothing used for twenty minutes, and the
+// steps of one plan can take longer than that together.
+#[test]
+fn every_step_marks_the_private_folder_as_in_use() {
+    let p = Project::new(
+        "touch",
+        r#"{steps: [
+            {program: "builder", args: ["age", '${temp:STATE}/..', "60"], input: "", required: []},
+            {program: "builder", args: ["used", '${temp:STATE}/..'], input: "", required: []}
+        ]}"#,
+    );
+    assert_eq!(p.deploy(&["builder"], &[], &[]), "");
+    assert_eq!(p.log().len(), 2);
+}
+
+// A plan is made and reviewed without any effect, also when the project gives
+// the library a right of the host for its other functions.
+#[test]
+fn a_plan_that_asks_the_host_is_refused_before_its_lock() {
+    let plan = r#"{program: "builder", args: [part("x")], input: "", required: []}
+fn part(name: string): string => now() > 0 ? name : ""
+export fn now(): int => hostClock()"#;
+    let p = Project::new("host", plan);
+    let code = |args: &[&str]| {
+        let out = p.run(args, &[]);
+        let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(!out.status.success(), "{args:?}: {reply}");
+        reply["diagnostics"][0]["code"].as_str().unwrap().to_owned()
+    };
+    let file = p.0.join("kscript.json");
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    manifest["dependencies"]["acme/planner"]["host"] = json!(["clock"]);
+    fs::write(&file, manifest.to_string()).unwrap();
+    p.reply(p.run(&["lib", "get"], &[]));
+    // The right is real: an ordinary program can use it.
+    fs::write(
+        p.0.join("main.kscript"),
+        "import \"acme/planner\" as planner\necho planner.now() > 0\n",
+    )
+    .unwrap();
+    p.reply(p.run(&["lock", "main.kscript"], &[]));
+    let output = p.reply(p.run(&["run", "main.kscript"], &[]));
+    assert_eq!(output["output"], "true");
+    let files = || {
+        let mut names: Vec<_> = fs::read_dir(&p.0)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort();
+        names
+    };
+    let before = files();
+    for args in [
+        &["deploy", "--lock"][..],
+        &["deploy", "--env", "live", "--plan"],
+    ] {
+        assert_eq!(code(args), "KS_GRANT", "{args:?}");
+    }
+    assert_eq!(files(), before);
 }

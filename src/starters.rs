@@ -213,7 +213,12 @@ pub(crate) fn write(root: &Path, files: Files<'_>, entry: &str) -> Result<Value>
         let graph = modules::load(&root.join(entry), false)?;
         compiler::compile(&graph)?;
         let web = entry == "web.kscript";
-        modules::lock(&graph, !web, web)?;
+        if web {
+            // Its lock comes with it.
+            modules::lock_auto(&graph, true)?;
+        } else {
+            modules::lock_program(&graph)?;
+        }
         Ok(json!({"directory":root,"entry":entry}))
     })();
     if result.is_err() {

@@ -77,6 +77,7 @@ KS_ENVIRONMENT	Unsupported environment or invalid launch setup	Environments are 
 KS_ENV_CYCLE	Circular environment inheritance	Environments may inherit from a parent only in a chain that has no loop and is at most 16 levels deep.	Remove the loop or shorten the parent chain in the environment definitions.
 KS_ENV_MISSING	Required variable missing or empty	A command that was granted an environment variable needs it to be set to a non-empty value.	Set the variable in the environment, or its env config, before running the command.
 KS_EXISTS	Destination file already exists	Writes that must not overwrite refuse to replace an existing file.	Choose a free name, or call replaceText of kscript/io and run with --edit DIR.
+KS_EXIT	Exit code out of range	The int that a script's main returns is the exit code of the program, from 0 to 255.	Return a number from 0 to 255, or declare another result.
 KS_EXPECTED	Missing expected token	The call or declaration syntax requires a specific token at this position.	Add the missing token that the message names, then reparse.
 KS_EXPECT_BOOL	Boolean expected	Conditions and logical operators require a bool, not another type.	Make the expression a bool, for example with an explicit comparison.
 KS_EXPERIMENTAL	Use of an experimental API	Experimental members may change or be removed without notice.	Avoid the experimental member in production code, or accept the risk and pin your kscript version.
@@ -115,8 +116,8 @@ KS_LABEL	Unknown argument label	A call may only use labels declared by the calle
 KS_LAUNCH	Environment step or service failed	Launching an environment requires every setup step and service to start successfully.	Run the failing step or service directly, fix its error, then relaunch.
 KS_LIMIT	Size limit exceeded	Compiler and tool inputs have fixed size caps, such as 32 composed interfaces or a 4 MiB guide.	Split the declaration or file into smaller parts.
 KS_LOCK	Invalid or unwritable lockfile	The dependency lock must be valid, within size limits and writable.	Delete it and write it again: kscript lib get for kscript.libs.lock, kscript lock for kscript.lock.
-KS_LOCK_DRIFT	Installed manifest differs from the lock	The installed library or command manifest must match what the lock recorded.	Run kscript lock to review and rewrite the main program's lock. If a package changed, review the change first. Use --locked in CI to fail instead of refreshing.
-KS_LOCK_MISSING	Dependency lock file is missing	This command requires a dependency lock that matches the project before it will run.	Run kscript lock to write kscript.lock for the main program (add --env dev for the dev lock), review it, and commit it. Without a main program, name the file.
+KS_LOCK_DRIFT	Installed manifest differs from the lock	The installed library or command manifest must match what the lock recorded.	Run kscript lock to review and rewrite the lock of the project, kscript lock FILE for one program or kscript lock --tests for the tests. If a package changed, review the change first. Use --locked in CI to fail instead of refreshing.
+KS_LOCK_MISSING	Dependency lock file is missing	This command requires a dependency lock that matches the project before it will run.	Run kscript lock to write kscript.lock (add --env dev for the dev lock) or kscript lock --tests for the tests, review it, and commit it. Without a main program, name the file.
 KS_LOOP	Loop control outside a loop	break and continue are only valid inside an enclosing loop.	Move the break or continue inside a loop body.
 KS_LSP_ENVIRONMENT	Language server needs a development environment	The language server is a developer tool and runs only in dev or local.	Run kscript lsp --env dev, or use --env local.
 KS_LSP_IO	Language server input or output failed	The language server talks to the editor over stdin and stdout, and that stream broke.	Restart the language server from the editor.
@@ -176,7 +177,7 @@ KS_SEMVER	Invalid version number	Versions must be semantic versions such as 1.2.
 KS_SEMVER_RANGE	Invalid version or selector	Package versions and selectors must be valid semantic versions or ranges.	Use a valid version such as 1.2.3 or a range such as ^1.2.
 KS_SERVE	Entry did not handle the request	kscript serve needs the entry to receive an HTTP request and respond.	Make the entry an HTTP handler that calls http.receive().
 KS_SERVICE	Service call failed	A host service call must complete its input and output exchange without error.	Check that the granted service is running and reachable, then retry.
-KS_SIGNATURE	Invalid command signature	A command export must be public, typed, with required parameters, a string selector and an explicit result type.	Declare the command as public with typed parameters and a result type.
+KS_SIGNATURE	Invalid command or main signature	A command export must be public, typed, with required parameters, a string selector and an explicit result type. A script's main takes what words can give.	Declare the command as public with typed parameters and a result type.
 KS_SKIPPED	Model field left out of the response	A field of an exposed model that holds an unexposed model is never sent.	Mark the inner model exposed to send it, or keep the field out on purpose.
 KS_SLUG	Invalid slug value	A slug uses lowercase letters, digits and single dashes only.	Use only lowercase letters, digits and single dashes, without leading or trailing dashes.
 KS_SOURCE	Source not allowed	A copy source must be an existing real directory and not a link or file.	Point the source at an existing directory that is not a symbolic link.
@@ -186,7 +187,9 @@ KS_STREAM	Invalid stream operation	Receiving and sending on a connection must fo
 KS_STRING	Unclosed string	A string literal must be closed before the end of the file.	Add the closing quote.
 KS_SYNTAX	Invalid syntax	Source must follow the KScript grammar and stay within nesting limits.	Fix the code at the reported line and column. Check for a missing closing bracket or quote just before it, and run kscript check FILE.
 KS_TEST	Test-only failure	This is a placeholder code used by internal tests, not raised by normal programs.	No action is needed; report it if it appears outside the test suite.
+KS_TEST_APP	No program to ask	A test can ask the main program of its project when that program waits for a request.	Name the program that serves requests as main in kscript.json, and check that it starts with kscript serve.
 KS_TEST_ARGUMENT	Test function takes arguments	Test functions are run directly and cannot take parameters.	Remove the parameters from the test function.
+KS_TEST_CLEANUP	Data of a test is still there	The temporary folder of a test run is deleted at its end. This is a notice, not a failure.	Delete the named folder. Another program may have kept a file in it open.
 KS_TEST_EMPTY	No tests found	kscript test needs at least one test case in the selected file or directory.	Add a test function or a .test.kscript file, or point kscript test at a path that has tests.
 KS_TEST_ENVIRONMENT	Tests cannot run in production	The test command refuses an explicit prod environment.	Run kscript test with --env dev, local or ci.
 KS_TEST_LIMIT	Test discovery limit exceeded	Test discovery is capped on directory depth and file count.	Run kscript test on a narrower directory or file.
@@ -212,5 +215,6 @@ KS_VALUE	Argument needs a value	An argument that is not a flag must be given a v
 KS_VALUE_LIMIT	Value size limit exceeded	Values are capped on size, item count and nesting depth.	Reduce the value's size or nesting, or process it in smaller pieces.
 KS_VIEW	Invalid view reference	View markup references must be closed with } and sit only where a value can be made safe, with a bounded path length.	Close the reference or k: tag. In svg, style and JSON scripts use only the slots the guide lists.
 KS_WRITE	Cannot save package	Adding a library must write the reviewed package files into the project without error.	Check the folder is writable and has free space, then rerun kscript lib add.
-KS_LOCK_UPDATED	Dependency lock refreshed	Your own manifest or imports changed, so the lock was rewritten. This is a notice, not a failure.	Review the lock diff before committing. A widened grant or a changed package never refreshes this way; run kscript lock to accept it.
+KS_LOCK_STRAY	Unused lock in a folder of the project	A project has one lock, beside its kscript.json. A lock in the folder of a program further down is not read. This is a notice, not a failure.	Delete the named file. Run kscript lock FILE if the program needs rights the project's lock does not list.
+KS_LOCK_UPDATED	Dependency lock refreshed	Your own manifest or imports changed, so the lock was rewritten. This is a notice, not a failure.	Review the lock diff before committing. A widened grant or a changed package never refreshes this way; run kscript lock, kscript lock FILE or kscript lock --tests to accept it.
 KS_SEALED	Sealed type created outside its module	Only the module that declares a sealed type can turn a string into it.	Call a function exported by that module that returns the type.

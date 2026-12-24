@@ -47,6 +47,9 @@ socket2 = { workspace = true, optional = true }
 [profile.image]
 inherits = "release"
 lto = false
+# Said here too: CI sets a faster one for the release profile, and this is the
+# runtime that built programs carry.
+codegen-units = 1
 opt-level = 2
 panic = "abort"
 strip = "none"

@@ -141,9 +141,15 @@ fn main() {
             "src/sha256.rs",
             "src/slots.rs",
             "src/memory.rs",
+            "src/words.rs",
             "meter/src/lib.rs",
+            "src/vm/cycle.rs",
+            "src/standalone.in",
         ],
     );
+    println!("cargo:rerun-if-changed=src/codes.tsv");
+    let codes = std::fs::read("src/codes.tsv").unwrap();
+    std::fs::write(out.join("codes.pack"), pack_codec::encode(&codes)).unwrap();
     println!("cargo:rerun-if-changed=build.rs");
     if env::var_os("CARGO_FEATURE_DOCS").is_some() {
         println!("cargo:rerun-if-changed=src");

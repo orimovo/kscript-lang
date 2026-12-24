@@ -133,6 +133,16 @@ Pull requests measure the default `--fast` build. The [nightly run](../.github/w
 
 [The deployed check](../tools/deployed.py) builds the web starter and the [issues benchmark](../benchmarks/application/issues.kscript), serves them as in production and compares startup instructions, instructions for each request and peak memory with [baseline.json](../benchmarks/growth/baseline.json). Over 10% more of any fails. It also reports size, startup time, p50, p95 and p99 without failing on them. After an intended change, copy the figures the job prints into the baseline.
 
+The peak counts the pages of the program file that the system has read. The check therefore compares the smallest of seven starts.
+
+| Peak of the `--fast` starter | KiB |
+| --- | ---: |
+| Between starts of the same program on one machine | up to 130 |
+| Smallest start on three runners | 3,764, 3,768 and 3,888 |
+| With 112 KB more code in the program | about 100 more |
+
+Until 24 December CI built the runtime of these programs with 16 code generation units, and a release with one. The programs in CI were 112 KB larger than released ones, and their peak came within 3% of the limit. `profile.image` in [Cargo.toml](../Cargo.toml) now sets one unit for both. The memory that the starter allocates did not grow: 388 KiB before and after.
+
 ```sh
 cargo build --release --locked --features host,mcp,fmt,lsp,debug,ide,fast-build --bins
 python3 -B tools/growth.py --kscript target/release/kscript --only 'list.map'
@@ -269,6 +279,16 @@ nm -u "$(rustc --print target-libdir --target x86_64-unknown-linux-musl)"/libstd
 
 Use `ordered` for a new map from an iterator of pairs. Both keep the last value of a repeated key.
 
+24 December, base `91cddc70`. Each row is a local musl build with `rust-lld` of that change alone.
+
+| Change | Bytes | Why it was there | Evidence |
+| --- | ---: | --- | --- |
+| Pack the error registry ([codes.tsv](../src/codes.tsv)) as the runtime sources already are | −25,920 | 43 KB of plain text. It is unpacked once, when an error is reported or `kscript explain` runs | `the_packed_registry_is_the_file` |
+| One copy of a sort for each item type | −24,608 | Every type, comparison and kind of sort (stable or not) adds about 5 KB. `collect` into a `BTreeSet` sorts too. The decoder of packed sources counts lengths and needs no sort | Same order: text, numbers and places have no equal items that differ |
+| Pack `standalone.in` and `vm/cycle.rs` with the other runtime sources | −7,840 | They were added as plain text | `standalone_runtime_sources_match_the_stripped_files` |
+
+[Script arguments, exit codes and uncaught messages](language.md#script-arguments) use about 52,000 of these bytes. On main at `2d5735e5` the CLI goes from 2,992,152 to 2,985,784. Sort `serde_json` values with `crate::sort`, and use `sort` rather than `sort_unstable` for text and `usize`.
+
 | Not adopted | Bytes | Reason |
 | --- | ---: | --- |
 | Packed relocations (`--pack-dyn-relocs=relr`) | −114,880 | The musl 1.2.3 in Rust 1.91.1 cannot apply them: the binary crashes at start. Retry when the pinned Rust ships musl 1.2.4 or later |
@@ -365,6 +385,32 @@ An app that imports a library but calls one function:
 | 400 unused, before → after | 1,039,296 → 793,056 | 2,179,072 → 1,867,776 |
 
 The pass keeps bodies reachable from the entry through calls, function values and method tables, with their argument layouts. Native builds use the same walk but keep every function's original number, so failures name the same place. The issues application for x64 musl went 2,235,784 → 2,208,648 bytes (−1.2%) and built 4.3% faster. Strings and rules of unused code stay.
+
+### What a native program leaves out
+
+24 December, base `729430ce`. Bytes of the programs that `tools/performance.py` builds, as local x64 musl builds with `rust-lld`. On GitHub the last two columns are 8 bytes lower for each program. The limit stays 1,100,000.
+
+| Program | main | With script arguments | Now |
+| --- | ---: | ---: | ---: |
+| startup | 603,408 | 1,091,760 | 624,240 |
+| blocks | 626,064 | 1,094,800 | 646,832 |
+| imported | 990,288 | 1,104,208 | 726,576 |
+| interpolate | 624,112 | 1,106,704 | 644,688 |
+| aliases | 998,800 | 1,113,840 | 764,496 |
+| types | 1,061,744 | 1,123,216 | 886,096 |
+
+Reading the words after a program's name pulled the whole type system into every program. On main, one comparison did the same. What brought it in, measured in this order on `types`:
+
+| Change | Bytes | Why it was there |
+| --- | ---: | --- |
+| The compiler writes what `main` takes (`WANTS`) and whether anything throws (`THROWS`) into the program. Both are constants, so the linker drops the rest | −19,360 | A program without parameters carried the parser of every type |
+| Generated code calls the part of an operator that it needs: `equality`, `order`, `member` or `arithmetic` | −6,944 | `binary` holds them all, and `in` calls every method of every type |
+| The checks of a rule call `equality` and `order` | −198,016 | The same. A rule has no other operators |
+| A rule without fields starts with an empty map | −12,800 | Code that fills a map |
+
+A program that takes no arguments still refuses every word. It has a small refusal of its own for that. A program with parameters also knows the capital letters of every alphabet, 17,376 bytes, so `--ИМЯ` is told of `--имя`. Heap calls and bytes of the 11 gated workloads are equal to main. Times against main: 1.00 in the VM and 0.99 for built programs, the geometric mean of the medians of 12 paired rounds on a busy Mac.
+
+In code that a built program carries, call the narrow part when the operator is known, not `Val::binary`. For a map that you made, read `fields.get(..)`, not `Val::field`.
 
 ### Embedded runtime sources
 

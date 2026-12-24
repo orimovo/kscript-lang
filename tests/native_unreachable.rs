@@ -92,8 +92,10 @@ impl Project {
 }
 
 fn stopped(output: &Output) -> String {
-    assert_eq!(output.status.code(), Some(3), "{output:?}");
-    String::from_utf8(output.stderr.clone()).unwrap()
+    let text = String::from_utf8(output.stderr.clone()).unwrap();
+    let code = if text.starts_with("KS_USAGE") { 2 } else { 3 };
+    assert_eq!(output.status.code(), Some(code), "{output:?}");
+    text
 }
 
 fn printed(output: &Output) -> &str {
@@ -137,6 +139,46 @@ export fn last(n: int): int => n\n";
     }
     // The same number, and the same instruction in it.
     assert_eq!(stops[0], stops[1]);
+}
+
+#[test]
+fn a_program_has_only_the_code_for_what_it_uses() {
+    // The value of `WANTS` is one of the constants in src/words.rs.
+    for (label, main, wants, throws) in [
+        ("none", "echo 1 < 2", 0, false),
+        ("no-words", "fn main() { throw 'x' }", 0, true),
+        // Nothing reaches the only `throw`.
+        ("unused", "fn f() { throw 'x' }\necho [1] == [2]", 0, false),
+        (
+            "simple",
+            "fn main(a: string, b?: hidden int, c: list<float>, d: bool = true) { echo a }",
+            1,
+            false,
+        ),
+        (
+            "native-type",
+            "fn main(a: list<duration>) { echo a }",
+            2,
+            false,
+        ),
+        (
+            "rule",
+            "type Seat with [int] { min: 1 }\nfn main(a: string, b: Seat) { echo 'a' in [a] }",
+            2,
+            false,
+        ),
+    ] {
+        let source = Project::new(label, &[("main.kscript", main)]).rust();
+        for constant in [
+            format!("const WANTS: u8 = {wants};"),
+            format!("const THROWS: bool = {throws};"),
+        ] {
+            assert!(source.contains(&constant), "{label} {constant}");
+        }
+        // It names the part of an operator that it needs. All of them together
+        // bring every method of every type.
+        assert!(!source.contains(".binary("), "{label}");
+    }
 }
 
 #[test]
@@ -216,7 +258,8 @@ fn fallback(): string => \"none\"
     assert_eq!(printed(&output).trim_end(), expected);
 }
 
-/// A program without host calls takes `--memory` and ignores the rest.
+/// A program without host calls takes `--memory` and ignores the other
+/// options of KScript. A word the script does not take is refused.
 #[test]
 fn a_program_without_host_calls_reads_the_same_flags() {
     let project = Project::new(
@@ -224,11 +267,17 @@ fn a_program_without_host_calls_reads_the_same_flags() {
         &[("main.kscript", "fn unused(): int => 1\necho 'on'\n")],
     );
     project.build();
-    for args in [&[][..], &["--unknown"], &["--memory", "64MB"]] {
+    for args in [&[][..], &["--read", "data"], &["--memory", "64MB"]] {
         assert_eq!(printed(&project.start(args)).trim_end(), "on", "{args:?}");
     }
-    let refused = stopped(&project.start(&["--memory", "1KB"]));
-    assert!(refused.starts_with("KS_"), "{refused}");
+    for (args, code) in [
+        (&["--memory", "1KB"][..], "KS_"),
+        (&["--unknown"], "KS_USAGE"),
+        (&["word"], "KS_USAGE"),
+    ] {
+        let refused = stopped(&project.start(args));
+        assert!(refused.starts_with(code), "{refused}");
+    }
 }
 
 #[cfg(feature = "host")]
@@ -328,7 +377,7 @@ export fn both(): string {
         for (args, code) in [
             (&["--deadline", "60", "--steps", "100"][..], "KS_STEP_LIMIT"),
             (&["--steps", "100"], "KS_GRANT"),
-            (&["--unknown", "1"], "KS_GRANT"),
+            (&["--unknown", "1"], "KS_USAGE"),
             (&["--exec", "missing"], "KS_"),
             (&["--service", "missing"], "KS_"),
             (&["--connect", "nowhere"], "KS_"),
