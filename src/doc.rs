@@ -569,17 +569,19 @@ fn names(module: &Module) -> BTreeMap<String, Option<&Stmt>> {
 }
 
 fn resolves(path: &str, module: &Module, graph: &[Module]) -> bool {
-    let mut parts = path.split('.');
-    let first = parts.next().unwrap_or("");
-    let rest: Vec<&str> = parts.collect();
-    if let Some(&index) = module.imports.get(first) {
-        let target = &graph[index];
-        return match rest.as_slice() {
-            [] => true,
-            [name, tail @ ..] => resolves_in(name, tail, target),
-        };
+    if module.imports.contains_key(path) {
+        return true;
     }
-    resolves_in(first, &rest, module)
+    let (target, rest) = match module.qualified(path) {
+        Some((index, rest)) => (&graph[index], rest),
+        None => (module, path),
+    };
+    let mut parts = rest.split('.');
+    let first = parts.next().unwrap_or("");
+    let tail: Vec<&str> = parts.collect();
+    // A member that only a comment names is not loaded, so nothing after it
+    // can be looked up.
+    target.member(first).is_some() || resolves_in(first, &tail, target)
 }
 
 fn resolves_in(name: &str, tail: &[&str], module: &Module) -> bool {

@@ -10,6 +10,7 @@ mod assign;
 mod backend;
 #[cfg(any(feature = "lsp", feature = "mcp", feature = "host"))]
 mod catalogue;
+mod checked;
 #[cfg(feature = "ide")]
 mod chrome;
 mod codec;
@@ -82,6 +83,10 @@ mod syntax;
 #[cfg(feature = "host")]
 mod system;
 mod terminal;
+#[cfg(all(feature = "testing", feature = "host"))]
+mod test_app;
+#[cfg(all(feature = "testing", feature = "host"))]
+mod test_data;
 #[cfg(feature = "testing")]
 mod test_runner;
 mod update;
@@ -92,6 +97,7 @@ mod views;
 mod vm;
 #[cfg(feature = "host")]
 mod web_starter;
+mod words;
 
 use frontend::catalog;
 use kscript_meter as meter;
@@ -165,9 +171,7 @@ fn usage() -> Value {
 #[cfg(feature = "host")]
 fn web_entry(modules: &[modules::Module]) -> bool {
     let entry = &modules[0];
-    let Some(root) = entry.path.parent() else {
-        return false;
-    };
+    let root = &entry.project.root;
     let main = fs::read(root.join("kscript.json"))
         .ok()
         .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
@@ -345,7 +349,7 @@ fn command(
             return Err(usage());
         }
         compiler::compile(&modules)?;
-        return modules::lock(&modules, true, false);
+        return modules::lock_program(&modules);
     }
     let _graph = modules::lock_auto(&modules, locked)?;
     let module_info = || {
@@ -357,6 +361,9 @@ fn command(
                 if !m.named.is_empty() {
                     info["names"] = json!(m.named);
                 }
+                if !m.members.is_empty() {
+                    info["members"] = m.offers();
+                }
                 info
             })
             .collect::<Vec<_>>()
@@ -366,6 +373,7 @@ fn command(
     }
     // Isolate the existing host-call experiment. It is never available in imported code.
     if host_call(&modules[0]) {
+        let extra = &[extra, &words::given()].concat();
         let call = frontend::parse(&modules[0].source)?;
         return match action {
             "check" => Ok(json!({"diagnostics":[]})),
@@ -377,10 +385,6 @@ fn command(
             _ => Err(usage()),
         };
     }
-    #[cfg_attr(
-        not(any(feature = "host", feature = "parallel-exec")),
-        allow(unused_mut)
-    )]
     let mut compiled = compiler::compile(&modules)?;
     #[cfg(feature = "parallel-exec")]
     if action == "run" {
@@ -391,11 +395,25 @@ fn command(
         compiled.program.arm_reads();
         compiled.program.lend();
     }
+    if action == "emit-rust" {
+        compiled.trace(&modules[0].path, false);
+    }
     #[cfg(feature = "lsp")]
     if matches!(action, "check" | "explain" | "describe")
         && let Some(error) = doc::errors(&modules[0], &modules).into_iter().next()
     {
         return Err(error);
+    }
+    if action == "run" && extra.iter().any(|flag| flag == "--help" || flag == "-h") {
+        let text =
+            words::help::<{ words::ANYTHING }>(&compiled.program.rules, &format!("kscript {file}"));
+        return Ok(match plain {
+            true => Value::String(text),
+            false => json!({"help":text}),
+        });
+    }
+    if runnable || action == "bench" {
+        words::check::<{ words::ANYTHING }>(&compiled.program.rules).map_err(misfit)?;
     }
     // A web entry whose manifest delegates `listen` runs like `kscript serve`:
     // the same loopback listener and announcement, no wider grant. A program
@@ -482,7 +500,7 @@ fn command(
         };
         #[cfg(not(feature = "host"))]
         let result = execute();
-        result.map_err(|fault| compiled.diagnostic(fault))
+        result.map_err(|fault| compiled.report(fault))
     };
     #[cfg(all(feature = "host", feature = "ide"))]
     let run = || match lifecycle.as_ref() {
@@ -493,6 +511,9 @@ fn command(
         let mut result = json!({"output":text.strip_suffix('\n').unwrap_or_default()});
         if omitted.get() > 0 {
             result["omittedBytes"] = json!(omitted.get());
+        }
+        if runtime::exit_code() != 0 {
+            result["exitCode"] = json!(runtime::exit_code());
         }
         result
     };
@@ -626,12 +647,14 @@ fn command(
             for _ in 0..9 {
                 let t = std::time::Instant::now();
                 let output = run()?;
-                samples.push(t.elapsed().as_nanos());
+                samples.push(t.elapsed().as_nanos() as usize);
                 if output != expected {
                     return Err(failure("KS_NONDETERMINISTIC"));
                 }
             }
-            samples.sort_unstable();
+            samples.sort();
+            // The program's own code is not what became of the benchmark.
+            runtime::exit(None).map_err(|code| failure(&code))?;
             Ok(
                 json!({"heap":heap,"medianNs":samples[4],"samplesNs":samples,"output":expected,"modules":modules.len()}),
             )
@@ -677,10 +700,10 @@ fn build_session(
             backend::build(&source, target, musl, false).map_err(error)?;
             false
         } else {
-            #[allow(unused_mut)]
             let mut compiled = compiler::compile(&modules)?;
             #[cfg(feature = "host")]
             compiled.program.arm_reads();
+            compiled.trace(&modules[0].path, false);
             let (image, entry) = native::split(&compiled.program)?;
             session.build(&image, &entry, target).map_err(error)?
         };
@@ -729,7 +752,9 @@ fn fast_build(
             bytes: vec![copy.recursive.into()],
         }
     } else {
-        let mut program = compiler::compile(modules)?.program;
+        let mut compiled = compiler::compile(modules)?;
+        compiled.trace(&modules[0].path, true);
+        let mut program = compiled.program;
         program.prune();
         #[cfg(feature = "host")]
         program.arm_reads();
@@ -1048,11 +1073,11 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
                 frontend::parse(&loaded[0].source)?.lower()?.rust_source()
             } else {
                 {
-                    #[allow(unused_mut)]
-                    let mut program = compiler::compile(&loaded)?.program;
+                    let mut compiled = compiler::compile(&loaded)?;
                     #[cfg(feature = "host")]
-                    program.arm_reads();
-                    native::emit(&program)?
+                    compiled.program.arm_reads();
+                    compiled.trace(&loaded[0].path, false);
+                    native::emit(&compiled.program)?
                 }
             };
             backend::build(&code, Path::new(out), musl, release)
@@ -1063,21 +1088,20 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         return Err(usage());
     }
     #[cfg(feature = "testing")]
+    if args == ["lock", "--tests"] {
+        if environment == "prod" && !implicit {
+            return Err(failure("KS_TEST_ENVIRONMENT"));
+        }
+        terminal::result(&args, &modules::lock_tests(Path::new("."))?, human);
+        return Ok(ExitCode::SUCCESS);
+    }
+    #[cfg(feature = "testing")]
     if args.first().is_some_and(|s| s == "test") {
         if environment == "prod" && !implicit {
             return Err(failure("KS_TEST_ENVIRONMENT"));
         }
         modules::check_tool(&tool_root()?, "kscript/test", "KS_TEST_OMITTED")?;
-        let (path, filter) = match args.as_slice() {
-            [_] => (".", None),
-            [_, path] if path != "--filter" => (path.as_str(), None),
-            [_, flag, name] if flag == "--filter" && !name.is_empty() => (".", Some(name.as_str())),
-            [_, path, flag, name] if flag == "--filter" && !name.is_empty() => {
-                (path.as_str(), Some(name.as_str()))
-            }
-            _ => return Err(usage()),
-        };
-        return test_runner::run(human, Path::new(path), filter);
+        return test_runner::Run::parse(&args[1..])?.start(human);
     }
     if args
         .first()
@@ -1227,18 +1251,27 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     }
     #[cfg(feature = "ide")]
     if let [first, rest @ ..] = args.as_slice() {
-        let add = first == "lib" && rest.first().is_some_and(|s| s == "add");
-        if add || !COMMANDS.contains(&first.as_str()) && modules::commands::candidate(first) {
+        // `list` and `get` work in every build. These change packages.
+        let library = first == "lib"
+            && rest
+                .first()
+                .is_some_and(|s| matches!(s.as_str(), "add" | "remove" | "why"));
+        if library || !COMMANDS.contains(&first.as_str()) && modules::commands::candidate(first) {
             if environment == "prod" && !implicit {
                 return Err(failure("KS_TOOL_ENVIRONMENT"));
             }
-            let value = if add {
-                let (name, global) = match rest {
-                    [_, name] => (name, false),
-                    [_, name, flag] if flag == "--global" => (name, true),
+            let value = if library {
+                match rest {
+                    [verb, ids @ ..] if verb == "remove" && !ids.is_empty() => {
+                        modules::commands::remove(ids)?
+                    }
+                    [verb, name] if verb == "why" => modules::commands::why(name)?,
+                    [verb, name] if verb == "add" => modules::commands::add(name, false)?,
+                    [verb, name, flag] if verb == "add" && flag == "--global" => {
+                        modules::commands::add(name, true)?
+                    }
                     _ => return Err(usage()),
-                };
-                modules::commands::add(name, global)?
+                }
             } else {
                 modules::commands::invoke(first, rest)?
             };
@@ -1266,10 +1299,10 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         if !output.is_empty() && !runtime::stuck() {
             print!("{output}");
         }
-        return Ok(ExitCode::SUCCESS);
+    } else {
+        terminal::result(&args, &data, human);
     }
-    terminal::result(&args, &data, human);
-    Ok(ExitCode::SUCCESS)
+    Ok(ExitCode::from(runtime::exit_code()))
 }
 
 // A description never shows a hidden field, or the values a hidden type lists.
@@ -1296,10 +1329,57 @@ fn omit_hidden(descriptor: &mut Value) {
     }
 }
 
+/// Why the words after a script's name do not fit it.
+#[cold]
+fn misfit(problem: words::Problem) -> Value {
+    let mut error = json!({"code":"KS_USAGE","message":problem.to_string(),"reason":problem.reason,"help":"Add --help after the file's name to see what the script takes."});
+    for (key, text) in [("argument", problem.argument), ("needs", problem.needs)] {
+        if !text.is_empty() {
+            error[key] = json!(text);
+        }
+    }
+    error
+}
+
+/// Puts the words of a script aside, so that all that follows sees only
+/// options of KScript: `kscript FILE` and `kscript run FILE` take them.
+fn script_words(mut args: Vec<String>) -> std::result::Result<Vec<String>, words::Problem> {
+    let run = args.first().is_some_and(|first| first == "run");
+    // `kscript run --env NAME FILE` is the same as with the file first.
+    let env = run && args.get(1).is_some_and(|flag| flag == "--env");
+    let at = if env { 3 } else { usize::from(run) };
+    let named = |file: &String| !file.starts_with('-') && (run || file.ends_with(".kscript"));
+    let file = args.get(at).is_some_and(named);
+    if !run && !file {
+        return Ok(args);
+    }
+    if file {
+        args[usize::from(run)..=at].rotate_right(1);
+    }
+    let rest = args.split_off(usize::from(run) + usize::from(file));
+    let (options, words) = words::split(rest)?;
+    if !file && !words.is_empty() {
+        return Err(words::Problem {
+            reason: "file",
+            ..Default::default()
+        });
+    }
+    words::give(words);
+    args.extend(options);
+    Ok(args)
+}
+
 fn main() -> ExitCode {
-    let args = env::args().skip(1).collect::<Vec<_>>();
-    let human = terminal::interactive(&args);
-    match dispatch(args) {
+    let mut human = env::args_os()
+        .next_back()
+        .is_none_or(|last| last != "--json")
+        && terminal::interactive(&[]);
+    let args = words::typed().and_then(script_words).map_err(misfit);
+    let result = args.and_then(|args| {
+        human = terminal::interactive(&args);
+        dispatch(args)
+    });
+    match result {
         Ok(status) => status,
         Err(mut error) => {
             codes::enrich(&mut error);
@@ -1356,11 +1436,12 @@ fn managed_site(
                 let next = modules::load(path, dev)?;
                 // The lock covers manifests, package imports and package sources.
                 // The app's own files are editable without updating the lock.
-                let lock = if locked {
-                    modules::lock(&next, false, true)
+                let mode = if locked {
+                    modules::Mode::Locked
                 } else {
-                    modules::lock_covers(&next, true, false)
-                }?;
+                    modules::Mode::Check
+                };
+                let lock = modules::verify(&next, false, mode, modules::Demand::Always)?;
                 if lock == graph && current == fingerprint(&next) {
                     return Ok(None);
                 }

@@ -3,7 +3,7 @@ use crate::{
     modules::Module,
     refinement::{Rule, rule_id},
     syntax::{Arg, E, Expr, Function, Refinement, S, Stmt, UNION},
-    values::{FIELDS, TYPES, Val, ordered},
+    values::{FIELDS, TYPES, Val, distinct, ordered},
     vm::{Body, Fault, Op, Program},
 };
 use serde_json::{Value, json};
@@ -22,18 +22,23 @@ mod builders;
 mod closures;
 mod contracts;
 mod crossfield;
+mod entry;
 #[cfg(feature = "ide")]
 pub(crate) use builders::compile_builder;
 mod exceptions;
 mod exposure;
+#[cfg(feature = "lsp")]
+pub(crate) use exposure::library as model_library;
 mod index;
 mod instances;
 mod iteration;
 mod literals;
+pub(crate) use literals::near_miss;
 mod markup;
 mod nullability;
 mod parallel;
 mod queries;
+mod records;
 mod relations;
 mod scoped;
 mod suggest;
@@ -75,6 +80,14 @@ fn known(t: &str) -> bool {
 }
 // Name the core type that replaces a removed alias.
 fn unknown_type(t: &str) -> String {
+    if t.split('.')
+        .next()
+        .unwrap_or(t)
+        .trim_end_matches(['?', '[', ']'])
+        == "Self"
+    {
+        return "Self stands for the model of a self function. Only its parameters and its result, as in Paged<Self>, take it".into();
+    }
     let alias =
         t.split('|').find_map(
             |part| match part.trim_end_matches('?').trim_end_matches("[]") {
@@ -197,7 +210,10 @@ pub(crate) fn extensions<'a>(
         methods
             .entry(name)
             .and_modify(|entry| {
-                if let Extension::Export(first, ..) = entry {
+                // One library may be here twice, also as the member of a bundle.
+                if let Extension::Export(first, known, _) = entry
+                    && *known != owner
+                {
                     *entry = Extension::Conflict(first, alias)
                 }
             })
@@ -273,6 +289,8 @@ pub struct Compiled {
     sources: Vec<(String, Vec<Span>)>,
     // Whether each body belongs to the application rather than a package.
     own: Vec<bool>,
+    // The function that starts a script.
+    entry: Option<usize>,
 }
 impl Compiled {
     pub fn disassemble(&self) -> Value {
@@ -290,6 +308,13 @@ impl Compiled {
         let (path, spans) = &self.sources[f.body];
         let mut diag = err(&f.code, spans[f.pc], "Execution failed");
         diag["file"] = json!(path);
+        if let Some(sides) = crate::checked::sides()
+            && f.code == "KS_ASSERT"
+        {
+            diag["left"] = json!(sides.left);
+            diag["right"] = json!(sides.right);
+            diag["operator"] = json!(sides.operator);
+        }
         // The receiver was untyped, so only running found the missing method.
         if f.code == "KS_METHOD"
             && let Some(&Op::Method(name, _)) = self
@@ -367,6 +392,10 @@ struct Context<'a> {
     default_owners: HashMap<(usize, usize), usize>,
     /// A model and the rule for one its library gives back.
     returned: Vec<(usize, usize)>,
+    /// Copies of a model's rule that check what its library is given.
+    views: Vec<(usize, records::View, usize)>,
+    /// The record each such copy checks.
+    copies: HashMap<usize, usize>,
     // Trait methods compiled once per composing type, by (type id, method).
     stamped: HashMap<(usize, String), (usize, usize)>,
     // Methods of a composed interface that read fields only a composing type
@@ -616,7 +645,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         variants: vec![],
         checks: vec![],
         fields: BTreeMap::new(),
-        optional: decl.optional.iter().cloned().collect(),
+        optional: distinct(decl.optional.iter().cloned()),
         // An inline field rule is reported as its base type, never its
         // internal `Name#field` spelling.
         name: match decl.name.contains('#') && base != "map" {
@@ -650,7 +679,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         }
     }
     compose(cx, owner, decl, at, &mut rule)?;
-    rule.variants.sort_unstable();
+    rule.variants.sort();
     for item in &decl.choices {
         let value = rule_literal(item, blocks)
             .ok_or_else(|| err("KS_REFINEMENT", span(item), "Expected a literal rule value"))?
@@ -673,7 +702,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
             _ => return Err(err("KS_TYPE", span(item), "Invalid rule value")),
         }
     }
-    rule.text.sort_unstable();
+    rule.text.sort();
     rule.text.dedup();
     rule.numbers.sort_unstable();
     rule.numbers.dedup();
@@ -687,14 +716,11 @@ fn type_owner<'a>(graph: &[Module], owner: usize, kind: &'a str) -> Option<(usiz
     let name = kind.trim_end_matches('?');
     let name = name.split_once('<').map_or(name, |(head, _)| head);
     let module = &graph[owner];
-    let split = name.split_once('.');
-    if let Some((alias, rest)) = split
-        && let Some(&target) = module.imports.get(alias)
-    {
-        return Some((target, rest));
+    if let Some(found) = module.qualified(name) {
+        return Some(found);
     }
     // A listed name, or the `Book` of a listed `Book.Field`.
-    let first = split.map_or(name, |(first, _)| first);
+    let first = name.split_once('.').map_or(name, |(first, _)| first);
     match module.named.get(first) {
         Some(alias) => Some((*module.imports.get(alias)?, name)),
         // A block-declared `Book.Field` is a local dotted name.
@@ -760,6 +786,8 @@ impl<'a> Context<'a> {
             stamped: HashMap::new(),
             default_owners: HashMap::new(),
             returned: vec![],
+            views: vec![],
+            copies: HashMap::new(),
             self_only: vec![],
             blocks: vec![],
             names: vec![],
@@ -845,7 +873,7 @@ impl<'a> Context<'a> {
             let mut written = vec![];
             instances::written_instances(&module.stmts, &mut written);
             for (spelled, at) in written {
-                cx.intern_spelled(owner, spelled, at)
+                cx.intern_spelled(owner, &spelled, at)
                     .map_err(|e| in_module(module, e))?;
             }
         }
@@ -1406,7 +1434,7 @@ impl<'a> Context<'a> {
             }
         }
         if !rule.text.is_empty() {
-            rule.text.sort_unstable();
+            rule.text.sort();
             rule.text.dedup();
             rule.numbers = vec![gid as i64];
         }
@@ -1675,10 +1703,13 @@ impl<'a> Context<'a> {
                 }
             };
             if let Some(t) = &function.result {
-                if t.trim_end_matches('?') == queries::PARTIAL {
-                    return Err(err("KS_TYPE", at, "Only a parameter is Self.Partial"));
+                if queries::written_form(t) {
+                    let text = "Only a parameter is Self.Partial or Self.Path";
+                    return Err(err("KS_TYPE", at, text));
                 }
-                self_type(t, at)?;
+                if !receiver || queries::holding(t, "map").is_none() {
+                    self_type(t, at)?;
+                }
             }
             let mut parameters = HashSet::new();
             for p in &function.params {
@@ -1748,6 +1779,9 @@ fn in_module(module: &Module, mut diagnostic: Value) -> Value {
 pub(crate) struct ExpressionTypes {
     pub values: HashMap<Span, String>,
     pub deferred: HashMap<Span, (String, String)>,
+    /// Each relation a written path names, with its model when this file
+    /// declares it and the field as text.
+    pub paths: HashMap<Span, (Option<String>, String)>,
     /// Where each binding that a bare `names->push(x)` updates is named.
     pub updates: HashSet<usize>,
 }
@@ -1762,6 +1796,7 @@ pub(crate) fn check_editor(modules: &[Module], types: &mut ExpressionTypes) -> R
         |c| c.script(&modules[0]),
     )
     .map(|compiled| compiled.notes)
+    .map_err(|e| crate::modules::explained(modules, e))
 }
 
 pub fn compile(modules: &[Module]) -> Result<Compiled> {
@@ -1773,11 +1808,13 @@ pub fn compile(modules: &[Module]) -> Result<Compiled> {
         None,
         |c| c.script(&modules[0]),
     )
+    .map_err(|e| crate::modules::explained(modules, e))
 }
 
 #[cfg(feature = "debug")]
 pub(crate) fn compile_debug(modules: &[Module], info: &mut Vec<DebugInfo>) -> Result<Compiled> {
     compile_with_root(modules, Some(info), None, |c| c.script(&modules[0]))
+        .map_err(|e| crate::modules::explained(modules, e))
 }
 
 /// Compile an entry frame for a host call. Its locals are positional arguments
@@ -1869,7 +1906,12 @@ fn command_input(module: &Module, allow_blocks: bool) -> Result<()> {
         }
         !matches!(
             s.kind,
-            S::Import { .. } | S::Fn(_) | S::Type(_) | S::AddOn(_) | S::Constant { .. }
+            S::Import { .. }
+                | S::Reexport { .. }
+                | S::Fn(_)
+                | S::Type(_)
+                | S::AddOn(_)
+                | S::Constant { .. }
         )
     }) {
         return Err(err(
@@ -2351,7 +2393,11 @@ fn compile_with_root(
         } else {
             root(&mut c)
         }
-        .map_err(|e| in_module(&modules[m], e))?;
+        // A mistake in a model may be found from the file that uses it.
+        .map_err(|e| match e.get("file") {
+            Some(_) => e,
+            None => in_module(&modules[m], e),
+        })?;
         #[cfg(feature = "debug")]
         c.pop_scope();
         sources.push((modules[m].path.display().to_string(), c.spans));
@@ -2402,6 +2448,7 @@ fn compile_with_root(
         cx.program.bodies.push(deferred.body);
     }
     Ok(Compiled {
+        entry: cx.entry,
         program: cx.program,
         notes: cx.notes,
         sources,
@@ -2435,6 +2482,9 @@ struct Compiler<'a, 'b> {
     // Where library `Self` results are checked, so a boundary around those
     // calls can make the checks catchable.
     self_checks: Vec<usize>,
+    /// Whether a `catch` that takes `Type` follows the expression, so a
+    /// record that fails its check goes to it.
+    catching: bool,
     result_model: Option<queries::Model>,
     // Nested scopes use the live prefix of a frame. The locals budget
     // limits this peak, so slots of ended blocks are reused.
@@ -2485,6 +2535,7 @@ impl<'a, 'b> Compiler<'a, 'b> {
             model: None,
             receiver_model: None,
             self_checks: vec![],
+            catching: false,
             result_model: None,
             live: 0,
             body: Body {
@@ -2529,13 +2580,7 @@ impl Compiler<'_, '_> {
         if let Some(&id) = self.cx.names[0].get("main")
             && !crate::modules::is_test_source(&root.path)
         {
-            if let Some(p) = self.cx.functions[id - 1].1.params.first() {
-                return Err(err(
-                    "KS_SIGNATURE",
-                    (p.start, p.end),
-                    "Expected fn main() with no parameters",
-                ));
-            }
+            self.arguments(self.cx.functions[id - 1].1)?;
             self.cx.entry = Some(id);
         }
         self.statements(&root.stmts)?;
@@ -2552,9 +2597,7 @@ impl Compiler<'_, '_> {
             if let Some(info) = &mut self.debug {
                 info.statements.push((self.body.ops.len(), stmt.start));
             }
-            let layout = self.layout(vec![]);
-            self.emit(Op::Call(id, layout));
-            self.emit(Op::Pop);
+            self.call_main(id)?;
         }
         self.emit(Op::Halt);
         Ok(())
@@ -3232,19 +3275,36 @@ impl Compiler<'_, '_> {
         Ok(())
     }
     fn statements(&mut self, body: &[Stmt]) -> Result<()> {
+        // A function written inside the expression answers for itself.
+        let catching = std::mem::take(&mut self.catching);
+        self.each_statement(body)?;
+        self.catching = catching;
+        Ok(())
+    }
+    fn each_statement(&mut self, body: &[Stmt]) -> Result<()> {
         for stmt in body {
             self.at = (stmt.start, stmt.end);
             #[cfg(feature = "debug")]
             if let Some(info) = &mut self.debug
                 && !matches!(
                     stmt.kind,
-                    S::Import { .. } | S::Fn(_) | S::Type(_) | S::AddOn(_) | S::Constant { .. }
+                    S::Import { .. }
+                        | S::Reexport { .. }
+                        | S::Fn(_)
+                        | S::Type(_)
+                        | S::AddOn(_)
+                        | S::Constant { .. }
                 )
             {
                 info.statements.push((self.body.ops.len(), stmt.start));
             }
             match &stmt.kind {
-                S::Import { .. } | S::Fn(_) | S::Type(_) | S::AddOn(_) | S::Constant { .. } => {
+                S::Import { .. }
+                | S::Reexport { .. }
+                | S::Fn(_)
+                | S::Type(_)
+                | S::AddOn(_)
+                | S::Constant { .. } => {
                     if self.function.is_some() || self.scopes.len() != 1 {
                         return Err(err(
                             "KS_SCOPE",
@@ -5014,6 +5074,26 @@ impl Compiler<'_, '_> {
         }
         let lifted: String;
         let (owner, name) = match &target.kind {
+            // What it runs has the rights of the test and no listener, so the
+            // package needs none.
+            #[cfg(all(feature = "host", feature = "testing"))]
+            E::Name(n)
+                if n == crate::test_app::CALL
+                    && self.module != 0
+                    && self.cx.modules[self.module].asks_app() =>
+            {
+                if !crate::modules::is_test_source(&self.cx.modules[0].path) {
+                    let message = "Only a test may ask the program of the project";
+                    return Err(err("KS_TEST_ONLY", span(target), message));
+                }
+                let [request] = args else {
+                    return Err(err("KS_ARGUMENT", span(target), "Invalid host operands"));
+                };
+                self.expr(&request.value)?;
+                let key = self.key(n);
+                self.emit(Op::Host(key));
+                return Ok("map".into());
+            }
             #[cfg(feature = "host")]
             E::Name(n)
                 if self.module != 0
@@ -5067,11 +5147,17 @@ impl Compiler<'_, '_> {
                 let explicit = matches!(n.as_str(), "hostClock" | "hostEnv");
                 let files = matches!(n.as_str(), "hostFileInfo" | "hostSendFile");
                 if !files && (explicit || grants.any()) && !grants.allows(n) {
-                    return Err(err(
+                    let mut refusal = err(
                         "KS_GRANT",
                         span(target),
                         "Application did not delegate this host operation",
-                    ));
+                    );
+                    let short = grants.short(n);
+                    if !short.is_empty() {
+                        let module = &self.cx.modules[self.module];
+                        module.wants(&mut refusal, short, &[]);
+                    }
+                    return Err(refusal);
                 }
                 // A process may also take its time limit, as a duration.
                 let limited = n == "hostProcess" && args.len() == 2;
@@ -5088,11 +5174,14 @@ impl Compiler<'_, '_> {
                         ));
                     };
                     if !grants.reads_env(name) {
-                        return Err(err(
+                        let mut refusal = err(
                             "KS_GRANT",
                             span(target),
                             "Application did not delegate this environment variable",
-                        ));
+                        );
+                        let module = &self.cx.modules[self.module];
+                        module.wants(&mut refusal, vec![format!("env:{name}")], &[]);
+                        return Err(refusal);
                     }
                 }
                 for arg in args {
@@ -5115,6 +5204,16 @@ impl Compiler<'_, '_> {
                     return Err(err("KS_ARGUMENT", self.at, "assert expects one condition"));
                 }
                 self.condition(&args[0].value)?;
+                if matches!(args[0].value.kind, E::Binary(..))
+                    && let Some(op) = self.body.ops.last_mut()
+                    && let Op::Binary(k) = *op
+                    && matches!(
+                        &*self.cx.program.strings[k],
+                        "==" | "!=" | "===" | "!==" | "<" | "<=" | ">" | ">="
+                    )
+                {
+                    *op = Op::Compare(k);
+                }
                 self.emit(Op::Assert);
                 return Ok("null".into());
             }
@@ -5237,6 +5336,8 @@ impl Compiler<'_, '_> {
         let collector = model.and_then(|_| f.params.iter().position(|p| queries::collects(&p.ty)));
         let partial = collector.is_some_and(|c| f.params[c].ty == queries::PARTIAL);
         let mut collected = 0..0;
+        // A record whose check waits for the arguments after it.
+        let mut late: Option<records::Late> = None;
         // Method selection already evaluated the receiver. Bind its stack
         // value once, ahead of the explicit arguments in source order.
         if let Some((actual, value)) = receiver {
@@ -5265,11 +5366,18 @@ impl Compiler<'_, '_> {
                 continue;
             }
             if let (Some(m), Some(c)) = (model, collector)
-                && let Some(end) =
-                    self.field_run(f, partial, m, args, index, !collected.is_empty())?
+                && let Some((end, view)) =
+                    self.field_run(f, partial, m, args, index, seen.contains(&c))?
             {
+                let place = records::Place {
+                    param: c,
+                    last: end == args.len(),
+                };
+                late = self.checked_fields(m.0, view, place, self.at)?;
+                if late.is_none() {
+                    layout.push(c);
+                }
                 seen.insert(c);
-                layout.push(c);
                 named = true;
                 collected = index..end;
                 continue;
@@ -5340,16 +5448,25 @@ impl Compiler<'_, '_> {
                 }
                 position
             };
-            if !seen.insert(i) {
-                return Err(err("KS_DUPLICATE", range, "Duplicate argument"));
-            }
             let p = &f.params[i];
-            if model.is_some() && queries::collects(p.ty.trim_end_matches('?')) {
-                return Err(err(
-                    "KS_ARGUMENT",
-                    range,
-                    "Name the model fields as arguments",
-                ));
+            // One argument in the place of a `Self` parameter is the record.
+            let whole = model.filter(|_| queries::collects(p.ty.trim_end_matches('?')));
+            if !seen.insert(i) {
+                return Err(match whole {
+                    Some(_) => err("KS_ARGUMENT", range, "Give one record"),
+                    None => err("KS_DUPLICATE", range, "Duplicate argument"),
+                });
+            }
+            if let Some((record, _)) = whole {
+                let place = records::Place {
+                    param: i,
+                    last: index + 1 == args.len(),
+                };
+                late = self.whole_record(record, p, &arg.value, place)?;
+                if late.is_none() {
+                    layout.push(i);
+                }
+                continue;
             }
             let absent = matches!(arg.value.kind, E::Null | E::Bool(false))
                 || matches!(flag, Some((_, false)));
@@ -5430,6 +5547,8 @@ impl Compiler<'_, '_> {
                     self.field_words(&arg.value, fields)?
                 } else if p.ty.starts_with("Self.Field") {
                     self.field_word(&arg.value, &expected)?
+                } else if p.ty.starts_with(queries::PATH) {
+                    self.relation_paths(&arg.value, &p.ty, model)?
                 } else if queries::header_form(&p.ty) {
                     self.header_word(&arg.value, &expected)?
                 } else {
@@ -5480,8 +5599,12 @@ impl Compiler<'_, '_> {
                 && collector == Some(i)
                 && !partial
             {
-                let count = self.other_fields(record, &[])?;
-                self.emit(Op::Map(count));
+                let view = self.written_fields(record, false, &[], self.at)?;
+                let place = records::Place {
+                    param: i,
+                    last: true,
+                };
+                self.checked_fields(record, view, place, self.at)?;
                 layout.push(i);
                 continue;
             }
@@ -5498,6 +5621,10 @@ impl Compiler<'_, '_> {
                     &format!("Missing {}", p.name.trim_start_matches('#')),
                 ));
             }
+        }
+        if let Some(late) = late {
+            self.late_check(&late)?;
+            layout.push(late.param);
         }
         let key = self.layout(layout);
         self.emit(Op::Call(id, key));
@@ -5520,12 +5647,10 @@ impl Compiler<'_, '_> {
             }
             let erased = f.result.as_deref().unwrap_or("any");
             let result = crate::syntax::substitute(g.result.as_deref().unwrap_or("any"), &map);
-            let at = self.at;
-            self.cx.intern_all(owner, &result, at)?;
-            let result = self.bound_type(owner, model, &result)?;
+            let result = self.bound_result(owner, model, &result)?;
             // The body only proved the erased result. Check the value against
             // what the caller will trust.
-            if result != erased {
+            if result != erased && queries::holding(erased, "map").is_none() {
                 let erased = self.bound_type(owner, model, erased)?;
                 if result != erased {
                     self.cast(&erased, &result, None)?;
@@ -5536,10 +5661,24 @@ impl Compiler<'_, '_> {
             return Ok(result);
         }
         let declared = f.result.as_deref().unwrap_or("any");
-        let result = self.bound_type(owner, model, declared)?;
+        let result = self.bound_result(owner, model, declared)?;
         self.check_self_result(model, declared, &result)?;
         self.returned = (self.body.ops.len(), back);
         Ok(result)
+    }
+    // The type a verb returns to its caller, `Paged<Book>` for `Paged<Self>`.
+    fn bound_result(
+        &mut self,
+        owner: usize,
+        model: Option<queries::Model>,
+        ty: &str,
+    ) -> Result<String> {
+        let item = model.map_or("map".into(), |(record, _)| format!("#{record}"));
+        let held = queries::holding(ty, &item);
+        let at = self.at;
+        self.cx
+            .intern_all(owner, held.as_deref().unwrap_or(ty), at)?;
+        self.bound_type(owner, model, ty)
     }
     // A library checks its `Self` result only as a plain map. Check it as the
     // caller's record, which also drops any field the record does not declare.
@@ -5549,8 +5688,14 @@ impl Compiler<'_, '_> {
         declared: &str,
         result: &str,
     ) -> Result<()> {
-        if model.is_some() && matches!(declared.trim_end_matches('?'), "Self" | "Self[]") {
-            let checked = self.own_type(declared);
+        let holds = queries::holding(declared, "map").is_some();
+        if model.is_some() && (holds || matches!(declared.trim_end_matches('?'), "Self" | "Self[]"))
+        {
+            let checked = match (holds, declared.ends_with('?')) {
+                (true, false) => "map".into(),
+                (true, true) => "map?".into(),
+                _ => self.own_type(declared),
+            };
             self.cast(&checked, result, None)?;
             let at = self.body.ops.len() - 1;
             if let (Some((record, _)), Op::Refine(id, null, choice)) = (model, self.body.ops[at]) {
@@ -5558,12 +5703,17 @@ impl Compiler<'_, '_> {
                 if copy != record {
                     let id = match id == record {
                         true => copy,
+                        false if holds => self.cx.returned_instance(id, record, copy),
                         false => self.cx.returned_list(id, copy),
                     };
                     self.body.ops[at] = Op::Refine(id, null, choice);
                 }
             }
-            self.self_checks.push(at);
+            if self.catching {
+                self.catchable(at, result);
+            } else {
+                self.self_checks.push(at);
+            }
         }
         Ok(())
     }

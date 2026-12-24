@@ -10,7 +10,7 @@ import os
 
 def verify(cli):
     guide = Path(__file__).resolve().parents[2] / "docs" / "guide.md"
-    pricing, main, test = re.findall(r"```kscript(?: fragment)?\n(.*?)\n```", guide.read_text(encoding="utf-8"), re.S)
+    pricing, main, test, price = re.findall(r"```kscript(?: fragment)?\n(.*?)\n```", guide.read_text(encoding="utf-8"), re.S)
     with tempfile.TemporaryDirectory() as temp:
         home = Path(temp).resolve()
         app = home / "invoice"
@@ -35,6 +35,11 @@ def verify(cli):
         binary = app / ("invoice.exe" if os.name == "nt" else "invoice")
         run(cli, "build", "main.kscript", "--out", binary, "--locked")
         assert run(binary) == expected
+        (app / "price.kscript").write_text(price + "\n", encoding="utf-8")
+        assert run(cli, "price.kscript", "3") == "GBP37.50"
+        assert run(cli, "price.kscript", "3", "--yearly") == "GBP450.00"
+        refused = subprocess.run((cli, "price.kscript", "0"), cwd=app, capture_output=True, env=env, timeout=40)
+        assert refused.returncode == 2 and b"KS_USAGE" in refused.stdout + refused.stderr, refused
         print("Invoice guide passed on VM and standalone with empty PATH")
 
 

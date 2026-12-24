@@ -151,7 +151,8 @@ fn manifest_settings_match_the_validator() {
 }
 
 /// Names the prose uses that are not commands or flags of this build. Each
-/// is a planned command, a feature-gated tool or an example's own command.
+/// is a planned command, a feature-gated tool or an example's own command or
+/// argument.
 const PLANNED: &[&str] = &[
     "ide",
     "chrome",
@@ -169,6 +170,12 @@ const PLANNED: &[&str] = &[
     "--offline",
     "--release",
     "--compiler",
+    "--loud",
+    "--name",
+    "--seats",
+    "--style",
+    "--times",
+    "--yearly",
 ];
 
 /// Design records and the delivery plan describe what is not built yet.

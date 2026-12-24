@@ -1,6 +1,7 @@
 // Only compiler-created instructions reach this interpreter. No external bytecode loader.
 use crate::runtime::{self, LIMIT, Output, boolean};
 use crate::values::Val;
+use crate::words::{self, ANYTHING};
 
 mod cycle;
 mod integers;
@@ -38,6 +39,8 @@ pub enum Op {
     Method(usize, usize),
     Unary(usize),
     Binary(usize),
+    /// The comparison directly inside an `assert`, which reports both sides.
+    Compare(usize),
     AddInt,
     SubInt,
     MulInt,
@@ -122,6 +125,9 @@ pub struct Fault {
     pub pc: usize,
     /// Each caller's body and the instruction after its call, innermost last.
     pub callers: Vec<(usize, usize)>,
+    /// What an exception nothing caught says. The rest is then where it was
+    /// thrown, not where a handler passed it on.
+    pub message: Option<String>,
 }
 #[derive(Default)]
 pub(crate) struct Frame {
@@ -222,6 +228,7 @@ impl Program {
                 body: 0,
                 pc: 0,
                 callers: Vec::new(),
+                message: None,
             });
         }
         result.map(|()| output.end())
@@ -235,28 +242,44 @@ impl Program {
         let _memory = crate::memory::enter(false);
         let mut here = Frame::default();
         let mut frames = Vec::new();
-        let locals = vec![Val::Null; self.bodies[0].slots];
-        self.execute_with(
-            &mut here,
-            locals,
-            output,
-            &mut frames,
-            Vec::with_capacity(32),
-            #[cfg(feature = "parallel-exec")]
-            &mut Default::default(),
-            #[cfg(feature = "debug")]
-            observer,
-        )
-        .map_err(|code| Fault {
-            code: crate::memory::cause(code),
-            body: here.body,
-            pc: here.pc.saturating_sub(1),
-            callers: frames
-                .iter()
-                .map(|f| (f.body, f.pc.saturating_sub(1)))
-                .collect(),
-        })?;
-        Ok(())
+        let result = words::locals::<ANYTHING>(&self.rules, self.bodies[0].slots)
+            .and_then(|locals| {
+                self.execute_with(
+                    &mut here,
+                    locals,
+                    output,
+                    &mut frames,
+                    Vec::with_capacity(32),
+                    #[cfg(feature = "parallel-exec")]
+                    &mut Default::default(),
+                    #[cfg(feature = "debug")]
+                    observer,
+                )
+            })
+            .and_then(runtime::exit)
+            .map_err(crate::memory::cause);
+        // Also when it ends well: a caught exception does not outlive its run.
+        let thrown = runtime::uncaught(result.as_ref().err().map_or("", String::as_str));
+        result.map_err(|code| {
+            let mut fault = Fault {
+                code,
+                body: here.body,
+                pc: here.pc.saturating_sub(1),
+                callers: frames
+                    .iter()
+                    .map(|f| (f.body, f.pc.saturating_sub(1)))
+                    .collect(),
+                message: None,
+            };
+            if let Some((message, places)) = thrown
+                && let [(body, pc), callers @ ..] = places.as_slice()
+            {
+                (fault.body, fault.pc) = (*body, *pc);
+                fault.callers = callers.iter().rev().copied().collect();
+                fault.message = Some(message);
+            }
+            fault
+        })
     }
 
     /// Runs one entry of a block on a helper thread, for its reads. It stops
@@ -275,6 +298,7 @@ impl Program {
             #[cfg(feature = "debug")]
             None,
         );
+        runtime::uncaught("");
     }
 
     /// Only for a compiler-produced export entry. No execution state is reused.
@@ -287,15 +311,15 @@ impl Program {
         crate::slots::clear();
         let _memory = crate::memory::enter(false);
         let mut output = Output::held();
-        let value = self
-            .execute(
-                &mut Frame::default(),
-                args,
-                &mut output,
-                #[cfg(feature = "debug")]
-                None,
-            )
-            .map_err(crate::memory::cause)?;
+        let value = self.execute(
+            &mut Frame::default(),
+            args,
+            &mut output,
+            #[cfg(feature = "debug")]
+            None,
+        );
+        runtime::uncaught("");
+        let value = value.map_err(crate::memory::cause)?;
         if !output.text.is_empty() {
             return Err("KS_OUTPUT".into());
         }
@@ -390,6 +414,8 @@ impl Program {
             ($value:expr,$code:expr) => {{
                 let exception = $value;
                 let Some((depth, height, dest)) = guards.pop() else {
+                    #[cfg(feature = "testing")]
+                    crate::checked::threw(&exception);
                     return Err($code.into());
                 };
                 // The handler may re-enter a loop this exception interrupted.
@@ -589,7 +615,11 @@ impl Program {
                     guards.pop().ok_or("KS_STACK")?;
                     continue;
                 }
-                Raise => raise!(runtime::exception(pop!())?, "KS_THROW"),
+                Raise => {
+                    let callers = frames.iter().rev().map(|f| (f.body, f.pc - 1));
+                    let here = std::iter::once((f.body, f.pc - 1));
+                    raise!(runtime::raise(pop!(), here.chain(callers))?, "KS_THROW")
+                }
                 Method(k, n) => {
                     // A debugger may show the variable before it is stored.
                     if !observed
@@ -633,6 +663,10 @@ impl Program {
                 Binary(k) => {
                     let right = pop!();
                     pop!().binary(&strings[k], right)?
+                }
+                Compare(k) => {
+                    let right = pop!();
+                    crate::checked::compare(pop!(), &strings[k], right)?
                 }
                 Handle(k) => Val::Handle((&strings[k]).into()),
                 Refine(k, nullable, choice) => {

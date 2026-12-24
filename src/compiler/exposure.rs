@@ -92,7 +92,7 @@ fn declared<'a>(module: &'a Module, name: &str) -> Option<(&'a str, &'a [Arg], &
 }
 
 /// The library module whose block declared the record type `name`.
-pub(super) fn library(module: &Module, name: &str) -> Option<usize> {
+pub(crate) fn library(module: &Module, name: &str) -> Option<usize> {
     module.imports.get(declared(module, name)?.0).copied()
 }
 
@@ -199,7 +199,7 @@ impl Compiler<'_, '_> {
         self.project(actual, at, &seen, &skipped)?;
         let names = |n: fn(&(String, String)) -> &str| {
             let mut found: Vec<_> = skipped.values().map(n).collect();
-            found.sort_unstable();
+            found.sort();
             found.dedup();
             found.join(", ")
         };

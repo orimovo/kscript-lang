@@ -62,7 +62,7 @@ export fn total(price: money, quantity: int = 1, ship: bool = false): money {
 
 Libraries may declare data-only [type refinements](native-types.md#declare-a-native-refinement-today). Rules use literal bounds and exclusions. Their validation runs without executing library functions at compile time. The loader verifies hashes of the same bytes it parsed. It permits only local source dependencies. No registry downloads, package install scripts, FFI plugins or arbitrary Rust snippets are available in this path. Native generation uses numeric function IDs and quotes source strings as data. A library can still produce bad calculations, print data passed to it or exhaust resources. Review dependencies before trusting them.
 
-**A lockfile has to come from a trusted review.** Outside `--locked` and deploy, the CLI rewrites it when your own manifest or imports change, except that a new or widened grant (listen, service or a host right) stops with `KS_LOCK_DRIFT`, naming the grant, until you run `kscript lock` to accept it. Narrowing a grant refreshes automatically. Run flags such as `--read` still decide what a process can touch, and a changed package digest never refreshes. Another program in the folder, such as a test file, may use the lock but never writes it: each package file must match in path, digest, manifest, imports and grants, and an unlisted package stops with `KS_LOCK_DRIFT` ([rules](packages.md#a-second-program-beside-the-main-one)). Review the diff of `kscript.lock` in version control and use `--locked` in automation. It covers the loaded package sources with their digests, manifests, grants and the import edges that cross from the application into a package. Application files appear only as importers of packages, without a digest, and their imports of each other are not recorded. The resolver marks a file as the application's by where it loaded it from, never by its path, so a symlink, `..` or case variant cannot make a package file look local. The lock does not certify a publisher, cover the application body or prevent a change to both the lock and the package. Require `--locked` in automation and inspect the diff before regenerating it. Paths assume a stationary filesystem. Use separate OS isolation for untrusted workspaces.
+**A lockfile has to come from a trusted review.** Outside `--locked` and deploy, the CLI rewrites it when your own manifest or imports change, except that a new or widened grant (listen, service or a host right) stops with `KS_LOCK_DRIFT`, naming the grant, until you run `kscript lock` to accept it. Narrowing a grant refreshes automatically. Run flags such as `--read` still decide what a process can touch, and a changed package digest never refreshes. Each program of a project has its own list in the lock, and the tests have one in `kscript.dev.lock` ([rules](packages.md#one-lock-for-a-project)). A program holds only the rights of the packages on its list. A run adds a package to a list only when that package holds no right. Review the diff of `kscript.lock` in version control and use `--locked` in automation. It covers the loaded package sources with their digests, manifests, grants and the import edges that cross from the application into a package. Application files appear only as importers of packages, without a digest, and their imports of each other are not recorded. The resolver marks a file as the application's by where it loaded it from, never by its path, so a symlink, `..` or case variant cannot make a package file look local. The lock does not certify a publisher, cover the application body or prevent a change to both the lock and the package. Require `--locked` in automation and inspect the diff before regenerating it. Paths assume a stationary filesystem. Use separate OS isolation for untrusted workspaces.
 
 ### 2. Validate values at the point where they acquire meaning
 
@@ -178,6 +178,35 @@ Decided 24 December (user): `--write` never touches a file that is there, and `-
 
 Tests: [files](../tests/edit_files.rs), [host rules](../src/disk/tests.rs).
 
+#### Rights for a test run
+
+| Rule | Detail |
+| --- | --- |
+| Source | Only the command line of `kscript test`: `--read`, `--write`, `--edit`, `--read-env` and `--service`, with the checks of `kscript run`. No file of a project or package gives one |
+| Reach | Every test file and case of that run, and the [app they ask](#asking-the-app-of-a-test). An `@example` gets none |
+| Refused | A listener, `--connect`, `--exec`, `--public` and budgets are `KS_USAGE`. Production stays `KS_TEST_ENVIRONMENT` |
+| Report | `grants` in JSON names the rights. The value of a variable never appears |
+| `--temp-data` | The service program runs from a [private copy](testing.md#a-database-for-each-test-file) with a configuration that the host writes. The one beside your program is not read |
+
+Tests: [test_grants.rs](../tests/test_grants.rs).
+
+#### Asking the app of a test
+
+`kscript test` can answer a made-up HTTP request with the main program of the project. The call is `hostTestRequest(text)`. It gives a map with `head` (text) and `body` (`bytes`).
+
+| Rule | Detail |
+| --- | --- |
+| Who may call it | Only a package named `kscript/test-app`, reached from a `.test.kscript` file. From other code it is `KS_TEST_ONLY` when you check, and in another package it is an unknown call. Production builds do not contain it |
+| Right needed | None. The program gets the folders, variables and service of the test run, never more, and its packages must be in `kscript.dev.lock` |
+| Listener | None. The test and the program hold the two ends of one private connection on the loopback address |
+| Each request | One run in a fresh state, with the budget of a request to `kscript serve`. The program is compiled once for each test file |
+| A program that fails | Answers with 500, as under `kscript serve`. The report of a failed test lists each request with what it printed and where it failed |
+| No program, or one that never waits for a request | `KS_TEST_APP`. The same for the test of a library, which sees nothing else of the project around it |
+| Its service | Ends with the test file, with every copy that [reads ahead](#reading-ahead) |
+| Limits | A request of 1 MiB. A head of 64 KiB and a body of 1 MiB, else `KS_VALUE_LIMIT` |
+
+Not built: the package `kscript/test-app` itself, which belongs in kscript-libraries, and a cookie jar. Tests: [test_app.rs](../tests/test_app.rs).
+
 #### Asking a person
 
 Decided 24 December (user): a script that you run needs no flag to ask you something, as `echo` needs none. `kscript/terminal` asks through `hostAsk` and `hostAskHidden`.
@@ -219,6 +248,25 @@ The application is the entry and every file of its own package that relative imp
 A library cannot borrow these rights through a function value or block method that an application file gave it. See the [boundary tests](../tests/app_file_grants.rs).
 
 Before this rule, only the entry and listed routes files had these rights. An imported or `policies` file that was refused with `KS_GRANT` now runs with them.
+
+### Members of a bundle
+
+A [bundle](packages.md#decision-one-import-for-several-libraries) offers other libraries under one import. It moves names, never rights.
+
+| Attack | What stops it |
+| --- | --- |
+| A bundle that brings a permission | Permissions are read from the application's own `kscript.json`, on the library that uses them. A bundle has none to pass on, and `lib add` writes none |
+| A library that reaches `kscript/http` through a bundle to answer requests | The library is the caller, as with a direct import: `KS_GRANT` without its own `listen` |
+| `acme/site` that offers its own library as `html` | Allowed, and shown: `lib why`, hover, completion, `tree --why` and the lock's `exports` name the identity. `kscript/` names come only from the catalogue |
+| A bundle that offers a file or a package the application did not choose | Only packages the bundle declares as shared, at the path and pin the application wrote |
+| A bundle update that changes what a word means | The lock holds each member's identity and the digest of its files. A word that two libraries offer is an error |
+| A member that hides a name of the file | The alias is reserved, and a bare member name is never a value |
+| A member that takes the place of `bootstrap { }`, so that route files and their guards drop out | No member can have that name: `KS_REEXPORT` |
+| A changed member or bundle file | `KS_LOCK_DRIFT`. A pinned package is checked before it is read |
+| A right left behind | `lib remove` takes the declaration and its grants away together and prints them, also when the package itself is broken |
+| Many or circular bundles | The usual limits: depth 32, 256 modules, `KS_IMPORT_CYCLE` |
+
+To say what a new library needs, `lib add` compiles it alone, with nothing run and nothing written, and reads the compiler's own refusals. A refusal inside a library is shown at the line of your file that brought it in, with the JSON to add.
 
 ### Third-party host operations
 
@@ -479,9 +527,55 @@ An add-on without a body is refused where it is used, never dropped in silence. 
 
 An exposed model cannot compose an unexposed one with `with [...]`. ⚠️ An exposed model or a struct that declares the same fields itself, or derives them with `from`, still accepts an unexposed model's value and sends those fields: types are matched by shape, and the written fields are the author's decision to publish them.
 
+## Script arguments
+
+The words for a [script's `main`](language.md#script-arguments) are untrusted text. They pass the same type and refinement checks as other typed input, before any code runs.
+
+| Guard | Effect |
+| --- | --- |
+| No grant from a word | The words are taken apart from KScript's own options first. A parameter cannot have an option's name (`KS_SIGNATURE`), a script cannot read which options it was started with, and a word after `--` is never an option |
+| No option by accident | Every unknown `--name` is `KS_USAGE`, so a mistyped `--read` stops the run. `--read=dir` is refused too |
+| Never code or a path to KScript | A word is a value. The script still needs a grant to open a path it was given |
+| Limits | 10,000 words and 1 MiB together (`KS_USAGE`) |
+| No value in a message | A refusal names the parameter and what it needs, never what was typed. When `main` has a hidden parameter, an unknown name is not repeated either, nor what its type lists under `oneOf` and `not` |
+
+⚠️ **Put words you did not write after `--`.** A program that starts a script with somebody else's text must write `kscript tool.kscript --read data -- "$text"`, and the same for a built program. Before `--` such a word can be an option, so `--exec` followed by a path would be a grant.
+
+⚠️ **A hidden parameter is not secret from the computer.** Whatever is typed after a command stands in the process list, which other users and programs can read, and often in the shell's history. KScript allows such a parameter, never prints its value, and says so in the generated help. For a password or key prefer an [environment variable](#clock-and-environment) with `--read-env NAME`.
+
+## The message of an uncaught throw
+
+A `throw` that nothing catches shows its `message` to the person who started the program: in the terminal, in the JSON of `kscript FILE` and `kscript run`, in the debugger, and on standard error of a built program. [What it looks like](errors.md#uncaught-errors).
+
+| Guard | Effect |
+| --- | --- |
+| A service never tells it | `kscript serve`, `--serve` and their workers keep the code only. A visitor gets a status with an empty body, and the log has no message. A run that answers one request (`--listen` without `--serve`) tells the person who started it, not the visitor |
+| Hidden values | They are `<hidden>` in the message |
+| Only `message` | The other fields of a payload, and its `cause`, are not shown |
+| Control characters | Replaced, as are the characters that turn text around, so a message cannot move the cursor or hide text. It is one line of at most 1,000 characters |
+| Places in a built program | The program holds the file names, function names and lines of its `throw` statements and calls, relative to the project. It holds no path of the computer that built it. A program that answers requests holds none |
+
+⚠️ Do not put a secret in a message as plain text: declare it `hidden`. Regression: [`tests/script_arguments.rs`](../tests/script_arguments.rs).
+
+## Records given to a model library
+
+A verb that takes [`Self`](language.md#query-fields) gets a record the compiler checked: the model's fields and nothing else, relations removed, hidden values still covered, every rule passed. The library's code does not run for a record that fails.
+
+| Input | Guard |
+| --- | --- |
+| JSON or a `map` given whole to `add` | Extra keys are dropped and a `private` key is `KS_PRIVATE`. ⚠️ Every public field is taken, so a sender can set `role`. Name the fields, or check the data as a struct of the public ones first |
+| JSON or a `map` given to `where` or `update` (`Self.Partial`) | Refused while compiling: the sender would choose the columns |
+| Another struct's value given to `Self.Partial` | A field that is `private` or `private set` in the model is `KS_PRIVATE` while compiling, also in the file that declares it: that struct may hold data |
+| ⚠️ Fields by name, `Note->add(id: 1, balance: 3)` | Not guarded: any file can set the model's `private` and `private set` fields this way, as in 0.16.0. The record forms refuse it. Closing it breaks calls that work today, so it needs a decision |
+| `catch Type` | `err` names declared fields and types, never a value |
+| A path such as `.books.notes` | Written in the source, so input cannot choose what is loaded |
+| A change that names one side of a rule | ⚠️ Not checked against the stored row |
+
+Regressions: [`tests/model_records.rs`](../tests/model_records.rs) and [`tests/model_paths.rs`](../tests/model_paths.rs).
+
 ## Declared errors: the payload is checked at the handler
 
-`catch Name as e` for an `error Name { ... }` checks the caught failure against the declaration before it types `e`, so a map that only claims `type: "Name"` (built apart from a throw, decoded from JSON or thrown by another module with the same name) cannot give a handler a field of the wrong type. A mismatch is fatal (`KS_TYPE` or `KS_FIELD`) and no handler runs. A bare `throw` in that handler rethrows the checked copy, so undeclared keys of a forged map do not reach an outer untyped `catch`. A private error is not nameable from another module. A tagged enum in a payload is rejected unless it was constructed or decoded, and a payload never appears in a diagnostic. Do not use an error's payload as proof of identity: the `type` is only a name.
+`catch Name as e` for an `error Name { ... }` checks the caught failure against the declaration before it types `e`, so a map that only claims `type: "Name"` (built apart from a throw, decoded from JSON or thrown by another module with the same name) cannot give a handler a field of the wrong type. A mismatch is fatal (`KS_TYPE` or `KS_FIELD`) and no handler runs. A bare `throw` in that handler rethrows the checked copy, so undeclared keys of a forged map do not reach an outer untyped `catch`. A private error is not nameable from another module. A tagged enum in a payload is rejected unless it was constructed or decoded, and a payload's own fields never appear in a diagnostic. Its `message` does in [one case](#the-message-of-an-uncaught-throw). Do not use an error's payload as proof of identity: the `type` is only a name.
 
 ## HTML from `view` declarations
 

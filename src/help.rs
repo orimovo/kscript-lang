@@ -3,7 +3,8 @@ use crate::{COMMANDS, Result};
 use serde_json::json;
 const OVERVIEW: &str = r#"
 Usage
-  kscript FILE.kscript               Run a script and print its output
+  kscript FILE.kscript [WORDS]       Run a script and print its output
+  kscript FILE.kscript --help        Show the words a script takes
   kscript COMMAND [OPTIONS]          Run a command
   kscript help COMMAND               Show options and examples
 
@@ -57,8 +58,12 @@ const FOOTER: &str = "\nTry 'kscript help build' or 'kscript lib --help'.\n";
 
 macro_rules! run_usage {
     () => {
-        r#"kscript run FILE [--gc-stats] [--locked]
-  kscript FILE.kscript
+        r#"kscript run FILE [WORDS] [--gc-stats] [--locked]
+  kscript FILE.kscript [WORDS]
+
+Words for the script's main function
+  VALUE, --NAME VALUE  Fill a parameter. 'kscript FILE --help' lists them
+  --                   Every word after this is for the script
 
 Named environments (developer CLI with kscript/run)
   kscript run [--env NAME] [--list | --plan]
@@ -153,13 +158,20 @@ Example
         "lib" => {
             r#"kscript lib list [--global]
   kscript lib add PACKAGE[@VERSION] [--global]
+  kscript lib remove PACKAGE...
+  kscript lib why PACKAGE
   kscript lib get [--global] [--omit=LABEL,...]
 
   list, ls  Show project libraries or global tools without changing selection
-  add       Add a package from the installed catalogue or a local directory
+  add       Add a package from the installed catalogue or a local directory,
+            with the packages it needs. Lists the permissions they need and
+            gives none
+  remove    Take packages out of the project with their permissions
+  why       Show which libraries need a package and which offer it as a member
   get       Save the selection for the current manifest
 
 Examples
+  kscript lib add kscript/html
   kscript lib add kscript/ide
   kscript lib list --global
   kscript lib get --omit=dev,local,ci"#
@@ -220,7 +232,21 @@ Generators never install dependencies or grant permissions."#
         "make" => "kscript make app DIR\n  kscript make lib NAME DIR\n\nChoose a new directory.",
         #[cfg(feature = "testing")]
         "test" => {
-            "kscript test [FILE|DIR] [--filter NAME] [--env dev|local|ci]\n\nRun every test, or select a function by its exact name."
+            r#"kscript test [FILE|DIR] [--filter NAME] [RIGHT...] [--locked] [--env dev|local|ci]
+
+Run every test, or select a function by its exact name.
+
+Rights, for every test of this run
+  --read DIR        Read files in DIR
+  --write DIR       Create files in DIR
+  --edit DIR        Create and change files in DIR
+  --read-env NAME   Read one variable. Repeat it for more
+  --service FILE    Use the service program FILE
+  --temp-data       With fresh data for each test file, deleted afterwards
+
+Nothing in a project gives a test a right. Examples in the code get none.
+--locked stops when the lock of the tests is missing or old. Write it with
+kscript lock --tests."#
         }
         #[cfg(not(feature = "testing"))]
         "test" => {
@@ -230,7 +256,14 @@ Generators never install dependencies or grant permissions."#
             "kscript check FILE [--locked]\n\nCheck source and imports without executing the program."
         }
         "lock" => {
-            "kscript lock FILE\n\nWrite the dependency lock. Use --locked on subsequent checks."
+            r#"kscript lock [FILE] [--env dev|local|ci|prod]
+  kscript lock --tests
+
+Write the dependency lock beside kscript.json. Use --locked on later checks.
+
+Without FILE     Every program of the project
+FILE             This program only
+--tests          The tests, in the development lock only"#
         }
         "migrate" => {
             "kscript migrate FILE --dry-run\n\nList the edits that rename legacy `interface` records to `struct`, with each file's SHA-256, and the declarations that need manual review. Nothing is written."

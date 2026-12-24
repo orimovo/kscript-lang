@@ -1,6 +1,6 @@
 # Web server and pages: old KScript against native
 
-[All areas](README.md). 50 of 134 work.
+[All areas](README.md). 51 of 134 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -100,7 +100,7 @@
 | 06-094 | Put another template or component in a page | ✅ Works |  | Call the view: {Footer(2026)}. A component is a view with a content parameter Test: tests/view_html.rs |  |  |
 | 06-095 | Declare a template's inputs, required or optional | ✅ Works |  | Typed parameters with defaults; a missing one is an error in check, not when the page runs Test: tests/view_decl.rs |  |  |
 | 06-096 | A script beside a component that prepares its data | ✅ Works |  | Ordinary functions in the view's file, or let lines before the fence Test: tests/view_html.rs |  |  |
-| 06-097 | Markdown in a page | 🔨 Partly | high | {md.html(text)} from kscript/markdown | Numbered lists, pictures, task lists, strikethrough and HTML in your own files are not supported (kscript-markdown/README.md, Rendering rules). kscript/docs draws numbered lists for the guide, but only inside the library. |  |
+| 06-097 | Markdown in a page | ✅ Works |  | `md.html` in a view, with numbered lists, pictures and task lists. For HTML of your own see 12-069 Test: tests/markdown.test.kscript in kscript-libraries |  |  |
 | 06-098 | Markdown files as pages, with front matter and a layout | 🔨 Partly | medium | A front() function of five lines reads the keys, then md.html draws the rest in a layout | Each app writes the front matter reader, for flat text keys only. Values in the text are replaced by hand, and layout: does nothing. |  |
 | 06-099 | Coloured code on a page | ❌ Missing | medium | kscript/markdown marks a few KScript keywords and ignores every other language. The guide is coloured by the CLI, and kscript/docs keeps that to itself | No highlight() for KScript, HTML, JSON, CSS, SQL or shell. |  |
 | 06-100 | Send something other than the page: status, redirect or JSON | ✅ Works |  | The handler decides and returns a view, a redirect or a web.Response |  |  |
@@ -126,7 +126,7 @@
 | 06-120 | Save edits to a model through a form that lists the fields allowed | 🔨 Partly | medium | Bind the record, ->can(edit), a struct with the editable fields and Note->update, about twelve lines | Form, route, struct, policy and update are each written by hand. No CSRF check comes with it, and errors are shown as JSON. |  |
 | 06-121 | Write a component or edit form for an existing model | ❌ Missing | low | make component has no --model, --fields or --model-update | The form is typed by hand. |  |
 | 06-122 | Save a form by itself when typing pauses | 🔨 Partly | low | The same page script as 06-109 on an edit form sends it when typing pauses | No autosave option: you write the script, and the whole form is sent each time, not the changed fields. |  |
-| 06-123 | Open a page in a test and look at its HTML, text, status and address | 🔨 Partly | high | In an app written as one handle(request) function, a test asks for an address and checks status, body and location. With kscript/routes call the handler and check its answer | A routes block cannot be asked in a test, so the documented style skips paths, guards, sign-in and redirects. No text without tags, and no way to follow a link. | A test client in kscript/test that runs the routes in the same process? |
+| 06-123 | Open a page in a test and look at its HTML, text, status and address | 🔨 Partly | high | In an app written as one handle(request) function, a test asks for an address and checks status, body and location. With kscript/routes call the handler and check its answer | The host can ask a routes block in a test (14-023), but the package for it is not in kscript-libraries yet. No text without tags, and no way to follow a link |  |
 | 06-124 | Act on a page in a test: fill, press, click, change, submit, and read an element's classes | 🔨 Partly | medium | A test can post a form's fields to an app written as one handle(request) function (06-061), or run a component's action with a request made by hand (07-015) | The page is not opened: no element can be found, filled, clicked or read, and a wrong field name in the form goes unseen. Not possible with a routes block. |  |
 | 06-125 | Keep values for a visitor between requests (basket, last search, step of a form) | 🔨 Partly | high | A random id in your own cookie and values in kscript/shared, about fifteen lines | No session object. The app makes the cookie, checks it, names the keys, turns values to text and decides expiry. kscript/auth sessions hold only the signed-in user. | Session values in kscript/auth, or a kscript/session library? Same question as 08-046 |
 | 06-126 | A message shown once after a redirect | ✅ Works |  | routes.redirect(name)->asResponse()->addCookie({name: "flash", …}), and the next page shows it and deletes it with maxAge: 0 |  |  |

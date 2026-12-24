@@ -254,6 +254,15 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 | Discard `.eh_frame` in musl release builds ([build.rs](../build.rs)) | −191,736 | Release builds abort on panic, so nothing unwinds. Debug information in the prebuilt standard library makes LLVM emit a table for every function anyway | Machine code unchanged. A panic prints the same message, location and (already empty) backtrace |
 | Build maps with `ordered` ([values.rs](../src/values.rs)) instead of `collect` | −105,504 | `collect` into a `BTreeMap` sorts first, and every item type and iterator got its own copy of the sort, about 4 KB each | Heap counts equal on all 11 gated workloads, VM geomean 0.98, instruction counts within 1.35%. `pluck` allocates 10.5% less |
 
+24 December, base `af8ce2db`, for [library bundles](packages.md#decision-one-import-for-several-libraries). The loader grew and the total did not: 2,721,608 to 2,720,616 bytes.
+
+| Change | Why it was there |
+| --- | --- |
+| One set built by insertion (`distinct` in [values.rs](../src/values.rs)) instead of `collect` | `collect` into a `BTreeSet` sorts first, and each item type had its own copy of the sort, about 6 KB |
+| `intersect` and `difference` mark the values both lists hold in the map they already have | They built a second set. 3,000 texts, 20 rounds with `unique`: 26.2 to 24.5 ms at best |
+| One sort for lists of JSON values (`sort_values` in [modules.rs](../src/modules.rs)) | Each list had its own copy |
+| The symbols of a [packed image](../src/pack_codec.rs) ordered by one pass for each code length | A general sort with its own copy |
+
 23 December: glibc release builds discard `.eh_frame` too, unless they carry debug information (the `profile` job, or `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only` for a profiler). Linux arm64 production CLI with the [memory budget](security.md#memory-budget): 2,626,376 to 2,495,288 bytes.
 
 The runtime that built programs carry follows the same rule since 23 December. It also has the few functions it needs of `libgcc_s` instead of loading it, and decodes the program into lists of their exact size. The peak of the web starter fell from 2,984 to 2,824 KiB on Linux arm64 with glibc. A static `libm` is no option on x86-64: it needs private symbols of glibc.
@@ -269,6 +278,16 @@ nm -u "$(rustc --print target-libdir --target x86_64-unknown-linux-musl)"/libstd
 ⚠️ Do not share one `--target-dir` between two worktrees when you compare sizes. Cargo takes the other tree's `kscript-meter` for current.
 
 Use `ordered` for a new map from an iterator of pairs. Both keep the last value of a repeated key.
+
+24 December, base `91cddc70`. Each row is a local musl build with `rust-lld` of that change alone.
+
+| Change | Bytes | Why it was there | Evidence |
+| --- | ---: | --- | --- |
+| Pack the error registry ([codes.tsv](../src/codes.tsv)) as the runtime sources already are | −25,920 | 43 KB of plain text. It is unpacked once, when an error is reported or `kscript explain` runs | `the_packed_registry_is_the_file` |
+| One copy of a sort for each item type | −24,608 | Every type, comparison and kind of sort (stable or not) adds about 5 KB. `collect` into a `BTreeSet` sorts too. The decoder of packed sources counts lengths and needs no sort | Same order: text, numbers and places have no equal items that differ |
+| Pack `standalone.in` and `vm/cycle.rs` with the other runtime sources | −7,840 | They were added as plain text | `standalone_runtime_sources_match_the_stripped_files` |
+
+[Script arguments, exit codes and uncaught messages](language.md#script-arguments) use about 52,000 of these bytes. On main at `2d5735e5` the CLI goes from 2,992,152 to 2,985,784. Sort `serde_json` values with `crate::sort`, and use `sort` rather than `sort_unstable` for text and `usize`.
 
 | Not adopted | Bytes | Reason |
 | --- | ---: | --- |
@@ -366,6 +385,32 @@ An app that imports a library but calls one function:
 | 400 unused, before → after | 1,039,296 → 793,056 | 2,179,072 → 1,867,776 |
 
 The pass keeps bodies reachable from the entry through calls, function values and method tables, with their argument layouts. Native builds use the same walk but keep every function's original number, so failures name the same place. The issues application for x64 musl went 2,235,784 → 2,208,648 bytes (−1.2%) and built 4.3% faster. Strings and rules of unused code stay.
+
+### What a native program leaves out
+
+24 December, base `729430ce`. Bytes of the programs that `tools/performance.py` builds, as local x64 musl builds with `rust-lld`. On GitHub the last two columns are 8 bytes lower for each program. The limit stays 1,100,000.
+
+| Program | main | With script arguments | Now |
+| --- | ---: | ---: | ---: |
+| startup | 603,408 | 1,091,760 | 624,240 |
+| blocks | 626,064 | 1,094,800 | 646,832 |
+| imported | 990,288 | 1,104,208 | 726,576 |
+| interpolate | 624,112 | 1,106,704 | 644,688 |
+| aliases | 998,800 | 1,113,840 | 764,496 |
+| types | 1,061,744 | 1,123,216 | 886,096 |
+
+Reading the words after a program's name pulled the whole type system into every program. On main, one comparison did the same. What brought it in, measured in this order on `types`:
+
+| Change | Bytes | Why it was there |
+| --- | ---: | --- |
+| The compiler writes what `main` takes (`WANTS`) and whether anything throws (`THROWS`) into the program. Both are constants, so the linker drops the rest | −19,360 | A program without parameters carried the parser of every type |
+| Generated code calls the part of an operator that it needs: `equality`, `order`, `member` or `arithmetic` | −6,944 | `binary` holds them all, and `in` calls every method of every type |
+| The checks of a rule call `equality` and `order` | −198,016 | The same. A rule has no other operators |
+| A rule without fields starts with an empty map | −12,800 | Code that fills a map |
+
+A program that takes no arguments still refuses every word. It has a small refusal of its own for that. A program with parameters also knows the capital letters of every alphabet, 17,376 bytes, so `--ИМЯ` is told of `--имя`. Heap calls and bytes of the 11 gated workloads are equal to main. Times against main: 1.00 in the VM and 0.99 for built programs, the geometric mean of the medians of 12 paired rounds on a busy Mac.
+
+In code that a built program carries, call the narrow part when the operator is known, not `Val::binary`. For a map that you made, read `fields.get(..)`, not `Val::field`.
 
 ### Embedded runtime sources
 

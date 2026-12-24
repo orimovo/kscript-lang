@@ -20,6 +20,10 @@ mod tools_registry;
 use tools_registry::CHROME;
 pub(crate) use tools_registry::{available, discovery, registrations};
 
+#[path = "install.rs"]
+mod install;
+pub(crate) use install::{remove, why};
+
 const IDE: &str = "kscript/ide";
 use crate::catalogue::Catalogue;
 
@@ -78,226 +82,25 @@ fn store(path: &Path, bytes: &[u8]) -> Result<()> {
         .map_err(|_| error("KS_WRITE", "Cannot save package"))
 }
 
-/// The files and folders one command has made. Dropped before `keep`, it
-/// removes those and nothing else: a folder only when it is empty.
-#[derive(Default)]
-struct Made(Vec<PathBuf>);
-
-impl Made {
-    fn dir(&mut self, parent: &Path, name: &str) -> Result<PathBuf> {
-        let new = matches!(parent.join(name).symlink_metadata(),
-            Err(e) if e.kind() == ErrorKind::NotFound);
-        let path = dir(parent, name)?;
-        if new {
-            self.0.push(path.clone());
-        }
-        Ok(path)
-    }
-    fn store(&mut self, path: PathBuf, bytes: &[u8]) -> Result<()> {
-        // `store` creates the file, so a failure after that leaves ours.
-        let new = matches!(path.symlink_metadata(),
-            Err(e) if e.kind() == ErrorKind::NotFound);
-        let saved = store(&path, bytes);
-        if new {
-            self.0.push(path);
-        }
-        saved
-    }
-    /// Follows a folder of ours to its new name.
-    fn rename(&mut self, from: &Path, to: &Path) -> Result<()> {
-        fs::rename(from, to).map_err(|_| denied())?;
-        for path in &mut self.0 {
-            if let Ok(rest) = path.strip_prefix(from) {
-                // Joining an empty path would add a slash.
-                *path = to.components().chain(rest.components()).collect();
-            }
-        }
-        Ok(())
-    }
-    fn keep(mut self) {
-        self.0.clear();
-    }
-}
-
-impl Drop for Made {
-    fn drop(&mut self) {
-        for path in self.0.iter().rev() {
-            // One of the two applies. Neither follows a link.
-            if fs::remove_file(path).is_err() {
-                let _ = fs::remove_dir(path);
-            }
-        }
-    }
-}
-
-/// Names the shared packages a failed add needs and the project lacks. The
-/// file at fault went with the package, so the reply points at no source.
-fn explain_missing(e: Value, app: &Package, name: &str, manifest: Option<&str>) -> Value {
-    let manifest: Value = manifest
-        .and_then(|text| serde_json::from_str(text).ok())
-        .unwrap_or_default();
-    let missing: Vec<_> = manifest["dependencies"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter(|(id, dep)| dep["shared"] == true && !app.dependencies.contains_key(*id))
-        .map(|(id, _)| id.as_str())
-        .collect();
-    if e["code"] != "KS_IMPORT" || missing.is_empty() {
-        return e;
-    }
-    let mut e = error(
-        "KS_IMPORT",
-        "The package uses one this project does not have",
-    );
-    // `add` takes a prerelease only when asked for one.
-    let libraries = Catalogue::load().ok();
-    let preview = |id: &str| {
-        let (manifest, _) = libraries.as_ref()?.package(id).ok()?;
-        let manifest: Value = serde_json::from_str(manifest).ok()?;
-        permitted(manifest["version"].as_str()?, "preview").ok()
-    };
-    let adds: Vec<_> = missing
-        .iter()
-        .map(|id| match preview(id) {
-            Some(true) => format!("kscript lib add {id}@preview"),
-            _ => format!("kscript lib add {id}"),
-        })
-        .collect();
-    e["help"] = json!(format!(
-        "{name} uses {}. Run {}, then add {name} again.",
-        missing.join(", "),
-        adds.join(" and ")
-    ));
-    e["missing"] = json!(missing);
-    e
-}
-
-// Copy the reviewed package without fetching a repository or running any hook.
-// Existing files and existing dependency declarations are never overwritten.
-struct SourcePackage<'a> {
-    manifest: &'a str,
-    source: &'a str,
-    parts: &'a [String],
-}
-
-fn dependency(
-    root: &Path,
-    name: &str,
-    tool_version: &str,
-    files: Option<SourcePackage<'_>>,
-) -> Result<()> {
+/// Declares a tool that ships with the compiler. The user may keep custom
+/// labels on an existing declaration.
+fn tool(root: &Path, name: &str, version: &str) -> Result<()> {
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;
     let omit: Vec<_> = app.selection(false)?.into_iter().collect();
-    let path = root.join(MANIFEST);
-    let mut data = if app.manifest.is_some() {
-        serde_json::from_str(&read(&path, &mut 65536)?).map_err(|_| manifest_error())?
-    } else {
-        json!({"schemaVersion":1})
-    };
-    let slug = name.replace('/', "-");
-    let relative = format!("libraries/{slug}");
-    let mismatch = || {
-        error(
-            "KS_PACKAGE_CONFLICT",
-            "Review the existing dependency or local package before changing versions",
-        )
-    };
-    let existing = app.dependencies.get(name);
-    if existing.is_some_and(|dep| dep.path.as_ref() != files.as_ref().map(|_| &relative)) {
-        return Err(mismatch());
+    match app.dependencies.get(name) {
+        Some(dep) if dep.path.is_some() => Err(install::conflict(name, install::CHANGED)),
+        Some(_) => lib_get(root, &omit).map(|_| ()),
+        None => {
+            let labels: &[&str] = if name == FMT {
+                &FMT_LABELS
+            } else {
+                &DEV_LABELS
+            };
+            let mut data = install::manifest(root, &app)?;
+            data["dependencies"][name] = json!({"version": version, "labels": labels});
+            install::publish(root, &data, &omit)
+        }
     }
-    let mut made = Made::default();
-    let text = files.as_ref().map(|files| files.manifest);
-    let declaration = if let Some(SourcePackage {
-        manifest,
-        source,
-        parts,
-    }) = files
-    {
-        let version: Value = serde_json::from_str(manifest).map_err(|_| manifest_error())?;
-        let names = part_names(&version)?;
-        if names.len() != parts.len() {
-            return Err(manifest_error());
-        }
-        let libs = made.dir(root, "libraries")?;
-        let package = libs.join(&slug);
-        if package.try_exists().map_err(|_| denied())? {
-            if !regular(&package)?.is_dir()
-                || !regular(&package.join("src"))?.is_dir()
-                || read(&package.join(MANIFEST), &mut 65536)? != manifest
-                || read(&package.join("src/index.kscript"), &mut (4 * 1024 * 1024))? != source
-            {
-                return Err(mismatch());
-            }
-            for (name, part) in names.iter().zip(parts) {
-                if read(&package.join(name), &mut (4 * 1024 * 1024))? != *part {
-                    return Err(mismatch());
-                }
-            }
-        } else {
-            let stage = made.dir(&libs, &format!(".add-{}", std::process::id()))?;
-            let temp = stage.join(&slug);
-            fs::create_dir(&temp).map_err(|_| denied())?;
-            made.0.push(temp.clone());
-            made.store(temp.join(MANIFEST), manifest.as_bytes())?;
-            let src = made.dir(&temp, "src")?;
-            made.store(src.join("index.kscript"), source.as_bytes())?;
-            for (name, part) in names.iter().zip(parts) {
-                made.store(temp.join(name), part.as_bytes())?;
-            }
-            made.rename(&temp, &package)?;
-            let _ = fs::remove_dir(&stage);
-        }
-        let mut dep = json!({"path":relative,"pin":{"version":version["version"],"sourceSha256":package_digest(source,parts),"manifestSha256":digest(manifest)}});
-        if name == "kscript/providers" {
-            dep["labels"] = json!(["dev", "ci", "providers"]);
-        } else if name == "kscript/test" || version["commands"].is_object() {
-            dep["labels"] = json!(["dev", "local", "ci"]);
-        }
-        dep
-    } else {
-        // Versioned tool declarations select an already installed service.
-        // The user may keep custom labels on an existing declaration.
-        json!({"version":tool_version, "labels":if name==FMT { FMT_LABELS } else { DEV_LABELS }})
-    };
-    // Whether the manifest wants exactly this version and these bytes.
-    let listed =
-        existing.is_some_and(|dep| dep.pin.is_none() || dep.pin.as_ref() == declaration.get("pin"));
-    if existing.is_none() {
-        data["dependencies"][name] = declaration;
-
-        let next = serde_json::to_string_pretty(&data).unwrap() + "\n";
-        if next.len() > 65536 {
-            return Err(manifest_error());
-        }
-        let mut check = Package::load(root.to_owned(), None, PathBuf::new())?;
-        check.dependencies.clear();
-        check.dependency_roots.clear();
-        check.validate(&next, None)?;
-        let old = if app.manifest.is_some() {
-            Some(read(&path, &mut 65536)?)
-        } else {
-            None
-        };
-        commit_lock(&path, &next)?;
-        if let Err(e) = lib_get(root, &omit) {
-            match old {
-                Some(previous) => commit_lock(&path, &previous)?,
-                None => fs::remove_file(path).map_err(|_| denied())?,
-            }
-            return Err(explain_missing(e, &app, name, text));
-        }
-    } else {
-        // The manifest lists this copy already. A project that lost several
-        // folders gets them back one add at a time.
-        if listed {
-            made.0.clear();
-        }
-        lib_get(root, &omit).map_err(|e| explain_missing(e, &app, name, text))?;
-    }
-    made.keep();
-    Ok(())
 }
 
 pub(crate) fn add(spec: &str, global: bool) -> Result<Value> {
@@ -334,56 +137,51 @@ pub(crate) fn add(spec: &str, global: bool) -> Result<Value> {
         } else {
             PathBuf::from(".")
         };
-        dependency(&root, name, version, None)?;
+        tool(&root, name, version)?;
         return Ok(json!({"package":name, "version":version}));
     }
-    let (manifest, source, local);
-    let mut parts = Vec::new();
-    if name.starts_with("kscript/") {
-        let libraries = Catalogue::load()?;
-        let (m, s) = libraries.package(name).map_err(|_| unavailable())?;
-        let info: Value = serde_json::from_str(m).map_err(|_| manifest_error())?;
-        for part in part_names(&info)? {
-            parts.push(
-                libraries
-                    .file(&format!("{}/{}", name.replace('/', "-"), part))?
-                    .to_owned(),
-            );
-        }
-        manifest = m.to_owned();
-        source = s.to_owned();
-        local = false;
+    let libraries;
+    let release = if name.starts_with("kscript/") {
+        let catalogue = Catalogue::load()?;
+        let release = install::Release::read(&catalogue, name).map_err(|_| unavailable())?;
+        libraries = Some(catalogue);
+        release
     } else if spec.starts_with("./") || Path::new(spec).is_absolute() {
         let path = Path::new(spec);
         if !regular(path)?.is_dir() {
             return Err(denied());
         }
-        manifest = read(&path.join(MANIFEST), &mut 65536)?;
-        let data: Value = serde_json::from_str(&manifest).map_err(|_| manifest_error())?;
-        let id = data["name"].as_str().ok_or_else(manifest_error)?;
+        let manifest = read(&path.join(MANIFEST), &mut 65536)?;
+        let info: Value = serde_json::from_str(&manifest).map_err(|_| manifest_error())?;
+        let id = info["name"].as_str().ok_or_else(manifest_error)?.to_owned();
         if id.starts_with("kscript/") {
             return Err(denied());
         }
-        let pkg = Package::load(path.to_owned(), Some(id), PathBuf::new())?;
+        let pkg = Package::load(path.to_owned(), Some(&id), PathBuf::new())?;
         if !pkg.dependencies.is_empty() {
             return Err(manifest_error());
         }
-        source = read(&pkg.entry, &mut (256 * 1024))?;
-        local = true;
+        libraries = None;
+        install::Release {
+            source: read(&pkg.entry, &mut (256 * 1024))?,
+            id,
+            info,
+            manifest,
+            parts: vec![],
+        }
     } else {
         return Err(unavailable());
-    }
-    let data: Value = serde_json::from_str(&manifest).map_err(|_| manifest_error())?;
+    };
+    let local = libraries.is_none();
+    let data = release.info.clone();
     let id = data["name"].as_str().ok_or_else(manifest_error)?;
     let ver = data["version"].as_str().ok_or_else(manifest_error)?;
     if !local && !permitted(ver, selector)? {
         return Err(unavailable());
     }
     // Report an unmet compiler range before writing a manifest or lock.
-    if let Some(range) = data.get("kscript") {
-        crate::modules::compiler_meets(range.as_str().ok_or_else(manifest_error)?)?;
-    }
-    let mut installed = json!({"package":id,"version":ver,"sourceSha256":package_digest(&source,&parts),"manifestSha256":digest(&manifest)});
+    release.compiler()?;
+    let mut installed = json!({"package":id,"version":ver,"sourceSha256":package_digest(&release.source,&release.parts),"manifestSha256":digest(&release.manifest)});
     if let Some(entries) = data["commands"].as_object()
         && entries.values().any(Value::is_object)
     {
@@ -396,16 +194,10 @@ pub(crate) fn add(spec: &str, global: bool) -> Result<Value> {
             return Err(manifest_error());
         }
         installed["commands"] = json!(entries.keys().collect::<Vec<_>>());
-        dependency(
-            Path::new("."),
-            id,
-            TOOL_VERSION,
-            Some(SourcePackage {
-                manifest: &manifest,
-                source: &source,
-                parts: &parts,
-            }),
-        )?;
+        merge(
+            &mut installed,
+            install::install(Path::new("."), release, libraries.as_ref())?,
+        );
     } else if id == CHROME || local || data["commands"].is_object() {
         let (command, export) = if id == CHROME {
             // The published 0.1.0 package predates the command declaration.
@@ -420,29 +212,29 @@ pub(crate) fn add(spec: &str, global: bool) -> Result<Value> {
             if (!valid(command) && command != "fmt") || (command == "ide" && id != IDE) {
                 return Err(manifest_error());
             }
-            Handler::compile(&source, export).map_err(|code| crate::failure(&code))?;
+            Handler::compile(&release.source, export).map_err(|code| crate::failure(&code))?;
             (command.as_str(), export)
         };
         installed["command"] = json!(command);
         installed["export"] = json!(export);
         let mut snapshot = installed.clone();
-        snapshot["source"] = json!(source);
+        snapshot["source"] = json!(release.source);
         tools_registry::save(snapshot, global || matches!(id, IDE | CHROME))?;
     } else if global {
         return Err(crate::usage());
     } else {
-        dependency(
-            Path::new("."),
-            id,
-            TOOL_VERSION,
-            Some(SourcePackage {
-                manifest: &manifest,
-                source: &source,
-                parts: &parts,
-            }),
-        )?;
+        merge(
+            &mut installed,
+            install::install(Path::new("."), release, libraries.as_ref())?,
+        );
     }
     Ok(installed)
+}
+
+fn merge(into: &mut Value, more: Value) {
+    if let (Some(into), Value::Object(more)) = (into.as_object_mut(), more) {
+        into.extend(more);
+    }
 }
 
 pub(crate) fn ensure_formatter() -> Result<()> {

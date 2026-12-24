@@ -280,8 +280,11 @@ fn adding_a_library_again_refuses_a_changed_part() {
     let data = json!({"schemaVersion":1,"fixture":true,"files":files});
     fs::write(&catalogue, data.to_string()).unwrap();
     let add = || project.run(&catalogue, &["lib", "add", "kscript/parts"]);
-    let first = add().unwrap();
-    assert_eq!(add().unwrap(), first);
+    // The second time it is there already, with the same pins.
+    let (first, again) = (add().unwrap(), add().unwrap());
+    for key in ["package", "version", "sourceSha256", "manifestSha256"] {
+        assert!(first[key].is_string() && again[key] == first[key], "{key}");
+    }
     let manifest = project.read("kscript.json");
     for part in ["first", "second"] {
         let file = format!("libraries/kscript-parts/src/{part}.kscript");

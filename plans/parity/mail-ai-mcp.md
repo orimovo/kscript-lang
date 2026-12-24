@@ -1,6 +1,6 @@
 # Mail, AI and MCP: old KScript against native
 
-[All areas](README.md). 19 of 56 work.
+[All areas](README.md). 20 of 56 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -19,7 +19,7 @@
 | 11-013 | kscript make mail writes a template to start from | 🔨 Partly | low | kscript make mail welcome writes views/mail/welcome.kscript with a typed render function (src/make/templates.rs:111) | Plain text only, fixed example fields: no --vars or --subject, no HTML, no hint how to send it |  |
 | 11-014 | Pass a user instead of an address | ✅ Works |  | user.email, checked as an email |  |  |
 | 11-015 | Clear errors: bad address, no subject, no body, server refused | ✅ Works |  | A bad address is caught where text becomes an email value (catch =>), a blank subject or body is MailError, and a refused send is a Delivery with accepted, status and code. A bad address passed straight to compose is KS_EMAIL and ends the script Test: kscript-libraries/tests/mail.py |  |  |
-| 11-016 | Send in the background: put mail on a queue, a worker sends it and tries again | 🔨 Partly | high | note->payload() on kscript/queue, then mail.restore(...)->send(key) in a worker script (kscript-mail/README.md, Queue a message) | Your own loop instead of one word. A typed job cannot send mail with a key (next row), so its retries and dead-letter settings are not available |  |
+| 11-016 | Send in the background: put mail on a queue, a worker sends it and tries again | ✅ Works |  | `queue.send(note->prepare(Outbox, key: ...))` stores the mail. A worker sends it with `mail.sendQueued`, tries again and keeps the reason Test: tests/mail-queue.test.kscript in kscript-libraries, with a local receiver |  |  |
 | 11-017 | A job handler that sends mail with the key from the environment or a file | ❌ Missing | medium | KS_GRANT: the call passes through kscript/job, which has no such right, and kscript.json refuses host rights for kscript/\* packages (src/modules.rs:896). A key read outside the handler is KS_NAME inside it. docs/mail.md on main says to use a plain queue loop. kscript/shared could carry the key, but its guide says to keep secrets out | A typed job cannot be used for mail or any other API with a key. Same gap as 10-048 | Same question as 10-048 |
 | 11-018 | Queue a normal HTML email of more than a few thousand characters | ✅ Works |  | queue.enqueue(name, note->toJson()), then let note: mail.Message = job.payload->parseJson(): checked types, up to 64 KiB. The documented note->payload() stops at 8,192 characters and does not say why |  |  |
 | 11-019 | Fake mailbox: what was sent, to one address, queued, counts, has it been sent, start again | ✅ Works |  | mail.fake(), ->record, ->hasSent, and the lists .sent and .queued with ->filter, ->count(fn) and .length (kscript-mail/src/index.kscript:36). Letter case before the @ counts, as everywhere (09-009) Test: kscript-libraries/tests/mail-blocks.test.kscript |  |  |
