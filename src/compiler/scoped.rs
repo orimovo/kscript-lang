@@ -1096,12 +1096,16 @@ impl Compiler<'_, '_> {
         if child.name == crate::syntax::APP_MODULE
             && let Some(E::Int(module)) = child.args.first().map(|a| &a.value.kind)
         {
-            let saved = std::mem::replace(&mut self.module, *module as usize);
-            for nested in child.children.iter().flatten() {
-                self.block_child(c, nested)?;
-            }
+            let module = *module as usize;
+            let saved = std::mem::replace(&mut self.module, module);
+            let mut nested = child.children.iter().flatten();
+            let done = nested.try_for_each(|nested| self.block_child(c, nested));
             self.module = saved;
-            return Ok(());
+            // What is wrong is in the routes file, not in the listing.
+            return done.map_err(|e| match e["file"].is_null() {
+                true => super::in_module(&self.cx.modules[module], e),
+                false => e,
+            });
         }
         self.at = (child.start, child.end);
         let member = (child.start, child.start + child.name.len());
@@ -2957,7 +2961,7 @@ impl Compiler<'_, '_> {
                 return Err(err("KS_TYPE", self.at, "Expected a text type"));
             }
             let model = match model {
-                Some((module, _)) => Some(self.model_binder(module, base, target)?),
+                Some((module, _)) => Some(self.model_binder(module, owner, base, target)?),
                 None => None,
             };
             // A record an earlier guard bound for this leaf answers again,
@@ -3047,57 +3051,69 @@ impl Compiler<'_, '_> {
         Ok(())
     }
 
-    /// The expression that names a model's value where a handler is bound:
-    /// `Book` in the declaring module or `models.Book()` through an import of
-    /// it. The model library must export `bind(self, key: string): Self?`.
-    fn model_binder(&self, module: usize, record: &str, target: &Expr) -> Result<Expr> {
-        let id = rule_id(record).unwrap();
-        let name = self.cx.declarations[id].name.clone();
+    /// The expression that names a model's value where a handler is bound, and
+    /// the module that reads it: `Book` in the declaring module or
+    /// `models.Book()` through an import of it. That is the file of the block
+    /// or the file of the handler, `owner`, which already names the model. It
+    /// must import the model's library, with `bind(self, key: string): Self?`.
+    fn model_binder(
+        &self,
+        module: usize,
+        owner: usize,
+        record: &str,
+        target: &Expr,
+    ) -> Result<(usize, Expr)> {
+        let name = &self.cx.declarations[rule_id(record).unwrap()].name;
         let at = (target.start, target.end);
         let node = |kind| Expr {
             kind,
             start: at.0,
             end: at.1,
         };
-        let binds = self.cx.modules[self.module].imports.values().any(|&o| {
-            self.cx.names[o].get("bind").is_some_and(|&f| {
-                let f = self.cx.functions[f - 1].1;
-                f.export && f.params.first().is_some_and(|p| p.name == "self")
+        let binds = |from: usize| {
+            self.cx.modules[from].imports.values().any(|&o| {
+                self.cx.names[o].get("bind").is_some_and(|&f| {
+                    let f = self.cx.functions[f - 1].1;
+                    f.export && f.params.first().is_some_and(|p| p.name == "self")
+                })
             })
-        });
-        if !binds {
-            return Err(err(
-                "KS_TYPE",
-                at,
-                "Import the model's library, which must export bind(self, key: string): Self?",
-            ));
-        }
-        if module == self.module {
-            return Ok(node(E::Name(name)));
-        }
-        let alias = self.cx.modules[self.module]
-            .imports
-            .iter()
-            .find(|(_, o)| **o == module)
-            .map(|(a, _)| a.clone())
-            .filter(|_| {
-                self.cx.names[module]
-                    .get(name.as_str())
-                    .is_some_and(|&f| self.cx.functions[f - 1].1.export)
-            })
-            .ok_or_else(|| err("KS_TYPE", at, "Import the module that exports this model"))?;
-        let factory = node(E::Property(
-            Box::new(node(E::Name(alias))),
-            name,
-            false,
-            at.0,
-        ));
-        Ok(node(E::Call(Box::new(factory), vec![])))
+        };
+        let named = |from: usize| {
+            if module == from {
+                return Some(node(E::Name(name.clone())));
+            }
+            let mut imports = self.cx.modules[from].imports.iter();
+            let (alias, _) = imports.find(|(_, o)| **o == module)?;
+            let &f = self.cx.names[module].get(name.as_str())?;
+            let alias = Box::new(node(E::Name(alias.clone())));
+            let factory = Box::new(node(E::Property(alias, name.clone(), false, at.0)));
+            self.cx.functions[f - 1]
+                .1
+                .export
+                .then(|| node(E::Call(factory, vec![])))
+        };
+        let from = if binds(self.module) && named(self.module).is_some() {
+            self.module
+        } else {
+            owner
+        };
+        let text = match named(from) {
+            Some(model) if binds(from) => return Ok((from, model)),
+            None if binds(from) => "Import the module that exports this model",
+            _ => "Import the model's library, which must export bind(self, key: string): Self?",
+        };
+        Err(err("KS_TYPE", at, text))
     }
 
     /// With the key text on the stack, leave `Model->bind(key)`: the record,
     /// or `null` when nothing matches, which rejects like invalid text.
-    fn bind_model(&mut self, model: &Expr, param: &str, record: &str, target: &Expr) -> Result<()> {
+    fn bind_model(
+        &mut self,
+        (from, model): &(usize, Expr),
+        param: &str,
+        record: &str,
+        target: &Expr,
+    ) -> Result<()> {
         let at = (target.start, target.end);
         let hidden = format!("#{param}:key");
         let slot = self.declare(&hidden, "string".into(), false)?;
@@ -3111,7 +3127,7 @@ impl Compiler<'_, '_> {
             label: None,
             start: at.0,
             end: at.1,
-            value: node(E::Name(hidden)),
+            value: node(E::Name(hidden.clone())),
         };
         let call = node(E::Method(
             Box::new(model.clone()),
@@ -3119,7 +3135,19 @@ impl Compiler<'_, '_> {
             vec![key],
             at.0,
         ));
-        let actual = self.expr(&call)?;
+        let actual = if *from == self.module {
+            self.expr(&call)?
+        } else {
+            // The handler's file reads it, so a local of the block's file
+            // never stands in for the model.
+            let scope = HashMap::from([(hidden.clone(), self.find(&hidden)?)]);
+            let scopes = std::mem::replace(&mut self.scopes, vec![scope]);
+            let module = std::mem::replace(&mut self.module, *from);
+            let actual = self.expr(&call);
+            self.module = module;
+            self.scopes = scopes;
+            actual?
+        };
         self.at = at;
         if actual != format!("{record}?") {
             return Err(err(

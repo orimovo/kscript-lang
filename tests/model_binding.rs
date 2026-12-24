@@ -297,6 +297,17 @@ fn model_parameters_need_a_bind_hook_and_a_reachable_model() {
         "KS_TYPE",
         "views.show",
     );
+    // The handler's file names the model. Without the library it cannot bind,
+    // and a name of the block's file never stands in for the model.
+    p.put(
+        "views.kscript",
+        "import './models.kscript' as models\nexport fn show(ctx: string, book: models.Book): string => ctx",
+    );
+    p.reject(
+        "import './orm.kscript' as model\nimport './routes.kscript' as routes\nimport './views.kscript' as views\nlet Book = 1\nlet models = 2\necho routes('/a', {}) { get('/a/:book', views.show) }",
+        "KS_TYPE",
+        "views.show",
+    );
     // Guard parameters need a path-only hook, so a query value can never
     // choose what a guard authorises.
     p.put(
@@ -450,5 +461,48 @@ echo serve("/notes/:note", {note: "2"})"#;
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, format!("{expected}\n").as_bytes());
+}
+
+/// A file of routes needs no import that only its handlers use.
+const HANDLERS: &str = r#"import './orm.kscript' as model
+import './models.kscript' { Book }
+export model Note(table: "notes") {
+    id: int,
+    owner: string
+}
+export fn show(ctx: string, book: Book): string => "book " + book.owner
+export fn owns(ctx: string, book: Book): bool => book.owner == "ann"
+export fn note(ctx: string, note: Note): string => "note " + note.owner
+"#;
+
+#[test]
+fn the_file_of_the_handler_names_the_model() {
+    let p = Project::new("handler-file");
+    p.put("handlers.kscript", HANDLERS);
+    p.put(
+        "main.test.kscript",
+        r#"import './routes.kscript' as routes
+import './handlers.kscript' as handlers
+let Book = "not the model"
+let Note = "not the model"
+let model = "not the library"
+fn serve(url: string, values: map): string {
+    return routes(url, values) {
+        get("/books/:book", handlers.show)->can(handlers.owns)
+        get("/notes/:note", handlers.note)
+    }
+}
+echo serve("/books/:book", {book: "7"})
+echo serve("/books/:book", {book: "8"})
+echo serve("/books/:book", {book: "5"})
+echo serve("/notes/:note", {note: "8"})
+echo Book"#,
+    );
+    let expected = "book ann\ndenied 403\nreject book at /books/:book\nnote bob\nnot the model";
+    assert_eq!(p.ok(&["run", "main.test.kscript"])["output"], expected);
+    let exe = format!("handlers{}", std::env::consts::EXE_SUFFIX);
+    p.ok(&["build", "main.test.kscript", "--out", &exe]);
+    let output = Command::new(p.0.join(&exe)).output().unwrap();
     assert_eq!(output.stdout, format!("{expected}\n").as_bytes());
 }
