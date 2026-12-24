@@ -172,6 +172,18 @@ impl Compiler<'_, '_> {
             .function
             .ok_or_else(|| err("KS_RETURN", self.at, "Return outside a function"))?;
         let expected = f.result.as_ref().map(|t| self.own_type(t));
+        // What an action returns is data until it is merged. Its checked copy
+        // names the type, for the literals in its fields.
+        #[cfg(feature = "host")]
+        if let (Some(e), Some((record, method))) = (v, f.name.split_once(".@")) {
+            let method = method.strip_prefix("action:").unwrap_or(method);
+            let copy = format!("{record}.@check_{method}");
+            if let Some(&id) = self.cx.names[self.module].get(copy.as_str())
+                && let Some(patch) = &self.cx.functions[id - 1].1.result
+            {
+                self.literal(e, &self.own_type(patch), false)?;
+            }
+        }
         let actual = if let Some(e) = v {
             self.expr_for(e, expected.as_deref().unwrap_or("any"))?
         } else {
@@ -256,6 +268,13 @@ impl Compiler<'_, '_> {
         statement: bool,
     ) -> Result<String> {
         let boundary = expected.filter(|_| typed);
+        // Built as data and checked when it runs, so its literals are noted here.
+        if let Some(expected) = expected {
+            self.literal(input, expected, false)?;
+            if !typed {
+                self.literal(fallback, expected, false)?;
+            }
+        }
         let guard = self.emit(Op::Guard(0));
         let mut normal = match boundary {
             Some(expected) => {

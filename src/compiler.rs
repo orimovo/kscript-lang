@@ -2026,7 +2026,11 @@ fn stamp_all(cx: &Context<'_>) -> Result<Vec<Stamp>> {
         let mut sources: Vec<(usize, usize)> = vec![];
         for &t in &traits {
             let owner = cx.owner_of(t);
-            for p in ctor(owner, &cx.declarations[t].name)
+            // A struct with `requires` has no constructor. A function may have
+            // its name.
+            let trait_decl = cx.declarations[t];
+            for p in ctor(owner, &trait_decl.name)
+                .filter(|_| trait_decl.requires.is_empty())
                 .iter()
                 .flat_map(|f| &f.params)
             {
@@ -2444,7 +2448,8 @@ struct Compiler<'a, 'b> {
     // depth of inline local functions.
     facts: Facts,
     assigned: Vec<usize>,
-    // Record literals already held to their type: module, span and rule.
+    // Record literals already held to their type: module, span and rule, in
+    // order. A literal compiled for a second type keeps the last one.
     checked: std::cell::RefCell<Vec<(usize, Span, usize)>>,
     expanding: usize,
     /// The function an add-on's `next()` runs.
@@ -3542,7 +3547,7 @@ impl Compiler<'_, '_> {
                 unreachable!()
             };
             let trusted = self.own_literal(id, items, keys)?;
-            self.map(items, Some(id), None)?;
+            self.map(items, keys, Some(id), None)?;
             // Each field is checked above. Cross-field rules need the value.
             if trusted || !self.cx.program.rules[id].checks.is_empty() {
                 let checked = if trusted { self.own_rule(id) } else { id };
@@ -3592,7 +3597,7 @@ impl Compiler<'_, '_> {
         let gid = self.cx.base_of(id);
         let home = self.cx.owner_of(gid) == self.module;
         // A constructor's literal is made by the compiler, with no key spans.
-        if keys.is_empty() {
+        if keys.len() != items.len() {
             let name = &self.cx.declarations[gid].name;
             return Ok(home && self.function.is_some_and(|f| f.name == *name));
         }
@@ -3636,11 +3641,12 @@ impl Compiler<'_, '_> {
         {
             return Err(err("KS_SYNTAX", at, "Map key #tag is reserved"));
         }
-        self.map(items, None, ids)
+        self.map(items, spans, None, ids)
     }
     fn map(
         &mut self,
         items: &[(String, Expr)],
+        spans: &[Span],
         interface: Option<usize>,
         ids: Option<usize>,
     ) -> Result<()> {
@@ -3669,6 +3675,19 @@ impl Compiler<'_, '_> {
             } else {
                 let kind = ids.and_then(|id| self.cx.program.rules[id].fields.get(key).cloned());
                 self.with_ids(item, kind.as_deref().unwrap_or("any"))?;
+            }
+        }
+        // An untyped literal in a typed place is built whole, checked later.
+        // One the compiler made has fields and no key spans, and stays as it is.
+        let record = interface.or_else(|| self.record_at((self.module, self.at)));
+        if let Some(id) = record.filter(|_| items.len() == spans.len()) {
+            for (key, from, default) in self.left_out(id, &keys, interface.is_some()) {
+                let k = self.key(key);
+                self.emit(Op::String(k));
+                let kind = self.cx.program.rules[id].fields[key].clone();
+                self.default_argument(from, &kind, default)?;
+                keys.insert(key);
+                kept += 1;
             }
         }
         if let Some(id) = interface {
@@ -4901,6 +4920,15 @@ impl Compiler<'_, '_> {
                 // `list->join()` writes text, which bytes never is.
                 if name == "join" && base.ends_with("[]") && is_bytes(&base) {
                     return Err(bytes_error(span(v)));
+                }
+                // On its own line this stores a list of the same items.
+                if matches!(name.as_str(), "push" | "prepend" | "insert" | "replaceAt")
+                    && let Some(item) = item_rule(&base)
+                    && self.dropped.contains_key(&updates::node(e))
+                {
+                    for a in args {
+                        self.literal(&a.value, &format!("#{item}"), false)?;
+                    }
                 }
                 let arity = self.builtin_args(&base, name, args)?;
                 let kind = if receiver(&base) == "any" {
