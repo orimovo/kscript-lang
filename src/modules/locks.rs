@@ -272,7 +272,9 @@ impl Lock {
         let kept = |file: &Value| self.package(file).is_some_and(|name| list.contains(name));
         let files = self.files.iter();
         let files = files.filter(|(path, file)| **path == self.entry || kept(file));
-        files.map(|(p, f)| (p.clone(), f.clone())).collect()
+        let mut view = Files::new();
+        view.extend(files.map(|(p, f)| (p.clone(), f.clone())));
+        view
     }
 
     /// Drops files by their package, which is none for the application's own.
@@ -397,6 +399,8 @@ fn rights(files: &Files) -> Value {
         for (key, label) in [
             ("serviceDelegated", "service"),
             ("listenDelegated", "listen"),
+            ("writeDelegated", "write"),
+            ("editDelegated", "edit"),
         ] {
             if m[key] == true {
                 held[label] = json!(true);
@@ -488,7 +492,9 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
     }
     if !lock_exists(&path)? {
         #[cfg(feature = "host")]
-        let rights = modules.iter().any(|m| m.grants.any() || m.listen_access);
+        let rights = modules
+            .iter()
+            .any(|m| m.grants.any() || m.listen_access || m.write_access || m.edit_access);
         #[cfg(not(feature = "host"))]
         let rights = false;
         if demand == Demand::Always || demand == Demand::Rights && rights {
@@ -1009,11 +1015,15 @@ pub fn why(modules: &[Module], package: &str) -> Result<Value> {
     if let Some(grants) = manifest.get("hostDelegated") {
         detail["effectiveGrants"] = grants.clone();
     }
-    if manifest["serviceDelegated"] == true {
-        detail["serviceDelegated"] = json!(true);
-    }
-    if manifest["listenDelegated"] == true {
-        detail["listenDelegated"] = json!(true);
+    for key in [
+        "serviceDelegated",
+        "listenDelegated",
+        "writeDelegated",
+        "editDelegated",
+    ] {
+        if manifest[key] == true {
+            detail[key] = json!(true);
+        }
     }
     Ok(detail)
 }

@@ -39,6 +39,17 @@ if [ "$(uname -m)" = x86_64 ]; then
     done
 fi
 
+# A command that cannot go on says why and aborts. A release has no table to
+# walk the stack with (meter/src/lib.rs), and asking for a trace does no harm.
+for profile in prod dev; do
+    for trace in 0 1 full; do
+        code=0
+        RUST_BACKTRACE=$trace "/tmp/$profile/bin/kscript" context > /dev/full 2> said || code=$?
+        same "$code" 134
+        [ -s said ]
+    done
+done
+
 cli=/tmp/dev/bin/kscript
 needs /tmp/dev/bin/kscript-fmt
 needs /tmp/dev/bin/kscript-css

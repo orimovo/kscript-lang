@@ -1,0 +1,5 @@
+fn greeting(name: string): string => "Hello, {name}!"
+
+fn testGreetsByName() {
+    assert(greeting("Joan") == "Hello, Joan!")
+}

@@ -1,9 +1,16 @@
 //! Standalone source formatter. Use the compiler's grammar without loading modules.
+#[path = "../json.rs"]
+#[allow(dead_code)]
+mod json;
+#[path = "../maps.rs"]
+#[allow(dead_code)]
+mod maps;
 #[path = "../syntax.rs"]
 #[allow(dead_code)]
 mod syntax;
 
-use serde_json::{Value, json};
+use crate::json::json;
+use serde_json::Value;
 use std::{env, path::Path, process::ExitCode};
 
 fn formatted() -> Result<String, Value> {

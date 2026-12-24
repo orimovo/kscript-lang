@@ -1,11 +1,9 @@
 // Lower the same checked operations as the VM into ordinary Rust functions.
 // Branches target basic blocks. Program data is emitted only as quoted
 // literals, numeric IDs and compiler-owned instructions.
-use crate::{
-    values::distinct,
-    vm::{Op, Program},
-};
-use std::{collections::BTreeSet, fmt::Write};
+use crate::maps::{BTreeSet, distinct};
+use crate::vm::{Op, Program};
+use std::fmt::Write;
 mod scalar_text;
 
 pub fn emit(program: &Program) -> crate::Result<String> {
@@ -136,9 +134,19 @@ fn standalone_runtime_sources_match_the_stripped_files() {
     assert_eq!(packed.len(), 16);
 }
 
-/// The operations of disk.rs.
+/// The operations of service.rs.
 #[cfg(feature = "host")]
-const DISK: [&str; 8] = [
+const SERVICE: [&str; 5] = [
+    "hostService",
+    "hostServiceRead",
+    "hostServiceBytes",
+    "hostServiceSave",
+    "hostServiceReplace",
+];
+
+/// The operations of disk.rs, and one that writes with it.
+#[cfg(feature = "host")]
+const DISK: [&str; 9] = [
     "hostStat",
     "hostList",
     "hostCreateFolder",
@@ -147,6 +155,17 @@ const DISK: [&str; 8] = [
     "hostAppend",
     "hostMove",
     "hostDelete",
+    "hostServiceReplace",
+];
+
+/// The operations of bodies.rs.
+#[cfg(feature = "host")]
+const BODIES: [&str; 5] = [
+    "hostReceiveRaw",
+    "hostBodyParts",
+    "hostBodyBytes",
+    "hostBodySave",
+    "hostBodyAccept",
 ];
 
 /// Whether a program has this host operation at all, used or not.
@@ -314,7 +333,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub fn read(_:&str,_:&[crate::values::Val],_:std::time::Instant,_:impl FnOnce()->bool,run:impl FnOnce()->Checked<Reply>)->Checked<Reply>{run()}"#
         };
         writeln!(source, "mod ahead {{\n{ahead}\n}}").unwrap();
-        let provider = uses("hostService") || uses("hostServiceRead");
+        let provider = SERVICE.map(uses).contains(&true);
         let service = if provider {
             include_str!("service.rs")
         } else {
@@ -323,20 +342,22 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                     pub fn help(&mut self,_:usize){}
                     pub fn ready(&mut self,_:&std::path::Path,_:&[crate::values::Val],_:std::time::Instant)->bool{true}
                     pub fn call(&mut self,_:&std::path::Path,_:&crate::values::Val,_:bool,_:std::time::Instant)->Result<crate::system::Reply,&'static str>{Err("KS_GRANT")}
+                    pub fn call_bytes(&mut self,_:&std::path::Path,_:&crate::values::Val,_:&[u8],_:std::time::Instant)->Result<crate::system::Reply,&'static str>{Err("KS_GRANT")}
+                    pub fn fetch(&mut self,_:&std::path::Path,_:&crate::values::Val,_:std::time::Instant,_:&mut dyn FnMut(&[u8])->Result<(),&'static str>)->Result<(crate::system::Reply,bool),&'static str>{Err("KS_GRANT")}
                 }"#
         };
         writeln!(source, "mod service {{\n{service}\n}}").unwrap();
-        let process = if ["hostProcess", "hostService", "hostServiceRead"]
-            .map(holds)
-            .contains(&true)
-        {
+        let process = if holds("hostProcess") || SERVICE.map(holds).contains(&true) {
             include_str!("process.rs")
         } else {
             r#"pub fn grant(_: &str) -> Result<std::path::PathBuf,&'static str> {Err("KS_GRANT")}
             pub fn run(_: &std::path::Path, _: &crate::values::Val, _:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
         };
         writeln!(source, "mod process {{\n{process}\n}}").unwrap();
-        let files = if uses("hostFileInfo") || uses("hostSendFile") {
+        let files = if ["hostFileInfo", "hostSendFile", "hostSendRange"]
+            .map(uses)
+            .contains(&true)
+        {
             runtime_source(include_str!("files.rs"))
         } else {
             r#"use std::{fs::File, path::Path, time::{Duration, Instant}};
@@ -348,18 +369,47 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub const STALL: Duration = Duration::from_secs(5);
             pub const MIN_RATE: u64 = 128 * 1024;
             pub fn allowance(bytes: u64) -> Duration { STALL + Duration::from_secs(bytes / MIN_RATE) }
+            pub fn part(_:&Option<std::path::PathBuf>,_:&str,_:(i64,i64),_:(i64,i64),_:Instant)->Option<Rest>{None}
             pub struct Rest;
             impl Rest {
                 pub fn new(_: File, _: ()) -> Self { Rest }
                 pub fn left(&self) -> u64 { 0 }
+                pub fn steady(&self) -> bool { false }
+                pub fn allowance(&self, _: u64) -> Duration { STALL }
                 pub fn next(&mut self, _: &mut Vec<u8>) -> Result<bool, &'static str> { Ok(false) }
             }"#
         };
         writeln!(source, "mod files {{\n{files}\n}}").unwrap();
+        // `hostReceiveRaw` keeps what it received for the others.
+        let bodies = if BODIES.iter().any(|name| uses(name)) {
+            runtime_source(include_str!("bodies.rs"))
+        } else {
+            r#"pub enum Spool {}
+            impl Spool { pub fn holds(&mut self, _: std::sync::Arc<()>) {} }
+            pub struct Part { pub head: String, pub size: u64, pub text: bool }
+            pub struct Body;
+            pub const LARGEST: u64 = 0;
+            pub fn nameless(_:&std::path::Path)->Result<std::fs::File,&'static str>{Err("KS_GRANT")}
+            impl From<std::rc::Rc<[u8]>> for Body { fn from(_: std::rc::Rc<[u8]>) -> Self { Body } }
+            impl From<Spool> for Body { fn from(_: Spool) -> Self { Body } }
+            impl Body {
+                pub fn waited(&self) -> bool { false }
+                pub fn parts(&mut self,_:&str)->Result<Option<&[Part]>,&'static str>{Err("KS_GRANT")}
+                pub fn bytes(&mut self,_:i64,_:i64,_:i64,_:std::time::Instant)->Result<std::rc::Rc<[u8]>,&'static str>{Err("KS_GRANT")}
+                pub fn copy(&mut self,_:i64,_:&std::fs::File,_:std::time::Instant)->Result<(),&'static str>{Err("KS_GRANT")}
+            }
+            pub struct Incoming { pub file: std::fs::File, pub size: u64, pub boundary: String, pub begun: Vec<u8> }
+            impl Incoming {
+                pub fn receive(self,_:&std::net::TcpStream)->Result<Spool,&'static str>{Err("KS_GRANT")}
+                pub fn wait(self,_:&std::net::TcpStream,_:std::time::Instant)->Result<Spool,&'static str>{Err("KS_GRANT")}
+            }"#
+        };
+        writeln!(source, "mod bodies {{\n{bodies}\n}}").unwrap();
         let disk = if DISK.iter().any(|name| uses(name)) {
             runtime_source(include_str!("disk.rs"))
         } else {
-            r#"pub fn call(_:&str,_:&[crate::values::Val],_:&crate::system::Folders,_:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_TYPE")}"#
+            r#"pub fn call(_:&str,_:&[crate::values::Val],_:&crate::system::Folders,_:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_TYPE")}
+            pub fn replace_by(_:&Option<std::path::PathBuf>,_:&str,_:std::time::Instant,_:impl FnOnce(&std::fs::File)->Result<(),&'static str>)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
         };
         writeln!(source, "mod disk {{\n{disk}\n}}").unwrap();
         let asking = if asks {
@@ -377,7 +427,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             #[derive(Clone, Default)] pub struct Sockets;
             pub struct Claim;
             pub struct Unsent { pub stream: TcpStream, pub claim: Option<Claim>, pub bytes: Vec<u8>, pub rest: Option<crate::files::Rest> }
-            pub struct Ready { pub stream: TcpStream, pub head: String, pub remainder: Vec<u8>, pub claim: Option<Claim> }
+            pub struct Ready { pub stream: TcpStream, pub head: String, pub remainder: Vec<u8>, pub claim: Option<Claim>, pub unread: bool, pub body: Option<crate::bodies::Spool> }
+            pub struct Upload { pub stream: TcpStream, pub head: String, pub claim: Option<Claim>, pub incoming: crate::bodies::Incoming }
             pub enum Next { Socket(u64, Val), Http(Ready) }
             pub fn http(head: Val) -> Val { head }
             impl Sockets {
@@ -386,6 +437,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 pub fn attach(&self, _: &TcpListener, _: bool, _: &str) -> Result<(), &'static str> { Err("KS_GRANT") }
                 pub fn attached(&self) -> bool { false }
                 pub fn reply(&self, unsent: Unsent) -> Option<Unsent> { Some(unsent) }
+                pub fn receive(&self, _: Upload) -> Result<Option<Upload>, &'static str> { Err("KS_GRANT") }
+                pub fn linger(&self, _: TcpStream) {}
                 pub fn configure(&self, _: Option<u64>, _: Option<u64>, _: Option<u64>) {}
                 pub fn release(&self, _: u64) {}
                 pub fn fail(&self, _: u64) {}
@@ -562,7 +615,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         }
         // Consider complete basic blocks only. A deadline or a jump into the
         // middle of the loop disallows reusing earlier iterations.
-        let mut periodic = std::collections::BTreeMap::new();
+        let mut periodic = crate::maps::BTreeMap::new();
         if setup.is_empty() {
             for (pc, op) in body.ops.iter().enumerate() {
                 if let Op::Jump(start) = *op

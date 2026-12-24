@@ -4,10 +4,11 @@ use super::{
     analysis::{Analysis, comment},
     offset,
 };
+use crate::json::json;
 #[cfg(feature = "fmt")]
 use crate::syntax;
 use crate::values::{MAX_BYTES, TYPES};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 pub(super) fn local_file(uri: &str) -> Option<(&str, &str)> {
     if !uri.starts_with("file:///") || uri.contains(['?', '#', '\\']) {

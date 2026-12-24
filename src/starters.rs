@@ -1,7 +1,8 @@
 //! Developer starters use the installed catalogue only. Never search the
 //! destination for templates, run hooks or invoke a shell during creation.
+use crate::json::json;
 use crate::{Result, catalogue::Catalogue, compiler, modules};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{borrow::Cow, fs, io::Write, path::Path};
 
 type Files<'a> = Vec<(String, Cow<'a, str>)>;

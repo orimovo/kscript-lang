@@ -1,8 +1,8 @@
 //! Checked at binding time. These are permissions to generate specific host
 //! operations, never paths, connections or runtime authority.
 use super::{Result, manifest_error};
+use crate::maps::BTreeSet;
 use serde_json::Value;
-use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Grants {
@@ -64,6 +64,18 @@ impl Grants {
         self.has("ask")
     }
 
+    pub(crate) fn reads(&self) -> bool {
+        self.has("read")
+    }
+
+    pub(crate) fn writes(&self) -> bool {
+        self.has("write")
+    }
+
+    pub(crate) fn edits(&self) -> bool {
+        self.has("edit")
+    }
+
     pub(crate) fn any(&self) -> bool {
         self.bits != 0 || !self.env.is_empty()
     }
@@ -90,7 +102,7 @@ impl Grants {
     /// The rights a host operation needs, all of them.
     fn rights(primitive: &str) -> &'static [&'static str] {
         match primitive {
-            "hostRead" | "hostStat" | "hostList" => &["read"],
+            "hostRead" | "hostReadBytes" | "hostStat" | "hostList" => &["read"],
             "hostWrite" | "hostCreateFolder" => &["write"],
             // What it creates is a copy of what it reads.
             "hostCopy" => &["read", "write"],
@@ -99,7 +111,9 @@ impl Grants {
             "hostExchange" | "hostRedisRead" => &["connect"],
             "hostReceive" | "hostReceiveBytes" | "hostSend" | "hostSocket" => &["listen"],
             "hostProcess" => &["exec"],
-            "hostService" | "hostServiceRead" => &["service"],
+            // `RIGHTS` asks more of who calls the last two.
+            "hostService" | "hostServiceRead" | "hostServiceBytes" | "hostServiceSave"
+            | "hostServiceReplace" => &["service"],
             "hostClock" => &["clock"],
             _ => &[],
         }

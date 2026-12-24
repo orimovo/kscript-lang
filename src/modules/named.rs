@@ -7,16 +7,16 @@ use super::{
     Module,
     members::{Members, word},
 };
+use crate::json::json;
+use crate::maps::{BTreeMap, HashMap, ordered};
 use crate::{
     Result,
     syntax::{Child, E, Expr, Function, S, Stmt},
 };
-use serde_json::json;
-use std::collections::{BTreeMap, HashMap};
 
 pub(crate) fn bind(graph: &mut [Module]) -> Result<()> {
     for id in 0..graph.len() {
-        let mut named = BTreeMap::new();
+        let mut named = HashMap::new();
         let mut targets = BTreeMap::new();
         for (index, stmt) in graph[id].stmts.iter().enumerate() {
             let S::Import { alias, names, .. } = &stmt.kind else {
@@ -43,6 +43,7 @@ pub(crate) fn bind(graph: &mut [Module]) -> Result<()> {
                 }
             }
         }
+        let named = ordered(named);
         if !named.is_empty() {
             let mut stmts = std::mem::take(&mut graph[id].stmts);
             let mut walk = Walk {

@@ -57,7 +57,7 @@ The verbs are `get`, `head`, `post`, `put`, `patch`, `delete`, `options`, `any` 
 | --- | --- | --- |
 | A name in the path, such as `id` | The path segment | 404 |
 | A scalar with a default or `?` | The query string | 422 |
-| A struct | A JSON object or URL-encoded form body | 422, or 400 for broken JSON |
+| A struct | A JSON object or a form body, with [files](#files) if the struct names any | 422, or 400 for broken JSON |
 | `http.Request` | The raw request | |
 | `auth.User` or `oidc.Account` | The signed-in person | 401 |
 
@@ -73,7 +73,7 @@ A final `:name*` segment takes the rest of the path. You can also type a path: `
 | `routes.Redirect` | 303 by default |
 | `web.Response` | What you set |
 
-Build a `web.Response` with `routes.text`, `routes.html` or `routes.json`. `json` takes encoded text.
+Build a `web.Response` with `routes.text`, `routes.html`, `routes.json` or, for [files](#files), `routes.bytes` and `routes.file`. `json` takes encoded text.
 
 ```kscript service
 import "kscript/routes" as routes
@@ -92,6 +92,65 @@ routes {
 ```
 
 `withHeader` accepts only a fixed list: cache, security policy, rate-limit and `WWW-Authenticate` headers. `addCookie` adds a typed cookie.
+
+## Files
+
+⚠️ Needs a KScript newer than 0.16.0.
+
+A form with a picture reaches a handler as a checked value, and a handler answers with a file.
+
+```kscript fragment
+import "kscript/http" as http
+import "kscript/routes" as routes
+import "kscript/web" as web
+
+struct Photo with [http.Upload] {
+    rule size <= 5000000
+    rule type in ["image/png", "image/jpeg"]
+}
+struct NewAlbum { title: string, photo: Photo }
+
+fn store(album: NewAlbum): web.Response {
+    if not album.photo->save(album.photo.name) => return routes.text("That name is taken", http.conflict)
+    return routes.text("Saved", http.created)
+}
+fn show(name: string): web.Response => routes.file(http.file(name), show: true)
+fn sums(): web.Response => routes.bytes("date,sum\n"->toBytes(), "sums.csv")
+
+routes {
+    post("/albums", store)
+    get("/photos/:name", show)
+    get("/sums.csv", sums)
+}
+```
+
+```sh
+kscript serve main.kscript --write photos --read photos --locked
+```
+
+| You write | You get |
+| --- | --- |
+| `photo: http.Upload`, or a struct with it | A file from a form with `enctype="multipart/form-data"`: `name`, `type`, `size`, `->bytes()` and `->save(name)`. `type` comes from the contents, not from the browser |
+| `rule size <= N` | The largest file. The largest form follows from it. Without the line a file has 1 MiB |
+| `routes.bytes(data, name)` | A download of bytes that you made |
+| `routes.file(http.file(name))` | A file of any size below `--read`, with parts for a player, or 404 |
+| `show: true` | A picture, PDF, sound, video or text opens in the browser |
+
+A form over 1 MiB waits below `--write` and not in memory. The guards of the route, the other parameters of the handler and its own `->can` come before it is read. All rules are in the [reference](https://kscript.orimovo.co.uk/docs/lib/routes/) and the [security guide](security.md#files-from-outside).
+
+### Files of other servers
+
+```kscript fragment
+import "kscript/client" as client
+
+let picture = client.getBytes("https://images.example.org/cat.png")
+if picture.ok { echo picture.body.length }
+
+let film = client.download("https://media.example.org/film.mp4", "film.mp4", timeout: 10m, maxBytes: 2000000000)
+echo film.ok ? film.sha256 : film.code
+```
+
+`download` writes straight into the `--write` folder. It also needs `"write": true` beside `"service": true` on `kscript/client` in `kscript.json`. In a request the five seconds of the request end it, so download large files in a [job](queues.md).
 
 ## Named routes and redirects
 
@@ -146,8 +205,9 @@ For full control, call `http.receive()` and `http.respond(request, status, body)
 | --- | --- |
 | Grant | `"listen": true` on `kscript/routes` in `kscript.json`, then `kscript lock` |
 | Listener | Loopback by default. `--listen-public` exposes plain HTTP, so use a TLS proxy |
-| Request | 512 KiB body. A JSON or form body for a struct is at most 8192 characters |
-| Text only | Bodies are UTF-8. There is no multipart upload |
+| Request | 917,504 bytes of body. A form for a struct is at most 8,192 characters, not counting its files |
+| Files in a form | At most what their types allow, up to 1 GiB. Over 1 MiB needs `--write` |
+| Not text | A body of another type arrives in `request.bytes` |
 | Workers | `--workers 1..32`, default 1. Each request starts with fresh state |
 | Time | Five seconds for each request |
 | CORS | Not built in. Serve the page and API from one origin, or add the headers in your proxy |

@@ -1,13 +1,15 @@
 // Resolve modules, calls and lexical slots once. VM instructions never search package names.
+use crate::json::json;
+use crate::maps::{self, HashMap, HashSet, ordered};
 use crate::{
     modules::Module,
     refinement::{Rule, rule_id},
     syntax::{Arg, E, Expr, Function, Refinement, S, Stmt, UNION},
-    values::{FIELDS, TYPES, Val, distinct, ordered},
+    values::{FIELDS, TYPES, Val, distinct},
     vm::{Body, Fault, Op, Program},
 };
-use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 type Result<T> = std::result::Result<T, Value>;
 type Span = (usize, usize);
 mod add_ons;
@@ -179,8 +181,8 @@ pub(crate) fn extensions<'a>(
     kind: &str,
     actual: Option<&Refinement>,
     candidates: impl Iterator<Item = (&'a str, usize, &'a Function)>,
-) -> BTreeMap<&'a str, Extension<'a>> {
-    let mut methods = BTreeMap::new();
+) -> maps::BTreeMap<&'a str, Extension<'a>> {
+    let mut methods = maps::BTreeMap::new();
     for (alias, owner, f) in candidates {
         let Some(p) = f.params.first() else { continue };
         if !f.export
@@ -679,7 +681,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         }
     }
     compose(cx, owner, decl, at, &mut rule)?;
-    rule.variants.sort();
+    maps::sort(&mut rule.variants);
     for item in &decl.choices {
         let value = rule_literal(item, blocks)
             .ok_or_else(|| err("KS_REFINEMENT", span(item), "Expected a literal rule value"))?
@@ -702,9 +704,9 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
             _ => return Err(err("KS_TYPE", span(item), "Invalid rule value")),
         }
     }
-    rule.text.sort();
+    maps::sort(&mut rule.text);
     rule.text.dedup();
-    rule.numbers.sort_unstable();
+    maps::sort(&mut rule.numbers);
     rule.numbers.dedup();
     Ok(rule)
 }
@@ -837,7 +839,7 @@ impl<'a> Context<'a> {
             if owner < first {
                 continue;
             }
-            let mut local = BTreeMap::new();
+            let mut local = HashMap::new();
             for (index, stmt) in module.stmts.iter().enumerate() {
                 let S::Type(decl) = &stmt.kind else { continue };
                 let name = decl.name.as_str();
@@ -861,7 +863,7 @@ impl<'a> Context<'a> {
                     ));
                 }
             }
-            for (name, (decl, at, index)) in local {
+            for (name, (decl, at, index)) in ordered(local) {
                 cx.type_ids[owner].insert(name, rules.len());
                 cx.declarations.push(decl);
                 rules.push((owner, decl, at, index));
@@ -1434,9 +1436,23 @@ impl<'a> Context<'a> {
             }
         }
         if !rule.text.is_empty() {
-            rule.text.sort();
+            maps::sort(&mut rule.text);
             rule.text.dedup();
             rule.numbers = vec![gid as i64];
+            // A value of a type that this one composes becomes this one: the
+            // file that sets those fields made it. Only when that file sets
+            // them all, and none is covered.
+            let set = |id: usize| {
+                let mut names: Vec<_> = self.declarations[id].private.iter().collect();
+                names.sort_unstable();
+                names.dedup();
+                names.iter().all(|(_, set)| *set) && names.len() == rule.text.len()
+            };
+            for id in self.contributors(gid, at)? {
+                if id != gid && self.declarations[gid].params.is_empty() && set(id) {
+                    rule.numbers.push(id as i64 + 2);
+                }
+            }
         }
         Ok(())
     }
@@ -2407,9 +2423,9 @@ fn compile_with_root(
     cx.check_parallel()?;
     cx.check_keyed_calls()?;
     #[cfg(feature = "host")]
-    let asking = cx.check_asking(&sources)?;
+    let needed = cx.check_rights(&sources)?;
     #[cfg(feature = "host")]
-    cx.check_deferred_grants(&sources, &asking)?;
+    cx.check_deferred_grants(&sources, &needed)?;
     #[cfg(feature = "host")]
     cx.check_computed(&sources)?;
     // Instances may be interned while function bodies compile.
@@ -2607,7 +2623,7 @@ impl Compiler<'_, '_> {
         if let Some(builder) = &f.builder {
             self.builder_block(f, &builder.alias)?;
         }
-        let mut groups = BTreeMap::new();
+        let mut groups = maps::BTreeMap::new();
         for (i, p) in f.params.iter().enumerate() {
             self.at = (p.start, p.end);
             if let Some(g) = p.group {
@@ -4069,7 +4085,7 @@ impl Compiler<'_, '_> {
         e: &Expr,
     ) -> Result<()> {
         let rule = &self.cx.program.rules[enum_id];
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen = maps::BTreeSet::new();
         for (member, at) in members {
             if let Some(member) = member
                 && !seen.insert(member.as_str())
@@ -5118,14 +5134,24 @@ impl Compiler<'_, '_> {
                 let (count, result) = match n.as_str() {
                     "hostFileInfo" if adapter => (1, "map?"),
                     "hostSendFile" if adapter => (3, "bool"),
+                    "hostSendRange" if adapter => (6, "bool"),
+                    "hostReceiveRaw" if adapter => (1, "bytes?"),
+                    "hostBodyAccept" if adapter => (2, "bool?"),
+                    "hostBodyParts" if adapter => (1, "any"),
+                    "hostBodyBytes" if adapter => (3, "bytes"),
+                    "hostBodySave" if adapter => (2, "bool"),
                     "hostRead" | "hostReceive" => (1, "string"),
+                    "hostReadBytes" => (3, "bytes"),
                     "hostReceiveBytes" => (1, "string?"),
                     "hostByteLength" => (1, "int"),
                     "hostClock" => (0, "int"),
                     "hostEnv" => (1, "string?"),
                     "hostExchange" => (2, "string"),
                     "hostRedisRead" => (1, "string"),
-                    "hostProcess" | "hostService" | "hostServiceRead" => (1, "map"),
+                    "hostService" | "hostServiceRead" => (1, "map"),
+                    "hostServiceBytes" => (2, "map"),
+                    "hostServiceSave" | "hostServiceReplace" => (3, "map"),
+                    "hostProcess" => (2, "map"),
                     "hostWrite" => (2, "bool"),
                     "hostStat" => (1, "map?"),
                     "hostList" => (2, "map"),
@@ -5137,7 +5163,7 @@ impl Compiler<'_, '_> {
                     "hostAskHidden" => (1, "hidden string?"),
                     "hostTerminal" => (0, "map"),
                     "hostPrintError" => (1, "bool"),
-                    "hostSend" => (1, "bool"),
+                    "hostSend" => (2, "bool"),
                     "hostSocket" => (1, "map"),
                     _ => return Err(err("KS_CALL", span(target), "Unknown host interface")),
                 };
@@ -5145,7 +5171,20 @@ impl Compiler<'_, '_> {
                 // A reviewed adapter has no record of its own delegations.
                 // The clock and the environment always need an explicit one.
                 let explicit = matches!(n.as_str(), "hostClock" | "hostEnv");
-                let files = matches!(n.as_str(), "hostFileInfo" | "hostSendFile");
+                // What it does with a file is for the caller: see `RIGHTS`.
+                let files = adapter
+                    && matches!(
+                        n.as_str(),
+                        "hostFileInfo"
+                            | "hostSendFile"
+                            | "hostSendRange"
+                            | "hostStat"
+                            | "hostReceiveRaw"
+                            | "hostBodyAccept"
+                            | "hostBodyParts"
+                            | "hostBodyBytes"
+                            | "hostBodySave"
+                    );
                 if !files && (explicit || grants.any()) && !grants.allows(n) {
                     let mut refusal = err(
                         "KS_GRANT",
@@ -5159,9 +5198,15 @@ impl Compiler<'_, '_> {
                     }
                     return Err(refusal);
                 }
-                // A process may also take its time limit, as a duration.
-                let limited = n == "hostProcess" && args.len() == 2;
-                if args.len() != count && !limited || args.iter().any(|a| a.label.is_some()) {
+                // A process may also take its time limit, as a duration, and a
+                // reply its body, which can be bytes.
+                let more = match n.as_str() {
+                    "hostProcess" => Some("5s"),
+                    "hostSend" => Some(""),
+                    _ => None,
+                };
+                let more = more.filter(|_| args.len() == 1);
+                if args.len() != count && more.is_none() || args.iter().any(|a| a.label.is_some()) {
                     return Err(err("KS_ARGUMENT", span(target), "Invalid host operands"));
                 }
                 if n == "hostEnv" {
@@ -5187,9 +5232,13 @@ impl Compiler<'_, '_> {
                 for arg in args {
                     self.expr(&arg.value)?;
                 }
-                if n == "hostProcess" && !limited {
-                    let default = self.key("5s");
-                    self.emit(Op::Literal(default));
+                if let Some(more) = more {
+                    let default = self.key(more);
+                    self.emit(if n == "hostSend" {
+                        Op::String(default)
+                    } else {
+                        Op::Literal(default)
+                    });
                 }
                 let key = self.key(n);
                 self.emit(Op::Host(key));

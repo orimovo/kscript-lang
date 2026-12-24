@@ -10,7 +10,16 @@ Use `text->utf8Bytes()` for a `list<int>` of UTF-8 bytes. The 10,000-item limit 
 
 ### Bytes
 
-`bytes` is an immutable run of values 0 to 255, at most 1 MiB. `text->toBytes()` takes the UTF-8 bytes and `text->fromBase64()` returns `bytes?`: null unless the text is standard padded base64 in its one canonical spelling. A value of `bytes` has `length`, `==`, `->slice(from)`, `->slice(from, to)` (negative counts from the end), `->join(other)` (past 1 MiB is `KS_VALUE_LIMIT`), `->toBase64()` and `->utf8Text()`, which returns null for malformed UTF-8. It never becomes text on its own: assigning it to `string`, `+` with text, interpolation, `echo`, `->join()` on a `list<bytes>` and `->toJson()` are refused by the checker, or with `KS_TYPE` at run time behind `any`. JSON output and provider calls take the converted text only. A [server socket](security.md#server-sockets) carries `bytes` once the route asks for binary messages. See the [tests](../tests/bytes.rs).
+`bytes` is an immutable run of values 0 to 255, at most 1 MiB. `text->toBytes()` takes the UTF-8 bytes and `text->fromBase64()` returns `bytes?`: null unless the text is standard padded base64 in its one canonical spelling. A value of `bytes` has `length`, `==`, `->slice(from)`, `->slice(from, to)` (negative counts from the end), `->join(other)` (past 1 MiB is `KS_VALUE_LIMIT`), `->toBase64()` and `->utf8Text()`, which returns null for malformed UTF-8. It never becomes text on its own: assigning it to `string`, `+` with text, interpolation, `echo`, `->join()` on a `list<bytes>` and `->toJson()` are refused by the checker, or with `KS_TYPE` at run time behind `any`. JSON output takes the converted text only. Bytes get in and out as they are through:
+
+| Way | Library |
+| --- | --- |
+| A file: `readBytes`, `writeBytes`, `replaceBytes`, `appendBytes` | [kscript/io](storage.md#pictures-and-other-bytes) |
+| An HTTP answer, a request body, a file in a form | [kscript/http and kscript/routes](http.md#files) |
+| Another server: `getBytes`, `requestBytes`, `download` | [kscript/client](http.md#files-of-other-servers) |
+| A [server socket](security.md#server-sockets), once the route asks for binary messages | kscript/socket |
+
+A file larger than 1 MiB is never one value. It is read in parts, or the host moves it ([rules](security.md#files-from-outside)). See the [tests](../tests/bytes.rs).
 
 JSON and base64url are built in. A type that declares its own method with one of these names keeps it. A type's own method is chosen from the static type, so an interface with its own `toJson` writes whatever that method writes. An imported extension function with one of these names on the same receiver is `KS_METHOD_AMBIGUOUS`. `text->parseJson()` reads strict RFC 8259 JSON into `null`, `bool`, `int`, `float`, text, lists and maps. Integers keep every digit or fail. Malformed input, a repeated key, a lone surrogate, more than 48 levels, more than 10,000 items in one container, more than 100,000 values in all, a result over the runtime's aggregate size limit or an integer outside `int` all throw `Type`, so `text->parseJson() catch Type => null` handles a hostile body. `value->toJson()` writes text, numbers, booleans, lists and maps with keys in order; a function throws `Type`, and output past the text limit is `KS_VALUE_LIMIT`. A library decides how one of its maps is written with `map->jsonAs(field)`: it returns the same map, and JSON writes only that entry, or with `null` leaves the value out (an entry disappears, a list item or a lone value is `null`). `hidden` and `private` values stay out as before. A field the map does not hold is `Type`. A type check keeps the choice, unless it drops the named field. Writing to the map drops it. `withHidden([..])` uncovers the fields you name and never an entry below them. `text->toBase64Url()` encodes the UTF-8 bytes without padding. `text->fromBase64Url()` returns `string?`: null for padding, other characters, a non-canonical ending or bytes that are not UTF-8. See the [codec tests](../tests/codec.rs).
 
@@ -126,7 +135,7 @@ echo checkout(fake)                           // fake 25
 
 This provider returns the wrong type, so `check` reports `KS_TYPE` at `amount`:
 
-```kscript fragment
+```kscript error
 interface Payments { charge: fn(int): string }
 echo Payments(charge: fn(amount: int) => amount)
 ```
@@ -335,7 +344,7 @@ This prints `5`.
 | Other types | A `private` value can sit in an `any` field. Any other rule applied to it is `KS_PRIVATE` without looking at it |
 | Generics | A `private` field cannot have a type parameter type (`KS_TYPE`). `private set T` can |
 | Storage | JSON drops `private` values, so stored or queued data cannot be decoded back with them |
-| Composition | `with [A]` keeps `A`'s marks; only `A`'s file names those fields. Any other file's struct that declares one again is `KS_PRIVATE`, on the composing struct or on another it composes. A composed struct is not accepted where `A` is expected if `A` has private fields |
+| Composition | `with [A]` keeps `A`'s marks; only `A`'s file names those fields. Any other file's struct that declares one again is `KS_PRIVATE`, on the composing struct or on another it composes. A composed struct is not accepted where `A` is expected if `A` has private fields. A checked `A` can become a composed struct, in a typed binding, a parameter or a field, when `A`'s private fields are all `private set`: the value was made by `A`'s file, and the new rules are checked. That is how `struct Photo with [http.Upload] { rule size <= 5000000 }` takes an upload |
 | Equality | A checked struct with private fields does not equal a plain map with the same entries |
 | `describe` | Omits `private` fields, constructor parameters included, and lists `private set` under `access` |
 
@@ -874,7 +883,7 @@ echo "{summary.heading} ({summary.estimate})"
 | Result | Each field keeps its own type. An unknown field is `KS_FIELD` |
 | Names | At least one entry, each name once (`KS_DUPLICATE`). An entry cannot read a sibling |
 | Independence | An entry that reads or assigns a `var`, writes output, uses a host operation other than a listed read, or calls a function value or contract method is `KS_PARALLEL`. Calls to declared functions are followed |
-| Reads | An entry may call a library that reads a file (`hostRead`), measures text (`hostByteLength`) or asks the service provider for a read (`hostServiceRead`: a SQL `SELECT`, or HTTP `GET` or `HEAD`) or Redis for one (`hostRedisRead`: `GET`, `EXISTS` or `PING`). The grants are those needed outside a block ([limits](security.md#reads-in-parallel-blocks)) |
+| Reads | An entry may call a library that reads a file (`hostRead`, `hostReadBytes`), measures text (`hostByteLength`) or asks the service provider for a read (`hostServiceRead`: a SQL `SELECT`, or HTTP `GET` or `HEAD`) or Redis for one (`hostRedisRead`: `GET`, `EXISTS` or `PING`). The grants are those needed outside a block ([limits](security.md#reads-in-parallel-blocks)) |
 | Limits | All entries spend the same request budget |
 
 The check is conservative: what it cannot prove, it refuses. A callback written in place, such as `items->map(fn(x) => x + 1)`, is allowed. `parallel` is contextual: it stays an ordinary name elsewhere, and an import named `parallel` keeps its library block.

@@ -4,6 +4,7 @@
 //! of each library. The kscript/docs library renders every page. Package
 //! text and rendered output are untrusted data: the host fixes the routes'
 //! file names, content types, headers, sizes and the loopback address.
+use crate::json::json;
 use crate::{
     Result,
     catalogue::Catalogue,
@@ -15,7 +16,7 @@ use crate::{
     values::Val,
     vm::{Op, Program},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -252,14 +253,22 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                     found.extend(["read", "write"]);
                 }
                 #[cfg(feature = "host")]
+                Op::Host(k) if &*program.strings[*k] == "hostServiceSave" => {
+                    found.extend(["service", "write"]);
+                }
+                #[cfg(feature = "host")]
+                Op::Host(k) if &*program.strings[*k] == "hostServiceReplace" => {
+                    found.extend(["service", "edit"]);
+                }
+                #[cfg(feature = "host")]
                 Op::Host(k) => {
                     found.insert(match &*program.strings[*k] {
-                        "hostRead" | "hostStat" | "hostList" => "read",
+                        "hostRead" | "hostReadBytes" | "hostStat" | "hostList" => "read",
                         "hostWrite" | "hostCreateFolder" => "write",
                         "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => "edit",
                         "hostAsk" | "hostAskHidden" => "ask",
                         "hostExchange" | "hostRedisRead" => "connect",
-                        "hostService" | "hostServiceRead" => "service",
+                        "hostService" | "hostServiceRead" | "hostServiceBytes" => "service",
                         "hostProcess" => "exec",
                         "hostClock" => "clock",
                         "hostEnv" => "env",
@@ -931,11 +940,15 @@ mod tests {
     fn a_host_operation_requires_its_own_grant() {
         for (name, grant) in [
             ("hostRead", &["read"][..]),
+            ("hostReadBytes", &["read"]),
             ("hostWrite", &["write"]),
             ("hostExchange", &["connect"]),
             ("hostRedisRead", &["connect"]),
             ("hostService", &["service"]),
             ("hostServiceRead", &["service"]),
+            ("hostServiceBytes", &["service"]),
+            ("hostServiceSave", &["service", "write"]),
+            ("hostServiceReplace", &["edit", "service"]),
             ("hostProcess", &["exec"]),
             ("hostSend", &["listen"]),
             ("hostByteLength", &[]),

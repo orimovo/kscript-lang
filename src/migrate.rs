@@ -3,7 +3,7 @@
 //! report is a reviewable proposal. A second run over migrated source finds
 //! no edit.
 use super::*;
-use serde_json::json;
+use crate::json::json;
 
 const REPLACEMENT: &str = "struct";
 

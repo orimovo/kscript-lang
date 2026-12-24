@@ -49,6 +49,8 @@ pub(crate) fn scope_child(block: &Function, child: &Function) -> bool {
                 | "fail"
                 | "param"
                 | "reject"
+                | "expectFiles"
+                | "takeFiles"
         )
         && ![
             "leave", "modify", "guard", "optional", "required", "matches",
@@ -124,6 +126,15 @@ struct Contract<'a> {
     // The handler's own `->can` policies, asked before a rejection that
     // would otherwise tell a refused caller about the body or a record.
     deferred: Option<Deferred>,
+    // The hook that reads the leaf's form with files, called for its typed
+    // body, and the jumps of a form it refuses.
+    #[cfg(feature = "host")]
+    take: Option<usize>,
+    #[cfg(feature = "host")]
+    refused: Vec<usize>,
+    // The slots that got the raw request before that.
+    #[cfg(feature = "host")]
+    requests: Vec<usize>,
     // One past the highest shared slot, cleared where the exits land.
     top: usize,
     // The literal path of each enclosing group, `None` when not literal.
@@ -342,6 +353,12 @@ impl Compiler<'_, '_> {
             typed: vec![],
             unchecked: vec![],
             deferred: None,
+            #[cfg(feature = "host")]
+            take: None,
+            #[cfg(feature = "host")]
+            refused: vec![],
+            #[cfg(feature = "host")]
+            requests: vec![],
             top: 0,
             paths: vec![],
             keyed: None,
@@ -1099,6 +1116,19 @@ impl Compiler<'_, '_> {
             args = rest;
             reference = Some(&last.value);
         }
+        // The route says how much its handler takes before it is chosen. A
+        // form of that size is read once nobody can refuse the request any more.
+        #[cfg(feature = "host")]
+        let files = match reference {
+            Some(target) => self.expected_files(c, target)?,
+            None => None,
+        };
+        #[cfg(feature = "host")]
+        if let Some((expect, _, bytes)) = files {
+            self.emit(Op::Int(bytes));
+            let layout = self.layout(vec![0, 1]);
+            self.emit(Op::Call(expect, layout));
+        }
         self.bind_call(c.owner, id, args, Some((&c.state, c.alias)))?;
         // `:name*` takes the rest of the path, so only a leaf may end in one.
         #[cfg(feature = "host")]
@@ -1297,6 +1327,11 @@ impl Compiler<'_, '_> {
             ));
         }
         let s = c.selection.unwrap();
+        #[cfg(feature = "host")]
+        {
+            c.take = files.map(|(_, take, _)| take);
+            c.requests.clear();
+        }
         self.emit(Op::Store(s.slot));
         self.emit(Op::Load(s.slot));
         self.emit(Op::Call(s.test, s.one));
@@ -1360,6 +1395,10 @@ impl Compiler<'_, '_> {
             c.exits.push(self.emit(Op::Jump(0)));
         }
         self.patch(next);
+        #[cfg(feature = "host")]
+        for refused in std::mem::take(&mut c.refused) {
+            self.patch(refused);
+        }
         self.clear_from(base);
         self.live = base;
         c.shared.clear();
@@ -1368,6 +1407,11 @@ impl Compiler<'_, '_> {
         c.keyed = None;
         c.leaf = None;
         self.emit(Op::Load(s.slot));
+        // What this route takes says nothing about the next one.
+        #[cfg(feature = "host")]
+        if let Some(take) = c.take.take() {
+            self.emit(Op::Call(take, s.one));
+        }
         Ok(())
     }
 
@@ -2295,7 +2339,14 @@ impl Compiler<'_, '_> {
             let filling = Site { hook, ..site };
             // What a policy reads, and who is asking, come first. Every later
             // rejection asks the policy before it answers.
-            let (early, late): (Vec<_>, Vec<_>) = rest.iter().cloned().partition(|p| {
+            #[cfg_attr(not(feature = "host"), allow(unused_mut))]
+            let mut rest = rest.to_vec();
+            // Nor does a form come before the parameters that can refuse it.
+            #[cfg(feature = "host")]
+            if c.take.is_some() {
+                rest.sort_by_key(|p| self.bodied(c, owner, p));
+            }
+            let (early, late): (Vec<_>, Vec<_>) = rest.into_iter().partition(|p| {
                 deferred.is_none()
                     || policy_params.contains(&p.name)
                     || self.injected(c, owner, p) && !self.bodied(c, owner, p)
@@ -3272,51 +3323,66 @@ impl Context<'_> {
             .collect()
     }
 
-    /// The bodies that can ask the person who runs the program. Any package may
-    /// use the reviewed `kscript/terminal` to print. A question in somebody
-    /// else's name could be for a password, so that needs the `ask` right.
-    pub(super) fn check_asking(&self, sources: &[(String, Vec<Span>)]) -> Result<HashSet<usize>> {
-        let question = |name: &str| matches!(name, "hostAsk" | "hostAskHidden");
-        let mut asking = HashSet::new();
-        if !self.program.strings.iter().any(|name| question(name)) {
-            return Ok(asking);
-        }
-        let bodies = self.bodies(sources);
-        let asks = |op: &Op| matches!(*op, Op::Host(k) if question(&self.program.strings[k]));
-        let reached = |op: &Op| match *op {
-            Op::Call(id, _)
-            | Op::Closure(id, _, _)
-            | Op::Attach(_, id, _)
-            | Op::Invoke(id, _, _) => Some(id),
-            _ => None,
-        };
-        loop {
-            let known = asking.len();
-            for (id, &(_, body, _)) in bodies.iter().enumerate() {
-                if body
-                    .ops
-                    .iter()
-                    .any(|op| asks(op) || reached(op).is_some_and(|id| asking.contains(&id)))
-                {
-                    asking.insert(id);
+    /// The bodies that the application can run: its own, and all they lead to.
+    fn live(&self, bodies: &[(usize, &Body, &Vec<Span>)]) -> HashSet<usize> {
+        let own = |id: &usize| self.application(bodies[*id].0);
+        let mut live: HashSet<usize> = (0..bodies.len()).filter(own).collect();
+        let mut pending: Vec<usize> = live.iter().copied().collect();
+        while let Some(id) = pending.pop() {
+            let calls = bodies[id].1.ops.iter().filter_map(reached);
+            for next in calls.chain(self.next.get(&id).map(|next| next.id)) {
+                if next < bodies.len() && live.insert(next) {
+                    pending.push(next);
                 }
             }
-            if asking.len() == known {
-                break;
-            }
         }
-        for &(module, body, spans) in &bodies {
-            let caller = &self.modules[module];
-            if self.application(module) || caller.grants.asks() || caller.host_adapter() {
+        live
+    }
+
+    /// For each right in `RIGHTS`, the bodies that need it. Any package may use
+    /// a reviewed adapter it was given, except for these calls of it. What a
+    /// package has and this application never runs asks for nothing.
+    pub(super) fn check_rights(&self, sources: &[(String, Vec<Span>)]) -> Result<Needed> {
+        let mut needed = Needed::default();
+        let bodies = self.bodies(sources);
+        let mut live = None;
+        for (right, needing) in RIGHTS.iter().zip(&mut needed) {
+            let calls = |name: &str| right.calls.contains(&name);
+            if !self.program.strings.iter().any(|name| calls(name)) {
                 continue;
             }
-            for (op, &at) in body.ops.iter().zip(spans) {
-                if reached(op).is_some_and(|id| asking.contains(&id)) {
-                    return Err(in_module(caller, may_not_ask(caller, at)));
+            let itself = |op: &Op| matches!(*op, Op::Host(k) if calls(&self.program.strings[k]));
+            loop {
+                let known = needing.len();
+                for (id, &(_, body, _)) in bodies.iter().enumerate() {
+                    if body
+                        .ops
+                        .iter()
+                        .any(|op| itself(op) || reached(op).is_some_and(|id| needing.contains(&id)))
+                    {
+                        needing.insert(id);
+                    }
+                }
+                if needing.len() == known {
+                    break;
+                }
+            }
+            for (id, &(module, body, spans)) in bodies.iter().enumerate() {
+                let caller = &self.modules[module];
+                if self.application(module) || (right.held)(caller) || caller.host_adapter() {
+                    continue;
+                }
+                if !live.get_or_insert_with(|| self.live(&bodies)).contains(&id) {
+                    continue;
+                }
+                for (op, &at) in body.ops.iter().zip(spans) {
+                    if reached(op).is_some_and(|id| needing.contains(&id)) {
+                        return Err(in_module(caller, right.refused(caller, at)));
+                    }
                 }
             }
         }
-        Ok(asking)
+        Ok(needed)
     }
 
     // A library can invoke any implementation of a signature that flows
@@ -3325,14 +3391,14 @@ impl Context<'_> {
     pub(super) fn check_deferred_grants(
         &self,
         sources: &[(String, Vec<Span>)],
-        asking: &HashSet<usize>,
+        needed: &Needed,
     ) -> Result<()> {
         if self.deferred.is_empty() {
             return Ok(());
         }
         let bodies = self.bodies(sources);
         let mut implementations: HashMap<usize, Vec<usize>> = HashMap::new();
-        let mut invocations = BTreeMap::new();
+        let mut invocations = maps::BTreeMap::new();
         for &(module, body, spans) in &bodies {
             for (&op, &at) in body.ops.iter().zip(spans) {
                 match op {
@@ -3371,8 +3437,10 @@ impl Context<'_> {
                 self.check_grants(caller, owner, at)
                     .map_err(|e| in_module(&self.modules[caller], e))?;
                 let invoker = &self.modules[caller];
-                if asking.contains(&id) && !invoker.grants.asks() {
-                    return Err(in_module(invoker, may_not_ask(invoker, at)));
+                for (right, needing) in RIGHTS.iter().zip(needed) {
+                    if needing.contains(&id) && !(right.held)(invoker) {
+                        return Err(in_module(invoker, right.refused(invoker, at)));
+                    }
                 }
                 // Non-root libraries have already checked their callees
                 // against their own grants. The application has no such
@@ -3406,15 +3474,90 @@ impl Context<'_> {
     }
 }
 
+/// Calls of a reviewed adapter that need a right of their own.
 #[cfg(feature = "host")]
-fn may_not_ask(caller: &Module, at: Span) -> Value {
-    let mut refusal = err(
-        "KS_GRANT",
-        at,
-        "Only the application may ask the person who runs it. Its manifest can allow a package to",
-    );
-    caller.wants(&mut refusal, vec!["ask".into()], &[]);
-    refusal
+struct Right {
+    name: &'static str,
+    calls: &'static [&'static str],
+    held: fn(&Module) -> bool,
+    refused: &'static str,
+}
+
+#[cfg(feature = "host")]
+const RIGHTS: [Right; 4] = [
+    // A question in somebody else's name could be for a password.
+    Right {
+        name: "ask",
+        calls: &["hostAsk", "hostAskHidden"],
+        held: |module| module.grants.asks(),
+        refused: "Only the application may ask the person who runs it. Its manifest can allow a package to",
+    },
+    // Whoever may answer requests could send a visitor any file that the
+    // program reads, so choosing one is not part of that.
+    Right {
+        name: "read",
+        calls: &["hostStat"],
+        held: |module| module.grants.reads(),
+        refused: "Only the application may choose a file. Its manifest can allow a package to read",
+    },
+    // Nor is keeping what a visitor or another server sent.
+    Right {
+        name: "write",
+        calls: &["hostBodySave", "hostServiceSave"],
+        held: |module| module.may_write(),
+        refused: "Only the application may save a file. Its manifest can allow a package to write",
+    },
+    Right {
+        name: "edit",
+        calls: &["hostServiceReplace"],
+        held: |module| module.may_edit(),
+        refused: "Only the application may replace a file. Its manifest can allow a package to edit",
+    },
+];
+
+/// The bodies that need each of `RIGHTS`.
+#[cfg(feature = "host")]
+pub(super) type Needed = [HashSet<usize>; RIGHTS.len()];
+
+#[cfg(feature = "host")]
+impl Right {
+    fn refused(&self, caller: &Module, at: Span) -> Value {
+        let mut refusal = err("KS_GRANT", at, self.refused);
+        match self.name {
+            // The declaration has a field for these, which gives nothing else.
+            "write" | "edit" => caller.wants(&mut refusal, vec![], &[(self.name, true)]),
+            name => caller.wants(&mut refusal, vec![name.into()], &[]),
+        }
+        refusal
+    }
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn a_refused_right_says_what_to_add_to_the_manifest() {
+    let module = crate::modules::memory_source("", false).unwrap();
+    for right in &RIGHTS {
+        let refusal = right.refused(&module, Span::default());
+        assert_eq!(refusal["needs"], json!([right.name]));
+        // Saving through an adapter must not suggest the raw file operations.
+        let allow = match right.name {
+            "write" => json!({"write": true}),
+            "edit" => json!({"edit": true}),
+            name => json!({"host": [name]}),
+        };
+        assert_eq!(refusal["allow"], allow);
+    }
+}
+
+/// The function that this operation can run.
+#[cfg(feature = "host")]
+fn reached(op: &Op) -> Option<usize> {
+    match *op {
+        Op::Call(id, _) | Op::Closure(id, _, _) | Op::Attach(_, id, _) | Op::Invoke(id, _, _) => {
+            Some(id)
+        }
+        _ => None,
+    }
 }
 
 /// The first argument when it is an unlabelled literal path, `Some("")` for

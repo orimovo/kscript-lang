@@ -1,0 +1,5 @@
+import "kscript/terminal" { ask }
+
+let name = ask("What's your name?")
+let first = name->slice(0, 1)->upper()
+echo "Hello, {first}{name->slice(1)}!"
