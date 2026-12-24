@@ -594,7 +594,7 @@ Use lower camelCase for bindings, constants, labels, enum values, methods and fu
 | Name | Rule | Diagnostic |
 | --- | --- | --- |
 | `type`, `class`, `enum` or `interface` name | Starts with a capital letter, since [`catch`](#exceptions) reads a capitalised word as a type | `KS_NAMING` error |
-| Type name with `_` | PascalCase | `KS_NAMING` warning |
+| Type name with `_`, and the same for a `view`, model or policy name | PascalCase | `KS_NAMING` warning |
 | `let`, `var`, `const`, `for` and `catch` bindings, functions, methods, parameters and enum members | Lower camelCase. `_` alone is allowed | `KS_NAMING` warning |
 | Import aliases, map keys, record and interface fields, named arguments, library block hooks, and enum members written entirely in capitals and digits, such as `GET` or `HTTP2` | External spellings keep their form | None |
 
@@ -677,7 +677,7 @@ echo (find(2) ?? "unknown")->upper()
 | `x != null and ...`, `x == null or ...`, `x != null ? ... : ...` | In the right side or branch |
 | `x = value` with a non-null value | Until the next assignment |
 | `x ?? throw ...` | The result has the type of `x` without `?` |
-| `record ?? { ... }` | The literal must have every required field (`KS_FIELD`) |
+| `record ?? { ... }` | The literal must have every required field that has no default (`KS_FIELD`) |
 
 Assigning a nullable value ends the narrowing, also inside a loop or a local function. A function stored as a value copies the declared type, so check again inside it. `any` is not checked. Interpolating a null value prints `null`. A recovery binding such as `let n: int = x catch => 0` checks `x` at run time.
 
@@ -1297,6 +1297,36 @@ let u: User = {name: 'ann', actve: false}    // KS_FIELD. Did you mean active?
 
 To drop keys on purpose, bind the wider value first. A literal in a list, branch or arm must also have every required field, which was a run-time `KS_FIELD` before. Check: `cargo test --locked --test it records::`.
 
+#### Literals take defaults
+
+A literal may leave out a field that has a default, wherever it is checked above.
+
+```kscript
+struct Recipe {
+    title: string
+    likes: int = 0
+}
+let recipe: Recipe = {title: "Pancakes"}
+echo recipe->toJson()
+```
+
+This prints `{"likes":0,"title":"Pancakes"}`.
+
+| Left out | Result |
+| --- | --- |
+| A field with a default, in a `struct`, component or model | The default, as the declaring file means it. An optional field (`note?: string = "none"`) takes it too |
+| A field a component or model gets from `with [...]` | The default of the struct that gives it. `KS_FIELD` when two unrelated structs give the field: write it |
+| A field with a default in a struct with [`requires`](#composition-with-with-a-b) | `KS_FIELD`. Such a struct is only a part of others and has no constructor, so its defaults are not used |
+| A field of an item added on its own line: `cards->push({title: "a"})`, `prepend`, `insert`, `replaceAt` | The same, as the list is stored again. With the result used elsewhere, the item is plain data |
+| A required field without one | `KS_FIELD` |
+| A label such as `kind: "cat"` | `KS_FIELD`. It says which struct this is, so write it. In a union it picks the struct whose defaults are used, as text or a constant. A label computed at run time picks none |
+| A `private` or `private set` field with a default | The default in the declaring file, for a literal that is the whole value or a field of one. Elsewhere (another file, a list, a branch, a `catch`, a `hidden` field) `KS_FIELD`, or absent when the field is optional: call the constructor |
+| A field of a literal before or after `catch` | The same. A literal with a missing or misspelt field is `KS_FIELD` at compile time, not caught |
+| Any field of parsed data, a bound map or `merge` | `KS_FIELD` when required. Data is never filled |
+| A field an `action` or `Self.Partial` does not name | Unchanged. These name only what changes. A struct literal inside a changed field is filled |
+
+Check: `cargo test --locked --test it literal_defaults::`.
+
 An exported record with methods or defaults also exports its constructor. A plain exported data shape exports only its type. Every `catch` level works in a record: a handler after the closing brace, a handler after a method, and `catch` on a function, block, expression, lambda or typed boundary.
 
 ### `struct`, the second spelling
@@ -1340,7 +1370,7 @@ Tests: `contract` in `tests/records.rs`, `tests/generics.rs` and `tests/completi
 
 `interface User with [Authable] { name: string }` composes the interfaces in the list, the same `with [...]` as `type X with [string]`. Each must be an exported interface in a direct import, or a local one. The composing type gets their fields, so a literal needs them (`KS_FIELD` when missing). It also gets their methods: `user->verify(pw)` calls the method declared by `Authable`. Everything is resolved while compiling, so no method appears at run time unless the declaration names its interface.
 
-The composing constructor keeps every composed default. A default is resolved where its interface declares it, so a constant or enum member there never picks up a same-named one in the composing module. A default the declaring module cannot resolve is `KS_DEFAULT`. Defaults still fill constructor calls only, never a literal. When composed interfaces give one field different defaults it is `KS_DUPLICATE`, unless the type declares the field itself or one interface composes the other, whose default it then overrides. A field one interface requires and an unrelated one defaults stays required, whatever order `with` lists them; the composing one wins over the composed. Check: `cargo test --locked --test it records::`.
+The composing constructor keeps every composed default. A default is resolved where its interface declares it, so a constant or enum member there never picks up a same-named one in the composing module. A default the declaring module cannot resolve is `KS_DEFAULT`. They fill a [literal](#literals-take-defaults) too. When composed interfaces give one field different defaults it is `KS_DUPLICATE`, unless the type declares the field itself or one interface composes the other, whose default it then overrides. A field one interface requires and an unrelated one defaults stays required, whatever order `with` lists them; the composing one wins over the composed. Check: `cargo test --locked --test it records::`.
 
 A composed method may name what it needs from its receiver with `requires`. A requirement adds no field and no constructor parameter. The composing type must have a field of that name and exactly that type, its own or composed. Otherwise `KS_FIELD` lands on the composing declaration, with `related` giving the requirement's span, `relatedFile` its file and `requirement` its name. A record with a requirement has no constructor, so it cannot be built alone. A composing type that declares its own `requires` is checked against itself, so the requirement must be met by its own or its composed fields (`KS_FIELD` otherwise, so it fails closed). Reading a host field without `requires` still works. Not built: `requires fn …` for methods.
 
@@ -1871,6 +1901,59 @@ component Rename {
 
 `computed` is a word only before a name and `(` inside a named block.
 
+#### Looks for windows and terminals
+
+**Experiment, `host` builds.** `html` is how a component looks on a page. `look NAME` is how it looks for the library imported as `NAME`. The state and the actions are the same.
+
+````text
+import "kscript/component" as component
+import "kscript/view" as view
+import "kscript/desktop" as ui
+import "kscript/terminal" as terminal
+
+component RecipeCard {
+    title: string
+    likes: int = 0
+    action like() => {likes: likes + 1}
+
+    ```html
+    <h3>{title}</h3><button on={like}>Like ({likes})</button>
+    ```
+
+    look ui => ui.column([
+        ui.text(title, variant: "title"),
+        ui.button("Like ({likes})", like),
+    ])
+
+    look terminal => terminal.text("{title}: {likes} likes")
+}
+
+let card: RecipeCard = {title: "Pancakes", likes: 0}
+ui.window("Recipe", card, RecipeCard.ui)
+terminal.print(RecipeCard.terminal(card))
+````
+
+| Rule | Detail |
+|---|---|
+| Generated | `RecipeCard.ui(this: RecipeCard)`, with the result type of the library's `look`. It can be called or passed as a value |
+| Body | `=>` and one expression, or a block with `return`. Not checked by the view library, so no `html` fence is needed beside it |
+| What it reads | Each field as a local, each `computed` as `name()`, and each `action` and `fn` as a function. Call one with a type parameter as `RecipeCard.name(this, …)` |
+| Actions | `like()` returns the whole next state and changes nothing. Its parameters are the inputs without a default. A `->can` guard still runs on every call |
+| The library | Opts in with `export fn look(value: T): R`. `T` and `R` are `string` or a type the library exports. It is given what the body returns and may check or clean it |
+| Another file | An exported component exports its looks: `cards.RecipeCard.ui(card)` |
+
+| Mistake | Result |
+|---|---|
+| `look window` with no import called `window` | `KS_IMPORT` |
+| An import that exports no such `look` | `KS_SIGNATURE` |
+| Two looks for one import, or a member with its name | `KS_DUPLICATE` at the look |
+| A field, `computed` or handler named `this`, or as any other import of the file, in a component with a look | `KS_DUPLICATE` at the member |
+| A body that returns something else than `T` | `KS_TYPE` |
+
+`look` is a word only before a name and `=>` or `{` inside a named block. ⚠️ `ui` inside the look is the import, so no field can be called `ui` in that component. The component's own names (`apply`, `view`, `dispatch`, `Action`, `Patch`, `Field`) cannot name a look.
+
+Check: `cargo test --locked --all-features --test it component_looks::`.
+
 #### Components in other files
 
 `export component` shares one between files:
@@ -1886,7 +1969,7 @@ let html = cards.IssueCard.view(next)
 | Another file can use | It cannot use |
 |---|---|
 | The state type `cards.IssueCard` and its `Field` enum | A `fn` or `computed` of the component (`KS_PRIVATE`) |
-| `Action`, `apply`, `view` and `dispatch` | `cards.IssueCard` as a value or a call. A component has no value |
+| `Action`, `apply`, `view`, `dispatch` and its [looks](#looks-for-windows-and-terminals) | `cards.IssueCard` as a value or a call. A component has no value |
 | An action called directly, with its `->can` guard | Anything of a component that is not exported |
 
 The markup, guards and imports are those of the file that declares the component. ⚠️ A field or input type that the file does not export stays unnameable elsewhere, as with an exported struct.
@@ -1899,7 +1982,7 @@ The markup, guards and imports are those of the file that declares the component
 | An input that is missing, mistyped or not declared by the action | A catchable `Validation`. The action never runs |
 | A returned field that breaks its refinement or type | A catchable `Validation`, unless the action writes its own result type |
 | `->can(policy)` on an action where the policy takes a parameter | `KS_SIGNATURE`: it would check what the client sent. The guard also holds for `apply`, `dispatch` and a direct call |
-| `action` or `computed` in any other block | `KS_SIGNATURE` |
+| `action`, `computed` or `look` in any other block | `KS_SIGNATURE`, or `KS_VIEW` in a `view` |
 | An action called `apply`, or a member called `view` or `dispatch` beside a view library | `KS_DUPLICATE` |
 
 `kscript/component` runs this through its page lifecycle: `component.declared` checks the token, origin, instance, revision and allowed action before you call `apply` ([guide](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-component/README.md)).
@@ -1967,6 +2050,7 @@ fn greeting(name: string) => ```html
 | Another result type, such as `string` | The fence's text, unchanged, for templates a library fills in |
 | No typed `view` import | The fence's text, a `string` |
 | `let` lines before the `return`, and the result type `view.Html` | A typed view with [locals](#locals-of-a-view). The type is needed here |
+| A function inside another one, or a function value such as `fn(row) => …` | The same rules. Its slots may also use the names around it |
 | Other statements before the `return`, or a generic function | An ordinary function: the fence is text |
 
 ### Typed views

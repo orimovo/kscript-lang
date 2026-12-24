@@ -81,11 +81,14 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertRegex(ci.split("\n  ci-ok:\n")[1], r"needs: \[.*\bsite\b.*\]")
 
     def test_ci_and_release_artifacts_never_share_a_name(self):
-        # A release runs ci.yml inside its own run, where a name is used once.
+        # A release runs ci.yml, and with it tests.yml, inside its own run, where
+        # a name is used once.
         def uploads(name):
             text = (TOOLS.parent / ".github/workflows" / name).read_text()
             return set(re.findall(r"upload-artifact@.*\n(?:.*\n)??        with:\n          name: (\S+)", text))
-        ci, release = uploads("ci.yml"), uploads("release.yml")
+        tests, ci, release = uploads("tests.yml"), uploads("ci.yml"), uploads("release.yml")
+        self.assertIn("example-comparison", tests)
+        self.assertFalse(tests & (ci | release))
         self.assertIn("macos-binaries", ci)
         self.assertIn("release-macos-binaries", release)
         self.assertFalse(ci & release)

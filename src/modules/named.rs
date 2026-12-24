@@ -45,6 +45,7 @@ pub(crate) fn bind(graph: &mut [Module]) -> Result<()> {
             let mut walk = Walk {
                 named: &named,
                 clash: None,
+                views: None,
             };
             let mut clash = None;
             for (index, stmt) in stmts.iter_mut().enumerate() {
@@ -105,9 +106,11 @@ fn at(
 
 /// Listed names are reserved for the whole module, so no scope is tracked:
 /// a declaration of one is a clash and every other use is the import.
-struct Walk<'a> {
-    named: &'a BTreeMap<String, String>,
-    clash: Option<(usize, usize)>,
+pub(super) struct Walk<'a> {
+    pub(super) named: &'a BTreeMap<String, String>,
+    pub(super) clash: Option<(usize, usize)>,
+    /// Lowers the functions that return a fence, on a walk of its own.
+    pub(super) views: Option<super::Fences<'a>>,
 }
 
 impl Walk<'_> {
@@ -115,34 +118,53 @@ impl Walk<'_> {
         if self.named.contains_key(name) {
             self.clash.get_or_insert((start, end));
         }
-    }
-
-    fn block(&mut self, stmts: &mut [Stmt]) {
-        for stmt in stmts {
-            self.stmt(stmt);
+        if let Some(views) = &mut self.views {
+            views.scope.push(name.to_owned());
         }
     }
 
-    fn function(&mut self, f: &mut Function) {
+    /// The names a list of statements declares end with it.
+    fn block(&mut self, stmts: &mut [Stmt]) {
+        let outer = self.views.as_ref().map(|v| v.scope.len());
+        for stmt in stmts {
+            self.stmt(stmt);
+        }
+        self.leave(outer);
+    }
+
+    fn leave(&mut self, outer: Option<usize>) {
+        if let (Some(views), Some(outer)) = (&mut self.views, outer) {
+            views.scope.truncate(outer);
+        }
+    }
+
+    fn function(&mut self, f: &mut Function, at: (usize, usize)) {
+        let outer = self.views.as_ref().map(|v| v.scope.len());
         for p in &mut f.params {
             self.declare(&p.name, p.start, p.end);
             if let Some(e) = &mut p.default {
                 self.expr(e);
             }
         }
-        self.block(&mut f.body);
+        for stmt in &mut f.body {
+            self.stmt(stmt);
+        }
+        if let Some(views) = &mut self.views {
+            views.lower(f, at);
+        }
+        self.leave(outer);
     }
 
-    fn stmt(&mut self, stmt: &mut Stmt) {
+    pub(super) fn stmt(&mut self, stmt: &mut Stmt) {
         let (start, end) = (stmt.start, stmt.end);
         match &mut stmt.kind {
             S::Lambda(name, f) => {
                 self.declare(name, start, end);
-                self.function(f);
+                self.function(f, (start, end));
             }
             S::Fn(f) => {
                 self.declare(&f.name, start, end);
-                self.function(f);
+                self.function(f, (start, end));
             }
             S::Bind { name, value, .. } | S::Constant { name, value, .. } => {
                 self.declare(name, start, end);
@@ -245,7 +267,7 @@ impl Walk<'_> {
                 self.declare(&child.name, child.start, child.end);
             }
             if let Some(method) = &mut child.method {
-                self.function(method);
+                self.function(method, (child.start, child.end));
             }
             if let Some(nested) = &mut child.children {
                 self.children(nested);
@@ -326,7 +348,7 @@ impl Walk<'_> {
                 }
                 self.children(children);
             }
-            E::Fn(f) => self.function(f),
+            E::Fn(f) => self.function(f, (e.start, e.end)),
             E::Null
             | E::Bool(_)
             | E::Int(_)

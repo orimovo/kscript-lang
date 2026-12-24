@@ -541,6 +541,9 @@ pub struct Child {
     pub action: bool,
     /// The method was written `computed name(..): T`: a derived read.
     pub computed: bool,
+    /// `look ui => ..`: how a component is drawn for the library imported
+    /// under this name. The body is in `body`.
+    pub look: bool,
     pub children: Option<Vec<Child>>,
     pub name: String,
     pub args: Vec<Arg>,
@@ -562,6 +565,7 @@ impl Child {
             method: None,
             action: false,
             computed: false,
+            look: false,
             children: None,
         }
     }
@@ -4639,6 +4643,11 @@ impl<'a> Parser<'a> {
         matches!(self.text(), "action" | "computed") && self.word_follows() && self.ahead(2) == "("
     }
 
+    /// `look ui =>` or `look ui {`, a word only here as well.
+    fn look_ahead(&self) -> bool {
+        self.text() == "look" && self.word_follows() && matches!(self.ahead(2), "=>" | "{")
+    }
+
     fn children(&mut self, typed: bool) -> Result<Vec<Child>> {
         self.enter()?;
         self.tokens[self.at].block = true;
@@ -4725,6 +4734,17 @@ impl<'a> Parser<'a> {
                     child.method = Some(Box::new(method));
                     child.action = action;
                     child.computed = computed;
+                    child
+                } else if typed && self.look_ahead() {
+                    self.bump();
+                    let start = self.peek().start;
+                    let mut child = Child::new(self.name()?, start, self.end());
+                    child.look = true;
+                    child.body = Some(if self.inline_arrow()? {
+                        self.returned_expression()?
+                    } else {
+                        self.block()?
+                    });
                     child
                 } else {
                     let mut child = Child::new(self.name()?, start, self.end());
@@ -5227,8 +5247,19 @@ pub(crate) fn parse_source(source: &str, allow_assert: bool) -> Result<Vec<Stmt>
     parser.statements(true)
 }
 
+/// An open bracket, or the file itself.
+#[cfg(any(test, feature = "fmt"))]
+struct Open {
+    /// The indentation of what it holds. Its closing bracket has one less.
+    indent: usize,
+    /// The indentation of the line its current item started on.
+    item: Option<usize>,
+}
+
 /// Keep literal spelling and comments. Block and operator spacing comes from
-/// the parser, since '{', '-' and '(' have several grammatical roles.
+/// the parser, since '{', '-' and '(' have several grammatical roles. A line
+/// break the author put inside brackets, before `->` or around an operator
+/// stays, and so does one blank line wherever there were some.
 #[cfg(any(test, feature = "fmt"))]
 #[allow(dead_code)] // Only the formatter binary and parser tests call this.
 pub fn format(source: &str) -> Result<String> {
@@ -5237,30 +5268,70 @@ pub fn format(source: &str) -> Result<String> {
     parser.statements(true)?;
     let mut tokens = parser.tokens;
     tokens.extend(parser.comments);
+    tokens.retain(|t| !t.text.is_empty() && t.text != ";");
     tokens.sort_unstable_by_key(|t| t.start);
+    // Whether the code after a comment is a new statement or a closing
+    // bracket. Otherwise the comment is in the middle of an expression.
+    let mut apart = vec![true; tokens.len()];
+    for i in (1..tokens.len()).rev() {
+        let t = tokens[i];
+        apart[i - 1] = if t.comment() {
+            apart[i]
+        } else {
+            t.statement || matches!(t.text, ")" | "]" | "}")
+        };
+    }
     let mut out = String::new();
     let mut prev = Token::default();
-    let mut indent = 0;
+    let mut open = vec![Open {
+        indent: 0,
+        item: None,
+    }];
+    // The indentation of the line being written.
+    let mut line = 0;
+    // Whether the statement is a `type` declaration.
+    let mut union = false;
     // `...field` of a mapping lexes as `..` and an adjoining `.`.
     let mut spread = false;
-    for t in tokens {
-        if t.text.is_empty() || t.text == ";" {
-            continue;
+    for (t, apart) in tokens.into_iter().zip(apart) {
+        let gap = &source[prev.end..t.start];
+        let breaks = gap.matches('\n').count().max(gap.matches('\r').count());
+        if t.statement || prev.text == "export" {
+            union = t.text == "type"
         }
-        let close = t.block && t.text == "}";
-        if close {
-            indent -= 1
-        }
+        // A header keeps its brace on one line, an arrow its body, a clause
+        // the brace before it and a union its names.
+        let kept = breaks > 0
+            && !t.block
+            && (!union || open.len() > 1)
+            && !matches!(t.text, "," | "=>" | "else" | "catch" | "finally")
+            && prev.text != "=>";
         let newline = t.statement
-            || close
+            || t.block && t.text == "}"
             || prev.text.starts_with("//")
-            || (t.comment() && (t.newline || prev.block && prev.text == "{"));
+            || t.comment() && (t.newline || prev.block && prev.text == "{")
+            || kept;
+        let closed = matches!(t.text, ")" | "]" | "}")
+            .then(|| open.pop())
+            .flatten();
+        let at = open.last_mut().expect("the file is never closed");
+        if t.statement {
+            at.item = None
+        }
         let dots = prev.text == ".." && t.text == "." && prev.end == t.start;
         if !out.is_empty() {
             if newline {
+                if breaks > 1 {
+                    out.push('\n')
+                }
                 out.push('\n');
+                line = match (&closed, at.item) {
+                    (Some(bracket), _) => bracket.indent - 1,
+                    (None, Some(item)) if !(t.comment() && apart) => item + 1,
+                    _ => at.indent,
+                };
                 // The indentation of view markup is part of its text.
-                for _ in 0..if is_markup(t.text) { 0 } else { indent } {
+                for _ in 0..if is_markup(t.text) { 0 } else { line } {
                     out.push_str("    ")
                 }
             } else if !t.left
@@ -5280,11 +5351,24 @@ pub fn format(source: &str) -> Result<String> {
             "!" => "not",
             text => text,
         });
-        if t.block && t.text == "{" {
-            indent += 1
+        if t.text == "," {
+            at.item = None
+        } else if !t.comment() {
+            at.item.get_or_insert(line);
+        }
+        if matches!(t.text, "(" | "[" | "{") {
+            // The body of a header split over lines lines up with its start.
+            let from = at.item.filter(|_| t.block).unwrap_or(line);
+            open.push(Open {
+                indent: from + 1,
+                item: None,
+            })
         }
         spread = dots;
         prev = t;
+    }
+    if !out.is_empty() && source[prev.end..].contains(['\r', '\n']) {
+        out.push('\n')
     }
     Ok(out)
 }
@@ -5610,6 +5694,7 @@ mod tests {
             "fn f(): int => risky()\ncatch A => 1\ncatch B => 2\nfinally => echo 3",
             "fn f(x: bool) {\n    if x => return\n    else => echo 1\n}",
             "fn g() {\n    throw {\n        type: \"Bad\"\n        message: \"boom\"\n    }\n}",
+            "throw {\n    type: \"Bad\",\n    message: \"boom\"\n}",
         ] {
             assert_eq!(format(source).unwrap(), source);
         }
@@ -5634,10 +5719,6 @@ mod tests {
         for (source, expected) in [
             ("try {\n}\ncatch {\n}", "try {\n} catch {\n}"),
             ("if a {\n}\nelse {\n}", "if a {\n} else {\n}"),
-            (
-                "throw {\n    type: \"Bad\",\n    message: \"boom\"\n}",
-                "throw { type: \"Bad\", message: \"boom\" }",
-            ),
         ] {
             assert_eq!(format(source).unwrap(), expected);
         }
@@ -5645,6 +5726,97 @@ mod tests {
             panic!()
         };
         assert!(matches!(branches[0].1[0].kind, S::Return(None)) && no.len() == 1);
+    }
+
+    #[test]
+    fn formatting_keeps_the_line_breaks_and_blank_lines_of_the_author() {
+        let source = "\n\n// Head.\n\n\n\nfn show(\n  id: int, // the id\n\n  name: string,\n): string\n  ->can(owner)\n     // why\n    ->cache(5m) {\n\n  let user = {\n        name: \"Joan\", tags: [\n     \"a\",\n   // last\n ] }\n  let x = user.name\n    ->upper()\n    ->map(fn(a) {\n         return a\n   })\n  let ok = a\n     and b or\n c\n  if ok\n  {\n  }\n  else\n  {\n  }\n  return foo(\n      fn(x) =>\n        x)\n}\n\n\n";
+        let expected = "// Head.\n\nfn show(\n    id: int, // the id\n\n    name: string,\n): string\n    ->can(owner)\n    // why\n    ->cache(5m) {\n\n    let user = {\n        name: \"Joan\", tags: [\n            \"a\",\n            // last\n        ] }\n    let x = user.name\n        ->upper()\n        ->map(fn(a) {\n            return a\n        })\n    let ok = a\n        and b or\n        c\n    if ok {\n    } else {\n    }\n    return foo(\n        fn(x) => x)\n}\n";
+        for source in [source, expected, &source.replace('\n', "\r\n")] {
+            assert_eq!(format(source).unwrap(), expected);
+        }
+        // Nothing is added to a file that has no line after its last one.
+        assert_eq!(format(expected.trim_end()).unwrap(), expected.trim_end());
+        assert_eq!(format("\n\n").unwrap(), "");
+    }
+
+    /// The words of a program and what they parse to. The numbers of the tree
+    /// are blank, since most are offsets. The words hold the literals.
+    fn program(source: &str) -> Option<String> {
+        let tree = format!("{:?}", parse_source(source, true).ok()?);
+        let mut out = String::new();
+        for t in Parser::new(source, 0, 0).ok()?.tokens {
+            out.push_str(match t.text {
+                ";" => continue,
+                "&&" => "and",
+                "||" => "or",
+                "!" => "not",
+                text => text,
+            });
+            out.push('\n');
+        }
+        let mut quoted = false;
+        let mut rest = tree.chars().peekable();
+        while let Some(c) = rest.next() {
+            quoted ^= c == '"';
+            if quoted && c == '\\' {
+                out.push(c);
+                out.extend(rest.next());
+            } else if !quoted && c.is_ascii_digit() && !out.ends_with(['.', '-']) {
+                while rest.next_if(char::is_ascii_digit).is_some() {}
+                out.push('0');
+            } else {
+                out.push(c);
+            }
+        }
+        Some(out)
+    }
+
+    #[test]
+    fn formatting_never_changes_a_program() {
+        let mut folders = vec!["examples".into(), std::path::PathBuf::from("site")];
+        let mut programs = 0;
+        // Fixed steps, so a failure repeats.
+        let mut at = 7;
+        let mut step = |to: usize| {
+            at = (at * 69_069 + 1) % 4_294_967_296_usize;
+            at / 65_536 % to
+        };
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
+                if path.extension().is_none_or(|e| e != "kscript") {
+                    continue;
+                }
+                let mut text = std::fs::read_to_string(&path).unwrap();
+                let Some(mut tree) = program(&text) else {
+                    continue;
+                };
+                // The file as written, then with ever more line breaks and
+                // comments between its words.
+                for _ in 0..8 {
+                    let once = format(&text).unwrap();
+                    assert!(
+                        program(&once).as_ref() == Some(&tree),
+                        "{path:?}\n{text}\n---\n{once}"
+                    );
+                    assert_eq!(format(&once).unwrap(), once, "{path:?}");
+                    programs += 1;
+                    let words = Parser::new(&text, 0, 0).unwrap().tokens;
+                    let end = words[step(words.len())].end;
+                    let mut edited = text.clone();
+                    edited.insert_str(end, ["\n", "\n\n\n", " // why\n"][step(3)]);
+                    if let Some(new) = program(&edited) {
+                        (text, tree) = (edited, new);
+                    }
+                }
+            }
+        }
+        assert!(programs > 500, "{programs}");
     }
 
     #[test]

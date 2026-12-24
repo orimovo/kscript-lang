@@ -17,13 +17,13 @@ In VS Code use **Format Document**, or **Format Project** for the whole workspac
 Piped output is JSON, so take the text out with `jq`. The file is only replaced if formatting works.
 
 ```sh
-kscript fmt main.kscript --env dev --json | jq -er .result.formatted > main.tmp && mv main.tmp main.kscript
+kscript fmt main.kscript --env dev --json | jq -ej .result.formatted > main.tmp && mv main.tmp main.kscript
 ```
 
 ## Check formatting in CI
 
 ```sh
-kscript fmt main.kscript --env ci --json | jq -er .result.formatted | diff - main.kscript
+kscript fmt main.kscript --env ci --json | jq -ej .result.formatted | diff - main.kscript
 ```
 
 `diff` fails when the file is not formatted.
@@ -35,9 +35,10 @@ kscript fmt main.kscript --env ci --json | jq -er .result.formatted | diff - mai
 | Indents with four spaces and fixes spacing | Comments |
 | Puts each statement on its own line and drops `;` | Literals as you wrote them |
 | Rewrites `&&`, `\|\|` and `!` to `and`, `or`, `not` | Indentation inside view markup |
-| Uses `\n` line endings | |
+| Uses `\n` line endings | Line breaks inside brackets, before `->` and around operators |
+| Keeps one blank line where you had several | The line break at the end of the file |
 
-⚠️ It removes blank lines, and it does not wrap long lines. Read the diff before you keep the result.
+It never adds a line break to a long line. `=>` and the `{` of a body stay on the line they belong to.
 
 There are no style options. It formats one file at a time and does not load imports. A syntax error stops it, and files over 4 MiB are refused (`KS_LIMIT`).
 

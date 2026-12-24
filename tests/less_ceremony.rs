@@ -220,6 +220,90 @@ fn a_function_returning_an_html_fence_is_a_view() {
     assert_eq!(p.refused(&unknown), ("KS_NAME".into(), "nope".into()));
 }
 
+// A function inside another one, and a function value, follow the same rule.
+#[test]
+fn a_nested_function_returning_an_html_fence_is_a_view() {
+    let p = Project::new("nested-fn");
+    let fence = |body: &str| format!("```html\n{body}\n```\n");
+    for nested in [
+        format!(
+            "fn card(n: int) => {}",
+            fence("<b title=\"{title}\">{n}{up}</b>")
+        ),
+        format!(
+            "let card = fn(n: int) => {}",
+            fence("<b title=\"{title}\">{n}{up}</b>")
+        ),
+        format!(
+            "fn card(n: int): view.Html {{\nlet t = title\nreturn {}}}\n",
+            fence("<b title=\"{t}\">{n}{up}</b>")
+        ),
+        format!(
+            "fn outer(up: string): fn(int): view.Html {{\nlet card = fn(n: int) => {}return card }}\nlet card = outer(title->upper())\n",
+            fence("<b title=\"{title}\">{n}{up}</b>")
+        ),
+    ] {
+        let pages = format!(
+            "{USE}export fn page(title: string): view.Html {{\nlet up = title->upper()\n{nested}return card(2)\n}}\n"
+        );
+        assert_eq!(
+            p.output(&pages, "echo pages.page('<\"a')"),
+            "<b title=\"&lt;&quot;a\">2&lt;&quot;A</b>",
+            "{nested}"
+        );
+    }
+    // A callback written in place, inside a branch, and one passed on.
+    let row = fence("<k:if row != \"\"><li>{row}{mark}</li></k:if>");
+    let pages = format!(
+        "{USE}view Page(content: view.Html) {{ <main>{{content}}</main> }}\n\
+         fn use(f: fn(string): view.Html): string => Page(f('>'))\n\
+         export fn list(rows: list<string>): string {{\nvar out = ''\n\
+         for mark in ['&'] {{\n\
+         for item in rows->map(fn(row) => {row}) {{\nout += item\n}}\n\
+         out += use(fn(row) => {row})\n}}\nreturn out\n}}\n"
+    );
+    assert_eq!(
+        p.output(&pages, "echo pages.list(['<', ''])"),
+        "<li>&lt;&amp;</li><main><li>&gt;&amp;</li></main>"
+    );
+    // A value inside the page that uses it, and one in a script.
+    let pages = format!(
+        "{USE}export fn page(title: string): view.Html {{\n\
+         let item = fn(x: string) => {}return {}}}\n",
+        fence("<i>{x}{title}</i>"),
+        fence("<p>{item(title)}{title}</p>")
+    );
+    let main = format!(
+        "import './view.kscript' as view\necho pages.page('<')\nlet at = '\"'\n\
+         let link = fn(to: string) => {}echo link('/a')",
+        fence("<a title=\"{at}\" href=\"{to}\"></a>")
+    );
+    assert_eq!(
+        p.output(&pages, &main),
+        "<p><i>&lt;&lt;</i>&lt;</p>\n<a title=\"&quot;\" href=\"/a\"></a>"
+    );
+    // The same checks, at the same spans.
+    let unknown = format!(
+        "{USE}fn f(): string {{\nlet g = fn() => {}return g()\n}}\n",
+        fence("<p>{nope}</p>")
+    );
+    assert_eq!(p.refused(&unknown), ("KS_NAME".into(), "nope".into()));
+    let unsafe_slot = format!(
+        "{USE}fn f() {{\nfn g(x: string) => {}}}\n",
+        fence("<p onclick=\"{x}\"></p>")
+    );
+    assert_eq!(p.refused(&unsafe_slot).0, "KS_VIEW");
+    // Text that asks to be text stays so, as at the top level.
+    let kept = format!(
+        "{USE}export fn f(): string {{\nfn g(): string => {}return g()\n}}\n",
+        fence("<p>{{x}}</p>")
+    );
+    assert_eq!(p.output(&kept, "echo pages.f()"), "<p>{{x}}</p>");
+    let plain =
+        "export fn f(): string {\nfn g(x: int) => ```html\n<p>{x}</p>\n```\nreturn g(1)\n}\n";
+    assert_eq!(p.output(plain, "echo pages.f()"), "<p>{x}</p>");
+}
+
 #[test]
 fn css_and_javascript_fences_are_strings() {
     let p = Project::new("css");

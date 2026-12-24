@@ -92,6 +92,8 @@ struct Names {
     actions: Vec<usize>,
     /// Each method, with where its child starts.
     methods: Vec<(usize, usize)>,
+    /// Each `look ui`, which `Card.ui` names.
+    looks: Vec<usize>,
 }
 
 impl<'a> Contract<'a> {
@@ -869,7 +871,7 @@ impl<'a> Analysis<'a> {
                     }
                     self.statements(&f.body, s.end);
                     // Its slots see the `let` lines before the fence.
-                    self.returned_view(f, id);
+                    self.returned_view(f);
                     self.parent = None;
                     self.builder = None;
                     self.scopes = outside;
@@ -1207,6 +1209,7 @@ impl<'a> Analysis<'a> {
                 .insert(param.name.clone(), id);
         }
         self.statements(&f.body, end);
+        self.returned_view(f);
         self.scopes.pop();
     }
 
@@ -1222,6 +1225,16 @@ impl<'a> Analysis<'a> {
             contract.field.then_some("field")
         } else if child.method.is_some() {
             contract.methods.get(&child.name).copied().flatten()
+        } else if child.look {
+            // The name is the import that draws it.
+            self.external.push(External {
+                span: span.clone(),
+                name: "look",
+                alias: Some(child.name.as_str().into()),
+                call: false,
+                scoped: false,
+            });
+            None
         } else {
             self.source.get(span.clone())
         };
@@ -1338,19 +1351,27 @@ impl<'a> Analysis<'a> {
                 s.exported = exported && names.actions.contains(&id);
                 methods.insert(s.name.clone(), id);
             }
+            for &id in &names.looks {
+                let s = &mut self.symbols[id];
+                s.exported = exported;
+                // Its name is the import's, so it is not renamed here.
+                s.wire = true;
+                methods.insert(s.name.clone(), id);
+            }
             self.methods.insert(ty, methods);
             self.components.insert(value.start, names);
         }
     }
 
     /// The fields a component method reads as locals. Only a computed value
-    /// reads the others.
+    /// and a look read the others, and only a look has the methods as handlers.
     fn component_scope(&self, names: &Names, child: &syntax::Child) -> Scope {
         let method = |id: usize| names.methods.iter().any(|m| m.0 == id);
         names
             .slots
             .iter()
-            .filter(|&&id| child.method.is_some() && (child.computed || !method(id)))
+            .filter(|&&id| child.look || child.method.is_some() && (child.computed || !method(id)))
+            .chain(names.methods.iter().filter(|_| child.look).map(|m| &m.0))
             .map(|&id| (self.symbols[id].name.clone(), id))
             .collect()
     }
@@ -1405,6 +1426,7 @@ impl<'a> Analysis<'a> {
         let mut methods = vec![];
         let mut slots = vec![];
         let mut actions = vec![];
+        let mut looks = vec![];
         let declare = |this: &mut Self,
                        name: &str,
                        at: usize,
@@ -1442,6 +1464,18 @@ impl<'a> Analysis<'a> {
                     format!("{}: {ty}", child.name),
                 );
                 slots.push(id);
+            } else if child.look {
+                let signature = format!("look {}", child.name);
+                let (start, end) = (child.start, child.end);
+                looks.push(declare(
+                    self,
+                    &child.name,
+                    start,
+                    end,
+                    "action",
+                    "action",
+                    signature,
+                ));
             } else if let Some(method) = &child.method {
                 let name_at = child.start
                     + self.source[child.start..child.end]
@@ -1501,6 +1535,7 @@ impl<'a> Analysis<'a> {
             slots,
             actions,
             methods,
+            looks,
         }
     }
 
@@ -1521,16 +1556,20 @@ impl<'a> Analysis<'a> {
         (!action || self.symbols[id].signature.starts_with("action ")).then_some(id)
     }
 
+    /// The type of the component whose method or look this is.
+    fn component_of(&self, id: usize) -> Option<usize> {
+        let mut owners = self.methods.iter();
+        owners
+            .find(|(_, methods)| methods.values().any(|&m| m == id))
+            .map(|(&ty, _)| ty)
+    }
+
     /// How another file writes a symbol after the import's alias.
     pub(super) fn outside_names(&self, id: usize) -> Vec<String> {
         let name = &self.symbols[id].name;
-        let owner = self
-            .methods
-            .iter()
-            .find(|(_, methods)| methods.values().any(|&m| m == id));
-        owner.map_or_else(
+        self.component_of(id).map_or_else(
             || vec![name.clone()],
-            |(&ty, _)| {
+            |ty| {
                 let card = &self.symbols[ty].name;
                 vec![format!("{card}.{name}"), format!("{card}.Action.{name}")]
             },
@@ -1540,9 +1579,11 @@ impl<'a> Analysis<'a> {
     /// An exported action written `Card.add` or `Card.Action.add` elsewhere.
     pub(super) fn exported_method(&self, name: &str) -> Option<usize> {
         let (outer, name) = name.split_once('.')?;
-        let name = name.strip_prefix("Action.").unwrap_or(name);
-        let id = *self.methods.get(self.types.get(outer)?)?.get(name)?;
-        self.symbols[id].exported.then_some(id)
+        let action = name.strip_prefix("Action.");
+        let methods = self.methods.get(self.types.get(outer)?)?;
+        let id = *methods.get(action.unwrap_or(name))?;
+        let s = &self.symbols[id];
+        (s.exported && (action.is_none() || s.signature.starts_with("action "))).then_some(id)
     }
 
     /// Reads each `{slot.path}` and `on={action}` in its html fence as the
@@ -1594,8 +1635,9 @@ impl<'a> Analysis<'a> {
     }
 
     /// A function that returns an html fence, in a file that imports a view
-    /// library, names its parameters in `{…}` as a `view` block does.
-    fn returned_view(&mut self, f: &syntax::Function, id: usize) {
+    /// library, names its parameters in `{…}` as a `view` block does. A nested
+    /// one also names what is around it, so its slots are every open scope.
+    fn returned_view(&mut self, f: &syntax::Function) {
         if !self.imports.iter().any(|(_, _, alias)| alias == "view") {
             return;
         }
@@ -1607,8 +1649,15 @@ impl<'a> Analysis<'a> {
         {
             return;
         }
-        let mut slots = self.symbols[id].parameters.clone();
-        slots.extend(self.scope_ids(&f.body));
+        // An inner name hides an outer one.
+        let names: Scope = self
+            .scopes
+            .iter()
+            .flatten()
+            .map(|(n, &id)| (n.clone(), id))
+            .collect();
+        let mut slots: Vec<_> = names.into_values().collect();
+        slots.sort_unstable();
         self.fence_code(base, text, &[]);
         self.fences.push(Fence {
             body: base..base + text.len(),
@@ -1887,7 +1936,10 @@ impl<'a> Analysis<'a> {
                 if let Some(at) = name_span(self.source, span, name) {
                     if let Some(id) = self.lookup(name).or_else(|| self.types.get(name).copied()) {
                         self.record(at, id, false);
-                        ty = self.symbols[id].ty.clone();
+                        ty = match self.symbols[id].kind {
+                            "action" => "function".into(),
+                            _ => self.symbols[id].ty.clone(),
+                        };
                     } else {
                         self.external.push(External {
                             name: &self.source[at.clone()],
@@ -1984,15 +2036,21 @@ impl<'a> Analysis<'a> {
             E::Call(target, args) => {
                 let mut function = None;
                 if let E::Name(name) = &target.kind {
-                    // A computed value of the component comes before a function.
-                    let slot = self
+                    // A computed value of the component comes before a function,
+                    // and so does a method in a look.
+                    let own = self
                         .lookup(name)
-                        .filter(|&id| self.symbols[id].kind == "slot");
-                    function = slot.or_else(|| self.functions.get(name).copied());
+                        .filter(|&id| matches!(self.symbols[id].kind, "slot" | "action"));
+                    function = own.or_else(|| self.functions.get(name).copied());
                     if let Some(at) = name_span(self.source, target.start..target.end, name) {
                         if let Some(id) = function {
                             self.record(at, id, false);
-                            ty = self.symbols[id].ty.clone();
+                            // A method gives the component's next state.
+                            let state = match self.symbols[id].kind {
+                                "action" => self.component_of(id).unwrap_or(id),
+                                _ => id,
+                            };
+                            ty = self.symbols[state].ty.clone();
                         } else if matches!(name.as_str(), "assert" | "change") {
                             self.builtin.insert(at.start, (at, name.clone()));
                         } else if let Some(alias) = self.listed.get(name).cloned() {

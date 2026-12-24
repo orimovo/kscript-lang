@@ -78,6 +78,41 @@ component Rename {
 
 A bad input is a `Validation` failure and the action does not run. `component.inputErrors(err)` turns it into a map of field names to failed checks. See [component actions](language.md#component-actions) for the full rules.
 
+## Give it a window or terminal look
+
+`html` is the page. `look NAME` draws the same component for the library you imported as `NAME`.
+
+````
+component RecipeCard {
+    title: string
+    likes: int = 0
+
+    action like() => {likes: likes + 1}
+
+    ```html
+<h3>{title}</h3><button on={like}>Like ({likes})</button>
+    ```
+
+    look ui => ui.column([
+        ui.text(title, variant: "title"),
+        ui.button("Like ({likes})", like),
+    ])
+}
+
+let card: RecipeCard = {title: "Pancakes", likes: 0}
+let done = ui.window("Recipe", card, RecipeCard.ui)
+````
+
+| Write | Meaning |
+| --- | --- |
+| `look ui => ...` | One expression. Use `look ui { ... return x }` for more |
+| `like` | The action as a function. A button calls it and the window shows the state it returns |
+| `RecipeCard.ui` | The look as a function of the state |
+| `{title: "Pancakes", likes: 0}` | The first state. Write every field, one with a default too |
+| No `html` | Fine. A component may have only looks |
+
+A library draws components when it exports `look`. See [looks](language.md#looks-for-windows-and-terminals) for the rules.
+
 ## Handle the post safely
 
 Your server does the trust work. In order:

@@ -529,6 +529,7 @@ fn command(
                                 path,
                                 dev,
                                 plan.reload,
+                                locked,
                                 &compiled,
                                 fingerprint(&modules),
                                 _graph,
@@ -1336,6 +1337,7 @@ fn managed_site(
     path: &Path,
     dev: bool,
     reload: bool,
+    locked: bool,
     initial: &compiler::Compiled,
     mut current: String,
     mut graph: Value,
@@ -1354,7 +1356,11 @@ fn managed_site(
                 let next = modules::load(path, dev)?;
                 // The lock covers manifests, package imports and package sources.
                 // The app's own files are editable without updating the lock.
-                let lock = modules::lock(&next, false, true)?;
+                let lock = if locked {
+                    modules::lock(&next, false, true)
+                } else {
+                    modules::lock_covers(&next, true, false)
+                }?;
                 if lock == graph && current == fingerprint(&next) {
                     return Ok(None);
                 }

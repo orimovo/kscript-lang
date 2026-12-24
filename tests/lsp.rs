@@ -2499,6 +2499,53 @@ echo plain";
         c.finish();
     }
 
+    // A nested function that is one html fence is a view too, so its slots are
+    // uses of the names around it.
+    #[test]
+    fn slots_of_nested_views_share_the_symbol_model() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let fence = "```html\n<p title=\"{title}\">{n}</p>\n```\n";
+        for (i, (nested, call)) in [
+            (format!("fn card(n: int) => {fence}"), "card(1)"),
+            (format!("let card = fn(n: int) => {fence}"), "card(1)"),
+            (
+                format!("let cards = [1]->map(fn(n: int) => {fence})\n"),
+                "cards[0]",
+            ),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let uri = format!("file:///folder/nested{i}.kscript");
+            let source = format!(
+                "import './view.kscript' as view\nfn page(title: string): view.Html {{\n{nested}return {call}\n}}\n"
+            );
+            c.open(&uri, &source);
+            let mut references = |line: u32, needle: &str| {
+                let at = point(&uri, line, column(&source, line as usize, needle, 0));
+                let refs = c.request("textDocument/references", at);
+                let lines = refs.as_array().unwrap().iter();
+                let mut lines: Vec<_> = lines
+                    .map(|r| r["range"]["start"]["line"].as_u64().unwrap())
+                    .collect();
+                lines.sort_unstable();
+                lines
+            };
+            assert_eq!(references(1, "title"), [1, 3], "{nested}");
+            assert_eq!(references(2, "n: int"), [2, 3], "{nested}");
+            // Completion in a slot offers the names around the function.
+            let partial = source.replace("{n}", "{ti");
+            let uri = format!("file:///folder/partial{i}.kscript");
+            c.open(&uri, &partial);
+            let at = column(&partial, 3, "{ti", 3);
+            let found = labels(&c.request("textDocument/completion", point(&uri, 3, at)));
+            assert_eq!(found, ["title"], "{nested}");
+        }
+        c.finish();
+    }
+
     #[test]
     fn view_k_tags_pair_complete_and_highlight_as_code() {
         let Some(mut c) = Client::editor() else {
@@ -2671,6 +2718,87 @@ echo plain";
             assert_eq!(labels(&answer), [expected], "{answer}");
         }
         c.finish();
+    }
+
+    #[test]
+    fn a_look_navigates_completes_and_renames_across_files() {
+        let ui = "export struct Element { label: string, press?: function }\nexport fn button(label: string, press: fn(): any): Element => Element(label: label, press: press)\nexport fn look(value: Element): Element => value\n";
+        let cards = "import './component.kscript' as component\nimport './ui.kscript' as ui\nexport component Card {\n    title: string\n    computed line(): string => \"{title}!\"\n    action clear() => {title: \"\"}\n    look ui => ui.button(line() + title, clear)\n}\nfn own(c: Card): ui.Element => Card.ui(c)\n";
+        let main = "import './cards.kscript' as cards\nlet s: cards.Card = {title: \"Tea\"}\necho cards.Card.ui(s).label\n";
+        let parts = [
+            ("component.kscript", COMPONENT),
+            ("ui.kscript", ui),
+            ("cards.kscript", cards),
+        ];
+        let Some(mut p) = Project::open("component-look", main, &parts) else {
+            return;
+        };
+        let found = p.ask("textDocument/definition", "Card.ui", 0, 5);
+        assert_eq!(found["uri"], p.uri("cards.kscript"), "{found}");
+        let (line, column) = find(cards, "ui => ui", 0, 0);
+        assert_eq!(
+            found["range"]["start"],
+            json!({"line":line,"character":column})
+        );
+        let members = p.ask("textDocument/completion", "Card.ui", 0, 5);
+        assert!(labels(&members).iter().any(|l| l == "ui"), "{members}");
+        p.finish();
+        let parts = [("component.kscript", COMPONENT), ("ui.kscript", ui)];
+        let Some(mut p) = Project::open("component-look-body", cards, &parts) else {
+            return;
+        };
+        for (used, skip, declared) in [
+            ("line() +", 0, "line(): string"),
+            ("+ title,", 2, "title: string"),
+            ("clear)", 0, "clear() =>"),
+            ("Card.ui(c)", 5, "ui => ui"),
+        ] {
+            let found = p.ask("textDocument/definition", used, 0, skip);
+            let (line, column) = find(cards, declared, 0, 0);
+            let start = json!({"line":line,"character":column});
+            assert_eq!(found["range"]["start"], start, "{used}");
+        }
+        assert_eq!(
+            p.renamed("line() +", 0, 0, "label"),
+            Some(cards.replace("line()", "label()"))
+        );
+        p.finish();
+    }
+
+    #[test]
+    fn a_look_reads_its_own_methods_before_a_function_of_the_file() {
+        let ui = "export fn text(value: string): string => value\nexport fn look(value: string): string => value\n";
+        let main = "import './component.kscript' as component\nimport './ui.kscript' as ui\ncomponent Card {\n    title: string\n    computed line(): string => \"{title}!\"\n    action clear() => {title: \"\"}\n    look ui => ui.text(line() + clear().title)\n}\nfn clear(n: int): int => n\nlet s: Card = {title: \"Tea\"}\necho Card.ui(s)\necho clear(3)\n";
+        let parts = [("component.kscript", COMPONENT), ("ui.kscript", ui)];
+        let Some(mut p) = Project::open("component-look-methods", main, &parts) else {
+            return;
+        };
+        for (used, declared) in [
+            ("clear().title", "clear() =>"),
+            ("clear(3)", "clear(n: int)"),
+        ] {
+            let found = p.ask("textDocument/definition", used, 0, 0);
+            let (line, column) = find(main, declared, 0, 0);
+            let start = json!({"line":line,"character":column});
+            assert_eq!(found["range"]["start"], start, "{used}");
+        }
+        // The next state has the component's fields, so a rename finds them.
+        let found = p.ask("textDocument/definition", "clear().title", 0, 8);
+        let (line, column) = find(main, "title: string", 0, 0);
+        assert_eq!(
+            found["range"]["start"],
+            json!({"line":line,"character":column})
+        );
+        assert_eq!(
+            p.renamed("line() +", 0, 0, "label"),
+            Some(main.replace("line()", "label()"))
+        );
+        // A look has the name of its import, which is not renamed here.
+        for (needle, skip) in [("ui => ui", 0), ("Card.ui(s)", 5)] {
+            let answer = p.ask("textDocument/prepareRename", needle, 0, skip);
+            assert_eq!(answer, Value::Null, "{needle}");
+        }
+        p.finish();
     }
 
     const ROUTES: &str = include_str!("fixtures/route_literals.kscript");

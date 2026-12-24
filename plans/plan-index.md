@@ -20,6 +20,7 @@ The original assessment was a read-only review, with no versioned report to modi
 | Server-rendered UI | [Views and actions](plan-web.md) | Render an escaped page and close an issue with or without browser scripting |
 | Execution and hardware | [Runtime and measurements](plan-runtime.md) | Match sequential results and measure a real service under equivalent resource limits |
 | Shared acceptance | [Integration tests](plan-integration.md) | Two submissions result in one update and one notification |
+| Old KScript | [Old features against native](parity/README.md) | Every feature works natively, or says which decision it waits for |
 | Distribution | [Release gates](plan-release.md) | Run the migration twice, promote a verified catalogue and restore the prior application |
 
 ## Reviewable changes in dependency order
