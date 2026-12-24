@@ -226,9 +226,9 @@ pub fn buffers(_: i32, _: usize) {}
 
 /// Release builds for Linux abort on a panic and carry no unwind tables
 /// (build.rs), so no stack can be walked. The standard library still links a
-/// reader of debug information, and for musl an unwinder too, about 265 KB of
-/// the CLI, to print one. These answer that there are no frames, which leaves both out.
-/// The panic message, its place and the exit status stay the same.
+/// reader of debug information to print one, and for musl an unwinder too: 200
+/// to 265 KB of the CLI. These answer that there are no frames, which leaves
+/// both out. The panic message, its place and the exit status stay the same.
 ///
 /// The list has what the standard library names on x86-64 and ARM64, and the
 /// two that only `panic_unwind` adds. With one missing, the linker takes the

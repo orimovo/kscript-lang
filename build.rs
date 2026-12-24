@@ -125,8 +125,7 @@ fn discard_unwind_tables(out: &std::path::Path) -> Option<std::ffi::OsString> {
 // Release builds for Linux x86-64 are linked with the LLD of the Rust toolchain,
 // which rustc itself uses for glibc. It keeps one copy of functions that have the
 // same machine code: Rust never promises that two functions have two addresses.
-// For glibc it also writes the places to correct at startup as a bitmap. glibc
-// reads that since 2.36, the oldest one a release supports (docs/compiler.md).
+// Without that LLD the build falls back to the linker it had, and is larger.
 fn link_once() {
     let is = |name: &str, value: &str| env::var(name).is_ok_and(|v| v == value);
     if !is("CARGO_CFG_TARGET_OS", "linux")
@@ -155,15 +154,6 @@ fn link_once() {
     option(format!("-B{}", folder.display()));
     option("-fuse-ld=lld".into());
     option("-Wl,--icf=all".into());
-    // A program made on an older glibc still has to start there.
-    let version = Command::new("getconf").arg("GNU_LIBC_VERSION").output();
-    let version = version.map_or(String::new(), |found| {
-        String::from_utf8_lossy(&found.stdout).into_owned()
-    });
-    let minor = version.trim().strip_prefix("glibc 2.").unwrap_or_default();
-    if is("CARGO_CFG_TARGET_ENV", "gnu") && minor.parse().is_ok_and(|minor: u32| minor >= 36) {
-        option("-Wl,-z,pack-relative-relocs".into());
-    }
 }
 
 fn main() {
