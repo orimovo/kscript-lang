@@ -7,6 +7,13 @@ mod ahead;
 #[cfg(feature = "host")]
 mod asking;
 mod assign;
+/// An image holds no comparison to report: `image.rs` writes a plain one.
+mod checked {
+    use crate::values::Val;
+    pub fn compare(left: Val, operator: &str, right: Val) -> Result<Val, String> {
+        left.binary(operator, right)
+    }
+}
 mod codec;
 #[cfg(feature = "host")]
 mod connect;

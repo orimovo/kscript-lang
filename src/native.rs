@@ -1,7 +1,10 @@
 // Lower the same checked operations as the VM into ordinary Rust functions.
 // Branches target basic blocks. Program data is emitted only as quoted
 // literals, numeric IDs and compiler-owned instructions.
-use crate::vm::{Op, Program};
+use crate::{
+    values::distinct,
+    vm::{Op, Program},
+};
 use std::{collections::BTreeSet, fmt::Write};
 mod scalar_text;
 
@@ -474,13 +477,11 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         .unwrap();
     }
     source.push_str("] }\n");
-    let targets: BTreeSet<_> = reached()
-        .flat_map(|(_, b)| &b.ops)
-        .filter_map(|op| match op {
-            Op::Attach(_, body, _) | Op::Invoke(body, _, _) => Some(*body),
-            _ => None,
-        })
-        .collect();
+    let ops = || reached().flat_map(|(_, b)| &b.ops);
+    let targets = distinct(ops().filter_map(|op| match op {
+        Op::Attach(_, body, _) | Op::Invoke(body, _, _) => Some(*body),
+        _ => None,
+    }));
     if !targets.is_empty() {
         source.push_str("fn invoke(s:&mut State,id:usize,args:&[usize],required:bool)->Result<(),String>{
             let method=s.methods.resolve(&s.stack,args.len(),id,required)?;
@@ -496,13 +497,10 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         }\n",
         );
     }
-    let closures: BTreeSet<_> = reached()
-        .flat_map(|(_, b)| &b.ops)
-        .filter_map(|op| match op {
-            Op::Closure(body, _, _) => Some(*body),
-            _ => None,
-        })
-        .collect();
+    let closures = distinct(ops().filter_map(|op| match op {
+        Op::Closure(body, _, _) => Some(*body),
+        _ => None,
+    }));
     if reached().any(|(_, b)| b.ops.iter().any(|op| matches!(op, Op::Apply(_)))) {
         // The function value sits below its arguments. Bind the arguments to
         // the first slots, drop the function, then restore its captures.
@@ -725,11 +723,8 @@ fn layout(program: &Program, op: Op) -> Option<&[usize]> {
 fn marked(program: &Program, id: usize) -> BTreeSet<usize> {
     let ops = &program.bodies[id].ops;
     let after = |(pc, op): (usize, &Op)| layout(program, *op).map(|_| pc + 1);
-    ops.iter()
-        .enumerate()
-        .filter_map(after)
-        .filter(|pc| *pc < ops.len())
-        .collect()
+    let starts = ops.iter().enumerate().filter_map(after);
+    distinct(starts.filter(|pc| *pc < ops.len()))
 }
 
 // Bound speculative work and generated code growth. Larger assignments or
@@ -1095,7 +1090,7 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands, 
         OptionalField(k) => format!("runtime::optional_field(s.pop()?,{})?", string(k)),
         Cast(k) => format!("runtime::cast(s.pop()?,{},&s.rules)?", string(k)),
         Unary(k) => format!("s.pop()?.unary({})?", string(k)),
-        Binary(k) => {
+        Binary(k) | Compare(k) => {
             use crate::values::Part;
             let name = match Part::of(&p.strings[k]) {
                 Part::Equality => "equality",

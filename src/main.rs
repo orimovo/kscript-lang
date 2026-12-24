@@ -10,6 +10,7 @@ mod assign;
 mod backend;
 #[cfg(any(feature = "lsp", feature = "mcp", feature = "host"))]
 mod catalogue;
+mod checked;
 #[cfg(feature = "ide")]
 mod chrome;
 mod codec;
@@ -82,6 +83,10 @@ mod syntax;
 #[cfg(feature = "host")]
 mod system;
 mod terminal;
+#[cfg(all(feature = "testing", feature = "host"))]
+mod test_app;
+#[cfg(all(feature = "testing", feature = "host"))]
+mod test_data;
 #[cfg(feature = "testing")]
 mod test_runner;
 mod update;
@@ -148,11 +153,6 @@ fn diagnostic(code: &str, message: &str) -> Value {
     json!({"code":code,"message":message})
 }
 
-/// Sorts in one copy of the sort: each new comparison would add 5 KB of code.
-fn sort(values: &mut [Value], order: fn(&Value, &Value) -> std::cmp::Ordering) {
-    values.sort_by(order);
-}
-
 #[cold]
 #[inline(never)]
 fn failure(code: &str) -> Value {
@@ -171,9 +171,7 @@ fn usage() -> Value {
 #[cfg(feature = "host")]
 fn web_entry(modules: &[modules::Module]) -> bool {
     let entry = &modules[0];
-    let Some(root) = entry.path.parent() else {
-        return false;
-    };
+    let root = &entry.project.root;
     let main = fs::read(root.join("kscript.json"))
         .ok()
         .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
@@ -351,7 +349,7 @@ fn command(
             return Err(usage());
         }
         compiler::compile(&modules)?;
-        return modules::lock(&modules, true, false);
+        return modules::lock_program(&modules);
     }
     let _graph = modules::lock_auto(&modules, locked)?;
     let module_info = || {
@@ -362,6 +360,9 @@ fn command(
                 let mut info = json!({"id":i,"file":m.path,"imports":m.imports});
                 if !m.named.is_empty() {
                     info["names"] = json!(m.named);
+                }
+                if !m.members.is_empty() {
+                    info["members"] = m.offers();
                 }
                 info
             })
@@ -1087,21 +1088,20 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         return Err(usage());
     }
     #[cfg(feature = "testing")]
+    if args == ["lock", "--tests"] {
+        if environment == "prod" && !implicit {
+            return Err(failure("KS_TEST_ENVIRONMENT"));
+        }
+        terminal::result(&args, &modules::lock_tests(Path::new("."))?, human);
+        return Ok(ExitCode::SUCCESS);
+    }
+    #[cfg(feature = "testing")]
     if args.first().is_some_and(|s| s == "test") {
         if environment == "prod" && !implicit {
             return Err(failure("KS_TEST_ENVIRONMENT"));
         }
         modules::check_tool(&tool_root()?, "kscript/test", "KS_TEST_OMITTED")?;
-        let (path, filter) = match args.as_slice() {
-            [_] => (".", None),
-            [_, path] if path != "--filter" => (path.as_str(), None),
-            [_, flag, name] if flag == "--filter" && !name.is_empty() => (".", Some(name.as_str())),
-            [_, path, flag, name] if flag == "--filter" && !name.is_empty() => {
-                (path.as_str(), Some(name.as_str()))
-            }
-            _ => return Err(usage()),
-        };
-        return test_runner::run(human, Path::new(path), filter);
+        return test_runner::Run::parse(&args[1..])?.start(human);
     }
     if args
         .first()
@@ -1251,18 +1251,27 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     }
     #[cfg(feature = "ide")]
     if let [first, rest @ ..] = args.as_slice() {
-        let add = first == "lib" && rest.first().is_some_and(|s| s == "add");
-        if add || !COMMANDS.contains(&first.as_str()) && modules::commands::candidate(first) {
+        // `list` and `get` work in every build. These change packages.
+        let library = first == "lib"
+            && rest
+                .first()
+                .is_some_and(|s| matches!(s.as_str(), "add" | "remove" | "why"));
+        if library || !COMMANDS.contains(&first.as_str()) && modules::commands::candidate(first) {
             if environment == "prod" && !implicit {
                 return Err(failure("KS_TOOL_ENVIRONMENT"));
             }
-            let value = if add {
-                let (name, global) = match rest {
-                    [_, name] => (name, false),
-                    [_, name, flag] if flag == "--global" => (name, true),
+            let value = if library {
+                match rest {
+                    [verb, ids @ ..] if verb == "remove" && !ids.is_empty() => {
+                        modules::commands::remove(ids)?
+                    }
+                    [verb, name] if verb == "why" => modules::commands::why(name)?,
+                    [verb, name] if verb == "add" => modules::commands::add(name, false)?,
+                    [verb, name, flag] if verb == "add" && flag == "--global" => {
+                        modules::commands::add(name, true)?
+                    }
                     _ => return Err(usage()),
-                };
-                modules::commands::add(name, global)?
+                }
             } else {
                 modules::commands::invoke(first, rest)?
             };
@@ -1427,11 +1436,12 @@ fn managed_site(
                 let next = modules::load(path, dev)?;
                 // The lock covers manifests, package imports and package sources.
                 // The app's own files are editable without updating the lock.
-                let lock = if locked {
-                    modules::lock(&next, false, true)
+                let mode = if locked {
+                    modules::Mode::Locked
                 } else {
-                    modules::lock_covers(&next, true, false)
-                }?;
+                    modules::Mode::Check
+                };
+                let lock = modules::verify(&next, false, mode, modules::Demand::Always)?;
                 if lock == graph && current == fingerprint(&next) {
                     return Ok(None);
                 }

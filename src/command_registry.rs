@@ -166,7 +166,11 @@ impl<'a> Registry<'a> {
             let mut blocks = false;
             for (index, stmt) in entry.stmts.iter().enumerate() {
                 match &stmt.kind {
-                    S::Import { .. } | S::Type(_) | S::AddOn(_) | S::Constant { .. } => continue,
+                    S::Import { .. }
+                    | S::Reexport { .. }
+                    | S::Type(_)
+                    | S::AddOn(_)
+                    | S::Constant { .. } => continue,
                     S::Fn(f) if f.builder.is_none() => continue,
                     S::Expr(_) | S::Fn(_) => {
                         let (alias, name) = match &stmt.kind {
@@ -444,7 +448,16 @@ impl<'a> Registry<'a> {
             }
         }
         if self.legacy.is_some() {
-            return lock(&self.graphs[0], write, required).map(|_| ());
+            let graph = &self.graphs[0];
+            if write {
+                return lock_program(graph).map(|_| ());
+            }
+            let demand = if required {
+                Demand::Always
+            } else {
+                Demand::Rights
+            };
+            return verify(graph, false, Mode::Locked, demand).map(|_| ());
         }
         let path = self
             .app

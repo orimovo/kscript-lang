@@ -98,7 +98,7 @@ kscript make route Status
 kscript serve status.routes.kscript
 ```
 
-Visit [the status endpoint](http://127.0.0.1:8000/status) for `Hello Status`. The entry uses the [lock of `main.kscript`](packages.md#a-second-program-beside-the-main-one) and leaves it alone. To add the endpoint to the application, copy the handler into its block and include `/status` in the path check that selects the block.
+Visit [the status endpoint](http://127.0.0.1:8000/status) for `Hello Status`. The entry gets its own list in the [lock of the project](packages.md#one-lock-for-a-project). To add the endpoint to the application, copy the handler into its block and include `/status` in the path check that selects the block.
 
 To generate a [Docker target](packages.md#environment-and-deployment-commands), start in a project without a staging target.
 

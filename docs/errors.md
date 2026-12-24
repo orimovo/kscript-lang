@@ -161,7 +161,7 @@ error[KS_THROW]: No scores yet
 | JSON (`--json`, or output that is not a terminal) | `message`, the place, and `calls`: up to 16 places with `file`, `function` and `span`, the nearest first |
 | A program from `kscript build` | The message, then `file:line in function` for the `throw` and each call |
 | A web visitor, and the log of a service | Never the message. The visitor gets a status only, as [HTTP errors](http.md) describes |
-| `kscript test` | The code and the place |
+| `kscript test` | The same as above, with [what the test printed](testing.md#when-a-test-fails) |
 | A [library command](packages.md#library-commands-and-imported-methods) | The code only |
 
 Only `message` is shown, never the type or other fields. It is one line of at most 1,000 characters, and control characters are replaced. A [hidden value](language.md#hidden-fields) in it stays `<hidden>`. A failure that is thrown again keeps the place of its first `throw`, unless another one was thrown in between.

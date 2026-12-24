@@ -47,7 +47,9 @@ pub struct Rule {
     pub hidden: bool,
     /// A struct's cross-field rules as postfix terms, each ended by `;`. A
     /// `rule match` is its lines between `,` terms: a test and `?`, then `+`
-    /// and a `*field` for each required field, or `-` to refuse.
+    /// and a `*field` for each required field, or `-` to refuse. A rule that
+    /// starts with `~field` or `^field` runs only when the record holds that
+    /// field, for `~` also with a value.
     pub checks: Vec<String>,
 }
 
@@ -132,7 +134,7 @@ impl Rule {
         }
     }
 
-    fn list(
+    pub(crate) fn list(
         item: &str,
         raw: Val,
         rules: &[Rule],
@@ -231,7 +233,11 @@ impl Rule {
     /// field failed its own check, which skips each rule that reads it. Each
     /// field is asked for once. Errors name no value, so none can leave.
     /// A chosen `rule match` line that lacks required fields names only them.
-    fn broken(&self, field: impl Fn(&str) -> Option<Val>) -> Vec<Vec<&str>> {
+    fn broken(
+        &self,
+        items: &BTreeMap<String, Val>,
+        field: impl Fn(&str) -> Option<Val>,
+    ) -> Vec<Vec<&str>> {
         let mut broken = vec![];
         let mut read: BTreeMap<&str, Option<Val>> = BTreeMap::new();
         for rule in self.checks.split(|term| term == ";") {
@@ -261,6 +267,15 @@ impl Rule {
                             names.push(rest);
                         }
                         continue;
+                    }
+                    // Some of a record's fields say nothing about the others.
+                    "~" | "^" => {
+                        let null = matches!(items.get(rest), Some(Val::Null));
+                        if items.contains_key(rest) && (head == "^" || !null) {
+                            continue;
+                        }
+                        skip = true;
+                        break;
                     }
                     "." => match read.entry(rest).or_insert_with(|| field(rest)) {
                         Some(value) => value.clone().reveal(),
@@ -482,7 +497,9 @@ impl Rule {
                 }
             }
             let fields = copy.as_ref().unwrap_or(items);
-            let broken = self.broken(|key| Some(fields.get(key).cloned().unwrap_or(Val::Null)));
+            let broken = self.broken(fields, |key| {
+                Some(fields.get(key).cloned().unwrap_or(Val::Null))
+            });
             if !broken.is_empty() {
                 return Err("KS_REFINEMENT".into());
             }
@@ -680,7 +697,7 @@ fn fault(
     }
     let Some(rule) = rule_id(ty).map(|id| &rules[id]) else {
         if let Err(code) = input.coerce(ty) {
-            report(found, ty.to_owned(), code);
+            report(found, name(ty, rules), code);
         }
         return;
     };
@@ -779,7 +796,7 @@ fn fault(
         }
     }
     // Rules join the report beside the field failures, on the struct's path.
-    let broken = rule.broken(|key| {
+    let broken = rule.broken(&items, |key| {
         let kind = rule.fields.get(key)?;
         match items.get(key) {
             None => rule.optional.contains(key).then_some(Val::Null),

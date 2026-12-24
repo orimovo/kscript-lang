@@ -40,17 +40,23 @@ impl Project {
         fs::write(path, source).unwrap();
     }
     fn check(&self) -> (Option<i32>, Value) {
+        self.checked("main.kscript")
+    }
+    fn checked(&self, file: &str) -> (Option<i32>, Value) {
         let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
             .current_dir(&self.0)
             .env_remove("KSCRIPT_ENV")
-            .args(["check", "main.kscript"])
+            .args(["check", file])
             .output()
             .unwrap();
         let data = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
         (out.status.code(), data)
     }
     fn loaded(&self) -> Vec<String> {
-        let (code, data) = self.check();
+        self.loaded_by("main.kscript")
+    }
+    fn loaded_by(&self, file: &str) -> Vec<String> {
+        let (code, data) = self.checked(file);
         assert_eq!(code, Some(0), "{data}");
         data["result"]["loaded"]
             .as_array()
@@ -112,6 +118,24 @@ fn default_folders_load_sorted_without_a_listing() {
     p.put("commands/notes.txt", "ignored");
     p.put("commands/x.test.kscript", "export fn t(): int => 1");
     assert_eq!(p.loaded(), ["a.kscript", "b.kscript", "c.kscript"]);
+}
+
+#[test]
+fn another_program_loads_the_folders_from_the_project() {
+    let p = Project::new("other", r#","paths":{"commands":"tools/cli"}"#);
+    p.put("main.kscript", ENTRY);
+    p.put("tools/cli/run.kscript", "export fn f(): int => 1");
+    p.put("scripts/a.kscript", ENTRY);
+    assert_eq!(p.loaded_by("scripts/a.kscript"), ["run.kscript"]);
+    // One of the files on its own does not load itself again.
+    p.put("tools/cli/run.kscript", ENTRY);
+    assert!(p.loaded_by("tools/cli/run.kscript").is_empty());
+    // A program that does not use the library needs none of its folders.
+    p.put("scripts/b.kscript", "echo 1");
+    assert!(p.loaded_by("scripts/b.kscript").is_empty());
+    // The main one still reports a name that no library declares.
+    p.put("main.kscript", "echo 1");
+    assert_eq!(p.code(), "KS_FOLDER");
 }
 
 #[test]

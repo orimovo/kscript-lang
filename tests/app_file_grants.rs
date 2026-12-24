@@ -66,14 +66,21 @@ impl Project {
         data["result"]["output"].clone()
     }
 
-    // Refused with this code, reported in a file ending like this.
+    // Refused with this code because of a file ending like this. A refusal
+    // inside a library stands at the import, and names that file beside it.
     fn reject(&self, main: &str, code: &str, file: &str) {
         self.put("app/main.kscript", main);
         let (status, data) = self.run("check");
         assert_ne!(status, Some(0), "{data}");
         let d = &data["diagnostics"][0];
         assert_eq!(d["code"], code, "{data}");
-        let found = d["file"].as_str().unwrap_or_default().replace('\\', "/");
+        let within = &d["related"][0]["file"];
+        if within.is_string() {
+            assert!(d["file"].as_str().unwrap().ends_with("main.kscript"));
+            assert_eq!(d["start"], 0, "{data}");
+        }
+        let found = within.as_str().or(d["file"].as_str()).unwrap_or_default();
+        let found = found.replace('\\', "/");
         assert!(found.ends_with(file), "{data}");
     }
 }

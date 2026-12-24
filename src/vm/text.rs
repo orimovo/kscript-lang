@@ -249,7 +249,7 @@ fn project(
                 };
                 Item::Text(Text::segment(text, sep, before, false))
             }
-            Binary(k) => {
+            Binary(k) | Compare(k) => {
                 depth = depth.checked_sub(2)?;
                 let (Item::Text(a), Item::Text(b)) = (stack[depth], stack[depth + 1]) else {
                     return None;

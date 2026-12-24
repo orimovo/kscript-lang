@@ -80,8 +80,11 @@ pub fn enrich(error: &mut Value) {
     if let Some(site) = error.get_mut("callSite") {
         locate(site);
     }
-    let calls = error.get_mut("calls").and_then(Value::as_array_mut);
-    calls.into_iter().flatten().for_each(locate);
+    // The callers of a throw, and the second place of a refused permission.
+    for key in ["calls", "related"] {
+        let places = error.get_mut(key).and_then(Value::as_array_mut);
+        places.into_iter().flatten().for_each(locate);
+    }
 }
 
 fn locate(target: &mut Value) {
@@ -122,6 +125,7 @@ fn snippet(out: &mut String, file: &str, at: &Value) {
 /// A path relative to the working directory when it lies beneath it.
 fn shorten(file: &str) -> String {
     std::env::current_dir()
+        .and_then(|cwd| cwd.canonicalize())
         .ok()
         .and_then(|cwd| {
             std::path::Path::new(file)
@@ -170,12 +174,29 @@ pub fn render(error: &Value) -> String {
         out.push_str(&format!("  --> {at}\n"));
         snippet(&mut out, &file, &primary["span"]);
     }
-    if let Some((file, at)) = inner.and_then(place) {
+    #[cfg(feature = "host")]
+    let inner = inner.or(error["related"].get(0));
+    if let Some(inner) = inner
+        && let Some((file, at)) = place(inner)
+    {
         out.push_str(&format!("  = inside: {at}\n"));
-        snippet(&mut out, &file, &error["span"]);
+        snippet(&mut out, &file, &inner["span"]);
+    }
+    // Other codes name two types in fields of these names.
+    let sides: &[_] = match &*code {
+        "KS_ASSERT" => &[("left: ", "left"), ("right:", "right")],
+        "KS_THROW" => &[("expected:", "expected"), ("actual:  ", "actual")],
+        _ => &[],
+    };
+    for (label, key) in sides {
+        if error[key].is_string() {
+            out.push_str(&format!("  = {label} {}\n", clean(key)));
+        }
     }
     for call in error["calls"].as_array().into_iter().flatten() {
-        if let Some((_, at)) = place(call) {
+        if let Some((_, at)) = place(call)
+            && place(primary).is_none_or(|(_, shown)| shown != at)
+        {
             out.push_str(&format!("  = called at: {at}"));
             match call["function"].as_str().unwrap_or_default() {
                 "" => out.push('\n'),

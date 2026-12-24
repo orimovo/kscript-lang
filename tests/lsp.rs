@@ -1277,6 +1277,138 @@ mod protocol {
         (root, base)
     }
 
+    /// A page that takes everything from a bundle, in a checked workspace.
+    #[test]
+    fn members_of_a_bundle_navigate_and_complete_like_imports() {
+        use crate::support::Package;
+        let Some(client) = Client::editor() else {
+            return;
+        };
+        client.finish();
+        let (root, base) = block_workspace("bundle");
+        let library = |name: &str, source: &str, shared: &[&str]| {
+            let package = Package::new(name, "1.0.0").shared(shared);
+            let package = package.file("src/index.kscript", source);
+            package.write_to(&root.join("libraries").join(name.replace('/', "-")));
+        };
+        let html = "export interface Tag { name: string }\n/// Builds a tag.\nexport fn tag(name: string): Tag => {name: name}\nexport fn open(self: Tag): string => self.name";
+        let badge = "export interface Badge { title: string }\nexport fn block(title: string): Badge => {title: title}";
+        library("acme/html", html, &[]);
+        library("acme/badge", badge, &[]);
+        library("acme/unused", "export fn one(): int => 1", &[]);
+        let ids = "export type Small with [int] { max: 9 }";
+        library("acme/ids", ids, &[]);
+        let routes = include_str!("fixtures/route_literals.kscript");
+        library("acme/routes", routes, &[]);
+        library(
+            "acme/site",
+            "/// Escapes text.\nexport import \"acme/html\" as html\nexport import \"acme/badge\" as badge\nexport import \"acme/unused\" as unused\nexport import \"acme/absent\" as absent\nexport import \"acme/ids\" as ids\nexport import \"acme/routes\" as routes",
+            &[
+                "acme/html",
+                "acme/badge",
+                "acme/unused",
+                "acme/absent",
+                "acme/ids",
+                "acme/routes",
+            ],
+        );
+        let names = ["html", "badge", "unused", "ids", "routes", "site"];
+        let declared: serde_json::Map<_, _> = names
+            .iter()
+            .map(|n| {
+                (
+                    format!("acme/{n}"),
+                    json!({"path": format!("libraries/acme-{n}")}),
+                )
+            })
+            .collect();
+        let manifest = json!({"schemaVersion": 1, "dependencies": declared});
+        std::fs::write(root.join("kscript.json"), manifest.to_string()).unwrap();
+        let main = "import \"acme/site\" as web\nfn show(tag: web.html.Tag): string => tag->open()\necho show(web.html.tag(\"a\"))\nlet b = badge { title: \"x\" }\nfn one(): string => \"\"\necho routes(\"\", {}) { get(/n/:n<web.ids.Small>, one) }\n";
+        std::fs::write(root.join("main.kscript"), main).unwrap();
+        let source = format!("{base}/main.kscript");
+        let file = |name: &str| format!("{base}/libraries/acme-{name}/src/index.kscript");
+        let mut c = Client::launch_with(&mut cli(), Some(&root));
+        c.initialize();
+        assert_eq!(c.open(&source, main), json!([]));
+        // The member goes to its line in the bundle, and a name to its library.
+        for (line, character, uri, range) in [
+            (2, 16, file("site"), span(1, 29, 33)),
+            (1, 18, file("site"), span(1, 29, 33)),
+            (2, 21, file("html"), span(2, 10, 13)),
+            (1, 23, file("html"), span(0, 17, 20)),
+            (1, 46, file("html"), span(3, 10, 14)),
+            (3, 10, file("badge"), span(1, 10, 15)),
+            (5, 37, file("site"), span(5, 28, 31)),
+            (5, 41, file("ids"), span(0, 12, 17)),
+        ] {
+            assert_eq!(
+                c.request("textDocument/definition", point(&source, line, character)),
+                json!({"uri": uri, "range": range}),
+                "{line}:{character}"
+            );
+        }
+        let hover = c.request("textDocument/hover", point(&source, 2, 16));
+        let text = hover["contents"]["value"].as_str().unwrap();
+        assert!(text.contains("acme/html"), "{text}");
+        let renamed = c.request("textDocument/prepareRename", point(&source, 2, 16));
+        assert_eq!(renamed, Value::Null);
+        let refs = c.request("textDocument/references", point(&file("html"), 2, 11));
+        let called = json!({"uri": source, "range": span(2, 19, 22)});
+        assert!(refs.as_array().unwrap().contains(&called), "{refs}");
+        // A member the saved file does not name completes and checks at once.
+        let mut version = 1;
+        let mut write = |c: &mut Client, text: &str| {
+            version += 1;
+            c.send(json!({"method": "textDocument/didChange", "params": {
+                "textDocument": {"uri": source, "version": version},
+                "contentChanges": [{"text": text}]
+            }}));
+            c.read()["params"]["diagnostics"].clone()
+        };
+        write(&mut c, "import \"acme/site\" as web\necho web.unused.");
+        let labels = |reply: &Value| -> Vec<String> {
+            let items = reply["items"].as_array().unwrap().iter();
+            items
+                .map(|i| i["label"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let found = c.request("textDocument/completion", point(&source, 1, 16));
+        assert_eq!(labels(&found), ["one()"]);
+        write(&mut c, "import \"acme/site\" as web\necho web.");
+        let found = c.request("textDocument/completion", point(&source, 1, 9));
+        let all = ["html", "badge", "unused", "absent", "ids", "routes"];
+        assert_eq!(labels(&found), all);
+        assert_eq!(found["items"][0]["detail"], "acme/html 1.0.0");
+        let used = "import \"acme/site\" as web\necho web.unused.one()";
+        assert_eq!(write(&mut c, used), json!([]));
+        let wrong = "import \"acme/site\" as web\necho web.unsed.one()";
+        let issues = write(&mut c, wrong);
+        assert_eq!(issues[0]["code"], "KS_IMPORT");
+        assert_eq!(issues[0]["range"], span(1, 9, 14));
+        c.finish();
+        // A second program beside a locked one has the members as well.
+        let mut lock = cli();
+        lock.current_dir(&root);
+        let locked = lock.args(["lock", "main.kscript", "--env", "dev"]).output();
+        let locked = locked.unwrap();
+        assert!(locked.status.success(), "{locked:?}");
+        let other = format!("{base}/other.kscript");
+        let text = "import \"acme/site\" as web\necho web.html.tag(\"a\").name";
+        std::fs::write(root.join("other.kscript"), text).unwrap();
+        let mut c = Client::launch_with(&mut cli(), Some(&root));
+        c.initialize();
+        assert_eq!(c.open(&other, text), json!([]));
+        let place = json!({"uri": file("html"), "range": span(2, 10, 13)});
+        let found = c.request("textDocument/definition", point(&other, 1, 15));
+        assert_eq!(found, place);
+        let refs = c.request("textDocument/references", point(&file("html"), 2, 11));
+        let called = json!({"uri": other, "range": span(1, 14, 17)});
+        assert!(refs.as_array().unwrap().contains(&called), "{refs}");
+        c.finish();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn block_handler_references_resolve_without_entering_leaf_bodies() {
         use std::fs;
@@ -1443,6 +1575,70 @@ orm PostTag { id: orm.Id, post: Post.Id, tag: Tag.Id }";
             assert_eq!(found[0]["code"], "KS_RELATION", "{found}");
             let at = wrong.lines().nth(1).unwrap().find("tags").unwrap() as u32;
             assert_eq!(found[0]["range"], span(1, at, at + 4), "{found}");
+        } else {
+            assert!(!cfg!(feature = "ide"));
+        }
+        c.finish();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    // Each word of `.books.notes` is a field of its own model, for hover,
+    // definition and rename. One from another file shows its type.
+    #[test]
+    fn a_relation_path_leads_to_each_models_field() {
+        use std::fs;
+        let (root, base) = block_workspace("relation-path");
+        let uri = format!("{base}/main.kscript");
+        fs::write(
+            root.join("orm.kscript"),
+            "export interface Relation { kind: string, by: string, to?: string, model?: Model, through?: Model }
+export interface FieldType { name: string, nullable: bool, refinement: string?, default: any, relation?: Relation }
+export type Id with [int] { min: 1 }
+export struct HasMany<T> { items: list<T>, loaded: bool = false }
+export struct ManyToMany<T> { items: list<T>, loaded: bool = false }
+export interface Model { table: string }
+export fn block(name: string): Model => {table: name}
+export fn field(self: Model, name: string, type: FieldType): Model => self
+export fn load(self: Model, relations: list<Self.Path>): Model => self",
+        )
+        .unwrap();
+        fs::write(
+            root.join("tags.kscript"),
+            "import './orm.kscript' as orm
+export orm Tag { id: orm.Id, marks: orm.HasMany<Mark> }
+export orm Mark { id: orm.Id, tag: Tag.Id }",
+        )
+        .unwrap();
+        let main = "import './orm.kscript' as orm
+import './tags.kscript' as tags
+orm User { id: orm.Id, books: orm.HasMany<Book> }
+orm Book { id: orm.Id, owner: User.Id, notes: orm.ManyToMany<tags.Tag> }
+let one = User->load([.books.notes.marks])
+fn two(): orm.Model => User()->load([.books])";
+        fs::write(root.join("main.kscript"), main).unwrap();
+        let mut c = Client::launch_with(&mut cli(), Some(&root));
+        if c.initialize()["workspaceSymbolProvider"] == true {
+            assert_eq!(c.open(&uri, main), json!([]));
+            let lines: Vec<_> = main.lines().collect();
+            let at = |line: usize, word: &str| lines[line].find(word).unwrap() as u32;
+            for (word, declared) in [("books", 2), ("notes", 3)] {
+                let place = point(&uri, 4, at(4, word) + 1);
+                let found = c.request("textDocument/definition", place.clone());
+                let start = at(declared, word);
+                let field = span(declared as u32, start, start + 5);
+                assert_eq!(found["range"], field, "{word} {found}");
+                assert!(c.request("textDocument/hover", place)["contents"].is_object());
+            }
+            let marks = c.request("textDocument/hover", point(&uri, 4, at(4, "marks") + 1));
+            assert_eq!(marks["range"], span(4, at(4, "marks"), at(4, "marks") + 5));
+            let text = marks["contents"]["value"].as_str().unwrap();
+            assert!(text.contains("HasMany<Mark>"), "{marks}");
+            let uses = c.request("textDocument/references", {
+                let mut place = point(&uri, 2, at(2, "books") + 1);
+                place["context"] = json!({"includeDeclaration": false});
+                place
+            });
+            assert_eq!(uses.as_array().map(Vec::len), Some(2), "{uses}");
         } else {
             assert!(!cfg!(feature = "ide"));
         }
@@ -1997,6 +2193,75 @@ echo plain";
         let result: Value = serde_json::from_slice(&denied.stdout).unwrap();
         assert_eq!(result["diagnostics"][0]["code"], "KS_LSP_OMITTED");
         fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    fn workspace_reads_tests_and_locked_programs_in_folders() {
+        use std::fs;
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("ks-lsp-folders-{}", std::process::id()));
+        let write = |file: &str, source: &str| {
+            let path = root.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, source).unwrap();
+        };
+        let library = r#"{"schemaVersion":1,"name":"acme/math","version":"1.0.0","kind":"library","exports":{".":"index.kscript"}}"#;
+        write(
+            "kscript.json",
+            r#"{"schemaVersion":1,"dependencies":{"acme/math":{"path":"math"}}}"#,
+        );
+        write("math/kscript.json", library);
+        write("math/index.kscript", "export fn inLibrary(): int => 1");
+        write("math/own.test.kscript", "fn testNotTheProjects() { }");
+        write("lib/a.kscript", "export fn inTest(): int => 1");
+        write("lib/b.kscript", "export fn inProgram(): int => 1");
+        write("lib/c.kscript", "export fn inNothing(): int => 1");
+        write("main.kscript", "echo 1");
+        write(
+            "tests/a.test.kscript",
+            "import '../lib/a.kscript' as a\nimport 'acme/math' as m\nfn testA() { assert(a.inTest() == m.inLibrary()) }",
+        );
+        write(
+            "scripts/b.kscript",
+            "import '../lib/b.kscript' as b\necho b.inProgram()",
+        );
+        for file in ["main.kscript", "scripts/b.kscript", "--tests"] {
+            if file == "--tests" && !cfg!(feature = "testing") {
+                continue;
+            }
+            let lock = cli()
+                .args(["lock", file, "--env", "dev"])
+                .current_dir(&root)
+                .output()
+                .unwrap();
+            assert!(lock.status.success(), "{lock:?}");
+        }
+        let names = |folder: &str| {
+            let mut c = Client::launch_with(&mut cli(), Some(&root.join(folder)));
+            let supported = c.initialize()["workspaceSymbolProvider"] == true;
+            let found = c.request("workspace/symbol", json!({"query":""}));
+            c.finish();
+            let mut names: Vec<String> = found
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|s| s["name"].as_str().unwrap().to_owned())
+                .collect();
+            names.sort();
+            supported.then_some(names)
+        };
+        if let Some(found) = names(".") {
+            let mut expected = vec!["inProgram"];
+            if cfg!(feature = "testing") {
+                expected = vec!["inLibrary", "inProgram", "inTest", "testA"];
+            }
+            assert_eq!(found, expected);
+            // The project above a folder that was granted stays unread.
+            assert_eq!(names("tests").unwrap(), Vec::<String>::new());
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
