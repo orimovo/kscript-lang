@@ -4,7 +4,7 @@
 use crate::syntax::E;
 use crate::{
     syntax::{self, S, Stmt},
-    values::ordered,
+    values::{distinct, ordered},
 };
 use serde_json::{Value, json};
 use std::{
@@ -21,7 +21,7 @@ pub(crate) mod index;
 mod members;
 mod named;
 #[cfg(feature = "host")]
-use grants::Grants;
+pub(crate) use grants::Grants;
 use members::Loader;
 pub(crate) use members::{Member, word};
 
@@ -48,9 +48,10 @@ pub struct Module {
     /// Each listed name and the alias of the import that lists it.
     pub(crate) named: BTreeMap<String, String>,
     /// The libraries a bundle offers, by the name it gives each.
-    pub(crate) members: BTreeMap<String, Member>,
+    pub(crate) members: Vec<Member>,
     /// Where the file first names each member of a bundle, by its alias.
-    pub(crate) brought: BTreeMap<String, (usize, usize)>,
+    #[cfg(feature = "host")]
+    pub(crate) brought: Vec<(String, (usize, usize))>,
     pub stmts: Vec<Stmt>,
     // Statement offsets are relative to each part, not the package entry.
     part_starts: Vec<(usize, PathBuf)>,
@@ -111,6 +112,11 @@ impl Module {
         self.local
     }
 
+    /// The library this one offers as `name`.
+    pub(crate) fn member(&self, name: &str) -> Option<&Member> {
+        self.members.iter().find(|m| m.name == name)
+    }
+
     /// The entry file's own statements, without contract parts, whose
     /// offsets point into other files.
     pub(crate) fn own_statements(&self) -> &[Stmt] {
@@ -155,21 +161,37 @@ impl Module {
         }
     }
 
-    /// The rights that calls into `target` need and this package was not given,
-    /// as the application would write them.
-    pub(crate) fn lacks(&self, target: &Module) -> Vec<String> {
-        let mut lacking = self.grants.lacking(&target.grants);
+    /// A refusal for want of the rights that calls into `target` need.
+    pub(crate) fn lacks(&self, target: &Module, mut refusal: Value) -> Value {
         let adapter = target.host_adapter() && !self.allows_adapter(target);
-        let service = adapter && target.package() == Some("kscript/service");
-        if service || target.service_access && !self.service_access {
-            lacking.push("service".into());
+        let service = target.package() == Some("kscript/service");
+        let service = adapter && service || target.service_access && !self.service_access;
+        let listen = matches!(target.package(), Some("kscript/http" | "kscript/socket"));
+        let listen = adapter && listen || target.listen_access && !self.listen_access;
+        let host = self.grants.lacking(&target.grants);
+        self.wants(
+            &mut refusal,
+            host,
+            &[("listen", listen), ("service", service)],
+        );
+        refusal
+    }
+
+    /// Records the package a refusal is about, the rights it `needs`, and what
+    /// the application may add to its declaration to `allow` them.
+    pub(crate) fn wants(&self, refusal: &mut Value, host: Vec<String>, adapters: &[(&str, bool)]) {
+        let mut allow = json!({});
+        let mut needs = host.clone();
+        for (field, _) in adapters.iter().filter(|(_, lacks)| *lacks) {
+            allow[field] = json!(true);
+            needs.push((*field).into());
         }
-        let listens = matches!(target.package(), Some("kscript/http" | "kscript/socket"));
-        if adapter && listens || target.listen_access && !self.listen_access {
-            lacking.push("listen".into());
+        if !host.is_empty() {
+            allow["host"] = json!([self.grants.names(), host].concat());
         }
-        lacking.dedup();
-        lacking
+        refusal["package"] = json!(self.package());
+        refusal["needs"] = json!(needs);
+        refusal["allow"] = allow;
     }
 
     /// The manifest gave this package the `listen` right or delegation.
@@ -212,11 +234,7 @@ pub(crate) fn grant_site(modules: &[Module], e: Value) -> Value {
 
 #[cfg(feature = "host")]
 fn grant_place(modules: &[Module], e: &Value) -> Option<Value> {
-    let needs: Vec<&str> = e["needs"]
-        .as_array()?
-        .iter()
-        .filter_map(Value::as_str)
-        .collect();
+    let needs = e["needs"].as_array()?;
     let package = e["package"].as_str()?;
     // The nearest file of the application, breadth first.
     let mut reached: BTreeMap<usize, (usize, &str)> = BTreeMap::new();
@@ -239,35 +257,30 @@ fn grant_place(modules: &[Module], e: &Value) -> Option<Value> {
     }
     let module = &modules[from];
     let import = |s: &Stmt| matches!(&s.kind, S::Import { alias: a, .. } if a == alias);
-    let (start, end) = match module.brought.get(alias) {
-        Some(at) => *at,
+    let (start, end) = match module.brought.iter().find(|(a, _)| a == alias) {
+        Some((_, at)) => *at,
         None => module
             .stmts
             .iter()
             .find(|s| import(s))
             .map(|s| (s.start, s.end))?,
     };
-    let known = modules[target].grants.names();
-    let (own, host): (Vec<&str>, Vec<&str>) = needs
-        .iter()
-        .partition(|n| package.starts_with("kscript/") || !Grants::names_right(n));
-    let mut add: Vec<String> = own.iter().map(|n| format!("\"{n}\": true")).collect();
-    if !host.is_empty() {
-        let all: Vec<&str> = known.iter().map(String::as_str).chain(host).collect();
-        add.push(format!("\"host\": {}", json!(all)));
+    let words: Vec<&str> = needs.iter().filter_map(Value::as_str).collect();
+    let mut add = String::new();
+    for (field, value) in e["allow"].as_object()? {
+        add = format!("{add}, \"{field}\": {value}");
     }
+    let help = format!(
+        "{package} needs {}. To allow it, add {} to \"{package}\" in kscript.json, then run kscript lock.",
+        words.join(", "),
+        add.trim_start_matches(", ")
+    );
     let mut e = e.clone();
     e["related"] = json!([{"file": e["file"], "start": e["start"], "end": e["end"]}]);
     e["file"] = json!(module.path.to_string_lossy());
     e["start"] = json!(start);
     e["end"] = json!(end);
-    if !needs.is_empty() {
-        e["help"] = json!(format!(
-            "{package} needs {}. To allow it, add {} to \"{package}\" in kscript.json and run kscript lock.",
-            needs.join(", "),
-            add.join(", ")
-        ));
-    }
+    e["help"] = json!(help);
     Some(e)
 }
 
@@ -675,8 +688,9 @@ pub(crate) fn memory_source(source: &str, test: bool) -> Result<Module> {
         source: source.into(),
         imports: BTreeMap::new(),
         named: BTreeMap::new(),
-        members: BTreeMap::new(),
-        brought: BTreeMap::new(),
+        members: vec![],
+        #[cfg(feature = "host")]
+        brought: vec![],
         stmts,
     })
 }
@@ -759,7 +773,8 @@ impl Loader for Shelf<'_> {
         self.modules
     }
     fn member(&mut self, owner: usize, name: &str, depth: usize) -> Result<usize> {
-        let id = self.modules[owner].members[name].id.clone();
+        let member = self.modules[owner].member(name);
+        let id = member.map(|m| m.id.clone()).unwrap_or_default();
         catalogue_visit(
             self.catalogue,
             &id,
@@ -828,7 +843,8 @@ fn catalogue_visit(
         .map(|o| o.keys().cloned().collect::<BTreeSet<_>>())
         .unwrap_or_default();
     let shared = |id: &str| dependencies.contains(id);
-    let members = members::offered(true, shared, &path, source, &stmts)?;
+    let entry = part_starts.first().map_or(stmts.len(), |p| p.0);
+    let members = members::offered(true, shared, &path, source, &stmts, entry)?;
     let id = modules.len();
     seen.insert(name.to_owned(), None);
     modules.push(Module {
@@ -844,7 +860,8 @@ fn catalogue_visit(
         imports: BTreeMap::new(),
         named: BTreeMap::new(),
         members,
-        brought: BTreeMap::new(),
+        #[cfg(feature = "host")]
+        brought: vec![],
         listed: Vec::new(),
         stmts: Vec::new(),
         part_starts,
@@ -917,6 +934,15 @@ fn test_only(from: &Path, to: &Path) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+/// One copy of the sort, about 6 KB, for every list of JSON values.
+#[inline(never)]
+pub(crate) fn sort_values(
+    items: &mut [Value],
+    compare: &mut dyn FnMut(&Value, &Value) -> std::cmp::Ordering,
+) {
+    items.sort_by(compare);
 }
 
 fn denied() -> Value {
@@ -1680,7 +1706,7 @@ pub fn lib_get(root: &Path, omit: &[String]) -> Result<Value> {
         .as_ref()
         .ok_or_else(|| at(manifest_error(), &root.join(MANIFEST), None))?;
     app.selection(true)?;
-    let omit: Labels = omit.iter().cloned().collect();
+    let omit: Labels = distinct(omit.iter().cloned());
     let mut lock = json!({"schemaVersion":1,"manifestSha256":manifest["sha256"],"omit":omit});
     let pins = app.dependencies.iter();
     let pins = ordered(pins.filter_map(|(id, dep)| Some((id, dep.pin.as_ref()?))));
@@ -1956,8 +1982,9 @@ impl<'a> Graph<'a> {
         }
         let library = !std::ptr::eq(package, self.app) && path == package.entry;
         let shared = |id: &str| package.dependencies.get(id).is_some_and(Dependency::shared);
-        let members = members::offered(library, shared, &path, &source, &stmts)?;
-        let contracts: Vec<_> = package.parts.iter().cloned().zip(parts.clone()).collect();
+        let entry = part_starts.first().map_or(stmts.len(), |p| p.0);
+        let members = members::offered(library, shared, &path, &source, &stmts, entry)?;
+        let contracts: Vec<_> = package.parts.iter().cloned().zip(parts).collect();
         // Only the precise package entry at the application's chosen local path
         // can hold a delegation. Never inherit it in a relative source file.
         let direct = package
@@ -2001,7 +2028,7 @@ impl<'a> Graph<'a> {
                         .is_some_and(|p| path.starts_with(self.app.root.join(p)))
             }),
             #[cfg(feature = "lsp")]
-            parts: package.parts.iter().cloned().zip(parts).collect(),
+            parts: contracts.clone(),
             #[cfg(feature = "lsp")]
             listed: Vec::new(),
             #[cfg(feature = "host")]
@@ -2015,7 +2042,8 @@ impl<'a> Graph<'a> {
             imports: BTreeMap::new(),
             named: BTreeMap::new(),
             members,
-            brought: BTreeMap::new(),
+            #[cfg(feature = "host")]
+            brought: vec![],
             stmts: Vec::new(),
         });
         let mut imports = BTreeMap::new();
@@ -2423,6 +2451,16 @@ pub fn load_with(path: &Path, partial: Option<Vec<Stmt>>, dev: bool) -> Result<V
     link_factories(&mut graph.modules)?;
     #[cfg(feature = "host")]
     session_policy(&graph.modules)?;
+    Ok(graph.modules)
+}
+
+/// Loads source that has no file as the entry of an application.
+#[cfg(feature = "ide")]
+fn probe(app: &Rc<Package>, omit: Labels, source: String) -> Result<Vec<Module>> {
+    let mut graph = Graph::new(app, omit, true, None);
+    graph.text = Some(source);
+    graph.visit(app, app.entry.clone(), 0)?;
+    link_factories(&mut graph.modules)?;
     Ok(graph.modules)
 }
 
@@ -3216,7 +3254,8 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                     }
                 }
                 for c in children.iter().filter(|c| c.look) {
-                    let hook = imports.get(&c.name).map(|&owner| looks[owner].as_ref());
+                    let library = word(imports, &c.name);
+                    let hook = library.map(|(_, owner)| looks[owner].as_ref());
                     if let Some((code, message)) = look_error(c, children, hook) {
                         let span = (c.start, c.start + c.name.len());
                         unknown = unknown.or(Some((at, span, code, message)));
@@ -3232,8 +3271,8 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                         let message = "A look has this name already. Rename the member";
                         let span = (m.start, m.start + m.name.len());
                         unknown = unknown.or(Some((at, span, "KS_DUPLICATE", message)));
-                    } else if let Some(Some(hook)) = hook {
-                        let [inner, outer] = lower_look(name, c, children, &methods, hook);
+                    } else if let (Some((alias, _)), Some(Some(hook))) = (library, hook) {
+                        let [inner, outer] = lower_look(name, c, children, &methods, alias, hook);
                         for mut f in [inner, outer] {
                             f.export = shared.contains(name) && !f.name.contains('@');
                             let (start, end) = (c.start, c.end);
@@ -4093,6 +4132,7 @@ fn lower_look(
     c: &syntax::Child,
     children: &[syntax::Child],
     methods: &[&syntax::Child],
+    alias: &str,
     hook: &LookHook,
 ) -> [syntax::Function; 2] {
     use syntax::{Arg, E, Expr};
@@ -4110,7 +4150,7 @@ fn lower_look(
     };
     let stmt = |kind| Stmt { kind, start, end };
     let ty = |(ty, declared): &(String, bool)| match declared {
-        true => format!("{}.{ty}", c.name),
+        true => format!("{alias}.{ty}"),
         false => ty.clone(),
     };
     let function = |name: String, params, result: String, body| syntax::Function {
@@ -4155,7 +4195,7 @@ fn lower_look(
     let inner = format!("{name}.@look:{}", c.name);
     let drawn = call(local(&inner), vec![(None, local("this"))]);
     let hooked = expr(E::Property(
-        Box::new(local(&c.name)),
+        Box::new(local(alias)),
         "look".into(),
         false,
         start,
@@ -5638,9 +5678,8 @@ fn lock_data(modules: &[Module]) -> Result<(Value, BTreeSet<String>)> {
         if !m.local {
             file["sha256"] = json!(digest(&m.source));
         }
-        if !m.members.is_empty() {
-            let offered = m.members.iter().map(|(name, member)| (name, &member.id));
-            file["exports"] = json!(offered.collect::<BTreeMap<_, _>>());
+        for member in &m.members {
+            file["exports"][&member.name] = json!(member.id);
         }
         files.insert(relative(&m.path)?, file);
     }

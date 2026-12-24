@@ -11,7 +11,7 @@
 //! `web.member`, which no source can declare. Every later pass therefore sees
 //! an ordinary import.
 
-use super::named::{Walk, declarations};
+use super::named::{Walk, declared};
 use super::{Graph, Module, at_span, error};
 use crate::{
     Result,
@@ -24,6 +24,7 @@ use std::{collections::BTreeMap, path::Path};
 /// A library a bundle offers under a name of its own.
 #[derive(Clone, Debug)]
 pub(crate) struct Member {
+    pub name: String,
     /// The library's identity, `owner/name`.
     pub id: String,
     /// The name in the bundle's `export import` line.
@@ -51,60 +52,67 @@ pub(crate) fn word<'a>(
 }
 
 /// The members the entry file of a library offers. Any other file has none.
+/// The statements from `entry` on come from its contract files.
 pub(super) fn offered(
     library: bool,
     shared: impl Fn(&str) -> bool,
     path: &Path,
     source: &str,
     stmts: &[Stmt],
-) -> Result<BTreeMap<String, Member>> {
-    let mut members = BTreeMap::new();
-    let refuse = |message, span| Err(at_span(error("KS_REEXPORT", message), path, Some(span)));
-    for (index, stmt) in stmts.iter().enumerate() {
-        let S::Reexport {
-            path: id,
-            member,
-            path_at,
-            at,
-        } = &stmt.kind
-        else {
-            continue;
+    entry: usize,
+) -> Result<Vec<Member>> {
+    let mut members: Vec<Member> = vec![];
+    if !stmts.iter().any(|s| matches!(s.kind, S::Reexport { .. })) {
+        return Ok(members);
+    }
+    let (stmts, contracts) = stmts.split_at(entry);
+    let mut exported: Vec<&str> = contracts
+        .iter()
+        .filter_map(|s| Some(declared(s)?.0))
+        .collect();
+    for stmt in stmts {
+        let (name, at, refused) = match &stmt.kind {
+            S::Reexport {
+                path,
+                member,
+                path_at,
+                at,
+            } => {
+                members.push(Member {
+                    name: member.clone(),
+                    id: path.clone(),
+                    at: *at,
+                });
+                // A library of its own choosing would reach every application
+                // that uses the bundle without being declared there.
+                let refused = match (library, shared(path)) {
+                    (false, _) => Some((
+                        "Only the entry file of a library may export an import",
+                        (stmt.start, stmt.end),
+                    )),
+                    (_, false) => Some((
+                        "Declare this library as {\"shared\": true} in the bundle's kscript.json",
+                        *path_at,
+                    )),
+                    _ => None,
+                };
+                (member.as_str(), *at, refused)
+            }
+            _ => match declared(stmt) {
+                Some((name, true)) => {
+                    let written = source.get(stmt.start..stmt.end).unwrap_or_default();
+                    let start = stmt.start + written.find(name).unwrap_or_default();
+                    (name, (start, start + name.len()), None)
+                }
+                _ => continue,
+            },
         };
-        if !library {
-            let message = "Only the entry file of a library may export an import";
-            return refuse(message, (stmt.start, stmt.end));
+        let twice = exported.contains(&name) && members.iter().any(|m| m.name == name);
+        let twice = twice.then_some(("The library already exports this name", at));
+        if let Some((message, span)) = refused.or(twice) {
+            return Err(at_span(error("KS_REEXPORT", message), path, Some(span)));
         }
-        // A library of its own choosing would reach every application that
-        // uses the bundle without being declared there.
-        if !shared(id) {
-            let message = "Declare this library as {\"shared\": true} in the bundle's kscript.json";
-            return refuse(message, *path_at);
-        }
-        let twice = "The library already exports this name";
-        if let Some(j) = stmts
-            .iter()
-            .position(|s| declarations(std::slice::from_ref(s)).get(member.as_str()) == Some(&true))
-        {
-            // Point at whichever of the two is written second.
-            let later = &stmts[j];
-            let written = source.get(later.start..later.end).unwrap_or_default();
-            let start = later.start + written.find(member.as_str()).unwrap_or_default();
-            return refuse(
-                twice,
-                if j < index {
-                    *at
-                } else {
-                    (start, start + member.len())
-                },
-            );
-        }
-        let entry = Member {
-            id: id.clone(),
-            at: *at,
-        };
-        if members.insert(member.clone(), entry).is_some() {
-            return refuse(twice, *at);
-        }
+        exported.push(name);
     }
     Ok(members)
 }
@@ -147,15 +155,17 @@ pub(super) struct Members<'a> {
 
 /// The names the file declares or lists.
 fn own(stmts: &[Stmt]) -> Vec<String> {
-    let listed = stmts.iter().flat_map(|s| match &s.kind {
-        S::Import { names, .. } => names.as_slice(),
-        _ => &[],
-    });
-    declarations(stmts)
-        .into_keys()
-        .chain(listed.map(|(name, ..)| name.as_str()))
-        .map(str::to_owned)
-        .collect()
+    let mut own = vec![];
+    for stmt in stmts {
+        if let S::Import { names, .. } = &stmt.kind {
+            for (name, ..) in names {
+                own.push(name.clone());
+            }
+        } else if let Some((name, _)) = declared(stmt) {
+            own.push(name.to_owned());
+        }
+    }
+    own
 }
 
 /// Renames each loaded member and collects the other block words.
@@ -206,7 +216,7 @@ pub(super) trait Loader {
                 continue;
             };
             for (name, start, end) in names {
-                if self.modules()[*m].members.contains_key(name) {
+                if self.modules()[*m].member(name).is_some() {
                     let mut e = error("KS_IMPORT", "The name is a member of the library");
                     let hidden = syntax::is_hidden_alias(alias);
                     let alias = if hidden { "web" } else { alias };
@@ -309,15 +319,20 @@ pub(super) trait Loader {
         imports: &mut BTreeMap<String, usize>,
         depth: usize,
     ) -> std::result::Result<(), (Value, (usize, usize))> {
-        let start = chain[0].1;
         let mut alias = chain[0].0.to_owned();
         let mut passed = vec![imports[&alias]];
         for &(name, at) in &chain[1..] {
             let owner = passed[passed.len() - 1];
             let bundle = &self.modules()[owner];
             let span = (at, at + name.len());
-            if !bundle.members.contains_key(name) {
-                if bundle.members.is_empty() || declarations(&bundle.stmts).contains_key(name) {
+            if bundle.member(name).is_none() {
+                if bundle.members.is_empty()
+                    || bundle
+                        .stmts
+                        .iter()
+                        .filter_map(declared)
+                        .any(|(n, _)| n == name)
+                {
                     break;
                 }
                 return Err((unknown(bundle, &alias, name), span));
@@ -330,7 +345,7 @@ pub(super) trait Loader {
             }
             alias = format!("{alias}.{name}");
             imports.insert(alias.clone(), target);
-            self.brought(id, &alias, (start, span.1));
+            self.brought(id, &alias, (chain[0].1, span.1));
             passed.push(target);
         }
         Ok(())
@@ -348,7 +363,7 @@ pub(super) trait Loader {
         let mut found: Option<(&str, usize, &Member)> = None;
         let modules = &*self.modules();
         for (alias, m) in bundles {
-            let Some(member) = modules[*m].members.get(word) else {
+            let Some(member) = modules[*m].member(word) else {
                 continue;
             };
             if let Some((_, _, first)) = found
@@ -373,12 +388,19 @@ pub(super) trait Loader {
         Ok(())
     }
 
-    /// Keeps the first place that names a member.
+    /// Keeps the first place that names a member, where a missing permission
+    /// is reported.
     fn brought(&mut self, id: usize, alias: &str, at: (usize, usize)) {
-        let places = &mut self.modules()[id].brought;
-        let first = places.entry(alias.to_owned()).or_insert(at);
-        if at.0 < first.0 {
-            *first = at;
+        #[cfg(not(feature = "host"))]
+        let _ = (id, alias, at);
+        #[cfg(feature = "host")]
+        {
+            let places = &mut self.modules()[id].brought;
+            match places.iter_mut().find(|(a, _)| a == alias) {
+                Some((_, first)) if at.0 < first.0 => *first = at,
+                Some(_) => {}
+                None => places.push((alias.to_owned(), at)),
+            }
         }
     }
 }
@@ -390,7 +412,8 @@ impl Loader for Graph<'_> {
 
     /// From the package the application chose for the identity.
     fn member(&mut self, owner: usize, name: &str, depth: usize) -> Result<usize> {
-        let id = self.modules[owner].members[name].id.clone();
+        let member = self.modules[owner].member(name);
+        let id = member.map(|m| m.id.clone()).unwrap_or_default();
         let bundle = self.modules[owner].package().map(str::to_owned);
         let package = bundle.as_ref().and_then(|b| self.packages.get(b)).cloned();
         let package = package.ok_or_else(|| error("KS_IMPORT", "Unknown bundle"))?;
@@ -414,15 +437,18 @@ impl Loader for Graph<'_> {
 #[cold]
 fn unknown(bundle: &Module, alias: &str, name: &str) -> Value {
     let mut e = error("KS_IMPORT", "The library has no such member");
-    let near = bundle
-        .members
-        .keys()
+    let mut names = bundle.members.iter().map(|m| m.name.as_str());
+    let near = names
+        .clone()
         .find(|m| crate::compiler::near_miss(name.as_bytes(), m.as_bytes()));
     if let Some(near) = near {
         e["suggestion"] = json!(format!("{alias}.{near}"));
         e["fix"] = json!(near);
     }
-    let known: Vec<_> = bundle.members.keys().map(String::as_str).collect();
-    e["help"] = json!(format!("{alias} has {}.", known.join(", ")));
+    let mut known = names.next().unwrap_or_default().to_owned();
+    for name in names {
+        known = known + ", " + name;
+    }
+    e["help"] = json!(format!("{alias} has {known}."));
     e
 }

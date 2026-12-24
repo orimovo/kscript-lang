@@ -153,13 +153,20 @@ Example
         "lib" => {
             r#"kscript lib list [--global]
   kscript lib add PACKAGE[@VERSION] [--global]
+  kscript lib remove PACKAGE...
+  kscript lib why PACKAGE
   kscript lib get [--global] [--omit=LABEL,...]
 
   list, ls  Show project libraries or global tools without changing selection
-  add       Add a package from the installed catalogue or a local directory
+  add       Add a package from the installed catalogue or a local directory,
+            with the packages it needs. Lists the permissions they need and
+            gives none
+  remove    Take packages out of the project with their permissions
+  why       Show which libraries need a package and which offer it as a member
   get       Save the selection for the current manifest
 
 Examples
+  kscript lib add kscript/html
   kscript lib add kscript/ide
   kscript lib list --global
   kscript lib get --omit=dev,local,ci"#

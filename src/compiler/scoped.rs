@@ -3211,14 +3211,12 @@ impl Context<'_> {
                 || (target.listen_access && !caller.listen_access)
                 || (target.host_adapter() && !caller.allows_adapter(target))
             {
-                let mut e = err(
+                let refusal = err(
                     "KS_GRANT",
                     at,
                     "A library must have every host delegation required by the called package",
                 );
-                e["package"] = serde_json::json!(caller.package());
-                e["needs"] = serde_json::json!(caller.lacks(target));
-                return Err(e);
+                return Err(caller.lacks(target, refusal));
             }
         }
         Ok(())
@@ -3281,7 +3279,7 @@ impl Context<'_> {
             }
             for (op, &at) in body.ops.iter().zip(spans) {
                 if reached(op).is_some_and(|id| asking.contains(&id)) {
-                    return Err(in_module(caller, may_not_ask(at)));
+                    return Err(in_module(caller, may_not_ask(caller, at)));
                 }
             }
         }
@@ -3341,7 +3339,7 @@ impl Context<'_> {
                     .map_err(|e| in_module(&self.modules[caller], e))?;
                 let invoker = &self.modules[caller];
                 if asking.contains(&id) && !invoker.grants.asks() {
-                    return Err(in_module(invoker, may_not_ask(at)));
+                    return Err(in_module(invoker, may_not_ask(invoker, at)));
                 }
                 // Non-root libraries have already checked their callees
                 // against their own grants. The application has no such
@@ -3376,12 +3374,14 @@ impl Context<'_> {
 }
 
 #[cfg(feature = "host")]
-fn may_not_ask(at: Span) -> Value {
-    err(
+fn may_not_ask(caller: &Module, at: Span) -> Value {
+    let mut refusal = err(
         "KS_GRANT",
         at,
         "Only the application may ask the person who runs it. Its manifest can allow a package to",
-    )
+    );
+    caller.wants(&mut refusal, vec!["ask".into()], &[]);
+    refusal
 }
 
 /// The first argument when it is an unlabelled literal path, `Some("")` for

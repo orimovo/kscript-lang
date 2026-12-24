@@ -76,20 +76,23 @@ pub(crate) fn bind(graph: &mut [Module]) -> Result<()> {
 
 /// Each name the module declares, and whether it is exported. Generated names
 /// hold `#` or `.` and can never be listed.
-pub(super) fn declarations(stmts: &[Stmt]) -> HashMap<&str, bool> {
+fn declarations(stmts: &[Stmt]) -> HashMap<&str, bool> {
     let mut found = HashMap::new();
-    for stmt in stmts {
-        let (name, export) = match &stmt.kind {
-            S::Fn(f) => (&f.name, f.export),
-            S::Type(t) => (&t.name, t.export),
-            S::AddOn(a) => (&a.name, a.export),
-            // Every top-level constant is exported.
-            S::Constant { name, .. } => (name, true),
-            _ => continue,
-        };
-        *found.entry(name.as_str()).or_insert(false) |= export;
+    for (name, export) in stmts.iter().filter_map(declared) {
+        *found.entry(name).or_insert(false) |= export;
     }
     found
+}
+
+pub(super) fn declared(stmt: &Stmt) -> Option<(&str, bool)> {
+    match &stmt.kind {
+        S::Fn(f) => Some((&f.name, f.export)),
+        S::Type(t) => Some((&t.name, t.export)),
+        S::AddOn(a) => Some((&a.name, a.export)),
+        // Every top-level constant is exported.
+        S::Constant { name, .. } => Some((name, true)),
+        _ => None,
+    }
 }
 
 fn at(
@@ -307,6 +310,14 @@ impl Walk<'_, '_> {
             let modifiers = child.modifiers.iter_mut().flat_map(|m| &mut m.args);
             for arg in child.args.iter_mut().chain(modifiers) {
                 self.expr(&mut arg.value);
+            }
+            // `look ui` keeps its name, which `Card.ui` is called by.
+            if child.look
+                && let Some(members) = &mut self.members
+                && word(members.imports, &child.name).is_none()
+            {
+                let (start, end) = (child.start, child.start + child.name.len());
+                members.words.push((child.name.clone(), start, end));
             }
             // A field is a local of the block's methods.
             if child.property.is_some() {

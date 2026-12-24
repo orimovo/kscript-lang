@@ -1227,18 +1227,27 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     }
     #[cfg(feature = "ide")]
     if let [first, rest @ ..] = args.as_slice() {
-        let add = first == "lib" && rest.first().is_some_and(|s| s == "add");
-        if add || !COMMANDS.contains(&first.as_str()) && modules::commands::candidate(first) {
+        // `list` and `get` work in every build. These change packages.
+        let library = first == "lib"
+            && rest
+                .first()
+                .is_some_and(|s| matches!(s.as_str(), "add" | "remove" | "why"));
+        if library || !COMMANDS.contains(&first.as_str()) && modules::commands::candidate(first) {
             if environment == "prod" && !implicit {
                 return Err(failure("KS_TOOL_ENVIRONMENT"));
             }
-            let value = if add {
-                let (name, global) = match rest {
-                    [_, name] => (name, false),
-                    [_, name, flag] if flag == "--global" => (name, true),
+            let value = if library {
+                match rest {
+                    [verb, ids @ ..] if verb == "remove" && !ids.is_empty() => {
+                        modules::commands::remove(ids)?
+                    }
+                    [verb, name] if verb == "why" => modules::commands::why(name)?,
+                    [verb, name] if verb == "add" => modules::commands::add(name, false)?,
+                    [verb, name, flag] if verb == "add" && flag == "--global" => {
+                        modules::commands::add(name, true)?
+                    }
                     _ => return Err(usage()),
-                };
-                modules::commands::add(name, global)?
+                }
             } else {
                 modules::commands::invoke(first, rest)?
             };

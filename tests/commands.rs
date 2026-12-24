@@ -122,10 +122,12 @@ fn a_failed_add_leaves_no_package_and_names_the_missing_one() {
     let base = support::Package::new("kscript/base", "0.1.0-rc.1")
         .file("src/index.kscript", "export fn one(): int => 1");
     let mut p = Project::new("failed-add");
-    p.1 = Some(support::Catalogue::new().add(needs).add(base).build());
-    let add = |name: &str| {
+    let without = support::Catalogue::new().add(needs.clone()).build();
+    let with = support::Catalogue::new().add(needs).add(base).build();
+    p.1 = Some(without.clone());
+    let add = |name: &str, catalogue: &Path| {
         let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
-            .env("KSCRIPT_CATALOG", p.1.as_ref().unwrap())
+            .env("KSCRIPT_CATALOG", catalogue)
             .env_remove("KSCRIPT_ENV")
             .env("KSCRIPT_HOME", p.0.join("home"))
             .current_dir(&p.0)
@@ -135,14 +137,9 @@ fn a_failed_add_leaves_no_package_and_names_the_missing_one() {
         let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
         reply["diagnostics"].get(0).cloned().unwrap_or_default()
     };
-    let missing = add("kscript/needs");
+    let missing = add("kscript/needs", &without);
     assert_eq!(missing["code"], "KS_IMPORT");
-    assert_eq!(missing["missing"], json!(["kscript/base"]));
-    // The advice is a command that works, though the package is a prerelease.
-    let help = missing["help"].as_str().unwrap();
-    let (_, rest) = help.split_once("kscript lib add ").unwrap();
-    let advised = rest.split([' ', ',']).next().unwrap();
-    assert_ne!(add("kscript/base"), Value::Null);
+    assert_eq!(missing["package"], "kscript/base");
     let left: Vec<_> = fs::read_dir(&p.0).unwrap().collect();
     assert!(left.is_empty(), "{left:?}");
 
@@ -150,19 +147,20 @@ fn a_failed_add_leaves_no_package_and_names_the_missing_one() {
     let folder = p.0.join("libraries/kscript-needs");
     fs::create_dir_all(folder.join("src")).unwrap();
     fs::write(folder.join("notes.txt"), "mine").unwrap();
-    assert_ne!(add("kscript/needs"), Value::Null);
+    assert_ne!(add("kscript/needs", &with), Value::Null);
     assert_eq!(
         fs::read_to_string(folder.join("notes.txt")).unwrap(),
         "mine"
     );
+    assert!(!p.0.join("libraries/kscript-base").exists());
     fs::remove_dir_all(&folder).unwrap();
     fs::write(p.0.join("libraries/keep.txt"), "mine").unwrap();
-    assert_eq!(add("kscript/needs")["missing"], json!(["kscript/base"]));
+    assert_ne!(add("kscript/needs", &without), Value::Null);
     assert!(!folder.exists() && p.0.join("libraries/keep.txt").exists());
 
     // An installed copy the manifest does not name is not this command's work.
-    assert_eq!(add(advised), Value::Null);
-    assert_eq!(add("kscript/needs"), Value::Null);
+    // The shared package comes along, though it is a prerelease.
+    assert_eq!(add("kscript/needs", &with), Value::Null);
     let manifest = p.0.join("kscript.json");
     let mut data: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
     for name in ["kscript/base", "kscript/needs"] {
@@ -171,7 +169,7 @@ fn a_failed_add_leaves_no_package_and_names_the_missing_one() {
     fs::write(&manifest, data.to_string()).unwrap();
     fs::remove_file(p.0.join("kscript.libs.lock")).unwrap();
     let before = fs::read_to_string(&manifest).unwrap();
-    assert_eq!(add("kscript/needs")["missing"], json!(["kscript/base"]));
+    assert_ne!(add("kscript/needs", &without), Value::Null);
     assert!(folder.join("src/index.kscript").exists());
     assert_eq!(fs::read_to_string(&manifest).unwrap(), before);
 }
@@ -213,6 +211,28 @@ fn lost_library_folders_come_back_one_add_at_a_time() {
     assert!(!add("kscript/one", &first));
     assert!(folder.join("kscript-one/src/index.kscript").exists());
     assert!(add("kscript/two", &first));
+    let after = fs::read_to_string(p.0.join("kscript.json")).unwrap();
+    assert_eq!(after, manifest);
+}
+
+#[test]
+fn a_lost_shared_package_comes_back_with_the_one_that_needs_it() {
+    let needs = support::Package::new("kscript/needs", "0.1.0")
+        .shared(&["kscript/base"])
+        .file(
+            "src/index.kscript",
+            "import 'kscript/base' as base\nexport fn two(): int => base.one() + 1",
+        );
+    let base = support::Package::new("kscript/base", "0.1.0")
+        .file("src/index.kscript", "export fn one(): int => 1");
+    let mut p = Project::new("restore-shared");
+    p.1 = Some(support::Catalogue::new().add(needs).add(base).build());
+    p.invoke(&["lib", "add", "kscript/needs"], true);
+    let manifest = fs::read_to_string(p.0.join("kscript.json")).unwrap();
+    fs::remove_dir_all(p.0.join("libraries")).unwrap();
+    let reply = p.invoke(&["lib", "add", "kscript/needs"], true);
+    let back = reply["installed"].as_array().unwrap();
+    assert!(back.iter().all(|item| item["status"] == "added") && back.len() == 2);
     let after = fs::read_to_string(p.0.join("kscript.json")).unwrap();
     assert_eq!(after, manifest);
 }

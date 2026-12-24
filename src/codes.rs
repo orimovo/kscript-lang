@@ -88,7 +88,10 @@ pub fn enrich(error: &mut Value) {
             target["span"] = found;
         }
     }
+    // Only a refused permission has a second place.
+    #[cfg(feature = "host")]
     let related = error.get_mut("related").and_then(Value::as_array_mut);
+    #[cfg(feature = "host")]
     for place in related.into_iter().flatten() {
         let (file, start) = (place["file"].as_str(), place["start"].as_u64());
         let end = place["end"].as_u64().or(start);
@@ -175,8 +178,9 @@ pub fn render(error: &Value) -> String {
         out.push_str(&format!("  --> {at}\n"));
         snippet(&mut out, &file, &primary["span"]);
     }
-    let related = error["related"].as_array().and_then(|r| r.first());
-    if let Some(inner) = inner.or(related)
+    #[cfg(feature = "host")]
+    let inner = inner.or(error["related"].get(0));
+    if let Some(inner) = inner
         && let Some((file, at)) = place(inner)
     {
         out.push_str(&format!("  = inside: {at}\n"));

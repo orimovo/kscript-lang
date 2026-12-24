@@ -1749,6 +1749,13 @@ pub fn ordered<K: Ord, V>(items: impl IntoIterator<Item = (K, V)>) -> BTreeMap<K
     map
 }
 
+/// A set built by insertion, for the same reason.
+pub fn distinct<T: Ord>(items: impl IntoIterator<Item = T>) -> BTreeSet<T> {
+    let mut set = BTreeSet::new();
+    set.extend(items);
+    set
+}
+
 fn list(items: impl Iterator<Item = Val>) -> ValueResult {
     let mut out = Vec::with_capacity(items.size_hint().0.min(MAX_ITEMS));
     for item in items {
@@ -2023,7 +2030,7 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
                         .all(|&b| b.is_ascii() && set[b as usize]),
                 ))
             } else {
-                let set: std::collections::BTreeSet<_> = allowed.chars().collect();
+                let set = distinct(allowed.chars());
                 Ok(Bool(s.chars().all(|c| set.contains(&c))))
             }
         }
@@ -2228,10 +2235,14 @@ fn grouped(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
     match name {
         "common" => groups.sort_by_key(|(_, n)| std::cmp::Reverse(*n)),
         "difference" | "intersect" => {
-            let held: BTreeSet<_> = other.iter().filter(|_| ordered).map(key).collect();
+            // The same map as above, so that it needs no code of its own.
+            let mut held = BTreeMap::new();
+            for item in other.iter().filter(|_| ordered) {
+                held.insert(key(item), 0usize);
+            }
             groups.retain(|(item, _)| {
                 let found = if ordered {
-                    held.contains(&key(item))
+                    held.contains_key(&key(item))
                 } else {
                     other.iter().any(|v| v.equals(item))
                 };

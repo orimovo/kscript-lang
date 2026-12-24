@@ -250,6 +250,55 @@ select 1
     );
 }
 
+// The component library, and one that draws a component for a window.
+#[cfg(feature = "host")]
+const COMPONENT: &str = r#"
+export interface FieldType { name: string, nullable: bool, refinement: string?, default: any }
+export interface Comp { members: int }
+export fn block(name: string): Comp => {members: 0}
+export fn field(self: Comp, name: string, type: FieldType): Comp => self
+export fn member(self: Comp, name: string): Comp => {members: self.members + 1}
+export fn view(self: Comp, source: string, refs: list): Comp => self
+"#;
+
+#[cfg(feature = "host")]
+const WINDOW: &str = r#"
+export interface Element { label: string }
+export fn text(label: string): Element => {label: label}
+export fn look(value: Element): Element => value
+"#;
+
+#[cfg(feature = "host")]
+#[test]
+fn a_component_and_its_looks_come_from_members() {
+    let mut p = Project::site();
+    p.library("acme/component", COMPONENT, &[]);
+    p.library("acme/window", WINDOW, &[]);
+    p.library(
+        "acme/desktop",
+        "export import \"acme/component\" as component\nexport import \"acme/window\" as ui\nexport import \"acme/view\" as view",
+        &["acme/component", "acme/window", "acme/view"],
+    );
+    let card = r#"import "acme/desktop" as desktop
+
+component Card {
+    count: int = 0
+    action up() => {count: count + 1}
+    look ui => desktop.ui.text("{count}")
+}
+let card: Card = {count: 1}
+let drawn: desktop.ui.Element = Card.ui(Card.up(card))
+echo drawn.label
+"#;
+    p.prints(card, "2");
+    assert_eq!(
+        p.loaded(),
+        ["acme-desktop", "acme-window", "acme-component"]
+    );
+    p.main(&card.replace("look ui", "look nope"));
+    p.fails(&["check", MAIN], "KS_IMPORT");
+}
+
 #[test]
 fn only_the_members_a_file_names_are_loaded_and_locked() {
     let p = Project::site();
@@ -632,6 +681,7 @@ fn a_bundle_grants_nothing_and_the_refusal_names_what_is_missing() {
     let error = p.refused(source, "KS_GRANT", "time.stamp");
     assert_eq!(error["package"], "acme/stamp");
     assert_eq!(error["needs"], json!(["clock"]));
+    assert_eq!(error["allow"], json!({"host": ["clock"]}));
     let library = &error["related"][0];
     assert!(library["file"].as_str().unwrap().ends_with("index.kscript"));
     // A direct import is explained in the same way.
@@ -658,6 +708,54 @@ fn a_library_cannot_use_a_bundle_to_reach_a_right_it_lacks() {
     assert_eq!(error["package"], "evil/peek");
 }
 
+// A package that calls the host itself is explained in the same way.
+#[cfg(feature = "host")]
+#[test]
+fn a_host_call_without_its_right_is_reported_where_the_application_brings_it_in() {
+    let mut p = clocked(json!({}));
+    let source = "export fn both(): string => \"{hostClock()} {hostEnv(\"HOME\") ?? \"\"}\"";
+    let line = "import \"acme/both\" as both";
+    let mut given = vec!["env:LANG"];
+    for need in ["clock", "env:HOME"] {
+        p.granted("acme/both", source, &[], json!({"host": given}));
+        let error = p.refused(&format!("{line}\necho both.both()"), "KS_GRANT", line);
+        assert_eq!(error["package"], "acme/both");
+        assert_eq!(error["needs"], json!([need]));
+        let allow: Vec<&str> = [need].into_iter().chain(given.clone()).collect();
+        let mut listed: Vec<&str> = (error["allow"]["host"].as_array().unwrap().iter())
+            .filter_map(Value::as_str)
+            .collect();
+        listed.sort();
+        let mut allow = allow;
+        allow.sort();
+        assert_eq!(listed, allow);
+        given.push(need);
+    }
+    p.granted("acme/both", source, &[], json!({"host": given}));
+    p.lock();
+}
+
+// A copy reads one file and writes another, so it needs two rights.
+#[cfg(feature = "host")]
+#[test]
+fn a_host_call_names_every_right_it_still_needs() {
+    let mut p = Project::empty();
+    let source = "export fn copy(): bool => hostCopy(\"a\", \"b\")";
+    p.main("import \"acme/disk\" as disk\nfn f(): bool => disk.copy()");
+    for (given, needs) in [
+        (json!(["clock"]), json!(["read", "write"])),
+        (json!(["read"]), json!(["write"])),
+        (json!(["write"]), json!(["read"])),
+        (json!(["edit", "read"]), json!(["write"])),
+    ] {
+        p.granted("acme/disk", source, &[], json!({ "host": given }));
+        let error = p.fails(&["lock", MAIN], "KS_GRANT");
+        assert_eq!(error["needs"], needs, "{error}");
+    }
+    p.granted("acme/disk", source, &[], json!({"host": ["read", "write"]}));
+    p.lock();
+}
+
 #[cfg(feature = "host")]
 #[test]
 fn a_widened_right_of_a_member_stops_the_lock() {
@@ -670,4 +768,318 @@ fn a_widened_right_of_a_member_stops_the_lock() {
     let error = p.fails(&["run", MAIN], "KS_LOCK_DRIFT");
     assert_eq!(error["fix"], "grant-widened");
     assert_eq!(error["package"], "acme/clock");
+}
+
+/// `lib add`, `lib remove` and `lib why` against a catalogue of stand-ins.
+#[cfg(feature = "ide")]
+mod commands {
+    use super::*;
+    use crate::support::{Catalogue, catalogue, needs_released_catalogue};
+
+    const HTML: &str = "kscript/html";
+    const PAGE: &str = "kscript/page";
+    const SITE: &str = "kscript/site";
+    const WIRE: &str = "kscript/wire";
+
+    fn library(name: &str, version: &str, source: &str, shared: &[&str]) -> Package {
+        let package = Package::new(name, version).shared(shared);
+        package.file("src/index.kscript", source)
+    }
+
+    /// `kscript/site` offers html and page, and page needs wire.
+    fn offline() -> Catalogue {
+        let site = "export import \"kscript/html\" as html\nexport import \"kscript/page\" as page";
+        let page = "import \"kscript/wire\" as wire\nexport fn send(): int => wire.one()";
+        Catalogue::new()
+            .add(library(HTML, "0.2.0", super::HTML, &[]))
+            .add(library(PAGE, "0.1.0-rc.2", page, &[WIRE]))
+            .add(library(WIRE, "0.3.0", "export fn one(): int => 1", &[]))
+            .add(library(SITE, "1.0.0", site, &[HTML, PAGE]))
+    }
+
+    struct App(Project, PathBuf);
+
+    impl App {
+        fn new(offline: Catalogue) -> Self {
+            Self::with(offline.build())
+        }
+        fn with(catalogue: PathBuf) -> Self {
+            Self(Project::empty(), catalogue)
+        }
+        fn output(&self, args: &[&str]) -> std::process::Output {
+            Command::new(env!("CARGO_BIN_EXE_kscript"))
+                .current_dir(&self.0.root)
+                .env("KSCRIPT_CATALOG", &self.1)
+                .env("KSCRIPT_HOME", self.0.root.join("home"))
+                .env_remove("KSCRIPT_ENV")
+                .args(args)
+                .output()
+                .unwrap()
+        }
+        fn ok(&self, args: &[&str]) -> Value {
+            let output = self.output(args);
+            assert!(output.status.success(), "{args:?} {output:?}");
+            serde_json::from_slice::<Value>(&output.stdout).unwrap()["result"].take()
+        }
+        fn fails(&self, args: &[&str], code: &str) -> Value {
+            let output = self.output(args);
+            assert!(!output.status.success(), "{args:?} {output:?}");
+            let mut reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(reply["diagnostics"][0]["code"], code, "{reply}");
+            reply["diagnostics"][0].take()
+        }
+        fn manifest(&self) -> Value {
+            let text = fs::read_to_string(self.0.root.join("kscript.json")).unwrap();
+            serde_json::from_str(&text).unwrap()
+        }
+        fn declare(&self, change: impl FnOnce(&mut Value)) {
+            let mut manifest = self.manifest();
+            change(&mut manifest["dependencies"]);
+            self.0.put("kscript.json", &manifest.to_string());
+            self.ok(&["lib", "get"]);
+        }
+        fn declared(&self) -> Vec<String> {
+            let manifest = self.manifest();
+            let packages = manifest["dependencies"].as_object().unwrap();
+            packages.keys().cloned().collect()
+        }
+        /// The folders of the packages, and nothing left behind.
+        fn folders(&self) -> Vec<String> {
+            let Ok(entries) = fs::read_dir(self.0.root.join("libraries")) else {
+                return vec![];
+            };
+            let name = |e: std::io::Result<fs::DirEntry>| e.unwrap().file_name();
+            let mut names: Vec<String> = entries.map(|e| name(e).into_string().unwrap()).collect();
+            names.sort();
+            names
+        }
+    }
+
+    fn statuses(reply: &Value) -> Vec<(String, String)> {
+        let text = |v: &Value| v.as_str().unwrap().to_owned();
+        let mut items: Vec<_> = (reply["installed"].as_array().unwrap().iter())
+            .map(|i| (text(&i["package"]), text(&i["status"])))
+            .collect();
+        items.sort();
+        items
+    }
+
+    fn all(status: [(&str, &str); 4]) -> Vec<(String, String)> {
+        status.map(|(p, s)| (p.into(), s.into())).to_vec()
+    }
+
+    #[test]
+    fn a_bundle_brings_what_it_needs_and_one_import_is_enough() {
+        let app = App::new(offline());
+        let reply = app.ok(&["lib", "add", SITE]);
+        assert_eq!(reply["package"], SITE);
+        assert_eq!(
+            statuses(&reply),
+            all([
+                (HTML, "added"),
+                (PAGE, "added"),
+                (SITE, "added"),
+                (WIRE, "added")
+            ])
+        );
+        assert_eq!(reply["members"][0]["member"], "html");
+        assert_eq!(reply["members"][0]["package"], HTML);
+        assert_eq!(reply["members"][1]["version"], "0.1.0-rc.2");
+        assert_eq!(reply["needs"], json!([]));
+        assert_eq!(app.declared(), [HTML, PAGE, SITE, WIRE]);
+        for (_, dep) in app.manifest()["dependencies"].as_object().unwrap() {
+            let fields: Vec<_> = dep.as_object().unwrap().keys().collect();
+            assert_eq!(fields, ["path", "pin"]);
+        }
+        let selection = fs::read_to_string(app.0.root.join("kscript.libs.lock")).unwrap();
+        let selection: Value = serde_json::from_str(&selection).unwrap();
+        assert_eq!(selection["packages"].as_object().unwrap().len(), 4);
+        app.0.prints(
+            "import \"kscript/site\" as web\necho web.html.tag(\"a\")->open()\necho web.page.send()",
+            "<a>\n1",
+        );
+        // Again, it changes nothing.
+        let before = app.manifest();
+        let reply = app.ok(&["lib", "add", SITE]);
+        assert!(statuses(&reply).iter().all(|(_, s)| s == "present"));
+        assert_eq!(app.manifest(), before);
+    }
+
+    #[test]
+    fn any_library_brings_the_packages_it_shares() {
+        let app = App::new(offline());
+        app.fails(&["lib", "add", PAGE], "KS_PACKAGE_VERSION");
+        let reply = app.ok(&["lib", "add", "kscript/page@rc"]);
+        assert_eq!(reply["members"], json!([]));
+        assert_eq!(app.declared(), [PAGE, WIRE]);
+    }
+
+    #[test]
+    fn a_package_the_project_has_is_kept_with_its_permissions() {
+        let app = App::new(Catalogue::new().add(library(
+            WIRE,
+            "0.2.0",
+            "export fn one(): int => 1",
+            &[],
+        )));
+        app.ok(&["lib", "add", WIRE]);
+        app.declare(|packages| packages[WIRE]["listen"] = json!(true));
+        let before = app.manifest()["dependencies"][WIRE].clone();
+        let app = App(app.0, offline().build());
+        let reply = app.ok(&["lib", "add", SITE]);
+        assert!(statuses(&reply).contains(&(WIRE.into(), "kept".into())));
+        let kept = reply["installed"].as_array().unwrap().iter();
+        let kept = kept.clone().find(|i| i["package"] == WIRE).unwrap();
+        assert_eq!(
+            (&kept["version"], &kept["catalogue"]),
+            (&json!("0.2.0"), &json!("0.3.0"))
+        );
+        assert_eq!(app.manifest()["dependencies"][WIRE], before);
+        // Page calls a package that may listen, so it needs that right too.
+        #[cfg(feature = "host")]
+        {
+            let needs = json!([{"package": PAGE, "needs": ["listen"], "allow": {"listen": true}}]);
+            assert_eq!(reply["needs"], needs);
+            assert!(app.manifest()["dependencies"][PAGE].get("listen").is_none());
+            app.0
+                .main("import \"kscript/site\" as web\necho web.page.send()");
+            let error = app.fails(&["lock", MAIN], "KS_GRANT");
+            assert_eq!(error["package"], PAGE);
+            app.declare(|packages| packages[PAGE]["listen"] = json!(true));
+            assert_eq!(app.ok(&["lib", "add", SITE])["needs"], json!([]));
+            app.ok(&["lock", MAIN]);
+            assert_eq!(app.ok(&["run", MAIN])["output"], "1");
+        }
+    }
+
+    #[test]
+    fn a_failed_add_leaves_nothing_behind() {
+        // One package needs a newer compiler.
+        let newer = library(WIRE, "9.0.0", "export fn one(): int => 1", &[]).compiler(">=999.0.0");
+        let app = App::new(
+            Catalogue::new()
+                .add(library(
+                    PAGE,
+                    "1.0.0",
+                    "import \"kscript/wire\" as wire",
+                    &[WIRE],
+                ))
+                .add(newer),
+        );
+        let error = app.fails(&["lib", "add", PAGE], "KS_PACKAGE_VERSION");
+        assert_eq!(error["package"], WIRE);
+        assert!(app.folders().is_empty());
+        assert!(!app.0.root.join("kscript.json").exists());
+        // One is not in the catalogue.
+        let app = App::new(Catalogue::new().add(library(PAGE, "1.0.0", "// none", &[WIRE])));
+        assert_eq!(
+            app.fails(&["lib", "add", PAGE], "KS_IMPORT")["package"],
+            WIRE
+        );
+        assert!(app.folders().is_empty());
+        // A folder of that name holds something else.
+        let app = App::new(offline());
+        let own = app.0.root.join("libraries/kscript-wire/src");
+        fs::create_dir_all(&own).unwrap();
+        fs::write(own.join("index.kscript"), "own").unwrap();
+        fs::write(own.join("../kscript.json"), "{}").unwrap();
+        let error = app.fails(&["lib", "add", SITE], "KS_PACKAGE_CONFLICT");
+        assert_eq!(error["package"], WIRE);
+        assert_eq!(app.folders(), ["kscript-wire"]);
+        assert!(!app.0.root.join("kscript.json").exists());
+        // A source that does not load.
+        let broken = library(HTML, "1.0.0", "export fn (", &[]);
+        let app = App::new(Catalogue::new().add(broken).add(library(
+            PAGE,
+            "1.0.0",
+            "// none",
+            &[HTML],
+        )));
+        assert!(!app.output(&["lib", "add", PAGE]).status.success());
+        assert!(app.folders().is_empty());
+        assert!(!app.0.root.join("kscript.json").exists());
+    }
+
+    #[test]
+    fn why_names_the_libraries_that_need_or_offer_a_package() {
+        let app = App::new(offline());
+        app.ok(&["lib", "add", SITE]);
+        app.declare(|packages| packages[WIRE]["listen"] = json!(true));
+        let why = app.ok(&["lib", "why", WIRE]);
+        assert_eq!(why["requiredBy"], json!([PAGE]));
+        assert_eq!(why["memberOf"], json!([]));
+        assert_eq!(why["grants"], json!(["listen"]));
+        assert_eq!(why["version"], "0.3.0");
+        let why = app.ok(&["lib", "why", HTML]);
+        assert_eq!(
+            why["memberOf"],
+            json!([{"package": SITE, "member": "html"}])
+        );
+        assert_eq!(why["requiredBy"], json!([SITE]));
+        app.fails(&["lib", "why", "kscript/nope"], "KS_PACKAGE_NOT_FOUND");
+        app.fails(&["lib", "why"], "KS_USAGE");
+    }
+
+    #[test]
+    fn a_removed_package_takes_its_permissions_along() {
+        let app = App::new(offline());
+        app.ok(&["lib", "add", SITE]);
+        app.declare(|packages| packages[PAGE]["listen"] = json!(true));
+        for id in [WIRE, HTML] {
+            let error = app.fails(&["lib", "remove", id], "KS_PACKAGE_CONFLICT");
+            let user = if id == WIRE { PAGE } else { SITE };
+            assert_eq!(error["requiredBy"], json!([user]));
+        }
+        app.fails(&["lib", "remove", "kscript/nope"], "KS_PACKAGE_NOT_FOUND");
+        app.fails(&["lib", "remove"], "KS_USAGE");
+        let reply = app.ok(&["lib", "remove", SITE]);
+        assert_eq!(reply["removed"], json!([{"package": SITE, "grants": []}]));
+        assert_eq!(reply["unused"], json!([HTML, PAGE, WIRE]));
+        assert_eq!(app.declared(), [HTML, PAGE, WIRE]);
+        assert_eq!(
+            app.folders(),
+            ["kscript-html", "kscript-page", "kscript-wire"]
+        );
+        // A folder that was changed stays.
+        let file = app.0.root.join("libraries/kscript-html/notes.txt");
+        fs::write(&file, "mine").unwrap();
+        let reply = app.ok(&["lib", "remove", HTML, PAGE, WIRE]);
+        assert_eq!(reply["removed"][0]["left"], "libraries/kscript-html");
+        assert_eq!(
+            reply["removed"][1],
+            json!({"package": PAGE, "grants": ["listen"]})
+        );
+        assert_eq!(app.folders(), ["kscript-html"]);
+        assert!(file.exists());
+        assert!(app.declared().is_empty());
+        // Added again, it has no permission.
+        fs::remove_dir_all(app.0.root.join("libraries")).unwrap();
+        app.ok(&["lib", "add", SITE]);
+        assert!(app.manifest()["dependencies"][PAGE].get("listen").is_none());
+    }
+
+    #[test]
+    fn a_changed_package_is_left_in_place() {
+        let app = App::new(offline());
+        app.ok(&["lib", "add", HTML]);
+        let source = app.0.root.join("libraries/kscript-html/src/index.kscript");
+        fs::write(&source, "export fn mine(): int => 1").unwrap();
+        // The pin no longer matches, so nothing can be read from it.
+        app.fails(&["lib", "get"], "KS_LOCK_DRIFT");
+        let reply = app.ok(&["lib", "remove", HTML]);
+        assert_eq!(reply["removed"][0]["left"], "libraries/kscript-html");
+        assert!(source.exists());
+    }
+
+    #[test]
+    fn the_released_routes_library_says_that_it_listens() {
+        needs_released_catalogue!();
+        let app = App::with(catalogue().unwrap().0);
+        let reply = app.ok(&["lib", "add", "kscript/routes@rc"]);
+        let needs = json!([{
+            "package": "kscript/routes", "needs": ["listen"], "allow": {"listen": true}
+        }]);
+        assert_eq!(reply["needs"], needs);
+        assert!(app.declared().contains(&"kscript/http".to_owned()));
+    }
 }

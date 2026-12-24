@@ -1,6 +1,8 @@
 // Shared value and effect checks for both execution backends.
 use crate::gc::Shared;
-use crate::values::{JOIN_BYTES, MAX_BYTES, Text, TextOutput, Val, copy_fragment, ordered};
+use crate::values::{
+    JOIN_BYTES, MAX_BYTES, Text, TextOutput, Val, copy_fragment, distinct, ordered,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -718,11 +720,11 @@ fn mapping<'a>(
 
 /// The wire keys a mapping's table names.
 fn wire_keys(map: &crate::refinement::Rule) -> BTreeSet<&str> {
-    map.fields
+    let mapped = map
+        .fields
         .iter()
-        .filter(|(field, _)| !field.starts_with('#'))
-        .map(|(_, key)| key.as_str())
-        .collect()
+        .filter(|(field, _)| !field.starts_with('#'));
+    distinct(mapped.map(|(_, key)| key.as_str()))
 }
 
 /// Whether `key` may sit in the `...field` map `rest`: not a mapped key, and

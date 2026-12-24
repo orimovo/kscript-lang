@@ -3,7 +3,7 @@ use crate::{
     modules::Module,
     refinement::{Rule, rule_id},
     syntax::{Arg, E, Expr, Function, Refinement, S, Stmt, UNION},
-    values::{FIELDS, TYPES, Val, ordered},
+    values::{FIELDS, TYPES, Val, distinct, ordered},
     vm::{Body, Fault, Op, Program},
 };
 use serde_json::{Value, json};
@@ -620,7 +620,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         variants: vec![],
         checks: vec![],
         fields: BTreeMap::new(),
-        optional: decl.optional.iter().cloned().collect(),
+        optional: distinct(decl.optional.iter().cloned()),
         // An inline field rule is reported as its base type, never its
         // internal `Name#field` spelling.
         name: match decl.name.contains('#') && base != "map" {
@@ -5086,11 +5086,17 @@ impl Compiler<'_, '_> {
                 let explicit = matches!(n.as_str(), "hostClock" | "hostEnv");
                 let files = matches!(n.as_str(), "hostFileInfo" | "hostSendFile");
                 if !files && (explicit || grants.any()) && !grants.allows(n) {
-                    return Err(err(
+                    let mut refusal = err(
                         "KS_GRANT",
                         span(target),
                         "Application did not delegate this host operation",
-                    ));
+                    );
+                    let short = grants.short(n);
+                    if !short.is_empty() {
+                        let module = &self.cx.modules[self.module];
+                        module.wants(&mut refusal, short, &[]);
+                    }
+                    return Err(refusal);
                 }
                 // A process may also take its time limit, as a duration.
                 let limited = n == "hostProcess" && args.len() == 2;
@@ -5107,11 +5113,14 @@ impl Compiler<'_, '_> {
                         ));
                     };
                     if !grants.reads_env(name) {
-                        return Err(err(
+                        let mut refusal = err(
                             "KS_GRANT",
                             span(target),
                             "Application did not delegate this environment variable",
-                        ));
+                        );
+                        let module = &self.cx.modules[self.module];
+                        module.wants(&mut refusal, vec![format!("env:{name}")], &[]);
+                        return Err(refusal);
                     }
                 }
                 for arg in args {
