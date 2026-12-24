@@ -578,7 +578,7 @@ echo models.Trip()->update(1, {ends: 2})
 echo models.Trip()->say(id: 1, starts: raw(9)) catch Type => \"{err.code} {err.fields}\"
 echo models.Trip()->say(id: raw(0), starts: raw(\"x\")) catch Type => \"{err.errors->map(fn(e) => e.path)}\"\n";
     p.put("main.kscript", source);
-    let (status, data) = p.invoke(&["lock"]);
+    let (status, data) = p.invoke(&["lock", "main.kscript"]);
     assert_eq!(status, Some(0), "{data}");
     let expected = "ends:4 id:1 starts:1 x1\nends:4 id:3 starts:2 x1\nends:2\nKS_REFINEMENT [starts, ends]\n[id, starts]";
     let (status, data) = p.invoke(&["run", "main.kscript"]);

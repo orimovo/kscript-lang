@@ -54,6 +54,7 @@ mod tests {
         assert!(super::checks(&terms(&[
             ".a", "#1", "==", "?", "+", "*b", ",", "-", ";"
         ])));
+        assert!(super::checks(&terms(&["~a", "^b", ".a", ".b", "<", ";"])));
         for bad in [
             &["", ";"][..],
             &["\u{e9}", ";"],

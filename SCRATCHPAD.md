@@ -19,6 +19,19 @@ Observation and reproduction command
 Evidence, remaining checks and next owner
 ```
 
+### RECORDS-1 · Records for a model library · Security review owed
+
+24 December · Compiler maintainers · `feat/model-records`. Files: `src/compiler/records.rs`, `src/compiler/queries.rs`, `src/compiler/relations.rs` (`returned_instance`), `src/refinement.rs` (`broken`).
+
+| Change to review | Rule it must keep |
+| --- | --- |
+| `Self` takes a value checked when run | No undeclared key, relation or `private` key reaches the library. Hidden stays hidden |
+| `Self.Partial` takes a struct value | Untyped data never names a column |
+| Two new rule terms in bytecode, `~field` and `^field` | They skip a rule only when that field is absent, or null for `~`. The compiler writes them only for `Self.Partial` |
+| `Paged<Self>` | `KS_EXPOSE` for a page of an unexposed model |
+
+Reproduce with `cargo test --locked --features host --test it -- model_records:: model_paths:: queries:: model_exposure::`.
+
 ### LOCKS-1 · Second program and failed add · Reviewed, other platforms owed
 
 24 December · Compiler maintainers · `fix/everyday-bugs`. Files: `src/modules.rs` (`lock_covers`, `rights`), `src/commands.rs` (`Made`), `src/main.rs` (`managed_site`).

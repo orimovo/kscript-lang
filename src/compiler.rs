@@ -26,6 +26,8 @@ mod crossfield;
 pub(crate) use builders::compile_builder;
 mod exceptions;
 mod exposure;
+#[cfg(feature = "lsp")]
+pub(crate) use exposure::library as model_library;
 mod index;
 mod instances;
 mod iteration;
@@ -1766,6 +1768,9 @@ fn in_module(module: &Module, mut diagnostic: Value) -> Value {
 pub(crate) struct ExpressionTypes {
     pub values: HashMap<Span, String>,
     pub deferred: HashMap<Span, (String, String)>,
+    /// Each relation a written path names, with its model when this file
+    /// declares it and the field as text.
+    pub paths: HashMap<Span, (Option<String>, String)>,
     /// Where each binding that a bare `names->push(x)` updates is named.
     pub updates: HashSet<usize>,
 }

@@ -37,10 +37,9 @@ export fn add(self: Model, values: Self): string => values->keys()->join(" ")
 export fn give(self: Model, row: map): Model => self->set("rows", self.rows->push(row))
 export fn first(self: Model): Self => self.rows[0]
 export fn page(self: Model): Paged<Self> => {items: self.rows, first: self.rows->first(), more: {items: self.rows, first: null}}
-export fn some(self: Model): Paged<Self>? => self.rows.length == 0 ? null : page(self)
+export fn some(self: Model): Paged<Self>? => self.rows.length == 0 ? null : {items: self.rows, first: self.rows->first()}
 export fn pair(self: Model): Pair<Self, int> => {a: self.rows[0], b: 2}
 export fn beside<T>(self: Model, other: T): Pair<Self, T> => {a: self.rows[0], b: other}
-export fn counted(self: Model): int => page(self).items.length
 "#;
 
 const MODELS: &str = "orm Author { id: orm.Id, name: string, books: orm.HasMany<Book>, boss: Author.Id, team: orm.HasMany<Author>(by: .boss) }
@@ -158,7 +157,7 @@ fn a_path_leads_through_files_the_caller_does_not_import() {
         "shop.kscript",
         "import 'acme/orm' as orm\nimport './books.kscript' as shelf\nexport orm Shop { id: orm.Id, books: orm.ManyToMany<shelf.Book> }\n",
     );
-    let (status, data) = p.invoke(&["lock"]);
+    let (status, data) = p.invoke(&["lock", "main.kscript"]);
     assert_eq!(status, Some(0), "{data}");
     let (status, data) = p.invoke(&["run", "main.kscript"]);
     assert_eq!(status, Some(0), "{data}");
@@ -253,12 +252,11 @@ let pair = people->pair()
 echo \"{{pair.a.name}} {{pair.b + 1}}\"
 let beside: orm.Pair<Person, string> = people->beside(\"text\")
 echo beside.b.length
-echo people->counted()
 fn names(page: orm.Paged<Person>): string => page.items->map(fn(p) => p.name)->join(\",\")
 echo names(people->page())"
         ),
         &[
-            "a", "<hidden>", "a", "1", "false", "true", "1", "a 3", "4", "1", "a",
+            "a", "<hidden>", "a", "1", "false", "true", "1", "a 3", "4", "a",
         ],
     );
 }
@@ -272,13 +270,13 @@ fn a_row_that_breaks_its_model_is_caught_like_a_record() {
 let bad = Person->give({{id: 0, name: \"a\"}})
 let page = bad->page() catch Type => seen(err)
 echo page
-echo bad->some()?.pages catch Type => seen(err)
+echo bad->some()?.pages catch Type => \"broken\"
 echo bad->first() catch Type => seen(err)
 echo bad->first() catch => seen(err)"
         ),
         &[
             "first.code KS_FIELD,first.id KS_REFINEMENT,items[0].code KS_FIELD,items[0].id KS_REFINEMENT,more.items[0].code KS_FIELD,more.items[0].id KS_REFINEMENT",
-            "first.code KS_FIELD,first.id KS_REFINEMENT,items[0].code KS_FIELD,items[0].id KS_REFINEMENT,more.items[0].code KS_FIELD,more.items[0].id KS_REFINEMENT",
+            "broken",
             "code KS_FIELD,id KS_REFINEMENT",
             "code KS_FIELD,id KS_REFINEMENT",
         ],
@@ -325,6 +323,27 @@ fn self_is_an_argument_only_of_a_generic_result() {
     let untracked =
         "orm Person { id: orm.Id }\nfn pages(m: orm.Model): int => m->page().pages\necho 1";
     p.refused(untracked, "KS_TYPE", "m->page()");
+}
+
+// Only a host build lets a library call its own `Self` verb.
+#[cfg(feature = "host")]
+#[test]
+fn inside_the_library_a_page_holds_plain_maps() {
+    let p = project();
+    let own = "export fn counted(self: Model): int => page(self).items.length
+export fn again(self: Model): Paged<Self> => page(self)
+export fn other(self: Model): int => beside(self, \"text\").b.length
+";
+    p.put("orm.kscript", &format!("{LIB}{own}"));
+    p.parity(
+        &format!(
+            "{PEOPLE}let people = Person->give(row)
+echo people->counted()
+echo people->again().items[0].code
+echo people->other()"
+        ),
+        &["1", "<hidden>", "4"],
+    );
 }
 
 /// Relations need the `host` feature.
@@ -384,4 +403,49 @@ echo routes {{ get('/a', show) }}"
     );
     p.refused(&app("", typed), "KS_EXPOSE", "show");
     p.refused(&app("", ""), "KS_EXPOSE", "show");
+}
+
+/// `kscript complete` at `▏` in a file that knows the models.
+#[cfg(all(feature = "host", feature = "lsp"))]
+#[test]
+fn the_editor_completes_fields_and_relations_of_the_model() {
+    let p = project();
+    let offered = |marked: &str| {
+        let at = marked.find('▏').unwrap();
+        let whole = p.main(&format!("{MODELS}{}", marked.replace('▏', "")));
+        let at = whole.trim_end().len() - (marked.len() - '▏'.len_utf8() - at);
+        let (status, data) = p.invoke(&["complete", "main.kscript", &at.to_string()]);
+        assert_eq!(status, Some(0), "{marked}\n{data}");
+        data["result"]["items"].clone()
+    };
+    for (marked, expected) in [
+        // Relations are not part of a record.
+        ("echo Author->add({▏})", json!(["id: ", "name: ", "boss: "])),
+        ("echo Author->add({", json!(["id: ", "name: ", "boss: "])),
+        ("echo Author->add({na▏})", json!(["name: "])),
+        (
+            "echo Author->add({name: \"x\", ▏})",
+            json!(["id: ", "boss: "]),
+        ),
+        ("echo Author->add(values: {id: 1, n▏})", json!(["name: "])),
+        ("echo Author->give({▏})", json!([])),
+        ("echo Author->load([.▏])", json!(["books", "team"])),
+        ("echo Author->load([.books.▏])", json!(["notes", "tags"])),
+        (
+            "echo Author->give({id: 1})->load([.team, .team.b▏])",
+            json!(["books"]),
+        ),
+        ("echo Author()->one(.books.no▏)", json!(["notes"])),
+        ("echo Author->load([.name.▏])", json!([])),
+        (
+            "echo Author->sort(.▏)",
+            json!(["id", "name", "books", "boss", "team"]),
+        ),
+    ] {
+        let marked = match marked.contains('▏') {
+            true => marked.to_owned(),
+            false => format!("{marked}▏"),
+        };
+        assert_eq!(offered(&marked), expected, "{marked}");
+    }
 }

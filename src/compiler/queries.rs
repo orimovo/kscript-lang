@@ -388,6 +388,13 @@ impl Compiler<'_, '_> {
             let Some((library, target)) = held else {
                 return Err(err("KS_RELATION", at, "This field is not a relation"));
             };
+            #[cfg(feature = "lsp")]
+            if let Some(types) = &mut self.expression_types {
+                let owner = self.cx.declarations[model].name.clone();
+                let owner = (self.cx.owner_of(model) == 0).then_some(owner);
+                let text = format!("{word}: {}", self.cx.written_kind(&kind));
+                types.paths.insert(at, (owner, text));
+            }
             self.emit(Op::String(name));
             let key = self.key(word);
             self.emit(Op::String(key));
