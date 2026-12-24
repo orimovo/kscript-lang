@@ -179,9 +179,14 @@ impl Trust {
                 .filter_map(|line| named(line, name))
                 .collect()
         };
-        seen.forwarded = head.lines().skip(1).any(|line| {
-            let line = line.get(..12).unwrap_or(line);
-            line.eq_ignore_ascii_case("x-forwarded-") || named(line, "forwarded").is_some()
+        // On every request, so only lines that can match are compared.
+        let mut lines = head.lines().skip(1);
+        seen.forwarded = lines.any(|line| match line.as_bytes().first() {
+            Some(b'x' | b'X') => line
+                .get(..12)
+                .is_some_and(|name| name.eq_ignore_ascii_case("x-forwarded-")),
+            Some(b'f' | b'F') => named(line, "forwarded").is_some(),
+            _ => false,
         });
         if self.is_empty() {
             return seen;
