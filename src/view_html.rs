@@ -388,7 +388,7 @@ impl Lower<'_> {
             self.given(field.disabled, E::Bool(false), at)?,
             string(field.words.trim(), at),
         ];
-        Ok(self.attributes("field", args, at))
+        Ok(self.attributes("input", args, at))
     }
 
     /// The attributes that submit the action named at `code`.
@@ -408,6 +408,17 @@ impl Lower<'_> {
                 append(&mut body, &mut parts, at);
                 return Ok((body, Stop::End));
             };
+            // The library writes the space before its own attributes.
+            if matches!(
+                piece,
+                Piece::Press(..) | Piece::Open(..) | Piece::Field(_)
+            ) && let Some(Expr {
+                kind: E::Str(before),
+                ..
+            }) = parts.last_mut()
+            {
+                before.truncate(before.trim_end().len());
+            }
             match piece {
                 Piece::Static(text) => {
                     if !text.is_empty() {

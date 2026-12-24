@@ -705,6 +705,15 @@ impl Compiler<'_, '_> {
         };
         let value = match default {
             Some(arg) if nullable && matches!(arg.value.kind, E::Null) => arg.value.clone(),
+            // `tags: list<string> = []`: the component's own function fills it in
+            // and checks it there.
+            #[cfg(feature = "host")]
+            Some(arg)
+                if matches!(arg.value.kind, E::List(_) | E::Map(..))
+                    && crate::modules::draws_live(&self.cx.modules[owner].stmts) =>
+            {
+                expr(E::Null)
+            }
             Some(arg) => {
                 self.cx
                     .check_constant(self.module, Some(plain), &arg.value)?;

@@ -185,11 +185,26 @@ impl Compiler<'_, '_> {
         let actual = self.expr(value)?;
         self.body.ops.truncate(start);
         let Some((code, why)) = self.stays(&actual, &mut HashSet::new()) else {
-            let json = Expr {
-                kind: E::Method(Box::new(value.clone()), "toJson".into(), vec![], at.0),
+            let expr = |kind| Expr {
+                kind,
                 ..value.clone()
             };
-            return self.expr(&json);
+            let json = expr(E::Method(
+                Box::new(value.clone()),
+                "toJson".into(),
+                vec![],
+                at.0,
+            ));
+            if !actual.ends_with('?') {
+                return self.expr(&json);
+            }
+            let empty = E::Binary(Box::new(value.clone()), "==".into(), Box::new(expr(E::Null)));
+            let none = expr(E::Str("null".into()));
+            return self.expr(&expr(E::Ternary(
+                Box::new(expr(empty)),
+                Box::new(none),
+                Box::new(json),
+            )));
         };
         if changed {
             let message = format!(

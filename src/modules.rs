@@ -4487,7 +4487,7 @@ fn component_locals(name: &str, children: &[syntax::Child], start: usize, end: u
             name: String::new(),
             export: false,
             params: vec![],
-            result: None,
+            result: c.method.as_ref().and_then(|method| method.result.clone()),
             body: vec![stmt(S::Return(Some(call)))],
         };
         // The span is its size to the expansion limit: one call, not the block.
@@ -5234,6 +5234,12 @@ fn lower_dispatch(name: &str, acts: bool, plan: ViewPlan, start: usize, end: usi
         declared.push(function("dispatch", params, body));
     }
     declared
+}
+
+/// Whether a component library with these statements draws live pages.
+#[cfg(feature = "host")]
+pub(crate) fn draws_live(stmts: &[Stmt]) -> bool {
+    live::words(stmts).is_some()
 }
 
 #[cfg(feature = "host")]

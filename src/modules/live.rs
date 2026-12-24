@@ -393,19 +393,43 @@ pub(super) fn lower(
     ];
     declared.push(at.function(own("@mount"), vec![at.param("this", name)], result, mount));
 
-    // Counter(count: int = 0)
-    let params = fields.iter().map(|(field, ty)| Param {
-        name: field.name.clone(),
-        ty: (*ty).to_owned(),
-        optional: false,
-        default: field.args.first().map(|default| default.value.clone()),
-        group: None,
-        start: field.start,
-        end: field.end,
+    // Counter(count: int = 0). A parameter takes only a literal as its default,
+    // so a field such as `tags: list<string> = []` is filled in here.
+    let built = |field: &syntax::Child| {
+        let default = field.args.first().map(|default| default.value.clone());
+        default.filter(|value| matches!(value.kind, E::List(_) | E::Map(..)))
+    };
+    let params = fields.iter().map(|(field, ty)| {
+        let filled = built(field).is_some();
+        Param {
+            name: field.name.clone(),
+            ty: match filled && !ty.ends_with('?') {
+                true => format!("{ty}?"),
+                false => (*ty).to_owned(),
+            },
+            optional: filled,
+            default: field
+                .args
+                .first()
+                .filter(|_| !filled)
+                .map(|default| default.value.clone()),
+            group: None,
+            start: field.start,
+            end: field.end,
+        }
     });
-    let given = fields
-        .iter()
-        .map(|(field, _)| (field.name.clone(), at.name(&field.name)));
+    let given = fields.iter().map(|(field, _)| {
+        let value = at.name(&field.name);
+        let value = match built(field) {
+            Some(default) => {
+                let (left, none) = (Box::new(value.clone()), Box::new(at.expr(E::Null)));
+                let absent = at.expr(E::Binary(left, "==".into(), none));
+                at.either(absent, default, value)
+            }
+            None => value,
+        };
+        (field.name.clone(), value)
+    });
     let state = at.bind("#state", Some(name.into()), at.map(given.collect()));
     declared.push(at.function(
         name.into(),
@@ -437,15 +461,13 @@ pub(super) fn patched(name: &str, action: &syntax::Child, inner: Expr, span: (us
 pub(super) fn apply(name: &str, arms: Vec<(Expr, Vec<Stmt>)>, draws: bool, span: (usize, usize)) -> Vec<Stmt> {
     let at = At(span.0, span.1);
     let mut branches = arms;
-    if !draws {
-        let same = E::Binary(
-            Box::new(at.name("action")),
-            "==".into(),
-            Box::new(at.text(DRAW)),
-        );
-        branches.insert(0, (at.expr(same), vec![at.give(at.map(vec![]))]));
-    }
-    let none = branches.len() == usize::from(!draws);
+    let none = branches.is_empty();
+    // A press without a name draws again as well.
+    let mut known = vec![at.text("")];
+    known.extend((!draws).then(|| at.text(DRAW)));
+    let known = Box::new(at.expr(E::List(known)));
+    let same = E::Binary(Box::new(at.name("action")), "in".into(), known);
+    branches.insert(0, (at.expr(same), vec![at.give(at.map(vec![]))]));
     let refused = invalid_input(at.expr(E::List(vec![])), span.0, span.1);
     let inner = at.function(
         format!("{name}.@apply"),
