@@ -48,7 +48,7 @@ gh run view RUN_ID                                                         # nam
 | A new push | Cancels the older run of the same branch and kind |
 | Left out | `main`, `mergify/*` and `release/*`. Documents are not left out, because tests read them |
 | Before you queue a PR | Merge main into the branch and wait for its CI run. That run covers every OS, and the queue merges on it if main has not moved. A PR behind main meets Windows and macOS for the first time in the queue, and a failure there throws it out |
-| Is a quick run enough to merge | No. It reports no `ci-ok`, and [tools/check.py](../tools/check.py) keeps that name to `ci.yml` |
+| Is a quick run enough to merge | No. It reports no `ci-ok`, and [tools/check.py](../tools/check.py) keeps that name to `ci.yml`: no other workflow may hold it outside a comment, in any case or spelling, and a job may not take its name from a value |
 | A job that did not run | `ci-ok` fails, unless the first job said that this change does not need it. The library tests must also say how many checks passed |
 | `ci-ok` of a run by hand | It counts for a PR with the same commit until the PR's own run reports. It tests the branch, the PR's run tests the branch merged into main |
 
