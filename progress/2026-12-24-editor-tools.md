@@ -4,7 +4,7 @@ Rows 14-056, 14-057, 14-058, 14-091, 14-092 and 14-093 of [the old KScript table
 
 | Row | Now | Test |
 | --- | --- | --- |
-| 14-058, partly | Every command of the developer build that compiles, and the editor, [list every mistake](../docs/formatting.md#find-mistakes). The production command still tells the first | [mistakes.rs](../tests/mistakes.rs) |
+| 14-058 | Every command that compiles, the production one included, and the editor [list every mistake](../docs/formatting.md#find-mistakes) | [mistakes.rs](../tests/mistakes.rs) |
 | 14-056 | A trusted window is read by itself, and each file shows its own mistakes | [projects.rs](../tests/lsp/protocol/projects.rs) |
 | 14-057 | New, renamed, deleted and changed files are followed without a restart | `files_that_come_and_go_are_followed` |
 | 14-091 | One blank line stays, none at the edge of a file or a block | `one_blank_line_parts_two_things_and_none_opens_or_closes_a_block` |
@@ -38,7 +38,7 @@ An older extension still formats: `kscript fmt FILE --env dev --json` keeps `res
 
 | What | Result |
 | --- | --- |
-| Production command, `x86_64-unknown-linux-musl`, both halves | 2,841,800 bytes, from 2,840,392 on `45845f40`: 1,408 more, 158,200 below the limit. It was 41,088 more until the search for every mistake left this build |
+| Production command, `x86_64-unknown-linux-musl` | 2,711,680 bytes, from 2,624,224 without this branch: [87,456 more](../docs/performance.md#production-cli-size-changes), 288,320 below the limit |
 | Every `.kscript` file of both repositories and a program for each library, main against the branch | 205 compile to the same program. 274 fail, all with the same first mistake and exit code |
 | One random edit each in 7,000 copies of the programs of both repositories | 2,697 still compile. 4,053 list one mistake. 250 list more, all where the edit broke another place, such as each use of a renamed function. No mistake at the edit itself brought a second one |
 | The editor against `kscript check`, 800 broken copies with one to three edits | The same code, file and line each time. The editor shows a mistake without a place on an import or the first line |
@@ -51,7 +51,6 @@ cargo test --locked --features ide,host --test it -- mistakes:: lsp:: formatter:
 
 ## Limits
 
-- The small production command tells the first mistake only. The Linux build of the release check has 2,520 bytes left on main, and the search takes about 40,000.
 - A file with syntax mistakes lists no type mistakes until they are corrected.
 - After a bracket or a text that stays open, the rest of a file is not read.
 - An editor without file watching sees a change on disk when a file is opened or saved.
@@ -68,7 +67,7 @@ Rows 14-043 to 14-051. [How to use it](../docs/debugging.md), [what guards it](.
 | 14-044 | Conditions and hit counts | `conditions_and_hit_counts_choose_when_to_stop`, `a_condition_that_cannot_be_asked_says_why` |
 | 14-045 | Log messages | `log_points_write_and_never_stop`, `log_points_end_after_a_megabyte` |
 | 14-046 | A breakpoint moves to the next statement | `a_breakpoint_on_an_empty_line_moves_to_the_next_statement` |
-| 14-047, partly | Hover, watch and console. The old console also ran functions | `a_paused_program_answers_what_a_person_asks`, `nothing_that_acts_is_worked_out_while_paused`, `a_hidden_value_stays_hidden_everywhere` |
+| 14-047, partly | Hover, watch and console, with [functions that only read](#second-round) | `a_paused_program_answers_what_a_person_asks`, `nothing_that_acts_is_worked_out_while_paused`, `a_hidden_value_stays_hidden_everywhere` |
 | 14-048 | Pause at an error, thrown or of the language | `thrown_errors_pause_where_they_are_thrown`, `a_failure_of_the_language_pauses_with_its_help` |
 | 14-049 | Pause, and new breakpoints, while it runs | `a_running_script_pauses_and_takes_new_breakpoints`, `a_program_that_waits_for_a_request_still_hears_the_editor` |
 | 14-050 | Locals and Globals | `locals_and_globals_are_apart` |
@@ -95,7 +94,7 @@ The first full run of the branch failed. Its causes, and what was done:
 
 | Job | Cause | Now |
 | --- | --- | --- |
-| performance | 3,038,592 bytes in the production build of the runner | The search for every mistake is in the developer build only |
+| performance | 3,038,592 bytes in the production build of the runner | The search left that build, and came back when the trim of 24 December had made room |
 | The three packages | `tools/dist.py` expected `kscript-fmt FILE` to print | It asks with `--stdout` |
 | Library tests | A test of the extension on main formats its own file | Merge the branch of kscript-libraries first. Its extension check passes with the compiler of main and of this branch |
 
@@ -129,4 +128,36 @@ By an agent that wrote none of it, on `6aea26f1`. Each test failed before its fi
 
 The review changed nothing in the production command. The full run on `6aea26f1` measured 2,998,832 bytes on the Linux runner and 2,849,184 for musl.
 
-Left as they are: one check of 6,000 lines with 50 mistakes takes about 4.6 seconds, and a folder that a project names with `path` is formatted when the walk meets it before that project.
+## Second round
+
+24 December, on `feat/typed-forms` and main.
+
+| Row | Now | Test |
+| --- | --- | --- |
+| 14-058 | The production command lists the same mistakes, in the same JSON. That includes mistakes in doc comments, which it did not know | [mistakes.rs](../tests/mistakes.rs), in both builds |
+| 14-091 to 14-093 | `kscript fmt` formats a folder that `kscript.json` names with `path`, and never an installed library, which has a `pin` ([rule](../docs/formatting.md)) | `an_installed_library_is_left_alone_and_a_folder_of_your_own_is_not` |
+| Speed | 6,000 lines with 50 mistakes: 1.72 s to 0.07 s ([measured](../docs/performance.md#what-a-list-of-every-mistake-costs)) | `a_large_file_with_many_mistakes_takes_a_few_readings` |
+| 14-047, partly | A question calls a function when nothing it can reach acts ([rule](../docs/debugging.md#ask-while-paused)) | `a_function_that_only_reads_is_called_while_paused` |
+| 14-052 | [`kscript debug FILE`](../docs/debugging.md#step-through-in-the-terminal), a client of the server that editors use | `terminal::` in [debug.rs](../tests/debug.rs) |
+| 15-106 | JSON carries `edits` and `certain`, and [`kscript check --fix`](../docs/formatting.md#correct-mistakes) writes the certain ones | `a_mistake_carries_the_edit_that_puts_it_right`, `fix::` |
+
+| Before | Now |
+| --- | --- |
+| `kscript debug` needed `--env dev` | It takes `dev` when no environment is given. `prod` and `ci` are refused as before |
+| The first wrong `ask` line hid the others | Each is listed |
+| A misspelt variable or field had no suggestion | `Did you mean total?`, with a quick fix |
+| `kscript check` of the production command passed a wrong doc comment | It fails, as the developer command does |
+
+| Question | Chosen | Why |
+| --- | --- | --- |
+| When is an edit certain | Another word for the same method, `T[]`, a property with brackets, a name that one import offers | A similar name is a guess, and a guess is never written |
+| Which files does `--fix` write | Those of the project of the program | A shared or installed file has other users |
+| `--fix` in the production command | Refused (`KS_FIX_UNAVAILABLE`) | It never writes source |
+| Is there a second engine for the terminal | No | Rights, limits and hidden values have one place |
+
+| Compared | Result |
+| --- | --- |
+| Production against developer command, 1,300 randomly broken programs, 627 with several mistakes | The same JSON, but for projects with `service` or `Self.queues`, which a build without the host refuses |
+| The new search against the old, 4,000 randomly broken programs | No invented mistake. Two miss one that the old search told |
+
+Left: a function inside another one and a function value cannot be called in a question. One mistake is told for each struct, `ask` lines aside.

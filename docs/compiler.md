@@ -122,7 +122,7 @@ A correct program compiles once, and stops at its first mistake if it has one. [
 | --- | --- |
 | What depends on a mistake | The names its statement declares, an import that failed, a parameter of an unknown type, and the result of a function that failed without a written result type. Whatever uses one of these is taken out too |
 | Why read again at all | A mistake can hide others, and what follows from it must not be told. Only a reading without it can tell the two apart |
-| What it costs | [48 KB and a few readings](performance.md#what-a-list-of-every-mistake-costs), only when there is a mistake. It stops after reading 32 MiB of source or after 500 passes, and counts the rest |
+| What it costs | [A few readings and 48 KB of the command](performance.md#what-a-list-of-every-mistake-costs), only when there is a mistake. It stops after reading 32 MiB of source or after 500 passes, and counts the rest |
 | Corrections | [One place](../src/fixes.rs) turns a mistake into an edit, for the editor, JSON and [`check --fix`](formatting.md#correct-mistakes). `certain` is set only where the compiler knows what was meant |
 | When it is not sure | It reports nothing. A list can miss a mistake until the others are corrected, and never holds one that is not there |
 | Syntax | The parser goes on at the next line that starts at the depth of the failed statement. After an open bracket or text it stops |

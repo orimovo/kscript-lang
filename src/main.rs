@@ -1454,7 +1454,7 @@ fn script_words(mut args: Vec<String>) -> std::result::Result<Vec<String>, words
     let at = if env { 3 } else { usize::from(run) };
     let named = |file: &String| !file.starts_with('-') && (run || file.ends_with(".kscript"));
     let file = args.get(at).is_some_and(named);
-    if !(run || file) || debug && !file {
+    if !file && (debug || !run) {
         return Ok(args);
     }
     if file {

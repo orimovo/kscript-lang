@@ -245,8 +245,23 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 | 24 December | [Forms read by their types](language.md#read-a-form) | 2,730,304 to 2,742,592 (+12,288 bytes) | The form reader, `T.fromForm` and the list of fields that may be shown. `->refused(page)` is in host builds only | Unchanged | None needed |
 | 24 December | [Forms that ask the database](language.md#ask-a-model-about-a-field), with the row above | 2,839,216 to 2,892,208 (+52,992 bytes; 2,895,888 before trimming), local builds | Reading and checking the lines, completion, `describe` and two steps of the runtime, with no single hotspot. Three sorts now use `distinct`. ⚠️ The glibc build of CI is over: 3,053,200 bytes at `4bd9dade`, and main has 2,996,584. It needs `perf/smaller-command` first. Both together have 2,596,040 with musl | Unchanged | None asked for |
 | 24 December | Trim: one copy of the same code | 2,845,088 to 2,565,488 (−279,600 bytes; glibc 2,997,480 to 2,521,368, −476,112) | See [below](#one-copy-of-the-same-code) | Unchanged | None needed |
+| 24 December | [Every mistake in the production command](#what-a-list-of-every-mistake-costs) | 2,624,224 to 2,711,680 (+87,456 bytes), local builds | The search for every mistake 48,384, mistakes in doc comments 27,520, the rest edits and suggestions | Unchanged | None needed |
 
 `cli_bytes` is fixed at 3,000,000 (approved by the user, 21 December). Step PRs do not raise it. Step 13 reviews the size before 1.0: duplicate generic code and a `cargo bloat` pass on musl.
+
+### What a list of every mistake costs
+
+Only a program with a mistake pays for it. Best of four runs of `kscript check FILE --json`, 24 December, optimised developer build on Apple silicon without link-time optimisation. Before, the program was compiled again for each mistake.
+
+| Program | Mistakes | Before | Now |
+| --- | ---: | ---: | ---: |
+| 6,000 lines of functions | 50 | 1.72 s | 0.07 s |
+| The same | 333 | 7.07 s | 0.09 s |
+| 6,000 lines with records | 50 | 1.45 s | 0.09 s |
+| A script of 3,900 lines | 35 | 0.50 s | 0.06 s |
+| 6,000 lines of functions | 0 | 0.03 s | 0.03 s |
+
+[A test](../tests/mistakes.rs) fails when 50 mistakes take six times as long as one.
 
 ### Trimming the CLI without slowing it
 

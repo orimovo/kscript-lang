@@ -620,6 +620,9 @@ pub(crate) fn errors(module: &Module, graph: &[Module]) -> Vec<Value> {
             }
         }
     }
+    for mistake in &mut found {
+        mistake["file"] = json!(module.path.to_string_lossy());
+    }
     found
 }
 

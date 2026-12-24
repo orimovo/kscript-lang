@@ -48,7 +48,7 @@ The editor shows what `kscript check` lists, while you type and for every file a
 
 | You see | Where |
 | --- | --- |
-| Every mistake of the open file | On its own line, each with its quick fix |
+| Every mistake of the open file | On its own line, with a quick fix where the compiler [knows the edit](formatting.md#correct-mistakes) |
 | The mistakes of a file it imports, also a closed one | Under that file |
 | An import that leads nowhere | Once, on the import. The rest is still checked |
 

@@ -29,10 +29,10 @@ A way round does not close a row (decided 24 December). When a library cannot do
 | [Mail, AI and MCP](mail-ai-mcp.md) | 56 | 20 | 30 | 5 | 1 | 7 |
 | [Documents](documents.md) | 81 | 31 | 42 | 7 | 1 | 6 |
 | [Desktop](desktop.md) | 74 | 0 | 43 | 31 | 0 | 25 |
-| [Tests, debugging and errors](devtools.md) | 150 | 68 | 57 | 24 | 1 | 6 |
-| [Commands and projects](cli-projects.md) | 198 | 70 | 92 | 35 | 1 | 39 |
+| [Tests, debugging and errors](devtools.md) | 150 | 70 | 56 | 23 | 1 | 6 |
+| [Commands and projects](cli-projects.md) | 198 | 71 | 91 | 35 | 1 | 38 |
 | [Found at the end](critic.md) | 23 | 9 | 6 | 8 | 0 | 3 |
-| **Total** | **1627** | **765** | **642** | **212** | **8** | **183** |
+| **Total** | **1627** | **768** | **640** | **211** | **8** | **182** |
 
 Rows for dates, numbers and money, desktop windows, component looks, defaults in typed literals, files, questions in a terminal, CSV and YAML, sorting and counting records, queues, Markdown, and tests and second programs of a project already include what merged on 24 December, after 0.16.0. They need the next release of the compiler and of the libraries.
 

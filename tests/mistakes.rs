@@ -360,7 +360,7 @@ fn a_correct_file_is_the_same_program_and_the_exit_code_stays() {
 /// 1,000 functions of six lines. Every `step`-th one is wrong.
 fn large(step: usize) -> String {
     let one = |n: usize| {
-        let bad = if step > 0 && n % step == 0 {
+        let bad = if step > 0 && n.is_multiple_of(step) {
             "totl"
         } else {
             "1"

@@ -672,7 +672,8 @@ Not run: Windows and Linux.
 | An editor check loads through the real loader, with the text of open files in place of the file on disk. It writes nothing, runs nothing and never writes a lock | `check` in `src/lsp/checks.rs`, `Reads` in `src/modules/buffers.rs` |
 | The extension reads a window only when it is trusted, and `kscript.project.auto` counts in user settings only | `folders`, `folderOf` in `project.js` |
 | The client answers one request of the server, which names patterns and no folder | `receive` in `lsp.js`, `watchFiles` in `project.js` |
-| `kscript fmt` never writes through a link, into a library, or over a file that changed since it was read. The new file gets the permissions of the old one | `src/bin/kscript-fmt.rs` |
+| `kscript fmt` never writes through a link, into a library, or over a file that changed since it was read. The new file gets the permissions of the old one | `src/bin/kscript-fmt.rs`, `src/in_place.rs` |
+| `kscript check --fix` writes only edits marked `certain`, only in the project of the program, and never in a pinned library or through a link. Second round, not reviewed yet | `src/mend.rs`, `src/fixes.rs`, each `certain` in `src/` |
 | Mistakes come from compiling a smaller program. Nothing is ever built, locked or run from it | `src/modules/mistakes.rs` |
 
 [Independent review](progress/2026-12-24-editor-tools.md#independent-review), 24 December: no way to more rights or to a file outside the folders. Fixed: a named link to a folder was followed, any named file was rewritten, and each key in a file with many mistakes was checked by itself.
@@ -688,7 +689,8 @@ Not run: Windows, Linux, a real VS Code window, the library tests with this bran
 | Rights come from the command line of `kscript debug` only. A `launch` with one is refused | `Launch::read`, `rights` in `src/debug.rs`, `configure_debug` in `src/system.rs` |
 | A launch configuration only asks. A person answers in a modal dialog with full paths. A remembered answer fits one folder, program and list of rights | `rights`, `agree`, `prepare` in `debugger.js` |
 | `env` reaches `hostEnv` after its check, and no started program | `given` in `src/system.rs` |
-| A question runs nothing of the program, reaches no host and changes nothing | `parse`, `pure` in `src/compiler/inspect.rs`, `run` in `src/debug/ask.rs`, `function` in `src/runtime.rs` |
+| A question reaches no host and changes nothing. It calls a function of the program only when no body it can reach acts. Second round, not reviewed yet | `parse`, `pure`, `acts` in `src/compiler/inspect.rs`, `run` in `src/debug/ask.rs`, `function` in `src/runtime.rs` |
+| `kscript debug FILE` is a client of the same server. Its rights are those of the command line. Second round, not reviewed yet | `src/debug/talk.rs`, `script_words` in `src/main.rs` |
 | Nothing hidden is shown, compared or measured, also behind `any` | `tests` in `src/debug/ask.rs`, `variable` in `src/debug/view.rs` |
 | Paused time moves the deadlines and nothing else | `Clocks` in `src/system.rs` |
 | An editor that leaves ends the program, at the latest after two seconds | `give` in `src/debug/wire.rs` |
