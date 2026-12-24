@@ -174,11 +174,11 @@ kscript build main.kscript --env production --out shop
 
 The program holds the name of the environment and its values from `kscript.json`, `config` and `env(set:)`. It reads no `.env` file. Everything else comes from the variables you allow with `--read-env`.
 
-`kscript deploy` gives the app what `env(set: {..})` says, or stops and names what it cannot send.
+A program built with `--env NAME` holds the values of `env(set: {..})`. `kscript deploy` can also give them to the app.
 
 | Target | `env(set:)` | `env(require:)` |
 | --- | --- | --- |
-| [docker](https://github.com/orimovo/kscript-libraries/tree/main/providers/kscript-docker) | In the app's environment | The name. You allow the value with `--pass-env` |
+| [docker](https://github.com/orimovo/kscript-libraries/tree/main/providers/kscript-docker) | ⚠️ Not sent yet, and nothing says so. Build with `--env NAME` | The name. You allow the value with `--pass-env` |
 | [fly](https://github.com/orimovo/kscript-libraries/tree/main/providers/kscript-fly), [kubernetes](https://github.com/orimovo/kscript-libraries/tree/main/providers/kscript-kubernetes) | In the app's environment | A secret you set there, named in `secrets:` |
 | [server](https://github.com/orimovo/kscript-libraries/tree/main/providers/kscript-server) | Refused. Use `variables:` | Named in `variables:` or `secrets:` |
 | [systemd](https://github.com/orimovo/kscript-libraries/tree/main/providers/kscript-systemd) | Refused | Named in `secrets:`, which makes a random key |
