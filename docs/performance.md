@@ -244,7 +244,7 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 | Discard `.eh_frame` in musl release builds ([build.rs](../build.rs)) | −191,736 | Release builds abort on panic, so nothing unwinds. Debug information in the prebuilt standard library makes LLVM emit a table for every function anyway | Machine code unchanged. A panic prints the same message, location and (already empty) backtrace |
 | Build maps with `ordered` ([values.rs](../src/values.rs)) instead of `collect` | −105,504 | `collect` into a `BTreeMap` sorts first, and every item type and iterator got its own copy of the sort, about 4 KB each | Heap counts equal on all 11 gated workloads, VM geomean 0.98, instruction counts within 1.35%. `pluck` allocates 10.5% less |
 
-24 December, base `af8ce2db`, for [library bundles](packages.md#decision-one-import-for-several-libraries). The loader grew and the total did not: 2,721,608 to 2,720,520 bytes.
+24 December, base `af8ce2db`, for [library bundles](packages.md#decision-one-import-for-several-libraries). The loader grew and the total did not: 2,721,608 to 2,720,616 bytes.
 
 | Change | Why it was there |
 | --- | --- |

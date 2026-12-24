@@ -163,7 +163,7 @@ Neither list command creates a directory, modifies a lock or executes a command.
 | Command | What it does |
 | --- | --- |
 | `kscript lib add PACKAGE` | Installs the package and every shared package it declares, all or nothing. A package you already have is never changed: it is listed as kept. A copy whose folder is gone comes back as `kscript.json` pins it. Prints what still needs your permission and grants nothing |
-| `kscript lib remove PACKAGE...` | Removes the declaration, the pin and the folder. A folder that was changed is left and named. Refused with `KS_PACKAGE_CONFLICT` while another installed library needs the package. Prints the grants that went with it and the packages nothing needs any more |
+| `kscript lib remove PACKAGE...` | Removes the declaration, the pin and the folder. A folder that was changed or is broken is left and named. Refused with `KS_PACKAGE_CONFLICT` while another installed library needs the package. Prints the grants that went with it and the packages nothing needs any more |
 | `kscript lib why PACKAGE` | Version, grants, the libraries that need it and the [bundles](#decision-one-import-for-several-libraries) that offer it |
 
 After a change to a grant in `kscript.json`, run `kscript lib get` and `kscript lock FILE`.
@@ -569,7 +569,7 @@ export import "kscript/routes" as routes
 
 | Rule | Behaviour |
 | --- | --- |
-| Where `export import` stands | In the entry file of a library, for a package it declares as `{"shared": true}`. Anywhere else, a path, a list, no `as` or a name used twice is `KS_REEXPORT` |
+| Where `export import` stands | In the entry file of a library, for a package it declares as `{"shared": true}`. Anywhere else, a path, a list, no `as`, a name used twice or the name `bootstrap` is `KS_REEXPORT` |
 | `web.html` | Exactly the module `import "kscript/html" as html` gives: same types, same methods, same grants. The bundle is never the caller |
 | Lazy | A member is loaded, checked and locked when a file names it in code. A comment or text does not count. A member nobody names needs no grant |
 | Block words | `view Page()`, `component Card`, `routes { }` and other blocks are written bare. The file's own alias of that name wins, then the member |

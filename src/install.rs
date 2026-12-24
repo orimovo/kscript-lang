@@ -209,6 +209,17 @@ pub(super) fn manifest(root: &Path, app: &Package) -> Result<Value> {
     serde_json::from_str(&read(&root.join(MANIFEST), &mut 65536)?).map_err(|_| manifest_error())
 }
 
+fn info(folder: &Path) -> Result<Value> {
+    let text = read(&folder.join(MANIFEST), &mut 65536)?;
+    serde_json::from_str(&text).map_err(|_| manifest_error())
+}
+
+/// Says which package an error is about.
+fn of(id: &str, mut e: Value) -> Value {
+    e["package"] = json!(id);
+    e
+}
+
 /// The packages a manifest lets the application choose.
 fn shares(info: &Value) -> impl Iterator<Item = &String> {
     let dependencies = info["dependencies"].as_object().into_iter().flatten();
@@ -264,8 +275,7 @@ pub(super) fn install(root: &Path, first: Release, libraries: Option<&Catalogue>
             // The application chose this one. Only what it needs is read.
             let info = match &dep.path {
                 Some(path) if dep.labels.iter().all(|label| !omit.contains(label)) => {
-                    let text = read(&root.join(path).join(MANIFEST), &mut 65536)?;
-                    serde_json::from_str(&text).map_err(|_| manifest_error())?
+                    info(&root.join(path)).map_err(|e| of(&id, e))?
                 }
                 _ => json!({"version": dep.tool_version}),
             };
@@ -305,7 +315,8 @@ pub(super) fn install(root: &Path, first: Release, libraries: Option<&Catalogue>
         let slug = release.id.replace('/', "-");
         let place = libs.join(&slug);
         if !missing(&place) {
-            if !release.holds(&place)? {
+            // A link, or a folder with a file missing, is no copy of it either.
+            if !release.holds(&place).unwrap_or_default() {
                 return Err(conflict(&release.id, CHANGED));
             }
             continue;
@@ -413,7 +424,21 @@ struct Installed {
     offers: Vec<(String, String)>,
 }
 
-fn installed(root: &Path, app: &Package) -> Result<Vec<Installed>> {
+impl Installed {
+    fn read(id: &str, folder: &Path) -> Result<Self> {
+        let library = Package::load(folder.to_owned(), Some(id), PathBuf::new())?;
+        let source = read(&library.entry, &mut (4 * 1024 * 1024))?;
+        Ok(Self {
+            id: id.to_owned(),
+            info: info(folder)?,
+            offers: offers(&source),
+        })
+    }
+}
+
+/// The packages of the project. One of `broken` may be unreadable, and is then
+/// left out.
+fn installed(root: &Path, app: &Package, broken: &[String]) -> Result<Vec<Installed>> {
     let mut found = vec![];
     for (id, dep) in &app.dependencies {
         let Some(path) = &dep.path else { continue };
@@ -422,15 +447,11 @@ fn installed(root: &Path, app: &Package) -> Result<Vec<Installed>> {
         if missing(&folder) {
             continue;
         }
-        let library = Package::load(folder.clone(), Some(id), PathBuf::new())?;
-        let text = read(&folder.join(MANIFEST), &mut 65536)?;
-        let info = serde_json::from_str(&text).map_err(|_| manifest_error())?;
-        let source = read(&library.entry, &mut (4 * 1024 * 1024))?;
-        found.push(Installed {
-            id: id.clone(),
-            info,
-            offers: offers(&source),
-        });
+        match Installed::read(id, &folder) {
+            Ok(package) => found.push(package),
+            Err(_) if broken.contains(id) => {}
+            Err(e) => return Err(of(id, e)),
+        }
     }
     Ok(found)
 }
@@ -467,7 +488,7 @@ pub(crate) fn why(id: &str) -> Result<Value> {
     let root = Path::new(".");
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;
     let dep = app.dependencies.get(id).ok_or_else(|| undeclared(id))?;
-    let all = installed(root, &app)?;
+    let all = installed(root, &app, &[])?;
     let version = match all.iter().find(|p| p.id == id) {
         Some(package) => package.info["version"].clone(),
         None => json!(dep.tool_version),
@@ -491,12 +512,16 @@ pub(crate) fn remove(ids: &[String]) -> Result<Value> {
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;
     let omit: Vec<_> = app.selection(true)?.into_iter().collect();
     let mut data = manifest(root, &app)?;
-    let (going, staying): (Vec<_>, Vec<_>) = installed(root, &app)?
+    // A package that is broken must still go, and its permissions with it.
+    let (going, staying): (Vec<_>, Vec<_>) = installed(root, &app, ids)?
         .into_iter()
         .partition(|p| ids.contains(&p.id));
     let mut removed = vec![];
     let mut folders = vec![];
-    for id in ids {
+    for (at, id) in ids.iter().enumerate() {
+        if ids[..at].contains(id) {
+            continue;
+        }
         let dep = app.dependencies.get(id).ok_or_else(|| undeclared(id))?;
         let users = required_by(id, &staying);
         if !users.is_empty() {

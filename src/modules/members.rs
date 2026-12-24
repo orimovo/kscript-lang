@@ -87,6 +87,11 @@ pub(super) fn offered(
                 // A library of its own choosing would reach every application
                 // that uses the bundle without being declared there.
                 let refused = match (library, shared(path)) {
+                    // As a block word it would replace the block that brings
+                    // in a program's route files, and drop their guards.
+                    _ if member == "bootstrap" => {
+                        Some(("The language has a bootstrap block of its own", *at))
+                    }
                     (false, _) => Some((
                         "Only the entry file of a library may export an import",
                         (stmt.start, stmt.end),

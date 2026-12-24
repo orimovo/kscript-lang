@@ -232,8 +232,9 @@ A [bundle](packages.md#decision-one-import-for-several-libraries) offers other l
 | A bundle that offers a file or a package the application did not choose | Only packages the bundle declares as shared, at the path and pin the application wrote |
 | A bundle update that changes what a word means | The lock holds each member's identity and the digest of its files. A word that two libraries offer is an error |
 | A member that hides a name of the file | The alias is reserved, and a bare member name is never a value |
+| A member that takes the place of `bootstrap { }`, so that route files and their guards drop out | No member can have that name: `KS_REEXPORT` |
 | A changed member or bundle file | `KS_LOCK_DRIFT`. A pinned package is checked before it is read |
-| A right left behind | `lib remove` takes the declaration and its grants away together and prints them |
+| A right left behind | `lib remove` takes the declaration and its grants away together and prints them, also when the package itself is broken |
 | Many or circular bundles | The usual limits: depth 32, 256 modules, `KS_IMPORT_CYCLE` |
 
 To say what a new library needs, `lib add` compiles it alone, with nothing run and nothing written, and reads the compiler's own refusals. A refusal inside a library is shown at the line of your file that brought it in, with the JSON to add.

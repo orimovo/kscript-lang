@@ -455,9 +455,9 @@ Four of the last 66 merged PRs reached main outside the queue, merged by hand wi
 
 Next owner: the repository owner decides whether agents may merge with `--admin`. The 62 merges by Mergify match the tree that was tested.
 
-### BUNDLE-1 · One import for several libraries, security review · Open
+### BUNDLE-1 · One import for several libraries, security review · Reviewed
 
-24 December · Compiler maintainers, branch `feat/library-bundles`, base `af8ce2db`. An independent review of the loader, the lock and `lib add`, `lib remove` is owed before the merge. The author's own checks are in [tests/library_bundles.rs](tests/library_bundles.rs), on the VM and standalone. [Rules](docs/packages.md#decision-one-import-for-several-libraries), [guard](docs/security.md#members-of-a-bundle).
+24 December · Compiler maintainers, branch `feat/library-bundles`, base `af8ce2db`. An independent review of the loader, the lock, `lib add`, `lib remove` and the editor. Tests: [tests/library_bundles.rs](tests/library_bundles.rs), on the VM and standalone. [Rules](docs/packages.md#decision-one-import-for-several-libraries), [guard](docs/security.md#members-of-a-bundle).
 
 | Trace | Where |
 | --- | --- |
@@ -468,8 +468,19 @@ Next owner: the repository owner decides whether agents may merge with `--admin`
 | The needs of a new library come from compiling it alone with grants assumed in memory. Nothing runs and nothing is written | `needs`, `refusal` in `src/install.rs`, `probe` in `src/modules.rs` |
 | `lib remove` deletes only a folder whose bytes match the pin and never through a link | `remove`, `untouched` in `src/install.rs` |
 
-| Reviewer checks |
-| --- |
-| Denied and stale grants after `lib remove`, a library that imports a bundle, two bundles, a bundle beside a direct import, a tampered member with `--locked` |
-| Names that could be read as a member and are not one, and the other way round: comments, strings, fences, `@see`, route literals |
-| A bundle outside `kscript/` that maps `html` to its own library, in `lib why`, hover, `tree --why` and the lock |
+| Found by the review | Fixed, with the test |
+| --- | --- |
+| A member named `bootstrap` took over the language's own block: the listed route files and their guards were never loaded. A bundle update could do it | `only_the_entry_of_a_library_exports_an_import` |
+| `lib remove` failed on a package with a broken manifest, a lost file or a link as its folder, so its permissions stayed | `a_broken_package_can_be_removed_with_its_permissions`, `a_linked_folder_is_neither_followed_nor_taken` |
+| `lib add` over a link or a half-full folder, and with a kept package whose folder is lost, named no package | `an_add_names_the_package_whose_folder_is_incomplete` |
+| `lib remove X X` said that the folder it had deleted was left | `a_package_named_twice_is_removed_once` |
+
+| Checked, no problem | How |
+| --- | --- |
+| Denied and stale grants, a library that imports a bundle, a second program, edited locks, changed members, dev locks | Run |
+| 8,400 altered programs with a bundle against the same with direct imports. None was accepted with a bundle only, and where both ran they printed the same | Run, VM |
+| 483 entries without a bundle (examples, libraries, code in the docs) against `729430ce`: the same locks and the same generated code | Run |
+| 18,000 calls of `lock`, `complete` and `describe` and 6,000 editor requests on broken files: no crash | Run |
+| `lib add` and `lib remove` killed at 60 random moments each: `kscript.json` always whole. A killed run can leave `libraries/.add-PID` or a folder nothing declares. Nothing reads them, and the next `lib add` uses a whole folder or names a broken one | Run, macOS |
+
+Not run: Windows and Linux.

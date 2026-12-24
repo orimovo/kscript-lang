@@ -433,6 +433,8 @@ fn only_the_entry_of_a_library_exports_an_import() {
     refused("export import \"acme/html\"", "\"acme/html\"");
     refused("export import \"acme/html\" { tag }", "\"acme/html\"");
     refused("export import \"acme/sql\" as sql", "\"acme/sql\"");
+    // It would take the block that brings in the route files with their guards.
+    refused("export import \"acme/html\" as bootstrap", "bootstrap");
     refused(
         "export import \"acme/html\" as same\nexport import \"acme/view\" as same",
         "same",
@@ -1110,6 +1112,89 @@ mod commands {
         let reply = app.ok(&["lib", "remove", HTML]);
         assert_eq!(reply["removed"][0]["left"], "libraries/kscript-html");
         assert!(source.exists());
+    }
+
+    #[test]
+    fn a_broken_package_can_be_removed_with_its_permissions() {
+        type Break = fn(&std::path::Path);
+        let breaks: [Break; 3] = [
+            |folder| fs::write(folder.join("kscript.json"), "not json").unwrap(),
+            |folder| fs::remove_file(folder.join("kscript.json")).unwrap(),
+            |folder| fs::remove_file(folder.join("src/index.kscript")).unwrap(),
+        ];
+        for broken in breaks {
+            let app = App::new(offline());
+            app.ok(&["lib", "add", SITE]);
+            app.declare(|packages| packages[PAGE]["listen"] = json!(true));
+            broken(&app.0.root.join("libraries/kscript-page"));
+            // Another package cannot be judged without it, and the error says so.
+            let error = &app.output(&["lib", "remove", SITE]).stdout;
+            let error: Value = serde_json::from_slice(error).unwrap();
+            assert_eq!(error["diagnostics"][0]["package"], PAGE);
+            // It is still needed, and goes together with what needs it.
+            let error = app.fails(&["lib", "remove", PAGE], "KS_PACKAGE_CONFLICT");
+            assert_eq!(error["requiredBy"], json!([SITE]));
+            let reply = app.ok(&["lib", "remove", SITE, PAGE]);
+            let left =
+                json!({"package": PAGE, "grants": ["listen"], "left": "libraries/kscript-page"});
+            assert_eq!(reply["removed"][1], left);
+            assert_eq!(app.declared(), [HTML, WIRE]);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_folder_is_neither_followed_nor_taken() {
+        let app = App::new(offline());
+        app.ok(&["lib", "add", HTML]);
+        let place = app.0.root.join("libraries/kscript-html");
+        let other = app.0.root.join("elsewhere");
+        fs::rename(&place, &other).unwrap();
+        std::os::unix::fs::symlink(&other, &place).unwrap();
+        let reply = app.ok(&["lib", "remove", HTML]);
+        assert_eq!(reply["removed"][0]["left"], "libraries/kscript-html");
+        assert!(app.declared().is_empty());
+        assert!(other.join("src/index.kscript").exists());
+        // Nor is it a copy that an add can use.
+        let error = app.fails(&["lib", "add", SITE], "KS_PACKAGE_CONFLICT");
+        assert_eq!(error["package"], HTML);
+        assert_eq!(app.folders(), ["kscript-html"]);
+        assert!(app.declared().is_empty());
+    }
+
+    #[test]
+    fn a_package_named_twice_is_removed_once() {
+        let app = App::new(offline());
+        app.ok(&["lib", "add", HTML]);
+        let reply = app.ok(&["lib", "remove", HTML, HTML]);
+        assert_eq!(reply["removed"], json!([{"package": HTML, "grants": []}]));
+        assert!(app.folders().is_empty());
+    }
+
+    #[test]
+    fn an_add_names_the_package_whose_folder_is_incomplete() {
+        // An empty folder, and one an interrupted removal left half full.
+        for files in [&[][..], &["kscript.json"][..]] {
+            let app = App::new(offline());
+            let place = app.0.root.join("libraries/kscript-wire");
+            fs::create_dir_all(&place).unwrap();
+            for file in files {
+                fs::write(place.join(file), "{}").unwrap();
+            }
+            let error = app.fails(&["lib", "add", SITE], "KS_PACKAGE_CONFLICT");
+            assert_eq!(error["package"], WIRE);
+            assert_eq!(app.folders(), ["kscript-wire"]);
+        }
+        // A package the project keeps, in a version the catalogue lacks now.
+        let old = library(WIRE, "0.2.0", "export fn one(): int => 1", &[]);
+        let app = App::new(Catalogue::new().add(old));
+        app.ok(&["lib", "add", WIRE]);
+        fs::remove_dir_all(app.0.root.join("libraries/kscript-wire")).unwrap();
+        let app = App(app.0, offline().build());
+        let error = &app.output(&["lib", "add", SITE]).stdout;
+        let error: Value = serde_json::from_slice(error).unwrap();
+        assert_eq!(error["diagnostics"][0]["package"], WIRE);
+        assert_eq!(app.declared(), [WIRE]);
     }
 
     #[test]
