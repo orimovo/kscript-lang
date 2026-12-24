@@ -48,6 +48,28 @@ Health on arm64, in the order of the commits.
 
 A start is counted while threads wait for each other. The same program jumps by about 18,000.
 
+## Measured on GitHub
+
+The `package-growth` job on x86-64: typed forms in run 51670736006, this change in run 51678173691.
+
+| Request | Before | After | Change | Baseline today |
+| --- | ---: | ---: | ---: | ---: |
+| health | 224,820 | 185,849 | −17.3% | 205,299 |
+| page | 402,203 | 361,276 | −10.2% | 439,837 |
+| html | 370,808 | 330,203 | −11.0% | 339,959 |
+| template | 903,325 | 854,865 | −5.4% | 1,013,297 |
+| json | 292,160 | 251,121 | −14.0% | 275,565 |
+
+| Also | Before | After |
+| --- | ---: | ---: |
+| Start, starter and issues | 895,202 and 865,815 | 904,679 and 871,989 |
+| Peak memory, starter and issues | 4,036 and 4,100 KiB | 4,024 and 4,064 KiB |
+| Built program | 1,900,624 | 1,900,760 |
+| Production command, glibc | 2,579,216 | 2,579,736 |
+| Production command, musl | 2,623,408 | 2,623,888 |
+
+`baseline.json` is unchanged. All five request figures are below it, so it can go down to the column "After".
+
 ## What stays the same
 
 | Rule | Why |
@@ -58,7 +80,7 @@ A start is counted while threads wait for each other. The same program jumps by 
 | Hidden values are refused in the same comparisons | A search of a plain value always answered no |
 | Size of text | `values::tests::a_size_counts_the_bytes_that_text_renders_to` |
 
-The shared buffer is not cleared after a request. The one on the stack was not either.
+The shared buffer keeps the bytes of the last read until the next one. Before, the next read cleared them, often in the same request. No program can reach them: only the bytes that a read returned are copied out.
 
 ## Looked at and left
 
@@ -69,16 +91,17 @@ The shared buffer is not cleared after a request. The one on the stack was not e
 | Fewer instructions for each step of the VM: 751 steps, about 28 before the work of a step starts | Other branches change the same loop |
 | The memory budget, 7,613 | It counts every allocation. That is its job |
 
-## Not measured
+## Time
 
-| What | Where it comes from |
-| --- | --- |
-| x86-64 after the change | The `package-growth` job of this branch. Less clearing alone should give about 203,700 |
-| Peak memory | The same job. The buffer is 8 KiB, once |
-| Production command | The `package` jobs |
-| Time of a request | Nobody measured it. Clearing 20 KB takes far less than the rest |
+No gain in time is proven. The review measured the processor time of the server for one request three times, before and after in turns, arm64 in Docker on a busy computer.
 
-`baseline.json` is unchanged. If CI confirms it, health can go down from 205,299 to the figure of that run, and the other requests likewise.
+| Health, median and lowest round | Before | After |
+| --- | ---: | ---: |
+| First, 14 rounds | 43.9 and 36.4 µs | 53.9 and 33.7 µs |
+| Second, 30 rounds | 56.5 and 36.8 µs | 54.1 and 37.8 µs |
+| Third, 30 rounds | 59.9 and 35.0 µs | 58.8 and 37.5 µs |
+
+The other requests differ as little and in both directions. The latency of the two GitHub runs (health p50 111.9 and 127.1 µs) comes from two different machines.
 
 ## Checks
 
@@ -87,7 +110,7 @@ The shared buffer is not cleared after a request. The one on the stack was not e
 | `cargo test --locked --features host,lsp,mcp,fmt --bin kscript -- sockets:: system:: values:: connect::` | 154 passed on macOS |
 | `cargo clippy --locked --all-features --bin kscript --tests -- -D warnings` | Passed |
 | `python3 -B tools/check.py` | Passed |
-| Linux, Windows, integration tests | CI only |
+| Linux, Windows, integration tests | CI only, all passed in run 51678173691 except `libraries / ecosystem` |
 
 The figures of CI are in the `growth` artifact of each run. For arm64, `kscript build` made both applications in a Linux container with Valgrind, and `counted` of [the deployed check](../tools/deployed.py) counted 5 and 25 requests:
 
@@ -96,4 +119,18 @@ cargo build --release --locked --features host,mcp,fmt,fast-build --bin kscript
 python3 -B tools/deployed.py --kscript target/release/kscript
 ```
 
-An independent security review of the host part, `src/sockets.rs` and `src/system.rs`, is owed.
+### The red library job
+
+`kscript-routes/tests/plans.py` of libraries main (`46fc0c2`) fails with typed forms, with and without this change. Typed forms names a missing list `list<string>` and no longer `string[]`. The same test passes with the libraries branch of typed forms (`d7991ac`). It ends when that branch merges.
+
+## Security review
+
+An independent review read every changed line and attacked programs built from `ce99e992` and from this change. It found no fault, so the code did not change.
+
+| Attack | Result |
+| --- | --- |
+| 1,025 answers on Linux: broken heads, every split of a small request, 700 damaged requests, sizes around each 8,192 bytes, bytes after a request, uploads, parts of files, deadlines, a small memory budget, workers that fail, web sockets | The same answer from both |
+| 2,400 requests from 40 clients at once, each with its own mark, some with 21,000 or more bytes after the request | Every client got its own answer |
+| The same on macOS | The same answers. Both reset some large answers when the client had sent much more than its request: 72 of 24,000 before, 80 after. Older than this change, still open |
+| 500 comparisons of hidden values and a table of plain ones | The same from both |
+| `http_policy`, `router`, `web`, `socket_server`, `static_files`, `file_uploads`, `file_answers` and `plans` of the libraries | Passed |
