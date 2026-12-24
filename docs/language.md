@@ -230,7 +230,7 @@ A rule is checked when a value enters the struct type; it is not access control.
 
 ## Cross-field rules
 
-A rule that needs two fields is a `rule` line on the `struct`.
+A rule that needs two fields is a `rule` line on the `struct`, or in the block of a model: `orm Stay { id: orm.Id, starts: int, ends: int; rule starts < ends }`. Another block refuses it (`KS_SYNTAX`). In a block it does not start with a bracket.
 
 ```kscript
 struct Unit {
@@ -1571,6 +1571,8 @@ A library names the model's fields with receiver-bound forms. They are a closed 
 | Form | Meaning |
 | --- | --- |
 | `values: Self` | One whole record, or every field of the model by name |
+| `values: Self.New` | One whole record without [what the library fills in](#a-record-before-it-is-saved), such as an ID the database numbers |
+| `test: Self.Filter` | [A condition over the fields](#conditions), `.pages > 300 and .title->startsWith("The")` |
 | `values: Self.Partial` | Some of the model's fields, at least one, by name or as one record. `null` means `IS NULL`. Lists are not supported yet |
 | `column: Self.Field` | One field word, `.title` or a bare `title`. A local binding wins over a bare word |
 | `relations: list<Self.Path>` | [Relations of relations](#paths-of-relations), `[.books, .books.notes]`. `Self.Path` takes one |
@@ -1625,7 +1627,38 @@ let recent = Book->where(owner: user)->sortBy(.title)->take(10)->rows()
 | In the library | A `Paged<map>` |
 | Refused | `KS_TYPE` for a parameter `Paged<Self>`, for `Self?`, `Self.Partial`, `Self.Field` or `list<Self>` as the argument, and for `list<Paged<Self>>` |
 
-An unknown named field is `KS_LABEL`, beside a record too, an unknown `.word` is `KS_ENUM`, a wrong value is `KS_TYPE`. Values are always bound parameters and columns are `Field` enum members, never text. Completion offers the fields inside `add({` and `sortBy(.`. Tests: [`queries.rs`](../tests/queries.rs), [`model_records.rs`](../tests/model_records.rs) and [`model_paths.rs`](../tests/model_paths.rs).
+An unknown named field is `KS_LABEL`, beside a record too, an unknown `.word` is `KS_ENUM`, a wrong value is `KS_TYPE`. Values are always bound parameters and columns are `Field` enum members, never text. Completion offers the fields inside `add({` and `sortBy(.`. Tests: [`queries.rs`](../tests/queries.rs), [`model_records.rs`](../tests/model_records.rs), [`model_paths.rs`](../tests/model_paths.rs) and [`model_filters.rs`](../tests/model_filters.rs).
+
+#### Conditions
+
+```kscript fragment
+Book->where(.pages > 300 and .genre == novel)
+Book->where(.sold or not (.title->contains("sea", ignoreCase)))
+Book->where(.author_id in [ada.id, eve.id])
+```
+
+| Piece | Rule |
+| --- | --- |
+| Tests | `== != < <= > >=`, `in`, `not in` with the field on the left, `->startsWith(x)`, `->endsWith(x)`, `->contains(x)`. A `bool` field is a test by itself. Join them with `and`, `or`, `not` and brackets |
+| Value | Any expression of the field's type. For an order it may lie outside the field's own rules, as in `.id > 0`. `== null` and `!= null` work on every field |
+| `ignoreCase` | After the text, or `ignoreCase: flag` |
+| The library gets | Plain data, never the text: `{all: [..]}`, `{any: [..]}`, `{not: node}` and `{field, op, value}`. `op` is `eq ne lt le gt ge in startsWith endsWith contains`. `fold: bool` is there when the call names `ignoreCase` |
+| With named fields | `where(self, values?: Self.Partial, test?: Self.Filter)` takes one of the two. Both are `KS_ARGUMENT`, neither is `KS_MISSING` |
+| Refused | An unknown field is `KS_ENUM`, a wrong value or an operator the type does not have `KS_TYPE`, a relation `KS_RELATION`, another file's `private` field `KS_PRIVATE`, a second field on the right `KS_ARGUMENT` |
+| `hidden` field | Only `==` and `!=`, with a plain value |
+| Limits | 8 levels and 64 tests (`KS_LIMIT`) |
+| Data from outside | Cannot be a condition. Write the test and put the data in as its value |
+
+#### A record before it is saved
+
+A library names the types it fills in with `export enum Filled { Id }`. `Self.New` is then the record without the fields of those types.
+
+| Piece | Rule |
+| --- | --- |
+| By name, or as `{...}` | Naming such a field is `KS_ARGUMENT`. The other fields follow the rules of `Self`: every one, defaults filled |
+| A typed value or data | The field is taken out before the library sees the record, so a sender cannot choose an ID |
+| Rules between fields | One that reads such a field does not run yet |
+| In the library | `KS_TYPE` without the enum, or when it names a type the library does not export. `Self.New` and `Self.Filter` are parameters only |
 
 #### Paths of relations
 
@@ -1646,6 +1679,7 @@ An unknown named field is `KS_LABEL`, beside a record too, an unknown `.word` is
 | `trim`, `lower`, `upper` | Rules on `type … with [string]` |
 | `pattern: '…'` | Bounded matcher, no backtracking |
 | Field flags | `username: Username(unique)`. Each flag is an optional `bool` member of the library's `FieldType`. Unknown flag `KS_ARGUMENT`, repeat `KS_DUPLICATE` |
+| What the field is | `FieldType` may also declare `references?` (`{table, key}` of the model whose ID the field holds) and `filled?: bool` (its type is one [the library fills in](#a-record-before-it-is-saved)) |
 | Rule data | `FieldType.rule` carries `[min, max, oneOf, fold, pattern, ...]` for `CHECK` |
 | Errors | A duplicate on a non-key `unique` field is 422 `{path, code: "unique"}`. A duplicate key is 409. The storage service never reports SQL text |
 
@@ -1917,6 +1951,7 @@ let user: User = User->with([.posts])->find(1).row ?? {}
 | ID type | A field typed as the library's exported `Id` declares `User.Id`, with the library's rules. The first such field counts. An importer writes `models.User.Id` |
 | Mixing IDs | A `Post.Id` where a `User.Id` is expected is `KS_TYPE`, also for a `list<Post.Id>` and a written list. A plain `int` is checked against the rules, so `find(7)` and route text still work |
 | ⚠️ Not caught | IDs are plain scalars when run. A value whose static type is lost carries no model: `a ?? b`, a ternary, `if` as a value, `list->push(id)`, `list[0]`, `any`, a map kept in an untyped binding, a record literal inside a list literal, a literal given to a union of structs, and a whole record passed as another record with the same fields. A library parameter declared `map` is untyped too: `create(values)` and `update(id, changes)` of `kscript/orm` take another model's ID |
+| The other side | `author: orm.BelongsTo<Author>` is the one record that a field of this model points to. The library receives `by` (this model's field), `toKey` and `model`. It needs one field typed `Author.Id`, or `(by: .author_id)` |
 | Relation | A field of a one-parameter generic record the library exports, such as `HasMany<Post>`, when its `FieldType` declares `relation?`. The library receives `{kind, by, model}` |
 | Linking field | `by` is the one field of the other model typed as this model's ID. With several, the relation names one: `(by: .author)`. None, an unnamed choice, a field of another type, or a model without its own ID is `KS_RELATION`. In a model related to itself, its own ID does not count: `parent: Cat.Id?, kittens: orm.HasMany<Cat>` |
 | Default table | When the library's `block` takes `table: string? = null`, a model without `table:` is named in snake case and plural: `BlogPost` is `blog_posts`, `HTTPLog` is `http_logs`. `kscript/orm` needs a release that does this. See the endings below |

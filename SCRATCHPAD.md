@@ -41,6 +41,19 @@ Executed: every verb form over generated programs against 0.16.0, on the VM and 
 
 Reproduce with `cargo test --locked --features host --test it -- model_records:: model_paths:: queries:: model_exposure::`.
 
+### FILTERS-1 · Conditions and new records for a model library · Review owed
+
+24 December · Compiler maintainers · `feat/databases`. Files: `src/compiler/filters.rs`, `src/compiler/records.rs` (`filled`, `view`), `src/compiler/relations.rs` (`belongs_to`, `references`), `src/compiler/tables.rs` (`table_of`), `src/syntax.rs` and `src/modules.rs` (`rule` in a block).
+
+| Change to review | Rule it must keep |
+| --- | --- |
+| `Self.Filter` gives the library a tree of field names and values | A name comes from the model in the source, never from data. No order or text test on a `hidden` field, no test on another file's `private` field |
+| `Self.New` takes the fields out that the library fills in | An ID in data never reaches the library as part of the record |
+| `FieldType.references` tells a library the table and key of another model | Only a table name written in the source |
+| `rule` lines in a model block | Checked as those of a struct, on the VM and in built programs |
+
+Executed: `cargo test --locked --features host,ide --test it -- model_filters::` on macOS, and `kscript/orm` on SQLite and PostgreSQL. No independent review yet.
+
 ### LOCKS-1 · Second program and failed add · Reviewed, other platforms owed
 
 24 December · Compiler maintainers · `fix/everyday-bugs`. Files: `src/modules.rs` (`lock_covers`, `rights`), `src/commands.rs` (`Made`), `src/main.rs` (`managed_site`).

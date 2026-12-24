@@ -1,0 +1,431 @@
+//! `Self.Filter`: a condition the compiler checks against the model and gives
+//! its library as plain data. `Self.New`: a record without what the library
+//! fills in. Accepted programs run alike on the VM and as built programs.
+use crate::model_records::Project;
+
+const LIB: &str = r#"
+export interface FieldType { name: string, nullable: bool, refinement: string?, default: any, relation?: Relation, hidden?: bool, targets?: list<string>, references?: map, filled?: bool, cascade?: bool, setNull?: bool }
+export interface Relation { kind: string, by: string, to?: string, key?: string, toKey?: string, target?: string, model?: Model, through?: Model }
+export enum Filled { Id, Stamp }
+export type Id with [int] { min: 1 }
+export type Stamp with [string] { min: 1 }
+export struct HasMany<T> { items: list<T>, loaded: bool = false }
+export struct BelongsTo<T> { item: T?, loaded: bool = false }
+export interface Model { table: string, notes: string }
+export fn block(name: string, table: string? = null): Model => {table: table ?? "-", notes: ""}
+fn known(type: map): string {
+    let to = type->get("references")
+    let kept = ["cascade", "setNull"]->filter(fn(k) => type->get(k) == true)->join("+")
+    let relation = type->get("relation")
+    if relation != null => return "{relation.kind} by {relation.by} key {relation->get("toKey")} of {relation->get("model") == null ? "-" : relation.model.table}"
+    if type->get("filled") == true => return "filled"
+    return to == null ? "" : "{to.table}.{to.key} {kept}"
+}
+export fn field(self: Model, name: string, type: FieldType): Model {
+    let text = known(type)
+    return text == "" ? self : self->set("notes", "{self.notes}{name}: {text}\n")
+}
+export fn told(self: Model): string => self.notes->trim()
+export fn where(self: Model, values?: Self.Partial, test?: Self.Filter): string => test == null ? "{values}" : "{test}"
+export fn count(self: Model, test?: Self.Filter): string => test == null ? "all" : "{test}"
+export fn most(self: Model, column: Self.Field, test?: Self.Filter): string => "{column} {test}"
+export fn plain(self: Model, values: Self.Partial): string => "{values}"
+fn show(values: map): string => values->keys()->map(fn(k) => "{k}:{values[k]}")->join(" ")
+export fn create(self: Model, values: Self.New): string => show(values)
+export fn save(self: Model, values: Self): string => show(values)
+"#;
+
+const MODELS: &str = r#"enum Genre { novel, story }
+fn raw(v: any): any => v
+orm Author { id: orm.Id, name: string, chief: Author.Id? = null, books: orm.HasMany<Book> }
+orm Book { id: orm.Id, author_id: Author.Id, title: string, pages: int = 1, price: float?, genre: Genre = Genre.novel, sold: bool = false, code: hidden string = "c" }
+orm Note { id: orm.Id, on: Author.Id | Book.Id }
+let book: Book.Id = 3
+"#;
+
+fn project() -> Project {
+    let p = Project::new();
+    p.put("orm.kscript", LIB);
+    p
+}
+
+#[test]
+fn a_condition_reaches_the_library_as_data() {
+    let leaf = |field: &str, op: &str, value: &str| {
+        format!("{{field: {field}, op: {op}, value: {value}}}")
+    };
+    let more = leaf("pages", "gt", "300");
+    let novel = leaf("genre", "eq", "novel");
+    let sold = leaf("sold", "eq", "true");
+    project().parity(
+        &format!(
+            "{MODELS}let n = 300
+echo Book->where(.pages > 300)
+echo Book->where(.pages > n and .genre == novel)
+echo Book->where(.pages > n and (.sold or not (.genre == Genre.novel)))
+echo Book->where(.sold)
+echo Book->where(not .sold)
+echo Book->where(.genre in [novel, Genre.story])
+echo Book->where(.pages not in [n, 2])
+echo Book->where(.title->startsWith(\"The\"))
+echo Book->where(.title->contains(\"The\", ignoreCase))
+echo Book->where(.title->endsWith(\"The\", ignoreCase: n == 1))
+echo Book->where(.price == null or .price <= 2)
+echo Book->where(.id > 0)
+echo Book->where(.author_id == raw(4))
+echo Book->where(.code != \"d\")
+echo Note->where(.on == {{type: \"book\", id: book}})
+echo Book->where(pages: 300)
+echo Book->where({{pages: 300}})
+echo Book->count()
+echo Book->count(.sold)
+echo Book->count(test: .sold)
+echo Book->most(.pages, .sold)
+echo Book->most(.sold)
+fn big(least: int): string => Book()->where(.pages >= least + 1)
+echo big(3)"
+        ),
+        &[
+            &more,
+            &format!("{{all: [{more}, {novel}]}}"),
+            &format!("{{all: [{more}, {{any: [{sold}, {{not: {novel}}}]}}]}}"),
+            &sold,
+            &format!("{{not: {sold}}}"),
+            &leaf("genre", "in", "[novel, story]"),
+            &format!("{{not: {}}}", leaf("pages", "in", "[300, 2]")),
+            &leaf("title", "startsWith", "The"),
+            "{field: title, fold: true, op: contains, value: The}",
+            "{field: title, fold: false, op: endsWith, value: The}",
+            &format!(
+                "{{any: [{}, {}]}}",
+                leaf("price", "eq", "null"),
+                leaf("price", "le", "2.0")
+            ),
+            &leaf("id", "gt", "0"),
+            &leaf("author_id", "eq", "4"),
+            &leaf("code", "ne", "d"),
+            &leaf("on", "eq", "{id: 3, type: book}"),
+            "{pages: 300}",
+            "{pages: 300}",
+            "all",
+            &sold,
+            &sold,
+            &format!("pages {sold}"),
+            "sold null",
+            &leaf("pages", "ge", "4"),
+        ],
+    );
+}
+
+#[test]
+fn a_condition_that_does_not_fit_the_model_is_refused() {
+    let p = project();
+    let nine = format!("{}.sold{}", "not (".repeat(9), ")".repeat(9));
+    let some = |count: usize| format!("({})", vec![".sold"; count].join(" or "));
+    for (call, code, at) in [
+        ("Book->where(.pagez > 3)", "KS_ENUM", "pagez"),
+        ("Author->where(.books == 3)", "KS_RELATION", "books"),
+        ("Book->where(.pages > \"many\")", "KS_TYPE", "\"many\""),
+        ("Book->where(.pages == \"3\")", "KS_TYPE", "\"3\""),
+        ("Book->where(.genre == .novel)", "KS_ARGUMENT", ".novel"),
+        ("Book->where(.genre == \"poem\")", "KS_ENUM", "\"poem\""),
+        ("Book->where(.genre > Genre.novel)", "KS_TYPE", "genre"),
+        ("Book->where(.sold > false)", "KS_TYPE", "sold"),
+        ("Note->where(.on > 3)", "KS_TYPE", "on"),
+        ("Note->where(.on in [3])", "KS_TYPE", "on"),
+        ("Book->where(.code > \"a\")", "KS_TYPE", "code"),
+        (
+            "Book->where(.code->startsWith(\"a\"))",
+            "KS_TYPE",
+            "startsWith",
+        ),
+        (
+            "Book->where(.pages->contains(\"3\"))",
+            "KS_TYPE",
+            "contains",
+        ),
+        (
+            "Book->where(.title->lower() == \"x\")",
+            "KS_ARGUMENT",
+            ".title->lower()",
+        ),
+        ("Book->where(.title->trim())", "KS_METHOD", "trim"),
+        (
+            "Book->where(.title->contains(\"a\", last))",
+            "KS_ARGUMENT",
+            "last",
+        ),
+        ("Book->where(.pages)", "KS_TYPE", "pages"),
+        ("Book->where(300 < .pages)", "KS_ARGUMENT", "300 < .pages"),
+        ("Book->where(.pages > .id)", "KS_ARGUMENT", ".id"),
+        ("Book->where(n == 1)", "KS_ARGUMENT", "n"),
+        ("Book->where(.author_id == book)", "KS_TYPE", "book"),
+        ("Book->where(.author_id > book)", "KS_TYPE", "book"),
+        ("Book->where(.pages in 3)", "KS_TYPE", "3"),
+        ("Book->where(.pages > 3, .sold)", "KS_DUPLICATE", ".sold"),
+        (
+            "Book->where(pages: 3, .sold)",
+            "KS_ARGUMENT",
+            "Book->where(pages: 3, .sold)",
+        ),
+        ("Book->where()", "KS_MISSING", "Book->where()"),
+        ("Book->plain(.pages > 3)", "KS_TYPE", ".pages > 3"),
+        ("Book->count(test: 3)", "KS_ARGUMENT", "3"),
+        (&format!("Book->where({nine})"), "KS_LIMIT", "(.sold)"),
+        (
+            &format!("Book->where({} and {})", some(32), some(33)),
+            "KS_LIMIT",
+            ".sold",
+        ),
+    ] {
+        p.refused(&format!("{MODELS}let n = 1\necho {call}"), code, at);
+    }
+    // Which rows match would tell another file what a private field holds.
+    p.put(
+        "safes.kscript",
+        "import \"./orm.kscript\" as orm\nexport struct Lock { code: private string }\nexport orm Safe with [Lock] { id: orm.Id }\n",
+    );
+    let main = "import \"./safes.kscript\" as safes\necho safes.Safe()->where(.code == \"x\")";
+    p.refused(main, "KS_PRIVATE", "code");
+}
+
+#[test]
+fn values_are_checked_when_they_run() {
+    project().parity(
+        &format!(
+            "{MODELS}let text = raw(\"x\")
+echo Book->where(.pages > text) catch Type => err.code
+echo Book->where(.genre == text) catch Type => err.code
+echo Book->where(.pages in raw([1, text])) catch Type => err.code
+echo Book->where(.genre in raw([\"story\"]))"
+        ),
+        &[
+            "KS_TYPE",
+            "KS_ENUM",
+            "KS_TYPE",
+            "{field: genre, op: in, value: [story]}",
+        ],
+    );
+}
+
+#[test]
+fn a_new_record_leaves_out_what_the_library_fills_in() {
+    let p = project();
+    let model =
+        "struct Sized { size: int = 2, made: orm.Stamp; rule size < 9; rule made != \"never\" }
+orm Entry with [Sized] { id: orm.Id, title: string }\n";
+    p.parity(
+        &format!(
+            "{MODELS}{model}echo Entry->create(title: \"a\")
+echo Entry->create({{title: \"a\", size: 3}})
+let whole: Entry = {{id: 4, made: \"now\", title: \"b\"}}
+echo Entry->create(whole)
+echo Entry->create(raw({{title: \"c\", size: 1}}))
+echo Entry->create(raw({{id: 9, title: \"c\", size: 1}}))
+echo Entry->save(whole)
+echo Entry->create(raw({{title: \"c\"}})) catch Type => err.code"
+        ),
+        &[
+            "size:2 title:a",
+            "size:3 title:a",
+            "size:2 title:b",
+            "size:1 title:c",
+            "size:1 title:c",
+            "id:4 made:now size:2 title:b",
+            "KS_FIELD",
+        ],
+    );
+    let source = format!("{MODELS}{model}");
+    for (call, code, at) in [
+        ("Entry->create(id: 4, title: \"a\")", "KS_ARGUMENT", "id: 4"),
+        ("Entry->create({id: 4, title: \"a\"})", "KS_ARGUMENT", "id"),
+        (
+            "Entry->create(title: \"a\", made: \"x\")",
+            "KS_ARGUMENT",
+            "made: \"x\"",
+        ),
+        (
+            "Entry->create(size: 1)",
+            "KS_FIELD",
+            "Entry->create(size: 1)",
+        ),
+        (
+            "Entry->save(title: \"a\")",
+            "KS_FIELD",
+            "Entry->save(title: \"a\")",
+        ),
+    ] {
+        p.refused(&format!("{source}echo {call}"), code, at);
+    }
+    let call = "Entry->create(title: \"a\", size: 10)";
+    p.stops(&format!("{source}echo {call}"), "KS_REFINEMENT", call);
+}
+
+#[test]
+fn a_model_takes_rules_between_its_fields() {
+    let p = project();
+    let model = "enum Kind { short, long }
+orm Stay {
+    id: orm.Id
+    kind: Kind = Kind.short
+    starts: int
+    ends: int
+    note: string? = null
+    rule starts < ends and kind in [\"short\", \"long\"]
+    rule match (kind) {
+        where kind == \"long\" => [note]
+        any => []
+    }
+}\n";
+    p.parity(
+        &format!(
+            "{MODELS}{model}echo Stay->create(starts: 1, ends: 2)
+echo Stay->create(raw({{starts: 3, ends: 2, kind: \"short\", note: null}})) catch Type => err.errors[0].fields
+echo Stay->create(starts: 1, ends: 2, kind: Kind.long) catch Type => err.code
+let stay: Stay = raw({{id: 1, kind: \"long\", starts: 1, ends: 2, note: \"n\"}})
+echo stay.note"
+        ),
+        &["ends:2 kind:short note:null starts:1", "[starts, ends, kind]", "KS_REFINEMENT", "n"],
+    );
+    let own = |rule: &str| {
+        format!(
+            "{MODELS}orm Stay {{ id: orm.Id, name: string, books: orm.HasMany<Visit>; {rule} }}\norm Visit {{ id: orm.Id, stay_id: Stay.Id }}\necho 1"
+        )
+    };
+    for (rule, code, at) in [
+        ("rule nam == \"a\"", "KS_FIELD", "nam"),
+        ("rule books == null", "KS_TYPE", "books"),
+        ("rule id < name", "KS_TYPE", "id < name"),
+    ] {
+        p.refused(&own(rule), code, at);
+    }
+    // A block that declares no record has nothing to check.
+    p.put("plain.kscript", "export interface Plan { name: string }\nexport fn block(name: string): Plan => {name: name}\nexport fn step(self: Plan): Plan => self\n");
+    p.refused(
+        "import \"./plain.kscript\" as plan\nplan First { step(); rule a < b }\necho 1",
+        "KS_SYNTAX",
+        "rule a < b",
+    );
+}
+
+#[test]
+fn a_library_names_the_types_it_fills_in() {
+    let p = Project::new();
+    for (types, code) in [
+        ("", "KS_TYPE"),
+        ("export enum Filled { Id, Nope }\n", "KS_TYPE"),
+    ] {
+        let lib = format!(
+            "{types}export interface Model {{ table: string }}
+export type Id with [int] {{ min: 1 }}
+export fn create(self: Model, values: Self.New): Model => self"
+        );
+        p.put("orm.kscript", &lib);
+        p.main("echo 1");
+        let (status, data) = p.invoke(&["check", "main.kscript"]);
+        assert_eq!(status, Some(3), "{data}");
+        assert_eq!(data["diagnostics"][0]["code"], code, "{data}");
+    }
+    // They stand for what a caller writes, so no result is one.
+    for ty in ["Self.New", "Self.Filter"] {
+        let lib = format!(
+            "export interface Model {{ table: string }}
+export fn create(self: Model): {ty} => self"
+        );
+        p.put("orm.kscript", &lib);
+        p.main("echo 1");
+        let (status, data) = p.invoke(&["check", "main.kscript"]);
+        assert_eq!(status, Some(3), "{data}");
+        assert_eq!(data["diagnostics"][0]["code"], "KS_TYPE", "{data}");
+    }
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn a_field_that_holds_an_id_says_where_the_other_row_is() {
+    let p = project();
+    p.parity(
+        "const SHELF = \"shelf\"
+orm Author { id: orm.Id, name: string, chief: Author.Id?(setNull), boss: orm.BelongsTo<Author> }
+orm Book(table: SHELF) { id: orm.Id, author_id: Author.Id(cascade), editor_id: Author.Id, author: orm.BelongsTo<Author>(by: .author_id) }
+orm Page { number: int, made: orm.Stamp, book: Book.Id, of: orm.BelongsTo<Book> }
+orm Note { id: orm.Id, on: Author.Id | Book.Id }
+echo Author->told()
+echo Book->told()
+echo Page->told()
+echo \"[{Note->told()}]\"",
+        &[
+            "id: filled",
+            "chief: authors.id setNull",
+            "boss: BelongsTo by chief key id of authors",
+            "id: filled",
+            "author_id: authors.id cascade",
+            "editor_id: authors.id ",
+            "author: BelongsTo by author_id key id of authors",
+            "made: filled",
+            "book: shelf.id ",
+            "of: BelongsTo by book key id of shelf",
+            "[id: filled]",
+        ],
+    );
+    for (model, code, at) in [
+        // Which of two fields holds the ID is not guessed.
+        (
+            "orm Book { id: orm.Id, a: Author.Id, b: Author.Id, author: orm.BelongsTo<Author> }",
+            "KS_RELATION",
+            "orm.BelongsTo<Author>",
+        ),
+        (
+            "orm Book { id: orm.Id, author: orm.BelongsTo<Author> }",
+            "KS_RELATION",
+            "orm.BelongsTo<Author>",
+        ),
+        (
+            "orm Book { id: orm.Id, n: int, a: Author.Id, author: orm.BelongsTo<Author>(by: .n) }",
+            "KS_RELATION",
+            "n",
+        ),
+        (
+            "orm Key { code: string }\norm Book { id: orm.Id, key: orm.BelongsTo<Key> }",
+            "KS_RELATION",
+            "orm.BelongsTo<Key>",
+        ),
+    ] {
+        let source = format!("orm Author {{ id: orm.Id, name: string }}\n{model}");
+        p.refused(&source, code, at);
+    }
+}
+
+/// `kscript complete` at `▏` in a file that knows the models.
+#[cfg(all(feature = "host", feature = "ide"))]
+#[test]
+fn the_editor_completes_the_fields_a_condition_tests() {
+    let p = project();
+    let offered = |marked: &str| {
+        let at = marked.find('▏').unwrap();
+        let whole = p.main(&format!("{MODELS}{}", marked.replace('▏', "")));
+        let at = whole.trim_end().len() - (marked.len() - '▏'.len_utf8() - at);
+        let (status, data) = p.invoke(&["complete", "main.kscript", &at.to_string()]);
+        assert_eq!(status, Some(0), "{marked}\n{data}");
+        let items = data["result"]["items"].as_array().unwrap().clone();
+        let mut names: Vec<_> = items
+            .iter()
+            .map(|item| item.as_str().unwrap().to_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    // Its relation is no value to test.
+    let all = ["chief", "id", "name"];
+    for marked in [
+        "Author->where(.▏)",
+        "Author->where(.id > 3 and .▏)",
+        "Author->where(not .▏)",
+        "Author->where(.id > 3 and (.name == \"x\" or .▏))",
+        "Author->count(test: .▏)",
+        "Author->most(.id, .▏)",
+    ] {
+        assert_eq!(offered(marked), all, "{marked}");
+    }
+    assert_eq!(offered("Author->where(.na▏)"), ["name"]);
+}

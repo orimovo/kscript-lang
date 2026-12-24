@@ -5327,6 +5327,8 @@ pub(crate) fn block_type(
     if record.members.is_empty() && record.with.is_empty() {
         return None;
     }
+    let rules = children.iter().filter_map(|c| c.rule.as_deref().cloned());
+    record.rules.extend(rules);
     // `id: orm.Id` gives the model its own ID type. The first such field is
     // the model's; the library's rules carry over.
     let own = id(alias).and_then(|(decl, listed)| {
@@ -5350,6 +5352,7 @@ pub(crate) fn block_type(
     field.name += ".Field";
     field.base = "enum".into();
     field.spans.clear();
+    field.rules.clear();
     let stmt = |kind| Stmt {
         start: value.start,
         end: value.end,
@@ -5677,6 +5680,7 @@ fn builder_steps(
             && child.method.is_none()
             && child.children.is_none()
             && child.body.is_none()
+            && child.rule.is_none()
             && child.modifiers.is_empty();
         if !plain {
             return Err(syntax::diagnostic_at(

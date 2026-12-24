@@ -568,10 +568,12 @@ A verb that takes [`Self`](language.md#query-fields) gets a record the compiler 
 | Another struct's value given to `Self.Partial` | A field that is `private` or `private set` in the model is `KS_PRIVATE` while compiling, also in the file that declares it: that struct may hold data |
 | ⚠️ Fields by name, `Note->add(id: 1, balance: 3)` | Not guarded: any file can set the model's `private` and `private set` fields this way, as in 0.16.0. The record forms refuse it. Closing it breaks calls that work today, so it needs a decision |
 | `catch Type` | `err` names declared fields and types, never a value |
+| JSON or a `map` given whole to `create` (`Self.New`) | As `Self`, and the fields the library fills in are taken out: a sender cannot choose an ID |
+| A condition, `where(.pages > n)` (`Self.Filter`) | Written in the source and checked there. The library gets field names of the model and values, never text. Input can only be a value. A `hidden` field takes `==` and `!=` only, and another file's `private` field no test at all, because the matching rows would tell what it holds |
 | A path such as `.books.notes` | Written in the source, so input cannot choose what is loaded |
 | A change that names one side of a rule | ⚠️ Not checked against the stored row |
 
-Regressions: [`tests/model_records.rs`](../tests/model_records.rs) and [`tests/model_paths.rs`](../tests/model_paths.rs).
+Regressions: [`tests/model_records.rs`](../tests/model_records.rs), [`tests/model_paths.rs`](../tests/model_paths.rs) and [`tests/model_filters.rs`](../tests/model_filters.rs).
 
 ## Declared errors: the payload is checked at the handler
 
