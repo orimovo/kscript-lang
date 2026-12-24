@@ -567,6 +567,57 @@ fn methods_of_two_different_members_conflict_by_the_written_name() {
 }
 
 #[test]
+fn a_model_of_a_member_takes_whole_records_like_a_direct_import() {
+    let mut p = Project::empty();
+    p.library(
+        "acme/orm",
+        r#"
+export interface Relation { kind: string, by: string, to?: string, key?: string, toKey?: string, model?: Model }
+export interface FieldType { name: string, nullable: bool, refinement: string?, default: any, relation?: Relation }
+export type Id with [int] { min: 1 }
+export struct HasMany<T> { items: list<T>, loaded: bool = false }
+export struct Paged<T> { rows: list<T>, total: int }
+export interface Model { table: string }
+export interface Step { name: string, relation: Relation }
+export fn block(name: string): Model => {table: name}
+export fn field(self: Model, name: string, type: FieldType): Model => self
+export fn add(self: Model, values: Self): Self => values
+export fn update(self: Model, id: int, changes: Self.Partial): string => changes->keys()->join(" ")
+export fn with(self: Model, paths: list<Self.Path>): string => paths->map(fn(steps) => steps->map(fn(step) => step.name)->join("."))->join(" ")
+export fn page(self: Model): Paged<Self> => {rows: [{id: 1, starts: 1, ends: 2}], total: 1}
+"#,
+        &[],
+    );
+    p.library(
+        "acme/data",
+        "export import \"acme/orm\" as orm",
+        &["acme/orm"],
+    );
+    let body = r#"
+struct Times { starts: int, ends: int = 4; rule starts < ends }
+struct Edit { ends?: int }
+orm Trip with [Times] { id: ORM.Id, stops: ORM.HasMany<Stop> }
+orm Stop { id: ORM.Id, trip: Trip.Id }
+let edit: Edit = {ends: 9}
+fn save(data: map): string {
+    let trip = Trip->add(data) catch Type => return "{err.errors[0].fields}"
+    return "{trip.starts}-{trip.ends}"
+}
+let page: ORM.Paged<Trip> = Trip->page()
+let named = Trip->add(id: 1, starts: 1)
+echo [save({id: 1, starts: 1, ends: 3}), save({id: 1, starts: 5, ends: 2}), Trip->update(1, edit),
+    Trip->with([.stops]), "{page.rows[0].ends} {named.ends}"]->join("|")
+"#;
+    for (import, alias) in [
+        ("import \"acme/orm\" as orm", "orm"),
+        ("import \"acme/data\" as shop", "shop.orm"),
+    ] {
+        let source = format!("{import}\n{}", body.replace("ORM", alias));
+        p.prints(&source, "1-3|[starts, ends]|ends|stops|2 4");
+    }
+}
+
+#[test]
 fn bundles_nest_and_stay_lazy() {
     let mut p = Project::site();
     p.library(

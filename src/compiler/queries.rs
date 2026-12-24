@@ -1,8 +1,8 @@
 // F8: receiver-bound `Self` forms on `self` exports. A library writes
 // `fn dispatch(self: Spec, payload: Self)` for every field of the model,
-// `fn where(self: Query, match: Self.Partial)` for some of them and `column:
-// Self.Field` for one name. The compiler binds each to the block-declared
-// model that started the chain.
+// `fn where(self: Query, match: Self.Partial)` for some of them, `column:
+// Self.Field` for one name and `list<Self.Path>` for relations of relations.
+// The compiler binds each to the block-declared model that started the chain.
 use super::*;
 
 /// A block-declared record interface and its `Field` enum.
@@ -11,21 +11,56 @@ pub(super) type Model = (usize, usize);
 /// Some of the model's fields. Only a parameter takes it.
 pub(super) const PARTIAL: &str = "Self.Partial";
 
+/// One relation after another, `.books.notes`. Only a parameter takes it.
+pub(super) const PATH: &str = "Self.Path";
+const PATHS: &str = "Self.Path[]";
+
+/// The most relations one path names.
+const MAX_PATH: usize = 8;
+
+/// A form that stands for what a caller writes, so no result is one.
+pub(super) fn written_form(ty: &str) -> bool {
+    matches!(ty.trim_end_matches('?'), PARTIAL | PATH | PATHS)
+}
+
 /// A parameter that collects the named arguments that are model fields.
 pub(super) fn collects(ty: &str) -> bool {
     matches!(ty, "Self" | PARTIAL)
+}
+
+/// `Paged<Self>` with `item` for each `Self`, the result of a verb that puts
+/// its records in a generic one. `None` for any other type.
+pub(super) fn holding(ty: &str, item: &str) -> Option<String> {
+    let plain = ty.trim_end_matches('?');
+    let (head, args) = instances::split_instance(plain)?;
+    if !args.contains(&"Self") {
+        return None;
+    }
+    let args: Vec<_> = args
+        .into_iter()
+        .map(|arg| if arg == "Self" { item } else { arg })
+        .collect();
+    Some(format!("{head}<{}>{}", args.join(", "), &ty[plain.len()..]))
 }
 
 /// A parameter or result type written in terms of the receiver's model.
 pub(crate) fn self_form(ty: &str) -> bool {
     matches!(
         ty.trim_end_matches('?'),
-        "Self" | PARTIAL | "Self[]" | "Self.Field" | "Self.Field[]"
+        "Self" | PARTIAL | "Self[]" | "Self.Field" | "Self.Field[]" | PATH | PATHS
     ) || header_form(ty)
 }
 
 /// The word of a written `.author` and where it starts.
 pub(super) fn dotted(value: &Expr) -> Option<(&str, usize)> {
+    match dotted_path(value)?.as_slice() {
+        [word] => Some(*word),
+        _ => None,
+    }
+}
+
+/// The words of a written `.books.notes`, each with where it starts.
+fn dotted_path(value: &Expr) -> Option<Vec<(&str, usize)>> {
     let E::Fn(f) = &value.kind else {
         return None;
     };
@@ -35,12 +70,15 @@ pub(super) fn dotted(value: &Expr) -> Option<(&str, usize)> {
     let S::Return(Some(body)) = &stmt.kind else {
         return None;
     };
-    let E::Property(it, word, false, at) = &body.kind else {
-        return None;
-    };
+    let (mut words, mut rest) = (vec![], body);
+    while let E::Property(base, word, false, at) = &rest.kind {
+        words.push((word.as_str(), *at));
+        rest = base;
+    }
+    words.reverse();
     let implicit = crate::syntax::IMPLICIT;
-    (param.name == implicit && matches!(&it.kind, E::Name(n) if n == implicit))
-        .then_some((word.as_str(), *at))
+    let own = param.name == implicit && matches!(&rest.kind, E::Name(n) if n == implicit);
+    (own && !words.is_empty()).then_some(words)
 }
 
 /// `Self.queues`: one of the blocks the receiver's header lists under a label.
@@ -62,6 +100,9 @@ impl Compiler<'_, '_> {
     /// field word as its name.
     #[inline(never)]
     pub(super) fn own_type(&self, ty: &str) -> String {
+        if let Some(own) = holding(ty, "map") {
+            return self.cx.resolve(self.module, &own);
+        }
         if !self_form(ty) {
             return self.cx.resolve(self.module, ty);
         }
@@ -152,7 +193,8 @@ impl Compiler<'_, '_> {
         model: Option<Model>,
         ty: &str,
     ) -> Result<String> {
-        if !self_form(ty) {
+        let holds = holding(ty, "map").is_some();
+        if !holds && !self_form(ty) {
             return Ok(self.cx.resolve(owner, ty));
         }
         let Some((record, fields)) = model else {
@@ -166,6 +208,9 @@ impl Compiler<'_, '_> {
                 "This method needs a receiver with a declared model",
             ));
         };
+        if let Some(held) = holding(ty, &format!("#{record}")) {
+            return Ok(self.cx.resolve(owner, &held));
+        }
         let nullable = if ty.ends_with('?') { "?" } else { "" };
         Ok(match ty.trim_end_matches('?') {
             "Self" => format!("#{record}{nullable}"),
@@ -257,9 +302,10 @@ impl Compiler<'_, '_> {
     /// shorthand is read as a word and never compiled as a function.
     #[inline(never)]
     pub(super) fn field_word(&mut self, value: &Expr, expected: &str) -> Result<Option<String>> {
-        let Some((word, at)) = dotted(value) else {
+        let Some(words) = dotted_path(value) else {
             return Ok(None);
         };
+        let (word, at) = words[0];
         let Some(id) = rule_id(expected) else {
             return Ok(None);
         };
@@ -274,9 +320,140 @@ impl Compiler<'_, '_> {
                 "Unknown field of this model",
             ));
         }
+        if let Some(&(word, at)) = words.get(1) {
+            return Err(err(
+                "KS_RELATION",
+                (at, at + word.len()),
+                "This verb takes one level. Name only the first word",
+            ));
+        }
         let key = self.key(word);
         self.emit(Op::String(key));
         Ok(Some(format!("#{id}")))
+    }
+
+    /// `[.books, .books.notes]` where a `list<Self.Path>` is expected, or one
+    /// path for a `Self.Path`. The library gets each as its steps, `{name,
+    /// relation}`, with the relation as its own model's field describes it.
+    /// `Ok(None)` leaves a null, or the library's own call, to the type check.
+    #[inline(never)]
+    pub(super) fn relation_paths(
+        &mut self,
+        value: &Expr,
+        written: &str,
+        model: Option<Model>,
+    ) -> Result<Option<String>> {
+        let Some((record, _)) = model.filter(|_| !matches!(value.kind, E::Null)) else {
+            return Ok(None);
+        };
+        if written.starts_with(PATHS) {
+            let E::List(items) = &value.kind else {
+                return Err(unwritten_path(value));
+            };
+            for item in items {
+                self.relation_path(item, record)?;
+            }
+            self.emit(Op::List(items.len()));
+        } else {
+            self.relation_path(value, record)?;
+        }
+        Ok(Some("list".into()))
+    }
+
+    fn relation_path(&mut self, value: &Expr, record: usize) -> Result<()> {
+        let words = match &value.kind {
+            // A bare word, as for a field. A binding of that name is a value.
+            E::Name(word) if self.find(word).is_err() && self.inline_constant(value).is_none() => {
+                vec![(word.as_str(), value.start)]
+            }
+            _ => dotted_path(value).ok_or_else(|| unwritten_path(value))?,
+        };
+        if words.len() > MAX_PATH {
+            let text = format!("A path names at most {MAX_PATH} relations");
+            return Err(err("KS_LIMIT", span(value), &text));
+        }
+        let (name, relation) = (self.key("name"), self.key("relation"));
+        let mut model = record;
+        for &(word, start) in &words {
+            let at = (start, start + word.len());
+            let Some(kind) = self.cx.program.rules[model].fields.get(word).cloned() else {
+                return Err(err("KS_ENUM", at, "Unknown field of this model"));
+            };
+            let module = &self.cx.modules[self.cx.owner_of(model)];
+            let library = exposure::library(module, &self.cx.declarations[model].name);
+            let held = library.and_then(|library| {
+                let (_, target) = self.cx.related(library, &kind)?;
+                Some((library, target))
+            });
+            let Some((library, target)) = held else {
+                return Err(err("KS_RELATION", at, "This field is not a relation"));
+            };
+            #[cfg(feature = "lsp")]
+            if let Some(types) = &mut self.expression_types {
+                let owner = self.cx.declarations[model].name.clone();
+                let owner = (self.cx.owner_of(model) == 0).then_some(owner);
+                let text = format!("{word}: {}", self.cx.written_kind(&kind));
+                types.paths.insert(at, (owner, text));
+            }
+            self.emit(Op::String(name));
+            let key = self.key(word);
+            self.emit(Op::String(key));
+            self.emit(Op::String(relation));
+            self.relation_step(library, model, word, &kind, at)?;
+            self.emit(Op::Map(2));
+            model = target;
+        }
+        self.emit(Op::List(words.len()));
+        Ok(())
+    }
+
+    /// Emit what the library was told of the relation `word` of `model`.
+    fn relation_step(
+        &mut self,
+        library: usize,
+        model: usize,
+        word: &str,
+        kind: &str,
+        at: Span,
+    ) -> Result<()> {
+        let modules = self.cx.modules;
+        let module = self.cx.owner_of(model);
+        let name = &self.cx.declarations[model].name;
+        let child = exposure::field_child(&modules[module], name, word);
+        let options: Vec<_> = child
+            .into_iter()
+            .flat_map(|child| &child.modifiers)
+            .filter(|modifier| modifier.option())
+            .collect();
+        let wanted = self.cx.lookup(library, crate::syntax::FIELD_TYPE);
+        let members = wanted.map(|id| &self.cx.declarations[id].members);
+        let wanted = members.and_then(|m| m.iter().find(|(name, _)| name == "relation"));
+        let wanted = wanted.map_or("any", |(_, kind)| kind.trim_end_matches('?'));
+        let wanted = self.cx.resolve(library, wanted);
+        // It names models as their own file does, not as the caller may.
+        #[cfg(feature = "lsp")]
+        let types = self.expression_types.take();
+        let caller = std::mem::replace(&mut self.module, module);
+        let scopes = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
+        let mut step = self.relation(library, kind, Some(name), &options, at);
+        if let (Err(_), Some(child)) = (&step, child) {
+            // The mistake is in the model, so it is reported there.
+            let at = (child.start, child.end);
+            step = self
+                .relation(library, kind, Some(name), &options, at)
+                .map_err(|e| in_module(&modules[module], e));
+        }
+        if let Some(step) = step? {
+            let actual = self.expr_for(&step, &wanted)?;
+            self.cast(&actual, &wanted, Some(&step))?;
+        }
+        self.scopes = scopes;
+        self.module = caller;
+        #[cfg(feature = "lsp")]
+        {
+            self.expression_types = types;
+        }
+        Ok(())
     }
 
     /// `[.posts, .profile]` where a `list<Self.Field>` is expected: each word
@@ -313,9 +490,8 @@ impl Compiler<'_, '_> {
     }
 
     /// At a labelled argument that names a model field, emit the run of
-    /// model fields that starts there as one map and return where it ends.
-    /// Each field is checked against its type. For `Self.Partial` a `null`
-    /// means `IS NULL`. `Self` takes the record's own types and every field.
+    /// model fields that starts there as one map and return where it ends and
+    /// what it holds. `done` says the call already has its record.
     #[inline(never)]
     pub(super) fn field_run(
         &mut self,
@@ -325,7 +501,7 @@ impl Compiler<'_, '_> {
         args: &[Arg],
         index: usize,
         done: bool,
-    ) -> Result<Option<usize>> {
+    ) -> Result<Option<(usize, records::View)>> {
         let arg = &args[index];
         let Some(label) = &arg.label else {
             return Ok(None);
@@ -342,89 +518,41 @@ impl Compiler<'_, '_> {
             }
             return Ok(None);
         }
+        // A misspelt parameter is no field beside a record.
+        if !fields.contains_key(label.as_str()) {
+            return Err(records::unknown_label((arg.start, arg.end)));
+        }
         if done {
-            return Err(err(
-                "KS_ARGUMENT",
-                (arg.start, arg.end),
-                "Keep the model fields together",
-            ));
+            return Err(records::mixed(arg));
         }
         let end = args[index..]
             .iter()
             .position(|a| a.label.as_ref().is_none_or(param))
             .map_or(args.len(), |n| index + n);
         let run = &args[index..end];
-        if run.len() > 10000 {
-            return Err(err("KS_LIMIT", self.at, "Too many keys"));
+        // A record as well, in the parameter's own name or by itself.
+        let own = f.params.iter().find(|p| collects(&p.ty));
+        let own = own.map(|p| p.name.as_str());
+        if args[end..].iter().any(|a| match &a.label {
+            Some(label) => Some(label.as_str()) == own,
+            None => matches!(a.value.kind, E::Map(..)),
+        }) {
+            return Err(records::mixed(arg));
         }
-        for (i, arg) in run.iter().enumerate() {
-            let range = (arg.start, arg.end);
-            let label = arg.label.as_deref().unwrap_or_default();
-            if run[..i].iter().any(|a| a.label == arg.label) {
-                return Err(err("KS_DUPLICATE", range, "Duplicate field"));
-            }
-            let Some(kind) = self.cx.program.rules[record].fields.get(label).cloned() else {
-                return Err(err("KS_LABEL", range, "Unknown field of this model"));
-            };
-            let expected = if partial {
-                // A query compares what is stored, so it takes the plain
-                // value. A hidden one must be revealed here.
-                let kind = kind.strip_prefix("hidden ").unwrap_or(&kind);
-                let null = if kind.ends_with('?') { "" } else { "?" };
-                format!("{kind}{null}")
-            } else if self.cx.is_relation(record, &kind) {
-                return Err(err(
-                    "KS_ARGUMENT",
-                    range,
-                    "A relation is not part of the record. Leave it out",
-                ));
-            } else {
-                kind
-            };
-            let k = self.key(label);
-            self.emit(Op::String(k));
-            let actual = self.expr_for(&arg.value, &expected)?;
-            self.cast(&actual, &expected, Some(&arg.value))?;
+        let mut fields: Vec<records::Written> = Vec::with_capacity(run.len());
+        for arg in run {
+            let at = (arg.start, arg.end);
+            fields.extend(arg.label.as_ref().map(|name| (name, at, &arg.value)));
         }
-        let rest = if partial {
-            0
-        } else {
-            self.other_fields(record, run)?
-        };
-        self.emit(Op::Map(run.len() + rest));
-        Ok(Some(end))
+        let view = self.written_fields(record, partial, &fields, self.at)?;
+        Ok(Some((end, view)))
     }
+}
 
-    /// Emit the default of each field of the model that `given` leaves out and
-    /// return how many. A field without one must be written, even when it may
-    /// be null, as in a record literal.
-    #[inline(never)]
-    pub(super) fn other_fields(&mut self, record: usize, given: &[Arg]) -> Result<usize> {
-        let owner = self.cx.owner_of(record);
-        let (modules, decl) = (self.cx.modules, self.cx.declarations[record]);
-        let fields: Vec<(String, String)> = self.cx.program.rules[record]
-            .fields
-            .iter()
-            .filter(|(name, _)| {
-                !name.starts_with('#') && !given.iter().any(|a| a.label.as_ref() == Some(name))
-            })
-            .map(|(name, kind)| (name.clone(), kind.clone()))
-            .collect();
-        let mut count = 0;
-        for (name, kind) in fields {
-            if self.cx.is_relation(record, &kind) {
-                continue;
-            }
-            let written = exposure::field_child(&modules[owner], &decl.name, &name);
-            let Some(default) = written.and_then(|child| child.args.first()) else {
-                let text = format!("Missing required field {name}");
-                return Err(err("KS_FIELD", self.at, &text));
-            };
-            let key = self.key(&name);
-            self.emit(Op::String(key));
-            self.default_argument(owner, &kind, &default.value)?;
-            count += 1;
-        }
-        Ok(count)
-    }
+fn unwritten_path(value: &Expr) -> Value {
+    err(
+        "KS_ARGUMENT",
+        span(value),
+        "Write the relations in place, as in [.books.notes]",
+    )
 }

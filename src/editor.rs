@@ -14,6 +14,8 @@ use std::{
 
 #[cfg(feature = "lsp")]
 mod bundles;
+#[cfg(feature = "lsp")]
+mod models;
 
 // cursor() can only return finished top-level statements. Give the parser a
 // complete member and close the surrounding expression and blocks so it can
@@ -2194,6 +2196,13 @@ fn complete_in(
             }
             return Ok(json!({"items":items,"start":start,"end":end}));
         }
+    }
+    #[cfg(feature = "lsp")]
+    if let Some(names) = models::names(s, start, end, &tokens, &project) {
+        for (name, suffix) in names {
+            offer(&name, suffix);
+        }
+        return Ok(json!({"items":items,"start":start,"end":end}));
     }
     if let Some(names) = declared_names(s, start, &tokens, &decls, &project) {
         for (name, suffix) in names {

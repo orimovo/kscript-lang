@@ -218,6 +218,7 @@ impl Compiler<'_, '_> {
             model: None,
             receiver_model: None,
             self_checks: vec![],
+            catching: false,
             result_model: None,
             live: 0,
             body: Body {
