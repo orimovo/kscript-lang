@@ -10,13 +10,21 @@ Run `python3 -B tools/conciseness.py --check --report target/conciseness-ci.md` 
 
 The [workflow](../.github/workflows/ci.yml) runs on main pushes, pull requests and merge groups, and by hand. Its `ci-ok` job checks the results of the quick checks, the Rust tests on three operating systems and the Ubuntu 24.04 [release budgets](performance.md). The organization ruleset and the shared Mergify queue (`.mergify.yml`) require `ci-ok`. A failed or cancelled job fails it. So does a skipped one, unless the job was left out for the reason that `ci-ok` names. A check on a direct push reports a failure after the push.
 
+The [profile job](performance.md#pull-request-profiles) compares compiler and VM instruction counts with the PR base. It runs alongside both Linux performance jobs and feeds the same `ci-ok` result. Its summary shows the functions that account for the largest increases. Download the `instruction-profiles` artifact to inspect either side of a regression.
+
+Linux x64 runs the same budgets in parallel for the GNU host and static production configuration. Use `python3 -B tools/performance.py` and `python3 -B tools/performance.py --target x86_64-unknown-linux-musl` with both Rust targets installed. CI checks that the static production installer and CLI have no dynamic interpreter before publishing. The job reports observed values and ceilings in the Actions summary. One slow sample cannot fail a timing check. A wrong result or an exceeded allocation budget fails the run without a retry. The quick job tests the decision logic with deliberately failing measurements.
+
+The [optional C# workflow](../.github/workflows/reference.yml) preserves the original inventory and selected comparisons for manual use. Required CI verifies the pinned KScript packages and the VM and standalone behaviours. The [installer tests](../tests/installer/smoke.py) run on prebuilt ZIPs with an isolated PATH. They exercise upgrades, rollback, invalid archives and integrity checks.
+
+For deployments use isolated build directories. Select with `kscript lib get --omit=local` in CI when formatting is required. Use `kscript lib get --omit=dev,local,ci` in a separate production staging directory and compile with `--env prod --locked`. Never copy an entire Cargo target directory into a release. A previous build may have left developer executables in it.
+
 ### Which run tests what
 
 Push the branch and read its run. The full suite is not needed on your own machine.
 
 | Run | Starts | Covers | Jobs | Runner minutes | Answer after |
 | --- | --- | --- | ---: | ---: | ---: |
-| [Branch tests](../.github/workflows/branch.yml) | Every push to a branch without an open PR | Repository checks, lint and every Rust test on Linux | 7 | 20 | 5 min |
+| [Branch tests](../.github/workflows/branch.yml) | Every push to a branch without an open PR | Repository checks, lint and every Rust test on Linux | 7 | 20 | 5 to 6 min |
 | Branch tests, some tests | By hand, with names | Only the Linux tests whose name holds one of the words | 2 | 2 | 2 min |
 | CI, PR behind main | Every push to a PR | Linux tests, packages, budgets and soak. Every OS for [sensitive changes](../tools/ci_platforms.py) | 26 | 60 | 6 min |
 | CI, PR that holds main | Every push to a PR | Everything, on Linux, Windows and macOS | 49 | 142 | 7 min |
@@ -61,13 +69,7 @@ Mergify tests one PR at a time on the PR's own branch. When main has moved, it m
 
 The rule is in [ci_platforms.py](../tools/ci_platforms.py). If it cannot tell, every OS runs.
 
-The [profile job](performance.md#pull-request-profiles) compares compiler and VM instruction counts with the PR base. It runs alongside both Linux performance jobs and feeds the same `ci-ok` result. Its summary shows the functions that account for the largest increases. Download the `instruction-profiles` artifact to inspect either side of a regression.
-
-Linux x64 runs the same budgets in parallel for the GNU host and static production configuration. Use `python3 -B tools/performance.py` and `python3 -B tools/performance.py --target x86_64-unknown-linux-musl` with both Rust targets installed. CI checks that the static production installer and CLI have no dynamic interpreter before publishing. The job reports observed values and ceilings in the Actions summary. One slow sample cannot fail a timing check. A wrong result or an exceeded allocation budget fails the run without a retry. The quick job tests the decision logic with deliberately failing measurements.
-
-The [optional C# workflow](../.github/workflows/reference.yml) preserves the original inventory and selected comparisons for manual use. Required CI verifies the pinned KScript packages and the VM and standalone behaviours. The [installer tests](../tests/installer/smoke.py) run on prebuilt ZIPs with an isolated PATH. They exercise upgrades, rollback, invalid archives and integrity checks.
-
-For deployments use isolated build directories. Select with `kscript lib get --omit=local` in CI when formatting is required. Use `kscript lib get --omit=dev,local,ci` in a separate production staging directory and compile with `--env prod --locked`. Never copy an entire Cargo target directory into a release. A previous build may have left developer executables in it.
+⚠️ Do not add Mergify [scopes](https://docs.mergify.com/configuration/scopes) while this rule is in place. With scopes Mergify may merge a PR that is behind main without a new run.
 
 ### Test run time
 
