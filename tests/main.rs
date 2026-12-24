@@ -24,6 +24,7 @@ mod choices;
 mod cli;
 mod clock_env;
 mod codec;
+mod command_results;
 mod commands;
 mod completion;
 mod component_actions;

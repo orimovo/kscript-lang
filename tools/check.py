@@ -142,7 +142,14 @@ def check_gate_names(workflows):
         raise ValueError(f"{path.name} must end in .yml")
     for path in sorted(workflows.glob("*.yml")):
         text = path.read_text(encoding="utf-8")
-        names = re.findall(r"(?m)^  ['\"]?([\w-]+)['\"]? *:", text) + re.findall(r"(?m)^    name: *(.*?) *$", text)
+        # The patterns below find a job only when it is two spaces in, on lines of its own.
+        if not re.search(r"(?m)^jobs:[ \t]*(#.*)?\n(\s*(#.*)?\n)*  [^\s#]", text):
+            raise ValueError(f"{path.name} must write each job two spaces in, on the lines below `jobs:`")
+        # Elsewhere the name may stand in a comment only, however the job is written.
+        if path.name != "ci.yml" and re.search(r"(?i)ci-ok", re.sub(r"(?m)(^|\s)#.*$", "", text)):
+            raise ValueError(f"{path.name} must not name a job ['ci-ok']")
+        names = (re.findall(r"(?m)^  ['\"]?([\w-]+)['\"]? *:", text)
+                 + re.findall(r"(?m)^    ['\"]?name['\"]? *: *(.*?) *$", text))
         # A name that is computed, or written on the lines below it, cannot be read here.
         hidden = lambda name: path.name != "ci.yml" and ("${{" in name or name[:1] in (">", "|", ""))
         gates = [name for name in names if re.search(r"\b(ci-ok|required)\b", name) or hidden(name)]

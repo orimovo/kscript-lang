@@ -638,3 +638,37 @@ if event->get("kind", "") == "http" {
     handles.dedup();
     assert_eq!(handles.len(), 6, "{handles:?}");
 }
+
+// Anyone can reach a public listener, so one address gets 16 sockets there
+// unless the operator sets another number. Not on macOS, where the firewall
+// asks the person at the machine before a program may listen beyond loopback.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_public_listener_gives_one_address_sixteen_sockets() {
+    let site = project("per-address", json!(["listen"]));
+    let lock = kscript(&site.0, &["lock", "main.kscript"]);
+    assert!(lock.status.success(), "{lock:?}");
+    let exe = site.0.join(format!("site{}", std::env::consts::EXE_SUFFIX));
+    let out = exe.to_str().unwrap();
+    let build = kscript(
+        &site.0,
+        &["build", "main.kscript", "--out", out, "--locked"],
+    );
+    assert!(build.status.success(), "{build:?}");
+    let cli = Path::new(env!("CARGO_BIN_EXE_kscript"));
+    let public = ["--listen-public", "0.0.0.0:0"];
+    for (program, args) in [
+        (
+            cli,
+            [&["serve", "main.kscript"], &public[..], &["--locked"]].concat(),
+        ),
+        (exe.as_path(), [&public[..], &["--serve"]].concat()),
+    ] {
+        let server = start(program, &site.0, &args);
+        assert!(server.1.ip().is_unspecified(), "{}", server.1);
+        let address = SocketAddr::from(([127, 0, 0, 1], server.1.port()));
+        let held: Vec<_> = (0..16).map(|_| open(address, "/", "")).collect();
+        assert!(held.iter().all(Result::is_ok), "{program:?}");
+        assert_eq!(open(address, "/", "").err(), Some(503), "{program:?}");
+    }
+}

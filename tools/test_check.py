@@ -128,6 +128,15 @@ class GateNameChecks(unittest.TestCase):
                 branch.write_text(broken, encoding="utf-8")
                 with self.subTest(broken), self.assertRaises(ValueError):
                     check_gate_names(Path(tmp))
+            # Written so that the job is not two spaces in, or its name not after a plain `name:`.
+            for broken in ("jobs:\n    ci-ok:\n        if: always()\n", "jobs: {ci-ok: {runs-on: x}}\n",
+                           other.replace("name: quick", '"name": ci-ok'), other.replace("quick", "CI-OK"),
+                           other.replace("name: quick", '"name": ${{ inputs.name }}'), "jobs:\n\ttests:\n"):
+                branch.write_text(broken, encoding="utf-8")
+                with self.subTest(broken), self.assertRaises(ValueError):
+                    check_gate_names(Path(tmp))
+            branch.write_text("# as ci-ok does\n" + other + "    steps: [] # not ci-ok\n", encoding="utf-8")
+            check_gate_names(Path(tmp))
             branch.write_text(other, encoding="utf-8")
             hidden = Path(tmp) / "more.yaml"
             hidden.write_text(gate, encoding="utf-8")
