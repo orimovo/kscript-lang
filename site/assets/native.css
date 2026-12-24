@@ -36,3 +36,6 @@ body > main#main { overflow-x: clip }
 .top select.versions option { color: var(--fg); background: var(--bg); }
 
 .rel-earlier { margin-top: 72px; }
+
+/* The library sheet boxes every pre; inside a code card the card is the box. */
+.code pre, .try pre { background: transparent; border: 0; border-radius: 0; }
