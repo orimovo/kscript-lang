@@ -912,7 +912,25 @@ pub(crate) fn open_text(
     if meta.len() > MAX_BYTES as u64 {
         return Err(LIMIT);
     }
-    fs::File::open(path).map_err(|_| "KS_IO")
+    open(&path, fs::OpenOptions::new().read(true), &meta)
+}
+
+/// Opens the file that was checked, not one that took its place since.
+pub(crate) fn open(
+    path: &Path,
+    options: &fs::OpenOptions,
+    checked: &fs::Metadata,
+) -> Checked<fs::File> {
+    let file = options.open(path).map_err(|_| "KS_IO")?;
+    let meta = file.metadata().map_err(|_| "KS_IO")?;
+    #[cfg(unix)]
+    let same = {
+        use std::os::unix::fs::MetadataExt;
+        (meta.dev(), meta.ino()) == (checked.dev(), checked.ino())
+    };
+    #[cfg(not(unix))]
+    let same = meta.is_file() == checked.is_file();
+    (same && regular(&meta)).then_some(file).ok_or(DENIED)
 }
 
 /// A file under one name. Another name could be outside the granted folder.
@@ -941,7 +959,15 @@ pub(crate) fn metadata(path: &Path) -> Checked<fs::Metadata> {
     if meta.is_symlink() {
         return Err(DENIED);
     }
+    #[cfg(test)]
+    CHECKED.get()(path);
     Ok(meta)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What a test does to a path between its check and its use.
+    pub(crate) static CHECKED: std::cell::Cell<fn(&Path)> = const { std::cell::Cell::new(|_| {}) };
 }
 
 pub(crate) fn root(value: &str) -> Checked<PathBuf> {

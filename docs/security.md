@@ -166,13 +166,14 @@ Decided 24 December (user): `--write` never touches a file that is there, and `-
 | Appending | Not one step: a full disk can keep the first part |
 | Moving | Never over something that is there |
 | Deleting | A folder that holds something needs `all`, else `KS_NOT_EMPTY`. All of it is looked at first (at most 100,000 names, 64 folders deep), so a link inside refuses the call before anything is gone |
-| Listing | In byte order of the names, up to 10,000 items, 768 KiB of names and 64 folders deep. `more` is true when it ends early. A folder with more than 100,000 names is `KS_VALUE_LIMIT` |
+| Listing | In byte order of the names, up to 768 KiB and 64 folders deep. Each item counts as its name and 96 bytes, so about 6,000 items fit. `more` is true when it ends early. A folder with more than 100,000 names is `KS_VALUE_LIMIT`. A name can hold control characters. Print one that somebody else chose with `terminal.text` |
 
 ⚠️ What these checks cannot prevent:
 
 - Another program that swaps a folder on the path between the check and the call. A file that is opened is compared with the one that was checked, on Unix. A folder on the way to it is not. Grant folders that only you can change. This is unsuitable for hostile directory trees.
 - Something that takes the free name of a move at that same moment. It is then replaced.
 - Hard links on Windows.
+- A script that changes what decides over it. Grant a folder that holds data, not one with your scripts, `kscript.json`, `kscript.lock` or programs that you start later.
 - The five seconds of a host call end between calls to the system, not inside one. A deletion that has started runs to its end, and one that fails can leave a part.
 
 Tests: [files](../tests/edit_files.rs), [host rules](../src/disk/tests.rs).
@@ -186,7 +187,8 @@ Decided 24 December (user): a script that you run needs no flag to ask you somet
 | Files of the application | Yes |
 | Another package, through `kscript/terminal` or a function of the application | Only with `"host": ["ask"]` in the application's `kscript.json`. Otherwise `KS_GRANT` when you build or lock. It could fake a password prompt |
 | Another package that only prints with `kscript/terminal` | Yes. `hostTerminal` and `hostPrintError` need no right |
-| `serve`, `--serve`, `--listen`, workers and jobs | No, `KS_ASK`. Nobody is there |
+| `serve`, `--serve`, `--listen` and `--workers` | No, `KS_ASK`. Nobody is there |
+| The handler of a job, which `kscript/worker` calls | No, `KS_GRANT` when you build or lock. The script that starts the worker may still ask |
 | `kscript test`, `bench`, `debug` and documentation examples | No |
 | A program that `--service` starts | No. The host sets `KSCRIPT_STDIN=frames` for it, because its input carries messages |
 | Inside `parallel` | No, `KS_PARALLEL` |
@@ -198,6 +200,7 @@ Decided 24 December (user): a script that you run needs no flag to ask you somet
 | Time | Waiting does not count against `--deadline` or another limit of the run |
 | Password | Not shown while it is typed, and a `hidden string` for the script. When the terminal cannot stop showing it, the call is `KS_IO` instead |
 | After a password | The terminal shows typing again after an answer, the end of input, an error, Ctrl-C, a hang-up and an ordinary `kill`. Ctrl-Z waits for the answer. ⚠️ Nothing can do that after `kill -9`. Run `stty echo` then |
+| Ctrl-C | Ends the script. In a [named environment](packages.md#named-run-environments) with services or steps it ends the question with `KS_CANCELLED`, so those services stop and the last steps run |
 | Pipes | ⚠️ A password from a pipe or a file is as visible as that pipe or file |
 
 Tests: [asking](../tests/asking.rs), at a pseudo-terminal, through pipes, on the VM and in a built program. The Windows calls have not been run.

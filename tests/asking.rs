@@ -425,4 +425,53 @@ echo [s.input, s.output, s.error, s.colour, s.width]->toJson()"#,
             assert!(shown.contains("true\r\n[true,true,true,true,97]"), "{seen}");
         }
     }
+
+    /// Its services and its last steps are still to come, so Ctrl-C must end
+    /// the question and not the process.
+    #[cfg(feature = "ide")]
+    #[test]
+    fn ctrl_c_at_a_question_lets_a_named_environment_clean_up() {
+        use std::os::unix::fs::PermissionsExt;
+        crate::support::needs_released_catalogue!();
+        let project = Project::new(
+            "managed",
+            "form.ask(\"Name? \")\nform.secret(\"Password? \")",
+        );
+        let added = project.cli(&["lib", "add", "kscript/run"]);
+        assert!(added.status.success(), "{added:?}");
+        project.write(
+            "environments.kscript",
+            r#"import "kscript/run" as environment
+environment local(default) {
+    fn build(setup: Setup) {
+        return setup->steps(before: ["record begin"], after: ["record end"])
+    }
+}"#,
+        );
+        project.write("record", "#!/bin/sh\necho \"$1\" >>trace\n");
+        let step = project.0.join("record");
+        fs::set_permissions(&step, fs::Permissions::from_mode(0o700)).unwrap();
+        let locked = project.cli(&["deploy", "--lock"]);
+        assert!(locked.status.success(), "{locked:?}");
+        project.lock();
+        let run = [env!("CARGO_BIN_EXE_kscript"), "run", "--step-exec"];
+        let mut command = run.map(str::to_owned).to_vec();
+        command.push(step.to_str().unwrap().into());
+        for (steps, visible) in [
+            (json!([["Name? ", "\u{3}"]]), json!([true])),
+            (
+                json!([["Name? ", "Joan\n"], ["Password? ", "pw\u{3}"]]),
+                json!([true, false]),
+            ),
+        ] {
+            project.write("trace", "");
+            let seen = types(&project, &command, json!({ "steps": steps }));
+            assert_eq!(seen["code"], 3, "{seen}");
+            assert_eq!(seen["visible"], visible, "{seen}");
+            assert_eq!(seen["after"], true, "{seen}");
+            assert!(seen["shown"].as_str().unwrap().contains("KS_CANCELLED"));
+            let trace = fs::read_to_string(project.0.join("trace")).unwrap();
+            assert_eq!(trace, "begin\nend\n", "{seen}");
+        }
+    }
 }

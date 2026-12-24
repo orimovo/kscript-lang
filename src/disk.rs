@@ -5,7 +5,7 @@
 //! program from swapping a folder on that path before the call that follows.
 use crate::{
     gc::Shared,
-    system::{Checked, Folders, check, metadata, plain, regular, resolve, send},
+    system::{Checked, Folders, check, metadata, open, plain, regular, resolve, send},
     values::{MAX_BYTES, MAX_ITEMS, Val},
 };
 use std::{
@@ -191,20 +191,6 @@ fn create_folder(root: &Root, name: &str, deadline: Instant) -> Checked<Val> {
         Err(EXISTS) if metadata(&path)?.is_dir() => Ok(Val::Bool(false)),
         Err(code) => Err(code),
     }
-}
-
-/// Opens the file that was checked, not one that took its place since.
-fn open(path: &Path, options: &fs::OpenOptions, checked: &fs::Metadata) -> Checked<fs::File> {
-    let file = options.open(path).map_err(|_| IO)?;
-    let meta = file.metadata().map_err(|_| IO)?;
-    #[cfg(unix)]
-    let same = {
-        use std::os::unix::fs::MetadataExt;
-        (meta.dev(), meta.ino()) == (checked.dev(), checked.ino())
-    };
-    #[cfg(not(unix))]
-    let same = meta.is_file() == checked.is_file();
-    (same && regular(&meta)).then_some(file).ok_or(DENIED)
 }
 
 /// Options for a new file. One that will take the permissions of another is

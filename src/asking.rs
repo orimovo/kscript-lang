@@ -5,6 +5,9 @@ use crate::{gc::Shared, meter::terminal, system::Checked, values::Val};
 use std::{
     collections::BTreeMap,
     io::{self, BufRead, IsTerminal, Read, Write},
+    sync::{OnceLock, mpsc},
+    thread,
+    time::Duration,
 };
 
 /// The longest answer. A terminal itself passes on about 1000 characters.
@@ -29,28 +32,60 @@ fn show(text: &str) -> Checked<()> {
     .map_err(|_| "KS_IO")
 }
 
+/// Whether the person has ended the run. Set only where Ctrl-C leaves the
+/// process alive, because the services of its environment have to stop first.
+static ENDED: OnceLock<fn() -> bool> = OnceLock::new();
+
+#[allow(dead_code)]
+pub fn until(ended: fn() -> bool) {
+    let _ = ENDED.set(ended);
+}
+
+fn read() -> Checked<Vec<u8>> {
+    let mut line = Vec::new();
+    let read = io::stdin()
+        .lock()
+        .take(LINE + 1)
+        .read_until(b'\n', &mut line);
+    read.map(|_| line).map_err(|_| "KS_IO")
+}
+
+/// A signal that is handled does not end a read. So the read then has a thread
+/// of its own, and nobody waits for that one when the run ends.
+fn line() -> Checked<Vec<u8>> {
+    let Some(ended) = ENDED.get() else {
+        return read();
+    };
+    let (sender, answer) = mpsc::channel();
+    thread::Builder::new()
+        .spawn(move || sender.send(read()))
+        .map_err(|_| "KS_RESOURCE_LIMIT")?;
+    while !ended() {
+        match answer.recv_timeout(Duration::from_millis(50)) {
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            answer => return answer.unwrap_or(Err("KS_IO")),
+        }
+    }
+    Err("KS_CANCELLED")
+}
+
 /// One line of standard input, or nothing at its end.
 pub fn ask(question: &str, hidden: bool) -> Checked<Val> {
-    let input = io::stdin();
-    let typed = input.is_terminal();
+    let typed = io::stdin().is_terminal();
     // Before the question: whoever answers at once is not shown either.
     let quiet = match hidden && typed {
         true => Some(terminal::quiet().ok_or("KS_IO")?),
         false => None,
     };
     show(question)?;
-    let mut line = Vec::new();
-    let read = input
-        .lock()
-        .take(LINE + 1)
-        .read_until(b'\n', &mut line)
-        .map_err(|_| "KS_IO");
+    let line = line();
     drop(quiet);
     // Nobody saw the line end, so what follows would stand beside the question.
-    if hidden || !typed || !line.ends_with(b"\n") {
+    if hidden || !typed || !line.as_ref().is_ok_and(|line| line.ends_with(b"\n")) {
         show("\n")?;
     }
-    if read? == 0 {
+    let line = line?;
+    if line.is_empty() {
         return Ok(Val::Null);
     }
     if line.len() as u64 > LINE {

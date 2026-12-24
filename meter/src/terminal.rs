@@ -99,11 +99,13 @@ mod system {
         let handler = restore as extern "C" fn(c_int) as usize;
         let quiet = Quiet(SIGNALS.map(|number| {
             let action = if number == STOP { IGNORE } else { handler };
-            // SAFETY: `restore` stays valid, and an ignored signal stays so.
+            // SAFETY: `restore` stays valid, and `old` is what was found.
             unsafe {
                 let old = signal(number, action);
-                if old == IGNORE {
-                    signal(number, IGNORE);
+                // One that the program ignores or handles does not end it
+                // here. Whoever handles it ends the question.
+                if old != DEFAULT && old != FAILED {
+                    signal(number, old);
                 }
                 old
             }

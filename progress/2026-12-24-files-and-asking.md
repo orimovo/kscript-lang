@@ -30,6 +30,8 @@ Unreleased, `host` builds. Decided by the user on 24 December. Security-relevant
 
 Checks: `cargo test --features host,lsp,fast-build --test it -- edit_files:: asking::`, `cargo test --features host,lsp,fast-build --bin kscript -- disk::`, and `python3 -B tests/io_files.py KSCRIPT` and `python3 -B tests/terminal.py KSCRIPT` in kscript-libraries.
 
-Size of the minimal CLI (`x86_64-unknown-linux-musl`, both built in the same folder): 2,985,688 bytes, 768 more than its base. That is the text of four codes and one line of help.
+Size of the minimal CLI (`x86_64-unknown-linux-musl`, each from a clean build): 2,986,200 bytes, 1,280 more than its base at 2,984,920. That is the text of four codes and one line of help.
 
-Not run: Windows, Linux beyond a build, the independent security review.
+An independent review found two faults, both fixed: a read that followed a link put there after its check, and Ctrl-C at a question in a named environment. [What it ran and what it read](../SCRATCHPAD.md).
+
+Not run: Windows, Linux beyond a build.

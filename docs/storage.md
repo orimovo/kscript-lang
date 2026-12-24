@@ -108,8 +108,9 @@ For files that everyone may download, use `kscript serve --public DIR` with `htt
 ## Limits
 
 - Text is UTF-8 of at most 1 MiB for each file. `copy` takes any file up to 64 MiB.
-- A list holds up to 10,000 files and folders.
+- A list holds about 6,000 files and folders, fewer when their names are long. `more` says that there are others.
 - The folder you allowed can never be moved or deleted.
+- With `--edit` a script can change any file in the folder. Do not allow the folder that your scripts are in.
 - There is no binary transfer and no cloud bucket support.
 - Links are refused.
 - Use folders that only your program and its operator can change. The checks [cannot stop](security.md#changing-files) another process swapping a folder during a call.

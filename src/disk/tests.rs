@@ -133,6 +133,37 @@ fn links_and_special_files_are_refused_and_left_alone() {
     assert_eq!(fs::read_dir(&inside).unwrap().count(), 6);
 }
 
+/// The test above refuses what is there at the check. Here a link takes the
+/// place of the file between the check and the use.
+#[cfg(unix)]
+#[test]
+fn a_link_that_takes_the_place_of_a_checked_file_is_not_followed() {
+    let dir = Temp::new(&[]);
+    let [inside, outside] = ["in", "outside"].map(|name| dir.0.join(name));
+    fs::create_dir(&inside).unwrap();
+    fs::write(&outside, "outside").unwrap();
+    dir.grant(&["--read", "--write", "--edit"], "in");
+    for (name, args) in reaching("name") {
+        for left in ["name", "link", "new"] {
+            let _ = fs::remove_file(inside.join(left));
+        }
+        fs::write(inside.join("name"), "inside").unwrap();
+        std::os::unix::fs::symlink("../outside", inside.join("link")).unwrap();
+        crate::system::CHECKED.set(|path| {
+            if path.ends_with("name") {
+                let _ = fs::rename(path.with_file_name("link"), path);
+            }
+        });
+        let result = run(name, &args);
+        crate::system::CHECKED.set(|_| {});
+        assert!(!inside.join("link").exists(), "{name}");
+        if ["hostRead", "hostCopy", "hostReplace", "hostAppend"].contains(&name) {
+            assert_eq!(result, Err(DENIED.into()), "{name}");
+        }
+        assert_eq!(fs::read(&outside).unwrap(), b"outside", "{name}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_folder_with_a_link_in_it_stays_whole() {
