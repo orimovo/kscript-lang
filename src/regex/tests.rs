@@ -71,3 +71,25 @@ fn a_part_that_repeats_zero_times_has_no_places() {
     assert!(Regex::new("(?:a{1000}b{1000}){0}c{1000}", "").is_ok());
     assert!(Regex::new("(?:a{0}b{1000}){1}c{1000}", "").is_err());
 }
+
+/// A pattern has 1,023 places and one for its end, whatever they are made of.
+#[test]
+fn the_last_place_is_the_same_for_every_part() {
+    for full in [
+        "a{1000}b{23}",
+        "(?:a*){341}",
+        "(?:a{2,}){341}",
+        "(a){341}",
+        "a{0,511}b",
+        "(?:a|b){255}c{3}",
+        "(?:a*?|b+){146}c",
+        "(?:(?:a|){2}){170}c{3}",
+    ] {
+        assert!(Regex::new(full, "").is_ok(), "{full}");
+        let more = Regex::new(&format!("{full}c"), "");
+        assert!(
+            more.is_err_and(|fault| matches!(fault.say, Say::Places)),
+            "{full}"
+        );
+    }
+}
