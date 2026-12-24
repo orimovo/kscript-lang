@@ -1239,7 +1239,7 @@ environment { name: "staging", image: worker(), port: 8081, restart: "unless-sto
             [
                 p.invoke(&["deploy", "--list"], true),
                 lock["registry"].clone(),
-                p.invoke(&["run", "--plan"], true),
+                p.invoke(&["run", "--env", "production", "--plan"], true),
                 p.invoke(&["run", "--env", "staging", "--plan"], true),
             ],
             plans(&p),

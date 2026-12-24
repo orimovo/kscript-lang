@@ -45,6 +45,7 @@ pub(crate) struct Chosen {
     pub(crate) file: Option<String>,
 }
 
+#[cfg(feature = "ide")]
 impl Chosen {
     pub(crate) fn none() -> Self {
         Self {
