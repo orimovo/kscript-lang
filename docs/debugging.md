@@ -17,7 +17,7 @@ kscript explain KS_TYPE
 | Location and caret | Where it was raised |
 | `why` and `help` | The rule, and a fix to try |
 
-Piped output is JSON with `file`, `span` and, for some failures, `callSite`: the place in your code that called into a library. An [uncaught `throw`](errors.md#uncaught-errors) also has `calls`: the functions it passed on its way out. Put `--json` last to force it.
+Piped output is JSON with `file`, `span` and, for some failures, `callSite`: the place in your code that called into a library. `calls` lists the functions that led to the failure, the nearest first. An [uncaught `throw`](errors.md#uncaught-errors) has its message too. Put `--json` last to force it.
 
 ## Print values
 
