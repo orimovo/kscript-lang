@@ -177,6 +177,35 @@ Built (step 06b, 21 December): coverage checks ([rules](../docs/language.md#a-ma
 
 **Accept** in `tests/language.rs` when both cases run, an added variant names the missing arm at the closing brace, completion offers that arm and unselected branches have no effects.
 
+### Methods and generics on enums
+
+Approved by the owner on 24 December (step 28). Not built: both are `KS_SYNTAX` today. Proposed spelling:
+
+```text
+enum Outcome<T> {
+    ok(value: T), failed(reason: string)
+
+    fn succeeded(): bool => match this {
+        Outcome.ok(any) => true
+        Outcome.failed(any) => false
+    }
+}
+
+let saved: Outcome<int> = Outcome.ok(value: 7)
+echo saved->succeeded()
+```
+
+| Change | Rule |
+| --- | --- |
+| Methods | Follow struct methods: `fn` in the body after the variants, `this`, called with `->`. String-backed enums get them too and keep their wire form. A method is not data: `toJson`, `==` and `decode` ignore it |
+| Generics | Follow [generic records](#7-generics): type arguments only in type positions, invariant, at most 256 instances. A constructor takes `T` from the slot or its payload, and nothing fixing it is `KS_TYPE` |
+| Boundaries | A generic variant needs the same constructed mark as any other. Decoding checks payloads against the filled-in type |
+| Out of scope | Match guards and nested patterns |
+
+Ship methods first. The compiler change needs an independent security review, and both wait until the `kscript` command has room under its size budget.
+
+**Accept** in `tests/tagged_enums.rs` and `tests/generics.rs` on the VM and standalone, with exact spans, completion and formatter cases.
+
 ## 10. Fields, rules and visibility
 
 ```text
