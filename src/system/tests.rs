@@ -438,16 +438,22 @@ fn a_reply_without_room_leaves_its_worker_soon() {
 #[test]
 fn finishing_a_reply_does_not_wait_for_the_peer_to_close() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-    client.set_read_timeout(Some(TIMEOUT)).unwrap();
-    let (mut server, _) = listener.accept().unwrap();
-    server.set_read_timeout(Some(TIMEOUT)).unwrap();
-    client.write_all(b"extra").unwrap();
-    server.write_all(b"ok").unwrap();
-    end(&server).unwrap();
-    let mut reply = Vec::new();
-    client.read_to_end(&mut reply).unwrap();
-    assert_eq!(reply, b"ok");
+    // Some clients send more than one read takes.
+    for extra in [0, 5, 64, 65, 20_000] {
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        client.set_read_timeout(Some(TIMEOUT)).unwrap();
+        let (mut server, _) = listener.accept().unwrap();
+        server.set_read_timeout(Some(TIMEOUT)).unwrap();
+        client.write_all(&vec![b'x'; extra]).unwrap();
+        while extra > 0 && server.peek(&mut vec![0; extra]).unwrap() < extra {}
+        server.write_all(b"ok").unwrap();
+        end(&server).unwrap();
+        // Nothing is left that would turn the close into a reset.
+        assert!(!matches!(server.peek(&mut [0]), Ok(1..)));
+        let mut reply = Vec::new();
+        client.read_to_end(&mut reply).unwrap();
+        assert_eq!(reply, b"ok");
+    }
 }
 
 #[test]
