@@ -158,7 +158,7 @@ fn every_answer_passes_the_functions_of_its_route_first() {
 fn an_account_page_and_a_sign_in_page_send_to_each_other() {
     let p = Project::new("pair");
     let routes = r#"web {
-    group("/me") { get("/", home)->use(no, to: signIn) }
+    get("/me", home)->use(no, to: signIn)
     get("/sign", signIn)->use(no, to: home)
     post("/sign", boom)
 }
@@ -173,9 +173,16 @@ fn an_account_page_and_a_sign_in_page_send_to_each_other() {
 #[test]
 fn a_bootstrap_takes_functions_and_guards_for_every_route() {
     let p = Project::new("bootstrap");
-    let part = |own: &str| format!("import \"./lib.kscript\" as web\nfn show(): string => \"{own}\"\n");
-    p.put("a.kscript", &format!("{}web {{ get(\"/a\", show) }}\n", part("a")));
-    p.put("b.kscript", &format!("{}web {{ get(\"/b\", show) }}\n", part("b")));
+    let part =
+        |own: &str| format!("import \"./lib.kscript\" as web\nfn show(): string => \"{own}\"\n");
+    p.put(
+        "a.kscript",
+        &format!("{}web {{ get(\"/a\", show) }}\n", part("a")),
+    );
+    p.put(
+        "b.kscript",
+        &format!("{}web {{ get(\"/b\", show) }}\n", part("b")),
+    );
     let blocks = "bootstrap(after: stamp, use: yes) {\n    routes(\"a.kscript\")\n    routes(\"b.kscript\", prefix: \"/api\", after: [first, path])\n}\n";
     p.put("main.kscript", &format!("{TOP}{blocks}"));
     p.answers(&[
@@ -183,7 +190,10 @@ fn a_bootstrap_takes_functions_and_guards_for_every_route() {
         ("/api/b", "200 b first /api/b stamp"),
         ("/none", "404 none stamp"),
     ]);
-    p.put("main.kscript", &format!("{TOP}{}", blocks.replace("use: yes", "use: no")));
+    p.put(
+        "main.kscript",
+        &format!("{TOP}{}", blocks.replace("use: yes", "use: no")),
+    );
     p.answers(&[("/a", "403 none stamp"), ("/none", "404 none stamp")]);
     for bad in ["bootstrap(stamp)", "bootstrap(prefix: \"/x\")"] {
         let source = blocks.replace("bootstrap(after: stamp, use: yes)", bad);
@@ -195,18 +205,58 @@ fn a_bootstrap_takes_functions_and_guards_for_every_route() {
 fn a_wrong_function_or_target_is_refused_at_its_name() {
     let p = Project::new("refused");
     for (routes, code, at) in [
-        ("web(after: home) { get(\"/\", home) }", "KS_TYPE", "home) { get"),
+        (
+            "web(after: home) { get(\"/\", home) }",
+            "KS_TYPE",
+            "home) { get",
+        ),
         ("web { get(\"/\", home)->after(no) }", "KS_TYPE", "no) }"),
-        ("web(after: [stamp, 4]) { get(\"/\", home) }", "KS_TYPE", "4]"),
-        ("web { group(\"/a\", after: missing) { get(\"/\", home) } }", "KS_CALL", "missing"),
+        (
+            "web(after: [stamp, 4]) { get(\"/\", home) }",
+            "KS_TYPE",
+            "4]",
+        ),
+        (
+            "web { group(\"/a\", after: missing) { get(\"/\", home) } }",
+            "KS_CALL",
+            "missing",
+        ),
         ("web { get(\"/\", home)->after() }", "KS_MISSING", "after()"),
-        ("web { group(\"/a\", after: stamp, after: first) { get(\"/\", home) } }", "KS_DUPLICATE", "after: first"),
-        ("web { group(\"/a\", to: home) { get(\"/\", home) } }", "KS_LABEL", "to: home"),
-        ("web { get(\"/a\", home)->use(no, to: boom) }", "KS_ROUTE_PARAM", "boom"),
-        ("web { get(\"/a\", home)->use(no, to: \"/x\") }", "KS_ROUTE_PARAM", "\"/x\""),
-        ("web { group(\"/a\", use: no, to: signIn) { get(\"/s\", signIn) } }", "KS_ROUTE_PARAM", "signIn) { get"),
-        ("web { get(\"/s\", signIn)->use(no, to: signIn) }", "KS_ROUTE_PARAM", "signIn) }"),
-        ("web { get(\"/s/:id\", signIn)\n get(\"/a\", home)->use(no, to: signIn) }", "KS_LABEL", "signIn) }"),
+        (
+            "web { group(\"/a\", after: stamp, after: first) { get(\"/\", home) } }",
+            "KS_DUPLICATE",
+            "after: first",
+        ),
+        (
+            "web { group(\"/a\", to: home) { get(\"/\", home) } }",
+            "KS_LABEL",
+            "to: home",
+        ),
+        (
+            "web { get(\"/a\", home)->use(no, to: boom) }",
+            "KS_ROUTE_PARAM",
+            "boom",
+        ),
+        (
+            "web { get(\"/a\", home)->use(no, to: \"/x\") }",
+            "KS_ROUTE_PARAM",
+            "\"/x\"",
+        ),
+        (
+            "web { group(\"/a\", use: no, to: signIn) { get(\"/s\", signIn) } }",
+            "KS_ROUTE_PARAM",
+            "signIn) { get",
+        ),
+        (
+            "web { get(\"/s\", signIn)->use(no, to: signIn) }",
+            "KS_ROUTE_PARAM",
+            "signIn) }",
+        ),
+        (
+            "web { get(\"/s/:id\", signIn)\n get(\"/a\", home)->use(no, to: signIn) }",
+            "KS_LABEL",
+            "signIn) }",
+        ),
     ] {
         p.reject(routes, code, at);
     }

@@ -94,17 +94,24 @@ impl Trust {
         if let Some(name) = value.strip_prefix("env:") {
             return self.expect(std::env::var(name).unwrap_or_default());
         }
-        const FORM: &str =
-            "--trust-proxy takes an address such as 127.0.0.1, a network such as 10.0.0.0/8 or env:NAME";
+        const FORM: &str = "--trust-proxy takes an address such as 127.0.0.1, a network such as 10.0.0.0/8 or env:NAME";
         let (ip, prefix) = match value.split_once('/') {
             Some((ip, prefix)) => (ip, Some(prefix)),
             None => (value, None),
         };
         let ip: IpAddr = ip.parse().map_err(|_| FORM)?;
-        let ip = if prefix.is_none() { ip.to_canonical() } else { ip };
+        let ip = if prefix.is_none() {
+            ip.to_canonical()
+        } else {
+            ip
+        };
         let (all, width) = bits(ip);
         let prefix = match prefix {
-            Some(text) => text.parse::<u32>().ok().filter(|n| *n <= width).ok_or(FORM)?,
+            Some(text) => text
+                .parse::<u32>()
+                .ok()
+                .filter(|n| *n <= width)
+                .ok_or(FORM)?,
             None => width,
         };
         if prefix == 0 {
@@ -167,7 +174,10 @@ impl Trust {
             found.map(|(_, value)| value.trim().to_owned())
         };
         let values = |head: &str, name: &str| -> Vec<String> {
-            head.lines().skip(1).filter_map(|line| named(line, name)).collect()
+            head.lines()
+                .skip(1)
+                .filter_map(|line| named(line, name))
+                .collect()
         };
         seen.forwarded = head.lines().skip(1).any(|line| {
             let line = line.get(..12).unwrap_or(line);
@@ -226,7 +236,10 @@ mod tests {
     }
 
     fn head(lines: &[&str]) -> String {
-        format!("GET / HTTP/1.1\r\nHost: a.test\r\n{}\r\n\r\n", lines.join("\r\n"))
+        format!(
+            "GET / HTTP/1.1\r\nHost: a.test\r\n{}\r\n\r\n",
+            lines.join("\r\n")
+        )
     }
 
     fn ip(text: &str) -> IpAddr {
@@ -244,26 +257,50 @@ mod tests {
         for (lines, asks) in [
             (&["X-Forwarded-For: 203.0.113.9"][..], "203.0.113.9"),
             // What the client wrote itself stands before what the proxy added.
-            (&["X-Forwarded-For: 198.51.100.1, 203.0.113.9"], "203.0.113.9"),
+            (
+                &["X-Forwarded-For: 198.51.100.1, 203.0.113.9"],
+                "203.0.113.9",
+            ),
             (&["X-Forwarded-For: 203.0.113.9, 10.1.2.3"], "203.0.113.9"),
-            (&["x-forwarded-for: 198.51.100.1", "X-FORWARDED-FOR: 203.0.113.9"], "203.0.113.9"),
+            (
+                &[
+                    "x-forwarded-for: 198.51.100.1",
+                    "X-FORWARDED-FOR: 203.0.113.9",
+                ],
+                "203.0.113.9",
+            ),
             (&["X-Forwarded-For: 203.0.113.9:4711"], "203.0.113.9"),
             (&["X-Forwarded-For: ::ffff:203.0.113.9"], "203.0.113.9"),
-            (&["X-Forwarded-For: 203.0.113.9, ::ffff:10.0.0.1"], "203.0.113.9"),
+            (
+                &["X-Forwarded-For: 203.0.113.9, ::ffff:10.0.0.1"],
+                "203.0.113.9",
+            ),
             (&["X-Forwarded-For: [2001:db9::7]:4711"], "2001:db9::7"),
-            (&["X-Forwarded-For: 203.0.113.9, 2001:db8::1"], "203.0.113.9"),
+            (
+                &["X-Forwarded-For: 203.0.113.9, 2001:db8::1"],
+                "203.0.113.9",
+            ),
             // Up to the last good one.
-            (&["X-Forwarded-For: 203.0.113.9, evil, 10.0.0.5"], "10.0.0.5"),
+            (
+                &["X-Forwarded-For: 203.0.113.9, evil, 10.0.0.5"],
+                "10.0.0.5",
+            ),
             (&["X-Forwarded-For: evil"], "127.0.0.1"),
             (&["X-Forwarded-For: 203.0.113.9,"], "127.0.0.1"),
             (&["X-Forwarded-For: 1.2.3.4:99999"], "127.0.0.1"),
             (&["X-Forwarded-For: [::1"], "127.0.0.1"),
-            (&["Forwarded: for=203.0.113.9", "X-Real-IP: 203.0.113.9"], "127.0.0.1"),
+            (
+                &["Forwarded: for=203.0.113.9", "X-Real-IP: 203.0.113.9"],
+                "127.0.0.1",
+            ),
             (&[], "127.0.0.1"),
         ] {
             assert_eq!(read(&near, "127.0.0.1", lines).0, asks, "{lines:?}");
             // Nobody else is believed.
-            assert_eq!(read(&near, "192.0.2.1", lines), ("192.0.2.1".into(), false, false));
+            assert_eq!(
+                read(&near, "192.0.2.1", lines),
+                ("192.0.2.1".into(), false, false)
+            );
             assert_eq!(read(&Trust::default(), "127.0.0.1", lines).0, "127.0.0.1");
         }
     }
@@ -274,7 +311,10 @@ mod tests {
         for (lines, https) in [
             (&["X-Forwarded-Proto: https"][..], true),
             (&["X-Forwarded-Proto: http, https"], true),
-            (&["X-Forwarded-Proto: https", "X-Forwarded-Proto: http"], false),
+            (
+                &["X-Forwarded-Proto: https", "X-Forwarded-Proto: http"],
+                false,
+            ),
             (&["X-Forwarded-Proto: wss"], false),
             (&[], false),
         ] {
@@ -285,7 +325,11 @@ mod tests {
 
     #[test]
     fn several_lines_reach_the_program_as_one() {
-        let lines = ["X-Forwarded-For: 198.51.100.1", "Accept: */*", "x-forwarded-for: 203.0.113.9"];
+        let lines = [
+            "X-Forwarded-For: 198.51.100.1",
+            "Accept: */*",
+            "x-forwarded-for: 203.0.113.9",
+        ];
         let mut text = head(&lines);
         trust(&["127.0.0.1"]).read(ip("127.0.0.1"), &mut text);
         let one = ["Accept: */*", "X-Forwarded-For: 198.51.100.1, 203.0.113.9"];
@@ -306,8 +350,18 @@ mod tests {
         both.expect(secret.into()).unwrap();
         for (trust, peer, sent, proxied) in [
             (&alone, "192.0.2.1", &[&*key, asks][..], true),
-            (&alone, "192.0.2.1", &["X-Proxy-Secret: made-up-for-this-tesT", asks], false),
-            (&alone, "192.0.2.1", &["X-Proxy-Secret: made-up", asks], false),
+            (
+                &alone,
+                "192.0.2.1",
+                &["X-Proxy-Secret: made-up-for-this-tesT", asks],
+                false,
+            ),
+            (
+                &alone,
+                "192.0.2.1",
+                &["X-Proxy-Secret: made-up", asks],
+                false,
+            ),
             (&alone, "192.0.2.1", &[&key, &key, asks], false),
             (&alone, "192.0.2.1", &[asks], false),
             (&both, "10.0.0.1", &[&key, asks], true),
@@ -327,8 +381,19 @@ mod tests {
     #[test]
     fn every_address_is_never_a_proxy() {
         for value in [
-            "0.0.0.0/0", "::/0", "10.0.0.1/8", "10.0.0.0/33", "::/129", "10.0.0", "proxy.test",
-            "*", "", "10.0.0.0/", "env:", "env:KS_PROXY_TEST_MISSING", "127.0.0.1:80",
+            "0.0.0.0/0",
+            "::/0",
+            "10.0.0.1/8",
+            "10.0.0.0/33",
+            "::/129",
+            "10.0.0",
+            "proxy.test",
+            "*",
+            "",
+            "10.0.0.0/",
+            "env:",
+            "env:KS_PROXY_TEST_MISSING",
+            "127.0.0.1:80",
         ] {
             assert!(Trust::default().add(value).is_err(), "{value}");
         }

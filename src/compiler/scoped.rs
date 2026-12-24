@@ -385,7 +385,10 @@ impl Compiler<'_, '_> {
         let (mut afters, mut own) = (vec![], args.to_vec());
         #[cfg(feature = "host")]
         own.retain(|arg| {
-            let after = arg.label.as_deref().is_some_and(|l| self.is_after(owner, l));
+            let after = arg
+                .label
+                .as_deref()
+                .is_some_and(|l| self.is_after(owner, l));
             if after {
                 afters.push(self.after(&arg.value));
             }

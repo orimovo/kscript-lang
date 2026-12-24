@@ -147,7 +147,8 @@ impl Compiler<'_, '_> {
                 let at = span(function);
                 self.at = at;
                 let shape = || {
-                    let message = "An after function takes the request and the answer and returns the answer";
+                    let message =
+                        "An after function takes the request and the answer and returns the answer";
                     let mut error = err("KS_TYPE", at, message);
                     error["help"] = json!(SHAPE);
                     error
@@ -229,20 +230,33 @@ impl Compiler<'_, '_> {
         };
         let look = |wanted: &Wanted| {
             let mut found = None;
-            self.find_route(c, c.tree, c.home, &Some(String::new()), false, wanted, &mut found);
+            self.find_route(
+                c,
+                c.tree,
+                c.home,
+                &Some(String::new()),
+                false,
+                wanted,
+                &mut found,
+            );
             found
         };
         let Some(found) = look(&wanted) else {
             return Err(err("KS_ROUTE_PARAM", at, "No get route has this function"));
         };
         if found.inside {
-            let mut error = err("KS_ROUTE_PARAM", at, "The same guard refuses this route too");
+            let mut error = err(
+                "KS_ROUTE_PARAM",
+                at,
+                "The same guard refuses this route too",
+            );
             error["help"] = json!("Move the route out of the guarded group");
             return Err(error);
         }
-        let path = found.path.filter(|p| !p.contains(':')).ok_or_else(|| {
-            err("KS_LABEL", at, "to needs a route without path parameters")
-        })?;
+        let path = found
+            .path
+            .filter(|p| !p.contains(':'))
+            .ok_or_else(|| err("KS_LABEL", at, "to needs a route without path parameters"))?;
         let form = |path: &str| {
             let form = Some(path.to_owned());
             look(&Wanted { form, ..wanted }).is_some()
@@ -253,7 +267,14 @@ impl Compiler<'_, '_> {
         let own = c.handler.is_some_and(|own| {
             let mut all = vec![];
             self.sent_to(c, c.tree, c.home, &mut all);
-            let itself = || look(&Wanted { function: own, form: None, ..wanted })?.path;
+            let itself = || {
+                look(&Wanted {
+                    function: own,
+                    form: None,
+                    ..wanted
+                })?
+                .path
+            };
             all.contains(&own) && (!form(&path) || itself().is_some_and(|own| form(&own)))
         });
         to.value.kind = E::Str(if path.is_empty() { "/".into() } else { path });

@@ -1651,11 +1651,18 @@ impl Host {
     fn meet(&mut self, seen: Option<crate::proxy::Seen>, head: &str) {
         self.seen = seen;
         let own = |line: &str| {
-            let host = line.split_once(':').filter(|(name, _)| name.eq_ignore_ascii_case("host"));
+            let host = line
+                .split_once(':')
+                .filter(|(name, _)| name.eq_ignore_ascii_case("host"));
             host.is_some_and(|(_, host)| {
                 let host = host.trim();
-                let port = host.rsplit_once(':').filter(|(_, port)| !port.ends_with(']'));
-                matches!(port.map_or(host, |p| p.0), "localhost" | "127.0.0.1" | "[::1]")
+                let port = host
+                    .rsplit_once(':')
+                    .filter(|(_, port)| !port.ends_with(']'));
+                matches!(
+                    port.map_or(host, |p| p.0),
+                    "localhost" | "127.0.0.1" | "[::1]"
+                )
             })
         };
         self.near = self.dev
@@ -1869,9 +1876,13 @@ impl Host {
                 let connection = self.stream.as_ref().ok_or("KS_STREAM")?;
                 let head = connection.head.as_deref().ok_or("KS_STREAM")?;
                 let remainder = connection.remainder.clone().unwrap_or_default();
-                let result = self
-                    .sockets
-                    .upgrade(&connection.socket, connection.seen, remainder, head, request)?;
+                let result = self.sockets.upgrade(
+                    &connection.socket,
+                    connection.seen,
+                    remainder,
+                    head,
+                    request,
+                )?;
                 // The host owns the connection now. Its first event waits
                 // for this request to finish.
                 if let Val::Map(m) = &result

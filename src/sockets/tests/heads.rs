@@ -93,7 +93,12 @@ fn a_visitor_behind_a_trusted_proxy_counts_alone() {
     };
     let mut held = vec![];
     // Two are the most of one visitor, and of one network with IPv6.
-    for visitor in ["203.0.113.9", "2001:db8:1:2::1", "203.0.113.9", "2001:db8:1:2::2"] {
+    for visitor in [
+        "203.0.113.9",
+        "2001:db8:1:2::1",
+        "203.0.113.9",
+        "2001:db8:1:2::2",
+    ] {
         let client = ask(visitor);
         let got = ready(&sockets, Duration::from_secs(2)).expect(visitor);
         assert!(got.seen.unwrap().proxied);

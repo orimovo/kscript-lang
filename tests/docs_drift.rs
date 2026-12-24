@@ -302,6 +302,19 @@ const SERVICES: &[&str] = &[
 /// Libraries the pinned catalogue does not hold yet. Their examples are
 /// checked from the first catalogue that does. Then take the name out.
 const NEXT: &[&str] = &["settings"];
+/// Versions that a `kscript next` example needs. It is checked from the first
+/// catalogue that holds them. Then change its tag and take the line out.
+const NEWER: &[(&str, &str)] = &[("client", "0.1.0-rc.8"), ("routes", "0.6.0-rc.10")];
+
+/// `0.6.0-rc.10` in the order of versions. The catalogue has no other form.
+fn order(version: &str) -> Vec<u64> {
+    let parts = version.split(|c: char| !c.is_ascii_digit());
+    let mut parts: Vec<u64> = parts.filter_map(|part| part.parse().ok()).collect();
+    if parts.len() == 3 {
+        parts.push(u64::MAX);
+    }
+    parts
+}
 
 struct Block {
     chapter: String,
@@ -367,7 +380,7 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
         assert!(
             matches!(
                 block.tag.as_str(),
-                "" | "fragment" | "error" | "service" | "test" | "more"
+                "" | "fragment" | "error" | "service" | "test" | "more" | "next"
             ),
             "{} block {}: unknown tag",
             block.chapter,
@@ -390,7 +403,7 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
         let mut imports = import_names(&source);
         // `service` and `test` examples use libraries with their own imports and
         // the grants a reader has to give them.
-        let granted = matches!(block.tag.as_str(), "service" | "test" | "more");
+        let granted = matches!(block.tag.as_str(), "service" | "test" | "more" | "next");
         if granted && let Some((_, data)) = &catalogue {
             let mut waiting: Vec<String> = imports.iter().cloned().collect();
             while let Some(name) = waiting.pop() {
@@ -414,6 +427,17 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
             let files = catalogue.as_ref().map(|(_, data)| &data["files"]);
             files.is_none_or(|files| files[format!("kscript-{name}/kscript.json")].is_null())
         };
+        let older = |(name, needs): &(&str, &str)| {
+            let manifest = catalogue.as_ref().and_then(|(_, data)| {
+                data["files"][format!("kscript-{name}/kscript.json")].as_str()
+            });
+            let manifest: Value = serde_json::from_str(manifest.unwrap_or("")).unwrap_or_default();
+            let has = manifest["version"].as_str().unwrap_or("0");
+            imports.contains(*name) && order(has) < order(needs)
+        };
+        if block.tag == "next" && NEWER.iter().any(older) {
+            continue;
+        }
         if NEXT
             .iter()
             .any(|name| imports.contains(*name) && waits(name))

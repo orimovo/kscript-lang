@@ -180,13 +180,16 @@ echo film.ok ? film.sha256 : film.code
 
 A script or a job waits as long as you say, up to 15 minutes.
 
-```kscript fragment
+```kscript next
+import "kscript/client" as client
+
 let report = client.get("https://api.example.org/report", timeout: 2m)
+if report.ok => echo report.body
 ```
 
 A page has five seconds. Start the request in one page and read the answer in a later one.
 
-```kscript fragment
+```kscript next
 import "kscript/client" as client
 import "kscript/http" as http
 import "kscript/routes" as routes
@@ -332,7 +335,7 @@ A refusal answers 403 unless you give `failure:`. `->can(policy)` reads as a per
 
 `to:` names the page that a refused browser goes to.
 
-```kscript fragment
+```kscript next
 import "kscript/auth" as auth
 import "kscript/http" as http
 import "kscript/routes" as routes
@@ -364,7 +367,7 @@ routes {
 
 `after:` names a function that gets each answer before it goes out.
 
-```kscript fragment
+```kscript next
 import "kscript/http" as http
 import "kscript/routes" as routes
 import "kscript/web" as web

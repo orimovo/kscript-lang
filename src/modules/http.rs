@@ -31,7 +31,10 @@ const OWN: [(&str, &str); 24] = [
     ("allow", SERVER),
     ("x-content-type-options", "It is always nosniff"),
     ("cross-origin-resource-policy", "Use corsOrigins"),
-    ("x-frame-options", "Use frame-ancestors in Content-Security-Policy"),
+    (
+        "x-frame-options",
+        "Use frame-ancestors in Content-Security-Policy",
+    ),
     ("content-type", ANSWER),
     ("content-encoding", ANSWER),
     ("content-disposition", ANSWER),
@@ -129,7 +132,11 @@ fn list(key: &str, value: &Value) -> Result<Vec<String>, Wrong> {
             return Err((at, "Leave \"*\" out, or give nothing else".into()));
         }
     }
-    Ok(items.iter().filter_map(Value::as_str).map(String::from).collect())
+    Ok(items
+        .iter()
+        .filter_map(Value::as_str)
+        .map(String::from)
+        .collect())
 }
 
 fn headers(value: &Value) -> Result<Vec<String>, Wrong> {
@@ -185,7 +192,9 @@ fn advice(key: &str, value: &str) -> String {
     };
     match (near, key) {
         (Some(near), _) => format!("Write \"{near}\""),
-        (_, "corsOrigins") => "Give the scheme and host, such as \"https://app.example.com\"".into(),
+        (_, "corsOrigins") => {
+            "Give the scheme and host, such as \"https://app.example.com\"".into()
+        }
         (_, "corsPaths") => "Give the start of a path, such as \"/api\"".into(),
         (_, "corsHeaders") => "Give the name of a header".into(),
         _ => String::new(),
@@ -210,7 +219,9 @@ fn same_site(value: &str) -> bool {
 
 fn token(value: &str) -> bool {
     (1..=64).contains(&value.len())
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 // `/` or `/api/v1`. A request path is compared as it is sent.
@@ -278,8 +289,9 @@ fn local(value: &str) -> bool {
         },
     };
     ["localhost", "127.0.0.1", "[::1]"].iter().any(|host| {
-        rest.strip_prefix(host)
-            .is_some_and(|end| end.is_empty() || end.strip_prefix(':').is_some_and(|p| port(p, usual)))
+        rest.strip_prefix(host).is_some_and(|end| {
+            end.is_empty() || end.strip_prefix(':').is_some_and(|p| port(p, usual))
+        })
     })
 }
 
@@ -320,22 +332,49 @@ mod tests {
             (r#"{"headers":{"X-A:b":"1"}}"#, "headers/X-A:b"),
             (r#"{"headers":{"X-A":"1","x-a":"2"}}"#, "headers/x-a"),
             (r#"{"headers":{"Set-Cookie":"a=1"}}"#, "headers/Set-Cookie"),
-            (r#"{"headers":{"Access-Control-Max-Age":"1"}}"#, "headers/Access-Control-Max-Age"),
-            (r#"{"headers":{"Refresh":"0; url=https://evil.test"}}"#, "headers/Refresh"),
+            (
+                r#"{"headers":{"Access-Control-Max-Age":"1"}}"#,
+                "headers/Access-Control-Max-Age",
+            ),
+            (
+                r#"{"headers":{"Refresh":"0; url=https://evil.test"}}"#,
+                "headers/Refresh",
+            ),
             (r#"{"corsOrigins":[]}"#, "corsOrigins"),
             (r#"{"corsOrigins":"*"}"#, "corsOrigins"),
             (r#"{"corsOrigins":["null"]}"#, "corsOrigins/0"),
             (r#"{"corsOrigins":["*","https://a.test"]}"#, "corsOrigins/0"),
-            (r#"{"corsOrigins":["https://a.test","https://*.a.test"]}"#, "corsOrigins/1"),
+            (
+                r#"{"corsOrigins":["https://a.test","https://*.a.test"]}"#,
+                "corsOrigins/1",
+            ),
             (r#"{"corsOrigins":["https://a@b.test"]}"#, "corsOrigins/0"),
-            (r#"{"corsOrigins":["http://localhost.evil.test"]}"#, "corsOrigins/0"),
-            (r#"{"corsOrigins":["http://localhost:80"]}"#, "corsOrigins/0"),
-            (r#"{"corsOrigins":["*"],"corsCredentials":true}"#, "corsOrigins"),
+            (
+                r#"{"corsOrigins":["http://localhost.evil.test"]}"#,
+                "corsOrigins/0",
+            ),
+            (
+                r#"{"corsOrigins":["http://localhost:80"]}"#,
+                "corsOrigins/0",
+            ),
+            (
+                r#"{"corsOrigins":["*"],"corsCredentials":true}"#,
+                "corsOrigins",
+            ),
             (r#"{"corsCredentials":true}"#, "corsCredentials"),
             (r#"{"corsPaths":["/api"]}"#, "corsPaths"),
-            (r#"{"corsOrigins":["*"],"corsPaths":["api"]}"#, "corsPaths/0"),
-            (r#"{"corsOrigins":["*"],"corsPaths":["/a/../b"]}"#, "corsPaths/0"),
-            (r#"{"corsOrigins":["*"],"corsHeaders":["X A"]}"#, "corsHeaders/0"),
+            (
+                r#"{"corsOrigins":["*"],"corsPaths":["api"]}"#,
+                "corsPaths/0",
+            ),
+            (
+                r#"{"corsOrigins":["*"],"corsPaths":["/a/../b"]}"#,
+                "corsPaths/0",
+            ),
+            (
+                r#"{"corsOrigins":["*"],"corsHeaders":["X A"]}"#,
+                "corsHeaders/0",
+            ),
             (r#"{"bodyLimit":4}"#, "bodyLimit"),
             (r#"{"bodyLimit":"897KB"}"#, "bodyLimit"),
             (r#"{"bodyLimit":"04KB"}"#, "bodyLimit"),
@@ -351,7 +390,10 @@ mod tests {
         for (given, fixed) in [
             ("https://App.example.com", "https://app.example.com"),
             ("https://app.example.com/", "https://app.example.com"),
-            ("https://app.example.com/shop?x=1", "https://app.example.com"),
+            (
+                "https://app.example.com/shop?x=1",
+                "https://app.example.com",
+            ),
             ("https://app.example.com:443", "https://app.example.com"),
             ("http://app.example.com", "https://app.example.com"),
             ("app.example.com", "https://app.example.com"),

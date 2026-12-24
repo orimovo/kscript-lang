@@ -17,9 +17,9 @@ use std::{
 #[cfg(feature = "host")]
 pub(crate) mod environment;
 #[cfg(feature = "host")]
-pub(crate) mod http;
-#[cfg(feature = "host")]
 mod grants;
+#[cfg(feature = "host")]
+pub(crate) mod http;
 pub(crate) mod index;
 mod locks;
 mod manifest;
@@ -1639,8 +1639,9 @@ impl Package {
                 if !help.is_empty() {
                     let name = key.trim_start_matches("/http/");
                     found["reason"] = json!("value");
-                    found["message"] =
-                        json!(format!("{name} in kscript.json has a value that is not allowed"));
+                    found["message"] = json!(format!(
+                        "{name} in kscript.json has a value that is not allowed"
+                    ));
                     found["help"] = json!(help);
                 }
                 found
