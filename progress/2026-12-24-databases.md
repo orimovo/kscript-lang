@@ -26,4 +26,11 @@ A verb called in a file that does not import its library, `shop.Book()->find(1)`
 | A field compared with another field, `.starts < .ends` | Refused with a clear message. No row asks for it |
 | Completion after `rule` in a model block | It works in a struct |
 
+| Production CLI, measured by CI | main at `df41b018` | With this |
+| --- | ---: | ---: |
+| Linux musl | 2,845,088 | 2,877,856 (+32,768) |
+| Linux glibc | 2,996,584 | ⚠️ 3,029,224 (+32,640), over the limit of 3,000,000 |
+
+`perf/smaller-command` must be in main first. A local musl build with both is 2,575,072 bytes. A built program does not change.
+
 Checks: `cargo test --locked --features host,ide --test it -- model_filters::` on the VM and as built programs. The library's own tests run on SQLite and PostgreSQL.
