@@ -233,7 +233,7 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 | 23 December | Memory budget | 2,894,928 to 2,917,200 (+22,272; +53,760 before trimming) | The allocator methods are not inlined, and the allocator says how large a freed block is, so thousands of call sites pass one argument less. glibc builds drop unwind tables too | Unchanged | None needed |
 | 24 December | Trim: the crash-trace reader | 2,995,088 to 2,734,400 (−260,688 bytes) | See [below](#trimming-the-cli-without-slowing-it) | Unchanged | None needed |
 
-| 24 December | Trim: one copy of the same code | 2,845,088 to 2,546,096 (−298,992 bytes; glibc 2,996,584 to 2,380,264, −616,320) | See [below](#one-copy-of-the-same-code) | Unchanged | None needed |
+| 24 December | Trim: one copy of the same code | 2,845,088 to 2,546,096 (−298,992 bytes; glibc 2,996,584 to 2,501,880, −494,704) | See [below](#one-copy-of-the-same-code) | Unchanged | None needed |
 
 `cli_bytes` is fixed at 3,000,000 (approved by the user, 21 December). Step PRs do not raise it. Step 13 reviews the size before 1.0: duplicate generic code and a `cargo bloat` pass on musl.
 
@@ -307,9 +307,9 @@ Use `ordered` for a new map from an iterator of pairs. Both keep the last value 
 | Checked against main at `c1fe23cd` on GitHub | Result |
 | --- | --- |
 | Heap calls and bytes of the 11 gated workloads, bytes of the built programs | Equal |
-| Instructions of `check mixed` and `check types` | −5.2% and −4.8% |
-| Instructions of `run mixed` and `run types` | −0.06% and +0.01% |
-| Peak memory of `types` and `aliases` on the VM | −4% to −12% |
+| Instructions of `check mixed` and `check types` | −6.4% and −5.8% |
+| Instructions of `run mixed` and `run types` | −0.07% and −0.01% |
+| Peak memory of `types` and `aliases` on the VM | −8% to −13% |
 | Programs from `build --fast` for glibc | 1,965,728 to 1,945,528 bytes, the same memory within the spread of the runs, 1% fewer instructions to start |
 
 ⚠️ One case is slower: a single file with 16,875 structs, close to the token limit, checks in 0.86 s instead of 0.77 s on a Mac (best of nine). Files with 22,500 functions or 3,000 functions and 1,000 structs take the same time as before.
