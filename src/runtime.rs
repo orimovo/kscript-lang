@@ -558,14 +558,22 @@ pub fn parse(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
         return Val::Null;
     };
     let rule = crate::refinement::rule_id(ty).map(|id| &rules[id]);
-    let parsed = match rule.map_or(ty, |r| r.base) {
+    let base = rule.map_or(ty, |r| r.base);
+    let parsed = scalar(&text, base).unwrap_or_else(|| Val::Str(text).coerce(base).ok());
+    parsed
+        .and_then(|v| rule.map_or(Some(v.clone()), |r| r.check(v, false, false, rules).ok()))
+        .unwrap_or(Val::Null)
+}
+/// The number or bool that a text is, or nothing for any other type.
+pub fn scalar(text: &str, base: &str) -> Option<Option<Val>> {
+    Some(match base {
         // Canonical decimal only, so `+7` and `007` cannot alias `7`.
         "int" => text
             .parse()
             .ok()
             .filter(|_| {
-                let digits = text.strip_prefix('-').unwrap_or(&text);
-                !text.starts_with('+') && (!digits.starts_with('0') || &*text == "0")
+                let digits = text.strip_prefix('-').unwrap_or(text);
+                !text.starts_with('+') && (!digits.starts_with('0') || text == "0")
             })
             .map(Val::Int),
         "float" => text
@@ -575,13 +583,10 @@ pub fn parse(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
             .map(Val::Float),
         "bool" => ["false", "true"]
             .iter()
-            .position(|b| **b == *text)
+            .position(|b| *b == text)
             .map(|i| Val::Bool(i == 1)),
-        base => Val::Str(text).coerce(base).ok(),
-    };
-    parsed
-        .and_then(|v| rule.map_or(Some(v.clone()), |r| r.check(v, false, false, rules).ok()))
-        .unwrap_or(Val::Null)
+        _ => return None,
+    })
 }
 pub fn group(locals: &mut [Val], slots: &[usize], required: bool) -> Result<(), String> {
     let mut active = 0;
@@ -615,18 +620,27 @@ pub fn advance(locals: &mut [Val], counter: usize, bound: usize) -> Result<bool,
 pub fn exception(value: Val) -> Result<Val, String> {
     // `throw "text"` is an exception of the plainest kind.
     if matches!(value, Val::Str(_)) {
-        return Ok(Val::Map(Shared::new(BTreeMap::from([
+        return Ok(Val::Map(Shared::new(ordered([
             ("type".into(), Val::Str("Error".into())),
             ("message".into(), value),
         ]))));
     }
-    if !matches!(value, Val::Map(_))
-        || !matches!(value.field("type")?, Val::Str(_))
-        || !matches!(value.field("message")?, Val::Str(_))
-    {
+    if text_of(&value, "type")?.is_none() || text_of(&value, "message")?.is_none() {
         return Err("KS_THROW".into());
     }
     Ok(value)
+}
+
+/// One text of an exception. `Val::field` also knows the fields of every other
+/// type, and a program that only throws would carry them all.
+fn text_of<'a>(value: &'a Val, key: &str) -> Result<Option<&'a Text>, &'static str> {
+    let Val::Map(fields) = value else {
+        return Ok(None);
+    };
+    match fields.get(key).ok_or("KS_KEY")? {
+        Val::Str(text) => Ok(Some(text)),
+        _ => Ok(None),
+    }
 }
 
 /// One instruction of one function.
@@ -688,9 +702,9 @@ pub fn uncaught(code: &str) -> Option<(String, Vec<Place>)> {
         return None;
     }
     let (value, places) = THROWN.take()?;
-    match value.field("message") {
-        Ok(Val::Str(text)) if code == "KS_THROW" && !LOG.lock().on => {
-            Some((shown(&text, MESSAGE), places))
+    match text_of(&value, "message") {
+        Ok(Some(text)) if code == "KS_THROW" && !LOG.lock().on => {
+            Some((shown(text, MESSAGE), places))
         }
         _ => None,
     }
@@ -737,7 +751,7 @@ pub fn exit_code() -> u8 {
 }
 
 pub fn type_error() -> Val {
-    Val::Map(Shared::new(BTreeMap::from([
+    Val::Map(Shared::new(ordered([
         ("type".into(), Val::Str("Type".into())),
         ("message".into(), Val::Str("Invalid value type".into())),
     ])))

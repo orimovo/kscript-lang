@@ -1,6 +1,7 @@
 // Only compiler-created instructions reach this interpreter. No external bytecode loader.
 use crate::runtime::{self, LIMIT, Output, boolean};
 use crate::values::Val;
+use crate::words::{self, ANYTHING};
 
 mod cycle;
 mod integers;
@@ -239,7 +240,7 @@ impl Program {
         let _memory = crate::memory::enter(false);
         let mut here = Frame::default();
         let mut frames = Vec::new();
-        let result = crate::words::locals(&self.rules, self.bodies[0].slots)
+        let result = words::locals::<ANYTHING>(&self.rules, self.bodies[0].slots)
             .and_then(|locals| {
                 self.execute_with(
                     &mut here,

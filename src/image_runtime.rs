@@ -170,7 +170,7 @@ pub fn start(bytes: &'static [u8]) {
     let program = Input(bytes).program().unwrap_or_else(|| invalid());
     #[cfg(feature = "host")]
     let program = lent(bytes);
-    let options = words::begin(&program.rules);
+    let options = words::begin::<{ words::ANYTHING }>(&program.rules);
     #[cfg(not(feature = "host"))]
     launch(&options, &program.rules, || {
         memory::arguments(&options).map_err(|code| fault(code.into(), 0))?;
@@ -249,7 +249,7 @@ fn invalid() -> ! {
 pub fn print_scalars(bytes: &'static [u8]) {
     use values::{Text, Val};
     let mut input = Input(bytes);
-    let options = words::begin(&[]);
+    let options = words::begin::<{ words::NOTHING }>(&[]);
     launch(&options, &[], || {
         let mut output = runtime::Output::new();
         let mut i = 0;
@@ -292,7 +292,10 @@ fn launch(options: &[String], rules: &[Rule], run: impl FnOnce() -> Result<Strin
         Err(e) => {
             let mut places = vec![(e.body, e.pc)];
             places.extend(e.callers.iter().rev());
-            let text = words::stopped(rules, &e.code, e.message.as_deref(), &places);
+            let text = match &e.message {
+                Some(message) => words::uncaught(rules, message, &places),
+                None => words::stopped(&e.code, places[0]),
+            };
             eprintln!("{text}");
             3
         }

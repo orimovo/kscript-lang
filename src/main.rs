@@ -404,14 +404,15 @@ fn command(
         return Err(error);
     }
     if action == "run" && extra.iter().any(|flag| flag == "--help" || flag == "-h") {
-        let text = words::help(&compiled.program.rules, &format!("kscript {file}"));
+        let text =
+            words::help::<{ words::ANYTHING }>(&compiled.program.rules, &format!("kscript {file}"));
         return Ok(match plain {
             true => Value::String(text),
             false => json!({"help":text}),
         });
     }
     if runnable || action == "bench" {
-        words::check(&compiled.program.rules).map_err(misfit)?;
+        words::check::<{ words::ANYTHING }>(&compiled.program.rules).map_err(misfit)?;
     }
     // A web entry whose manifest delegates `listen` runs like `kscript serve`:
     // the same loopback listener and announcement, no wider grant. A program

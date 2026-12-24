@@ -367,6 +367,32 @@ An app that imports a library but calls one function:
 
 The pass keeps bodies reachable from the entry through calls, function values and method tables, with their argument layouts. Native builds use the same walk but keep every function's original number, so failures name the same place. The issues application for x64 musl went 2,235,784 → 2,208,648 bytes (−1.2%) and built 4.3% faster. Strings and rules of unused code stay.
 
+### What a native program leaves out
+
+24 December, base `729430ce`. Bytes of the programs that `tools/performance.py` builds, as local x64 musl builds with `rust-lld`. Each is within 8 bytes of GitHub's own figure for the second column. The limit stays 1,100,000.
+
+| Program | main | With script arguments | Now |
+| --- | ---: | ---: | ---: |
+| startup | 603,408 | 1,091,760 | 624,240 |
+| blocks | 626,064 | 1,094,800 | 646,832 |
+| imported | 990,288 | 1,104,208 | 726,576 |
+| interpolate | 624,112 | 1,106,704 | 644,688 |
+| aliases | 998,800 | 1,113,840 | 764,496 |
+| types | 1,061,744 | 1,123,216 | 886,096 |
+
+Reading the words after a program's name pulled the whole type system into every program. On main, one comparison did the same. What brought it in, measured in this order on `types`:
+
+| Change | Bytes | Why it was there |
+| --- | ---: | --- |
+| The compiler writes what `main` takes (`WANTS`) and whether anything throws (`THROWS`) into the program. Both are constants, so the linker drops the rest | −19,360 | A program without parameters carried the parser of every type |
+| Generated code calls the part of an operator that it needs: `equality`, `order`, `member` or `arithmetic` | −6,944 | `binary` holds them all, and `in` calls every method of every type |
+| The checks of a rule call `equality` and `order` | −198,016 | The same. A rule has no other operators |
+| A rule without fields starts with an empty map | −12,800 | Code that fills a map |
+
+A program that takes no arguments still refuses every word. It has a small refusal of its own for that. Heap calls and bytes of the 11 gated workloads are equal to main. Times against main: 1.00 in the VM and 0.99 for built programs, the geometric mean of the medians of 12 paired rounds on a busy Mac.
+
+In code that a built program carries, call the narrow part when the operator is known, not `Val::binary`. For a map that you made, read `fields.get(..)`, not `Val::field`.
+
 ### Embedded runtime sources
 
 The production CLI carries the Rust runtime source that `kscript build` compiles into standalone programs. On main `48ea1b7` that is 131,815 bytes of source. The byte-oriented packer stored it in 64,826 bytes. A comment-stripped, Huffman-coded stream ([pack_codec.rs](../src/pack_codec.rs)) stores it in 29,096. The musl CLI (`rust-lld`) went 1,948,680 → 1,919,816 (−28,864). VM code is unchanged, and the generated programs differ only by the dropped comments. Decoding all sources takes 0.37 ms. `kscript build` alternating-run medians against main: 0.98–1.00 (`mixed`, `loop`); `check` and `run` 1.00, because nothing decodes at startup. Data: [runtime-source-pack.json](../evidence/2026-12-17/runtime-source-pack.json).

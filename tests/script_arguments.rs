@@ -457,11 +457,21 @@ fn a_script_without_parameters_takes_no_words() {
     ] {
         let script = Script::new(source);
         script.write("lib.kscript", "export fn main(text: string) { echo text }");
-        let binary = script.build(&[]);
-        script.prints(&binary, &[], "began");
-        script.prints(&binary, &["--"], "began");
-        script.refuses(&binary, &["Joan"], None, "extra");
-        script.refuses(&binary, &["--loud"], Some("loud"), "unknown");
+        // A built program has a refusal of its own for this.
+        for flags in [&[][..], &["--native"]] {
+            let binary = script.build(flags);
+            script.prints(&binary, &[], "began");
+            script.prints(&binary, &["--"], "began");
+            script.prints(&binary, &["--memory", "64MB"], "began");
+            for words in [&["Joan"][..], &["--", "--loud"], &[""], &["-5"]] {
+                script.refuses(&binary, words, None, "extra");
+            }
+            for words in [&["--loud"][..], &["Joan", "--loud=1"], &["-loud", "--"]] {
+                script.refuses(&binary, words, Some("loud"), "unknown");
+            }
+            script.refuses(&binary, &["--memory=64MB"], Some("memory"), "form");
+            script.refuses(&binary, &vec!["x"; 10_001], None, "limit");
+        }
     }
 }
 

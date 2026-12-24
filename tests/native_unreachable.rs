@@ -142,6 +142,46 @@ export fn last(n: int): int => n\n";
 }
 
 #[test]
+fn a_program_has_only_the_code_for_what_it_uses() {
+    // The value of `WANTS` is one of the constants in src/words.rs.
+    for (label, main, wants, throws) in [
+        ("none", "echo 1 < 2", 0, false),
+        ("no-words", "fn main() { throw 'x' }", 0, true),
+        // Nothing reaches the only `throw`.
+        ("unused", "fn f() { throw 'x' }\necho [1] == [2]", 0, false),
+        (
+            "simple",
+            "fn main(a: string, b?: hidden int, c: list<float>, d: bool = true) { echo a }",
+            1,
+            false,
+        ),
+        (
+            "native-type",
+            "fn main(a: list<duration>) { echo a }",
+            2,
+            false,
+        ),
+        (
+            "rule",
+            "type Seat with [int] { min: 1 }\nfn main(a: string, b: Seat) { echo 'a' in [a] }",
+            2,
+            false,
+        ),
+    ] {
+        let source = Project::new(label, &[("main.kscript", main)]).rust();
+        for constant in [
+            format!("const WANTS: u8 = {wants};"),
+            format!("const THROWS: bool = {throws};"),
+        ] {
+            assert!(source.contains(&constant), "{label} {constant}");
+        }
+        // It names the part of an operator that it needs. All of them together
+        // bring every method of every type.
+        assert!(!source.contains(".binary("), "{label}");
+    }
+}
+
+#[test]
 fn functions_reached_without_a_direct_call_stay() {
     let project = Project::new(
         "indirect",

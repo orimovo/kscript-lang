@@ -5,6 +5,13 @@ use runtime::{LIMIT,boolean};
 // one copy.
 static RULES: std::sync::OnceLock<Vec<refinement::Rule>> = std::sync::OnceLock::new();
 
+// Without the sort that `collect` brings.
+fn names(list: Vec<String>) -> std::collections::BTreeSet<String> {
+    let mut names = std::collections::BTreeSet::new();
+    names.extend(list);
+    names
+}
+
 struct State {
     methods: runtime::MethodScope,
     thrown: Option<Val>,
@@ -118,7 +125,7 @@ fn execute(slots: usize) -> Execution {
     let rules = RULES.get_or_init(rules);
     let _memory = memory::enter(false);
     let mut at = (0, 0);
-    let result = words::locals(rules, slots).and_then(|locals| {
+    let result = words::locals::<WANTS>(rules, slots).and_then(|locals| {
         let mut state = State::new(locals);
         state.output = runtime::Output::new();
         let result = f0(&mut state, 0).and_then(|()| runtime::exit(state.stack.pop()));
@@ -128,7 +135,7 @@ fn execute(slots: usize) -> Execution {
         result.map_err(memory::cause).and(sent)
     });
     // Also when it ends well: a caught exception does not outlive its run.
-    let thrown = runtime::uncaught(result.as_ref().err().map_or("", String::as_str));
+    let thrown = if THROWS { runtime::uncaught(result.as_ref().err().map_or("", String::as_str)) } else { None };
     let result = result.and_then(|()| check_run().map_err(String::from));
     result.map_err(|code| (code, at, thrown))
 }
@@ -148,8 +155,12 @@ fn launch(slots: usize, options: &[String]) {
     let code = match result {
         Ok(()) => runtime::exit_code().into(),
         Err((code, at, thrown)) => {
-            let (message, places) = thrown.map_or((None, vec![at]), |(m, places)| (Some(m), places));
-            eprintln!("{}", words::stopped(RULES.get_or_init(rules), &code, message.as_deref(), &places));
+            let text = if THROWS && let Some((message, places)) = thrown {
+                words::uncaught(RULES.get_or_init(rules), &message, &places)
+            } else {
+                words::stopped(&code, at)
+            };
+            eprintln!("{text}");
             3
         }
     };

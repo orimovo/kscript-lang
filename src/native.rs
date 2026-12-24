@@ -408,6 +408,14 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             "use system::{check_deadline, check_run, steps as step_budget};\nfn dispatch(slots: usize, _: &[String]) -> Execution { system::run(|| execute(slots), || || execute(slots), |error| &error.0) }\n"
         );
     }
+    let throws = reached().any(|(_, b)| b.ops.iter().any(|op| matches!(op, Op::Raise)));
+    // What the program does not use is then not in its executable.
+    let wants = crate::words::wants(&program.rules);
+    writeln!(
+        source,
+        "const WANTS: u8 = {wants};\nconst THROWS: bool = {throws};"
+    )
+    .unwrap();
     source.push_str(standalone);
     source.push_str("fn rules() -> Vec<refinement::Rule> { vec![");
     for rule in &program.rules {
@@ -433,15 +441,28 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         for member in &rule.variants {
             write!(source, "{member:?}.to_owned(),").unwrap();
         }
-        source.push_str("],fields:std::collections::BTreeMap::from([");
-        for (key, kind) in &rule.fields {
-            write!(source, "({key:?}.to_owned(),{kind:?}.to_owned()),").unwrap();
+        source.push_str("],fields:");
+        // An empty one needs no code that fills a map.
+        if rule.fields.is_empty() {
+            source.push_str("Default::default()");
+        } else {
+            source.push_str("values::ordered(vec![");
+            for (key, kind) in &rule.fields {
+                write!(source, "({key:?}.to_owned(),{kind:?}.to_owned()),").unwrap();
+            }
+            source.push_str("])");
         }
-        source.push_str("]),optional:std::collections::BTreeSet::from([");
-        for key in &rule.optional {
-            write!(source, "{key:?}.to_owned(),").unwrap();
+        source.push_str(",optional:");
+        if rule.optional.is_empty() {
+            source.push_str("Default::default()");
+        } else {
+            source.push_str("names(vec![");
+            for key in &rule.optional {
+                write!(source, "{key:?}.to_owned(),").unwrap();
+            }
+            source.push_str("])");
         }
-        source.push_str("]),checks:vec![");
+        source.push_str(",checks:vec![");
         for term in &rule.checks {
             write!(source, "{term:?}.to_owned(),").unwrap();
         }
@@ -453,7 +474,6 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         .unwrap();
     }
     source.push_str("] }\n");
-    let throws = reached().any(|(_, b)| b.ops.iter().any(|op| matches!(op, Op::Raise)));
     let targets: BTreeSet<_> = reached()
         .flat_map(|(_, b)| &b.ops)
         .filter_map(|op| match op {
@@ -676,12 +696,12 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 write!(source, "{id}=>e{id}(s,0,pc),").unwrap();
             }
         }
-        source.push_str("_=>Ok(())}; runtime::uncaught(\"\"); }\n");
+        source.push_str("_=>Ok(())}; if THROWS { runtime::uncaught(\"\"); } }\n");
     }
     writeln!(
         source,
         // The first thread has whatever stack the system gives it.
-        "fn main() {{ let run=std::thread::Builder::new().stack_size(runtime::STACK).spawn(||{{ let options=words::begin(RULES.get_or_init(rules)); {setup} launch({},&options); }}); match run.map(std::thread::JoinHandle::join) {{ Ok(Ok(()))=>(), Ok(Err(_))=>std::process::exit(101), Err(_)=>{{ eprintln!(\"{{}}\", runtime::LIMIT); std::process::exit(3) }} }} }}",
+        "fn main() {{ let run=std::thread::Builder::new().stack_size(runtime::STACK).spawn(||{{ let options=words::begin::<WANTS>(RULES.get_or_init(rules)); {setup} launch({},&options); }}); match run.map(std::thread::JoinHandle::join) {{ Ok(Ok(()))=>(), Ok(Err(_))=>std::process::exit(101), Err(_)=>{{ eprintln!(\"{{}}\", runtime::LIMIT); std::process::exit(3) }} }} }}",
         program.bodies[0].slots
     )
     .unwrap();
@@ -1075,7 +1095,16 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands, 
         OptionalField(k) => format!("runtime::optional_field(s.pop()?,{})?", string(k)),
         Cast(k) => format!("runtime::cast(s.pop()?,{},&s.rules)?", string(k)),
         Unary(k) => format!("s.pop()?.unary({})?", string(k)),
-        Binary(k) => format!("{{let r=s.pop()?;s.pop()?.binary({},r)?}}", string(k)),
+        Binary(k) => {
+            use crate::values::Operator;
+            let part = match Operator::of(&p.strings[k]) {
+                Operator::Equality => "equality",
+                Operator::Order => "order",
+                Operator::Member => "member",
+                Operator::Arithmetic => "arithmetic",
+            };
+            format!("{{let r=s.pop()?;s.pop()?.{part}({},r)?}}", string(k))
+        }
         AddInt | SubInt | MulInt => {
             let method = checked_method(op);
             format!(

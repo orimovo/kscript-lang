@@ -28,6 +28,27 @@ const PLAIN: &str = "serve gc-stats audit locked json list plan help version";
 const MOST: usize = 10_000;
 const CALLS: usize = 16;
 
+/// What a program takes, known when it is built. Its executable then has only
+/// the code for that, and the refusal of every other word.
+pub const NOTHING: u8 = 0;
+/// Text, numbers and flags without rules, or lists of them.
+pub const SIMPLE: u8 = 1;
+pub const ANYTHING: u8 = 2;
+
+/// Which of these a program needs.
+#[allow(dead_code)]
+pub fn wants(rules: &[Rule]) -> u8 {
+    let main = rules.iter().filter(|rule| rule.base == MAIN);
+    let kinds = main.flat_map(|rule| &rule.variants).map(|ty| {
+        let open = ty.strip_prefix("hidden ").unwrap_or(ty);
+        match open.trim_end_matches("[]") {
+            "string" | "int" | "float" | "bool" => SIMPLE,
+            _ => ANYTHING,
+        }
+    });
+    kinds.max().unwrap_or(NOTHING)
+}
+
 /// Why the words do not fit. It never holds a value somebody typed.
 #[derive(Debug, Default)]
 pub struct Problem {
@@ -79,27 +100,32 @@ impl std::fmt::Display for Problem {
 
 /// A name without its dashes and case, so `readEnv` is `read-env`.
 fn plain(name: &str) -> String {
-    let letters = name.chars().filter(|c| !matches!(c, '-' | '_'));
-    letters.flat_map(char::to_lowercase).collect()
+    let mut plain = name.replace(['-', '_'], "");
+    plain.make_ascii_lowercase();
+    plain
 }
 
-fn own<'a>() -> impl Iterator<Item = &'a str> {
-    TAKES.split(' ').chain(PLAIN.split(' '))
+/// Whether a list of options has this name.
+fn among(options: &str, name: &str) -> bool {
+    options.split(' ').any(|option| option == name)
 }
 
 /// Whether a parameter of `main` would look like an option of KScript.
 #[allow(dead_code)]
 pub fn reserved(name: &str) -> bool {
-    own().any(|option| plain(option) == plain(name))
+    let name = plain(&name.to_lowercase());
+    let like = |options: &str| options.split(' ').any(|option| plain(option) == name);
+    like(TAKES) || like(PLAIN)
 }
 
 /// The arguments of this process.
 pub fn typed() -> Result<Vec<String>, Problem> {
-    let words = std::env::args_os().skip(1);
-    words
-        .map(|word| word.into_string())
-        .collect::<Result<_, _>>()
-        .map_err(|_| problem("text", "", String::new()))
+    let mut words = Vec::new();
+    for word in std::env::args_os().skip(1) {
+        let word = word.into_string();
+        words.push(word.map_err(|_| problem("text", "", String::new()))?);
+    }
+    Ok(words)
 }
 
 /// Puts the script's own words aside. What is left are options of KScript.
@@ -113,13 +139,13 @@ pub fn split(args: Vec<String>) -> Result<(Vec<String>, Vec<String>), Problem> {
             words.push(arg);
             words.extend(args);
             break;
-        } else if arg == "-h" || PLAIN.split(' ').any(|own| own == name) {
+        } else if arg == "-h" || among(PLAIN, name) {
             options.push(arg);
-        } else if TAKES.split(' ').any(|own| own == name) {
+        } else if among(TAKES, name) {
             options.push(arg);
             options.extend(args.next_if(|value| !value.starts_with('-')));
         } else if let Some((name, _)) = name.split_once('=')
-            && own().any(|own| own == name)
+            && (among(TAKES, name) || among(PLAIN, name))
         {
             return Err(problem("form", name, String::new()));
         } else {
@@ -147,15 +173,18 @@ pub fn given() -> Vec<String> {
 }
 
 /// Checks the words before any code runs.
-pub fn check(rules: &[Rule]) -> Result<(), Problem> {
-    read(rules, &held()).map(drop)
+pub fn check<const WANTS: u8>(rules: &[Rule]) -> Result<(), Problem> {
+    match WANTS {
+        NOTHING => refuse(&held()),
+        _ => read::<WANTS>(rules, &held()).map(drop),
+    }
 }
 
 /// The first locals of a program: what `main` is called with.
-pub fn locals(rules: &[Rule], slots: usize) -> Result<Vec<Val>, String> {
+pub fn locals<const WANTS: u8>(rules: &[Rule], slots: usize) -> Result<Vec<Val>, String> {
     let mut locals = vec![Val::Null; slots];
-    if rules.iter().any(|rule| rule.base == MAIN) {
-        let values = read(rules, &held()).map_err(|_| "KS_USAGE")?;
+    if WANTS != NOTHING && rules.iter().any(|rule| rule.base == MAIN) {
+        let values = read::<WANTS>(rules, &held()).map_err(|_| "KS_USAGE")?;
         for (local, value) in locals.iter_mut().zip(values) {
             *local = value;
         }
@@ -212,13 +241,44 @@ fn dashed(word: &str) -> bool {
     })
 }
 
-/// The value of each parameter, null where `main` uses its default.
-fn read(rules: &[Rule], words: &[String]) -> Result<Vec<Val>, Problem> {
-    let params = params(rules);
+fn fits(words: &[String]) -> Result<(), Problem> {
     if words.len() > MOST || words.iter().map(String::len).sum::<usize>() > MAX_BYTES {
         return Err(problem("limit", "", String::new()));
     }
-    let missing = |p: &Param| problem("missing", p.name, needs(p, rules));
+    Ok(())
+}
+
+/// Every word of a program that takes none is wrong.
+fn refuse(words: &[String]) -> Result<(), Problem> {
+    fits(words)?;
+    let mut named = words.iter().take_while(|word| *word != "--");
+    if let Some(word) = named.find(|word| dashed(word)) {
+        let name = word.split_once('=').map_or(&**word, |(name, _)| name);
+        return Err(unknown(name, &[]));
+    }
+    match words {
+        [] => Ok(()),
+        [end] if end == "--" => Ok(()),
+        _ => Err(problem("extra", "", String::new())),
+    }
+}
+
+/// An option that neither the script nor KScript has.
+fn unknown(name: &str, params: &[Param]) -> Problem {
+    let mut name = name.trim_start_matches('-');
+    let meant = meant(name, params);
+    // What was typed can be the value of a hidden one.
+    if params.iter().any(|p| p.hidden) {
+        name = "";
+    }
+    problem("unknown", name, meant)
+}
+
+/// The value of each parameter, null where `main` uses its default.
+fn read<const WANTS: u8>(rules: &[Rule], words: &[String]) -> Result<Vec<Val>, Problem> {
+    fits(words)?;
+    let params = params(rules);
+    let missing = |p: &Param| problem("missing", p.name, needs::<WANTS>(p, rules));
     let mut given: Vec<Vec<&str>> = params.iter().map(|_| Vec::new()).collect();
     let mut rest = Vec::new();
     let mut words = words.iter().map(String::as_str).peekable();
@@ -237,13 +297,7 @@ fn read(rules: &[Rule], words: &[String]) -> Result<Vec<Val>, Problem> {
         };
         let long = name.strip_prefix("--");
         let Some(at) = params.iter().position(|p| Some(p.name) == long) else {
-            let mut name = name.trim_start_matches('-');
-            let meant = meant(name, &params);
-            // What was typed can be the value of a hidden one.
-            if params.iter().any(|p| p.hidden) {
-                name = "";
-            }
-            return Err(problem("unknown", name, meant));
+            return Err(unknown(name, &params));
         };
         let p = &params[at];
         let value = match value {
@@ -284,9 +338,15 @@ fn read(rules: &[Rule], words: &[String]) -> Result<Vec<Val>, Problem> {
         let ty = p.item.unwrap_or(p.ty);
         let mut items = Vec::new();
         for text in given {
-            let value = runtime::parse(Val::Str((*text).into()), ty, rules);
+            let value = match WANTS {
+                ANYTHING => runtime::parse(Val::Str((*text).into()), ty, rules),
+                _ => match runtime::scalar(text, ty) {
+                    Some(read) => read.unwrap_or(Val::Null),
+                    None => Val::Str((*text).into()),
+                },
+            };
             if matches!(value, Val::Null) {
-                return Err(problem("value", p.name, needs(p, rules)));
+                return Err(problem("value", p.name, needs::<WANTS>(p, rules)));
             }
             items.push(value);
         }
@@ -313,8 +373,7 @@ fn read(rules: &[Rule], words: &[String]) -> Result<Vec<Val>, Problem> {
 /// The name that was perhaps meant: spelled another way, or two letters off.
 fn meant(name: &str, params: &[Param]) -> String {
     let typed = plain(name);
-    let all = own().chain(params.iter().map(|p| p.name));
-    let near = |other: &&str| {
+    let near = |other: &str| {
         let other = plain(other);
         let mut row: Vec<usize> = (0..=other.len()).collect();
         for (i, a) in typed.bytes().enumerate() {
@@ -327,16 +386,21 @@ fn meant(name: &str, params: &[Param]) -> String {
         }
         row[other.len()]
     };
-    let best = all.min_by_key(near).filter(|other| {
+    let mut best = "";
+    let mut least = if typed.len() > 3 { 3 } else { 1 };
+    let own = [TAKES, PLAIN].into_iter().flat_map(|list| list.split(' '));
+    for other in own.chain(params.iter().map(|p| p.name)) {
         let off = near(other);
-        off == 0 || off <= 2 && typed.len() > 3
-    });
-    best.unwrap_or_default().to_owned()
+        if off < least {
+            (best, least) = (other, off);
+        }
+    }
+    best.to_owned()
 }
 
 /// What a value of this parameter looks like, in plain words. The values that
 /// a hidden one may or may not have are as secret as its own.
-fn needs(p: &Param, rules: &[Rule]) -> String {
+fn needs<const WANTS: u8>(p: &Param, rules: &[Rule]) -> String {
     let ty = p.item.unwrap_or(p.ty);
     let rule = rule_id(ty).map(|id| &rules[id]);
     let base = rule.map_or(ty, |rule| rule.base);
@@ -354,7 +418,7 @@ fn needs(p: &Param, rules: &[Rule]) -> String {
         other => return format!("a valid {other}"),
     }
     .to_owned();
-    let Some(rule) = rule.filter(|rule| !rule.hidden) else {
+    let Some(rule) = rule.filter(|rule| WANTS == ANYTHING && !rule.hidden) else {
         return text;
     };
     let mut listed = rule.variants.clone();
@@ -384,12 +448,15 @@ fn needs(p: &Param, rules: &[Rule]) -> String {
 }
 
 /// The help of a script, from the signature of its `main`.
-pub fn help(rules: &[Rule], command: &str) -> String {
-    let params = params(rules);
+pub fn help<const WANTS: u8>(rules: &[Rule], command: &str) -> String {
+    let mut usage = format!("Usage\n  {}", shown(command, 200));
     let defaults = rules.iter().find(|rule| rule.base == MAIN);
+    if WANTS == NOTHING || defaults.is_none() {
+        return format!("{usage}\n\nThis script takes no words.\n");
+    }
+    let params = params(rules);
     let width = params.iter().map(|p| p.name.chars().count()).max();
     let width = width.unwrap_or_default();
-    let mut usage = format!("Usage\n  {}", shown(command, 200));
     let mut lines = String::new();
     let order = order(&params);
     for &at in &order {
@@ -408,7 +475,7 @@ pub fn help(rules: &[Rule], command: &str) -> String {
         }
         let takes = match p.ty {
             "bool" if p.flags & !OPTIONAL != 0 => format!("a flag, turned off by --{name}=false"),
-            _ => needs(p, rules),
+            _ => needs::<WANTS>(p, rules),
         };
         let mut notes = Vec::new();
         if let Some(text) = defaults.and_then(|main| main.fields.get(name)) {
@@ -425,9 +492,6 @@ pub fn help(rules: &[Rule], command: &str) -> String {
         }
         lines.push('\n');
     }
-    if lines.is_empty() {
-        return format!("{usage}\n\nThis script takes no words.\n");
-    }
     format!(
         "{usage}\n\nArguments\n{lines}\nWrite --name VALUE, or only the value where <name> stands. After -- every word is a value.\n"
     )
@@ -436,39 +500,38 @@ pub fn help(rules: &[Rule], command: &str) -> String {
 /// Starts a standalone program: help and wrong words end it here. What is
 /// left are options of KScript.
 #[allow(dead_code)]
-pub fn begin(rules: &[Rule]) -> Vec<String> {
-    let options = typed().and_then(split).and_then(|(options, words)| {
-        give(words);
-        if options.iter().any(|flag| flag == "--help" || flag == "-h") {
-            return Ok(options);
+pub fn begin<const WANTS: u8>(rules: &[Rule]) -> Vec<String> {
+    let problem = match typed().and_then(split) {
+        Ok((options, words)) => {
+            if options.iter().any(|flag| flag == "--help" || flag == "-h") {
+                let command = std::env::args_os().next().unwrap_or_default();
+                let text = help::<WANTS>(rules, &command.to_string_lossy());
+                // Whoever reads this may be gone.
+                let _ = std::io::stdout().lock().write_all(text.as_bytes());
+                std::process::exit(0)
+            }
+            give(words);
+            match check::<WANTS>(rules) {
+                Ok(()) => return options,
+                Err(problem) => problem,
+            }
         }
-        check(rules).map(|()| options)
-    });
-    let command = std::env::args_os().next().unwrap_or_default();
-    let command = command.to_string_lossy();
-    match options {
-        Ok(options) if options.iter().any(|flag| flag == "--help" || flag == "-h") => {
-            // Whoever reads this may be gone.
-            let _ = std::io::stdout().write_all(help(rules, &command).as_bytes());
-            std::process::exit(0)
-        }
-        Ok(options) => options,
-        Err(problem) => {
-            eprintln!("KS_USAGE {problem}\n  = help: Add --help to see what this program takes");
-            std::process::exit(2)
-        }
-    }
+        Err(problem) => problem,
+    };
+    eprintln!("KS_USAGE {problem}\n  = help: Add --help to see what this program takes");
+    std::process::exit(2)
 }
 
-/// What a standalone program says when it stops: the code, and the message
-/// and places of an exception nothing caught.
+/// What a standalone program says when it stops.
 #[allow(dead_code)]
-pub fn stopped(rules: &[Rule], code: &str, message: Option<&str>, places: &[Place]) -> String {
-    let (function, pc) = places.first().copied().unwrap_or_default();
-    let place = format!("(function {function}, instruction {pc})");
-    let Some(message) = message else {
-        return format!("{code} {place}");
-    };
+pub fn stopped(code: &str, (function, pc): Place) -> String {
+    format!("{code} (function {function}, instruction {pc})")
+}
+
+/// The same for an exception nothing caught: also its message and places.
+#[allow(dead_code)]
+pub fn uncaught(rules: &[Rule], message: &str, places: &[Place]) -> String {
+    let code = "KS_THROW";
     let table = rules.iter().find(|rule| rule.base == TRACE);
     let written: Vec<_> = places
         .iter()
@@ -476,7 +539,10 @@ pub fn stopped(rules: &[Rule], code: &str, message: Option<&str>, places: &[Plac
         .take(CALLS + 1)
         .collect();
     match written.as_slice() {
-        [] => format!("{code} {message} {place}"),
+        [] => {
+            let place = places.first().copied().unwrap_or_default();
+            stopped(&format!("{code} {message}"), place)
+        }
         [at, calls @ ..] => {
             let mut text = format!("{code} {message}\n  --> {at}");
             for call in calls {

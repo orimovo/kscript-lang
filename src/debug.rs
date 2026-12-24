@@ -231,7 +231,7 @@ impl Session {
         }
         // They are the script's words, all of them: no option of KScript is read here.
         words::give(words);
-        words::check(&compiled.program.rules)
+        words::check::<{ words::ANYTHING }>(&compiled.program.rules)
             .map_err(|problem| json!({"code":format!("KS_USAGE {problem}")}))?;
         let mut sources = Vec::new();
         for (index, module) in modules.into_iter().enumerate() {

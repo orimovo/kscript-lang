@@ -295,7 +295,12 @@ impl Rule {
                                         Val::Bool(term == "&")
                                     }
                                 }
-                                op => left.binary(op, right).unwrap_or(Val::Null),
+                                // Not `binary`, whose `in` brings every method.
+                                op @ ("==" | "!=") => left.equality(op, right).unwrap_or(Val::Null),
+                                op @ ("<" | ">" | "<=" | ">=") => {
+                                    left.order(op, right).unwrap_or(Val::Null)
+                                }
+                                _ => Val::Null,
                             }
                         }
                     }
