@@ -25,6 +25,24 @@ Update the introduction in [the README](../README.md) or a chapter under [docs](
 
 The design uses the original KScript site's artwork, compiled styles, fonts and browser interactions from [6b94f615](https://github.com/orimovo/kscript/tree/6b94f61531e3e1a9a5a8638a9534600756ecf137/site), adapted to native components and static delivery. See the [source licence](assets/LICENSE.txt) and the licences for [Nunito Sans](assets/fonts/OFL-NunitoSans.txt) and [JetBrains Mono](assets/fonts/OFL-JetBrainsMono.txt). Current homepage charts use the [Linux comparison](../docs/performance.md#http).
 
+## Homepage examples
+
+Every example on the homepage is a file in [examples](examples), and the page shows the text of that file. Change the file and the page changes. [window.kscript](_components/window.kscript) reads and shows it, and [highlight.kscript](_components/highlight.kscript) colours it.
+
+| Section | Files |
+| --- | --- |
+| Hero | `hello.kscript` |
+| Scripts, data, web, desktop | `big-files.kscript`, `stars.kscript`, `todos.kscript`, `counter.kscript` |
+| Components | The looks of `recipe-card.kscript`, and the last block of `page.kscript`, `window.kscript` and `print.kscript` |
+| Tools | `greeting.test.kscript` |
+| Not shown | `todos-page.kscript`, the small server for `todos.kscript` |
+
+[test_site_samples.py](../tools/test_site_samples.py) checks and runs all of them, and [test_docs_site.py](../tools/test_docs_site.py) checks that the page shows them.
+
+```sh
+KSCRIPT="$PWD/target/debug/kscript" python3 -B tools/test_site_samples.py
+```
+
 ## Installers
 
 The build copies [install.sh](../install.sh) and [install.ps1](../install.ps1) unchanged to `/install.sh` and `/install.ps1`, served as `text/plain`. They are as new as the deployed site: production changes on a release tag.

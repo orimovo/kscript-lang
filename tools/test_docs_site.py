@@ -74,20 +74,35 @@ class NativeRendering(unittest.TestCase):
     def setUpClass(cls):
         cls.files = site.build()
 
-    def test_homepage_examples_run_with_the_documented_answers(self):
-        examples = dict(re.findall(
+    def test_homepage_shows_the_text_of_the_example_files(self):
+        # tools/test_site_samples.py runs the same files.
+        def plain(markup):
+            return unescape(re.sub("<[^>]*>", "", markup))
+
+        def source(name):
+            return (site.ROOT / "site/examples" / name).read_text(encoding="utf-8").strip()
+
+        page = self.files["/"].decode()
+        windows = dict(re.findall(
             r'<span class="window-title">([^<]+)</span>\s*</figcaption>\s*'
-            r'<div class="window-code">\s*<pre><code>(.*?)</code></pre>', self.files["/"].decode(), re.S))
-        cli = Path(os.environ.get("KSCRIPT_CLI", site.ROOT / "target/debug/kscript")).resolve()
-        for filename, expected in (("hello.kscript", "joan owes GBP37.50"),
-                                   ("invoice.kscript", "example.com owes GBP37.50\n2 of 3 totals are large\nGBP12.50, GBP25.00, GBP37.50"),
-                                   ("company.kscript", "joan at company 42\nada at company 7\ngrace at company 1")):
-            with self.subTest(filename=filename), TemporaryDirectory() as temp:
-                source = unescape(re.sub("<[^>]*>", "", examples[filename]))
-                (Path(temp) / filename).write_text(source, encoding="utf-8")
-                result = subprocess.run([cli, "run", filename, "--json"], cwd=temp,
-                                        capture_output=True, check=True, timeout=10)
-                self.assertEqual(json.loads(result.stdout)["result"]["output"], expected)
+            r'<div class="window-code">\s*<pre><code>(.*?)</code></pre>', page, re.S))
+        for name in ("hello.kscript", "big-files.kscript", "stars.kscript", "todos.kscript", "counter.kscript", "greeting.test.kscript"):
+            with self.subTest(example=name):
+                shown = next(code for title, code in windows.items() if title.rpartition("/")[2] == name)
+                self.assertEqual(plain(shown), source(name))
+
+        card = source("recipe-card.kscript").splitlines()
+        looks = re.findall(r'<pre class="ide-gutter"[^>]*>(.*?)</pre>\s*<pre><code>(.*?)</code></pre>', page, re.S)
+        self.assertGreaterEqual(len(looks), 3)
+        for gutter, code in looks:
+            numbers = [int(number) for number in re.findall(r"<span>(\d+)</span>", gutter)]
+            self.assertEqual(plain(code).splitlines(), [card[number - 1] for number in numbers])
+
+        calls = re.findall(r'<span class="run-file">([^<]+)</span>.*?<div class="run-editor">(.*?)</div>', page, re.S)
+        self.assertEqual(len(calls), len(looks))
+        for name, editor in calls:
+            lines = [plain(line) for line in re.findall(r'<code class="ln"[^>]*>(.*?)</code>', editor, re.S)]
+            self.assertEqual("\n".join(lines), source(name).split("\n\n")[-1])
 
     def test_modified_html_library_cannot_render(self):
         with TemporaryDirectory() as temp:

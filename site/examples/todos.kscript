@@ -1,0 +1,22 @@
+import "kscript/component" as component
+import "kscript/view" as view
+
+type Task with [string] { trim, min: 1, max: 80 }
+
+export component Todos {
+    todos: list<string>
+
+    action add(task: Task) => { todos: todos->push(task) }
+
+    ```html
+    <form on:submit={add}>
+      <input bind={task} placeholder="What needs doing?">
+      <button>Add</button>
+    </form>
+    <ul>
+      <k:for todo in todos><li>{todo}</li></k:for>
+      <k:if (todos.length == 0)><li>Nothing yet.</li></k:if>
+    </ul>
+    <p>{todos.length} to do</p>
+    ```
+}
