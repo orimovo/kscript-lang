@@ -447,6 +447,25 @@ Pre-existing on `main` (6db49c78), not from this change: `a_run_is_charged_for_w
 | A folder on the path that is swapped between check and call | Reading. Not prevented, and [the rules](docs/security.md#changing-files) say so |
 
 Open: the Windows calls in `meter/src/terminal.rs` have never run. The Linux ones have only been built.
+
+### TESTS-1 · Project tests, shared lock and rights for a test run, security review · Open
+
+24 December · Compiler maintainers · `feat/project-tests`, base `af8ce2db`. No independent review yet. [Progress](progress/2026-12-24-project-tests.md).
+
+| Change to review | Rule it must keep | Files |
+| --- | --- | --- |
+| The nearest `kscript.json` above a file is its project, up to eight folders up | An import never leaves the project, follows no link and enters no dependency or nested project | `src/modules.rs` |
+| One lock with a list for each program | A program has only the rights of the packages on its own list. A run adds only packages without a right, and never with `--locked`. An older `kscript` refuses version 2 | `src/modules/locks.rs` |
+| The editor walks the project for tests and locked programs | Reads only inside the folder that the person opened | `src/lsp/workspace.rs` |
+| Rights for `kscript test` | Only from the command line. None for an `@example`, and no listener, connection or other program | `src/test_runner.rs`, `src/system.rs` `configure_test` |
+| `hostTestRequest` | Only a package named `kscript/test-app` under a test may call it. The app gets no more than the test. One loopback pair whose peer is checked, and no open listener afterwards. Not in production | `src/test_app.rs`, `src/compiler.rs` |
+| `--temp-data` runs a copy of the service program | A new folder that only the user can open, and it is deleted. The user's own configuration is never read | `src/test_data.rs` |
+| Values and reasons in a report | A hidden value stays hidden. One bounded line without control characters. Never in a web answer or the log of a service | `src/checked.rs` |
+
+Reproduce with `cargo test --locked --features host,ide,fast-build --test it -- test_ project_locks:: project_root:: lsp::`.
+
+Questions for the reviewer: `kscript/test-app` is known by its name, not by a reviewed digest, because the call gives nothing that the test lacks. The copy of the service program is run from the temporary folder of the system. Ctrl-C leaves that folder behind.
+
 ### CI-BYPASS-1 · Merge gate · Open
 
 24 December · CI reviewer · base `caaa27ed` on `ci/branch-tests`. No file can fix this: it is a repository setting.

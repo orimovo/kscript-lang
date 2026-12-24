@@ -207,7 +207,7 @@ A package that reads files still needs its [`host` right](security.md#lock-depen
 | A case fails or the filter matches nothing | Exit code 1 |
 | Output is piped, or `--json` is last | JSON with `cases`, `passed`, `failed` and, when you gave rights, `grants` with their names |
 
-A failed case has `output` and a `diagnostic` with `code`, `file`, `start`, `end`, `span`, `callSite`, `why`, `help` and, for a comparison, `left`, `right` and `operator`. One that [asked the app](security.md#asking-the-app-of-a-test) also has `requests`.
+A failed case has `output` and a `diagnostic` with `code`, `file`, `start`, `end`, `span`, `callSite`, `why`, `help` and, for a comparison, `left`, `right` and `operator`. After a `throw` its `message` is the reason, with `expected` and `actual` when a `TestFailure` has them. One that [asked the app](security.md#asking-the-app-of-a-test) also has `requests`.
 
 In CI, run `kscript test --env ci --locked`. `--locked` stops when `kscript.dev.lock` does not list exactly what the tests use. Write that list with [`kscript lock --tests`](packages.md#one-lock-for-a-project).
 
