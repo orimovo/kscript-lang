@@ -253,11 +253,14 @@ if mode == "ok" {
                 }
                 scope.spawn(move || {
                     let start = Instant::now();
-                    // A Windows grandchild can inherit the test runner's own
-                    // capture pipes. Measure the CLI's exit independently of
-                    // EOF on those outer pipes. The helper's two inner pipes
-                    // must still be drained under the original host deadline.
-                    let output = if cfg!(windows) && mode == "inherit" {
+                    // The holder can inherit the test runner's own capture
+                    // pipes: on Windows its own, and on macOS those of the run
+                    // that starts beside it, because a pipe there is made and
+                    // marked private in two steps. Measure the CLI's exit
+                    // independently of EOF on those outer pipes. The helper's
+                    // two inner pipes must still be drained under the original
+                    // host deadline.
+                    let output = if mode == "inherit" {
                         let directory = command.get_current_dir().unwrap();
                         let stdout = directory.join(format!("out-{vm}"));
                         let stderr = directory.join(format!("err-{vm}"));
