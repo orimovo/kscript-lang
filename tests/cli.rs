@@ -10,7 +10,7 @@ fn installed_command_preserves_plain_output_and_uses_its_own_global_root() {
     fs::create_dir(&bin).unwrap();
     let cli = bin.join(format!("kscript{}", env::consts::EXE_SUFFIX));
     fs::write(bin.join(".kscript-install"), "0.1.0").unwrap();
-    fs::copy(env!("CARGO_BIN_EXE_kscript"), &cli).unwrap();
+    support::copy_program(env!("CARGO_BIN_EXE_kscript"), &cli);
     fs::write(
         root.join("kscript.json"),
         include_str!("../examples/starter/kscript.json"),

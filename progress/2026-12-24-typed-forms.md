@@ -42,9 +42,9 @@ Closes 06-034 and 06-042 of the [old feature table](../plans/parity/http-web.md)
 
 | Command | Result |
 | --- | --- |
-| `cargo test --locked --features host --test it typed_forms::` | RESULT_FORMS |
+| `cargo test --locked --features host --test it typed_forms::` | 14 passed on macOS |
 | `python3 -B tools/check.py` | Passed |
-| [CI by hand](https://github.com/orimovo/kscript-lang/actions/runs/CI_RUN) | CI_RESULT |
-| [Library tests with this compiler](https://github.com/orimovo/kscript-libraries/actions/runs/LIB_RUN) | LIB_RESULT |
+| [CI by hand](https://github.com/orimovo/kscript-lang/actions/runs/51612162670) at `ef2c717b` | Failed: the documentation had one unchecked example too many. Fixed after it |
+| [Library tests with this compiler](https://github.com/orimovo/kscript-libraries/actions/runs/51612168725) at `ef2c717b` | Passed |
 
 An independent security review is owed. See TYPED-FORMS-1 in the [scratch pad](../SCRATCHPAD.md).
