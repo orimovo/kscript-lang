@@ -3901,7 +3901,11 @@ fn lower_look(
             .cloned()
             .collect();
         let mut given = vec![(None, local("this"))];
-        given.extend(params.iter().map(|p| (Some(p.name.clone()), local(&p.name))));
+        given.extend(
+            params
+                .iter()
+                .map(|p| (Some(p.name.clone()), local(&p.name))),
+        );
         let next = call(local(&format!("{name}.{}", method.name)), given);
         let ret = vec![stmt(S::Return(Some(next)))];
         let handler = function(String::new(), params, name.into(), ret);

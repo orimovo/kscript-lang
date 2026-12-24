@@ -4610,9 +4610,7 @@ impl Compiler<'_, '_> {
                     E::Name(alias) => self.find(alias).is_err(),
                     _ => self.imported_variant(v, name).is_some(),
                 };
-                if named
-                    && let Some(kind) = self.function_expression(e)?
-                {
+                if named && let Some(kind) = self.function_expression(e)? {
                     return Ok(kind);
                 }
                 let t = if let E::Name(local) = &v.kind

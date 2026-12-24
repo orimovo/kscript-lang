@@ -177,7 +177,10 @@ fn a_look_is_checked_where_it_is_written() {
     );
     // One look for each library, and no member hides it.
     assert_eq!(case("look terminal {", "look ui {").0, "KS_DUPLICATE");
-    assert_eq!(case("title: string", "title: string\n    ui: int").0, "KS_DUPLICATE");
+    assert_eq!(
+        case("title: string", "title: string\n    ui: int").0,
+        "KS_DUPLICATE"
+    );
     assert_eq!(case("fn clear()", "fn ui()").0, "KS_DUPLICATE");
 }
 
@@ -192,7 +195,11 @@ fn a_library_with_a_malformed_look_is_refused_where_it_is_used() {
     ] {
         let ui = UI.replace("export fn look(value: Element): Element => value", look);
         fs::write(p.0.join("ui.kscript"), ui).unwrap();
-        assert_eq!(p.refused(CARD), ("KS_SIGNATURE".into(), "ui".into()), "{look}");
+        assert_eq!(
+            p.refused(CARD),
+            ("KS_SIGNATURE".into(), "ui".into()),
+            "{look}"
+        );
     }
 }
 
@@ -217,7 +224,10 @@ fn only_a_component_has_a_look() {
 fn a_function_named_as_a_value_keeps_its_guard_and_its_privacy() {
     let p = Project::new("values");
     let guarded = CARD
-        .replace("component Card {", "fn closed(): bool => false\nexport component Card {")
+        .replace(
+            "component Card {",
+            "fn closed(): bool => false\nexport component Card {",
+        )
         .replace("action up()", "action up()->can(closed)");
     fs::write(p.0.join("cards.kscript"), &guarded).unwrap();
     let head = "import './cards.kscript' as cards\nimport './ui.kscript' as ui\nlet s: cards.Card = {title: \"Tea\", count: 1}\n";

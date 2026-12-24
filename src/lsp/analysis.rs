@@ -1367,9 +1367,7 @@ impl<'a> Analysis<'a> {
         names
             .slots
             .iter()
-            .filter(|&&id| {
-                child.look || child.method.is_some() && (child.computed || !method(id))
-            })
+            .filter(|&&id| child.look || child.method.is_some() && (child.computed || !method(id)))
             .chain(names.methods.iter().filter(|_| child.look).map(|m| &m.0))
             .map(|&id| (self.symbols[id].name.clone(), id))
             .collect()
