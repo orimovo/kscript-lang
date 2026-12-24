@@ -21,6 +21,8 @@ pub(crate) mod index;
 mod locks;
 mod members;
 pub(crate) mod mistakes;
+#[cfg(feature = "lsp")]
+pub(crate) mod buffers;
 mod named;
 #[cfg(feature = "host")]
 pub(crate) use grants::Grants;
@@ -729,13 +731,18 @@ pub(crate) fn memory_source(source: &str, test: bool) -> Result<Module> {
             stmt.end,
         ));
     }
-    Ok(Module {
-        path: if test {
-            "<buffer>.test.kscript"
-        } else {
-            "<embedded>"
-        }
-        .into(),
+    let path = if test {
+        "<buffer>.test.kscript"
+    } else {
+        "<embedded>"
+    };
+    Ok(isolated(path.into(), source, stmts))
+}
+
+/// A module that no project holds.
+fn isolated(path: PathBuf, source: &str, stmts: Vec<Stmt>) -> Module {
+    Module {
+        path,
         #[cfg(feature = "lsp")]
         parts: Vec::new(),
         #[cfg(feature = "lsp")]
@@ -761,7 +768,7 @@ pub(crate) fn memory_source(source: &str, test: bool) -> Result<Module> {
         #[cfg(feature = "host")]
         brought: vec![],
         stmts,
-    })
+    }
 }
 // The first statement of a contract file that is not a declaration. The
 // constructor a record generates is one: it returns its parameters, whose
@@ -1840,6 +1847,8 @@ struct Graph<'a> {
     text: Option<String>,
     /// The mistakes so far, whose statements this read leaves out.
     mistakes: Option<&'a mut Mistakes>,
+    #[cfg(feature = "lsp")]
+    reads: Option<&'a mut buffers::Reads>,
     modules: Vec<Module>,
     // A pending index marks the current DFS chain, distinguishing cycles
     // from a shared dependency that has already been parsed.
@@ -1873,6 +1882,8 @@ impl<'a> Graph<'a> {
             partial,
             text: None,
             mistakes: None,
+            #[cfg(feature = "lsp")]
+            reads: None,
             modules: Vec::new(),
             seen: BTreeMap::new(),
             packages,
@@ -2018,7 +2029,28 @@ impl<'a> Graph<'a> {
         Ok(stmts)
     }
 
+    fn read(&mut self, path: &Path) -> Result<String> {
+        #[cfg(feature = "lsp")]
+        if let Some(reads) = &mut self.reads {
+            return reads.read(path, &mut self.budget);
+        }
+        read(path, &mut self.budget)
+    }
+
     fn visit(&mut self, package: &Package, path: PathBuf, depth: usize) -> Result<usize> {
+        #[cfg(feature = "lsp")]
+        if let Some(reads) = &mut self.reads {
+            reads.enter(&path);
+            let done = self.visit_file(package, path, depth);
+            if let Some(reads) = &mut self.reads {
+                reads.leave();
+            }
+            return done;
+        }
+        self.visit_file(package, path, depth)
+    }
+
+    fn visit_file(&mut self, package: &Package, path: PathBuf, depth: usize) -> Result<usize> {
         #[cfg(feature = "host")]
         let part = std::mem::take(&mut self.part);
         #[cfg(feature = "host")]
@@ -2035,12 +2067,12 @@ impl<'a> Graph<'a> {
         }
         let source = match self.text.take() {
             Some(text) => text,
-            None => read(&path, &mut self.budget)?,
+            None => self.read(&path)?,
         };
         let mut parts = Vec::new();
         if path == package.entry {
             for file in &package.parts {
-                parts.push(read(file, &mut self.budget).map_err(|e| at(e, file, None))?);
+                parts.push(self.read(file).map_err(|e| at(e, file, None))?);
             }
         }
         if path == package.entry

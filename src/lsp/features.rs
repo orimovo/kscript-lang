@@ -251,6 +251,63 @@ impl Analysis<'_> {
         json!(items)
     }
 
+    /// The edit that puts one mistake right.
+    fn fix(&self, issue: &Value, selection: &super::analysis::Span) -> Option<Value> {
+        let start = issue["start"].as_u64()? as usize;
+        let end = issue["end"].as_u64()? as usize;
+        if start > selection.end
+            || selection.start > end
+            || !self.source.is_char_boundary(start)
+            || !self.source.is_char_boundary(end)
+        {
+            return None;
+        }
+        // A renamed or misspelt name: apply the `fix` text.
+        if let Some("KS_RENAMED" | "KS_FIELD" | "KS_METHOD" | "KS_CALL") = issue["code"].as_str() {
+            let fix = issue["fix"].as_str()?;
+            return Some(
+                json!({"name":fix,"kind":"quickfix","range":self.range(&(start..end)),"newText":fix}),
+            );
+        }
+        // `KS_MATCH`: add an arm for each variant the match leaves out.
+        if issue["code"] != "KS_MATCH" {
+            return None;
+        }
+        let arms = issue["arms"].as_array()?;
+        let arms: Vec<_> = arms.iter().filter_map(Value::as_str).collect();
+        if arms.is_empty() {
+            return None;
+        }
+        // A `rule match` line refuses until its fields are written.
+        let result = issue["result"].as_str().unwrap_or("null");
+        let line = self.source[..start].rfind('\n').map_or(0, |i| i + 1);
+        let before = &self.source[line..start];
+        let (at, text) = if before.trim().is_empty() {
+            // The brace has its own line: one arm a line above it.
+            let eol = if self.source[..line].ends_with("\r\n") {
+                "\r\n"
+            } else {
+                "\n"
+            };
+            let text: String = arms
+                .iter()
+                .map(|arm| format!("{before}    {arm} => {result}{eol}"))
+                .collect();
+            (line, text)
+        } else {
+            let head = self.source[..start].trim_end();
+            let sep = if head.ends_with(',') { " " } else { ", " };
+            let text: Vec<_> = arms
+                .iter()
+                .map(|arm| format!("{arm} => {result}"))
+                .collect();
+            (head.len(), format!("{sep}{}", text.join(", ")))
+        };
+        Some(
+            json!({"name":"Add the missing match arms","kind":"quickfix","range":self.range(&(at..at)),"newText":text}),
+        )
+    }
+
     fn actions(&self, uri: &str, params: &Value) -> Option<Value> {
         let selection = self.requested_range(params)?;
         let mut edits = vec![];
@@ -262,10 +319,12 @@ impl Analysis<'_> {
             .take(64)
         {
             let s = &self.symbols[u.id];
-            let (kind, before, after) = if self.doc.issue["code"] == "KS_IMMUTABLE"
-                && u.write
+            let (kind, before, after) = if u.write
                 && s.selection != u.span
-                && self.doc.issue["start"].as_u64() == Some(u.span.start as u64)
+                && self.doc.issues.iter().any(|issue| {
+                    issue["code"] == "KS_IMMUTABLE"
+                        && issue["start"].as_u64() == Some(u.span.start as u64)
+                })
             {
                 ("quickfix", "let", "var")
             } else if self.doc.valid
@@ -289,64 +348,9 @@ impl Analysis<'_> {
                 edits.push(json!({"name":s.name,"kind":kind,"range":self.range(&(s.span.start..s.span.start+before.len())),"newText":after}));
             }
         }
-        // A renamed or misspelt name: apply the `fix` text.
-        if only.is_none_or(|items| items.iter().any(|v| v.as_str() == Some("quickfix")))
-            && matches!(
-                self.doc.issue["code"].as_str(),
-                Some("KS_RENAMED" | "KS_FIELD" | "KS_METHOD" | "KS_CALL")
-            )
-            && let (Some(start), Some(end), Some(fix)) = (
-                self.doc.issue["start"].as_u64().map(|n| n as usize),
-                self.doc.issue["end"].as_u64().map(|n| n as usize),
-                self.doc.issue["fix"].as_str(),
-            )
-            && start <= selection.end
-            && selection.start <= end
-            && self.source.is_char_boundary(start)
-            && self.source.is_char_boundary(end)
-        {
-            edits.push(json!({"name":fix,"kind":"quickfix","range":self.range(&(start..end)),"newText":fix}));
-        }
-        // `KS_MATCH`: add an arm for each variant the match leaves out.
-        if only.is_none_or(|items| items.iter().any(|v| v.as_str() == Some("quickfix")))
-            && self.doc.issue["code"] == "KS_MATCH"
-            && let (Some(start), Some(end), Some(arms)) = (
-                self.doc.issue["start"].as_u64().map(|n| n as usize),
-                self.doc.issue["end"].as_u64().map(|n| n as usize),
-                self.doc.issue["arms"].as_array(),
-            )
-            && start <= selection.end
-            && selection.start <= end
-            && self.source.is_char_boundary(start)
-            && let arms = arms.iter().filter_map(|a| a.as_str()).collect::<Vec<_>>()
-            && !arms.is_empty()
-        {
-            // A `rule match` line refuses until its fields are written.
-            let result = self.doc.issue["result"].as_str().unwrap_or("null");
-            let line = self.source[..start].rfind('\n').map_or(0, |i| i + 1);
-            let before = &self.source[line..start];
-            let (at, text) = if before.trim().is_empty() {
-                // The brace has its own line: one arm a line above it.
-                let eol = if self.source[..line].ends_with("\r\n") {
-                    "\r\n"
-                } else {
-                    "\n"
-                };
-                let text: String = arms
-                    .iter()
-                    .map(|arm| format!("{before}    {arm} => {result}{eol}"))
-                    .collect();
-                (line, text)
-            } else {
-                let head = self.source[..start].trim_end();
-                let sep = if head.ends_with(',') { " " } else { ", " };
-                let text: Vec<_> = arms
-                    .iter()
-                    .map(|arm| format!("{arm} => {result}"))
-                    .collect();
-                (head.len(), format!("{sep}{}", text.join(", ")))
-            };
-            edits.push(json!({"name":"Add the missing match arms","kind":"quickfix","range":self.range(&(at..at)),"newText":text}));
+        if only.is_none_or(|items| items.iter().any(|v| v.as_str() == Some("quickfix"))) {
+            let issues = self.doc.issues.iter();
+            edits.extend(issues.filter_map(|issue| self.fix(issue, &selection)));
         }
         // `@deprecated(use: name)`: replace a flagged use with the named one.
         if only.is_none_or(|items| items.iter().any(|v| v.as_str() == Some("quickfix")))
@@ -457,14 +461,12 @@ impl Server {
                         continue;
                     };
                     file.current(self.documents.contains_key(old))?;
+                    self.workspace.check_policy(old)?;
                 }
                 if renames.insert((dir, old_name), new_name).is_some() {
                     return None;
                 }
             }
-        }
-        if self.workspace.selected() && !renames.is_empty() {
-            self.workspace.check_policy()?;
         }
         let mut changes = serde_json::Map::new();
         let mut budget = MAX_BYTES / 2;

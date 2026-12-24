@@ -1787,6 +1787,23 @@ pub(crate) struct ExpressionTypes {
 }
 
 #[cfg(feature = "lsp")]
+impl ExpressionTypes {
+    /// Adds what a later reading found. The first one was of the whole text.
+    pub fn fill(&mut self, more: Self) {
+        for (span, ty) in more.values {
+            self.values.entry(span).or_insert(ty);
+        }
+        for (span, ty) in more.deferred {
+            self.deferred.entry(span).or_insert(ty);
+        }
+        for (span, path) in more.paths {
+            self.paths.entry(span).or_insert(path);
+        }
+        self.updates.extend(more.updates);
+    }
+}
+
+#[cfg(feature = "lsp")]
 pub(crate) fn check_editor(modules: &[Module], types: &mut ExpressionTypes) -> Result<Vec<Value>> {
     compile_with_root(
         modules,

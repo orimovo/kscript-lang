@@ -729,6 +729,10 @@ impl Mask<'_> {
                 })
             });
             if let Some(p) = param {
+                // Only its uses are spoiled, not the parameter.
+                if !failed && at < p.end {
+                    continue;
+                }
                 if p.ty != "any" || p.default.is_some() {
                     p.ty = "any".into();
                     p.default = None;

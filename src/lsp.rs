@@ -1,12 +1,14 @@
-//! LSP transport and compiler access. A URI is an opaque key, never a file path.
+//! LSP transport and compiler access. A URI is an opaque key. It names a file
+//! only inside a folder that was granted when the server started.
 use crate::{compiler, editor, embedded::Handler, frontend, modules, stdio, values::MAX_BYTES};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, BTreeSet, HashMap},
     io::{self, BufRead, ErrorKind::InvalidData, Read, Write},
 };
 
 mod analysis;
+mod checks;
 mod features;
 mod navigation;
 mod queries;
@@ -14,9 +16,11 @@ mod routes;
 mod sql;
 mod workspace;
 pub(crate) use analysis::doc_comment;
-pub(crate) use workspace::Workspace;
+pub(crate) use workspace::{FOLDERS, Workspace};
 
 const HEADER_BYTES: u64 = 8192;
+/// The request that asks the client to watch files.
+const WATCH: &str = "kscript/watch";
 
 pub(crate) fn frame(input: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
     let mut headers = input.by_ref().take(HEADER_BYTES);
@@ -67,8 +71,8 @@ pub(crate) fn serve(
     let mut server = Server::new(workspace)?;
     while let Some(body) = frame(&mut input)? {
         let request = serde_json::from_slice::<Value>(&body);
-        let reply = match request {
-            Err(_) => server.error(&Value::Null, -32700, "Parse error")?,
+        let replies = match request {
+            Err(_) => vec![server.error(&Value::Null, -32700, "Parse error")?],
             Ok(request) => {
                 if request["jsonrpc"] == "2.0"
                     && request["method"] == "exit"
@@ -80,13 +84,12 @@ pub(crate) fn serve(
                         Err(InvalidData.into())
                     };
                 }
-                let Some(reply) = server.handle(&request)? else {
-                    continue;
-                };
-                reply
+                server.handle(&request)?
             }
         };
-        write_frame(&mut output, reply)?;
+        for reply in replies {
+            write_frame(&mut output, reply)?;
+        }
     }
     Ok(())
 }
@@ -139,10 +142,15 @@ struct Document {
     version: i64,
     text: String,
     valid: bool,
-    issue: Value,
+    /// The mistakes of this file, with its byte offsets.
+    issues: Vec<Value>,
     /// Compiler warnings for this file, with its byte offsets.
     notes: Vec<Value>,
     types: compiler::ExpressionTypes,
+    /// Each file this one reaches, with what the client shows for it.
+    reach: BTreeMap<String, Vec<Value>>,
+    /// A mistake is about a file that can still appear.
+    unsettled: bool,
 }
 
 impl Document {
@@ -152,12 +160,15 @@ impl Document {
             version,
             text,
             valid: false,
-            issue: Value::Null,
+            issues: vec![],
             notes: vec![],
             types: compiler::ExpressionTypes::default(),
+            reach: BTreeMap::new(),
+            unsettled: false,
         }
     }
 
+    /// Checks a fragment by itself.
     fn check(&mut self) -> crate::Result<()> {
         let module = modules::memory_source(&self.text, self.test_source)?;
         if crate::host_call(&module) {
@@ -199,9 +210,10 @@ impl Document {
     fn complete(&self, server: &Server, uri: &str, position: &Value) -> Option<Value> {
         let at = offset(&self.text, position)?;
         let answer = editor::complete_with(&self.text, at, self.test_source, |tree, names| {
+            // The program around a file names more than the file by itself.
             let graph = server
-                .open_graph(uri, uri, &self.text, tree, names)
-                .or_else(|| server.imported_graph(uri, &self.text, tree, names))?;
+                .imported_graph(uri, &self.text, tree, names)
+                .or_else(|| server.open_graph(uri, uri, &self.text, tree, names))?;
             compiler::signatures(&graph).ok()?;
             Some(graph)
         })
@@ -232,6 +244,9 @@ struct Server {
     legend: Value,
     documents: HashMap<String, Document>,
     workspace: Workspace,
+    /// What the client shows for each file.
+    shown: BTreeMap<String, Vec<Value>>,
+    watching: bool,
     initialized: bool,
     shutdown: bool,
 }
@@ -252,6 +267,8 @@ impl Server {
                 && !workspace.omit_fmt
                 && crate::tool_root().is_ok_and(|root| modules::check_fmt(&root).is_ok()),
             workspace,
+            shown: BTreeMap::new(),
+            watching: false,
             docs: vec![],
             legend: Value::Null,
             initialized: false,
@@ -275,86 +292,136 @@ impl Server {
         self.reply(id, "error", json!({"code":code,"message":message}))
     }
 
-    fn update(&mut self, method: &str, params: &Value) -> Option<Value> {
+    /// Follows the text of one open file, and answers whether it did.
+    fn update(&mut self, method: &str, params: &Value) -> Option<String> {
         let doc = &params["textDocument"];
         let uri = doc["uri"]
             .as_str()
-            .filter(|s| !s.is_empty() && s.len() <= 8192)?;
-        if method == "textDocument/didClose" {
-            self.documents.remove(uri)?;
-            return Some(json!({"uri":uri, "version":null, "issue":null}));
-        }
-        let version = doc["version"].as_i64()?;
-        let mut document = match method {
+            .filter(|s| !s.is_empty() && s.len() <= 8192)?
+            .to_owned();
+        let changed = BTreeSet::from([uri.clone()]);
+        match method {
+            "textDocument/didClose" => {
+                // The file counts again, and not what was typed.
+                self.documents.remove(&uri)?;
+                let open = self.open_texts();
+                self.workspace.refresh(&changed, &open);
+            }
+            "textDocument/didSave" => {
+                self.documents.get(&uri)?;
+                self.compare(&uri);
+            }
             "textDocument/didOpen"
-                if self.documents.len() < 64 && !self.documents.contains_key(uri) =>
+                if self.documents.len() < 64 && !self.documents.contains_key(&uri) =>
             {
-                Document::new(
-                    version,
-                    doc["text"].as_str()?.into(),
-                    uri.strip_prefix("file:").is_some_and(|file| {
-                        let path = file.split_once(['?', '#']).map_or(file, |(path, _)| path);
-                        modules::is_test_source(std::path::Path::new(path))
-                    }),
-                )
+                let test = uri.strip_prefix("file:").is_some_and(|file| {
+                    let path = file.split_once(['?', '#']).map_or(file, |(path, _)| path);
+                    modules::is_test_source(std::path::Path::new(path))
+                });
+                let document =
+                    Document::new(doc["version"].as_i64()?, doc["text"].as_str()?.into(), test);
+                self.documents.insert(uri.clone(), document);
+                self.compare(&uri);
+                let open = self.open_texts();
+                self.workspace.learn(&uri, &open);
             }
-            "textDocument/didChange" => self
-                .documents
-                .get(uri)?
-                .changed(version, params["contentChanges"].as_array()?)?,
+            "textDocument/didChange" => {
+                let version = doc["version"].as_i64()?;
+                let changes = params["contentChanges"].as_array()?;
+                let document = self.documents.get(&uri)?.changed(version, changes)?;
+                self.documents.insert(uri.clone(), document);
+            }
             _ => return None,
-        };
-        let issue = self.check_document(uri, &mut document).err().map(|e| {
-            document.issue = e.clone();
-            if e["code"] == "KS_SYNTAX"
-                && let Some(last) = analysis::prefix(&document.text).last()
-                && let Ok(module) =
-                    modules::memory_source(&document.text[..last.end], document.test_source)
-            {
-                // Preserve types for earlier expressions while typing an
-                // unfinished call, without clearing the actual diagnostic.
-                let _ = compiler::check_editor(&[module], &mut document.types);
-            }
-            let message = e["message"]
-                .as_str()
-                .filter(|s| s.len() <= 8192)
-                .unwrap_or("Invalid KScript");
-            json!({"range":range(&document.text,&e), "code":e["code"], "message":message})
-        });
-        let mut reply = json!({"uri":uri, "version":version, "issue":issue});
-        if !document.notes.is_empty() {
-            let note = |n: &Value| {
-                json!({"range":range(&document.text, n), "code":n["code"],
-                    "message":n["message"], "severity":"warning"})
-            };
-            reply["issues"] = document.notes.iter().take(64).map(note).collect();
         }
-        self.documents.insert(uri.into(), document);
-        Some(reply)
+        if let Some(old) = self.documents.get(&uri) {
+            let mut document = Document::new(old.version, old.text.clone(), old.test_source);
+            self.check(&uri, &mut document);
+            self.documents.insert(uri.clone(), document);
+            self.relearn(&uri);
+        }
+        self.check_others(&changed, Some(&uri));
+        Some(uri)
     }
 
-    fn handle(&mut self, request: &Value) -> io::Result<Option<Value>> {
+    /// Finds what changed on disk for a client that cannot say so.
+    fn compare(&mut self, uri: &str) {
+        if !self.watching {
+            let stale = self.workspace.stale(uri);
+            self.changed(&stale);
+        }
+    }
+
+    /// Reads changed files again, and checks the open files they reach.
+    fn changed(&mut self, uris: &BTreeSet<String>) {
+        if !uris.is_empty() {
+            let open = self.open_texts();
+            self.workspace.refresh(uris, &open);
+            self.check_others(uris, None);
+        }
+    }
+
+    /// The files that a message of the client says are not as they were.
+    fn events(method: &str, params: &Value) -> Option<BTreeSet<String>> {
+        let (list, keys): (_, &[&str]) = match method {
+            "workspace/didChangeWatchedFiles" => ("changes", &["uri"]),
+            "workspace/didCreateFiles" | "workspace/didDeleteFiles" => ("files", &["uri"]),
+            "workspace/didRenameFiles" => ("files", &["oldUri", "newUri"]),
+            _ => return None,
+        };
+        let files = params[list].as_array()?.iter();
+        let uris = files.flat_map(|file| keys.iter().filter_map(|key| file[*key].as_str()));
+        Some(
+            uris.filter(|uri| uri.len() <= 8192)
+                .map(str::to_owned)
+                .collect(),
+        )
+    }
+
+    /// Answers a message that expects no reply.
+    fn notify(&mut self, method: &str, params: &Value) -> io::Result<Vec<Value>> {
+        if !self.initialized || self.shutdown {
+            return Ok(vec![]);
+        }
+        if method == "initialized" && self.watching {
+            let watch = |glob: &str| json!({"globPattern":glob});
+            return Ok(vec![json!({
+                "jsonrpc":"2.0","id":WATCH,"method":"client/registerCapability",
+                "params":{"registrations":[{
+                    "id":WATCH,"method":"workspace/didChangeWatchedFiles",
+                    "registerOptions":{"watchers":[
+                        watch("**/*.kscript"),watch("**/kscript.json"),
+                        watch("**/kscript.{libs,dev}.lock")
+                    ]}
+                }]}
+            })]);
+        }
+        if let Some(uris) = Self::events(method, params) {
+            self.changed(&uris);
+            return self.publish(None);
+        }
+        let Some(uri) = self.update(method, params) else {
+            return Ok(vec![]);
+        };
+        self.publish(Some(uri.as_str()).filter(|_| method != "textDocument/didSave"))
+    }
+
+    fn handle(&mut self, request: &Value) -> io::Result<Vec<Value>> {
         let id = &request["id"];
         let method = request["method"].as_str().unwrap_or_default();
         let params = &request["params"];
+        // The client answers whether it watches files. Nothing waits for it.
+        if method.is_empty() && request["jsonrpc"] == "2.0" && *id == WATCH {
+            self.watching &= request.get("error").is_none();
+            return Ok(vec![]);
+        }
         if request["jsonrpc"] != "2.0"
             || method.is_empty()
             || !(id.is_null() || id.is_i64() || id.as_str().is_some_and(|s| s.len() <= 8192))
         {
-            return self
-                .error(&Value::Null, -32600, "Invalid request")
-                .map(Some);
+            return Ok(vec![self.error(&Value::Null, -32600, "Invalid request")?]);
         }
         if request.get("id").is_none() {
-            if self.initialized
-                && !self.shutdown
-                && let Some(data) = self.update(method, params)
-            {
-                return self
-                    .reply(id, "textDocument/publishDiagnostics", data)
-                    .map(Some);
-            }
-            return Ok(None);
+            return self.notify(method, params);
         }
         let reply = match method {
             "initialize" if !self.initialized => {
@@ -362,7 +429,10 @@ impl Server {
                 // A 0.1 protocol library has only the original initialization
                 // method. Probe the rich contract without changing that call.
                 let version = env!("CARGO_PKG_VERSION");
-                let init = self.reply(
+                self.watching = self.workspace.selected()
+                    && params["capabilities"]["workspace"]["didChangeWatchedFiles"]["dynamicRegistration"]
+                        == true;
+                let mut init = self.reply(
                     id,
                     "initializeEditor",
                     json!({
@@ -373,8 +443,9 @@ impl Server {
                 if init["result"]["capabilities"].is_object() {
                     self.editor = true;
                     self.docs = queries::documentation();
-                    self.legend =
-                        init["result"]["capabilities"]["semanticTokensProvider"]["legend"].clone();
+                    let capabilities = &mut init["result"]["capabilities"];
+                    self.legend = capabilities["semanticTokensProvider"]["legend"].clone();
+                    self.follow(capabilities);
                     Ok(init)
                 } else {
                     self.reply(id, method, json!(version))
@@ -465,6 +536,23 @@ impl Server {
             }
             _ => self.error(id, -32601, "Method not found"),
         };
-        reply.map(Some)
+        Ok(vec![reply?])
+    }
+
+    /// Asks for the messages that say which files changed.
+    fn follow(&self, capabilities: &mut Value) {
+        if !self.workspace.selected() {
+            return;
+        }
+        let operations = &mut capabilities["workspace"]["fileOperations"];
+        let filters = operations["willRename"].clone();
+        if filters.is_object() {
+            for name in ["didCreate", "didRename", "didDelete"] {
+                operations[name] = filters.clone();
+            }
+        }
+        if !self.watching && capabilities["textDocumentSync"].is_object() {
+            capabilities["textDocumentSync"]["save"] = json!(true);
+        }
     }
 }

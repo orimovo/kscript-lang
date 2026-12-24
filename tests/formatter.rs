@@ -49,11 +49,9 @@ fn invoke(cmd: &mut Command, status: i32) -> Value {
 }
 
 #[test]
-fn production_rejects_formatting_before_reading_source() {
-    for args in [&[][..], &["--env", "prod"]] {
-        let response = invoke(cli().arg("missing.kscript").args(args), 3);
-        assert_eq!(response["diagnostics"][0]["code"], "KS_FMT_ENVIRONMENT");
-    }
+fn a_chosen_production_environment_is_refused_before_reading_source() {
+    let response = invoke(cli().args(["missing.kscript", "--env", "prod"]), 3);
+    assert_eq!(response["diagnostics"][0]["code"], "KS_FMT_ENVIRONMENT");
 }
 
 #[cfg(not(feature = "fmt"))]
@@ -88,13 +86,15 @@ mod enabled {
             let path = self.0.join(FILE);
             fs::write(&path, &source).unwrap();
             let direct = invoke(
-                standalone().current_dir(&self.0).args([FILE, "--json"]),
+                standalone()
+                    .current_dir(&self.0)
+                    .args(["--stdout", FILE, "--json"]),
                 status,
             );
             let wrapped = invoke(
                 cli()
                     .current_dir(&self.0)
-                    .args([FILE, "--env", "dev", "--json"]),
+                    .args([FILE, "--stdout", "--env", "dev", "--json"]),
                 status,
             );
             assert_eq!(direct, wrapped);
@@ -228,7 +228,7 @@ echo 'abc'->indexOf('x', not last)";
             for mut cmd in [standalone(), cli()] {
                 let command = cmd
                     .current_dir(&project.0)
-                    .arg(FILE)
+                    .args(["--stdout", FILE])
                     .env("KSCRIPT_ENV", env);
                 assert_eq!(invoke(command, 0), response);
             }
@@ -241,12 +241,12 @@ echo 'abc'->indexOf('x', not last)";
         assert_eq!(
             project.compare("echo 'π'; f(a: )", 3),
             json!({"schemaVersion":1,"diagnostics":[{
-                "code":"KS_SYNTAX","start":16,"end":17,"message":"Expected a name"
+                "code":"KS_SYNTAX","file":FILE,"start":16,"end":17,"message":"Expected a name"
             }]})
         );
         assert_eq!(
             project.compare([0xff], 2),
-            json!({"schemaVersion":1,"diagnostics":[{"code":"KS_INPUT","message":"Cannot read UTF-8 source"}]})
+            json!({"schemaVersion":1,"diagnostics":[{"code":"KS_INPUT","file":FILE,"message":"Cannot read UTF-8 source"}]})
         );
         let mut source = vec![b' '; 4 * 1024 * 1024];
         assert_eq!(project.compare(&source, 0)["result"]["formatted"], "");
@@ -259,8 +259,15 @@ echo 'abc'->indexOf('x', not last)";
 
     #[test]
     fn standalone_rejects_bad_arguments_and_explicit_production() {
-        for args in [&[][..], &["--json"], &[FILE, "--write"]] {
-            let response = invoke(standalone().args(args), 2);
+        let project = Project::new();
+        for args in [
+            &[FILE, "--write"][..],
+            &["--stdout"],
+            &["--stdout", "."],
+            &["--stdout", FILE, FILE],
+            &["--check", "--stdout", FILE],
+        ] {
+            let response = invoke(standalone().current_dir(&project.0).args(args), 2);
             assert_eq!(response["diagnostics"][0]["code"], "KS_USAGE");
         }
         for (env, code) in [
@@ -270,5 +277,116 @@ echo 'abc'->indexOf('x', not last)";
             let response = invoke(standalone().env("KSCRIPT_ENV", env).arg(FILE), 3);
             assert_eq!(response["diagnostics"][0]["code"], code);
         }
+    }
+    const UNTIDY: &str = "let  a=1\n\n\n\necho a\n";
+    const TIDY: &str = "let a = 1\n\necho a\n";
+
+    impl Project {
+        fn file(&self, name: &str, text: &str) -> PathBuf {
+            let path = self.0.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, text).unwrap();
+            path
+        }
+
+        fn fmt(&self, folder: &str, args: &[&str], status: i32) -> Value {
+            let mut cmd = cli();
+            invoke(cmd.current_dir(self.0.join(folder)).args(args), status)
+        }
+    }
+
+    #[test]
+    fn a_project_is_formatted_in_place_and_checked() {
+        let project = Project::new();
+        let own = ["main.kscript", "src/deep/a.kscript", "nested/n.kscript"];
+        for name in own {
+            project.file(name, UNTIDY);
+        }
+        project.file("nested/kscript.json", r#"{"schemaVersion":1}"#);
+        project.file("src/ok.kscript", TIDY);
+        // Nothing of these is the project's own source.
+        project.file(
+            "kscript.json",
+            r#"{"schemaVersion":1,"dependencies":{"kscript/fmt":{"version":"0.1.0"},"acme/box":{"path":"libs/box"}}}"#,
+        );
+        let left = [
+            "libs/box/src/index.kscript",
+            ".cache/c.kscript",
+            "target/t.kscript",
+            "node_modules/m/m.kscript",
+            "src/notes.txt",
+        ]
+        .map(|name| project.file(name, UNTIDY));
+
+        let found = project.fmt("", &["--check"], 1);
+        let untidy = ["main.kscript", "nested/n.kscript", "src/deep/a.kscript"];
+        let native = untidy.map(|name| name.replace('/', std::path::MAIN_SEPARATOR_STR));
+        assert_eq!(found["result"], json!({"unformatted":native,"checked":4}));
+        assert_eq!(fs::read_to_string(project.0.join(own[0])).unwrap(), UNTIDY);
+
+        // From a folder of the project, the whole project.
+        assert_eq!(project.fmt("src", &["--check"], 1)["result"]["checked"], 4);
+        let done = project.fmt("", &[], 0);
+        assert_eq!(done["result"], json!({"changed":native,"checked":4}));
+        for name in own {
+            assert_eq!(fs::read_to_string(project.0.join(name)).unwrap(), TIDY);
+        }
+        for path in &left {
+            assert_eq!(fs::read_to_string(path).unwrap(), UNTIDY);
+        }
+        let found = project.fmt("", &["--check"], 0);
+        assert_eq!(found["result"], json!({"unformatted":[],"checked":4}));
+        assert_eq!(project.fmt("", &[], 0)["result"]["changed"], json!([]));
+
+        // A file or folder that is named is formatted wherever it is.
+        assert_eq!(project.fmt("", &["libs"], 0)["result"]["checked"], 0);
+        let named = project.fmt("", &["libs/box", "main.kscript"], 0);
+        assert_eq!(named["result"]["checked"], 2);
+        assert_eq!(fs::read_to_string(&left[0]).unwrap(), TIDY);
+        assert!(!fs::read_dir(&project.0).unwrap().any(|entry| {
+            let name = entry.unwrap().file_name();
+            name.to_string_lossy().ends_with(".tmp")
+        }));
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_formatted_does_not_stop_the_others() {
+        let project = Project::new();
+        let bad = project.file("a.kscript", "let = 1\necho \"x\"\nfn (\n");
+        let good = project.file("b.kscript", UNTIDY);
+        let done = project.fmt("", &[], 3);
+        assert_eq!(done["result"], json!({"changed":["b.kscript"],"checked":2}));
+        let found = done["diagnostics"].as_array().unwrap();
+        assert!(found.len() > 1 && found.iter().all(|e| e["file"] == "a.kscript"));
+        assert_eq!(found[0]["code"], "KS_SYNTAX");
+        assert_eq!(fs::read_to_string(good).unwrap(), TIDY);
+        assert!(fs::read_to_string(bad).unwrap().starts_with("let = 1"));
+        let done = project.fmt("", &["missing.kscript"], 2);
+        assert_eq!(done["diagnostics"][0]["code"], "KS_INPUT");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_never_followed_and_rights_are_kept() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let project = Project::new();
+        let outside = Project::new();
+        let far = outside.file("far.kscript", UNTIDY);
+        symlink(&far, project.0.join("link.kscript")).unwrap();
+        symlink(&outside.0, project.0.join("folder")).unwrap();
+        let own = project.file("main.kscript", UNTIDY);
+        fs::set_permissions(&own, fs::Permissions::from_mode(0o640)).unwrap();
+        assert_eq!(project.fmt("", &[], 0)["result"]["checked"], 1);
+        let mode = fs::metadata(&own).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o640);
+        let refused = project.fmt("", &["link.kscript"], 2);
+        assert_eq!(refused["diagnostics"][0]["code"], "KS_INPUT");
+        assert_eq!(fs::read_to_string(&far).unwrap(), UNTIDY);
+        // A file that may not be written is left and reported.
+        project.file("main.kscript", UNTIDY);
+        fs::set_permissions(&own, fs::Permissions::from_mode(0o440)).unwrap();
+        let refused = project.fmt("", &[], 3);
+        assert_eq!(refused["diagnostics"][0]["code"], "KS_IO");
+        assert_eq!(fs::read_to_string(&own).unwrap(), UNTIDY);
     }
 }

@@ -88,6 +88,7 @@ mod mathlib;
 mod mcp;
 mod memory;
 mod methods;
+mod mistakes;
 mod model_binding;
 mod model_exposure;
 mod model_paths;

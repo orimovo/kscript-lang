@@ -13,44 +13,40 @@ pub fn clean(s: &str) -> String {
         .collect()
 }
 
-/// One mistake in full. Several are a list by file and line, with a count.
+/// One mistake in full, or several as a list.
 pub fn diagnostics(report: &Value) {
-    let all = report["diagnostics"].as_array().map_or(&[][..], Vec::as_slice);
-    if let [error] = all
-        && report["more"].is_null()
-    {
-        eprint!("{}", crate::codes::render(error));
-        return;
+    match report["diagnostics"].as_array().map(Vec::as_slice) {
+        Some([error]) if report["more"].is_null() => eprint!("{}", crate::codes::render(error)),
+        _ => eprint!("{}", mistakes(report)),
     }
+}
+
+/// Mistakes by file and line, a line each, with a count.
+#[cold]
+pub fn mistakes(report: &Value) -> String {
     let text = |error: &Value, key: &str| clean(error[key].as_str().unwrap_or_default());
-    let mut rows: Vec<_> = all
-        .iter()
+    let mut rows: Vec<_> = report["diagnostics"]
+        .as_array()
+        .into_iter()
+        .flatten()
         .map(|e| {
             let at = |key: &str| e["span"][key].as_u64().unwrap_or_default();
             let file = clean(&crate::codes::shorten(e["file"].as_str().unwrap_or_default()));
-            ((file, at("line"), at("column")), e)
+            ((file, at("line"), at("column")), text(e, "code"), text(e, "message"))
         })
         .collect();
-    rows.sort_by(|a, b| a.0.cmp(&b.0));
-    let mut files: Vec<_> = rows.iter().map(|((file, ..), _)| file.clone()).collect();
-    files.dedup();
-    let rows: Vec<_> = rows
-        .iter()
-        .map(|((file, line, column), e)| (format!("{file}:{line}:{column}"), e))
-        .collect();
-    let place = rows.iter().map(|(at, _)| at.len()).max().unwrap_or_default();
-    let code = all.iter().map(|e| text(e, "code").len()).max();
-    let code = code.unwrap_or_default();
-    for (at, e) in &rows {
-        eprintln!(
-            "{at:<place$}  {:<code$}  {}",
-            text(e, "code"),
-            text(e, "message")
-        );
+    rows.sort();
+    let place = |(file, line, column): &(String, u64, u64)| format!("{file}:{line}:{column}");
+    let wide = rows.iter().map(|(at, ..)| place(at).len()).max().unwrap_or_default();
+    let codes = rows.iter().map(|(_, code, _)| code.len()).max().unwrap_or_default();
+    let (mut out, mut files, mut last) = (String::new(), 0, None);
+    for (at, code, message) in &rows {
+        files += usize::from(last.replace(&at.0) != Some(&at.0));
+        out += &format!("{:<wide$}  {code:<codes$}  {message}\n", place(at));
     }
     let more = report["more"].as_u64().map_or(String::new(), |n| format!(", and {n} more"));
-    let plural = if files.len() == 1 { "" } else { "s" };
-    eprintln!("{} mistakes in {} file{plural}{more}", rows.len(), files.len());
+    let plural = if files == 1 { "" } else { "s" };
+    out + &format!("{} mistakes in {files} file{plural}{more}\n", rows.len())
 }
 
 pub fn result(args: &[String], value: &Value, human: bool) {

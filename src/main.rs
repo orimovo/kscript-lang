@@ -1182,11 +1182,15 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         ));
     }
     if args.first().is_some_and(|s| s == "lsp") {
-        let workspace = match args.as_slice() {
-            [_] => None,
-            [_, flag, dir] if flag == "--workspace" && !dir.is_empty() => Some(Path::new(dir)),
-            _ => return Err(usage()),
-        };
+        let mut folders = vec![];
+        for pair in args[1..].chunks(2) {
+            match pair {
+                [flag, dir] if flag == "--workspace" && !dir.is_empty() => {
+                    folders.push(std::path::PathBuf::from(dir));
+                }
+                _ => return Err(usage()),
+            }
+        }
         if !matches!(environment, "dev" | "local") {
             return Err(diagnostic(
                 "KS_LSP_ENVIRONMENT",
@@ -1194,10 +1198,12 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             ));
         }
         modules::check_tool(&tool_root()?, "kscript/lsp", "KS_LSP_OMITTED")?;
-        #[cfg(not(feature = "lsp"))]
-        let _ = workspace;
         #[cfg(feature = "lsp")]
-        let workspace = lsp::Workspace::load(workspace)?;
+        if folders.len() > lsp::FOLDERS {
+            return Err(usage());
+        }
+        #[cfg(feature = "lsp")]
+        let workspace = lsp::Workspace::load(&folders)?;
         #[cfg(feature = "lsp")]
         return Ok(
             match lsp::serve(std::io::stdin().lock(), std::io::stdout().lock(), workspace) {

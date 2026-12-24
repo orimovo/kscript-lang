@@ -89,7 +89,7 @@ fn read(path: &Path) -> Result<(String, fs::Metadata)> {
 
 fn changed() -> Value {
     failure(
-        "KS_FMT_CHANGED",
+        "KS_IO",
         "The file changed while it was formatted. It was left as it is.",
     )
 }
@@ -98,7 +98,7 @@ fn changed() -> Value {
 fn write(path: &Path, before: &str, after: &str, meta: &fs::Metadata) -> Result<()> {
     let refused = || {
         failure(
-            "KS_FMT_WRITE",
+            "KS_IO",
             "Cannot write the file. Check the rights on it and its folder.",
         )
     };
@@ -171,6 +171,15 @@ impl Files {
                     self.packages.extend(folder.join(path).canonicalize());
                 }
             }
+        }
+    }
+
+    /// The packages of the project that a named folder is in.
+    fn around(&mut self, folder: &Path) {
+        let real = folder.canonicalize().unwrap_or_default();
+        let project = real.ancestors().skip(1).take(DEPTH);
+        if let Some(root) = project.into_iter().find(|dir| dir.join(MANIFEST).is_file()) {
+            self.packages(root);
         }
     }
 
@@ -253,6 +262,7 @@ fn run(mode: Mode, paths: &[PathBuf]) -> Result<Run> {
     for path in paths {
         if path.is_dir() {
             let folder = path.strip_prefix(".").unwrap_or(path);
+            files.around(path);
             files.walk(folder, 0)?;
         } else {
             files.add(path.clone())?;

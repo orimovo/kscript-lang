@@ -3,6 +3,7 @@
 //! member before the file names it, and checks a changed file without reading
 //! another one.
 
+use super::buffers::Reads;
 use super::members::Loader;
 use super::*;
 
@@ -98,9 +99,11 @@ pub(crate) fn load_open(
     partial: Option<Vec<Stmt>>,
     dev: bool,
     names: Spelled<'_>,
+    reads: Option<&mut Reads>,
 ) -> Result<Vec<Module>> {
     let (app, library) = application(path)?;
     let mut graph = Graph::new(&app, app.selection(false)?, dev, partial);
+    graph.reads = reads;
     graph.within(library);
     graph.visit(&app, app.entry.clone(), 0)?;
     graph.open();

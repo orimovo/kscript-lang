@@ -1,0 +1,317 @@
+//! Every mistake of a program at once, from the real command. A mistake that
+//! follows from another is not one, so these cases count them exactly.
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::PathBuf,
+    process::{Command, Output},
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+struct Project(PathBuf);
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+impl Project {
+    fn new(files: &[(&str, &str)]) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let name = format!(
+            "ks-mistakes-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        let root = std::env::temp_dir().canonicalize().unwrap().join(name);
+        fs::create_dir(&root).unwrap();
+        for (name, text) in files {
+            let path = root.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        Self(root)
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .env_remove("KSCRIPT_ENV")
+            .current_dir(&self.0)
+            .args(args)
+            .output()
+            .unwrap()
+    }
+
+    fn json(&self, args: &[&str]) -> Value {
+        let out = self.run(args);
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{out:?}"))
+    }
+
+    /// File, line and code of each mistake, the first one first.
+    fn check(&self, file: &str) -> Vec<(String, u64, String)> {
+        listed(&self.json(&["check", file, "--json"]))
+    }
+}
+
+fn listed(report: &Value) -> Vec<(String, u64, String)> {
+    let all = report["diagnostics"].as_array();
+    all.into_iter()
+        .flatten()
+        .map(|e| {
+            let file = PathBuf::from(e["file"].as_str().unwrap_or_default());
+            (
+                file.file_name().unwrap().to_string_lossy().into_owned(),
+                e["span"]["line"].as_u64().unwrap(),
+                e["code"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn one(source: &str) -> Vec<(u64, String)> {
+    let project = Project::new(&[("main.kscript", source)]);
+    let mut found: Vec<_> = project
+        .check("main.kscript")
+        .into_iter()
+        .map(|(_, line, code)| (line, code))
+        .collect();
+    found.sort();
+    found
+}
+
+fn expect(source: &str, expected: &[(u64, &str)]) {
+    let expected: Vec<_> = expected
+        .iter()
+        .map(|(line, code)| (*line, (*code).to_owned()))
+        .collect();
+    assert_eq!(one(source), expected, "{source}");
+}
+
+#[test]
+fn a_mistake_in_each_kind_of_body_is_listed_once() {
+    expect(
+        r#"let price: int = "a"
+echo price + 1
+for item in [1, 2] {
+    let half: bool = 2
+    echo missing
+}
+if price > 1 {
+    if price > 2 {
+        echo absent
+    }
+}
+let size = match price {
+    1 => gone
+    _ => 2
+}
+echo size
+let twice = fn(n: int) {
+    return unknown(n)
+}
+echo twice(1)
+fn later(n: int): string {
+    let text: string = n
+    return text
+}
+echo later(2)
+while lost {
+    echo 1
+}
+"#,
+        &[
+            (1, "KS_TYPE"),
+            (4, "KS_TYPE"),
+            (5, "KS_NAME"),
+            (9, "KS_NAME"),
+            (13, "KS_NAME"),
+            (18, "KS_CALL"),
+            (22, "KS_TYPE"),
+            (26, "KS_NAME"),
+        ],
+    );
+}
+
+#[test]
+fn what_follows_from_a_mistake_is_not_listed() {
+    // A name without a type is unknown, and so is all that comes from it.
+    expect(
+        "let total = totl\nlet more = total + 1\necho more\nfor n in total { echo n }\nif total > 1 { echo total }\n",
+        &[(1, "KS_NAME")],
+    );
+    // So is a parameter of an unknown type, and a result that failed.
+    expect(
+        "fn a(n: Nothing) => n.size\nfn b() => totl\necho a(1)\nlet c: int = b()\necho c + 1\n",
+        &[(1, "KS_TYPE"), (2, "KS_NAME")],
+    );
+    expect(
+        "struct P { a: Missing }\nfn f(p: P): P => P(a: p.a)\necho f(P(a: 1)).a\n",
+        &[(1, "KS_TYPE")],
+    );
+    // The test for null is gone with the statement that held it.
+    expect(
+        "fn f(a: int?): int {\n    if a == null and totl { return 0 }\n    return a + 1\n}\necho f(1)\n",
+        &[(2, "KS_NAME")],
+    );
+}
+
+#[test]
+fn a_name_that_was_given_a_type_keeps_it() {
+    expect(
+        "let price: int = \"a\"\nlet text: string = price\n",
+        &[(1, "KS_TYPE"), (2, "KS_TYPE")],
+    );
+}
+
+#[test]
+fn syntax_mistakes_are_listed_together_and_hide_the_types() {
+    let source = "let = 1\nlet a: int = \"x\"\nfn f(a: int {)\n    return a\n}\nlet b = 2 +* 3\nif a {\n    let 5 = b\n    echo b\n}\necho a\n";
+    let lines = [1, 3, 6, 8].map(|line| (line, "KS_SYNTAX"));
+    expect(source, &lines);
+    // Nothing after a text or a bracket that stays open can be read.
+    expect("let a = 1\nlet b = [1, 2\nlet = 2\n", &[(3, "KS_SYNTAX")]);
+    expect(
+        "let = 1\nfn f(a: int {\n    let = 2\n}\n",
+        &[(1, "KS_SYNTAX"), (2, "KS_SYNTAX")],
+    );
+    expect("echo \"open\nlet = 2\n", &[(1, "KS_SYNTAX")]);
+}
+
+const TAX: &str = "export fn round(n: float): int => rond(n)\nexport const RATE = 20\n";
+
+#[test]
+fn each_file_keeps_its_own_mistakes() {
+    let project = Project::new(&[
+        ("lib/tax.kscript", TAX),
+        (
+            "main.kscript",
+            "import \"./lib/tax.kscript\" as tax\nlet price: int = \"a\"\nlet rate = tax.round(2.0)\necho rate * 2\necho totl\n",
+        ),
+    ]);
+    let mut found = project.check("main.kscript");
+    found.sort();
+    let entry = |file: &str, line, code: &str| (file.to_owned(), line, code.to_owned());
+    assert_eq!(
+        found,
+        [
+            entry("main.kscript", 2, "KS_TYPE"),
+            entry("main.kscript", 5, "KS_NAME"),
+            entry("tax.kscript", 1, "KS_CALL"),
+        ]
+    );
+    // An import that cannot be read, or whose text is broken, is one mistake.
+    for (text, expected) in [
+        ("export fn round(n: float: int => 1\n", "tax.kscript"),
+        ("", "main.kscript"),
+    ] {
+        let path = project.0.join("lib/tax.kscript");
+        fs::remove_file(&path).unwrap();
+        if !text.is_empty() {
+            fs::write(&path, text).unwrap();
+        }
+        let mut found = project.check("main.kscript");
+        found.sort();
+        let files: Vec<_> = found.iter().map(|(file, line, _)| (&**file, *line)).collect();
+        assert_eq!(files.len(), 3, "{found:?}");
+        assert!(files.contains(&(expected, 1)), "{found:?}");
+        assert!(files.contains(&("main.kscript", 2)));
+        assert!(files.contains(&("main.kscript", 5)));
+    }
+}
+
+#[test]
+fn the_first_one_is_the_one_that_stops_the_compiler() {
+    // The checker reads a type before the lines above it.
+    let project = Project::new(&[(
+        "main.kscript",
+        "echo totl\nstruct P { a: Missing }\necho 1 + nope\n",
+    )]);
+    let report = project.json(&["check", "main.kscript", "--json"]);
+    let all = report["diagnostics"].as_array().unwrap();
+    assert_eq!(report["schemaVersion"], 1);
+    assert!(report.get("more").is_none());
+    assert_eq!(all.len(), 3);
+    assert_eq!(all[0]["span"]["line"], 2);
+    for mistake in all {
+        assert!(mistake["help"].is_string() && mistake["file"].is_string());
+        assert!(mistake.get("also").is_none());
+    }
+}
+
+#[test]
+fn every_command_that_compiles_lists_them() {
+    let project = Project::new(&[
+        ("main.kscript", "echo totl\nlet a: int = \"x\"\n"),
+        (
+            "main.test.kscript",
+            "fn testA() { assert(totl == 1) }\nfn testB() {\n    let a: int = \"x\"\n    assert(a == 1)\n}\n",
+        ),
+    ]);
+    let expected = project.check("main.kscript");
+    assert_eq!(expected.len(), 2);
+    for args in [
+        &["run", "main.kscript"][..],
+        &["build", "main.kscript", "--out", "app"],
+        &["lock", "main.kscript"],
+    ] {
+        let mut args = args.to_vec();
+        args.push("--json");
+        assert_eq!(listed(&project.json(&args)), expected, "{args:?}");
+    }
+    #[cfg(feature = "testing")]
+    {
+        let report = project.json(&["test", "main.test.kscript", "--json"]);
+        let cases = report["result"]["cases"].as_array().unwrap();
+        assert_eq!(cases.len(), 2);
+        assert_eq!(listed(&cases[0]).len(), 2, "{report}");
+        assert_eq!(cases[0]["diagnostics"][0], cases[0]["diagnostic"]);
+        assert!(cases[1].get("diagnostics").is_none());
+        assert_eq!(cases[1]["passed"], false);
+    }
+}
+
+#[test]
+fn a_long_list_is_cut_and_the_rest_is_counted() {
+    let many = |n: usize| (0..n).map(|i| format!("echo nope{i}\n")).collect::<String>();
+    let project = Project::new(&[("main.kscript", &many(70))]);
+    let report = project.json(&["check", "main.kscript", "--json"]);
+    assert_eq!(report["diagnostics"].as_array().unwrap().len(), 50);
+    assert_eq!(report["more"], 20);
+
+    let mut main = String::new();
+    let mut files = vec![];
+    for i in 0..6 {
+        main += &format!("import \"./part{i}.kscript\" as part{i}\n");
+        let part: String = (0..60)
+            .map(|n| format!("export fn f{n}() => nope{n}\n"))
+            .collect();
+        files.push((format!("part{i}.kscript"), part));
+    }
+    let mut files: Vec<_> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    files.push(("main.kscript", &main));
+    let project = Project::new(&files);
+    let report = project.json(&["check", "main.kscript", "--json"]);
+    assert_eq!(report["diagnostics"].as_array().unwrap().len(), 200);
+    assert_eq!(report["more"], 160);
+}
+
+#[test]
+fn a_correct_file_is_the_same_program_and_the_exit_code_stays() {
+    let project = Project::new(&[
+        ("lib/tax.kscript", "export fn double(n: int): int => n * 2\n"),
+        (
+            "main.kscript",
+            "import \"./lib/tax.kscript\" as tax\nlet Total = tax.double(21)\necho Total\n",
+        ),
+        ("bad.kscript", "echo a\necho b\n"),
+    ]);
+    let checked = project.json(&["check", "main.kscript", "--json"]);
+    assert_eq!(checked["result"]["diagnostics"][0]["code"], "KS_NAMING");
+    let first = project.run(&["emit-rust", "main.kscript"]);
+    assert!(first.status.success());
+    assert_eq!(first.stdout, project.run(&["emit-rust", "main.kscript"]).stdout);
+    let ran = project.json(&["run", "main.kscript", "--json"]);
+    assert_eq!(ran["result"]["output"], json!("42"));
+    assert_eq!(project.run(&["check", "bad.kscript"]).status.code(), Some(3));
+}
