@@ -616,6 +616,19 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
     Ok(data)
 }
 
+/// The programs that the development lock of a project lists.
+#[cfg(feature = "lsp")]
+pub(crate) fn recorded(root: &Path) -> Vec<PathBuf> {
+    let lock = || {
+        let app = Package::load(root.to_owned(), None, PathBuf::new()).ok()?;
+        let text = read(&root.join(file_name(true)), &mut (LIMIT as u64)).ok()?;
+        Lock::parse(&text, &Project::of(&app), true)
+    };
+    let programs = lock().map(|lock| lock.programs).unwrap_or_default();
+    let programs = programs.into_keys().filter(|path| local_path(path));
+    programs.map(|path| root.join(path)).collect()
+}
+
 /// Checks the lock for a command that uses a program. `--locked` fails on any
 /// difference. Without it the developer's own edits refresh the lock.
 pub fn lock_auto(modules: &[Module], locked: bool) -> Result<Value> {

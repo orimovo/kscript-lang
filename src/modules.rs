@@ -22,6 +22,8 @@ mod locks;
 mod named;
 #[cfg(feature = "host")]
 use grants::Grants;
+#[cfg(feature = "lsp")]
+pub(crate) use locks::recorded;
 pub(crate) use locks::{Demand, Mode, lock_auto, lock_program, verify, why};
 #[cfg(feature = "testing")]
 pub(crate) use locks::{Reached, lock_tests};
