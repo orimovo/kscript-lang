@@ -18,7 +18,30 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Stop before any build when a release could not check its libraries: no
+  # publisher key, or a catalogue in catalogue.json that nobody signed.
+  publisher:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      KSCRIPT_CATALOGUE_PUBLIC_KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate || github.sha }}
+          persist-credentials: false
+      - name: Require the publisher key
+        run: |
+          if [[ ! "$KSCRIPT_CATALOGUE_PUBLIC_KEY" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "Set KSCRIPT_CATALOGUE_PUBLIC_KEY with tools/publisher_key.sh of kscript-libraries." >&2
+            exit 1
+          fi
+      - name: Require a signed catalogue
+        run: python3 -B tools/catalogue.py fetch --output "$RUNNER_TEMP/catalogue"
+
   candidate_ci:
+    needs: publisher
     if: github.ref == 'refs/heads/main' && inputs.candidate != ''
     uses: ./.github/workflows/ci.yml
     with:
@@ -30,6 +53,7 @@ jobs:
 
   # The pinned catalogue must pass the compatibility tests at this commit.
   compatibility:
+    needs: publisher
     if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/compatibility.yml
     with:
@@ -76,14 +100,14 @@ jobs:
       - name: Build developer tools
         env:
           KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
-          # Once set, the developer CLI rejects an unsigned or foreign catalogue.
+          # The developer CLI rejects an unsigned or foreign catalogue.
           KSCRIPT_CATALOGUE_PUBLIC_KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
         run: ${{ env.BUILD }} cargo build --locked --release --features host,fmt,mcp,lsp,debug,ide,fast-build --bins
-      - name: Require a well-formed publisher key when one is configured
+      - name: Require the publisher key in the developer CLI
         shell: bash
         env:
           KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
-        run: test -z "$KEY" || [[ "$KEY" =~ ^[0-9a-f]{64}$ ]]
+        run: test -n "$KEY" && grep -qaF "$KEY" target/release/kscript${{ runner.os == 'Windows' && '.exe' || '' }}
       - name: Fetch and verify the catalogue named by catalogue.json
         env:
           KSCRIPT_CATALOGUE_PUBLIC_KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
@@ -121,7 +145,6 @@ jobs:
         run: |
           set -euo pipefail
           out=target/aarch64-apple-darwin/release
-          test -z "$KSCRIPT_CATALOGUE_PUBLIC_KEY" || [[ "$KSCRIPT_CATALOGUE_PUBLIC_KEY" =~ ^[0-9a-f]{64}$ ]]
           mkdir -p macos/prod macos/dev
           cargo build --locked --release --no-default-features --bin kscript --target aarch64-apple-darwin
           cp "$out/kscript" macos/prod/
@@ -153,10 +176,10 @@ jobs:
         env:
           KSCRIPT_CATALOGUE_PUBLIC_KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
         run: python3 -B tools/catalogue.py fetch --output target
-      - name: Require the publisher key in the developer CLI when one is configured
+      - name: Require the publisher key in the developer CLI
         env:
           KEY: ${{ vars.KSCRIPT_CATALOGUE_PUBLIC_KEY }}
-        run: test -z "$KEY" || grep -qaF "$KEY" macos/dev/kscript
+        run: test -n "$KEY" && grep -qaF "$KEY" macos/dev/kscript
       - name: Package production
         run: python3 -B tools/dist.py --bin-dir macos/prod --output dist --production
       - name: Package developer tools

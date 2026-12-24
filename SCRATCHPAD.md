@@ -115,12 +115,11 @@ Independent review, static plus executed. No critical or high findings. Fixed wi
 
 | Open finding | Evidence | Next check |
 | --- | --- | --- |
-| No CI job builds the CLI with a test key, so the signed `Catalogue::load` path runs only in unit tests | Static | Add a job: build with a throwaway key, sign a fixture, run `--verify-libraries` on good, unsigned, foreign-key and tampered-tag catalogues |
 | A release CLI accepts a `prerelease`-signed index | Static | Pin the accepted channel at build time |
 | A PR that lowers `catalogue.json` passes CI. Only release and the raise bot refuse it | Static | Run `tools/catalogue.py check --not-older-than` against the base branch's file in the quick job |
 | Sibling index and signature reads check metadata, then read (TOCTOU, unbounded read by a local writer). The signature still protects integrity | Static | Open without following links and read with a size cap |
 | A new test file using `needs_released_catalogue!()` could miss the `KSCRIPT_REQUIRE_RELEASED_CATALOGUE` run and skip silently | Static | Have `check.py` compare macro users with the CI test lists |
-| The raise bot's PR uses `GITHUB_TOKEN`, so CI does not start on it, and `pin` runs without the key | Static | Use an App token or review manually. Pass the key once provisioned |
+| The raise bot's PR uses `GITHUB_TOKEN`, so CI does not start on it | Static | Use an App token or review manually |
 | `check.py` matches `repository:` then `ref:` only in that order | Static | Parse the YAML |
 
 **17 December · F18 `kscript docs` · security review.** Branch `feat/docs-command-e94064`, libraries `feat/docs-library`. An independent review (executed against a dev build and the 8 `tests/docs.rs` cases; export race static) found nothing high or medium. Sound: HTML escaping, link allow-list (local, `#`, https), 127.0.0.1-only bind with Host check, route and export path checks, renderer sandbox (no echo, host calls, adapters or undeclared imports), size caps, absence from production. Owner: F18 session until merged. [Parity inventory](docs/docs-parity.md): Playground and `/api/run` are not built yet and need their own review.
