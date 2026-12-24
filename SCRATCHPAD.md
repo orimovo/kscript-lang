@@ -544,7 +544,7 @@ Four of the last 66 merged PRs reached main outside the queue, merged by hand wi
 
 Next owner: the repository owner decides whether agents may merge with `--admin`. The 62 merges by Mergify match the tree that was tested.
 
-### ASKS-1 · Forms that ask the database, security review · Open
+### ASKS-1 · Forms that ask the database, security review · Reviewed
 
 24 December · Compiler maintainers, branch `feat/typed-forms`. Guests start queries before any sign-in. [Rules](docs/language.md#ask-a-model-about-a-field), [guard](docs/security.md#forms-that-ask-the-database), [progress](progress/2026-12-24-typed-forms.md#forms-that-ask-the-database).
 
@@ -557,7 +557,15 @@ Next owner: the repository owner decides whether agents may merge with `--admin`
 | A question that throws leaves through `fail` | The same test for the store, and `tests/form_asks.py` of kscript-libraries over HTTP |
 | The model is called from the application, with the grants of its library | `ask_model` there. The routes package has no service grant in `tests/form_asks.py` |
 
-Outstanding: a review by someone who wrote none of it. Worth trying: an entry in `errors` that does not name its field, two budgets with one key, a route in a group with a path value, timing of a taken against a free value, a header a client can choose as the key of a budget.
+Reviewed on 24 December by someone who wrote none of it. [What was tried](progress/2026-12-24-typed-forms.md#independent-review-of-the-ask-lines).
+
+| Found | Severity | Test |
+| --- | --- | --- |
+| A hidden value from a block library skipped its question, and the handler ran. No library does this today | Low | `asks::a_hidden_value_is_refused_and_not_passed_over` |
+| A typed path segment that no parameter reads was checked after the questions, or never when only the budget reads it and nothing was asked | Low | `asks::a_path_that_does_not_fit_asks_nothing` |
+| The documented budget counted one address. 120 addresses made 240 reads | Medium | `/news` in `tests/form_asks.py` of kscript-libraries |
+
+Accepted: a client that writes `X-Real-IP` itself, because no proxy sets it, has as many tries as it wants up to the limit for everyone. The compiler cannot know which header is true.
 
 ### BUNDLE-1 · One import for several libraries, security review · Reviewed
 

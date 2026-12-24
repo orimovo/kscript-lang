@@ -128,7 +128,8 @@ struct Signup {
 
 fn budget(request: http.Request): bool {
     let who = request->header("X-Real-IP") ?? "unknown"
-    return shared.take("asks:{who}", limit: 20, per: 1m).allowed
+    // One address first, then everyone together.
+    return shared.take("asks:{who}", limit: 20, per: 1m).allowed and shared.take("asks", limit: 600, per: 1m).allowed
 }
 
 fn signup(input: Signup): string {
@@ -146,6 +147,8 @@ routes {
 | The email is taken and the team is missing | 422 with both, or the page of [`->refused(page)`](web.md#show-a-refused-form-again) |
 | The budget is spent | 429, and the handler does not run |
 | The database does not answer | 500 without a body |
+
+⚠️ Count each address and everyone together, as here. A guest can have many addresses. While the second limit is spent, nobody can send the form, so set it well above a busy minute.
 
 A route that asks must name a budget. The [language reference](language.md#ask-a-model-about-a-field) has every rule. Needs `kscript/routes` 0.6.0-rc.7, `kscript/orm` 0.1.0-rc.19 and a KScript after 0.16.0.
 

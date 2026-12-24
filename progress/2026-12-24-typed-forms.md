@@ -111,3 +111,25 @@ Part one, 24 December, by a reviewer who wrote none of it, on macOS. Both regres
 | 25 input types with 27 values in a component action, against the compiler of main before this change | Run on the VM | Only `float`, `bool` and `list` differ |
 | 82 example and test files of `catalog/476.1`, against the same compiler | Checked, and the tests run on the VM | No difference. 66 compile. The other 16 lack a package or file here and give the same error |
 | The editor's answers, the debugger, Linux and Windows | CI only | |
+
+### Independent review of the ask lines
+
+Part two, 24 December, by a reviewer who wrote none of it. The HTTP rows ran on macOS with the real libraries, SQLite and a proxy that counts what reaches the database.
+
+| Found | Severity | Fixed with |
+| --- | --- | --- |
+| A hidden value in a `string` field skipped its question and the handler ran. Only a library whose `form` or `input` hook hides values can cause it, and none does | Low | `KS_HIDDEN` for the field. `asks::a_hidden_value_is_refused_and_not_passed_over` |
+| `/x/:n<int>` with a handler that does not read `n`: `/x/zz` was asked about, and answered "taken" or 404. If the budget reads `n` and nothing is asked, nobody checked it and the handler ran | Low | Segments are checked before the first question. `asks::a_path_that_does_not_fit_asks_nothing` |
+| The example budget counts one address, so a guest with many has no limit: 120 addresses made 240 reads | Medium | The examples count everyone too, and the docs say why. `/news` in `tests/form_asks.py` |
+
+| Tried | How | Result |
+| --- | --- | --- |
+| Quotes, `%`, `_`, wide letters, NUL and 400,000 characters as the value | HTTP, VM and built program | Bound as a parameter or never sent. PostgreSQL cannot hold NUL, so there the answer is 500, as for the save |
+| 60 requests at once from one address | The same | 20 were asked, 40 got 429 or only the cheap problems |
+| 60 taken against 60 free emails | The same | Medians of 3.96 and 3.95 ms in a built program, 5.12 and 4.90 on the VM. The same reads |
+| A read that takes 7 s | The same | 500 after 5.5 s, nothing saved. The next request works |
+| 20 malformed or misplaced requests: another method, a query for a body, no media type, a name twice, 3,000 fields, someone else's record, `?user=1` | The same | No read before a guard, a path or a cheap rule. A twice named field is a problem of that field |
+| Asking structs that are composed, in another file, with private fields, generic, nested, recursive, in lists and in unions | VM with a stand-in library | Asked, or refused at build |
+| Budgets that throw, answer `any` or null, or take the body | The same | Never a pass |
+| Permissions of the library, the query text, `except` from a wildcard | Read only | |
+| PostgreSQL, Linux, Windows | CI only | |
