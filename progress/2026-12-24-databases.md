@@ -6,11 +6,13 @@ What `kscript/orm` 0.1.0-rc.20 needs from the compiler. Rules: [query fields](..
 | --- | --- |
 | 09-045 filters | `Self.Filter`: `Book->where(.pages > 300 and .title->startsWith("The"))`, checked against the model and given to the library as data |
 | 09-002, 09-003 create, numbered IDs | `Self.New` and `enum Filled { Id }`: a record without what the database fills in |
-| 09-027 rules between fields | A model block takes `rule` lines |
+| 09-027 rules between fields | A model block takes `rule` lines. A library that exports `rules` receives them as data |
 | 09-075 the record a field points to | `orm.BelongsTo<Author>` is described like the other relations |
 | 09-082 foreign keys | `FieldType.references` names the other table and key. `cascade` and `setNull` are ordinary flags of the library |
 
 A verb called in a file that does not import its library, `shop.Book()->find(1)`, says which import is missing. It was "Model has no method find", or a message about argument labels.
+
+⚠️ Fixed before release: `update(id, read: 500)` with `rule read <= pages` saved the row, then failed on reading it back, and no later read of that row worked. The compiler checks a rule only when a call names all its fields. The library now adds the rule to the `UPDATE` itself, with the stored value on the other side.
 
 | ⚠️ Changed for programs that ran before | |
 | --- | --- |

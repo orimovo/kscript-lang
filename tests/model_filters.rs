@@ -328,6 +328,40 @@ echo stay.note"
 }
 
 #[test]
+fn a_library_that_stores_records_receives_their_rules() {
+    let p = project();
+    let hook = "export fn rules(self: Model, terms: list<string>): Model => self->set(\"notes\", terms->join(\" \"))\n";
+    let models = "struct Span { starts: int, ends: int; rule starts < ends }
+orm Plain { id: orm.Id, name: string }
+orm Stay(table: \"stays\") with [Span] {
+    id: orm.Id
+    note: string? = null
+    rule not (note in [\"a\", null]) or ends == 5
+    rule match (note) {
+        where note == \"b\" => refuse
+        any => []
+    }
+}
+echo \"{Plain->told()}|{Stay->told()}\"";
+    // A library without the hook is asked nothing.
+    p.parity(models, &["id: filled|id: filled"]);
+    p.put("orm.kscript", &format!("{LIB}{hook}"));
+    p.parity(
+        models,
+        &["id: filled|.starts .ends < ; .note 'a == .note 0 == | ! .ends #5 == | ; .note 'b == ? - , + ;"],
+    );
+    p.put(
+        "orm.kscript",
+        &format!("{LIB}{}", hook.replace(", terms: list<string>", "")),
+    );
+    let (_, refused) = p.invoke(&["check", "main.kscript"]);
+    assert_eq!(
+        refused["diagnostics"][0]["code"], "KS_SIGNATURE",
+        "{refused}"
+    );
+}
+
+#[test]
 fn a_library_names_the_types_it_fills_in() {
     let p = Project::new();
     for (types, code) in [

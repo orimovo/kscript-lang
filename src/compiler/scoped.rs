@@ -486,6 +486,7 @@ impl Compiler<'_, '_> {
             }
         }
         self.at = at;
+        self.told_rules(&contract)?;
         for (&name, &id) in &self.cx.names[owner] {
             let f = self.cx.functions[id - 1].1;
             if let Some(member) = scope_member(name, "required")
@@ -525,6 +526,38 @@ impl Compiler<'_, '_> {
             self.emit(callback);
         }
         Ok(contract.state)
+    }
+
+    /// A library that changes some fields of a stored record cannot check the
+    /// rules between fields through the record type. One that exports `rules`
+    /// gets them as the postfix terms `refinement` evaluates.
+    #[inline(never)]
+    fn told_rules(&mut self, contract: &Contract) -> Result<()> {
+        let record = contract.record.as_deref();
+        let Some(record) = record.and_then(|name| self.cx.lookup(self.module, name)) else {
+            return Ok(());
+        };
+        let terms = &self.cx.program.rules[record].checks;
+        if terms.is_empty() || !self.exported(contract.owner, "rules") {
+            return Ok(());
+        }
+        let (start, end) = self.at;
+        let expr = |kind| Expr { start, end, kind };
+        let terms = terms.iter().map(|term| expr(E::Str(term.clone())));
+        let terms = Arg {
+            label: None,
+            start,
+            end,
+            value: expr(E::List(terms.collect())),
+        };
+        let id = self.fixed_hook(contract, "rules", 2)?;
+        if !scope_hook(contract.block, self.cx.functions[id - 1].1) {
+            let text = "rules must return the block type";
+            return Err(err("KS_SIGNATURE", self.at, text));
+        }
+        let state = Some((contract.state.as_str(), contract.alias));
+        self.bind_call(contract.owner, id, &[terms], state)?;
+        Ok(())
     }
 
     /// The fields of the interfaces a model names with `with [..]` are

@@ -1612,7 +1612,7 @@ let novels = Book->where(.pages > 300 and .genre == novel)->rows()
 | Checked | Rule |
 | --- | --- |
 | When | Every rule runs before the library's code: field rules, then [`rule` lines](#cross-field-rules) and [`rule match`](#required-fields-by-case) |
-| Some fields | A rule between fields runs only when the call names every field it reads. ⚠️ `update(4, ends: 2)` is not checked against the stored `starts`. Load the record, change it and save the whole |
+| Some fields | A rule between fields runs only when the call names every field it reads. The compiler cannot see the stored `starts` of `update(4, ends: 2)`, so a library that stores records asks for the [`rules`](#library-defined-contracts) and checks them there. `kscript/orm` does |
 | A query | `where(starts: 5, ends: 2)` breaks `starts < ends`, so it stops too: no row can match |
 | A failure | Stops the program, unless [a `catch` follows](#catchable-typed-boundary) |
 
@@ -1769,6 +1769,7 @@ For a block returning an exported interface `S`, the library controls the availa
 | `field(self: S, name: string, typeName: Kind): S` | Accept a field such as `username: handle`. Use an enum for either argument to restrict the names or type spellings. Use `string` for an open set. |
 | `field(self: S, name: string, type: FieldType): S` | Accept typed fields such as `title: Title`, `owner: string?` or `days: int = 0`, and declare a record type. See [block-declared types](#block-declared-types). |
 | `member(self: S, name: string): S` | **Experiment (F16 B), `host` builds.** Accept any `fn` child as a member, an open method set. The compiler lifts each method to the exported module function `Block.name` and calls `member` with the name only, so the library never receives a function. A block whose library has this hook binds no name of its own, and an imported module may hold it. With a typed `field` hook too, the block is a component: each method sees the fields as locals, returns only the fields it changes and is merged into the state. A page can call only those written [`action`](#component-actions) |
+| `rules(self: S, terms: list<string>): S` | Called once after the fields of a record that has [`rule` lines](#cross-field-rules), its composed structs' too. The terms are postfix: `.field`, `#3`, `%1.5`, `'text`, `+` for true, `-` for false and `0` for null, then the tests `==`, `!=`, `<`, `<=`, `>`, `>=`, and `&`, `\|`, `!`. `;` ends a rule. In a [`rule match`](#required-fields-by-case) `?` ends the test of a line, `*field` is a field it requires and `,` ends the line. ⚠️ Text can hold any of these signs, so look at the first character |
 | `requiredPrimaryKey(self: S): string` | Require one `fn primaryKey()` that returns a string. |
 | `optionalOnLazyLoad(self: S)` | Accept a void `fn onLazyLoad()`. The library function supplies the fallback when omitted. |
 | `group(self: S, prefix: string): S` and `leaveGroup(self: S): S` | Enter a nested group, process its children and restore the enclosing state when execution continues past the group. |
