@@ -79,6 +79,7 @@ Every command that compiles shows this list: `check`, `run`, `serve`, `build` an
 | --- | --- |
 | What follows from a mistake is not listed | After `let total = totl`, `echo total + 1` is silent |
 | A name with a written type keeps it | After `let price: int = "a"`, `price` is an `int` |
+| A lock to review comes first and in full, and hides nothing | `kscript run main.kscript --locked` without a lock lists the mistakes too |
 | A file with syntax mistakes lists those first, and no others | Correct them to see the rest |
 | At most 50 for a file and 200 for a run | The last line counts the rest |
 

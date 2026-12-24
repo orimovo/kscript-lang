@@ -210,6 +210,21 @@ fn a_file_that_is_not_read_is_no_mistake_and_hides_none() {
 }
 
 #[test]
+fn a_command_that_the_host_answers_is_no_program_with_mistakes() {
+    let text = "folder->copy(to: destination, recursive)";
+    let folder = Folder::new("host-call", &[("copy.kscript", text)]);
+    assert_eq!(folder.check("copy.kscript"), []);
+    let mut c = watching(&[&folder]);
+    let uri = folder.uri("copy.kscript");
+    assert_eq!(c.open(&uri, text), json!([]));
+    let wrong = "folder->copy(to: destination, unknown)";
+    folder.write("copy.kscript", wrong);
+    c.change(&uri, 2, wrong);
+    assert_eq!(codes(&c.problems(&uri)), ["KS_LABEL"]);
+    c.finish();
+}
+
+#[test]
 fn files_that_come_and_go_are_followed() {
     let folder = Folder::new("follow", &[("main.kscript", "echo 1\n")]);
     let mut c = watching(&[&folder]);

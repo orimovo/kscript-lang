@@ -27,6 +27,7 @@ An older extension still formats: `kscript fmt FILE --env dev --json` keeps `res
 
 | Question | Chosen | Why |
 | --- | --- | --- |
+| A lock to review, and mistakes in the source | Both, the lock first and in full | It used to hide them in the command, and not in the editor |
 | Collect inside the compiler, or compile again without the failed statement | Compile again ([rules](../docs/compiler.md#how-every-mistake-is-found)) | A correct program takes the same path as before |
 | When it is not clear whether a mistake follows from another | Say nothing | A false mistake costs more than a late one |
 | A library file with mistakes when checked alone | Take a program that uses it | A route name or a slot is only right there |
@@ -37,9 +38,10 @@ An older extension still formats: `kscript fmt FILE --env dev --json` keeps `res
 
 | What | Result |
 | --- | --- |
-| Production command, `x86_64-unknown-linux-musl` | 2,880,008 bytes, from 2,839,368 on `31582ea1`: 40,640 more, 119,992 below the limit |
+| Production command, `x86_64-unknown-linux-musl` | 2,881,480 bytes, from 2,840,392 on `45845f40`: 41,088 more, 118,520 below the limit |
 | Every `.kscript` file of both repositories and a program for each library, main against the branch | 205 compile to the same program. 274 fail, all with the same first mistake and exit code |
-| One random edit each in 7,000 copies of 79 programs | FUZZ |
+| One random edit each in 7,000 copies of the programs of both repositories | 2,697 still compile. 4,053 list one mistake. 250 list more, all where the edit broke another place, such as each use of a renamed function. No mistake at the edit itself brought a second one |
+| The editor against `kscript check`, 800 broken copies with one to three edits | The same code, file and line each time. The editor shows a mistake without a place on an import or the first line |
 | `kscript fmt` over all 419 files, on a copy | 264 changed, 98 were tidy, 57 refused: old C# samples and templates. A second run changed none |
 | The same files compiled before and after | The same program, spans aside. One differs: the host trusts the file adapter by its digest, so a formatted copy of `kscript/io` is not that adapter |
 
