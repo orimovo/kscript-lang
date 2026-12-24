@@ -56,7 +56,7 @@ export fn render(): string {
     <div class="show-copy" style="--x: 108px; --y: 5px; --w: auto">
       <p class="kicker">Desktop apps</p>
       <h2>Native windows, still just KScript</h2>
-      <p class="show-body">A function draws the window, and draws it again after every click, in the look of your system. The window program, <code>kscript-desktop</code>, works on macOS for now, and you build it from source.</p>
+      <p class="show-body">A function draws the window, and draws it again after every click, in the look of your system. <code>kscript-desktop</code> opens it, on macOS for now, and you build it from source.</p>
       <a class="arrow-link" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-desktop">Desktop apps <span aria-hidden="true">→</span></a>
     </div>
     <div class="show-media" style="--x: 184px; --y: 20px; --w: 583px">

@@ -47,3 +47,5 @@ body > main#main { overflow-x: clip }
 /* A closed look is out of reach for the keyboard too. It hides when it has folded up. */
 .item-fold { visibility: hidden; transition: grid-template-rows .5s cubic-bezier(.6, 0, .2, 1), visibility 0s .5s; }
 .m-web .item-web .item-fold, .m-app .item-app .item-fold, .m-term .item-term .item-fold { visibility: visible; transition-delay: 0s; }
+/* The name of a file stays in one piece. */
+.show-body a { white-space: nowrap; }
