@@ -557,9 +557,11 @@ export import "kscript/routes" as routes
 ```
 
 ```json
-"dependencies": {
-  "kscript/html": { "shared": true },
-  "kscript/routes": { "shared": true }
+{
+  "dependencies": {
+    "kscript/html": { "shared": true },
+    "kscript/routes": { "shared": true }
+  }
 }
 ```
 
