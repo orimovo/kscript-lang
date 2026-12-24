@@ -80,6 +80,17 @@ Closes 06-034 and 06-042 of the [old feature table](../plans/parity/http-web.md)
 | Asking outside a typed handler, two fields together, a scope such as "in this team", a live "is it free" address | Not part of the design |
 | Inputs of a component action | They are single values, not a struct |
 
+### Checks of this part
+
+| Command | Result |
+| --- | --- |
+| `cargo test --locked --features host --test it asks::` | 15 passed on macOS, on the VM and in built programs |
+| `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`, `python3 -B tools/check.py` | Clean |
+| [Library tests with this compiler](https://github.com/orimovo/kscript-libraries/actions/runs/51635500451), with SQLite and PostgreSQL | Passed |
+| [CI by hand](https://github.com/orimovo/kscript-lang/actions/runs/51635496424) at `4bd9dade` | ❌ All tests passed on Linux, Windows and macOS. `performance (host)` failed, and `ci-ok` with it |
+
+⚠️ This cannot merge yet. The production CLI has 2,902,432 bytes in the musl build of that run, inside the 3,000,000. The glibc build has 3,053,200, and main leaves only 3,416 free there. A later trim takes off 3,680 (measured with musl). Merge `perf/smaller-command` first: a trial of both branches had 2,596,040 bytes with musl and passed `asks::` and `typed_forms::`.
+
 ## Independent review
 
 Part one, 24 December, by a reviewer who wrote none of it, on macOS. Both regressions run on the VM and as built programs.
