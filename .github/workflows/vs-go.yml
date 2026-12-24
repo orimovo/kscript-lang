@@ -11,6 +11,8 @@ jobs:
       matrix:
         include:
           - { name: main, ref: 7631869c366190da81f561aae3af80c76e7a55d8, opt: s }
+          - { name: request-speed, ref: perf/request-instructions, opt: s }
+          - { name: request-speed-fast, ref: perf/request-instructions, opt: '3' }
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -34,6 +36,18 @@ jobs:
           # Keep only the files that exist: the fingerprints do not matter here.
           sed -i "s/for p in files}/for p in files if Path(p).is_file()}/" load.py
           python3 -B bench.py --build
+          sed -i "s/timeout=15/timeout=90/" load.py
+          go build -o client client.go
+          python3 -B - <<'P'
+          import json, subprocess as sp
+          from bench import COMMANDS, server
+          for name in COMMANDS:
+              for clients in (1, 8):
+                  with server(name, {}) as addr:
+                      r = json.loads(sp.check_output(["./client", "%s:%d" % addr, str(clients), "128"], timeout=60))
+                      ns = sorted(r["latencyNs"])
+                      print("PROBE", name, "clients", clients, "p50us", ns[64] // 1000, "p90us", ns[115] // 1000, "maxus", ns[-1] // 1000, "over 20 ms", sum(n > 20_000_000 for n in ns), "errors", (r["errors"] or [])[:1], flush=True)
+          P
           for n in 1 2; do
             python3 -B load.py --workers 1 --output "one-$n.json" > /dev/null
             python3 -B load.py --workers 4 --output "four-$n.json" > /dev/null
@@ -48,12 +62,15 @@ jobs:
       - name: System calls for each request
         if: ${{ !cancelled() }}
         run: |
-          sudo apt-get install -y -qq strace valgrind > /dev/null
+          for n in 1 2 3; do sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends strace valgrind > /dev/null && break; sleep 15; done
           cd "$RUNNER_TEMP/work"
           export KSCRIPT_CATALOG=$PWD/kscript-libraries-v1.json KSCRIPT_HOME=$PWD/config
           ask() { for _ in $(seq 40); do curl -sf "http://127.0.0.1:$1/health" > /dev/null && break; sleep 0.2; done; ./client "127.0.0.1:$1" 8 2000 > /dev/null; }
           strace -f -c -o native.txt ./health-native --serve --listen 127.0.0.1:9101 & ask 9101; pkill -TERM health-native; wait || true
           strace -f -c -o go.txt ./health-go 127.0.0.1:9102 & ask 9102; pkill -TERM health-go; wait || true
+          strace -f -r -e trace=network,read,write,close,poll,epoll_wait,futex -o one.txt ./health-native --serve --listen 127.0.0.1:9104 & ask 9104
+          : > one.txt; ./client 127.0.0.1:9104 1 8 > /dev/null; pkill -TERM health-native; wait || true
+          echo "the last requests, one client"; tail -c 9000 one.txt | cut -c1-170
           echo native; head -16 native.txt; echo go; head -16 go.txt
       - name: Where the instructions go
         if: ${{ !cancelled() && matrix.name != 'main' }}
