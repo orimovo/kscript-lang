@@ -242,8 +242,7 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 | 22 December | Trim: unwind tables and map sorts | 2,966,296 to 2,675,400 (−290,896 bytes) | See [below](#trimming-the-cli-without-slowing-it) | Unchanged | None needed |
 | 23 December | Memory budget | 2,894,928 to 2,917,200 (+22,272; +53,760 before trimming) | The allocator methods are not inlined, and the allocator says how large a freed block is, so thousands of call sites pass one argument less. glibc builds drop unwind tables too | Unchanged | None needed |
 | 24 December | Trim: the crash-trace reader | 2,995,088 to 2,734,400 (−260,688 bytes) | See [below](#trimming-the-cli-without-slowing-it) | Unchanged | None needed |
-
-| 24 December | Trim: one copy of the same code | 2,845,088 to 2,546,096 (−298,992 bytes; glibc 2,996,584 to 2,501,880, −494,704) | See [below](#one-copy-of-the-same-code) | Unchanged | None needed |
+| 24 December | Trim: one copy of the same code | 2,845,088 to 2,565,488 (−279,600 bytes; glibc 2,997,480 to 2,521,368, −476,112) | See [below](#one-copy-of-the-same-code) | Unchanged | None needed |
 
 `cli_bytes` is fixed at 3,000,000 (approved by the user, 21 December). Step PRs do not raise it. Step 13 reviews the size before 1.0: duplicate generic code and a `cargo bloat` pass on musl.
 
@@ -306,23 +305,33 @@ Use `ordered` for a new map from an iterator of pairs. Both keep the last value 
 | Hash maps of the compiler from [maps.rs](../src/maps.rs) | −94,752 | | The standard table is compiled again for each pair of types, about 3 KB each time |
 | `json!` from [json.rs](../src/json.rs) | −65,192 | | The macro of `serde_json` writes the copy of the name, the insertion and the freeing at every key |
 | Ordered maps of the compiler from [maps.rs](../src/maps.rs) | −99,312 | | As the hash maps, about 5 KB for each pair of types |
-| `maps::sort` for short lists | −22,360 | | A sort for each item type, about 4 KB |
+| `maps::sort` for the lists of the compiler | −22,360 | | A sort for each item type, about 4 KB |
+| Sort very long lists at once, not item by item | +18,528 | | See the table of times below |
 
 | Rule | Reason |
 | --- | --- |
 | In the compiler, the editor and the loader, take maps and sets from `crate::maps` and `json!` from `crate::json` | One more type costs some 500 bytes instead of 3 to 5 KB |
-| Keep the maps of the standard library in values and in everything a built program carries | Inserting into the middle of a `maps::BTreeMap` moves what comes after it. That is right for names in a source file, not for the data of a program |
-| Keep `sort` of the standard library for lists that can be long and out of order | `maps::sort` moves items one place at a time |
+| Keep the maps of the standard library in values and in everything a built program carries | One insertion into the middle of a `maps::BTreeMap` moves what comes after it |
+| Fill a `maps::BTreeMap` with `collect`, `extend` or `ordered` when a file or a package decides how many names come in. Fill a `HashMap` first where a loop looks names up | They sort once. In a loop of `insert`, names in falling order each move all the others |
 
-| Checked against main at `c1fe23cd` on GitHub | Result |
+| Checked against main at `1c3323ea` on GitHub | Result |
 | --- | --- |
 | Heap calls and bytes of the 11 gated workloads, bytes of the built programs | Equal |
-| Instructions of `check mixed` and `check types` | −6.4% and −5.8% |
-| Instructions of `run mixed` and `run types` | −0.07% and −0.01% |
+| Instructions of `check mixed` and `check types` | −7.4% and −6.5% |
+| Instructions of `run mixed` and `run types` | −0.09% and 0.00% |
 | Peak memory of `types` and `aliases` on the VM | −8% to −13% |
 | Programs from `build --fast` for glibc | 1,965,728 to 1,945,528 bytes, the same memory within the spread of the runs, 1% fewer instructions to start |
 
-⚠️ One case is slower: a single file with 16,875 structs, close to the token limit, checks in 0.86 s instead of 0.77 s on a Mac (best of nine). Files with 22,500 functions or 3,000 functions and 1,000 structs take the same time as before.
+The review of this change found long lists in falling order that took much longer. `a_lock_with_very_many_names_in_falling_order_is_refused_at_once` and `many_names_in_falling_order_take_no_longer_than_rising_ones` guard them. Best times of `check` on a Mac, in ms:
+
+| Input | Before the trim | First version | Now |
+| --- | ---: | ---: | ---: |
+| A `kscript.lock` of 4 MB with 633,604 names | 72 | over 100,000 | 60 |
+| 60,000 texts in one `oneOf` rule | 30 | 902 | 28 |
+| 60,000 numbers in one `oneOf` rule | 19 | 275 | 19 |
+| 33,750 declared errors | 262 | 1,200 | 219 |
+| 18,000 names from one import | 249 | 378 | 251 |
+| 16,875 structs in mixed order | 768 | 924 | 743 |
 
 | Left for later | Bytes | Why not now |
 | --- | ---: | --- |
