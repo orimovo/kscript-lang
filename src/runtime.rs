@@ -92,6 +92,12 @@ pub fn printing(how: Printing) {
     *PRINTING.lock().unwrap_or_else(PoisonError::into_inner) = how;
 }
 
+/// Whether what a program prints goes out while it runs.
+#[allow(dead_code)]
+pub fn live() -> bool {
+    *PRINTING.lock().unwrap_or_else(PoisonError::into_inner) == Printing::Live
+}
+
 /// How much is written at once, and for how long a line can wait for others.
 const PIECE: usize = 8 * 1024;
 const PAUSE: Duration = Duration::from_millis(50);

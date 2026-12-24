@@ -228,6 +228,10 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "Build time: the size class of the standalone image template.",
     ),
     (
+        "KSCRIPT_STDIN",
+        "Internal: `frames` tells a program started by `--service` that its input carries messages.",
+    ),
+    (
         "KSCRIPT_UPDATE_CLI",
         "Internal: the updater passes the CLI path to its helper.",
     ),

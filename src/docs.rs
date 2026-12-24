@@ -229,14 +229,24 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                     pending.push(*next)
                 }
                 Op::Attach(_, next, _) => pending.push(*next),
-                // Measuring text needs no grant when the program runs.
+                // These need no grant when the program runs.
                 #[cfg(feature = "host")]
-                Op::Host(k) if &*program.strings[*k] == "hostByteLength" => {}
+                Op::Host(k)
+                    if matches!(
+                        &*program.strings[*k],
+                        "hostByteLength" | "hostTerminal" | "hostPrintError"
+                    ) => {}
+                #[cfg(feature = "host")]
+                Op::Host(k) if &*program.strings[*k] == "hostCopy" => {
+                    found.extend(["read", "write"]);
+                }
                 #[cfg(feature = "host")]
                 Op::Host(k) => {
                     found.insert(match &*program.strings[*k] {
-                        "hostRead" => "read",
-                        "hostWrite" => "write",
+                        "hostRead" | "hostStat" | "hostList" => "read",
+                        "hostWrite" | "hostCreateFolder" => "write",
+                        "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => "edit",
+                        "hostAsk" | "hostAskHidden" => "ask",
                         "hostExchange" | "hostRedisRead" => "connect",
                         "hostService" | "hostServiceRead" => "service",
                         "hostProcess" => "exec",
@@ -918,6 +928,18 @@ mod tests {
             ("hostProcess", &["exec"]),
             ("hostSend", &["listen"]),
             ("hostByteLength", &[]),
+            ("hostStat", &["read"]),
+            ("hostList", &["read"]),
+            ("hostCreateFolder", &["write"]),
+            ("hostCopy", &["read", "write"]),
+            ("hostReplace", &["edit"]),
+            ("hostAppend", &["edit"]),
+            ("hostMove", &["edit"]),
+            ("hostDelete", &["edit"]),
+            ("hostAsk", &["ask"]),
+            ("hostAskHidden", &["ask"]),
+            ("hostTerminal", &[]),
+            ("hostPrintError", &[]),
         ] {
             let program = super::Program {
                 bodies: vec![crate::vm::Body {

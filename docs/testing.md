@@ -144,7 +144,7 @@ In CI, run `kscript test --env ci`.
 
 ## Limits and permissions
 
-- Tests get no grants. A case that reads a file, opens a connection or runs a program fails with `KS_GRANT`. Test the logic around it with fakes.
+- Tests get no grants. A case that reads a file, opens a connection or runs a program fails with `KS_GRANT`. One that asks a question fails with `KS_ASK`. Test the logic around it with fakes.
 - `kscript test --env prod` is refused with `KS_TEST_ENVIRONMENT`.
 - A search stops at 32 folder levels or 4,096 test files (`KS_TEST_LIMIT`).
 - There are no setup or teardown hooks. Call a helper function at the start of each case.

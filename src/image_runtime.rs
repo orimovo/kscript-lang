@@ -4,10 +4,14 @@
 // accepts external instruction files. Host permissions are always explicit.
 #[cfg(feature = "host")]
 mod ahead;
+#[cfg(feature = "host")]
+mod asking;
 mod assign;
 mod codec;
 #[cfg(feature = "host")]
 mod connect;
+#[cfg(feature = "host")]
+mod disk;
 mod domain;
 mod email;
 #[cfg(feature = "host")]

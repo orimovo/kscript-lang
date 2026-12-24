@@ -47,7 +47,7 @@ pub fn grant(value: &str) -> Checked<PathBuf> {
         // In particular, Windows dispatches .cmd and .bat through cmd.exe.
         return Err(DENIED);
     }
-    let meta = metadata(&executable)?;
+    let meta = metadata(&executable).map_err(|_| DENIED)?;
     if !meta.is_file() {
         return Err(DENIED);
     }

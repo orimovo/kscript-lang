@@ -110,6 +110,7 @@ impl Channel {
         let mut child = Command::new(path)
             .current_dir(path.parent().ok_or(IO)?)
             .env_clear()
+            .envs([crate::system::FRAMES])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
