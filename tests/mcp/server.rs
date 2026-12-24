@@ -297,6 +297,7 @@ fn check_and_format_read_only_files_of_the_project() {
     let broken = server.host(json!({"op":"format","code":"let x = {"}));
     assert_eq!(broken["value"]["diagnostics"][0]["code"], "KS_SYNTAX");
 
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut names = vec![
         "none.kscript".to_owned(),
         "notes.txt".into(),
@@ -425,6 +426,7 @@ fn a_named_folder_is_the_project_from_anywhere() {
     let text = server.host(json!({"op":"format","file":"ugly.kscript"}));
     assert_eq!(text["value"]["text"], "let a = 1\n");
 
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut bad = vec![format!("{folder}/none"), format!("{folder}/ugly.kscript")];
     #[cfg(unix)]
     {
