@@ -2058,15 +2058,12 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
         ("containsOnly", [Str(allowed)]) => {
             // Avoid allocating a list of characters or repeatedly scanning a long alphabet.
             if allowed.as_bytes().is_ascii() {
-                let mut set = [false; 128];
+                // A place for every byte, so none needs a check of its own.
+                let mut set = [false; 256];
                 for &b in allowed.as_bytes() {
-                    set[b as usize] = true;
+                    set[usize::from(b)] = true;
                 }
-                Ok(Bool(
-                    s.as_bytes()
-                        .iter()
-                        .all(|&b| b.is_ascii() && set[b as usize]),
-                ))
+                Ok(Bool(s.as_bytes().iter().all(|&b| set[usize::from(b)])))
             } else {
                 let set = distinct(allowed.chars());
                 Ok(Bool(s.chars().all(|c| set.contains(&c))))
