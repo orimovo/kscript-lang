@@ -1498,7 +1498,7 @@ let recent = Book->where(owner: user)->sortBy(.title)->take(10)->rows()
 | `null`, a number, a list, text | `KS_TYPE`. A `Note?` is `KS_NULLABLE`: unwrap it first |
 | `hidden` field | The library receives it still hidden. `Self.Partial` takes the plain value. ⚠️ `kscript/job` refuses such a job at dispatch, and `kscript/mail` stops with `KS_HIDDEN` when a template prints the field |
 | `private` field | A literal sets it only in the file that declares it. In data it is `KS_PRIVATE` |
-| Relation | Not part of the record. Leaving it out is fine and naming it is `KS_ARGUMENT`. A value's loaded relations are removed. A `Self` result or a method's `item: Self` may lack it too, and nothing else may: a request body or parsed text without one is refused. Reading `.posts` when it is not there fails (`KS_KEY`). `->get("posts")` gives `null` |
+| Relation | Not part of the record. Leaving it out is fine and naming it is `KS_ARGUMENT`. Only a relation given by name to `Self.Partial` reaches the library, which decides. A value's loaded relations are removed. A `Self` result or a method's `item: Self` may lack it too, and nothing else may: a request body or parsed text without one is refused. Reading `.posts` when it is not there fails (`KS_KEY`). `->get("posts")` gives `null` |
 
 | `Self.Partial` | Rule |
 | --- | --- |

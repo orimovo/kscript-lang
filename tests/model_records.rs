@@ -633,4 +633,32 @@ echo Author->add(raw({{id: \"q\", name: \"r\", books: 3}})) catch Type => \"{{er
             p.refused(&format!("{AUTHOR}echo {call}"), "KS_ARGUMENT", "books");
         }
     }
+
+    // The library says what naming a relation means. A check that dropped it
+    // would widen a query without a word.
+    #[test]
+    fn a_relation_named_in_a_query_reaches_the_library() {
+        let p = Project::new();
+        p.parity(
+            &format!(
+                "{AUTHOR}struct Times {{ starts: int, ends: int; rule starts < ends }}
+orm Span with [Times] {{ id: orm.Id, books: orm.HasMany<Page> }}
+orm Page {{ id: orm.Id, span: Span.Id }}
+echo Author->update(1, books: null)
+echo Author->update(1, name: \"a\", books: null)
+echo Author->update(1, name: \"a\", books: null) catch Type => \"no\"
+echo Author->update(1, name: \"a\", books: null) catch => \"no\"
+echo Span->update(1, starts: raw(1), books: null)
+echo Span->update(1, starts: raw(5), ends: 2, books: null) catch Type => \"{{err.errors}}\""
+            ),
+            &[
+                "books:null",
+                "books:null name:a",
+                "books:null name:a",
+                "books:null name:a",
+                "books:null starts:1",
+                "[{code: KS_REFINEMENT, expected: Span, fields: [starts, ends], path: }]",
+            ],
+        );
+    }
 }

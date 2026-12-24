@@ -18,7 +18,6 @@
 | `catch Type` or a bare `catch` after such a call | Catches a failed record or `Self` result, with or without a type on the binding. It stopped the program before |
 | A field of a composed struct with a default | Can be left out, and the library gets its default |
 | A field two composed structs give | Reaches the library's `field` once, not twice |
-| A relation named in a `Self.Partial` | `KS_ARGUMENT` |
 | Untyped data for `Self.Partial` | `KS_TYPE` instead of `KS_ARGUMENT` |
 
 | Not built | Why |

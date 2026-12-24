@@ -490,8 +490,8 @@ impl Compiler<'_, '_> {
     }
 
     /// At a labelled argument that names a model field, emit the run of
-    /// model fields that starts there as one map and return where it ends.
-    /// `done` says the call already has its record.
+    /// model fields that starts there as one map and return where it ends and
+    /// what it holds. `done` says the call already has its record.
     #[inline(never)]
     pub(super) fn field_run(
         &mut self,
@@ -501,7 +501,7 @@ impl Compiler<'_, '_> {
         args: &[Arg],
         index: usize,
         done: bool,
-    ) -> Result<Option<usize>> {
+    ) -> Result<Option<(usize, records::View)>> {
         let arg = &args[index];
         let Some(label) = &arg.label else {
             return Ok(None);
@@ -540,8 +540,8 @@ impl Compiler<'_, '_> {
             let at = (arg.start, arg.end);
             fields.extend(arg.label.as_ref().map(|name| (name, at, &arg.value)));
         }
-        self.written_fields(record, partial, &fields, self.at)?;
-        Ok(Some(end))
+        let view = self.written_fields(record, partial, &fields, self.at)?;
+        Ok(Some((end, view)))
     }
 }
 

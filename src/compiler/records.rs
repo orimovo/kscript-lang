@@ -14,6 +14,8 @@ pub(super) enum View {
     Written,
     /// Some of the fields, each as the plain value a query compares.
     Some,
+    /// The same with a relation among them, which the library answers for.
+    Named,
     /// A generic record that holds this model's, which may lack relations.
     Returned(usize),
 }
@@ -69,7 +71,10 @@ impl Context<'_> {
         if let Some(&(.., copy)) = self.views.iter().find(made) {
             return copy;
         }
-        let relations = self.relations(record);
+        let relations = match view {
+            View::Named => vec![],
+            _ => self.relations(record),
+        };
         let mut rule = self.program.rules[record].clone();
         let mut changed = !relations.is_empty();
         for name in &relations {
@@ -82,7 +87,7 @@ impl Context<'_> {
             rule.text.clear();
             rule.optional.clear();
         }
-        if view == View::Some {
+        if matches!(view, View::Some | View::Named) {
             changed = true;
             rule.checks = partial_checks(&rule);
             rule.optional.extend(rule.fields.keys().cloned());
@@ -147,13 +152,15 @@ fn partial_checks(rule: &Rule) -> Vec<String> {
 impl Compiler<'_, '_> {
     /// Emit written fields of the model `record`, then the defaults of those
     /// left out, as one map. `whole` is where a missing field is reported.
+    /// Returns what the map holds, for its check.
     pub(super) fn written_fields(
         &mut self,
         record: usize,
         partial: bool,
         fields: &[Written],
         whole: Span,
-    ) -> Result<()> {
+    ) -> Result<View> {
+        let mut view = if partial { View::Some } else { View::Written };
         if fields.len() > 10000 {
             return Err(err("KS_LIMIT", self.at, "Too many keys"));
         }
@@ -166,7 +173,10 @@ impl Compiler<'_, '_> {
                 return Err(err("KS_LABEL", at, "Unknown field of this model"));
             };
             if self.cx.is_relation(record, &kind) {
-                return Err(relation_error(at));
+                if !partial {
+                    return Err(relation_error(at));
+                }
+                view = View::Named;
             }
             let key = self.key(name);
             self.emit(Op::String(key));
@@ -189,7 +199,7 @@ impl Compiler<'_, '_> {
             }
         }
         self.emit(Op::Map(written.len()));
-        Ok(())
+        Ok(view)
     }
 
     /// A field's value, checked against its type. Where a `catch` takes the
@@ -225,24 +235,17 @@ impl Compiler<'_, '_> {
     pub(super) fn checked_fields(
         &mut self,
         record: usize,
-        partial: bool,
-        named: usize,
+        view: View,
         place: Place,
         at: Span,
     ) -> Result<Option<Late>> {
         // Each field was checked where it is written, so without a `catch`
         // only a rule between fields is left.
         let rules = !self.cx.program.rules[record].checks.is_empty();
-        if !self.catching && (!rules || partial && named == 0) {
+        if !self.catching && !rules {
             return Ok(None);
         }
-        let view = self.cx.view(
-            record,
-            match partial {
-                true => View::Some,
-                false => View::Written,
-            },
-        );
+        let view = self.cx.view(record, view);
         let empty = false;
         self.check(Check { view, empty, at }, place)
     }
@@ -376,8 +379,8 @@ impl Compiler<'_, '_> {
             .zip(keys)
             .map(|((name, value), &at)| (name, at, value))
             .collect();
-        self.written_fields(record, partial, &fields, at)?;
-        self.checked_fields(record, partial, fields.len(), place, at)
+        let view = self.written_fields(record, partial, &fields, at)?;
+        self.checked_fields(record, view, place, at)
     }
 
     /// A struct whose every field is one of the model's. The library gets the

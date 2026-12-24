@@ -5305,13 +5305,14 @@ impl Compiler<'_, '_> {
                 continue;
             }
             if let (Some(m), Some(c)) = (model, collector)
-                && let Some(end) = self.field_run(f, partial, m, args, index, seen.contains(&c))?
+                && let Some((end, view)) =
+                    self.field_run(f, partial, m, args, index, seen.contains(&c))?
             {
                 let place = records::Place {
                     param: c,
                     last: end == args.len(),
                 };
-                late = self.checked_fields(m.0, partial, end - index, place, self.at)?;
+                late = self.checked_fields(m.0, view, place, self.at)?;
                 if late.is_none() {
                     layout.push(c);
                 }
@@ -5537,12 +5538,12 @@ impl Compiler<'_, '_> {
                 && collector == Some(i)
                 && !partial
             {
-                self.written_fields(record, false, &[], self.at)?;
+                let view = self.written_fields(record, false, &[], self.at)?;
                 let place = records::Place {
                     param: i,
                     last: true,
                 };
-                self.checked_fields(record, false, 0, place, self.at)?;
+                self.checked_fields(record, view, place, self.at)?;
                 layout.push(i);
                 continue;
             }
