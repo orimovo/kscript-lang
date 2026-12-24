@@ -253,7 +253,11 @@ kscript lock --tests."#
             "kscript test [FILE|DIR] [--env dev|local|ci]\n\nDiscover and run .test.kscript files."
         }
         "check" => {
-            "kscript check FILE [--locked]\n\nList every mistake in a program and its imports without executing it."
+            r#"kscript check FILE [--fix] [--locked]
+
+List every mistake in a program and its imports without executing it.
+
+--fix      Correct what is certain in the files of the project first"#
         }
         "lock" => {
             r#"kscript lock [FILE] [--env dev|local|ci|prod]

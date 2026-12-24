@@ -24,7 +24,7 @@ mod connect;
 mod debug;
 #[cfg(feature = "host")]
 mod disk;
-#[cfg(any(feature = "lsp", feature = "testing"))]
+#[cfg_attr(not(feature = "lsp"), allow(dead_code))]
 mod doc;
 #[cfg(feature = "docs")]
 mod docs;
@@ -409,7 +409,6 @@ fn command(
     if action == "emit-rust" {
         compiled.trace(&modules[0].path, false);
     }
-    #[cfg(feature = "lsp")]
     if matches!(action, "check" | "explain" | "describe")
         && let Some(error) = modules::mistakes::joined(doc::errors(&modules[0], &modules))
     {

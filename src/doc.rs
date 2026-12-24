@@ -1,6 +1,6 @@
-//! F19 doc comments and attributes, developer side. The production parser
-//! checks attribute syntax and drops it, so none of this is linked there.
-//! Everything here re-reads the source text: `///` lines and the closed
+//! F19 doc comments and attributes. The parser checks attribute syntax and
+//! drops it. `kscript check` tells the mistakes in every build. Descriptions,
+//! warnings and examples are in the developer build only. Everything here re-reads the source text: `///` lines and the closed
 //! attribute set above each declaration, then checks and describes them.
 use crate::json::json;
 use crate::{

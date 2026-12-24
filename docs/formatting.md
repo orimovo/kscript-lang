@@ -76,7 +76,7 @@ kscript check main.kscript
 ```text
 lib/tax.kscript:1:34  KS_CALL  Unknown function rond
 main.kscript:3:18     KS_TYPE  Value does not satisfy the declared type
-main.kscript:7:6      KS_NAME  Unknown name totl
+main.kscript:7:6      KS_NAME  Unknown name totl. Did you mean total?
 3 mistakes in 2 files
 ```
 
@@ -90,7 +90,43 @@ Every command that compiles shows this list: `check`, `run`, `serve`, `build` an
 | A file with syntax mistakes lists those first, and no others | Correct them to see the rest |
 | At most 50 for a file and 200 for a run | The last line counts the rest |
 
+The small production command shows the same list as the developer command.
+
 With `--json` the list is `diagnostics`. Its first entry is the mistake that stopped the compiler, and `more` counts what was cut.
+
+## Correct mistakes
+
+```sh
+kscript check main.kscript --fix
+```
+
+```text
+Fixed  main.kscript:3:14  toUpperCase -> upper
+Fixed  main.kscript:4:12  ->size() -> .length
+main.kscript:7:6  KS_NAME  Unknown name totl. Did you mean total?
+1 mistake in 1 file
+```
+
+It writes what is certain, checks again, and lists what is left. The exit code is 0 when nothing is.
+
+| Written by `--fix` | Only suggested |
+| --- | --- |
+| Another word for the same thing: `len(x)`, `->size()`, `->toUpperCase()`, `->str()` | A name that looks alike: `totl` for `total`, `->tirm()` for `->trim()` |
+| Brackets after a property: `user.tags->length()` | A method that works differently: `->sort()` for `->sortBy(..)` |
+| `int[]`, which is `list<int>` | The arms that a `match` leaves out |
+| `html.page(..)` where the import `web` offers `html`, as `web.html.page(..)` | The replacement of a deprecated function |
+
+| It changes | It never changes |
+| --- | --- |
+| Files of the project of the program, also in a folder that `kscript.json` names with `path` | An installed library, a link, a dot folder, `target`, `node_modules`, and files outside the project |
+
+With `--json`, a mistake with a known correction has `edits` and `certain`, with or without `--fix`. Offsets are bytes of the file. `fixed` lists what `--fix` wrote.
+
+```json
+{"code":"KS_METHOD","start":64,"end":75,"edits":[{"start":64,"end":75,"text":"upper"}],"certain":true}
+```
+
+`--fix` needs the developer command. The editor offers every edit as a quick fix.
 
 ## Lint
 

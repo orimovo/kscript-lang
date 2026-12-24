@@ -432,6 +432,14 @@ fn mistakes_with_bytes_are_listed_together() {
     );
 }
 
+#[test]
+fn mistakes_in_doc_comments_are_told_by_every_build() {
+    expect(
+        "/// - nope: x\nexport fn f(a: int): int => a\n\n@see(gone)\nexport fn g(): int => 1\n",
+        &[(1, "KS_DOC"), (4, "KS_DOC_LINK")],
+    );
+}
+
 /// Each edit of a mistake as `from -> to`, and whether it is certain.
 fn edits(source: &str) -> Vec<(String, String, bool)> {
     let report = Project::new(&[("main.kscript", source)]).json(&["check", "main.kscript"]);

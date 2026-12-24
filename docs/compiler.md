@@ -116,13 +116,14 @@ Prototype structured tasks using `spawn`, `await`, parallel blocks and bounded c
 
 ### How every mistake is found
 
-The compiler still stops at its first mistake. [One module](../src/modules/mistakes.rs) then takes out the statement that holds it, with everything that depends on it, and compiles again until nothing else is wrong. The [list](formatting.md#find-mistakes) is the same in every command and in the editor.
+A correct program compiles once, and stops at its first mistake if it has one. [One module](../src/modules/mistakes.rs) then reads the program again without the statement that holds it and everything that depends on it, until nothing else is wrong. Such a reading [goes on after a mistake](../src/compiler/every.rs), so 50 mistakes take a few readings and not 50. The [list](formatting.md#find-mistakes) is the same in every command, the production command included, and in the editor.
 
 | Question | Answer |
 | --- | --- |
 | What depends on a mistake | The names its statement declares, an import that failed, a parameter of an unknown type, and the result of a function that failed without a written result type. Whatever uses one of these is taken out too |
-| Why not go on inside the compiler | A correct program never runs this code, so it compiles as before. The part in the production command stays small |
-| What it costs | One more pass for each mistake, only when there is one. It stops after reading 32 MiB of source or after 500 passes, and counts the rest |
+| Why read again at all | A mistake can hide others, and what follows from it must not be told. Only a reading without it can tell the two apart |
+| What it costs | [48 KB and a few readings](performance.md#what-a-list-of-every-mistake-costs), only when there is a mistake. It stops after reading 32 MiB of source or after 500 passes, and counts the rest |
+| Corrections | [One place](../src/fixes.rs) turns a mistake into an edit, for the editor, JSON and [`check --fix`](formatting.md#correct-mistakes). `certain` is set only where the compiler knows what was meant |
 | When it is not sure | It reports nothing. A list can miss a mistake until the others are corrected, and never holds one that is not there |
 | Syntax | The parser goes on at the next line that starts at the depth of the failed statement. After an open bracket or text it stops |
 

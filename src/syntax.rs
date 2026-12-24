@@ -5325,7 +5325,6 @@ pub fn read(file: &Path) -> Result<String> {
 
 /// Expose spans for punctuation and names omitted from the AST. Keep
 /// comments, strings and fences as whole tokens, even in incomplete buffers.
-#[cfg(any(feature = "lsp", feature = "testing"))]
 pub(crate) fn editor_tokens(source: &str) -> impl Iterator<Item = (usize, &str)> {
     let mut lexer = Lexer::new(source, 0);
     std::iter::from_fn(move || {
