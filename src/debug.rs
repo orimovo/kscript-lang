@@ -328,12 +328,24 @@ fn right(operation: &str) -> Option<[&'static str; 2]> {
     })
 }
 
-fn load(launch: Launch, wire: Wire, heard: Arc<Heard>) -> Result<(Session, Program, Env), Value> {
+fn load(
+    launch: Launch,
+    #[cfg_attr(not(feature = "host"), allow(unused_variables))] flags: &[String],
+    wire: Wire,
+    heard: Arc<Heard>,
+) -> Result<(Session, Program, Env), Value> {
     let path = Path::new(&launch.path);
     let modules = modules::load(path, true)?;
     modules::lock_auto(&modules, launch.locked)?;
     let mut debugging = Debugging::default();
     let compiled = compiler::compile_debug(&modules, &mut debugging)?;
+    #[cfg(feature = "host")]
+    if listens(flags) && !crate::receives(&compiled.program) {
+        return Err(mistake(
+            "KS_USAGE",
+            "The program answers no web requests. Start the debugger without --listen, --port and --serve",
+        ));
+    }
     // They are the script's words, all of them: no option of KScript is read here.
     words::give(launch.words);
     words::check::<{ words::ANYTHING }>(&compiled.program.rules)
@@ -341,10 +353,12 @@ fn load(launch: Launch, wire: Wire, heard: Arc<Heard>) -> Result<(Session, Progr
     let mut sources = Vec::new();
     for (index, module) in modules.iter().enumerate() {
         let file = if index == 0 { path } else { &module.path };
-        let path = file
-            .to_str()
-            .filter(|s| s.len() <= 4096)
-            .ok_or_else(|| ask::known("KS_PATH"))?;
+        let path = file.to_str().filter(|s| s.len() <= 4096).ok_or_else(|| {
+            mistake(
+                "KS_USAGE",
+                "A path is not Unicode text of up to 4,096 bytes",
+            )
+        })?;
         sources.push(Source {
             path: path.into(),
             lines: lsp::starts(&module.source).collect(),
@@ -917,7 +931,7 @@ fn converse(given: &Given<'_>, wire: &Wire, heard: &Arc<Heard>) -> io::Result<()
             }
             "launch" if initialized => {
                 let launched = Launch::read(args, given)
-                    .and_then(|launch| load(launch, wire.clone(), Arc::clone(heard)));
+                    .and_then(|launch| load(launch, given.flags, wire.clone(), Arc::clone(heard)));
                 match launched {
                     Err(error) => {
                         let mut error = error;

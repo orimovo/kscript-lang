@@ -607,3 +607,18 @@ Not run: Windows and Linux.
 | Mistakes come from compiling a smaller program. Nothing is ever built, locked or run from it | `src/modules/mistakes.rs` |
 
 Not run: Windows, Linux, a real VS Code window, the library tests with this branch.
+
+### EDITOR-2 · Rights and questions of the debugger · Review owed
+
+24 December · Compiler maintainers, branch `feat/editor-tools` here and in kscript-libraries. [What changed](progress/2026-12-24-editor-tools.md#the-debugger). Tests: [debug.rs](tests/debug.rs), `debugRights` in `tests/ide/check.js` in kscript-libraries.
+
+| Rule to review | Where |
+| --- | --- |
+| Rights come from the command line of `kscript debug` only. A `launch` with one is refused | `Launch::read`, `rights` in `src/debug.rs`, `configure_debug` in `src/system.rs` |
+| A launch configuration only asks. A person answers in a modal dialog with full paths. A remembered answer fits one folder, program and list of rights | `rights`, `agree`, `prepare` in `debugger.js` |
+| `env` reaches `hostEnv` after its check, and no started program | `given` in `src/system.rs` |
+| A question runs nothing of the program, reaches no host and changes nothing | `parse`, `pure` in `src/compiler/inspect.rs`, `run` in `src/debug/ask.rs`, `function` in `src/runtime.rs` |
+| Nothing hidden is shown, compared or measured, also behind `any` | `tests` in `src/debug/ask.rs`, `variable` in `src/debug/view.rs` |
+| Paused time moves the deadlines and nothing else | `Clocks` in `src/system.rs` |
+| An editor that leaves ends the program, at the latest after two seconds | `give` in `src/debug/wire.rs` |
+| None of it is in the production command | `#[cfg(feature = "debug")]` in `src/vm.rs`, `src/runtime.rs`, `src/system.rs` |

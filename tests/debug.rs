@@ -1101,6 +1101,23 @@ echo total(orders, 3, null)
     }
 
     #[test]
+    fn each_entry_of_a_parallel_block_pauses() {
+        let mut client = Client::start(
+            "fn work(n: int): int {\n    let m = n * 2\n    return m\n}\nlet r = parallel { a: work(1), b: work(2) }\necho r.a + r.b\n",
+        );
+        client.launch(false);
+        client.breaks(json!([{"line":3}]));
+        client.go();
+        for m in ["2", "4"] {
+            let frames = client.stack("breakpoint");
+            assert_eq!(client.ask(&frames[0], "watch", "m")["result"], m);
+            client.on();
+        }
+        client.prints("6\n");
+        client.exit(0);
+    }
+
+    #[test]
     fn a_running_script_pauses_and_takes_new_breakpoints() {
         let mut client = Client::start(
             "var n = 0\nvar on = true\nwhile on {\n    n = n + 1\n    if n < 0 { on = false }\n}\necho n\n",
@@ -1468,6 +1485,20 @@ fn main() {
             client.request("disconnect", json!({}));
             assert!(client.child.wait().unwrap().success());
             assert!(since.elapsed() < Duration::from_secs(2));
+        }
+
+        #[test]
+        fn a_program_without_pages_is_told_so() {
+            for flags in [
+                &["--port", "0"][..],
+                &["--serve"],
+                &["--listen", "127.0.0.1:0"],
+            ] {
+                let mut client = Client::with("echo 1\n", |_| {}, flags);
+                let args = json!({"program":client.file});
+                assert_eq!(client.send("launch", args, false)["message"], "KS_USAGE");
+                client.request("disconnect", json!({}));
+            }
         }
 
         #[test]

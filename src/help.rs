@@ -281,7 +281,21 @@ Format files in place, or the whole project without a path.
 --stdout   Print one file and leave it as it is"#
         }
         "debug" => {
-            "kscript debug --env dev\n\nServe the debug adapter protocol over standard input and output."
+            #[cfg(not(feature = "debug"))]
+            {
+                "kscript debug --env dev\n\nServe the debug adapter protocol over standard input and output."
+            }
+            #[cfg(feature = "debug")]
+            r#"kscript debug --env dev [RIGHTS]
+
+Serve the debug adapter protocol over standard input and output.
+A launch request cannot give a right. Name each one here, as for kscript run:
+
+--read, --write, --edit DIR    Files below DIR
+--read-env NAME                An environment variable
+--connect HOST:PORT            One address
+--service, --exec PROGRAM      One program, by its absolute path
+--listen 127.0.0.1:PORT        Web requests from this computer"#
         }
         "lsp" => {
             "kscript lsp [--workspace DIR]... --env dev\n\nServe editor requests over stdio. Each of up to 8 --workspace folders lets it read the scripts under DIR."

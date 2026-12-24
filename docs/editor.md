@@ -31,6 +31,8 @@ kscript lsp --env dev
 | Create a project | **KScript: New Project** |
 | Run the open file | **KScript: Run Script**, or Ctrl+F5 |
 | Debug it | F5, see [debugging](debugging.md) |
+| Debug it with files, a database or a web address | `grants` in the [launch configuration](debugging.md#debug-a-program-that-reads-files-connects-or-serves-pages) |
+| Be asked again for those rights | **KScript: Forget Rights Given While Debugging** |
 | Check it | **KScript: Check This File** |
 | Format it | **Format Document**, see [formatting](formatting.md) |
 | Run tests | The Testing view, or the link above a test |
