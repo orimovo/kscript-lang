@@ -369,7 +369,7 @@ The pass keeps bodies reachable from the entry through calls, function values an
 
 ### What a native program leaves out
 
-24 December, base `729430ce`. Bytes of the programs that `tools/performance.py` builds, as local x64 musl builds with `rust-lld`. Each is within 8 bytes of GitHub's own figure for the second column. The limit stays 1,100,000.
+24 December, base `729430ce`. Bytes of the programs that `tools/performance.py` builds, as local x64 musl builds with `rust-lld`. On GitHub the last two columns are 8 bytes lower for each program. The limit stays 1,100,000.
 
 | Program | main | With script arguments | Now |
 | --- | ---: | ---: | ---: |

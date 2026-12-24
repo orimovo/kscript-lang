@@ -16,7 +16,7 @@ No refusal, message, limit or exit code changed.
 | Heap calls and bytes of the 11 gated workloads | Equal to main at `729430ce` |
 | [`tests/script_arguments.rs`](../tests/script_arguments.rs), [`tests/native_unreachable.rs`](../tests/native_unreachable.rs) | Passed. New: refusals of generated Rust without parameters, and what the generated program leaves out |
 | `cargo clippy --workspace --all-targets --all-features`, `python3 -B tools/check.py` | Clean |
-| Production CLI, x64 musl with `rust-lld` | 2,721,608 on main, 2,713,928 with script arguments, before and after this change |
+| Production CLI, x64 musl with `rust-lld` | 2,721,608 on main, 2,713,928 with script arguments, before and after this change. On GitHub 2,718,080 before and 2,722,176 after |
 
 | Not adopted | Why |
 | --- | --- |

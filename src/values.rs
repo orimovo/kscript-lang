@@ -1210,11 +1210,11 @@ impl Val {
     }
 
     pub fn binary(self, op: &str, right: Self) -> ValueResult {
-        match Operator::of(op) {
-            Operator::Equality => self.equality(op, right),
-            Operator::Order => self.order(op, right),
-            Operator::Member => self.member(op, right),
-            Operator::Arithmetic => self.arithmetic(op, right),
+        match Part::of(op) {
+            Part::Equality => self.equality(op, right),
+            Part::Order => self.order(op, right),
+            Part::Member => self.member(op, right),
+            Part::Arithmetic => self.arithmetic(op, right),
         }
     }
 
@@ -1757,14 +1757,14 @@ fn update_map(
 
 /// The parts of `Val::binary`. Generated Rust calls the one it needs, so a
 /// program that compares two numbers does not carry every method.
-pub enum Operator {
+pub enum Part {
     Equality,
     Order,
     Member,
     Arithmetic,
 }
 
-impl Operator {
+impl Part {
     pub fn of(op: &str) -> Self {
         match op {
             "==" | "!=" | "===" | "!==" => Self::Equality,

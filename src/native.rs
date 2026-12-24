@@ -1096,14 +1096,14 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands, 
         Cast(k) => format!("runtime::cast(s.pop()?,{},&s.rules)?", string(k)),
         Unary(k) => format!("s.pop()?.unary({})?", string(k)),
         Binary(k) => {
-            use crate::values::Operator;
-            let part = match Operator::of(&p.strings[k]) {
-                Operator::Equality => "equality",
-                Operator::Order => "order",
-                Operator::Member => "member",
-                Operator::Arithmetic => "arithmetic",
+            use crate::values::Part;
+            let name = match Part::of(&p.strings[k]) {
+                Part::Equality => "equality",
+                Part::Order => "order",
+                Part::Member => "member",
+                Part::Arithmetic => "arithmetic",
             };
-            format!("{{let r=s.pop()?;s.pop()?.{part}({},r)?}}", string(k))
+            format!("{{let r=s.pop()?;s.pop()?.{name}({},r)?}}", string(k))
         }
         AddInt | SubInt | MulInt => {
             let method = checked_method(op);
