@@ -405,7 +405,7 @@ const REVIEWED: [Adapter; 9] = [
     ("kscript/service", "5ba1af08e1a66169a7018b85107eb9378baa0c70b73c87b8b699eb402ac54f6e", &[
         ("types.kscript", "c0878b349a0c4025197a0a1344dcdb78ae8fd9d3053328c7890d96190ad6024c"),
     ]),
-    // The catalogue in catalogue.json has 0.1.1, the libraries publish 0.2.0.
+    // Catalogue 476.1 has 0.1.1, and 542.1 has 0.2.0.
     ("kscript/io", "dcc7f7df6518a2bb2eb853d1b62ca09441eeabf8c9c9324f03818c07dfa153a7", &[]),
     ("kscript/io", "94076a7220ef74fc26a48cb7adf5c86eb7f3e37269102b09de94e656331d157a", &[]),
     // 0.1.0-rc.1 has no host operation, so it needs no review.
