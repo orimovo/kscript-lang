@@ -705,6 +705,9 @@ impl Compiler<'_, '_> {
         };
         let value = match default {
             Some(arg) if nullable && matches!(arg.value.kind, E::Null) => arg.value.clone(),
+            // Its block already held every default to its type.
+            #[cfg(feature = "host")]
+            Some(_) if self.cx.modules[owner].settings_library() => expr(E::Null),
             Some(arg) => {
                 self.cx
                     .check_constant(self.module, Some(plain), &arg.value)?;
@@ -3394,6 +3397,11 @@ impl Context<'_> {
         if !self.application(caller) && owner != caller {
             let target = &self.modules[owner];
             let caller = &self.modules[caller];
+            #[cfg(feature = "host")]
+            if target.settings_library() && !(caller.grants.settings() && target.grants.settings())
+            {
+                return Err(super::settings::belongs(at));
+            }
             if !caller.grants.covers(&target.grants)
                 || (target.service_access && !caller.service_access)
                 || (target.listen_access && !caller.listen_access)

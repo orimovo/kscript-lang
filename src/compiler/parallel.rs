@@ -15,12 +15,17 @@ const HOST: &str = "A parallel entry can only read through the host";
 /// operation or Redis command the host itself knows is a read. Anything not listed is refused,
 /// so a new operation stays out until it is added here.
 #[cfg(feature = "host")]
-const READS: [&str; 5] = [
+const READS: [&str; 9] = [
     "hostRead",
     "hostReadBytes",
     "hostByteLength",
     "hostServiceRead",
     "hostRedisRead",
+    // Every thread finds the values the program started with.
+    "hostSetting",
+    "hostSettingKept",
+    "hostSettingKeep",
+    "hostSettingFailed",
 ];
 const SLOT: &str = "A parallel entry cannot use an add-on's slot";
 const DYNAMIC: &str = "A parallel entry cannot call a function value or a contract method";

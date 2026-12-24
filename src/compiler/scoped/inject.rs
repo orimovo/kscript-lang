@@ -96,7 +96,7 @@ impl Compiler<'_, '_> {
                     && *k != "handleHtml"
             })
             .collect();
-        names.sort();
+        names.sort_unstable();
         let (mut named, mut json) = (vec![], None);
         for name in names {
             let id = self.cx.names[c.owner][name];

@@ -526,6 +526,66 @@ mod protocol {
 
     #[cfg(feature = "host")]
     #[test]
+    fn a_program_has_its_settings_and_no_step_shows_a_secret() {
+        const SECRET: &str = "zq-made-up-9";
+        let mut client = Client::start(
+            "import \"acme/settings\" as settings\nsettings App {\n    port: int = 1\n    \
+             token: hidden string\n}\nlet port = App.port\nlet token = App.token\n\
+             echo [port, token->reveal().length, token]\n",
+        );
+        let root = client.file.parent().unwrap();
+        fs::create_dir(root.join("settings")).unwrap();
+        for (file, text) in [
+            (
+                "settings/index.kscript",
+                include_str!("support/stand_ins/settings.kscript").to_owned(),
+            ),
+            (
+                "settings/kscript.json",
+                json!({"schemaVersion":1,"name":"acme/settings","kind":"library",
+                    "version":"1.0.0","exports":{".":"index.kscript"}})
+                .to_string(),
+            ),
+            (
+                "kscript.json",
+                json!({"schemaVersion":1,"dependencies":{
+                    "acme/settings":{"path":"settings","host":["settings"]}}})
+                .to_string(),
+            ),
+            (".env", format!("PORT=7\nTOKEN={SECRET}\n")),
+        ] {
+            fs::write(root.join(file), text).unwrap();
+        }
+        let lock = cli()
+            .arg("lock")
+            .arg(&client.file)
+            .args(["--env", "dev"])
+            .output()
+            .unwrap();
+        assert!(lock.status.success(), "{lock:?}");
+        client.launch(true);
+        client.request("configurationDone", json!({}));
+        let mut frames = client.stack("entry");
+        assert_eq!(frames[0]["line"], 2);
+        // Every step, also into the library.
+        loop {
+            for frame in frames.as_array().unwrap().clone() {
+                let locals = client.locals(&frame).to_string();
+                assert!(!locals.contains(SECRET), "{locals}");
+            }
+            client.request("stepIn", json!({"threadId":1}));
+            let event = client.receive();
+            if event["event"] == "output" {
+                assert_eq!(event["body"]["output"], "[7, 12, <hidden>]\n");
+                break;
+            }
+            assert_eq!(event["event"], "stopped", "{event}");
+            frames = client.request("stackTrace", json!({"threadId":1}))["stackFrames"].take();
+        }
+    }
+
+    #[cfg(feature = "host")]
+    #[test]
     fn launch_never_grants_file_access() {
         let mut client = Client::start("import \"kscript/io\" as io\necho io.readText('secret')\n");
         let root = client.file.parent().unwrap();

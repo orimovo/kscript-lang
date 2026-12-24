@@ -113,6 +113,21 @@ For a [named environment](packages.md#named-run-environments), add `kscript/run`
 
 Review `environments/staging.kscript` and replace its placeholder image digest before deployment. The generated block registers the name `staging`. Run `kscript deploy --lock` after reviewing the inputs. Refresh any application locks affected by the manifest change.
 
+## Generate settings
+
+```sh
+kscript lib add kscript/settings@rc
+kscript make config Shop
+kscript env main.kscript
+```
+
+| File | Holds |
+| --- | --- |
+| `config/shop.kscript` | `export settings Shop { .. }` with [typed settings](settings.md). Import it and read `Shop.port` |
+| `.env.example` | The names of the variables, without values. An existing file stays as it is |
+
+Without `kscript/settings` in the project the file holds a plain interface with default values. Each new project has a `.gitignore` that keeps `.env` files out of the repository, except `.env.example`.
+
 ## Customise a template
 
 Run `kscript make templates component` to copy the built-in component into `_templates/component.kscript`. Edit it, review the changes and try `kscript make component AccountCard --dry-run`. The three substitutions are `{{Name}}` for `AccountCard`, `{{name}}` for `accountCard` and `{{file}}` for `account-card`. Templates can change source text. The CLI decides the output path and does not execute templates or overwrite files.

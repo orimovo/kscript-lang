@@ -45,6 +45,8 @@ pub(crate) struct Reached {
     own: Files,
     packages: Files,
     names: Names,
+    /// The settings the program declares. Names, never a value.
+    settings: Value,
     /// Every one of the application's own files.
     local: Names,
 }
@@ -54,6 +56,8 @@ struct Lock {
     entry: String,
     programs: BTreeMap<String, Names>,
     tests: Option<Names>,
+    /// The settings each program declares, if any.
+    settings: BTreeMap<String, Value>,
     files: Files,
     dev: bool,
 }
@@ -89,6 +93,10 @@ impl Reached {
     pub(crate) fn of(modules: &[Module]) -> Result<Self> {
         let root = &modules[0].project.root;
         let mut found = Self::default();
+        #[cfg(feature = "host")]
+        {
+            found.settings = crate::compiler::settings_lock(modules)?;
+        }
         for (i, m) in modules.iter().enumerate() {
             let path = lock_path(root, &m.path)?;
             let mut edges = BTreeMap::new();
@@ -98,7 +106,7 @@ impl Reached {
                 }
             }
             let listed = i == 0 || !edges.is_empty();
-            let mut file = json!({"imports":edges,"manifest":m.manifest.as_deref()});
+            let mut file = json!({"imports":edges,"manifest":m.pinned_manifest()});
             if !m.members.is_empty() {
                 file["exports"] = m.offers();
             }
@@ -128,14 +136,17 @@ impl Reached {
     fn data(&self, program: &str, dev: bool) -> Value {
         let mut files = self.own.clone();
         files.extend(self.packages.clone());
-        version_one(program, files, dev)
+        version_one(program, files, &self.settings, dev)
     }
 }
 
-fn version_one(entry: &str, files: Files, dev: bool) -> Value {
+fn version_one(entry: &str, files: Files, settings: &Value, dev: bool) -> Value {
     let mut data = json!({"schemaVersion":1,"entry":entry,"files":files});
     if dev {
         data["environment"] = json!("dev");
+    }
+    if !settings.is_null() {
+        data["settings"] = settings.clone();
     }
     data
 }
@@ -166,6 +177,7 @@ impl Lock {
             entry,
             programs: BTreeMap::new(),
             tests: None,
+            settings: BTreeMap::new(),
             files,
             dev,
         };
@@ -173,6 +185,7 @@ impl Lock {
             let all = lock.files.values().filter_map(|file| lock.package(file));
             let all = all.map(str::to_owned).collect();
             lock.programs.insert(lock.entry.clone(), all);
+            lock.set(&lock.entry.clone(), &data["settings"]);
         } else {
             for (program, list) in data["programs"].as_object()? {
                 lock.programs.insert(program.clone(), names(list)?);
@@ -180,11 +193,15 @@ impl Lock {
             if let Some(list) = data.get("tests") {
                 lock.tests = Some(names(list)?);
             }
+            for (program, settings) in data["settings"].as_object().into_iter().flatten() {
+                lock.set(program, settings);
+            }
         }
         let listed: BTreeSet<&str> = lock.lists().flatten().map(String::as_str).collect();
         let recorded = lock.files.values().filter_map(|file| lock.package(file));
         let sound = listed == recorded.collect()
             && lock.programs.contains_key(&lock.entry) == lock.files.contains_key(&lock.entry)
+            && lock.settings.keys().all(|program| lock.programs.contains_key(program))
             // Production holds nothing that only development may load.
             && (dev || lock.tests.is_none() && !project.dev.iter().any(|n| listed.contains(&**n)));
         (sound && lock.text() == text).then_some(lock)
@@ -194,15 +211,37 @@ impl Lock {
     /// refuse version 2 and never rewrite it on a run.
     fn text(&self) -> String {
         if self.tests.is_none() && self.programs.len() == 1 {
-            return canonical(&version_one(&self.entry, self.files.clone(), self.dev));
+            let settings = self.declares(&self.entry);
+            return canonical(&version_one(
+                &self.entry,
+                self.files.clone(),
+                settings,
+                self.dev,
+            ));
         }
-        let mut data = version_one(&self.entry, self.files.clone(), self.dev);
+        let mut data = version_one(&self.entry, self.files.clone(), &Value::Null, self.dev);
         data["schemaVersion"] = json!(2);
         data["programs"] = json!(self.programs);
         if let Some(tests) = &self.tests {
             data["tests"] = json!(tests);
         }
+        if !self.settings.is_empty() {
+            data["settings"] = json!(self.settings);
+        }
         canonical(&data)
+    }
+
+    /// The settings of one program.
+    fn declares(&self, program: &str) -> &Value {
+        self.settings.get(program).unwrap_or(&Value::Null)
+    }
+
+    fn set(&mut self, program: &str, settings: &Value) {
+        if settings.is_null() {
+            self.settings.remove(program);
+        } else {
+            self.settings.insert(program.to_owned(), settings.clone());
+        }
     }
 
     /// The package a recorded file is from. Locks written before the app's
@@ -292,7 +331,7 @@ impl Lock {
 
     /// Takes over the reached packages, and drops the ones nothing lists.
     fn record(&mut self, found: &Reached) {
-        let listed: Names = self.lists().flatten().cloned().collect();
+        let listed = distinct(self.lists().flatten().cloned());
         self.retain(|name| {
             name.is_none_or(|name| listed.contains(name) && !found.names.contains(name))
         });
@@ -520,12 +559,8 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
         let programs = lock.programs.iter();
         let shared = programs.filter(|(p, _)| leads(p) || test && is_test_source(Path::new(p)));
         let tests = lock.tests.iter().filter(|_| test);
-        shared
-            .map(|(_, names)| names)
-            .chain(tests)
-            .flatten()
-            .cloned()
-            .collect()
+        let lists = shared.map(|(_, names)| names).chain(tests);
+        distinct(lists.flatten().cloned())
     });
     // `kscript lock` alone rewrites a record that another list relies on.
     let writer = |name: Option<&str>| {
@@ -542,7 +577,8 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
         .filter(|name| !records(&found.packages, name).eq(records(&lock.files, name)))
         .collect();
     let leads = lock.entry == program;
-    let edited = recorded && leads && lock.own(&found) != found.own;
+    let edited = recorded
+        && (leads && lock.own(&found) != found.own || *lock.declares(&program) != found.settings);
     let data = found.data(&program, dev);
     let policy = {
         let manifest = modules[0].manifest.as_deref();
@@ -646,6 +682,7 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
         lock.tests.get_or_insert_default().extend(names);
     } else {
         lock.programs.insert(program.clone(), found.names.clone());
+        lock.set(&program, &found.settings);
     }
     if leads && !test {
         lock.lead(&program, &found);
@@ -808,6 +845,7 @@ fn relock(
         entry: old.as_ref().map_or(program, |lock| &lock.entry).to_owned(),
         programs: BTreeMap::new(),
         tests: None,
+        settings: BTreeMap::new(),
         files: Files::new(),
         dev,
     };
@@ -821,6 +859,7 @@ fn relock(
         for (other, names) in &old.programs {
             if other == program || holds(project, other)? {
                 lock.programs.insert(other.clone(), names.clone());
+                lock.set(other, old.declares(other));
             } else {
                 gone.push(other.clone());
             }
@@ -848,6 +887,7 @@ fn relock(
     } else {
         lock.programs
             .insert(program.to_owned(), found.names.clone());
+        lock.set(program, &found.settings);
     }
     if leads {
         // Everything else is read again as it is now.
@@ -863,6 +903,7 @@ fn relock(
         for other in others {
             let graph = load(&project.root.join(&other), dev)?;
             let reached = Reached::of(&graph)?;
+            lock.set(&other, &reached.settings);
             lock.programs.insert(other, reached.names.clone());
             fresh.push(reached);
         }

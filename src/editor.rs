@@ -443,7 +443,8 @@ fn outer_enum<'a>(
 }
 
 /// What follows `Card.` for a component `ty`, written `Card` or `alias.Card`:
-/// its methods, and `Action`. The flag says that the name is called.
+/// its methods, and `Action`. Settings `App.` have their fields. The flag says
+/// that the name is called.
 fn component_members<'a>(
     decls: &'a [Stmt],
     graph: Option<&'a [Module]>,
@@ -464,6 +465,11 @@ fn component_members<'a>(
         (!name.contains(['#', '@', '.'])).then_some(name)
     };
     let shared = |export: bool| home == 0 || export;
+    #[cfg(feature = "host")]
+    if shared(outer.export) && compiler::is_settings(graph, home, &outer.name) {
+        let fields = outer.members.iter();
+        return fields.map(|(name, _)| (name.as_str(), false)).collect();
+    }
     graph[home]
         .stmts
         .iter()
@@ -2546,6 +2552,17 @@ fn complete_in(
             }
             target => target,
         };
+        // `App` is bound to its block, and stands for its values.
+        #[cfg(feature = "host")]
+        if *op == "."
+            && let Some(g) = graph.as_deref()
+            && compiler::is_settings(g, 0, receiver)
+        {
+            for (name, _) in component_members(&tree, Some(g), receiver) {
+                offer(name, "");
+            }
+            return Ok(json!({"items":items,"start":start,"end":end}));
+        }
         match target {
             // A behaviour contract exposes only its own methods.
             Some(Site::Kind(_, Some(rule))) if *op == "->" && !rule.contract.is_empty() => {

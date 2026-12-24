@@ -133,6 +133,7 @@ mod script_arguments;
 mod sealed;
 mod seeded_random;
 mod service_workers;
+mod settings;
 mod sockets;
 mod struct_unions;
 mod stylesheets;

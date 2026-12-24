@@ -24,7 +24,7 @@ routes {
 }
 ```
 
-Open `http://127.0.0.1:8000/ping`. Use `--port 0` for any free port. `GET` also answers `HEAD`.
+Open `http://127.0.0.1:8000/ping`. Use `--port 0` for any free port, or write [`"http": {"port": 8080}`](settings.md#the-port-of-a-site) in `kscript.json`. `GET` also answers `HEAD`.
 
 ## Methods, paths and inputs
 
