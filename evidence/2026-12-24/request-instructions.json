@@ -82,6 +82,24 @@
    "html": 371036,
    "template": 903948,
    "json": 292152
+  },
+  {
+   "revision": "ce99e992",
+   "what": "typed forms, run 51670736006",
+   "health": 224820,
+   "page": 402203,
+   "html": 370808,
+   "template": 903325,
+   "json": 292160
+  },
+  {
+   "revision": "a2365d75",
+   "what": "this change, run 51678173691",
+   "health": 185849,
+   "page": 361276,
+   "html": 330203,
+   "template": 854865,
+   "json": 251121
   }
  ],
  "lab": "the same counting in Docker on an Apple computer: Debian, glibc, arm64, Rust 1.91.1, thin link step as in CI",
@@ -211,5 +229,185 @@
   "timer thread": 718,
   "thread that reads requests": 24020,
   "memset": 20550
+ },
+ "review, arm64, counted again": [
+  {
+   "revision": "ce99e992",
+   "health": 200879,
+   "startup": 737961,
+   "echo64k": 2166163,
+   "page": 373507,
+   "html": 348145,
+   "template": 879513,
+   "json": 273917
+  },
+  {
+   "revision": "a2365d75",
+   "health": 185533,
+   "startup": 738508,
+   "echo64k": 2058707,
+   "page": 356607,
+   "html": 329587,
+   "template": 855954,
+   "json": 254839
+  }
+ ],
+ "review, arm64, server processor time for one request in microseconds, median and lowest round": {
+  "14 rounds": {
+   "health": {
+    "ce99e992": [
+     43.9,
+     36.4
+    ],
+    "a2365d75": [
+     53.9,
+     33.7
+    ]
+   },
+   "page": {
+    "ce99e992": [
+     92.2,
+     64.3
+    ],
+    "a2365d75": [
+     108.3,
+     62.6
+    ]
+   },
+   "html": {
+    "ce99e992": [
+     61.4,
+     45.3
+    ],
+    "a2365d75": [
+     56.8,
+     40.3
+    ]
+   },
+   "template": {
+    "ce99e992": [
+     86.9,
+     69.7
+    ],
+    "a2365d75": [
+     85.2,
+     63.7
+    ]
+   },
+   "json": {
+    "ce99e992": [
+     51.7,
+     38.5
+    ],
+    "a2365d75": [
+     49.7,
+     37.1
+    ]
+   }
+  },
+  "30 rounds": {
+   "health": {
+    "ce99e992": [
+     56.5,
+     36.8
+    ],
+    "a2365d75": [
+     54.1,
+     37.8
+    ]
+   },
+   "page": {
+    "ce99e992": [
+     130.0,
+     85.7
+    ],
+    "a2365d75": [
+     139.0,
+     87.9
+    ]
+   },
+   "html": {
+    "ce99e992": [
+     70.1,
+     45.3
+    ],
+    "a2365d75": [
+     67.5,
+     43.1
+    ]
+   },
+   "template": {
+    "ce99e992": [
+     97.1,
+     72.1
+    ],
+    "a2365d75": [
+     95.8,
+     79.0
+    ]
+   },
+   "json": {
+    "ce99e992": [
+     60.2,
+     43.3
+    ],
+    "a2365d75": [
+     56.8,
+     38.3
+    ]
+   }
+  },
+  "30 rounds again": {
+   "health": {
+    "ce99e992": [
+     59.9,
+     35.0
+    ],
+    "a2365d75": [
+     58.8,
+     37.5
+    ]
+   },
+   "page": {
+    "ce99e992": [
+     148.0,
+     77.4
+    ],
+    "a2365d75": [
+     143.1,
+     74.8
+    ]
+   },
+   "html": {
+    "ce99e992": [
+     73.2,
+     44.5
+    ],
+    "a2365d75": [
+     73.9,
+     41.2
+    ]
+   },
+   "template": {
+    "ce99e992": [
+     107.1,
+     68.8
+    ],
+    "a2365d75": [
+     97.1,
+     69.8
+    ]
+   },
+   "json": {
+    "ce99e992": [
+     65.0,
+     41.0
+    ],
+    "a2365d75": [
+     66.6,
+     39.5
+    ]
+   }
+  }
  }
 }
