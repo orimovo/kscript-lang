@@ -65,11 +65,15 @@ mod protocol {
     use super::*;
     use serde_json::json;
     use std::{
+        collections::VecDeque,
         fs,
         io::{BufRead, BufReader, Read, Write},
-        path::PathBuf,
+        path::{Path, PathBuf},
         process::{Child, Stdio},
-        sync::mpsc,
+        sync::{
+            atomic::{AtomicU32, Ordering},
+            mpsc,
+        },
         time::Duration,
     };
 
@@ -79,7 +83,11 @@ mod protocol {
         file: PathBuf,
         request_id: u32,
         sequence: u32,
+        /// Events that came before a reply that was waited for.
+        early: VecDeque<Value>,
     }
+
+    static CLIENTS: AtomicU32 = AtomicU32::new(0);
 
     impl Drop for Client {
         fn drop(&mut self) {
@@ -91,16 +99,39 @@ mod protocol {
 
     impl Client {
         fn start(source: &str) -> Self {
+            Self::with(source, |_| {}, &[])
+        }
+
+        /// A debugger that a person started in the folder of the program,
+        /// with these rights.
+        fn with(source: &str, prepare: impl FnOnce(&Path), flags: &[&str]) -> Self {
+            let temp = std::env::temp_dir().canonicalize().unwrap();
+            // On Windows the canonical form starts with `\\?\`, which an
+            // editor does not send.
+            let temp = match temp.to_str().and_then(|path| path.strip_prefix(r"\\?\")) {
+                Some(plain) => PathBuf::from(plain),
+                None => temp,
+            };
+            let root = temp.join(format!(
+                "kscript-dap-{}-{}",
+                std::process::id(),
+                CLIENTS.fetch_add(1, Ordering::Relaxed)
+            ));
+            let _ = fs::remove_dir_all(&root);
+            fs::create_dir(&root).unwrap();
+            let file = root.join("hello world.kscript");
+            fs::write(&file, source).unwrap();
+            prepare(&root);
+            let place = root.to_str().unwrap();
             let mut child = cli()
                 .args(["debug", "--env", "dev"])
+                .args(flags.iter().map(|flag| flag.replace("ROOT", place)))
+                .current_dir(&root)
+                .env("DEBUG_SECRET", "of the person")
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .spawn()
                 .unwrap();
-            let root = std::env::temp_dir().join(format!("kscript-dap-{}", child.id()));
-            fs::create_dir(&root).unwrap();
-            let file = root.join("hello world.kscript");
-            fs::write(&file, source).unwrap();
             let mut stdout = BufReader::new(child.stdout.take().unwrap());
             let (sender, replies) = mpsc::channel();
             std::thread::spawn(move || {
@@ -131,6 +162,7 @@ mod protocol {
                 file,
                 request_id: 0,
                 sequence: 0,
+                early: VecDeque::new(),
             };
             let caps = client.request("initialize", json!({"adapterID":"kscript"}));
             assert_eq!(caps["supportsConfigurationDoneRequest"], true);
@@ -155,8 +187,13 @@ mod protocol {
                 body.len()
             )
             .unwrap();
-            let reply = self.receive();
-            assert_eq!(reply["type"], "response", "{reply}");
+            let reply = loop {
+                let message = self.receive();
+                if message["type"] == "response" {
+                    break message;
+                }
+                self.early.push_back(message);
+            };
             assert_eq!(reply["command"], command);
             assert_eq!(reply["request_seq"], self.request_id);
             assert_eq!(reply["success"], success, "{reply}");
@@ -168,10 +205,67 @@ mod protocol {
         }
 
         fn event(&mut self, expected: &str) -> Value {
-            let event = self.receive();
+            let event = match self.early.pop_front() {
+                Some(event) => event,
+                None => self.receive(),
+            };
             assert_eq!(event["type"], "event", "{event}");
             assert_eq!(event["event"], expected, "{event}");
             event["body"].clone()
+        }
+
+        /// What the program prints, in as many parts as it comes.
+        fn prints(&mut self, expected: &str) {
+            let mut all = String::new();
+            while all.len() < expected.len() {
+                let part = self.event("output");
+                assert_eq!(part["category"], "stdout", "{part}");
+                all += part["output"].as_str().unwrap();
+            }
+            assert!(all.starts_with(expected), "{all:?} {expected:?}");
+            // Prints of one moment may come together.
+            let rest = all[expected.len()..].to_owned();
+            if !rest.is_empty() {
+                let body = json!({"category":"stdout","output":rest});
+                self.early
+                    .push_front(json!({"type":"event","event":"output","body":body}));
+            }
+        }
+
+        fn breaks(&mut self, points: Value) -> Vec<Value> {
+            let reply = self.request(
+                "setBreakpoints",
+                json!({"source":{"path":self.file},"breakpoints":points}),
+            );
+            reply["breakpoints"].as_array().unwrap().clone()
+        }
+
+        fn go(&mut self) {
+            self.request("configurationDone", json!({}));
+        }
+
+        fn on(&mut self) {
+            self.request("continue", json!({"threadId":1}));
+        }
+
+        fn ask(&mut self, frame: &Value, context: &str, text: &str) -> Value {
+            let args = json!({"expression":text,"frameId":frame["id"],"context":context});
+            self.request("evaluate", args)
+        }
+
+        /// The code that a question is refused with.
+        fn refused(&mut self, frame: &Value, context: &str, text: &str) -> String {
+            let args = json!({"expression":text,"frameId":frame["id"],"context":context});
+            let reply = self.send("evaluate", args, false);
+            reply["message"].as_str().unwrap().to_owned()
+        }
+
+        fn scope(&mut self, frame: &Value, name: &str) -> Option<Value> {
+            let scopes = self.request("scopes", json!({"frameId":frame["id"]}));
+            let scopes = scopes["scopes"].as_array().unwrap().clone();
+            let id = &scopes.iter().find(|s| s["name"] == name)?["variablesReference"];
+            let variables = self.request("variables", json!({"variablesReference":id}));
+            Some(variables["variables"].clone())
         }
 
         fn launch(&mut self, stop: bool) {
@@ -239,7 +333,7 @@ mod protocol {
         client.request("launch", good);
         client.event("initialized");
         client.request("configurationDone", json!({}));
-        assert_eq!(client.event("output")["output"], "Joan\n");
+        client.prints("Joan\n");
         client.exit(9);
     }
 
@@ -270,10 +364,9 @@ mod protocol {
         client.launch(false);
         let breaks = client.request(
             "setBreakpoints",
-            json!({"source":{"path":client.file},"breakpoints":[{"line":2},{"line":4}]}),
+            json!({"source":{"path":client.file},"breakpoints":[{"line":2}]}),
         );
         assert_eq!(breaks["breakpoints"][0]["verified"], true);
-        assert_eq!(breaks["breakpoints"][1]["verified"], false);
         client.request("configurationDone", json!({}));
         let frames = client.stack("breakpoint");
         assert_eq!(frames[0]["name"], "inc");
@@ -432,10 +525,7 @@ mod protocol {
                 );
             }
             client.request("continue", json!({"threadId":1}));
-            assert_eq!(
-                client.event("output")["output"],
-                if i == 1 { "2\n" } else { "3\n4\n" }
-            );
+            client.prints(if i == 1 { "2\n" } else { "3\n4\n" });
         }
         let stack = client.stack("breakpoint");
         let vars = client.locals(&stack[0]);
@@ -526,18 +616,31 @@ mod protocol {
 
     #[cfg(feature = "host")]
     #[test]
-    fn launch_never_grants_file_access() {
-        let mut client = Client::start("import \"kscript/io\" as io\necho io.readText('secret')\n");
-        let root = client.file.parent().unwrap();
-        crate::support::needs_released_catalogue!();
-        crate::support::adapter("io", &root.join("io"));
-        fs::write(
-            root.join("kscript.json"),
-            r#"{"schemaVersion":1,"dependencies":{"kscript/io":{"path":"io"}}}"#,
-        )
-        .unwrap();
-        let failure = client.send("launch", json!({"program":client.file,"read":root}), false);
-        assert_eq!(failure["message"], "KS_DEBUG_HOST");
+    fn a_launch_that_asks_for_a_right_gets_the_command_to_type() {
+        let mut client = Client::start("echo 1\n");
+        let root = client.file.parent().unwrap().to_owned();
+        for (right, words) in [
+            (json!({"read":root}), "--read"),
+            (
+                json!({"grants":["--read","my data","--exec","/bin/ls"]}),
+                "--read 'my data' --exec /bin/ls",
+            ),
+            (json!({"readEnv":"TOKEN"}), "--read-env TOKEN"),
+            (json!({"listen":"127.0.0.1:0"}), "--listen 127.0.0.1:0"),
+            (json!({"serve":true}), "--serve"),
+        ] {
+            let mut args = right;
+            args["program"] = json!(client.file);
+            let failure = client.send("launch", args, false);
+            assert_eq!(failure["message"], "KS_GRANT");
+            let shown = failure["body"]["error"]["variables"]["text"]
+                .as_str()
+                .unwrap();
+            assert!(
+                shown.contains(&format!("kscript debug --env dev {words}")),
+                "{shown}"
+            );
+        }
         client.request("disconnect", json!({}));
     }
 
@@ -566,6 +669,818 @@ mod protocol {
                 !output.status.success() && output.stdout.is_empty(),
                 "{output:?}"
             );
+        }
+    }
+
+    // Row by row of plans/parity/devtools.md, from here on.
+
+    #[test]
+    fn a_breakpoint_on_an_empty_line_moves_to_the_next_statement() {
+        let mut client = Client::start(
+            "\n// a comment\nlet a = 1\n\nfn f(): int {\n    return 2\n}\nlet b = f()\necho a + b\n// end\n",
+        );
+        client.launch(false);
+        let points = client
+            .breaks(json!([{"line":1},{"line":3},{"line":4},{"line":7},{"line":9},{"line":10}]));
+        let lines: Vec<_> = points.iter().map(|p| p["line"].as_u64().unwrap()).collect();
+        assert_eq!(lines, [3, 3, 6, 8, 9, 10]);
+        // Two on one line are one.
+        assert_eq!(points[0]["id"], points[1]["id"]);
+        assert!(points[..5].iter().all(|p| p["verified"] == true));
+        assert_eq!(points[5]["verified"], false);
+        assert!(points[5]["message"].is_string());
+        client.go();
+        for line in [3, 8, 6, 9] {
+            assert_eq!(client.stack("breakpoint")[0]["line"], line);
+            client.on();
+        }
+        client.prints("3\n");
+        client.exit(0);
+    }
+
+    #[test]
+    fn locals_and_globals_are_apart() {
+        let mut client = Client::start(
+            "const LIMIT = 5\nlet total = 9\nvar names = ['a']\nfn add(n: int): int {\n    let next = n + LIMIT\n    return next\n}\nfor i in 0..1 {\n    let inside = add(i)\n    echo inside\n}\n",
+        );
+        client.launch(false);
+        client.breaks(json!([{"line":6},{"line":8},{"line":10}]));
+        client.go();
+        let named = |values: &Value| -> Vec<String> {
+            let values = values.as_array().unwrap().iter();
+            values
+                .map(|v| v["name"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let top = client.stack("breakpoint");
+        assert_eq!(client.scope(&top[0], "Locals"), None);
+        let globals = client.scope(&top[0], "Globals").unwrap();
+        assert_eq!(named(&globals), ["LIMIT", "names", "total"]);
+        client.on();
+        let inner = client.stack("breakpoint");
+        assert_eq!(inner[0]["line"], 6);
+        let locals = client.scope(&inner[0], "Locals").unwrap();
+        assert_eq!(named(&locals), ["n", "next"]);
+        let globals = client.scope(&inner[0], "Globals").unwrap();
+        assert_eq!(named(&globals), ["LIMIT", "names", "total"]);
+        assert_eq!(globals[2]["value"], "9");
+        // Its caller stands in the loop.
+        let locals = client.scope(&inner[1], "Locals").unwrap();
+        assert_eq!(named(&locals), ["i"]);
+        client.on();
+        let after = client.stack("breakpoint");
+        let locals = client.scope(&after[0], "Locals").unwrap();
+        assert_eq!(named(&locals), ["i", "inside"]);
+        client.on();
+        client.prints("5\n");
+        client.exit(0);
+    }
+
+    const ORDERS: &str = r#"struct Order {
+    id: int
+    price: money
+    note?: string
+}
+fn save(order: Order): bool => order.id > 0
+fn total(orders: list<Order>, limit: int?, name: string?): int {
+    var count = 0
+    for order in orders {
+        count += order.id
+    }
+    return count
+}
+let orders: list<Order> = [Order(id: 4, price: GBP2.50), Order(id: 7, price: GBP1.00, note: 'gift')]
+echo total(orders, 3, null)
+"#;
+
+    #[test]
+    fn a_paused_program_answers_what_a_person_asks() {
+        let mut client = Client::start(ORDERS);
+        client.launch(false);
+        client.breaks(json!([{"line":10}]));
+        client.go();
+        let frames = client.stack("breakpoint");
+        let here = frames[0].clone();
+        for (text, ty, value) in [
+            ("order.id", "int", "4"),
+            ("orders[1].note", "string", "gift"),
+            ("limit + 1", "int", "4"),
+            ("name ?? 'nobody'", "string", "nobody"),
+            (
+                "orders->map(fn(o) => o.id * 2)->join('-')",
+                "string",
+                "8-14",
+            ),
+            ("orders->filter(fn(o) => o.id > 5).length", "int", "1"),
+            ("count == 0 and order.id != 7", "bool", "true"),
+            ("limit > 2 ? 'many' : 'few'", "string", "many"),
+            ("\"{order.id}/{orders.length}\"", "string", "4/2"),
+        ] {
+            for context in ["watch", "repl"] {
+                let answer = client.ask(&here, context, text);
+                assert_eq!(answer["result"], value, "{text}");
+                assert_eq!(answer["type"], ty, "{text}");
+                assert_eq!(answer["variablesReference"], 0);
+            }
+        }
+        // A list opens like a variable.
+        let all = client.ask(&here, "watch", "orders");
+        assert_eq!(all["indexedVariables"], 2);
+        let of = json!({"variablesReference":all["variablesReference"],"filter":"indexed"});
+        assert_eq!(
+            client.request("variables", of)["variables"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        // Hovering names a value, and asks nothing else.
+        assert_eq!(client.ask(&here, "hover", "orders[1].id")["result"], "7");
+        client.refused(&here, "hover", "order.id + 1");
+        // Another frame has other names.
+        client.ask(&frames[1], "watch", "orders[0].id");
+        assert_eq!(client.refused(&frames[1], "watch", "count"), "KS_NAME");
+        client.request("disconnect", json!({}));
+        assert!(client.child.wait().unwrap().success());
+    }
+
+    #[test]
+    fn nothing_that_acts_is_worked_out_while_paused() {
+        let mut client = Client::start(&format!(
+            "{ORDERS}let apply = fn(n: int): int => n + 1\nvar items = [1]\nfn run(f: fn(int): int, items: list<int>) {{\n    fn own(n: int): int => n\n    echo items\n}}\nrun(apply, items)\n"
+        ));
+        client.launch(false);
+        client.breaks(json!([{"line":10},{"line":20}]));
+        client.go();
+        let frames = client.stack("breakpoint");
+        for text in [
+            "save(order)",
+            "orders->filter(save)",
+            "orders->filter(fn(o) => save(o))",
+            "total(orders, 1, null)",
+            "count = 5",
+            "count += 1",
+            "let x = 1",
+            "echo 'injected'",
+            "orders->push(order)",
+            "throw 'x'",
+        ] {
+            assert_eq!(
+                client.refused(&frames[0], "repl", text),
+                "KS_DEBUG_EFFECT",
+                "{text}"
+            );
+        }
+        for (text, code) in [
+            ("missing", "KS_NAME"),
+            ("order.missing", "KS_FIELD"),
+            ("order.", "KS_SYNTAX"),
+            (&"1 + ".repeat(300), "KS_LIMIT"),
+        ] {
+            assert_eq!(client.refused(&frames[0], "watch", text), code, "{text}");
+        }
+        // Loops of an expression end.
+        let long = "(0..10000)->map(fn(a) => (0..10000)->map(fn(b) => a * b).length).length";
+        client.refused(&frames[0], "repl", long);
+        client.on();
+        client.stack("breakpoint");
+        client.breaks(json!([{"line":20}]));
+        client.on();
+        client.prints("11\n");
+        let frames = client.stack("breakpoint");
+        // A function that is a value of the program, and one of its own.
+        for text in ["f(1)", "items->map(f)", "own(1)", "items->map(own)"] {
+            assert_eq!(
+                client.refused(&frames[0], "watch", text),
+                "KS_DEBUG_EFFECT",
+                "{text}"
+            );
+        }
+        client.on();
+        client.prints("[1]\n");
+        client.exit(0);
+    }
+
+    #[test]
+    fn a_hidden_value_stays_hidden_everywhere() {
+        let mut client = Client::start(
+            "struct Login {\n    name: string\n    key: hidden string\n}\nfn open(login: Login, pin: hidden int, loose: any): string {\n    return login.name\n}\nlet login = Login(name: 'Joan', key: 'sesame')\necho open(login, 1234, {deep: login})\n",
+        );
+        client.launch(false);
+        let points = client.breaks(json!([
+            {"line":6,"logMessage":"{login.name} has {login.key} and {pin}"},
+            {"line":6,"condition":"pin == 1234"},
+        ]));
+        assert_eq!(points[0]["verified"], true);
+        assert_eq!(points[1]["verified"], false);
+        client.breaks(json!([
+            {"line":6,"logMessage":"{login.name} has {login.key} and {pin}"},
+            {"line":6},
+        ]));
+        client.go();
+        let log = client.event("output");
+        assert_eq!(log["output"], "Joan has <hidden> and <hidden>\n");
+        let frames = client.stack("breakpoint");
+        let locals = client.scope(&frames[0], "Locals").unwrap();
+        assert!(!locals.to_string().contains("1234"), "{locals}");
+        for text in ["pin", "login.key"] {
+            for context in ["hover", "watch", "repl"] {
+                let answer = client.ask(&frames[0], context, text);
+                assert_eq!(answer["result"], "<hidden>");
+            }
+        }
+        for text in [
+            "pin == 1234",
+            "pin > 1000",
+            "login.key.length",
+            "login.key->reveal()",
+            "\"{login.key}\"",
+            "[pin]->contains(1234)",
+            "loose.deep.key == 'sesame'",
+            "loose.deep.key.length",
+            "loose.deep.key->reveal()",
+            "loose.deep.key->startsWith('s')",
+            "[loose.deep.key]->contains('sesame')",
+            "loose == {deep: {name: 'Joan', key: 'sesame'}}",
+            "[login]->map(fn(l) => l.key == 'sesame')",
+            "loose->withHidden()->toJson()",
+        ] {
+            let code = client.refused(&frames[0], "repl", text);
+            assert_eq!(code, "KS_DEBUG_HIDDEN", "{text}");
+        }
+        client.on();
+        client.prints("Joan\n");
+        client.exit(0);
+    }
+
+    #[test]
+    fn conditions_and_hit_counts_choose_when_to_stop() {
+        let source = "var sum = 0\nfor i in 1..=12 {\n    sum += i\n}\necho sum\n";
+        // The values of `i` it stops at.
+        for (point, stops) in [
+            (json!({"condition":"i % 5 == 0"}), vec![5, 10]),
+            (json!({"condition":"sum > 60"}), vec![12]),
+            (json!({"hitCondition":"11"}), vec![11, 12]),
+            (json!({"hitCondition":">= 11"}), vec![11, 12]),
+            (json!({"hitCondition":"== 3"}), vec![3]),
+            (json!({"hitCondition":"> 10"}), vec![11, 12]),
+            (json!({"hitCondition":"%6"}), vec![6, 12]),
+            // Counted only when the condition holds.
+            (
+                json!({"condition":"i % 2 == 0","hitCondition":"== 3"}),
+                vec![6],
+            ),
+        ] {
+            let mut client = Client::start(source);
+            client.launch(false);
+            let mut asked = point.clone();
+            asked["line"] = json!(3);
+            let set = client.breaks(json!([asked]));
+            assert_eq!(set[0]["verified"], true, "{point}");
+            client.go();
+            for i in &stops {
+                let frames = client.stack("breakpoint");
+                assert_eq!(
+                    client.ask(&frames[0], "watch", "i")["result"],
+                    i.to_string(),
+                    "{point}"
+                );
+                // Setting it again counts on.
+                assert_eq!(client.breaks(json!([asked]))[0]["id"], set[0]["id"]);
+                client.on();
+            }
+            client.prints("78\n");
+            client.exit(0);
+        }
+    }
+
+    #[test]
+    fn a_condition_that_cannot_be_asked_says_why() {
+        let mut client = Client::start(
+            "fn each(n: int, loose: any): int {\n    return n\n}\necho each(1, {a: 'x'})\n",
+        );
+        client.launch(false);
+        for point in [
+            json!({"condition":"n +"}),
+            json!({"condition":"missing == 1"}),
+            json!({"condition":"n"}),
+            json!({"condition":"each(n, 1) == 1"}),
+            json!({"hitCondition":"< 5"}),
+            json!({"hitCondition":"0"}),
+            json!({"hitCondition":"often"}),
+            json!({"logMessage":"n is {missing}"}),
+            json!({"logMessage":"n is {n"}),
+        ] {
+            let mut asked = point.clone();
+            asked["line"] = json!(2);
+            let set = client.breaks(json!([asked]));
+            assert_eq!(set[0]["verified"], false, "{point}");
+            assert!(set[0]["message"].is_string(), "{point}");
+        }
+        // Only running tells that this is no number.
+        let set = client.breaks(json!([{"line":2,"condition":"loose.a > 3"}]));
+        assert_eq!(set[0]["verified"], true);
+        client.go();
+        assert_eq!(client.event("output")["category"], "console");
+        let stop = client.event("stopped");
+        assert_eq!(stop["reason"], "breakpoint");
+        assert!(stop["text"].as_str().unwrap().contains("KS_"), "{stop}");
+        client.on();
+        client.prints("1\n");
+        client.exit(0);
+    }
+
+    #[test]
+    fn log_points_write_and_never_stop() {
+        let mut client = Client::start(
+            "for i in 1..=4 {\n    let user = {name: \"n{i}\"}\n    echo i\n}\necho 'end'\n",
+        );
+        client.launch(false);
+        let set = client.breaks(json!([
+            {"line":3,"logMessage":"at {i}: {user.name} { {a: i}.a }","condition":"i > 2"},
+        ]));
+        assert_eq!(set[0]["verified"], true, "{set:?}");
+        client.go();
+        client.prints("1\n2\n");
+        for i in 3..=4 {
+            let log = client.event("output");
+            assert_eq!(log["category"], "console");
+            assert_eq!(log["output"], format!("at {i}: n{i} {i}\n"));
+            assert_eq!(log["line"], 3);
+            assert_eq!(log["source"]["path"], json!(client.file));
+            client.prints(&format!("{i}\n"));
+        }
+        client.prints("end\n");
+        client.exit(0);
+    }
+
+    #[test]
+    fn log_points_end_after_a_megabyte() {
+        let mut client = Client::start("for i in 0..600 {\n    let a = i\n}\necho 'end'\n");
+        client.launch(false);
+        let text = "x".repeat(6000);
+        client.breaks(json!([{"line":2,"logMessage":text}]));
+        client.go();
+        let mut logged = 0;
+        loop {
+            let part = client.event("output");
+            if part["category"] == "stdout" {
+                break;
+            }
+            let length = part["output"].as_str().unwrap().len();
+            assert!(length <= 4097, "{length}");
+            logged += length;
+        }
+        assert!((1_000_000..1 << 20).contains(&logged), "{logged}");
+        client.exit(0);
+    }
+
+    #[test]
+    fn thrown_errors_pause_where_they_are_thrown() {
+        let source = "fn check(n: int): int {\n    if n > 2 {\n        throw TooMany \"{n} is too many\"\n    }\n    return n\n}\nfn safe(n: int): int => check(n) catch TooMany => 0\necho safe(3)\ntry {\n    let c = check(4)\n} catch Other as e {\n    echo 'no'\n} finally {\n    echo 'cleaned'\n}\n";
+        for (filters, stops) in [
+            (json!([]), vec![]),
+            (json!(["uncaught"]), vec![("unhandled", "4")]),
+            (json!(["thrown"]), vec![("always", "3"), ("unhandled", "4")]),
+        ] {
+            let mut client = Client::start(source);
+            client.launch(false);
+            client.send("setExceptionBreakpoints", json!({"filters":["all"]}), false);
+            client.request("setExceptionBreakpoints", json!({"filters":filters}));
+            client.go();
+            let caught = stops.len() == 2;
+            for (mode, n) in stops {
+                if n == "4" {
+                    client.prints("0\n");
+                }
+                let frames = client.stack("exception");
+                assert_eq!(frames[0]["line"], 3);
+                assert_eq!(frames[0]["name"], "check");
+                assert_eq!(client.ask(&frames[0], "hover", "n")["result"], n);
+                let info = client.request("exceptionInfo", json!({"threadId":1}));
+                assert_eq!(info["breakMode"], mode);
+                assert_eq!(info["exceptionId"], "KS_THROW");
+                let message = info["details"]["message"].as_str().unwrap();
+                assert!(message.contains(&format!("{n} is too many")), "{message}");
+                client.on();
+            }
+            client.prints(match (&filters, caught) {
+                (f, _) if *f == json!([]) => "0\ncleaned\n",
+                _ => "cleaned\n",
+            });
+            let error = client.event("output");
+            assert_eq!(error["category"], "stderr");
+            client.exit(3);
+        }
+    }
+
+    #[test]
+    fn a_failure_of_the_language_pauses_with_its_help() {
+        for (failing, code) in [
+            ("n * 9223372036854775807", "KS_OVERFLOW"),
+            ("[1, 2][n]", "KS_INDEX"),
+            ("n / (n - 5)", "KS_DIV_ZERO"),
+        ] {
+            let mut client = Client::start(&format!(
+                "fn f(n: int): any {{\n    let before = n\n    return {failing}\n}}\necho f(5)\n"
+            ));
+            client.launch(false);
+            client.request("setExceptionBreakpoints", json!({"filters":["uncaught"]}));
+            client.go();
+            let frames = client.stack("exception");
+            assert_eq!(frames[0]["line"], 3, "{code}");
+            assert_eq!(frames[1]["line"], 5);
+            assert_eq!(client.ask(&frames[0], "watch", "before + 1")["result"], "6");
+            let info = client.request("exceptionInfo", json!({"threadId":1}));
+            assert_eq!(info["exceptionId"], code);
+            assert!(info["description"].is_string());
+            client.on();
+            assert_eq!(client.event("output")["category"], "stderr");
+            client.exit(3);
+        }
+    }
+
+    #[test]
+    fn a_running_script_pauses_and_takes_new_breakpoints() {
+        let mut client = Client::start(
+            "var n = 0\nvar on = true\nwhile on {\n    n = n + 1\n    if n < 0 { on = false }\n}\necho n\n",
+        );
+        client.launch(false);
+        client.go();
+        client.request("threads", json!({}));
+        client.send("stackTrace", json!({"threadId":1}), false);
+        client.request("pause", json!({"threadId":1}));
+        let frames = client.stack("pause");
+        assert!((3..=5).contains(&frames[0]["line"].as_u64().unwrap()));
+        client.on();
+        // While it runs.
+        assert_eq!(client.breaks(json!([{"line":5}]))[0]["verified"], true);
+        assert_eq!(client.stack("breakpoint")[0]["line"], 5);
+        client.breaks(json!([]));
+        client.on();
+        client.request("terminate", json!({}));
+        client.event("terminated");
+        client.request("disconnect", json!({}));
+        assert!(client.child.wait().unwrap().success());
+    }
+
+    #[test]
+    fn a_loop_without_statements_pauses_and_a_client_that_leaves_ends_it() {
+        let mut client = Client::start(
+            "fn spin(n: int): int {\n    for i in 0..n { }\n    return n\n}\nfor i in 0..1000 { for j in 0..1000 { let r = spin(1000000000) } }\n",
+        );
+        client.launch(false);
+        client.go();
+        client.request("pause", json!({"threadId":1}));
+        assert_eq!(client.stack("pause")[0]["name"], "spin");
+        client.on();
+        drop(client.child.stdin.take());
+        assert!(client.child.wait().unwrap().success());
+    }
+
+    #[test]
+    fn a_launch_names_only_what_the_adapter_was_given() {
+        let mut client = Client::start("echo 1\n");
+        let folder = client.file.parent().unwrap().to_owned();
+        for wrong in [
+            json!({"cwd":folder.parent().unwrap()}),
+            json!({"cwd":folder.join("missing")}),
+            json!({"environment":"local"}),
+            json!({"environment":"prod"}),
+            json!({"env":{"KSCRIPT_ENV":"prod"}}),
+            json!({"env":{"lower":"x"}}),
+            json!({"env":{"BIG":"x".repeat(4097)}}),
+            json!({"env":{"NUMBER":3}}),
+            json!({"env":(0..65).map(|i| (format!("N{i}"), json!("x"))).collect::<serde_json::Map<_, _>>()}),
+        ] {
+            let mut args = wrong.clone();
+            args["program"] = json!(client.file);
+            assert_eq!(
+                client.send("launch", args, false)["message"],
+                "KS_USAGE",
+                "{wrong}"
+            );
+        }
+        client.request(
+            "launch",
+            json!({"program":client.file,"cwd":folder,"environment":"dev","env":{"NAME":"x"}}),
+        );
+        client.event("initialized");
+        client.go();
+        client.prints("1\n");
+        client.exit(0);
+    }
+
+    #[test]
+    fn the_command_line_refuses_what_no_debugger_gives() {
+        for flags in [
+            &["--listen-public", "0.0.0.0:0"][..],
+            &["--port", "0", "--workers", "2"],
+            &["--read", "missing-folder"],
+            &["--deploy", "x"],
+            &["extra.kscript"],
+        ] {
+            let out = cli()
+                .args(["debug", "--env", "dev", "--json"])
+                .args(flags)
+                .output()
+                .unwrap();
+            assert!(!out.status.success(), "{flags:?}");
+        }
+    }
+
+    #[cfg(feature = "host")]
+    mod host {
+        use super::*;
+        use std::net::{SocketAddr, TcpStream};
+
+        const LIBRARY: &str = r#"
+export fn text(name: string): string => hostRead(name)
+export fn given(): string? => hostEnv("GIVEN")
+export fn gone(): string? => hostEnv("GONE")
+export fn own(): string? => hostEnv("DEBUG_SECRET")
+export fn secret(): string? => hostEnv("SECRET")
+export fn ask(fields: list<string>): any => hostService(fields)
+export fn head(): string => hostReceive("\r\n\r\n")
+export fn answer(text: string): bool => hostSend("HTTP/1.1 200 OK\r\nContent-Length: {hostByteLength(text)}\r\nConnection: close\r\n\r\n" + text)
+"#;
+
+        /// A program with a library that may do what `grants` name.
+        /// `ROOT` in a flag is the folder of the program.
+        fn program(
+            grants: &[&str],
+            main: &str,
+            prepare: impl FnOnce(&Path),
+            flags: &[&str],
+        ) -> Client {
+            let set = |root: &Path| {
+                fs::create_dir(root.join("lib")).unwrap();
+                fs::create_dir(root.join("data")).unwrap();
+                fs::write(root.join("data/note.txt"), "from the file").unwrap();
+                fs::write(
+                    root.join("lib/kscript.json"),
+                    r#"{"schemaVersion":1,"name":"acme/lib","kind":"library","version":"1.0.0",
+                    "exports":{".":"index.kscript"},"capabilities":[],"dependencies":{}}"#,
+                )
+                .unwrap();
+                fs::write(root.join("lib/index.kscript"), LIBRARY).unwrap();
+                let manifest = json!({"schemaVersion":1,"dependencies":{
+                    "acme/lib":{"path":"lib","host":grants}}});
+                fs::write(root.join("kscript.json"), manifest.to_string()).unwrap();
+                prepare(root);
+            };
+            let mut client =
+                Client::with(&format!("import \"acme/lib\" as lib\n{main}"), set, flags);
+            let locked = cli()
+                .arg("lock")
+                .arg(&client.file)
+                .args(["--env", "dev"])
+                .output()
+                .unwrap();
+            assert!(locked.status.success(), "{locked:?}");
+            client.request(
+                "launch",
+                json!({"program":client.file,"env":{
+                "GIVEN":"by the launch","SECRET":"never read","GONE":null}}),
+            );
+            client.event("initialized");
+            client.request("setExceptionBreakpoints", json!({"filters":["uncaught"]}));
+            client
+        }
+
+        const ALL: [&str; 7] = [
+            "read",
+            "service",
+            "listen",
+            "env:GIVEN",
+            "env:GONE",
+            "env:SECRET",
+            "env:DEBUG_SECRET",
+        ];
+
+        #[test]
+        fn a_program_with_a_file_right_reads_it() {
+            let main = "let note = lib.text('note.txt')\nlet length = note.length\necho note\n";
+            let mut client = program(&ALL, main, |_| {}, &["--read", "data"]);
+            client.breaks(json!([{"line":3,"condition":"note->startsWith('from')"}]));
+            client.go();
+            let frames = client.stack("breakpoint");
+            assert_eq!(
+                client.ask(&frames[0], "hover", "note")["result"],
+                "from the file"
+            );
+            // The right is the program's, and not of what a person types.
+            for text in ["lib.text('note.txt')", "hostRead('note.txt')"] {
+                let code = client.refused(&frames[0], "repl", text);
+                assert!(
+                    ["KS_DEBUG_EFFECT", "KS_CALL"].contains(&&*code),
+                    "{text}: {code}"
+                );
+            }
+            client.on();
+            client.prints("from the file\n");
+            client.exit(0);
+        }
+
+        #[test]
+        fn a_missing_right_pauses_at_the_call_and_names_the_flag() {
+            let main = "echo 'start'\necho lib.text('note.txt')\n";
+            let mut client = program(&ALL, main, |_| {}, &[]);
+            client.go();
+            client.prints("start\n");
+            let frames = client.stack("exception");
+            assert_eq!(frames[1]["line"], 3);
+            let info = client.request("exceptionInfo", json!({"threadId":1}));
+            assert_eq!(info["exceptionId"], "KS_GRANT");
+            assert!(
+                info["details"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("--read")
+            );
+            client.on();
+            client.event("output");
+            client.exit(3);
+        }
+
+        #[test]
+        fn variables_of_a_launch_need_the_right_to_be_read() {
+            let main =
+                "echo lib.given()\necho lib.gone() ?? 'none'\necho lib.own()\necho lib.secret()\n";
+            let flags = [
+                "--read-env",
+                "GIVEN",
+                "--read-env",
+                "GONE",
+                "--read-env",
+                "DEBUG_SECRET",
+            ];
+            let mut client = program(&ALL, main, |_| {}, &flags);
+            client.go();
+            client.prints("by the launch\nnone\nof the person\n");
+            client.stack("exception");
+            let info = client.request("exceptionInfo", json!({"threadId":1}));
+            assert_eq!(info["exceptionId"], "KS_GRANT");
+            client.on();
+            client.event("output");
+            client.exit(3);
+        }
+
+        /// It answers with the names of the variables it has.
+        const PROVIDER: &str = r#"
+use std::io::{Read, Write};
+fn main() {
+    let mut input = std::io::stdin();
+    let mut size = [0; 4];
+    while input.read_exact(&mut size).is_ok() {
+        let mut frame = vec![0; u32::from_le_bytes(size) as usize];
+        input.read_exact(&mut frame).unwrap();
+        let names: Vec<_> = std::env::vars().map(|(name, _)| name).collect();
+        // No failure, then the values.
+        let mut reply = 0u32.to_le_bytes().to_vec();
+        for name in names {
+            reply.extend((name.len() as u32).to_le_bytes());
+            reply.extend(name.as_bytes());
+        }
+        let mut output = std::io::stdout();
+        output.write_all(&(reply.len() as u32).to_le_bytes()).unwrap();
+        output.write_all(&reply).unwrap();
+        output.flush().unwrap();
+    }
+}
+"#;
+
+        #[test]
+        fn a_program_with_a_service_calls_it_and_gives_it_no_variables() {
+            let provider = format!("data/provider{}", std::env::consts::EXE_SUFFIX);
+            let build = |root: &Path| {
+                fs::write(root.join("provider.rs"), PROVIDER).unwrap();
+                let built = Command::new("rustc")
+                    .current_dir(root)
+                    .args(["--edition=2024", "provider.rs", "-o", &provider])
+                    .output()
+                    .unwrap();
+                assert!(built.status.success(), "{built:?}");
+            };
+            let main =
+                "let first = lib.ask(['names'])\nlet second = lib.ask(['names'])\necho 'done'\n";
+            let mut client = program(
+                &ALL,
+                main,
+                build,
+                &["--service", &format!("ROOT/{provider}")],
+            );
+            client.breaks(json!([{"line":3},{"line":4}]));
+            client.go();
+            let frames = client.stack("breakpoint");
+            // The one name tells a provider what its standard input carries.
+            let names = client.ask(&frames[0], "watch", "first.values->join(',')");
+            assert_eq!(names["result"], "KSCRIPT_STDIN");
+            client.on();
+            client.stack("breakpoint");
+            client.on();
+            client.prints("done\n");
+            client.exit(0);
+        }
+
+        const PAGES: &str = "fn page(path: string): string {\n    let text = \"<h1>{path}</h1>\"\n    if path == '/broken' { throw \"no {path}\" }\n    return text\n}\nlet head = lib.head()\nlib.answer(page(head->after(' ')->before(' ')))\n";
+
+        /// Where the program listens, from what it tells.
+        fn address(client: &mut Client) -> SocketAddr {
+            let mut told = String::new();
+            while !told.contains("Serving") {
+                let part = client.event("output");
+                assert_eq!(part["category"], "console");
+                told += part["output"].as_str().unwrap();
+            }
+            let at = told.split_once("LISTENING ").unwrap().1;
+            at.lines().next().unwrap().parse().unwrap()
+        }
+
+        fn get(at: SocketAddr, path: &str) -> std::thread::JoinHandle<String> {
+            let path = path.to_owned();
+            std::thread::spawn(move || {
+                let mut stream = TcpStream::connect(at).unwrap();
+                write!(stream, "GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+                let mut reply = String::new();
+                stream.read_to_string(&mut reply).unwrap();
+                reply
+            })
+        }
+
+        #[test]
+        fn a_web_request_waits_while_its_page_is_paused() {
+            let mut client = program(&ALL, PAGES, |_| {}, &["--listen", "127.0.0.1:0"]);
+            client.breaks(json!([{"line":4}]));
+            client.go();
+            let at = address(&mut client);
+            let reply = get(at, "/shop");
+            let frames = client.stack("breakpoint");
+            assert_eq!(frames[0]["name"], "page");
+            assert_eq!(client.ask(&frames[0], "watch", "path")["result"], "/shop");
+            // Longer than a request may take, which is five seconds.
+            std::thread::sleep(Duration::from_secs(6));
+            client.request("next", json!({"threadId":1}));
+            let step = client.stack("step");
+            assert_eq!(
+                client.ask(&step[0], "watch", "text")["result"],
+                "<h1>/shop</h1>"
+            );
+            assert!(!reply.is_finished());
+            client.breaks(json!([]));
+            client.on();
+            let reply = reply.join().unwrap();
+            assert!(
+                reply.starts_with("HTTP/1.1 200") && reply.ends_with("<h1>/shop</h1>"),
+                "{reply}"
+            );
+            // It serves the next one, and an error pauses where it is thrown.
+            let other = get(at, "/other").join().unwrap();
+            assert!(other.ends_with("/other</h1>"), "{other}");
+            let broken = get(at, "/broken");
+            let frames = client.stack("exception");
+            assert_eq!(frames[0]["line"], 4);
+            client.on();
+            assert!(broken.join().unwrap().starts_with("HTTP/1.1 500"));
+            assert_eq!(client.event("output")["category"], "stderr");
+            client.request("disconnect", json!({}));
+            assert!(client.child.wait().unwrap().success());
+            assert!(TcpStream::connect(at).is_err());
+        }
+
+        #[test]
+        fn a_program_that_waits_for_a_request_still_hears_the_editor() {
+            let mut client = program(&ALL, PAGES, |_| {}, &["--port", "0"]);
+            client.go();
+            let at = address(&mut client);
+            // Both reach a program that stands in the host.
+            assert_eq!(client.breaks(json!([{"line":5}]))[0]["verified"], true);
+            client.request("pause", json!({"threadId":1}));
+            let reply = get(at, "/a");
+            client.stack("pause");
+            client.on();
+            assert_eq!(client.stack("breakpoint")[0]["line"], 5);
+            client.on();
+            assert!(reply.join().unwrap().ends_with("/a</h1>"));
+            let since = std::time::Instant::now();
+            client.request("terminate", json!({}));
+            client.event("terminated");
+            client.request("disconnect", json!({}));
+            assert!(client.child.wait().unwrap().success());
+            assert!(since.elapsed() < Duration::from_secs(2));
+        }
+
+        #[test]
+        fn paused_time_is_not_the_run_s_own() {
+            let main = "var n = 0\nfor i in 0..5000 { n += i }\necho lib.text('note.txt')\n";
+            let mut client = program(&ALL, main, |_| {}, &["--read", "data", "--deadline", "2"]);
+            client.breaks(json!([{"line":4}]));
+            client.go();
+            client.stack("breakpoint");
+            std::thread::sleep(Duration::from_millis(2500));
+            client.on();
+            client.prints("from the file\n");
+            client.exit(0);
         }
     }
 }

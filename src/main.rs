@@ -806,6 +806,11 @@ fn tool_root() -> Result<std::path::PathBuf> {
 }
 
 fn environment(args: &mut Vec<String>) -> Result<&'static str> {
+    // The rights of a debugger may follow its environment.
+    #[cfg(feature = "debug")]
+    if args.len() > 3 && args[0] == "debug" && args[1] == "--env" {
+        args[1..].rotate_left(2);
+    }
     let invalid = || {
         diagnostic(
             "KS_ENVIRONMENT",
@@ -1157,7 +1162,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         }
     }
     if args.first().is_some_and(|s| s == "debug") {
-        if args.len() != 1 {
+        if args.len() != 1 && !cfg!(feature = "debug") {
             return Err(usage());
         }
         if !matches!(environment, "dev" | "local") {
@@ -1168,13 +1173,27 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         }
         modules::check_tool(&tool_root()?, "kscript/debug", "KS_DEBUG_OMITTED")?;
         #[cfg(feature = "debug")]
-        return debug::serve(std::io::stdin().lock(), std::io::stdout().lock()).map_or_else(
-            |_| {
-                eprintln!("KS_DEBUG_IO");
-                Ok(ExitCode::from(3))
-            },
-            |_| Ok(ExitCode::SUCCESS),
-        );
+        {
+            let flags = &args[1..];
+            debug::rights(flags).map_err(|code| {
+                let mut error = failure(&code);
+                error["help"] = json!("The debugger takes the rights of 'kscript run' and a listener on this machine, for one worker. See 'kscript help debug'.");
+                error
+            })?;
+            let given = debug::Given { flags, environment };
+            return debug::serve(
+                given,
+                std::io::BufReader::new(std::io::stdin()),
+                std::io::stdout(),
+            )
+            .map_or_else(
+                |_| {
+                    eprintln!("KS_DEBUG_IO");
+                    Ok(ExitCode::from(3))
+                },
+                |_| Ok(ExitCode::SUCCESS),
+            );
+        }
         #[cfg(not(feature = "debug"))]
         return Err(diagnostic(
             "KS_DEBUG_UNAVAILABLE",

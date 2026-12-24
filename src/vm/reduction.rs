@@ -304,8 +304,8 @@ mod tests {
         program
             .run_to(
                 &mut output,
-                Some(&mut |frame, _, _, _| {
-                    if frame.body == 1 && frame.pc == 0 {
+                Some(&mut |live| {
+                    if live.frame.body == 1 && live.frame.pc == 0 {
                         visits += 1;
                     }
                     true

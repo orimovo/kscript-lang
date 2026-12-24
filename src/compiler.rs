@@ -30,6 +30,8 @@ mod exposure;
 #[cfg(feature = "lsp")]
 pub(crate) use exposure::library as model_library;
 mod index;
+#[cfg(feature = "debug")]
+pub(crate) mod inspect;
 mod instances;
 mod iteration;
 mod literals;
@@ -361,7 +363,36 @@ pub(crate) struct DebugInfo {
     // Deferred block methods have no entry in the symbol table.
     pub name: String,
     pub statements: Vec<(usize, usize)>, // (pc, source byte)
-    pub locals: Vec<(String, usize, std::ops::Range<usize>)>,
+    // Inner scopes end first, so the first that is visible is the one meant.
+    pub locals: Vec<Local>,
+    pub handlers: Vec<exceptions::Handler>,
+}
+#[cfg(feature = "debug")]
+pub(crate) struct Local {
+    pub name: String,
+    pub slot: usize,
+    pub kind: String,
+    pub range: std::ops::Range<usize>,
+    /// Declared directly in the body, in no loop, branch or other block.
+    pub outer: bool,
+}
+#[cfg(feature = "debug")]
+impl Local {
+    /// A local function has no value of its own to show, and `#` names are
+    /// the compiler's.
+    pub fn shown(&self) -> bool {
+        self.kind != "#lambda" && !self.name.starts_with('#')
+    }
+}
+
+/// What a debugger learns while its program is compiled.
+#[cfg(feature = "debug")]
+#[derive(Default)]
+pub(crate) struct Debugging<'q> {
+    pub bodies: Vec<DebugInfo>,
+    /// The constants of each file. Code holds their values, no local does.
+    pub constants: Vec<Vec<(String, Val)>>,
+    question: Option<inspect::Question<'q>>,
 }
 #[derive(Default)]
 struct Loop {
@@ -1829,8 +1860,8 @@ pub fn compile(modules: &[Module]) -> Result<Compiled> {
 }
 
 #[cfg(feature = "debug")]
-pub(crate) fn compile_debug(modules: &[Module], info: &mut Vec<DebugInfo>) -> Result<Compiled> {
-    compile_with_root(modules, Some(info), None, |c| c.script(&modules[0]))
+pub(crate) fn compile_debug(modules: &[Module], debugging: &mut Debugging<'_>) -> Result<Compiled> {
+    compile_with_root(modules, Some(debugging), None, |c| c.script(&modules[0]))
         .map_err(|e| crate::modules::explained(modules, e))
 }
 
@@ -2163,7 +2194,7 @@ fn trait_methods(cx: &Context<'_>) -> Vec<(usize, usize)> {
 
 fn compile_with_root(
     modules: &[Module],
-    #[cfg(feature = "debug")] mut debug: Option<&mut Vec<DebugInfo>>,
+    #[cfg(feature = "debug")] mut debug: Option<&mut Debugging<'_>>,
     #[cfg(feature = "lsp")] mut expression_types: Option<&mut ExpressionTypes>,
     root: impl Fn(&mut Compiler<'_, '_>) -> Result<()>,
 ) -> Result<Compiled> {
@@ -2395,12 +2426,12 @@ fn compile_with_root(
         }
         #[cfg(feature = "debug")]
         {
-            c.debug = debug.as_mut().map(|info| {
-                info.push(DebugInfo {
+            c.debug = debug.as_mut().map(|debugging| {
+                debugging.bodies.push(DebugInfo {
                     module: m,
                     ..Default::default()
                 });
-                info.last_mut().unwrap()
+                debugging.bodies.last_mut().unwrap()
             });
         }
         if function.is_some() && c.cx.self_only.contains(&id) {
@@ -2450,12 +2481,19 @@ fn compile_with_root(
             ),
         });
     }
+    #[cfg(feature = "debug")]
+    if let Some(debugging) = &mut debug {
+        debugging.constants = (0..modules.len()).map(|m| cx.constants_of(m)).collect();
+        if let Some(question) = &mut debugging.question {
+            question.compile(&mut cx, &debugging.bodies)?;
+        }
+    }
     // Deferred bodies follow all named functions, so earlier references
     // to a function retain their signature table index.
     for deferred in cx.deferred {
         #[cfg(feature = "debug")]
-        if let (Some(info), Some(details)) = (&mut debug, deferred.debug) {
-            info.push(details);
+        if let (Some(debugging), Some(details)) = (&mut debug, deferred.debug) {
+            debugging.bodies.push(details);
         }
         sources.push((
             modules[deferred.module].path.display().to_string(),
@@ -3185,11 +3223,18 @@ impl Compiler<'_, '_> {
         if let Some(info) = &mut self.debug {
             let scope = self.scopes.pop().unwrap();
             let end = self.body.ops.len();
+            let outer = self.scopes.is_empty();
             info.locals.extend(
                 scope
                     .into_iter()
                     .filter(|(_, binding)| binding.kind != SKIPPED)
-                    .map(|(name, binding)| (name, binding.slot, binding.start_pc..end)),
+                    .map(|(name, binding)| Local {
+                        name,
+                        slot: binding.slot,
+                        kind: binding.kind,
+                        range: binding.start_pc..end,
+                        outer,
+                    }),
             );
             return;
         }

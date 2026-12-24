@@ -289,10 +289,33 @@ pub fn printed() -> bool {
 
 static PRINTED: AtomicBool = AtomicBool::new(false);
 
+/// Takes a kind of output and its text.
+#[cfg(feature = "debug")]
+pub type Listener = Box<dyn Fn(&'static str, &str) + Send>;
+#[cfg(feature = "debug")]
+static LISTENER: Mutex<Option<Listener>> = Mutex::new(None);
+
+/// A debugger speaks its protocol on the standard streams, so all that a
+/// program and its host print goes to the debugger instead.
+#[cfg(feature = "debug")]
+pub fn listen(listener: Listener) {
+    *LISTENER.lock().unwrap_or_else(PoisonError::into_inner) = Some(listener);
+}
+
+#[cfg(feature = "debug")]
+pub fn told(kind: &'static str, text: &str) -> bool {
+    let listener = LISTENER.lock().unwrap_or_else(PoisonError::into_inner);
+    listener.as_ref().inspect(|to| to(kind, text)).is_some()
+}
+
 /// A line for whoever runs the service. Nobody has to read it.
 #[allow(dead_code)]
 pub fn report(line: std::fmt::Arguments) {
     let line = format!("{line}\n");
+    #[cfg(feature = "debug")]
+    if told("stderr", &line) {
+        return;
+    }
     if !ERRORS.take(&line) {
         let _ = std::io::stderr().write_all(line.as_bytes());
     }
@@ -322,6 +345,15 @@ impl Output {
     pub fn new() -> Self {
         Output {
             how: *PRINTING.lock().unwrap_or_else(PoisonError::into_inner),
+            ..Output::held()
+        }
+    }
+
+    /// As a person reads it, line by line, also when the process holds it.
+    #[cfg(feature = "debug")]
+    pub fn live() -> Self {
+        Output {
+            how: Printing::Live,
             ..Output::held()
         }
     }
@@ -362,7 +394,10 @@ impl Output {
             return Ok(());
         }
         PRINTED.store(true, Ordering::Relaxed);
-        let sent = if LOG.take(&self.text) {
+        let taken = LOG.take(&self.text);
+        #[cfg(feature = "debug")]
+        let taken = taken || told("stdout", &self.text);
+        let sent = if taken {
             Ok(())
         } else {
             let mut out = std::io::stdout().lock();
