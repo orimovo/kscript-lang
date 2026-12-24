@@ -54,7 +54,12 @@ struct Signup {
 let signup = Signup(name: " Joan ", age: 30)
 echo signup->greet()     // Hello Joan
 echo signup.newsletter   // false
+
+let same: Signup = {name: "Joan", age: 30}
+echo same.newsletter     // false
 ```
+
+Both forms may leave out a field that has a default. Data from outside may not.
 
 A record is checked by shape. Extra keys in data are dropped. An unknown key in a map literal is `KS_FIELD`. See [declared fields](language.md#declared-fields-only). `interface` still works as another spelling of `struct`.
 
