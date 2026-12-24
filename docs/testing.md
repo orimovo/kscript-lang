@@ -154,7 +154,7 @@ fn testReminder() {
 | `datetime.advance(1h)` | Moves it on |
 | `random.fix("case 1")` of [kscript/random](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-random) | The numbers and IDs repeat for the same text |
 
-They end with the case, also when it fails, and reach the program that [a request](#call-your-app) of the test asks. Outside a `.test.kscript` file they are `KS_TEST_ONLY`. The time of a log line, deadlines and request limits keep the real clock.
+They end with the case, also when it fails, and reach the program that [a request](security.md#asking-the-app-of-a-test) of the test asks. Outside a `.test.kscript` file they are `KS_TEST_ONLY`. The time of a log line, deadlines and request limits keep the real clock.
 
 ## Test the examples in your docs
 

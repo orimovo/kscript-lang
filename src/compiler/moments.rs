@@ -25,7 +25,6 @@ fn call_of(kind: &str, name: &str) -> Option<Call> {
 }
 
 /// The calls of a type that every file has, for completion.
-#[cfg(feature = "lsp")]
 pub(crate) fn type_calls(kind: &str) -> &'static [&'static str] {
     match kind {
         "datetime" => &["now"],

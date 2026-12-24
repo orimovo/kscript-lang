@@ -223,7 +223,7 @@ echo first == uuid.new()    // false
 echo third > second         // true
 ```
 
-Take `uuid.v7()` for the key of a table: new rows go to the end of the index. Each is greater than the one before it, also inside one millisecond. A [test](testing.md#fix-the-time-and-the-numbers) can make both repeat.
+Take `uuid.v7()` for the key of a table: new rows go to the end of the index. Each is greater than the one before it, also inside one millisecond. A [test](testing.md#fix-the-time-and-the-numbers) can make both repeat. Random numbers, picks and tokens are in [kscript/random](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-random).
 
 ## Dates and times
 

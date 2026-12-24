@@ -662,3 +662,19 @@ Not run: Windows and Linux.
 | A start that hangs in `spawn` holds every other start on macOS | Read | Accepted or a deadline |
 | `written` in `src/runtime.rs` and lists of lists in `src/compiler/exposure.rs` have no test that fails | Run: both wrong changes pass the whole suite | A program that reaches them, or remove the second check |
 
+
+### VALUES-1 · Clock, random values and functions of a type, security review · Open
+
+24 December · Scripts, values part · `feat/scripts`. Files: `src/entropy.rs`, `src/fixed.rs`, `src/vetting.rs`, `src/compiler/vets.rs`, `src/compiler/moments.rs`, `src/compiler/scoped.rs` (`RIGHTS`, `check_value`), `src/refinement.rs` (`scalar`, `fault`), `src/web_address.rs`.
+
+| Change to review | Rule it must keep |
+| --- | --- |
+| A package needs `clock` or `random` in its `host` list | Checked at the call. A default is read with the right of whoever leaves it out |
+| Random values and IDs | Only the system's source, no fallback, at most 1,024 bytes a call |
+| `datetime.fix`, `datetime.advance`, `random.fix` | Only in a test. Never in a built program, and never for deadlines, log times or request limits |
+| `check:` and `tidy:` run inside a conversion | They read nothing, print nothing and throw nothing, also through a function they call. 100,000 steps, eight levels, the deadline and memory of the program |
+| `message` in `err.errors` | Never the text of `check` for a hidden value, also inside a hidden record |
+| `url` and `join` | No other host through `//`, no other scheme, no number written as an odd IPv4 address |
+| The digest of `kscript/random` in `reviewed` | Only that source gets `hostEntropy` and `hostRandom` |
+
+Executed: `tests/moments.rs`, `tests/web_addresses.rs`, `tests/clock_and_random.rs`, `tests/type_messages.rs` on the VM and as built programs on macOS. Read only: the Windows source in `meter/src/system.rs`.

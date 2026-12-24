@@ -2,7 +2,7 @@
 //! system, and nothing stands in where it gives none.
 use crate::{
     system::Checked,
-    values::Val::{self, Bytes, Int, Null, Uuid},
+    values::Val::{self, Bytes, Int, Uuid},
 };
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -146,7 +146,7 @@ pub fn call(name: &str, args: &[Val]) -> Checked<Val> {
         ("hostRandom", [Int(from), Int(to)]) => between(*from, *to).map(Int),
         #[cfg(feature = "testing")]
         ("hostFixClock" | "hostMoveClock" | "hostFixRandom", [value]) => {
-            crate::fixed::set(name, value).map(|()| Null)
+            crate::fixed::set(name, value).map(|()| Val::Null)
         }
         _ => Err("KS_TYPE"),
     }

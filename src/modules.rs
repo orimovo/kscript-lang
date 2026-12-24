@@ -14,8 +14,8 @@ use std::{
     rc::Rc,
 };
 
-#[cfg(feature = "host")]
 pub(crate) mod defaults;
+#[cfg(feature = "host")]
 mod grants;
 pub(crate) mod index;
 mod locks;

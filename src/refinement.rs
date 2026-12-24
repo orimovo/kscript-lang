@@ -750,6 +750,28 @@ fn fault(
     found: &mut Vec<Failure>,
     decode: bool,
 ) {
+    let covered = ty.starts_with("hidden ")
+        || matches!(input, Val::Hidden(_))
+        || rule_id(ty).is_some_and(|id| rules[id].hidden);
+    let from = found.len();
+    inspect(input, ty, rules, depth, path, found, decode);
+    if covered {
+        // The text of a function can hold the value that it looked at.
+        for failure in found[from..].iter_mut().filter(|f| f.rule == "check") {
+            failure.message = None;
+        }
+    }
+}
+
+fn inspect(
+    input: Val,
+    ty: &str,
+    rules: &[Rule],
+    depth: usize,
+    path: &str,
+    found: &mut Vec<Failure>,
+    decode: bool,
+) {
     if found.len() >= MAX_FAILURES || ty.ends_with('?') && matches!(input, Val::Null) {
         return;
     }
@@ -762,9 +784,6 @@ fn fault(
         });
         return;
     }
-    let covered = ty.starts_with("hidden ")
-        || matches!(input, Val::Hidden(_))
-        || rule_id(ty).is_some_and(|id| rules[id].hidden);
     let (ty, input) = match ty.strip_prefix("hidden ") {
         Some(inner) => (inner, input.reveal()),
         None => (ty, input),
@@ -862,8 +881,7 @@ fn fault(
             && let Err(wrong) = rule.scalar(value)
         {
             failure.rule = wrong.rule.to_owned();
-            // The text of a function can hold the value that it looked at.
-            failure.message = wrong.said.filter(|_| !covered || wrong.rule != "check");
+            failure.message = wrong.said;
         }
         found.push(failure);
         return;

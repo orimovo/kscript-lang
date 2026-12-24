@@ -49,7 +49,8 @@ fn check_and_tidy_run_wherever_a_value_becomes_the_type() {
         r#"{USERNAME}
 fn even(n: int): string? => n % 2 == 0 ? null : "Use an even number"
 type Even with [int] {{ min: 2, check: even }}
-struct Player {{ name: Username, size: Even, pin: hidden Even }}
+struct Player {{ name: Username, size: Even, pin: hidden Even, more?: hidden Extra }}
+struct Extra {{ size: Even }}
 fn read(text: string): string {{
     let p: Player = text->parseJson() catch Type => return err.errors->map(fn(e) => "{{e.path}} {{e.rule}} {{e->get("message") ?? "-"}}")->join(", ")
     return p.name
@@ -58,13 +59,14 @@ let fixed: Username = "B o b"
 echo fixed
 echo read('{{"name": "A n n", "size": 4, "pin": 6}}')
 echo read('{{"name": "admin", "size": 3, "pin": 7}}')
+echo read('{{"name": "ann", "size": 4, "pin": 4, "more": {{"size": 5}}}}')
 fn greet(name: Username): string => "Hi {{name}}"
 echo greet("C a r l")
 let names: list<Username> = ["d a n a", "erin"]
 echo names->join(",")
 "#
     ))
-    .prints("bob\nann\nname check This name is taken, pin check -, size check Use an even number\nHi carl\ndana,erin");
+    .prints("bob\nann\nname check This name is taken, pin check -, size check Use an even number\nmore.size check -\nHi carl\ndana,erin");
 }
 
 #[test]
