@@ -370,6 +370,10 @@ fn a_block_belongs_to_the_application_and_has_names_a_host_can_give() {
         ),
         ("settings App(prefix: \"kscript\") { env: string }", "name"),
         ("settings App { any: any }", "type"),
+        (
+            "settings App { group: Mail = {from: \"a\"} }\ninterface Mail { from: string }",
+            "type",
+        ),
         ("settings App { all: hidden list<string> }", "type"),
     ] {
         let block = block.replace(", mail", "\n mail");
@@ -462,6 +466,15 @@ fn testOtherIsGone() { assert(App.port == 7) }
     let refused = run("fn testWrong() { settings.override(App, {prot: 9}) }\n");
     assert!(!refused.status.success(), "{refused:?}");
     assert!(String::from_utf8_lossy(&refused.stdout).contains("KS_SETTING"));
+    fs::remove_file(project.0.join(".env.test")).unwrap();
+    let missing = run("fn testNone() { assert(App.port == 7) }\n");
+    let missing: Value = serde_json::from_slice(&missing.stdout).unwrap();
+    let found = &missing["result"]["cases"][0]["diagnostic"];
+    assert_eq!(found["code"], "KS_SETTING");
+    assert_eq!(
+        found["problems"],
+        json!([{"field":"token","variable":"TOKEN","reason":"missing"}])
+    );
     // Outside a test nothing gives another value.
     project.write(
         "main.kscript",
@@ -479,6 +492,11 @@ fn an_environment_is_chosen_for_a_reason_or_not_at_all() {
     let project = Project::new("choice", main);
     let expect = |args: &[&str], name: &str, reason: &str| {
         assert_eq!(project.runs(args), [name, reason]);
+        let output = project.cli(&[&["main.kscript"], args, &["--json"]].concat());
+        let all: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let said = all["result"]["environment"].as_str();
+        assert_eq!(said.unwrap_or("null"), name);
+        assert_eq!(all["result"]["reason"].as_str().unwrap_or("none"), reason);
     };
     expect(&[], "null", "none");
     project.write(".env.local", "");
@@ -821,6 +839,22 @@ export fn reply(text: string): bool => hostSend(text)"#;
         line.contains("KS_SETTING")
     }));
     assert!(answers().ends_with("port=4."));
+}
+
+#[test]
+fn a_changed_copy_of_the_library_has_no_settings() {
+    let project = Project::new("copy", "settings App { port: int = 1 }\necho App.port");
+    project.write("settings/kscript.json", &library("kscript/settings"));
+    let main = fs::read_to_string(project.0.join("main.kscript")).unwrap();
+    project.write("main.kscript", &main.replace("acme/", "kscript/"));
+    let dependencies = |entry: Value| {
+        project.manifest(json!({"dependencies":{"kscript/settings":entry}}));
+        project.fails(&["check", "main.kscript", "--json"])["code"].clone()
+    };
+    let plain = dependencies(json!({"path":"settings"}));
+    assert_eq!(plain, "KS_CATALOG_INCOMPATIBLE");
+    let granted = dependencies(json!({"path":"settings","host":["settings"]}));
+    assert_eq!(granted, "KS_MANIFEST");
 }
 
 #[test]

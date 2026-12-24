@@ -532,6 +532,11 @@ fn command(
         if omitted.get() > 0 {
             result["omittedBytes"] = json!(omitted.get());
         }
+        #[cfg(feature = "host")]
+        if let Some((name, reason)) = modules::environment::chosen() {
+            result["environment"] = json!(name);
+            result["reason"] = json!(reason);
+        }
         result
     };
     match action {

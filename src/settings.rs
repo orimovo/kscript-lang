@@ -45,6 +45,7 @@ fn own<T>(lock: &'static Mutex<T>) -> MutexGuard<'static, T> {
 /// Forget every value, before another program or test case runs here.
 pub fn clear() {
     own(&FOUND).clear();
+    own(&FAILED).clear();
     TURN.fetch_add(1, Ordering::Relaxed);
 }
 

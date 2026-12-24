@@ -27,10 +27,8 @@ pub(crate) use builders::compile_builder;
 mod exceptions;
 #[cfg(feature = "host")]
 mod settings;
-#[cfg(all(feature = "host", feature = "lsp"))]
-pub(crate) use settings::is_settings;
 #[cfg(feature = "host")]
-pub(crate) use settings::{settings_lock, settings_report};
+pub(crate) use settings::{is_settings, settings_lock, settings_report};
 mod exposure;
 #[cfg(feature = "lsp")]
 pub(crate) use exposure::library as model_library;
@@ -312,7 +310,7 @@ impl Compiled {
         let mut diag = err(&f.code, spans[f.pc], "Execution failed");
         diag["file"] = json!(path);
         #[cfg(feature = "host")]
-        if f.code == "KS_SETTING" {
+        if f.code == "KS_SETTING" || f.code == "KS_THROW" && self.reads_settings(f.body) {
             settings::describe(&mut diag);
         }
         // The receiver was untyped, so only running found the missing method.

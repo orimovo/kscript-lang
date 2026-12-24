@@ -275,12 +275,13 @@ impl Module {
     /// The one library that reads the application's settings, or a package the
     /// application delegates `settings` to.
     pub(crate) fn settings_library(&self) -> bool {
-        self.grants.settings()
-            || self
-                .manifest
-                .as_ref()
-                .is_some_and(|m| m["name"] == "kscript/settings")
-                && self.host_adapter()
+        self.grants.settings() || self.names_settings() && self.host_adapter()
+    }
+
+    /// The package has the name of that library, whatever it holds.
+    pub(crate) fn names_settings(&self) -> bool {
+        let manifest = self.manifest.as_ref();
+        manifest.is_some_and(|m| m["name"] == "kscript/settings")
     }
 
     pub(crate) fn host_adapter(&self) -> bool {
@@ -452,6 +453,7 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
         }
         // 0.1.0-rc.1 has no host operation, so it needs no review.
         "kscript/terminal" => "09f40e10a387d7dd463f01cb376605c37e03087900b8c36ce104eded51baf8dd",
+        "kscript/settings" => "7f29634129d5e2abe2e5de7cad678dc7b3d1f8d5150f5b976a2b382bdaa1cde9",
         "kscript/net" => "0432916e55530f2d2fcbc4442c4181127078f38b9290ee9f2e4805757afed7af",
         "kscript/redis" => {
             return matches!(

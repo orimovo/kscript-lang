@@ -141,7 +141,6 @@ fn whole(value: &Value) -> Val {
 }
 
 /// Whether `name` of this module is a block of settings, for the editor.
-#[cfg(feature = "lsp")]
 pub(crate) fn is_settings(modules: &[crate::modules::Module], at: usize, name: &str) -> bool {
     let module = &modules[at];
     let found = module.stmts.iter().filter_map(declared);
@@ -188,10 +187,19 @@ impl<'a> Context<'a> {
                 let Some(&owner) = source.imports.get(alias) else {
                     continue;
                 };
-                if !self.modules[owner].settings_library() || f.name.contains('.') {
+                let at = (stmt.start, stmt.end);
+                let library = &self.modules[owner];
+                if !library.settings_library() {
+                    if library.names_settings() {
+                        let text =
+                            "This copy of kscript/settings is not the one this KScript reviewed";
+                        return Err(here(err("KS_CATALOG_INCOMPATIBLE", at, text)));
+                    }
                     continue;
                 }
-                let at = (stmt.start, stmt.end);
+                if f.name.contains('.') {
+                    continue;
+                }
                 if module != 0 && !source.is_local() {
                     return Err(here(problem(
                         at,
@@ -271,6 +279,10 @@ impl<'a> Context<'a> {
                 field.at = (child.start, child.end);
                 if let Some(default) = child.args.first() {
                     let at = span(&default.value);
+                    if field.path.contains('.') {
+                        let text = "Give the defaults of a group in its interface";
+                        return Err(problem(at, "type", &child.name, text));
+                    }
                     let kind = field.kind.trim_end_matches('?');
                     let kind = kind.strip_prefix("hidden ").unwrap_or(kind);
                     let value = match default.value.kind {
@@ -404,7 +416,8 @@ impl<'a> Context<'a> {
 
     /// One function for each block, which the caller adds to the program.
     pub(super) fn settings_functions(&mut self) -> Result<Vec<(usize, Function)>> {
-        let library = self.modules.iter().any(|m| m.settings_library());
+        let library = |m: &crate::modules::Module| m.settings_library() || m.names_settings();
+        let library = self.modules.iter().any(library);
         if !library && !self.modules.iter().any(|m| m.grants.any_env()) {
             return Ok(vec![]);
         }
@@ -701,9 +714,14 @@ pub(crate) fn settings_report(
     }))
 }
 
-/// What a start found wrong, in the diagnostic of the run.
+/// What a start found wrong, in the diagnostic of the run, or what a test
+/// found that did not catch it.
 pub(super) fn describe(found: &mut Value) {
-    let all = crate::settings::failures();
+    let mut all = crate::settings::failures();
+    if found["code"] != "KS_SETTING" {
+        found["code"] = json!("KS_SETTING");
+        all.drain(..all.len().saturating_sub(1));
+    }
     let messages: Vec<String> = all.iter().map(|(message, _)| message.clone()).collect();
     if !messages.is_empty() {
         found["message"] = json!(messages.join("\n"));
@@ -711,9 +729,16 @@ pub(super) fn describe(found: &mut Value) {
     }
 }
 
-#[cfg(feature = "ide")]
 impl super::Compiled {
+    /// Whether this body is the function that reads a block.
+    pub(super) fn reads_settings(&self, body: usize) -> bool {
+        let keeps =
+            |op: &Op| matches!(*op, Op::Host(k) if &*self.program.strings[k] == "hostSettingKeep");
+        self.program.bodies[body].ops.iter().any(keeps)
+    }
+
     /// Read the settings alone, before a launch step or a service starts.
+    #[cfg(feature = "ide")]
     pub fn check_settings(&self) -> Result<()> {
         let ready =
             |op: &Op| matches!(*op, Op::Host(k) if &*self.program.strings[k] == "hostSettingReady");
@@ -818,6 +843,7 @@ impl Compiler<'_, '_> {
         host(self, "hostSettingKept");
         let kept = self.emit(Op::KeepValue(0));
         let found = self.slot()?;
+        let guard = self.emit(Op::Guard(0));
         self.emit(Op::String(id));
         self.settings_call(owner, "texts", 1)?;
         self.emit(Op::Store(found));
@@ -835,12 +861,21 @@ impl Compiler<'_, '_> {
         self.emit(Op::Map(texts.len()));
         self.settings_call(owner, "settle", 3)?;
         self.cast("any", &record, None)?;
+        self.emit(Op::Unguard);
         self.emit(Op::Store(found));
         self.emit(Op::String(id));
         self.emit(Op::Load(found));
         host(self, "hostSettingKeep");
         self.patch(kept);
         self.emit(Op::Return);
+        // Thrown on, once the host knows which settings are wrong.
+        self.patch(guard);
+        self.emit(Op::Store(found));
+        self.emit(Op::Load(found));
+        host(self, "hostSettingFailed");
+        self.emit(Op::Pop);
+        self.emit(Op::Load(found));
+        self.emit(Op::Raise);
         Ok(())
     }
 
@@ -857,14 +892,11 @@ impl Compiler<'_, '_> {
                 0 => (block.at, block.at),
                 _ => (0, 0),
             };
+            // The next block may have something to say too.
             let guard = self.emit(Op::Guard(0));
             self.settings_values(at);
             self.emit(Op::Unguard);
-            let ok = self.emit(Op::Jump(0));
             self.patch(guard);
-            let failed = self.key("hostSettingFailed");
-            self.emit(Op::Host(failed));
-            self.patch(ok);
             self.emit(Op::Pop);
         }
         let ready = self.key("hostSettingReady");
