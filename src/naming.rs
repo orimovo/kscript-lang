@@ -569,7 +569,7 @@ fn money_literal_codes_match_the_precision_table() {
                 let code = String::from_utf8(vec![a, b, c]).unwrap();
                 assert_eq!(
                     crate::values::Val::literal(&format!("{code}1")).is_ok(),
-                    crate::syntax::CURRENCIES.contains(&code.as_str()),
+                    crate::syntax::money_literal(&format!("{code}1")),
                     "{code}"
                 );
             }

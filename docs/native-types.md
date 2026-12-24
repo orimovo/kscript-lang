@@ -13,6 +13,8 @@ let total = price * 3    // GBP59.97
 let timeout = 5m + 30s
 ```
 
+Every currency in use has its own decimals: `ISK500`, `TRY12.50`, `KWD1.250`. More decimals are `KS_MONEY_PRECISION`, and a code that is no currency is `KS_CURRENCY`. Gold `XAU`, silver `XAG` and `XDR` count whole units. ⚠️ A known code with a digit after it is money, so a variable cannot be called `ALL1` or `TOP10`.
+
 Money prints in its literal form, so `echo price` prints `GBP19.99` and a negative amount prints `-GBP19.99`. The printed text is valid source and converts back to the same value. A float prints with a decimal point, so `GBP12.amount` prints `12.0`.
 
 A duration needs a unit. `let d: duration = 5` is a `KS_TYPE` error. Write `5s`. One rule decides which declared types accept text: text converts only to a type whose literal is written as text. That covers `string`, `handle`, `email`, `uuid`, `filePath`, `money`, `duration` and the checked types below. So `let m: money = "GBP1.50"` and `let d: duration = "5m"` work, while `let x: int = "5"` is `KS_TYPE`. Malformed text reports the type's own code, such as `KS_HANDLE`.

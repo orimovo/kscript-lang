@@ -39,6 +39,7 @@ mod contract_completion;
 mod contracts;
 mod copy;
 mod cross_field;
+mod currencies;
 mod debug;
 mod declared_fields;
 mod default_tables;
