@@ -19,7 +19,7 @@ A way round does not close a row (decided 24 December). When a library cannot do
 | [Language](language.md) | 129 | 72 | 44 | 11 | 2 | 12 |
 | [Types and values](types-values.md) | 122 | 73 | 35 | 13 | 1 | 11 |
 | [Text and lists](text-collections.md) | 109 | 77 | 23 | 9 | 0 | 5 |
-| [Graphs and maths](graphs-math.md) | 70 | 32 | 26 | 12 | 0 | 6 |
+| [Graphs and maths](graphs-math.md) | 70 | 54 | 9 | 7 | 0 | 2 |
 | [Terminal, files and network](terminal-io-net.md) | 76 | 33 | 34 | 9 | 0 | 8 |
 | [Web server and pages](http-web.md) | 134 | 51 | 70 | 13 | 0 | 24 |
 | [Components and styles](components-style.md) | 86 | 37 | 27 | 21 | 1 | 5 |
@@ -29,10 +29,10 @@ A way round does not close a row (decided 24 December). When a library cannot do
 | [Mail, AI and MCP](mail-ai-mcp.md) | 56 | 20 | 30 | 5 | 1 | 8 |
 | [Documents](documents.md) | 81 | 30 | 43 | 7 | 1 | 7 |
 | [Desktop](desktop.md) | 74 | 0 | 43 | 31 | 0 | 25 |
-| [Tests, debugging and errors](devtools.md) | 150 | 54 | 62 | 33 | 1 | 15 |
+| [Tests, debugging and errors](devtools.md) | 150 | 55 | 62 | 32 | 1 | 14 |
 | [Commands and projects](cli-projects.md) | 198 | 68 | 93 | 36 | 1 | 41 |
 | [Found at the end](critic.md) | 23 | 9 | 6 | 8 | 0 | 3 |
-| **Total** | **1627** | **701** | **685** | **233** | **8** | **214** |
+| **Total** | **1627** | **724** | **668** | **227** | **8** | **209** |
 
 Rows for saving, filtering and joining records, dates, numbers and money, desktop windows, component looks, defaults in typed literals, files, questions in a terminal, CSV and YAML, sorting and counting records, queues, Markdown, and tests and second programs of a project already include what merged on 24 December, after 0.16.0. They need the next release of the compiler and of the libraries.
 

@@ -256,7 +256,7 @@ fn installed_libraries_pin_both_files_and_reject_unreviewed_edits() {
         assert!(graph[key].is_string());
         assert_eq!(lock["packages"]["kscript/graph"][key], graph[key]);
     }
-    fs::write(p.0.join("main.kscript"), "import 'kscript/graph' as g\nlet roads: g.Graph = g.docblock('a--b')\necho g.path(roads, 'a', 'b')?.steps").unwrap();
+    fs::write(p.0.join("main.kscript"), "import 'kscript/graph' as g\nlet roads = g.docblock('a--b')\necho g.path(roads, 'a', 'b')?.steps").unwrap();
     assert_eq!(p.invoke(&["run", "main.kscript"], true)["output"], "1");
     for file in ["src/index.kscript", "kscript.json"] {
         let path = p.0.join("libraries/kscript-graph").join(file);
