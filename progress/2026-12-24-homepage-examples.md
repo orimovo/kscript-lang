@@ -9,8 +9,8 @@
 | --- | --- |
 | `name->title()` | `first()->upper()` and `slice(1)` |
 | `owner` from `owner.login` in a `json` mapping | `stars.kscript` shows the name and the stars |
-| `client.get` for GitHub | A `User-Agent` header of its own. Library branch `feat/homepage-needs` adds one to every request |
+| `client.get` for GitHub | A `User-Agent` header of its own. kscript-libraries 161 adds one to every request, so the example loses its header line with the next catalogue |
 | Windows on Windows and Linux | The page says that they work on macOS |
 
-- The examples need a catalogue with `kscript/terminal` and `kscript/math`. `catalog/476.1` has neither, so `test_site_samples.py` fails until `catalogue.json` is raised. It passes with `catalog/542.1`.
+- The examples need `kscript/terminal` and `kscript/math`, which `catalog/542.1` has.
 - Checked: all examples with `catalog/542.1`, `stars.kscript` once against GitHub, and the page beside the live one at 1440 and 390 pixels.

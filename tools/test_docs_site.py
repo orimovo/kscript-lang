@@ -1,6 +1,6 @@
 """Site builder checks. The full build needs a CLI with the docs feature and a
 catalogue that contains kscript/docs."""
-from html import unescape
+from html import escape, unescape
 import json
 import os
 from pathlib import Path
@@ -146,7 +146,8 @@ class NativeRendering(unittest.TestCase):
             page = "/docs/" + url
             self.assertIn(page, files)
             if anchor:
-                self.assertIn(f'id="{anchor}"', files[page].decode())
+                # A type with parameters has < and > in its name.
+                self.assertIn(f'id="{escape(anchor)}"', files[page].decode())
         # Libraries and the language reference are part of the same build.
         self.assertIn("/docs/lib/", files)
         self.assertIn("/docs/reference/", files)
