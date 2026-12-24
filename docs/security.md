@@ -228,7 +228,7 @@ A [bundle](packages.md#decision-one-import-for-several-libraries) offers other l
 | --- | --- |
 | A bundle that brings a permission | Permissions are read from the application's own `kscript.json`, on the library that uses them. A bundle has none to pass on, and `lib add` writes none |
 | A library that reaches `kscript/http` through a bundle to answer requests | The library is the caller, as with a direct import: `KS_GRANT` without its own `listen` |
-| `acme/site` that offers its own library as `html` | Allowed, and shown: `lib add`, `lib why`, hover, completion, `tree --why` and the lock's `exports` name the identity. `kscript/` names come only from the catalogue |
+| `acme/site` that offers its own library as `html` | Allowed, and shown: `lib why`, hover, completion, `tree --why` and the lock's `exports` name the identity. `kscript/` names come only from the catalogue |
 | A bundle that offers a file or a package the application did not choose | Only packages the bundle declares as shared, at the path and pin the application wrote |
 | A bundle update that changes what a word means | The lock holds each member's identity and the digest of its files. A word that two libraries offer is an error |
 | A member that hides a name of the file | The alias is reserved, and a bare member name is never a value |

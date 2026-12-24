@@ -472,4 +472,4 @@ Next owner: the repository owner decides whether agents may merge with `--admin`
 | --- |
 | Denied and stale grants after `lib remove`, a library that imports a bundle, two bundles, a bundle beside a direct import, a tampered member with `--locked` |
 | Names that could be read as a member and are not one, and the other way round: comments, strings, fences, `@see`, route literals |
-| A bundle outside `kscript/` that maps `html` to its own library, in `lib add`, hover, `tree --why` and the lock |
+| A bundle outside `kscript/` that maps `html` to its own library, in `lib why`, hover, `tree --why` and the lock |

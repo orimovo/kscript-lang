@@ -486,7 +486,7 @@ For example, put `export enum Status { open, paid }` and `export const defaultSt
 
 Each part has its own parser and shares the package namespace. Consumers import one package and use its public names, such as `orders.Status.paid`. Mark each public declaration with `export`. Keep internal declarations private. The manifest lists direct children of `src` in order. Duplicate paths, traversal, extra entry points and statements in a declaration file fail during checking. The catalogue, installed source pin and application lock cover every listed part. Older packages with just one source file keep their original hashes.
 
-A library can declare `"kscript/sql": {"shared": true}` under `dependencies`. The application chooses that dependency once, by path and pin, and determines its environment labels. `kscript lib add` installs the shared dependencies of a catalogue package. For a local package install them first. A missing or omitted shared library causes resolution to fail. Libraries cannot choose a path outside their package using this feature.
+A library can declare `"kscript/sql": {"shared": true}` under `dependencies`. The application chooses that dependency once, by path and pin, and determines its environment labels. `kscript lib add` installs the shared dependencies of a catalogue package. Declare a local package that shares others by its `path` in `kscript.json`, with the packages it shares, and run `kscript lib get`. A missing or omitted shared library causes resolution to fail. Libraries cannot choose a path outside their package using this feature.
 
 See the [notebook](https://github.com/orimovo/kscript-libraries/tree/main/examples/notebook) for the typed web, SQL, ORM and authentication APIs. Read the [service grant](security.md#optional-service-processes) before allowing libraries to call native services.
 
@@ -609,9 +609,9 @@ The page in `tests/website.py` of kscript-libraries, KScript with this change, m
 
 | Measure | One import | Direct imports |
 | --- | ---: | ---: |
-| `check --locked` | 26.5 ms | 25.9 ms |
-| Peak memory of `check` | 9,856 KiB | 9,872 KiB |
-| Standalone file | 1,551,680 bytes | 1,551,680 bytes |
-| Resident memory while serving | 3,280 KiB | 3,296 KiB |
+| `check --locked` | 22.9 ms | 22.9 ms |
+| Peak memory of `check` | 9,696 KiB | 9,808 KiB |
+| Standalone file | 1,589,344 bytes | 1,589,344 bytes |
+| Resident memory while serving | 3,296 KiB | 3,296 KiB |
 
 Rules and refusals: [tests/library_bundles.rs](../tests/library_bundles.rs), on the VM and in standalone builds. Security review: [the guard](security.md#members-of-a-bundle).
