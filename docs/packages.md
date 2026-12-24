@@ -393,6 +393,7 @@ export fn command(words: list<string>): map {
 | The project's own program | Is checked and locked as usual, and does not run |
 | Rights | None without a flag: `--service`, `--connect`, `--read`, `--read-env`, `--exec`. Also `--deadline` and `--memory`. Every word after `--` goes to the library |
 | Time | One call may take as long as the run, 15 minutes or `--deadline` |
+| Labels | None. `kscript lib add` keeps it an ordinary library, because programs import it too |
 | Production | Refused when `KSCRIPT_ENV` is `prod`. The production CLI has no such commands |
 
 `kscript help` lists them. A library in the project's own folder needs no pin for this. Tests: [project_blocks.rs](../tests/project_blocks.rs).

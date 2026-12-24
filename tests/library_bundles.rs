@@ -1050,6 +1050,20 @@ mod commands {
         assert_eq!(app.declared(), [PAGE, WIRE]);
     }
 
+    // Its command runs in the project, but programs import the library too.
+    #[cfg(feature = "host")]
+    #[test]
+    fn a_library_with_a_command_for_the_project_is_no_developer_tool() {
+        let source = "export fn one(): int => 1\n\
+             export fn command(words: list<string>): map => {text: \"\"}";
+        let package = library(WIRE, "1.0.0", source, &[]).program("wire", "command");
+        let app = App::new(Catalogue::new().add(package));
+        app.ok(&["lib", "add", WIRE]);
+        assert!(app.manifest()["dependencies"][WIRE].get("labels").is_none());
+        app.0
+            .prints("import \"kscript/wire\" as wire\necho wire.one()", "1");
+    }
+
     #[test]
     fn a_package_the_project_has_is_kept_with_its_permissions() {
         let app = App::new(Catalogue::new().add(library(
