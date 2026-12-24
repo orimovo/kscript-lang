@@ -131,6 +131,15 @@ Give the application this `kscript.json`. A library cannot add permissions to it
 
 The list takes `read`, `write`, `edit`, `ask`, `connect`, `listen`, `exec` and `service` ([what each permits](security.md#third-party-host-operations)). A package that asks questions with `kscript/terminal` needs `ask`.
 
+A `kscript/` package never takes that list. What it may do through a reviewed adapter stands beside its path, and your own packages can have the same.
+
+| Beside `"path"` | The package may |
+| --- | --- |
+| `"service": true` | Call the [service provider](security.md#optional-service-processes) |
+| `"listen": true` | Take requests and answer them |
+| `"write": true` | [Keep files](security.md#files-from-outside) that a visitor or another server sent, below `--write` |
+| `"edit": true` | The same over a file that is there, below `--edit` |
+
 The same list delegates the [clock and named environment variables](security.md#clock-and-environment), as in `"host":["clock","env:API_KEY"]`. Adding a name needs `kscript lock` again. Run with `--read-env API_KEY`.
 
 Import it in `main.kscript`.
