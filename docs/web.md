@@ -18,13 +18,13 @@ kscript serve --locked
 
 Save this as `main.kscript` and open `http://127.0.0.1:8000/`.
 
-````
+````kscript service
 import "kscript/routes" as routes
 import "kscript/view" as view
 
 view Hello(name: string) {
     ```html
-<p>Hello {name}</p>
+    <p>Hello {name}</p>
     ```
 }
 
@@ -41,16 +41,16 @@ A handler that returns `view.Html` answers 200 as `text/html`. `?name=Ada` fills
 
 A view name starts with a capital letter. You can check a view on its own, without a server.
 
-````
+````kscript service
 import "kscript/html" as html
 import "kscript/view" as view
 
 view Books(titles: list<string>, note: string? = null) {
     ```html
-<h1 title={note}>Books</h1>
-<k:if (titles.length == 0)><p>No books yet.</p><k:else />
-<ul><k:for title in titles><li>{title}</li></k:for></ul>
-</k:if>
+    <h1 title={note}>Books</h1>
+    <k:if (titles.length == 0)><p>No books yet.</p><k:else />
+    <ul><k:for title in titles><li>{title}</li></k:for></ul>
+    </k:if>
     ```
 }
 
@@ -74,22 +74,22 @@ The full rules are in [typed views](language.md#typed-views).
 
 A layout is a view with a `content: view.Html` parameter. `<k:layout>` goes first in the fence, and the rest becomes `content`. `<k:page>` writes the doctype, `<head>` and `<body>` from a typed value.
 
-````
+````kscript service
 import "kscript/html" as html
 import "kscript/view" as view
 
 view Site(title: string, content: view.Html) {
     ```html
-<k:page view.Page(title: title, lang: "en", styles: ["/static/app.css"])>
-  <body><main><h1>{title}</h1>{content}</main></body>
-</k:page>
+    <k:page view.Page(title: title, lang: "en", styles: ["/static/app.css"])>
+      <body><main><h1>{title}</h1>{content}</main></body>
+    </k:page>
     ```
 }
 
 view About() {
     ```html
-<k:layout Site(title: "About") />
-<p>A small site.</p>
+    <k:layout Site(title: "About") />
+    <p>A small site.</p>
     ```
 }
 
@@ -118,7 +118,7 @@ import "kscript/view" as view
 
 view Bad(name: string) {
     ```html
-<button onclick="{name}">Go</button>
+    <button onclick="{name}">Go</button>
     ```
 }
 ````
@@ -127,7 +127,7 @@ view Bad(name: string) {
 
 A form posts to a route. A handler parameter typed as a struct receives the checked fields.
 
-````
+````kscript service
 import "kscript/routes" as routes
 import "kscript/view" as view
 
@@ -135,10 +135,10 @@ struct NewBook { title: string }
 
 view Form() {
     ```html
-<form method="post" action="/books">
-  <label>Title <input name="title" required></label>
-  <button>Add</button>
-</form>
+    <form method="post" action="/books">
+      <label>Title <input name="title" required></label>
+      <button>Add</button>
+    </form>
     ```
 }
 
@@ -165,7 +165,7 @@ For forms that update one part of a page, see [components](components.md).
 
 `http.serveFile` sends files below `/static/` from the folder you grant with `--public`. Call it before the routes.
 
-```
+```kscript service
 import "kscript/http" as http
 import "kscript/routes" as routes
 

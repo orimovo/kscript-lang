@@ -153,9 +153,9 @@ Mark a field, or a whole type, to keep it out of output:
 ```kscript
 type Token with [string] { hidden: true }
 interface User {
-  name: string
-  password: hidden string
-  token: Token
+    name: string
+    password: hidden string
+    token: Token
 }
 let user: User = {name: 'ann', password: 'pw', token: 'tk'}
 

@@ -16,7 +16,7 @@ In `kscript.json`, add `"service": true` to the `kscript/client` and `kscript/ai
 
 ## Try it offline
 
-```
+```kscript service
 import "kscript/ai" as ai
 
 let turns = [
@@ -40,9 +40,9 @@ The fake checks the conversation the same way a real request does, and makes no 
 
 This uses [Ollama](https://ollama.com) on your own computer. Change `my-model` to a model you have. Replace the `let reply = ai.fake(...)` line and the lines after it.
 
-```
-let reply = ai.chat("http://127.0.0.1:11434/api/chat", "my-model", turns, ai.Adapter.ollama, limit: 128)
-if reply.ok { echo reply.text } else { echo "Failed: {reply.code}" }
+```kscript more
+let answer = ai.chat("http://127.0.0.1:11434/api/chat", "my-model", turns, ai.Adapter.ollama, limit: 128)
+if answer.ok { echo answer.text } else { echo "Failed: {answer.code}" }
 ```
 
 A real request needs the `kscript-services` provider (see [queues](queues.md#set-up) for how to get it). Beside it, list the exact server origin in `kscript-services.json`.
@@ -60,11 +60,11 @@ kscript run main.kscript --service /srv/app/bin/kscript-services --locked
 
 The default adapter, `ai.Adapter.completions`, speaks the common chat completions format. Pass your key as `token:`. It is sent as a Bearer header. Replace the `ai.fake` line with the lines below. Add the service's HTTPS origin to the provider configuration.
 
-```
+```kscript more
 import "kscript/io" as io
 
 let key = io.readText("model.key")->trim()
-let reply = ai.chat("https://api.example.org/v1/chat/completions", "my-model", turns, token: key)
+let hosted = ai.chat("https://api.example.org/v1/chat/completions", "my-model", turns, token: key)
 ```
 
 Add `kscript/io` with `kscript lib add kscript/io`, and pass `--read` with the folder that holds the key. Never put a key in your source.
@@ -73,7 +73,7 @@ Add `kscript/io` with `kscript lib add kscript/io`, and pass `--read` with the f
 
 Append each answer before the next question.
 
-```
+```kscript more
 var history = [ai.message(ai.Role.user, "Name a planet.")]
 let first = ai.fake(history, "Mars.")
 history->push(ai.message(ai.Role.assistant, first.text))

@@ -6,7 +6,7 @@
 
 Save this as `price.test.kscript` in your project.
 
-```
+```kscript test
 fn double(n: int): int => n * 2
 
 fn testDouble() {
@@ -36,7 +36,7 @@ A case passes when it returns. It fails on a failed assertion or any uncaught fa
 
 Import the file under test with a relative path.
 
-```
+```kscript fragment
 import "./price.kscript" as price
 
 fn testAnnual() {
@@ -112,7 +112,7 @@ fn testMorning() {
 
 An `@example` block above a declaration runs as a test. The file is imported for you under its own name. If the file is `double.kscript`:
 
-```
+```kscript test
 @example {
     assert(double.double(2) == 4)
 }

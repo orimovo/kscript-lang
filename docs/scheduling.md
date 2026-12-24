@@ -8,7 +8,7 @@ Scheduling builds on [queues](queues.md). Set up the packages and `kscript-servi
 
 `->schedule` on a job queues it at most once per interval.
 
-```
+```kscript service
 import "kscript/job" as job
 import "kscript/queue" as queue
 import "kscript/worker" as worker
@@ -45,7 +45,7 @@ KScript does not stay running to do this. Start the script often with your syste
 
 To avoid an external timer, use `queue.runSchedule`. It checks again and again in one process.
 
-```
+```kscript service
 import "kscript/queue" as queue
 
 let count = queue.runSchedule("reports", "summary", "generate-summary", everySeconds: 3600)

@@ -21,7 +21,7 @@ component Counter {
     action add(by: int) => {count: count + by}
 
     ```html
-<form on:submit={add}><input name="by" value="1"><button>Count: {count}</button></form>
+    <form on:submit={add}><input name="by" value="1"><button>Count: {count}</button></form>
     ```
 }
 
@@ -59,10 +59,10 @@ component Rename {
     action clear() => {title: "Untitled"}
 
     ```html
-<form on:submit={rename}>
-  <label>{caption()} <input bind={title} value="{title}"></label><button>Save</button>
-</form>
-<button on:click={clear}>Clear</button>
+    <form on:submit={rename}>
+      <label>{caption()} <input bind={title} value="{title}"></label><button>Save</button>
+    </form>
+    <button on:click={clear}>Clear</button>
     ```
 }
 ````
@@ -115,7 +115,7 @@ kscript make app tracker --issues
 
 Actions are plain functions. Call `apply` and assert on the result.
 
-````
+````kscript test
 import "kscript/component" as component
 import "kscript/html" as html
 import "kscript/http" as http
@@ -130,7 +130,7 @@ component Counter {
     action add(by: int) => {count: count + by}
 
     ```html
-<button>{count}</button>
+    <button>{count}</button>
     ```
 }
 

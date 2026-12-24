@@ -19,7 +19,7 @@ In `kscript.json`, add `"service": true` to the `kscript/client` and `kscript/ma
 
 This records a message and sends nothing.
 
-```
+```kscript service
 import "kscript/mail" as mail
 
 let note = mail.compose("hello@example.test", "jo@example.test", "Welcome", "Hi Jo")
@@ -39,7 +39,7 @@ It prints `true`. `compose` takes the sender, recipient, subject and plain text 
 
 A `mail` block holds the templates. Fields fill the `{field}` places. Use single quotes so KScript leaves the braces alone.
 
-```
+```kscript service
 import "kscript/mail" as mail
 
 mail Welcome(from: "hello@books.test", subject: 'Welcome, {name}', text: 'Hi {name}, thanks for joining.', html: '<p>Hi {name}</p>') {
@@ -57,7 +57,7 @@ A `to` field of type `email` is required. A wrong type or unknown field is a com
 
 The API key stays in a file or other protected setting, never in your source. Add `kscript lib add kscript/io` to read one.
 
-```
+```kscript service
 import "kscript/io" as io
 import "kscript/mail" as mail
 
@@ -88,7 +88,7 @@ Queue the finished message as text, then let a worker script read the key and se
 
 The web app or script that creates the mail runs this.
 
-```
+```kscript service
 import "kscript/mail" as mail
 import "kscript/queue" as queue
 
@@ -98,7 +98,7 @@ queue.enqueue("outbox", note->payload(), key: "welcome-ann")
 
 The worker runs this. It has the key; the queued text does not.
 
-```
+```kscript service
 import "kscript/io" as io
 import "kscript/mail" as mail
 import "kscript/queue" as queue
@@ -119,7 +119,14 @@ A typed [job](queues.md#a-first-job) handler cannot read a key file or an enviro
 
 ### Test it
 
-```
+```kscript test
+import "kscript/mail" as mail
+
+mail Welcome(from: "hello@books.test", subject: 'Welcome, {name}', text: 'Hi {name}') {
+    to: email,
+    name: string
+}
+
 let outbox = Welcome->capture(mail.fake(), to: "bo@books.test", name: "Bo", queued: true)
 assert(outbox->hasSent("bo@books.test"))
 assert(outbox.queued.length == 1)

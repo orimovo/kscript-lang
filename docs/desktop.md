@@ -17,7 +17,7 @@ Use it in a trusted program on your own desktop. Do not use it in a web worker.
 
 Save this as `main.kscript`.
 
-```
+```kscript service
 import "kscript/desktop" as desktop
 
 let answer = desktop.confirm("Notes", "Save this draft?")
@@ -75,7 +75,7 @@ kscript build main.kscript --out notes --locked
 
 `alert` has a single button. Both functions take a title, a message and an optional `seconds`.
 
-```
+```kscript service
 import "kscript/desktop" as desktop
 
 let shown = desktop.alert("Backup", "The copy has finished.\nYou can unplug the drive.", seconds: 3)
@@ -96,7 +96,7 @@ The script waits for the dialog. Both functions return an `Answer`. Act only on 
 | `unavailable` | No usable display or dialog program, or the system is not Linux |
 | `protocol` | The provider sent an unexpected reply |
 
-```
+```kscript service
 import "kscript/desktop" as desktop
 
 fn mayDelete(name: string): bool {

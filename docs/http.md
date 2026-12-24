@@ -14,7 +14,7 @@ kscript serve --locked
 
 Or write `main.kscript` yourself.
 
-```
+```kscript service
 import "kscript/routes" as routes
 
 fn ping(): string => "pong"
@@ -28,7 +28,7 @@ Open `http://127.0.0.1:8000/ping`. Use `--port 0` for any free port. `GET` also 
 
 ## Methods, paths and inputs
 
-```
+```kscript service
 import "kscript/http" as http
 import "kscript/routes" as routes
 
@@ -75,7 +75,7 @@ A final `:name*` segment takes the rest of the path. You can also type a path: `
 
 Build a `web.Response` with `routes.text`, `routes.html` or `routes.json`. `json` takes encoded text.
 
-```
+```kscript service
 import "kscript/routes" as routes
 import "kscript/web" as web
 
@@ -107,7 +107,7 @@ For a redirect to another site, use `routes.external("https://...")`. List that 
 
 A guard is a function that returns `bool`. It runs only when its route matches. It can take path values, the request or the signed-in user.
 
-```
+```kscript service
 import "kscript/http" as http
 import "kscript/routes" as routes
 

@@ -37,7 +37,7 @@ kscript run main.kscript --service /srv/books/bin/kscript-services --locked
 
 This program creates the table, saves a row and reads it back. It uses raw SQL for the insert so that the database picks the ID.
 
-```text
+```kscript service
 import "kscript/service" as service
 import "kscript/sql" as sql
 import "kscript/orm" as orm
@@ -79,7 +79,7 @@ A model only reads and writes its declared fields. The table may have more colum
 
 ## Create, update and delete
 
-```text
+```kscript service
 import "kscript/service" as service
 import "kscript/sql" as sql
 import "kscript/orm" as orm
@@ -123,7 +123,7 @@ Each write returns `ok`, `code` and `affected`. Check `ok` first. The codes you 
 
 ## Relations
 
-```text
+```kscript service
 import "kscript/service" as service
 import "kscript/sql" as sql
 import "kscript/orm" as orm
@@ -161,7 +161,7 @@ Add new migrations to the end of the list. Never edit or reorder one you have sh
 
 Use numbered parameters (`$1`, `$2`). Values travel apart from the SQL text. Never build SQL, a table name or a column name from user input.
 
-```text
+```kscript service
 import "kscript/service" as service
 import "kscript/sql" as sql
 
