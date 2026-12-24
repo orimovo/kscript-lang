@@ -9,7 +9,6 @@
 | --- | --- |
 | `name->title()` | `slice(0, 1)->upper()` and `slice(1)` |
 | `owner` from `owner.login` in a `json` mapping | `stars.kscript` shows the name and the stars |
-| `client.get` for GitHub | A `User-Agent` header of its own. kscript-libraries 161 adds one to every request, so the example loses its header line with the next catalogue |
 | An uncaught `Validation` that prints its `errors` | It prints one general message, so the page says that the error lists them |
 | A component that `kscript serve` runs by itself | `todos-page.kscript` keeps the list, and the page links to it |
 | A download of the window program | The page says to build it from source |
