@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::io::{self, BufRead, Read, Write};
 
 #[cfg(any(feature = "mcp", test))]
-const REQUEST_BYTES: usize = 64 * 1024;
+pub(crate) const REQUEST_BYTES: usize = 256 * 1024;
 
 pub(crate) fn from_json(value: Value) -> Result<Val, String> {
     fn decode(value: Value, depth: usize) -> Result<Val, String> {

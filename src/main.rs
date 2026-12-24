@@ -6,6 +6,8 @@ mod ahead;
 mod arm;
 #[cfg(feature = "host")]
 mod asking;
+#[cfg(feature = "mcp")]
+mod assistant;
 mod assign;
 mod backend;
 #[cfg(any(feature = "lsp", feature = "mcp", feature = "host"))]
@@ -1207,7 +1209,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         ));
     }
     if args.first().is_some_and(|s| s == "mcp") {
-        if args.len() != 1 {
+        if !cfg!(feature = "mcp") && args.len() != 1 {
             return Err(usage());
         }
         if !matches!(environment, "dev" | "local") {
@@ -1216,33 +1218,10 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
                 "MCP requires the dev or local environment.",
             ));
         }
-        modules::require_mcp(&tool_root()?)?;
         #[cfg(feature = "mcp")]
-        {
-            use values::Val;
-            let handler = embedded::Handler::compile(
-                catalogue::Catalogue::load()?.package("kscript/mcp")?.1,
-                "reply",
-            )
-            .map_err(|code| failure(&code))?;
-            let catalog = Val::Str(catalog().to_string().into());
-            let version = Val::Str(env!("CARGO_PKG_VERSION").into());
-            stdio::serve(
-                std::io::stdin().lock(),
-                std::io::stdout().lock(),
-                |request| {
-                    let invalid = request.is_none();
-                    handler.call(vec![
-                        request.unwrap_or(Val::Null),
-                        Val::Bool(invalid),
-                        catalog.clone(),
-                        version.clone(),
-                    ])
-                },
-            )
-            .map_err(|_| failure("KS_MCP_IO"))?;
-            return Ok(ExitCode::SUCCESS);
-        }
+        return assistant::run(&args[1..]);
+        #[cfg(not(feature = "mcp"))]
+        modules::require_mcp(&tool_root()?)?;
         #[cfg(not(feature = "mcp"))]
         return Err(diagnostic(
             "KS_MCP_UNAVAILABLE",

@@ -86,6 +86,7 @@ mod managed_run;
 mod match_coverage;
 mod mathlib;
 mod mcp;
+mod mcp_http;
 mod memory;
 mod methods;
 mod model_binding;

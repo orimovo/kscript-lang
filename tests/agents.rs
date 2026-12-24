@@ -161,6 +161,96 @@ mod developer {
         assert_eq!(cli(&p.0, &["run", "example.kscript"], 0)["output"], "JOAN");
     }
 
+    const SERVERS: &str = ".mcp.json";
+    const SERVED: &str = r#"{"schemaVersion":1,"main":"start.kscript","devDependencies":{"kscript/mcp":{"version":"0.1.0"}}}"#;
+
+    #[test]
+    fn the_assistant_server_is_added_beside_others() {
+        let p = Project::new();
+        p.agents(&[], 0);
+        assert!(!p.0.join(SERVERS).exists());
+        p.write("kscript.json", SERVED);
+        let entry = json!({"command":"kscript","args":["mcp","--env","local"]});
+        let servers = || -> Value { serde_json::from_str(&p.read(SERVERS)).unwrap() };
+
+        let stale = p.agents(&["--check"], 1);
+        assert_eq!(stale["files"], json!([SERVERS, "AGENTS.md"]));
+        assert!(!p.0.join(SERVERS).exists());
+        p.agents(&[], 0);
+        assert_eq!(servers(), json!({"mcpServers":{"kscript":entry}}));
+        assert_eq!(p.agents(&["--check"], 0)["files"], json!([]));
+
+        for old in [
+            "{}",
+            "{\n  \"inputs\": []\n}\n",
+            r#"{"mcpServers":{}}"#,
+            r#"{"x":{"mcpServers":{"a":1}},"mcpServers":{"b \"} {":{"command":"x","args":["{"]}},"y":[1.50]}"#,
+            "{\r\n  \"mcpServers\": {\r\n    \"a\": {\"command\": \"x\"}\r\n  }\r\n}\r\n",
+        ] {
+            p.write(SERVERS, old);
+            assert_eq!(p.agents(&["--check"], 1)["files"], json!([SERVERS]));
+            assert_eq!(p.read(SERVERS), old);
+            p.agents(&[], 0);
+            let mut wanted: Value = serde_json::from_str(old).unwrap();
+            wanted["mcpServers"]["kscript"] = entry.clone();
+            assert_eq!(servers(), wanted);
+            // Only text was put in.
+            let kept = p.read(SERVERS).replace(char::is_whitespace, "");
+            let old = old.replace(char::is_whitespace, "");
+            assert!(kept.len() > old.len() && kept.ends_with(&old[old.len() - 1..]));
+            assert_eq!(p.agents(&["--check"], 0)["files"], json!([]));
+        }
+    }
+
+    #[test]
+    fn a_server_file_that_is_not_ours_to_change_stays() {
+        let p = Project::new();
+        p.write("kscript.json", SERVED);
+        p.agents(&[], 0);
+        for old in [
+            "not json",
+            "// a comment\n{}",
+            "[]",
+            r#"{"mcpServers":[]}"#,
+            r#"{"mcpServers":{"kscript":{"command":"other"}}}"#,
+            r#"{"mcpServers":{"docs":{"command":"/opt/bin/kscript","args":["mcp","--dir","a"]}}}"#,
+            r#"{"mcpServers":{"docs":{"command":"C:\\bin\\KScript.exe","args":["mcp"]}}}"#,
+            r#"{"mcpServers":{},"mcpServers":{"a":{}}}"#,
+        ] {
+            p.write(SERVERS, old);
+            assert_eq!(p.agents(&["--check"], 0)["files"], json!([]), "{old}");
+            p.agents(&[], 0);
+            assert_eq!(p.read(SERVERS), old);
+        }
+        #[cfg(unix)]
+        {
+            p.write("other.json", "{}");
+            fs::remove_file(p.0.join(SERVERS)).unwrap();
+            std::os::unix::fs::symlink("other.json", p.0.join(SERVERS)).unwrap();
+            assert_eq!(p.agents(&[], 0)["files"], json!([]));
+            assert_eq!(p.read("other.json"), "{}");
+        }
+    }
+
+    #[test]
+    fn a_new_project_has_the_assistant_server() {
+        let p = Project::new();
+        cli(&p.0, &["make", "project", "demo"], 0);
+        let demo = Project(p.0.join("demo"));
+        let servers: Value = serde_json::from_str(&demo.read(SERVERS)).unwrap();
+        assert_eq!(
+            servers["mcpServers"]["kscript"]["args"],
+            json!(["mcp", "--env", "local"])
+        );
+        let notes = demo.read("AGENTS.md");
+        assert!(notes.contains(SERVERS));
+        // The block is replaced by the full guide, not repeated.
+        demo.agents(&[], 0);
+        let begin = "<!-- kscript agents: begin -->";
+        assert_eq!(demo.read("AGENTS.md").matches(begin).count(), 1);
+        assert_eq!(demo.agents(&["--check"], 0)["files"], json!([]));
+    }
+
     #[test]
     fn offline_reference_matches_installed_metadata_and_templates() {
         let p = Project::new();

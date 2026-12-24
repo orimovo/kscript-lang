@@ -281,6 +281,19 @@ FILE             This program only
         "lsp" => {
             "kscript lsp [--workspace DIR] --env dev\n\nServe editor requests over stdio. Use --workspace to index checked scripts and their imports under DIR."
         }
+        #[cfg(feature = "mcp")]
+        "mcp" => {
+            r#"kscript mcp [--dir DIR] [--http [--port N]] --env local
+
+Serve assistants: search and read the docs, look names up, and check, format or run code.
+
+Options
+  --dir DIR   The project folder. Default: this folder
+  --http      Serve http://127.0.0.1:4181/mcp instead of standard input and
+              output. It prints the token that a client must send
+  --port N    Another port"#
+        }
+        #[cfg(not(feature = "mcp"))]
         "mcp" => {
             "kscript mcp --env local\n\nServe the language catalogue over standard input and output."
         }
