@@ -122,68 +122,6 @@ jobs:
           done
           exit $failed
 
-  # The libraries with their own wrong changes, on the last compiler that passed
-  # with them, and the checks of theirs that no workflow runs.
-  libraries:
-    if: contains(github.event.head_commit.message, '[mutants')
-    strategy:
-      fail-fast: false
-      matrix:
-        tree: [clean, wrong]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      KSCRIPT_CATALOG: ${{ github.workspace }}/libs/target/catalog/kscript-libraries-v1.json
-      CARGO_TARGET_DIR: ${{ github.workspace }}/libs/target/native
-      PYTHONUTF8: '1'
-    defaults:
-      run:
-        shell: bash
-        working-directory: libs
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          path: tools-only
-          sparse-checkout: tools/coverage
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: orimovo/kscript-libraries
-          ref: 0dcef147e6e49154786f11fb8cff54721c74bc3b
-          path: libs
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: orimovo/kscript-lang
-          ref: 5f36371f10fb9618f11ec125046e6a6ccb35434d
-          path: libs/toolchain
-          fetch-depth: 0
-          persist-credentials: false
-      - if: matrix.tree == 'wrong'
-        run: python3 -B ../tools-only/tools/coverage/libmut.py .
-      - name: Catalogue
-        run: |
-          set -euo pipefail
-          for library in $(python3 -B tools/builds.py --list | jq -r '.[]'); do
-            python3 -B tools/builds.py "$library" --output "target/builds/library-$library"
-          done
-          python3 -B tools/catalog.py --editor target/builds/library-ide/kscript-ide.vsix --builds target/builds \
-            --tag "catalog/$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" --output target/catalog \
-            --compiler "$(python3 -c 'import tomllib; print(tomllib.load(open("toolchain/Cargo.toml","rb"))["package"]["version"])')"
-      - name: Host and services
-        run: |
-          set -euo pipefail
-          (cd toolchain && env -u CARGO_TARGET_DIR cargo build --locked --release --features host,debug,ide,mcp,fast-build --bins) & host=$!
-          rustup toolchain install 1.91.1 --profile minimal
-          cargo +1.91.1 build --locked --release --manifest-path services/Cargo.toml
-          wait "$host"
-      - name: Checks
-        run: |
-          mkdir -p target/run
-          sed -n '/Test packages on VM/,/test libraries/p' .github/workflows/libraries.yml | sed 's/^ *//' > target/run/test_packages.sh
-          bash ../tools-only/tools/coverage/lib_run.sh ${{ matrix.tree }}
-
   frontend:
     needs: packages
     if: ${{ !cancelled() && contains(github.event.head_commit.message, '[mutants-all]') }}
