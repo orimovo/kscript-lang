@@ -1277,6 +1277,138 @@ mod protocol {
         (root, base)
     }
 
+    /// A page that takes everything from a bundle, in a checked workspace.
+    #[test]
+    fn members_of_a_bundle_navigate_and_complete_like_imports() {
+        use crate::support::Package;
+        let Some(client) = Client::editor() else {
+            return;
+        };
+        client.finish();
+        let (root, base) = block_workspace("bundle");
+        let library = |name: &str, source: &str, shared: &[&str]| {
+            let package = Package::new(name, "1.0.0").shared(shared);
+            let package = package.file("src/index.kscript", source);
+            package.write_to(&root.join("libraries").join(name.replace('/', "-")));
+        };
+        let html = "export interface Tag { name: string }\n/// Builds a tag.\nexport fn tag(name: string): Tag => {name: name}\nexport fn open(self: Tag): string => self.name";
+        let badge = "export interface Badge { title: string }\nexport fn block(title: string): Badge => {title: title}";
+        library("acme/html", html, &[]);
+        library("acme/badge", badge, &[]);
+        library("acme/unused", "export fn one(): int => 1", &[]);
+        let ids = "export type Small with [int] { max: 9 }";
+        library("acme/ids", ids, &[]);
+        let routes = include_str!("fixtures/route_literals.kscript");
+        library("acme/routes", routes, &[]);
+        library(
+            "acme/site",
+            "/// Escapes text.\nexport import \"acme/html\" as html\nexport import \"acme/badge\" as badge\nexport import \"acme/unused\" as unused\nexport import \"acme/absent\" as absent\nexport import \"acme/ids\" as ids\nexport import \"acme/routes\" as routes",
+            &[
+                "acme/html",
+                "acme/badge",
+                "acme/unused",
+                "acme/absent",
+                "acme/ids",
+                "acme/routes",
+            ],
+        );
+        let names = ["html", "badge", "unused", "ids", "routes", "site"];
+        let declared: serde_json::Map<_, _> = names
+            .iter()
+            .map(|n| {
+                (
+                    format!("acme/{n}"),
+                    json!({"path": format!("libraries/acme-{n}")}),
+                )
+            })
+            .collect();
+        let manifest = json!({"schemaVersion": 1, "dependencies": declared});
+        std::fs::write(root.join("kscript.json"), manifest.to_string()).unwrap();
+        let main = "import \"acme/site\" as web\nfn show(tag: web.html.Tag): string => tag->open()\necho show(web.html.tag(\"a\"))\nlet b = badge { title: \"x\" }\nfn one(): string => \"\"\necho routes(\"\", {}) { get(/n/:n<web.ids.Small>, one) }\n";
+        std::fs::write(root.join("main.kscript"), main).unwrap();
+        let source = format!("{base}/main.kscript");
+        let file = |name: &str| format!("{base}/libraries/acme-{name}/src/index.kscript");
+        let mut c = Client::launch_with(&mut cli(), Some(&root));
+        c.initialize();
+        assert_eq!(c.open(&source, main), json!([]));
+        // The member goes to its line in the bundle, and a name to its library.
+        for (line, character, uri, range) in [
+            (2, 16, file("site"), span(1, 29, 33)),
+            (1, 18, file("site"), span(1, 29, 33)),
+            (2, 21, file("html"), span(2, 10, 13)),
+            (1, 23, file("html"), span(0, 17, 20)),
+            (1, 46, file("html"), span(3, 10, 14)),
+            (3, 10, file("badge"), span(1, 10, 15)),
+            (5, 37, file("site"), span(5, 28, 31)),
+            (5, 41, file("ids"), span(0, 12, 17)),
+        ] {
+            assert_eq!(
+                c.request("textDocument/definition", point(&source, line, character)),
+                json!({"uri": uri, "range": range}),
+                "{line}:{character}"
+            );
+        }
+        let hover = c.request("textDocument/hover", point(&source, 2, 16));
+        let text = hover["contents"]["value"].as_str().unwrap();
+        assert!(text.contains("acme/html"), "{text}");
+        let renamed = c.request("textDocument/prepareRename", point(&source, 2, 16));
+        assert_eq!(renamed, Value::Null);
+        let refs = c.request("textDocument/references", point(&file("html"), 2, 11));
+        let called = json!({"uri": source, "range": span(2, 19, 22)});
+        assert!(refs.as_array().unwrap().contains(&called), "{refs}");
+        // A member the saved file does not name completes and checks at once.
+        let mut version = 1;
+        let mut write = |c: &mut Client, text: &str| {
+            version += 1;
+            c.send(json!({"method": "textDocument/didChange", "params": {
+                "textDocument": {"uri": source, "version": version},
+                "contentChanges": [{"text": text}]
+            }}));
+            c.read()["params"]["diagnostics"].clone()
+        };
+        write(&mut c, "import \"acme/site\" as web\necho web.unused.");
+        let labels = |reply: &Value| -> Vec<String> {
+            let items = reply["items"].as_array().unwrap().iter();
+            items
+                .map(|i| i["label"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let found = c.request("textDocument/completion", point(&source, 1, 16));
+        assert_eq!(labels(&found), ["one()"]);
+        write(&mut c, "import \"acme/site\" as web\necho web.");
+        let found = c.request("textDocument/completion", point(&source, 1, 9));
+        let all = ["html", "badge", "unused", "absent", "ids", "routes"];
+        assert_eq!(labels(&found), all);
+        assert_eq!(found["items"][0]["detail"], "acme/html 1.0.0");
+        let used = "import \"acme/site\" as web\necho web.unused.one()";
+        assert_eq!(write(&mut c, used), json!([]));
+        let wrong = "import \"acme/site\" as web\necho web.unsed.one()";
+        let issues = write(&mut c, wrong);
+        assert_eq!(issues[0]["code"], "KS_IMPORT");
+        assert_eq!(issues[0]["range"], span(1, 9, 14));
+        c.finish();
+        // A second program beside a locked one has the members as well.
+        let mut lock = cli();
+        lock.current_dir(&root);
+        let locked = lock.args(["lock", "main.kscript", "--env", "dev"]).output();
+        let locked = locked.unwrap();
+        assert!(locked.status.success(), "{locked:?}");
+        let other = format!("{base}/other.kscript");
+        let text = "import \"acme/site\" as web\necho web.html.tag(\"a\").name";
+        std::fs::write(root.join("other.kscript"), text).unwrap();
+        let mut c = Client::launch_with(&mut cli(), Some(&root));
+        c.initialize();
+        assert_eq!(c.open(&other, text), json!([]));
+        let place = json!({"uri": file("html"), "range": span(2, 10, 13)});
+        let found = c.request("textDocument/definition", point(&other, 1, 15));
+        assert_eq!(found, place);
+        let refs = c.request("textDocument/references", point(&file("html"), 2, 11));
+        let called = json!({"uri": other, "range": span(1, 14, 17)});
+        assert!(refs.as_array().unwrap().contains(&called), "{refs}");
+        c.finish();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn block_handler_references_resolve_without_entering_leaf_bodies() {
         use std::fs;

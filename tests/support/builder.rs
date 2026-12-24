@@ -26,8 +26,9 @@ pub struct Package {
     version: String,
     commands: Vec<(String, String)>,
     capabilities: Vec<String>,
-    shared: Vec<String>,
     files: Vec<(String, String)>,
+    shared: Vec<String>,
+    compiler: Option<String>,
 }
 
 impl Package {
@@ -37,8 +38,9 @@ impl Package {
             version: version.into(),
             commands: Vec::new(),
             capabilities: Vec::new(),
-            shared: Vec::new(),
             files: Vec::new(),
+            shared: Vec::new(),
+            compiler: None,
         }
     }
 
@@ -53,20 +55,25 @@ impl Package {
         self
     }
 
+    /// Declares a library that the application chooses.
+    pub fn shared(mut self, names: &[&str]) -> Self {
+        self.shared.extend(names.iter().map(|n| n.to_string()));
+        self
+    }
+
+    /// The range of compilers the package needs.
+    pub fn compiler(mut self, range: &str) -> Self {
+        self.compiler = Some(range.into());
+        self
+    }
+
     pub fn grants(mut self, capabilities: &[&str]) -> Self {
         self.capabilities = capabilities.iter().map(|c| c.to_string()).collect();
         self
     }
 
-    /// Uses the copy of a package the application installs.
-    pub fn shared(mut self, name: &str) -> Self {
-        self.shared.push(name.into());
-        self
-    }
-
     fn manifest(&self) -> Value {
-        let shared = self.shared.iter();
-        let shared: Map<_, _> = shared
+        let shared: Map<_, _> = (self.shared.iter())
             .map(|name| (name.clone(), json!({"shared": true})))
             .collect();
         let mut manifest = json!({
@@ -74,6 +81,9 @@ impl Package {
             "version": self.version, "exports": {".": "src/index.kscript"},
             "dependencies": shared, "capabilities": self.capabilities,
         });
+        if let Some(range) = &self.compiler {
+            manifest["kscript"] = range.clone().into();
+        }
         if !self.commands.is_empty() {
             manifest["commands"] = self.commands.iter().cloned().collect();
         }

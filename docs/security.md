@@ -220,6 +220,25 @@ A library cannot borrow these rights through a function value or block method th
 
 Before this rule, only the entry and listed routes files had these rights. An imported or `policies` file that was refused with `KS_GRANT` now runs with them.
 
+### Members of a bundle
+
+A [bundle](packages.md#decision-one-import-for-several-libraries) offers other libraries under one import. It moves names, never rights.
+
+| Attack | What stops it |
+| --- | --- |
+| A bundle that brings a permission | Permissions are read from the application's own `kscript.json`, on the library that uses them. A bundle has none to pass on, and `lib add` writes none |
+| A library that reaches `kscript/http` through a bundle to answer requests | The library is the caller, as with a direct import: `KS_GRANT` without its own `listen` |
+| `acme/site` that offers its own library as `html` | Allowed, and shown: `lib why`, hover, completion, `tree --why` and the lock's `exports` name the identity. `kscript/` names come only from the catalogue |
+| A bundle that offers a file or a package the application did not choose | Only packages the bundle declares as shared, at the path and pin the application wrote |
+| A bundle update that changes what a word means | The lock holds each member's identity and the digest of its files. A word that two libraries offer is an error |
+| A member that hides a name of the file | The alias is reserved, and a bare member name is never a value |
+| A member that takes the place of `bootstrap { }`, so that route files and their guards drop out | No member can have that name: `KS_REEXPORT` |
+| A changed member or bundle file | `KS_LOCK_DRIFT`. A pinned package is checked before it is read |
+| A right left behind | `lib remove` takes the declaration and its grants away together and prints them, also when the package itself is broken |
+| Many or circular bundles | The usual limits: depth 32, 256 modules, `KS_IMPORT_CYCLE` |
+
+To say what a new library needs, `lib add` compiles it alone, with nothing run and nothing written, and reads the compiler's own refusals. A refusal inside a library is shown at the line of your file that brought it in, with the JSON to add.
+
 ### Third-party host operations
 
 For a new non-`kscript/` package, the application can [delegate specific operations](packages.md#give-an-independently-authored-library-a-host-operation). Only direct local package entry files at the exact declared path qualify. The compiler rejects duplicate, unknown and library-supplied grants. The graph must have a matching lock, including the application's manifest, delegated operations and package bytes. A caller outside the application must have every delegation of its callee, including on extension methods and fenced blocks. Recheck source before renewing any lock.
