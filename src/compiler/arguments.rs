@@ -157,17 +157,19 @@ impl Compiler<'_, '_> {
         // The first argument can be a pattern, which decides the rest.
         let first = |cx: &mut Self, value: &Expr| -> Result<(Option<String>, Option<Given>)> {
             let kind = cx.operand(value, required(0))?;
-            if name == "replace"
-                && matches!(receiver(base), "string" | "any")
-                && cx.cx.underlying(&kind) == "regex"
-            {
-                return Ok((None, Some(cx.replace_pattern(&kind, args)?)));
-            }
-            if name == "replace"
-                && let Some(E::Fn(_)) = args.get(1).map(|with| &with.value.kind)
-            {
-                let text = "A function needs a pattern to call it for: /[a-z]+/";
-                return Err(err("KS_TYPE", span(value), text));
+            if name == "replace" && matches!(receiver(base), "string" | "any") {
+                let function = args
+                    .get(1)
+                    .filter(|with| matches!(with.value.kind, E::Fn(_)));
+                let given = cx.cx.underlying(&kind);
+                // What an `any` holds is found when it runs.
+                if given == "regex" || given == "any" && function.is_some() {
+                    return Ok((None, Some(cx.replace_pattern(&kind, args)?)));
+                }
+                if function.is_some() && !is_hidden(&kind) {
+                    let text = "A function needs a pattern to call it for: /[a-z]+/";
+                    return Err(err("KS_TYPE", span(value), text));
+                }
             }
             Ok((cx.first_argument(base, name, &kind, value)?, None))
         };

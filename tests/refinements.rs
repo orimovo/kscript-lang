@@ -660,7 +660,8 @@ fn escaped_punctuation_in_classes_is_literal_and_anchors_are_places() {
     Script::new(&format!("{money}echo tag(\"a\")")).parity(Err("KS_REFINEMENT"));
     // Each place is a place, so these can never match a whole text.
     for never in ["a^b", "a$b"] {
-        let never = format!("type A with [string] {{ pattern: /{never}/ }}\nfn f(v: string): A => v\n");
+        let never =
+            format!("type A with [string] {{ pattern: /{never}/ }}\nfn f(v: string): A => v\n");
         Script::new(&format!("{never}echo f(\"ab\")")).parity(Err("KS_REFINEMENT"));
     }
 }

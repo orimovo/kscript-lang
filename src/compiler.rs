@@ -627,7 +627,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
     if decl.fold != 0 && base != "string" {
         return Err(err("KS_REFINEMENT", at, "Mapping flags need a string base"));
     }
-    let pattern = match &decl.pattern {
+    let pattern = match decl.pattern.as_deref() {
         Some((text, flags, start, end)) if base == "string" => {
             // A quoted pattern with an escape has no place in the source for
             // each of its characters.
@@ -1015,9 +1015,9 @@ impl<'a> Context<'a> {
                 Some(Val::Str(member.as_str().into()))
             }
             _ => match patterns::pattern_text(e) {
-                Some(text) => Some(Val::literal(text).or_else(|_| {
+                Some(text) => Some(Val::literal(text).map_err(|_| {
                     let fault = patterns::compiled(text, e.start).err();
-                    Err(fault.unwrap_or_else(|| err("KS_REGEX", at, "Invalid pattern")))
+                    fault.unwrap_or_else(|| err("KS_REGEX", at, "Invalid pattern"))
                 })?),
                 None => None,
             },
@@ -3119,9 +3119,9 @@ impl Compiler<'_, '_> {
         if let Some(v) = value.and_then(|e| literal(e, self.blocks())) {
             v.and_then(|v| v.coerce(expected)).map_err(|code| {
                 let fault = value.filter(|_| code == "KS_REGEX");
-                fault
-                    .and_then(patterns::text_fault)
-                    .unwrap_or_else(|| err(&code, where_, "Value does not satisfy the declared type"))
+                fault.and_then(patterns::text_fault).unwrap_or_else(|| {
+                    err(&code, where_, "Value does not satisfy the declared type")
+                })
             })?;
         } else if !(actual == "any"
             || actual.contains('|')
@@ -4333,7 +4333,8 @@ impl Compiler<'_, '_> {
         Some(entry)
     }
     fn emit_constant(&mut self, index: usize) -> String {
-        if let Val::Native(crate::domain::Domain::Regex(re)) = &self.cx.constant_values[index].value {
+        if let Val::Native(crate::domain::Domain::Regex(re)) = &self.cx.constant_values[index].value
+        {
             // Never another pattern, so its groups are known.
             let re = re.clone();
             let text = self.key(&re.text());

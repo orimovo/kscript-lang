@@ -258,7 +258,11 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     }
     // regex.rs ships only with programs that use a pattern.
     let patterns = patterns(program);
-    let regex = if patterns { runtime_source(regex) } else { NO_REGEX };
+    let regex = if patterns {
+        runtime_source(regex)
+    } else {
+        NO_REGEX
+    };
     writeln!(source, "pub mod regex {{\n{regex}\n}}").unwrap();
     // The one module with unsafe code: the audited allocator, as it is, and
     // the terminal calls for a program that asks a person.

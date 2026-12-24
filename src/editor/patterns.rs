@@ -31,7 +31,7 @@ fn pattern_of<'a>(tokens: &[&'a str], name: &str) -> Option<&'a str> {
         bind @ ("let" | "const" | "for") => {
             let method = if bind == "for" { "findAll" } else { "find" };
             let ends = |t: &&str| matches!(*t, "let" | "const" | "var" | "for" | "fn" | ";" | "{");
-            let end = tokens[at..].iter().position(|t| ends(&t));
+            let end = tokens[at..].iter().position(ends);
             let end = end.unwrap_or(tokens.len() - at);
             let place = (at..at + end).find(|&at| call(at, &[method]).is_some())?;
             // What is read from the match is another value.

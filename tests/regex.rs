@@ -256,6 +256,8 @@ assert(out == "A  C" and seen == 3)
 var last = "a1"->find(/(?<x>\d)/)
 last = "b2"->find(/(?<y>\d)/)
 assert(last?.text == "2")
+fn any(v: any): any => v
+assert(any("a1")->replace(any(/\d/), fn(m) => "<{m.text}>") == "a<1>")
 let nested = "ab cd"->replace(/\w+/, fn(w) => w.text->replace(/^./, fn(c) => c.text->upper()))
 assert(nested == "Ab Cd")
 "##,
@@ -434,6 +436,16 @@ fn a_hidden_text_is_not_matched() {
         );
         let error = Script::new(&source).invoke("run", &[], 3);
         assert_eq!(error["code"], "KS_HIDDEN", "{source} {error}");
+    }
+    for (code, line) in [
+        ("KS_HIDDEN", "echo \"x\"->matches(p)"),
+        ("KS_HIDDEN", "echo p.pattern"),
+        ("KS_HIDDEN", "echo \"x\"->replace(any(p), fn(m) => \"y\")"),
+    ] {
+        let source =
+            format!("fn any(v: any): any => v\nfn f(p: hidden regex) {{ {line} }}\nf(/x/)");
+        let error = Script::new(&source).invoke("run", &[], 3);
+        assert_eq!(error["code"], code, "{source} {error}");
     }
     stops(
         "fn any(v: any): any => v\nfn f(token: hidden string) { echo any(token)->replace(/x/, fn(m) => \"y\") }\nf(\"x\")",

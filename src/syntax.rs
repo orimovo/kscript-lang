@@ -171,7 +171,7 @@ pub struct Refinement {
     /// fields, constructor or storage of its own.
     pub contract: Vec<ContractMethod>,
     /// `pattern: /…/i`, its flags and the literal's span.
-    pub pattern: Option<(String, String, usize, usize)>,
+    pub pattern: Option<Box<(String, String, usize, usize)>>,
     pub choices: Vec<Expr>,
     /// Member spans for a declaration a block lowered. Empty when parsed.
     pub spans: Vec<(usize, usize)>,
@@ -931,12 +931,7 @@ fn closing_slash(source: &str, start: usize) -> Result<usize> {
     if let Some(at) = class
         && source[at..].lines().next().is_some_and(|s| s.contains('/'))
     {
-        return Err(diagnostic_at(
-            "KS_REGEX",
-            "Close this [ with ]",
-            at,
-            at + 1,
-        ));
+        return Err(diagnostic_at("KS_REGEX", "Close this [ with ]", at, at + 1));
     }
     Err(diagnostic_at(
         "KS_SYNTAX",
@@ -3451,7 +3446,7 @@ impl<'a> Parser<'a> {
                     } else {
                         return Err(t.error("Write a pattern: /[a-z]+/"));
                     };
-                    pattern = Some((text, flags, t.start, t.end));
+                    pattern = Some(Box::new((text, flags, t.start, t.end)));
                 }
                 "trim" | "lower" | "upper" => {
                     let bit = match rule.text {

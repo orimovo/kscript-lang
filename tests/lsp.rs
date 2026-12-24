@@ -471,7 +471,12 @@ mod protocol {
         assert_eq!(data[2][2], "/(?<year>\\d+)/i".len());
         let items = c.request("textDocument/completion", point(uri, 3, 18));
         let items = items.get("items").unwrap_or(&items);
-        let labels: Vec<_> = items.as_array().unwrap().iter().map(|i| &i["label"]).collect();
+        let labels: Vec<_> = items
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| &i["label"])
+            .collect();
         assert_eq!(labels, ["year"]);
         c.send(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"range":span(3,18,22),"text":"yaer"}]}}));
         let found = &c.read()["params"]["diagnostics"][0];

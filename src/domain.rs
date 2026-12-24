@@ -12,7 +12,9 @@ use std::{
     rc::Rc,
 };
 
-pub const TYPES: &[&str] = &["ip", "cidr", "mac", "port", "semver", "hex", "slug", "regex"];
+pub const TYPES: &[&str] = &[
+    "ip", "cidr", "mac", "port", "semver", "hex", "slug", "regex",
+];
 pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("ip", "in", 1, "bool"),
     ("cidr", "contains", 1, "bool"),
@@ -342,7 +344,11 @@ pub fn methods() -> impl Iterator<Item = (&'static str, &'static str, usize, &'s
             ]
             .into_iter()
             // Only `toString`, which comes first, for what is no text to search.
-            .take(if matches!(kind, "port" | "regex") { 1 } else { 5 })
+            .take(if matches!(kind, "port" | "regex") {
+                1
+            } else {
+                5
+            })
             .map(move |(name, n, result)| (kind, name, n, result))
         }))
 }

@@ -291,7 +291,7 @@ impl Compiler<'_, '_> {
             return Err(err("KS_LABEL", at, "Expected a positional value"));
         }
         let element = self.first_argument("string", "find", kind, &pattern.value)?;
-        let element = element.unwrap_or_default();
+        let element = element.unwrap_or_else(|| format!("#{}", self.cx.match_rule("map")));
         if let E::Str(text) = &with.value.kind
             && let Some(shape) = self.cx.shape(kind)
             && let Some(code) = placeholder(text, shape)

@@ -782,10 +782,14 @@ impl Compiler<'_, '_> {
                 expr(E::Bool(r.one_of || !r.variants.is_empty())),
                 int(Some(r.fold.into())),
                 // With flags as `/pattern/flags`, so none is lost.
-                expr(r.pattern.as_ref().map_or(E::Null, |p| match p.flags.as_str() {
-                    "" => E::Str(p.pattern.clone()),
-                    _ => E::Str(p.text()),
-                })),
+                expr(
+                    r.pattern
+                        .as_ref()
+                        .map_or(E::Null, |p| match p.flags.as_str() {
+                            "" => E::Str(p.pattern.clone()),
+                            _ => E::Str(p.text()),
+                        }),
+                ),
             ];
             rule.extend(r.numbers.iter().map(|&n| int(Some(n))));
             rule.extend(

@@ -170,7 +170,8 @@ CASES = {
         "toBase64Url/0": "toBase64Url()", "toString/0": "toString()",
         "fromBase64Url/0": "toBase64Url()->fromBase64Url()",
         "fromBase64/0": "toBytes()->toBase64()->fromBase64()?.length",
-        "matches/1": "matches(/zz/)", "find/1": "find(/zz/)", "findAll/1": r"findAll(/\d+/)",
+        "matches/1": "matches(/zz/)", "find/1": "find(/zz/)?.start ?? -1",
+        "findAll/1": r"findAll(/\d+/)",
         "escapeRegex/0": "escapeRegex()", "split pattern": r"split(/\s*,\s*/)",
         "replace pattern": r'replace(/\d+/, "345")',
         "replace function": r'replace(/\d+/, fn(m) => "{m.start}")',
@@ -193,8 +194,10 @@ CASES = {
                            "for i in 0..n { let w: Word = s\nt += 1 }", "t"),
     # An engine that goes back never finishes these.
     **{f"string.pattern {name}": once('let s = "a"->repeat(n * 10)', f"s->{call}") for name, call in {
-        "nested": "matches(/^(a+)+$b/)", "empty": "matches(/(a*)*b/)", "choice": "find(/(a|aa)+$b/)",
-        "lazy": "find(/(.*?a){9}b/)", "far": "slice(0, n)->findAll(/a(?:.*b)?/)",
+        "nested": "matches(/^(a+)+$b/)", "empty": "matches(/(a*)*b/)",
+        "choice": "find(/(a|aa)+$b/)?.start ?? -1",
+        "lazy": "find(/(.*?a){9}b/)?.start ?? -1",
+        "far": "slice(0, n)->findAll(/a(?:.*b)?/)",
     }.items()},
     "string.randomPick/1": once(INTS + '\nlet g = "ab"->repeat(16)->randomGenerator()',
                                 "g->randomPick(xs)"),
