@@ -2368,7 +2368,9 @@ fn compile_with_root(
     cx.check_parallel()?;
     cx.check_keyed_calls()?;
     #[cfg(feature = "host")]
-    cx.check_deferred_grants(&sources)?;
+    let asking = cx.check_asking(&sources)?;
+    #[cfg(feature = "host")]
+    cx.check_deferred_grants(&sources, &asking)?;
     #[cfg(feature = "host")]
     cx.check_computed(&sources)?;
     // Instances may be interned while function bodies compile.
@@ -5063,6 +5065,16 @@ impl Compiler<'_, '_> {
                     "hostRedisRead" => (1, "string"),
                     "hostProcess" | "hostService" | "hostServiceRead" => (1, "map"),
                     "hostWrite" => (2, "bool"),
+                    "hostStat" => (1, "map?"),
+                    "hostList" => (2, "map"),
+                    "hostCreateFolder" => (1, "bool"),
+                    "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => {
+                        (2, "bool")
+                    }
+                    "hostAsk" => (1, "string?"),
+                    "hostAskHidden" => (1, "hidden string?"),
+                    "hostTerminal" => (0, "map"),
+                    "hostPrintError" => (1, "bool"),
                     "hostSend" => (1, "bool"),
                     "hostSocket" => (1, "map"),
                     _ => return Err(err("KS_CALL", span(target), "Unknown host interface")),

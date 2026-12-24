@@ -296,6 +296,7 @@ impl Lifecycle {
     }
     pub(crate) fn execute<T>(&self, run: impl FnOnce() -> Result<T>) -> Result<T> {
         ctrlc::set_handler(|| STOP.store(true, Ordering::Relaxed)).map_err(|_| failed())?;
+        crate::asking::until(Self::stopped);
         let mut ids = vec![];
         let docker = |args: &[String], input: Option<String>, until| {
             let path = self.docker.as_ref().ok_or_else(grant)?;

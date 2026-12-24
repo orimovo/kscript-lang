@@ -328,6 +328,11 @@ fn a_helper_is_lent_reads_and_nothing_else() {
             ("hostSend", vec![text("a")]),
             ("hostReceive", vec![text("a")]),
             ("hostClock", vec![]),
+            ("hostStat", vec![text("a.txt")]),
+            ("hostCopy", vec![text("a.txt"), text("b.txt")]),
+            ("hostReplace", vec![text("b.txt"), text("b")]),
+            ("hostTerminal", vec![]),
+            ("hostAsk", vec![text("?")]),
             ("hostRead", vec![text("a.txt")]),
             ("hostByteLength", vec![text("é")]),
         ] {
@@ -357,11 +362,12 @@ fn a_helper_is_lent_reads_and_nothing_else() {
     finish();
     crate::system::configure(&[]).unwrap();
     let seen = std::mem::take(&mut *SEEN.lock().unwrap());
-    assert_eq!(seen.len(), 10);
+    assert_eq!(seen.len(), 15);
     for (name, result) in seen {
         match name {
             "hostRead" => assert_eq!(result, Ok(format!("{:?}", Val::Str("a".into())))),
             "hostByteLength" => assert_eq!(result, Ok(format!("{:?}", Val::Int(2)))),
+            "hostAsk" => assert_eq!(result, Err("KS_ASK".into())),
             _ => assert_eq!(result, Err("KS_GRANT".into()), "{name}"),
         }
     }

@@ -84,6 +84,9 @@ impl<'a> Compiler<'a, '_> {
                 let defaults = self.left_out(id, &written, own);
                 written.extend(defaults.iter().map(|(name, ..)| *name));
                 match fields().find(|f| !rule.optional.contains(*f) && !written.contains(f)) {
+                    // In `row ?? {}` the empty record stands for a failure, so
+                    // it is refused when it is reached. Alone, `map` refuses it.
+                    Some(_) if items.is_empty() => Ok(()),
                     Some(missing) => Err(err(
                         "KS_FIELD",
                         span(e),

@@ -19,6 +19,28 @@ Observation and reproduction command
 Evidence, remaining checks and next owner
 ```
 
+### LOCKS-1 · Second program and failed add · Reviewed, other platforms owed
+
+24 December · Compiler maintainers · `fix/everyday-bugs`. Files: `src/modules.rs` (`lock_covers`, `rights`), `src/commands.rs` (`Made`), `src/main.rs` (`managed_site`).
+
+| Change to review | Rule it must keep |
+| --- | --- |
+| Without `--locked`, another file in the folder runs on the main program's lock | Same package bytes, versions, paths, imports and grants as the lock. An unlisted package is refused and the lock is never written |
+| A failed `kscript lib add` deletes what it copied | Only paths that command created. A folder that is not empty stays |
+
+Reproduce with `cargo test --locked --features host,ide,fast-build --test it -- packages:: package_authority:: commands::`. Linux and Windows are untested.
+
+Independent review, 24 December, on macOS. No way past the lock was found.
+
+| Checked | How | Result |
+| --- | --- | --- |
+| Changed bytes, version, manifest, path or import. Grants added, removed or swapped. Links, renamed files, edited locks, `--locked`, dev locks, standalone builds | Run | Refused, or covered where the rules say so. A second program never wrote the lock |
+| Failed adds with existing folders, links in their place and read-only folders | Run | Nothing of the user's was removed or followed |
+| 60 adds stopped with Ctrl+C | Run | The next add worked. Some left a hidden `libraries/.add-PID` folder, as before this change. Open |
+| A project that lost two library folders | Run | Each add removed its own copy again. Fixed: `commands::lost_library_folders_come_back_one_add_at_a_time` |
+| Advice for a dev lock | Run | It named the command for the other lock. Fixed: `packages::the_advice_for_a_lock_rewrites_that_lock` |
+| `managed_site`, `src/agents.rs`, `src/debug.rs` | Read only | Agents still require an exact lock |
+
 ### PLAN-1 · Record construction and projection · Open
 
 19 December · Compiler and library maintainers · base `9faf20f`. The [language plan](plans/plan-language.md) owns proposed semantics. On the development CLI save each case separately as `main.kscript` and run `kscript main.kscript`.
@@ -405,8 +427,26 @@ Pre-existing on `main` (6db49c78), not from this change: `a_run_is_charged_for_w
 | The library joins the document as text in the module that owns `Html` | `page` in `kscript/view`, `tests/view_page.py` in kscript-libraries |
 | `head` and `body` cannot end early, repeat or sit in a branch | `document` in `src/views.rs`, `a_page_is_the_whole_view_and_its_parts_come_once` |
 | Only the library's own type reaches `page` | `Markup::Page` in `src/compiler/markup.rs`, `the_value_of_a_page_is_the_librarys_page` |
-| `let` lines before the fence give no other way to make `Html` | `lower_fence_function` in `src/modules.rs`, `let_lines_before_the_fence_are_locals_of_the_view` |
+| `let` lines before the fence give no other way to make `Html` | `Fences` in `src/modules.rs`, `let_lines_before_the_fence_are_locals_of_the_view` |
 
+### FILES-1 · Changing files and asking a person, security review · Reviewed
+
+24 December · Compiler maintainers · base `5f36371f`. New host operations, `--edit`, the `ask` right and system calls in `meter`. [Files](docs/security.md#changing-files), [asking](docs/security.md#asking-a-person), [progress](progress/2026-12-24-files-and-asking.md).
+
+| Found by an independent review | Fixed, with the test |
+| --- | --- |
+| `hostRead` followed a link that took the place of the file after its check, out of the `--read` folder. Older than this change | `disk::tests::a_link_that_takes_the_place_of_a_checked_file_is_not_followed` |
+| In a named environment Ctrl-C did nothing at a question, and at a password ended the process before its last steps | `asking::person::ctrl_c_at_a_question_lets_a_named_environment_clean_up` |
+| The documents promised 10,000 items in a listing and `KS_ASK` in a job. It is about 6,000, and `KS_GRANT` when you build | Documents only |
+
+| Checked | How |
+| --- | --- |
+| `--write` and an existing file, spellings of names, what an error says about a path outside, a package that asks without the right | Run |
+| Echo after an answer, an error, Ctrl-C, Ctrl-D and Ctrl-Z, in the VM and in both kinds of standalone program | Run, macOS |
+| `--edit` through a link or out of its folder | The tests of this repository and reading |
+| A folder on the path that is swapped between check and call | Reading. Not prevented, and [the rules](docs/security.md#changing-files) say so |
+
+Open: the Windows calls in `meter/src/terminal.rs` have never run. The Linux ones have only been built.
 ### CI-BYPASS-1 · Merge gate · Open
 
 24 December · CI reviewer · base `caaa27ed` on `ci/branch-tests`. No file can fix this: it is a repository setting.
