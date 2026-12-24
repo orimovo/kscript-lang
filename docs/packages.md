@@ -202,6 +202,21 @@ flowchart TD
     G --> I["Developer or CI command"]
 ```
 
+### A second program beside the main one
+
+A folder has one lock, for its main program. Any other file you start there, such as `import.kscript`, `user.test.kscript` or a doc example, uses that lock and never writes it.
+
+| The second program | Without `--locked` | With `--locked` |
+| --- | --- | --- |
+| Uses packages the lock lists, unchanged | Runs | `KS_LOCK_DRIFT`: the lock is another program's |
+| Uses a package the lock does not list | `KS_LOCK_DRIFT` with `package` and `fix: package-unlisted`. Import the package in the main program, then run `kscript lock` | The same code |
+| Uses a package with a changed file, manifest, version, path or import | `KS_LOCK_DRIFT` with `fix: package-changed` | The same code |
+| A grant or `http` value changed in `kscript.json` | `KS_LOCK_DRIFT`. Run `kscript lock`, or run the main program if the grant is narrower | The same code |
+
+`kscript lock` without a file always takes the main program. `kscript lock import.kscript` makes `import.kscript` the lock's program instead, so the main one then fails under `--locked`.
+
+`kscript.dev.lock` follows the same rules. Its command is `kscript lock --env dev`, and the help names the one that fits. One case has no fix yet: a test that uses a `devDependencies` package. The main program cannot import that package in production, so a project with a dev lock refuses the test.
+
 ### Install and select tools
 
 Use the [prebuilt installer](install.md) to install `kscript`. The developer profile includes the formatter, the two protocol packages and host support. The production CLI excludes these features.
@@ -286,7 +301,7 @@ Port `integer-math` as a pure library, `app-cache` with a narrow cache interface
 
 ## Library commands and imported methods
 
-Developer installs include a separate offline catalogue. Run `kscript lib add kscript/test` or `kscript lib add kscript/http@^0.2.0` in your project. Application dependencies are local paths. The command preserves existing user files and reports the manifest and source digests. Run `kscript lock main.kscript` after reviewing new imports and require `--locked` for deployment. The included version must match your selector.
+Developer installs include a separate offline catalogue. Run `kscript lib add kscript/test` or `kscript lib add kscript/http@^0.2.0` in your project. Application dependencies are local paths. The command preserves existing user files and reports the manifest and source digests. An add that fails removes only the files it made. When the package shares one the project lacks, `missing` names it: add that one first. A copy that `kscript.json` lists already stays, so a project that lost its `libraries` folder gets each one back with its own `lib add`. Run `kscript lock main.kscript` after reviewing new imports and require `--locked` for deployment. The included version must match your selector.
 
 A self-contained library can register a command by adding `"commands": {"greet": "run"}` to its library manifest. Its exported entry point can be as simple as
 

@@ -142,6 +142,17 @@ echo 'abc'->indexOf('x', not last)";
         assert_eq!(project.compare(expected, 0), result);
     }
 
+    // The file on disk ends with a line break, and so does the result.
+    #[test]
+    fn line_breaks_blank_lines_and_the_last_line_stay_as_written() {
+        let project = Project::new();
+        let source = "let a = {\n    tags: [\n        \"a\",\n        \"b\",\n    ],\n}\n\nlet b = a.tags\n    ->map(fn(x) => x)\n    ->join(\"-\")\n";
+        let result = project.compare(source, 0);
+        assert_eq!(result["result"]["formatted"], source);
+        let loose = source.replace("\n\n", "\n\n\n\n").replace("    ->", "  ->");
+        assert_eq!(project.compare(loose, 0), result);
+    }
+
     // The parser rejects retired spellings. The formatter accepts them so it
     // can produce the canonical form, which then checks.
     #[test]

@@ -3321,15 +3321,27 @@ fn link_views(graph: &mut [Module]) -> Result<()> {
         let imports = &module.imports;
         let mut refused = None;
         let mut wrapped = vec![];
+        let mut walk = named::Walk {
+            named: &BTreeMap::new(),
+            clash: None,
+            views: Some(Fences {
+                typed: imports.get("view").is_some_and(|&owner| html[owner]),
+                imports,
+                scope: vec![],
+                layout: None,
+                refused: None,
+            }),
+        };
         for (at, stmt) in module.stmts.iter_mut().enumerate() {
-            match lower_fence_function(stmt, imports, &html) {
-                Some(Ok(Some(layout))) => {
-                    if let S::Fn(f) = &stmt.kind {
-                        wrapped.push((f.name.clone(), layout, at));
-                    }
+            walk.stmt(stmt);
+            if let Some(fences) = &mut walk.views {
+                // The statement's own function is the last one of its walk.
+                if let (S::Fn(f), Some(layout)) = (&stmt.kind, fences.layout.take()) {
+                    wrapped.push((f.name.clone(), layout, at));
                 }
-                Some(Err(rejection)) => refused = refused.or(Some((at, rejection))),
-                _ => {}
+                if let Some(rejection) = fences.refused.take() {
+                    refused = refused.or(Some((at, rejection)));
+                }
             }
             match lower_view_declaration(stmt, imports, &declares, &html) {
                 Some(Ok((function, layout))) => {
@@ -3458,45 +3470,49 @@ fn reject_stray_views(graph: &[Module]) -> Result<()> {
 /// no writing. In a module that imports a typed view library as `view`, an
 /// html one is a typed view: the same checks, escaping and `view.Html`. Any
 /// other is the fence's text, a `string`. A declared type other than
-/// `view.Html` keeps the text.
-fn lower_fence_function(
-    stmt: &mut Stmt,
-    imports: &std::collections::BTreeMap<String, usize>,
-    html: &[bool],
-) -> Option<std::result::Result<Option<crate::view_html::Layout>, crate::views::Rejection>> {
-    let at = (stmt.start, stmt.end);
-    let S::Fn(f) = &mut stmt.kind else {
-        return None;
-    };
-    let (label, from, body) = syntax::returned_fence(f)?;
-    // A block language of a library's own reads its fences itself.
-    if imports.contains_key(label) || !["html", "css", "javascript"].contains(&label) {
-        return None;
+/// `view.Html` keeps the text. A function inside another one, and a function
+/// value, may also use the names around it.
+struct Fences<'a> {
+    imports: &'a BTreeMap<String, usize>,
+    /// The module imports a typed view library as `view`.
+    typed: bool,
+    /// The names the function may use, innermost last.
+    scope: Vec<String>,
+    /// The layout of the last function lowered.
+    layout: Option<crate::view_html::Layout>,
+    /// The first fault.
+    refused: Option<crate::views::Rejection>,
+}
+
+impl Fences<'_> {
+    fn lower(&mut self, f: &mut syntax::Function, at: (usize, usize)) {
+        self.layout = None;
+        let Some((label, from, body)) = syntax::returned_fence(f) else {
+            return;
+        };
+        // A block language of a library's own reads its fences itself.
+        if self.imports.contains_key(label) || !["html", "css", "javascript"].contains(&label) {
+            return;
+        }
+        if label != "html" || !self.typed || f.result.as_deref().is_some_and(|t| t != "view.Html") {
+            f.result.get_or_insert_with(|| "string".into());
+            return;
+        }
+        let slots: Vec<&str> = self.scope.iter().map(String::as_str).collect();
+        match crate::view_html::lower(body, from, &slots, None, "view", at) {
+            Ok((body, layout, _)) => {
+                // The lowered markup replaces the fence, never a guard, an
+                // add-on or a local.
+                f.body.pop();
+                f.body.extend(body);
+                f.result = Some("view.Html".into());
+                self.layout = layout;
+            }
+            Err(rejection) => {
+                self.refused.get_or_insert(rejection);
+            }
+        }
     }
-    let typed = label == "html"
-        && imports.get("view").is_some_and(|&owner| html[owner])
-        && f.result.as_deref().is_none_or(|t| t == "view.Html");
-    if !typed {
-        f.result.get_or_insert_with(|| "string".into());
-        return Some(Ok(None));
-    }
-    let locals = f.body.iter().filter_map(syntax::local);
-    let slots: Vec<&str> = f
-        .params
-        .iter()
-        .map(|p| p.name.as_str())
-        .chain(locals)
-        .collect();
-    Some(
-        crate::view_html::lower(body, from, &slots, None, "view", at).map(|(body, layout, _)| {
-            // The lowered markup replaces the fence, never a guard, an add-on
-            // or a local.
-            f.body.pop();
-            f.body.extend(body);
-            f.result = Some("view.Html".into());
-            layout
-        }),
-    )
 }
 
 /// `view BookPage(book: Book) { ```html … ``` }` in a file that imports a view
@@ -5440,14 +5456,18 @@ fn lock_data(modules: &[Module]) -> Result<(Value, BTreeSet<String>)> {
     Ok((data, local))
 }
 
-// Pin the actual bytes parsed, not a second read of potentially changed files.
-pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
-    let root = modules[0].path.parent().ok_or_else(denied)?;
-    let filename = if modules[0].dev {
+fn lock_name(modules: &[Module]) -> &'static str {
+    if modules[0].dev {
         "kscript.dev.lock"
     } else {
         "kscript.lock"
-    };
+    }
+}
+
+// Pin the actual bytes parsed, not a second read of potentially changed files.
+pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
+    let root = modules[0].path.parent().ok_or_else(denied)?;
+    let filename = lock_name(modules);
     let path = root.join(filename);
     let exists = lock_exists(&path)?;
     #[cfg(feature = "host")]
@@ -5471,38 +5491,90 @@ pub fn lock(modules: &[Module], write: bool, required: bool) -> Result<Value> {
     } else {
         let stored = read(&path, &mut (4 * 1024 * 1024))?;
         if legacy_normalized(&stored, &data, &local) != text {
-            return Err(drift(filename, &stored, &data, None));
+            // Name the first package file whose digest differs, so the fix is
+            // clear.
+            let old: Value = serde_json::from_str(&stored).unwrap_or_default();
+            let changed = data["files"].as_object().and_then(|files| {
+                files.iter().find_map(|(path, file)| {
+                    let before = old["files"].get(path)?;
+                    (file.get("sha256").is_some() && before.get("sha256") != file.get("sha256"))
+                        .then_some((path.as_str(), "package-changed"))
+                })
+            });
+            return Err(drift(filename, changed, ""));
         }
     }
     Ok(data)
 }
 
-fn drift(filename: &str, stored: &str, data: &Value, blocked: Option<&str>) -> Value {
+/// A lock that does not cover the graph: the package at fault and the kind of
+/// change. The advice names no program. `kscript lock` alone takes the main
+/// one, so following it never hands the lock to another file.
+fn drift(filename: &str, blocked: Option<(&str, &str)>, gained: &str) -> Value {
     let mut e = error(
         "KS_LOCK_DRIFT",
         &format!("Dependency graph or content changed. Review before regenerating {filename}"),
     );
-    // Name the first package file whose digest differs, so the fix is clear.
-    let changed = blocked.map(str::to_owned).or_else(|| {
-        let old: Value = serde_json::from_str(stored).ok()?;
-        data["files"].as_object()?.iter().find_map(|(path, file)| {
-            let before = old["files"].get(path)?;
-            (file.get("sha256").is_some() && before.get("sha256") != file.get("sha256"))
-                .then(|| path.clone())
-        })
-    });
-    if let Some(path) = changed {
-        e["package"] = json!(path);
-        e["fix"] = json!("package-changed");
-        e["help"] = json!(
-            "A package differs from the lock. Review the package change, then run kscript lib add NAME or kscript lock FILE to accept it."
-        );
-    } else {
-        e["help"] = json!(format!(
-            "The project changed since {filename} was written. Run kscript lock FILE to review and rewrite it."
-        ));
+    let help = match blocked {
+        Some((_, "package-changed")) => {
+            "A package differs from the lock. Review it, then run kscript lib add NAME or"
+        }
+        Some((_, "grant-widened")) => {
+            ". Remove the grant from kscript.json or, to accept the new authority, run"
+        }
+        Some(_) => {
+            "The lock of the main program does not list this package. Import it there, then run"
+        }
+        None => {
+            "The project changed since the lock was written. Only its own program may use --locked. To review and rewrite it, run"
+        }
+    };
+    if let Some((package, fix)) = blocked {
+        e["package"] = json!(package);
+        e["fix"] = json!(fix);
     }
+    // Without the flag it writes the other lock, and this one still differs.
+    let command = match filename {
+        "kscript.lock" => "kscript lock",
+        _ => "kscript lock --env dev",
+    };
+    e["help"] = json!(format!("{gained}{help} {command}"));
     e
+}
+
+/// Holds the `http` values among a lock's `rights`.
+const APPLICATION: &str = "the application";
+
+/// The grants and `http` values each package holds in a lock, as
+/// `{name: {right: true}}`. A package without any is null.
+fn rights(files: &serde_json::Map<String, Value>) -> Value {
+    let mut all = json!({});
+    for file in files.values() {
+        let m = &file["manifest"];
+        #[cfg(feature = "host")]
+        for (key, values) in m["httpPolicy"].as_object().into_iter().flatten() {
+            for value in values.as_array().into_iter().flatten() {
+                let value = value.as_str().unwrap_or_default();
+                all[APPLICATION][format!("http.{key}:{value}")] = json!(true);
+            }
+        }
+        let Some(name) = m["name"].as_str() else {
+            continue;
+        };
+        let held = &mut all[name];
+        for host in m["hostDelegated"].as_array().into_iter().flatten() {
+            held[format!("host:{}", host.as_str().unwrap_or_default())] = json!(true);
+        }
+        for (key, label) in [
+            ("serviceDelegated", "service"),
+            ("listenDelegated", "listen"),
+        ] {
+            if m[key] == true {
+                held[label] = json!(true);
+            }
+        }
+    }
+    all
 }
 
 /// Cargo-style refresh (not `--locked`): a lock that differs only because the
@@ -5515,170 +5587,120 @@ pub fn lock_auto(modules: &[Module], locked: bool) -> Result<Value> {
     if locked {
         return lock(modules, false, true);
     }
-    let found = lock(modules, false, false);
+    lock_covers(modules, false, true)
+}
+
+/// Checks the lock beside the program. A lock records one program. Another
+/// one in its folder, such as a test file, may use the packages that lock
+/// lists: the same files with the same digests, imports and grants. It never
+/// rewrites that lock. The lock's own program refreshes it with `refresh`,
+/// and needs an exact match without.
+pub(crate) fn lock_covers(modules: &[Module], required: bool, refresh: bool) -> Result<Value> {
+    let found = lock(modules, false, required);
     let Err(e) = &found else { return found };
     if e["code"] != "KS_LOCK_DRIFT" || e.get("package").is_some() {
         return found;
     }
     let root = modules[0].path.parent().ok_or_else(denied)?;
-    let path = root.join(if modules[0].dev {
-        "kscript.dev.lock"
-    } else {
-        "kscript.lock"
-    });
+    let filename = lock_name(modules);
+    let path = root.join(filename);
     let raw = read(&path, &mut (4 * 1024 * 1024))?;
     let stored: Value = serde_json::from_str(&raw).map_err(|_| e.clone())?;
     let (fresh, _) = lock_data(modules)?;
-    // Only a canonical lock this tool wrote, with its entry listed, is
-    // refreshed. A stub, a minified copy or a foreign file is not a review.
-    let entry = fresh["entry"].as_str().unwrap_or_default();
+    // Only a canonical lock this tool wrote, with its entry listed, counts.
+    // A stub, a minified copy or a foreign file is not a review.
+    let own = stored["entry"] == fresh["entry"];
+    let entry = stored["entry"].as_str().unwrap_or_default();
     if stored["schemaVersion"] != 1
-        || stored["entry"] != fresh["entry"]
         || stored["files"].get(entry).is_none()
+        || !own && stored["environment"] != fresh["environment"]
+        || own && !refresh
         || serde_json::to_string_pretty(&stored).unwrap() + "\n" != raw
     {
         return found;
     }
-    let pinned = |v: &Value| {
-        let m = &v["manifest"];
-        json!([
-            m["name"],
-            m["version"],
-            m["sha256"],
-            m["parts"],
-            v["sha256"]
-        ])
+    let same = |v: &Value, file: &Value| {
+        let (a, b) = (&v["manifest"], &file["manifest"]);
+        v["sha256"] == file["sha256"]
+            && ["name", "version", "sha256", "parts"]
+                .iter()
+                .all(|key| a[key] == b[key])
     };
     let empty = serde_json::Map::new();
     let old = stored["files"].as_object().unwrap_or(&empty);
     let new = fresh["files"].as_object().unwrap_or(&empty);
     // A package that is still present must keep its identity: the same files
     // at the same paths with the same digests. Moving it or changing a byte is
-    // a change underneath the developer, not an edit by them.
-    let identity = |files: &serde_json::Map<String, Value>| {
-        let mut by_name: BTreeMap<String, BTreeMap<String, Value>> = BTreeMap::new();
+    // a change underneath the developer, not an edit by them. Only the lock's
+    // own program may use a package it does not list yet.
+    let fault = |files: &serde_json::Map<String, Value>,
+                 others: &serde_json::Map<String, Value>| {
         for (path, file) in files.iter().filter(|(_, f)| f.get("sha256").is_some()) {
-            if let Some(name) = file["manifest"]["name"].as_str() {
-                by_name
-                    .entry(name.to_owned())
-                    .or_default()
-                    .insert(path.clone(), pinned(file));
+            let name = &file["manifest"]["name"];
+            if others
+                .get(path)
+                .is_some_and(|v| same(v, file) && (own || v["imports"] == file["imports"]))
+            {
+                continue;
+            }
+            let mut packages = others.values().filter(|v| v.get("sha256").is_some());
+            if packages.any(|v| v["manifest"]["name"] == *name) {
+                return Err(drift(filename, Some((path, "package-changed")), ""));
+            }
+            if !own {
+                let name = name.as_str().unwrap_or(path);
+                return Err(drift(filename, Some((name, "package-unlisted")), ""));
             }
         }
-        by_name
+        Ok(())
     };
-    let (before_ids, after_ids) = (identity(old), identity(new));
-    if let Some((name, files)) = after_ids
-        .iter()
-        .find(|(name, files)| before_ids.get(*name).is_some_and(|b| b != *files))
-    {
-        let blocked = files.keys().next().map_or(name.as_str(), String::as_str);
-        let filename = if modules[0].dev {
-            "kscript.dev.lock"
-        } else {
-            "kscript.lock"
-        };
-        return Err(drift(filename, "", &fresh, Some(blocked)));
+    fault(new, old)?;
+    if own {
+        fault(old, new)?;
     }
-    let names = |files: &serde_json::Map<String, Value>| -> BTreeSet<String> {
-        files
-            .values()
-            .filter_map(|f| f["manifest"]["name"].as_str().map(str::to_owned))
-            .collect()
-    };
-    let grants = |files: &serde_json::Map<String, Value>| -> BTreeMap<String, Value> {
-        ordered(files.values().filter_map(|f| {
-            let m = &f["manifest"];
-            Some((
-                m["name"].as_str()?.to_owned(),
-                json!([
-                    m["hostDelegated"],
-                    m["serviceDelegated"],
-                    m["listenDelegated"]
-                ]),
-            ))
-        }))
-    };
     // Accepting more authority is always an explicit act: a widened or new
     // grant stops here and is taken only by `kscript lock`.
-    let rights = |files: &serde_json::Map<String, Value>| -> BTreeMap<String, BTreeSet<String>> {
-        let mut by_name: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        for file in files.values() {
-            let m = &file["manifest"];
-            #[cfg(feature = "host")]
-            for (key, values) in m["httpPolicy"].as_object().into_iter().flatten() {
-                by_name
-                    .entry("the application".to_owned())
-                    .or_default()
-                    .extend(
-                        values
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .filter_map(Value::as_str)
-                            .map(|v| format!("http.{key}:{v}")),
-                    );
-            }
-            let Some(name) = m["name"].as_str() else {
-                continue;
-            };
-            let set = by_name.entry(name.to_owned()).or_default();
-            for host in m["hostDelegated"].as_array().into_iter().flatten() {
-                set.extend(host.as_str().map(|h| format!("host:{h}")));
-            }
-            for (key, label) in [
-                ("serviceDelegated", "service"),
-                ("listenDelegated", "listen"),
-            ] {
-                if m[key] == true {
-                    set.insert(label.to_owned());
-                }
-            }
-        }
-        by_name
-    };
     let (had, has) = (rights(old), rights(new));
-    for (name, set) in &has {
-        let empty = BTreeSet::new();
-        let added: Vec<_> = set.difference(had.get(name).unwrap_or(&empty)).collect();
-        if !added.is_empty() {
-            let mut e = drift(
-                if modules[0].dev {
-                    "kscript.dev.lock"
-                } else {
-                    "kscript.lock"
-                },
-                "",
-                &fresh,
-                None,
-            );
-            e["package"] = json!(name);
-            e["grant"] = json!(added);
-            e["fix"] = json!("grant-widened");
-            e["help"] = json!(format!(
-                "{name} gained {}. Run kscript lock FILE to accept the new authority, or remove the grant from kscript.json.",
-                added
-                    .iter()
-                    .map(|g| g.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
+    let mut equal = had[APPLICATION] == has[APPLICATION];
+    let (mut added, mut changed) = (vec![], vec![]);
+    for (name, held) in has.as_object().into_iter().flatten() {
+        let before = &had[name.as_str()];
+        let wider: Vec<&str> = held
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(right, _)| right.as_str())
+            .filter(|right| before.get(right).is_none())
+            .collect();
+        if !wider.is_empty() {
+            let gained = format!("{name} gained {}", wider.join(", "));
+            let mut e = drift(filename, Some((name, "grant-widened")), &gained);
+            e["grant"] = json!(wider);
             return Err(e);
         }
+        equal &= before == held;
+        if had.get(name).is_none() {
+            added.push(name);
+        }
+        if had.get(name) != Some(held) && name != APPLICATION {
+            changed.push(name);
+        }
     }
-    let (before, after) = (names(old), names(new));
-    let changed: Vec<_> = grants(new)
-        .into_iter()
-        .filter(|(n, g)| grants(old).get(n) != Some(g))
-        .map(|(n, _)| n)
-        .collect();
+    if !own {
+        // Less authority waits for the main program to refresh its lock.
+        return if equal { Ok(fresh) } else { found };
+    }
     let text = serde_json::to_string_pretty(&fresh).unwrap() + "\n";
     if commit_lock(&path, &text).is_err() {
         return found;
     }
-    if after != before || !changed.is_empty() {
-        let added: Vec<_> = after.difference(&before).collect();
-        let removed: Vec<_> = before.difference(&after).collect();
+    let mut removed = vec![];
+    for (name, _) in had.as_object().into_iter().flatten() {
+        if has.get(name).is_none() && name != APPLICATION {
+            removed.push(name);
+        }
+    }
+    if !changed.is_empty() || !removed.is_empty() {
         eprintln!(
             "{}",
             json!({"schemaVersion":1,"notice":"KS_LOCK_UPDATED","added":added,"removed":removed,"grants":changed})
@@ -5689,17 +5711,12 @@ pub fn lock_auto(modules: &[Module], locked: bool) -> Result<Value> {
 
 /// An example runs with no host access, so a grant or a listener in the
 /// graph cannot act, and the entry is synthetic and cannot be locked. Check
-/// an existing lock in full. Never demand one.
+/// it against an existing lock. Never demand one.
 #[cfg(feature = "testing")]
 pub(crate) fn lock_if_present(modules: &[Module]) -> Result<()> {
     let root = modules[0].path.parent().ok_or_else(denied)?;
-    let name = if modules[0].dev {
-        "kscript.dev.lock"
-    } else {
-        "kscript.lock"
-    };
-    if lock_exists(&root.join(name))? {
-        lock(modules, false, false)?;
+    if lock_exists(&root.join(lock_name(modules)))? {
+        lock_covers(modules, false, false)?;
     }
     Ok(())
 }

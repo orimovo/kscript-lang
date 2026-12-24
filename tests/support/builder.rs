@@ -26,6 +26,7 @@ pub struct Package {
     version: String,
     commands: Vec<(String, String)>,
     capabilities: Vec<String>,
+    shared: Vec<String>,
     files: Vec<(String, String)>,
 }
 
@@ -36,6 +37,7 @@ impl Package {
             version: version.into(),
             commands: Vec::new(),
             capabilities: Vec::new(),
+            shared: Vec::new(),
             files: Vec::new(),
         }
     }
@@ -56,11 +58,21 @@ impl Package {
         self
     }
 
+    /// Uses the copy of a package the application installs.
+    pub fn shared(mut self, name: &str) -> Self {
+        self.shared.push(name.into());
+        self
+    }
+
     fn manifest(&self) -> Value {
+        let shared = self.shared.iter();
+        let shared: Map<_, _> = shared
+            .map(|name| (name.clone(), json!({"shared": true})))
+            .collect();
         let mut manifest = json!({
             "schemaVersion": 1, "name": self.name, "kind": "library",
             "version": self.version, "exports": {".": "src/index.kscript"},
-            "dependencies": {}, "capabilities": self.capabilities,
+            "dependencies": shared, "capabilities": self.capabilities,
         });
         if !self.commands.is_empty() {
             manifest["commands"] = self.commands.iter().cloned().collect();

@@ -403,3 +403,51 @@ fn an_add_on_and_what_it_wraps_never_share_grants() {
     // Nor does wrapping hide what a function value reaches from a package.
     run(&format!("{main}echo w.call(f)"), "KS_GRANT");
 }
+
+// The lock of the main program also covers a second program beside it, with
+// exactly the authority that was reviewed and never more.
+#[test]
+fn a_second_program_never_gains_authority_from_the_lock_of_the_first() {
+    let a = App::new();
+    fs::create_dir(a.0.join("private")).unwrap();
+    a.put("private/sample", "hello");
+    a.put(
+        "other.kscript",
+        "import 'acme/reader' as reader\necho reader.load()",
+    );
+    let read = ["run", "other.kscript", "--read", "private"];
+    a.cli(&read, "KS_LOCK_MISSING");
+    a.grant(json!(["read", "write"]));
+    a.cli(&["lock", "main.kscript"], "");
+    let lock = || fs::read_to_string(a.0.join("kscript.lock")).unwrap();
+    let reviewed = lock();
+    assert_eq!(a.cli(&read, "")["output"], "hello");
+    a.cli(&["run", "other.kscript"], "KS_GRANT");
+    a.cli(
+        &["run", "other.kscript", "--read", "private", "--locked"],
+        "KS_LOCK_DRIFT",
+    );
+    // A changed grant waits for the main program, which refreshes its lock.
+    a.grant(json!(["read"]));
+    a.cli(&read, "KS_LOCK_DRIFT");
+    assert_eq!(lock(), reviewed);
+    a.cli(&["run", "main.kscript", "--read", "private"], "");
+    assert_ne!(lock(), reviewed);
+    assert_eq!(a.cli(&read, "")["output"], "hello");
+    // More authority stops each program.
+    a.grant(json!(["read", "clock"]));
+    for file in ["main.kscript", "other.kscript"] {
+        let msg = a.fail(&["run", file, "--read", "private"]);
+        assert_eq!(msg["diagnostics"][0]["code"], "KS_LOCK_DRIFT");
+        assert_eq!(msg["diagnostics"][0]["fix"], "grant-widened");
+        assert_eq!(msg["diagnostics"][0]["grant"], json!(["host:clock"]));
+    }
+    // So does a grant for a package the lock lists without one.
+    a.put("main.kscript", "import 'acme/wrapper' as w\necho 1");
+    a.put("wrapper/index.kscript", "export fn get(): string => 'x'");
+    a.grant(json!(["read"]));
+    a.cli(&["lock", "main.kscript"], "");
+    let msg = a.fail(&read);
+    assert_eq!(msg["diagnostics"][0]["package"], "acme/reader");
+    assert_eq!(msg["diagnostics"][0]["fix"], "package-unlisted");
+}
