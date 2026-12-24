@@ -122,9 +122,54 @@ fn discard_unwind_tables(out: &std::path::Path) -> Option<std::ffi::OsString> {
     Some(flag)
 }
 
+// Release builds for Linux x86-64 are linked with the LLD of the Rust toolchain,
+// which rustc itself uses for glibc. It keeps one copy of functions that have the
+// same machine code: Rust never promises that two functions have two addresses.
+// For glibc it also writes the places to correct at startup as a bitmap. glibc
+// reads that since 2.36, the oldest one a release supports (docs/compiler.md).
+fn link_once() {
+    let is = |name: &str, value: &str| env::var(name).is_ok_and(|v| v == value);
+    if !is("CARGO_CFG_TARGET_OS", "linux")
+        || !is("CARGO_CFG_TARGET_ARCH", "x86_64")
+        || !is("PROFILE", "release")
+    {
+        return;
+    }
+    let option = |text: String| println!("cargo:rustc-link-arg-bins={text}");
+    if env::var("RUSTC_LINKER").is_ok_and(|linker| linker.ends_with("rust-lld")) {
+        return option("--icf=all".into());
+    }
+    // The C compiler links. It finds LLD in the toolchain, where there is one.
+    let sysroot = Command::new(env::var_os("RUSTC").unwrap())
+        .args(["--print", "sysroot"])
+        .output();
+    let folder = sysroot.ok().map(|found| {
+        PathBuf::from(String::from_utf8_lossy(&found.stdout).trim())
+            .join("lib/rustlib")
+            .join(env::var("HOST").unwrap())
+            .join("bin/gcc-ld")
+    });
+    let Some(folder) = folder.filter(|f| f.join("ld.lld").exists()) else {
+        return;
+    };
+    option(format!("-B{}", folder.display()));
+    option("-fuse-ld=lld".into());
+    option("-Wl,--icf=all".into());
+    // A program made on an older glibc still has to start there.
+    let version = Command::new("getconf").arg("GNU_LIBC_VERSION").output();
+    let version = version.map_or(String::new(), |found| {
+        String::from_utf8_lossy(&found.stdout).into_owned()
+    });
+    let minor = version.trim().strip_prefix("glibc 2.").unwrap_or_default();
+    if is("CARGO_CFG_TARGET_ENV", "gnu") && minor.parse().is_ok_and(|minor: u32| minor >= 36) {
+        option("-Wl,-z,pack-relative-relocs".into());
+    }
+}
+
 fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let discard = discard_unwind_tables(&out);
+    link_once();
     pack(
         &out,
         "runtime.pack",
@@ -273,11 +318,6 @@ fn templates(out: &std::path::Path, target: &str, host: bool, discard: Option<&s
             let mut flag = std::ffi::OsString::from("-Clinker=");
             flag.push(linker);
             command.arg(flag);
-        }
-        if target.contains("-linux-gnu") {
-            // A program needs a few functions of this library, not all of it
-            // in its memory.
-            command.args(["-l", "static:+whole-archive=gcc_eh"]);
         }
         // A built program aborts on a panic too.
         command.args(discard);
