@@ -1319,6 +1319,7 @@ This prints `{"likes":0,"title":"Pancakes"}`.
 | A field with a default in a struct with [`requires`](#composition-with-with-a-b) | `KS_FIELD`. Such a struct is only a part of others and has no constructor, so its defaults are not used |
 | A field of an item added on its own line: `cards->push({title: "a"})`, `prepend`, `insert`, `replaceAt` | The same, as the list is stored again. With the result used elsewhere, the item is plain data |
 | A required field without one | `KS_FIELD` |
+| Every field, in the fallback of `??` after a value of type `any`, a ternary or a `match`: `let book: Book = found.row ?? {}` | The defaults, when every required field has one. Otherwise `KS_FIELD` when the fallback is reached, so this line reads "the record, or fail" |
 | A label such as `kind: "cat"` | `KS_FIELD`. It says which struct this is, so write it. In a union it picks the struct whose defaults are used, as text or a constant. A label computed at run time picks none |
 | A `private` or `private set` field with a default | The default in the declaring file, for a literal that is the whole value or a field of one. Elsewhere (another file, a list, a branch, a `catch`, a `hidden` field) `KS_FIELD`, or absent when the field is optional: call the constructor |
 | A field of a literal before or after `catch` | The same. A literal with a missing or misspelt field is `KS_FIELD` at compile time, not caught |
