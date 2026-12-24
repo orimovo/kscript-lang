@@ -356,7 +356,8 @@ fn pick(
         return Ok((None, "none"));
     }
     let names = names(manifest);
-    if let Some(name) = lines(root, ".env", &Lines::new())?.0.remove("KSCRIPT_ENV") {
+    let (mut base, broken) = lines(root, ".env", &Lines::new())?;
+    if let Some(name) = noted(&mut base, &broken)? {
         let known = PROFILES.contains(&name.as_str()) || names.contains(&name);
         if name != "none" && (!valid(&name) || !known && !has_file(root, &name)?) {
             return Err(unknown(&name, &names));
@@ -502,6 +503,20 @@ pub(crate) fn all(entry: &Module) -> Result<Value> {
         all.push(environment);
     }
     Ok(json!(all))
+}
+
+/// The environment `.env` names. One that cannot be read must not become
+/// another one.
+pub(super) fn noted(lines: &mut Lines, broken: &Broken) -> Result<Option<String>> {
+    let Some((_, at)) = broken.iter().find(|(name, _)| name == "KSCRIPT_ENV") else {
+        return Ok(lines.remove("KSCRIPT_ENV"));
+    };
+    let text = format!("Line {at} of .env gives KSCRIPT_ENV a value that cannot be read");
+    let mut found = error("KS_SETTING", &text);
+    found["reason"] = json!("invalid");
+    found["from"] = json!(".env");
+    found["line"] = json!(at);
+    Err(found)
 }
 
 /// The file and line of a declared variable that could not be read.

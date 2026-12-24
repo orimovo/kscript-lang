@@ -654,10 +654,10 @@ fn prepare(
         return Ok(Some(registry.list("run")));
     }
     let mut selected = requested;
-    let mut base = environment::lines(&app.root, ".env", &BTreeMap::new())?.0;
+    let (mut base, broken) = environment::lines(&app.root, ".env", &BTreeMap::new())?;
     if selected.is_none() {
         reason = "dotenv";
-        selected = base.remove("KSCRIPT_ENV");
+        selected = environment::noted(&mut base, &broken)?;
     }
     if selected.is_none() {
         reason = "file";

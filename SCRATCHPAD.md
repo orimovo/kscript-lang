@@ -562,6 +562,7 @@ Accepted: `kscript/test-app` is known by its name, not by a reviewed digest, bec
 | `KS_MANIFEST` showed the line of a secret below a misspelt key or beside a syntax error, and named no key when two were wrong | `a_line_that_may_hold_a_value_is_only_named` in `src/modules/manifest.rs`, `a_wrong_manifest_says_where_and_what_was_meant` |
 | A `.env` file that is a link, a folder or not UTF-8, and a shell value that no setting can hold, were errors without a name. A chain of `${NAME}` could take much memory | `a_file_that_cannot_be_read_is_named` |
 | A package got nothing, without a word, for a line that cannot be read. One that calls the settings got an empty hint | `a_line_that_cannot_be_read_stops_a_delegated_package`, `a_package_that_reaches_for_the_settings_is_told_to_take_a_value` |
+| A `KSCRIPT_ENV` line in `.env` that cannot be read was skipped, so another environment ran | `an_environment_is_chosen_for_a_reason_or_not_at_all` |
 | `.env.local` beside a declared `production` was ignored. A setting read in `parallel` was refused | `a_file_of_ones_own_counts_beside_a_declared_production`, `an_entry_that_runs_beside_others_reads_a_setting` |
 
 | Still open | Note |

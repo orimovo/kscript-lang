@@ -99,7 +99,7 @@ An environment is a name under `"environments"` in `kscript.json`, or a block of
 | --- | --- |
 | `--env staging` | `flag` |
 | `KSCRIPT_ENV=staging` in the shell | `variable` |
-| `KSCRIPT_ENV=staging` in `.env` | `dotenv` |
+| `KSCRIPT_ENV=staging` in `.env`. A line that cannot be read is an error | `dotenv` |
 | Only one `.env.NAME` file is here | `file` |
 | The one with `"default": true` | `default` |
 | The only one there is | `sole` |

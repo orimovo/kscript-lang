@@ -526,6 +526,16 @@ fn an_environment_is_chosen_for_a_reason_or_not_at_all() {
     project.manifest(json!({"environments":{"staging":{"default":true},"demo":{}}}));
     expect(&[], "staging", "default");
     expect(&["--env", "none"], "null", "none");
+    // A choice that cannot be read is not another one.
+    project.write(".env", "PORT=1\nKSCRIPT_ENV=\"demo\n");
+    let unread = project.fails(&["main.kscript"]);
+    assert_eq!(
+        [&unread["code"], &unread["from"]],
+        ["KS_SETTING", ".env"],
+        "{unread}"
+    );
+    assert_eq!(unread["line"], 2);
+    expect(&["--env", "demo"], "demo", "flag");
     project.write(".env", "KSCRIPT_ENV=none\n");
     expect(&[], "null", "none");
     fs::remove_file(project.0.join(".env")).unwrap();
@@ -1433,6 +1443,10 @@ fn production_runs_only_by_its_name_and_none_means_none() {
     assert_eq!(error["names"], json!(["production", "staging"]));
     environments("", "local(default)");
     assert_eq!(runs(&[]), ["5", "null", "local"]);
+    project.write(".env", "KSCRIPT_ENV='local\n");
+    let unread = project.fails(&["main.kscript"]);
+    assert_eq!([&unread["code"], &unread["from"]], ["KS_SETTING", ".env"]);
+    fs::remove_file(project.0.join(".env")).unwrap();
     // `none` leaves out the setup and the files of every environment.
     project.write(".env.local", "NAME=mine\n");
     assert_eq!(runs(&[]), ["5", "mine", "local"]);
