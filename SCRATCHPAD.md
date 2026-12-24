@@ -661,9 +661,11 @@ Not run: Windows and Linux.
 | Files, folders, network, environment, programs, service, imports and host calls from `run_code`, endless loops, memory, output, protocol text on its output | Run, macOS |
 | 24 names for `file`, links to a file and a folder, `..`, imports through a link, packages outside the project, broken manifests | Run, macOS. No file changed |
 | Code nested to 5,000 levels, 64 KiB of one shape, 1 MiB files, JSON nested to 60,000 levels, wrong types, duplicate keys and IDs | Run, macOS, over both transports |
-| Web pages: `Origin`, `Host`, `GET`, simple content types, `OPTIONS`, no token, half a request, a client that leaves | Run with a client of our own. Not in a browser |
+| Web pages: `Origin`, `Host`, `GET`, simple content types, `OPTIONS`, no token, half a request, a client that leaves | Run with a client of our own, and a page in Chromium on another port, also with the real token: 401 for an image, 403 for every `fetch`, preflight and beacon |
 | The token: not in the process list, a variable or a file | Run, macOS |
 | `.mcp.json`: 18 odd files, links, a folder, a FIFO, a hard link, modes 600 and 400 | Run, macOS |
 | The token on Windows | Read in the source of Rust 1.91.1: `ProcessPrng`, 128 bits for each new thread. [Good enough, with a condition](docs/security.md#the-assistant-server) |
 
-Left: a server that is killed during a run leaves its folder in the temporary folder, and the script ends after 5 seconds. Not run: Windows and Linux by hand, a real browser, Cursor, VS Code and Claude Code.
+The production command has 2,361,536 bytes on this Mac with and without this branch.
+
+Left: a server that is killed during a run leaves its folder in the temporary folder, and the script ends after 5 seconds. Not run: Windows and Linux by hand, Cursor, VS Code and Claude Code.
