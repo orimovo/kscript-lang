@@ -412,6 +412,41 @@ echo bad->toJson()
     assert_eq!(p.refused(source), wanted);
 }
 
+/// `row ?? {}` says "the record, or fail": the empty fallback is refused when
+/// it is reached, and says nothing about a record that is there.
+#[test]
+fn an_empty_fallback_is_refused_only_when_it_is_used() {
+    let types = "struct Book { id: int, n: int = 1 }\nstruct Shelf { top: Book }\nstruct Blank { n: int = 2 }\nfn row(there: bool): any => there ? {id: 7, n: 3} : null\nfn result(there: bool): Book => row(there) ?? {}\nfn take(book: Book): int => book.id\n";
+    let places = [
+        "let book: Book = row(THERE) ?? {}\necho book.id",
+        "let book: Book = THERE ? {id: 7} : {}\necho book.id",
+        "let book: Book = match THERE { true => {id: 7}, any => {} }\necho book.id",
+        "echo result(THERE).id",
+        "echo take(row(THERE) ?? {})",
+        "let shelf: Shelf = {top: row(THERE) ?? {}}\necho shelf.top.id",
+        "let all: list<Book> = THERE ? [{id: 7}] : [{}]\necho all->first().id",
+        "struct Safe { c: hidden Book }\nlet safe: Safe = {c: row(THERE) ?? {}}\necho safe.c->reveal().id",
+    ];
+    for (i, place) in places.into_iter().enumerate() {
+        let p = Project::new(&format!("fallback{i}"));
+        let source = format!("{types}{place}\n");
+        assert_eq!(p.prints(&source.replace("THERE", "true")), "7", "{place}");
+        let (code, _) = p.refused(&source.replace("THERE", "false"));
+        assert_eq!(code, "KS_FIELD", "{place}");
+    }
+    let p = Project::new("fallback");
+    // Nothing is missing here, so the fallback is a whole record.
+    let source = format!("{types}let blank: Blank = row(false) ?? {{}}\necho blank.n\n");
+    assert_eq!(p.prints(&source), "2");
+    // Before `catch` it fails as it runs, so the handler gives the record.
+    let p = Project::new("fallback-caught");
+    let source = format!("{types}let book: Book = {{}} catch => {{id: 9}}\necho book.id\n");
+    assert_eq!(p.prints(&source), "9");
+    // Alone it can only fail, so it never runs.
+    let source = format!("{types}let book: Book = {{}}\n");
+    assert_eq!(p.refused(&source), ("KS_FIELD".into(), "{}".into()));
+}
+
 /// A local function is compiled at each call. An untyped call must not take
 /// the defaults an earlier call was given.
 #[test]
