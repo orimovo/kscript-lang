@@ -1,0 +1,164 @@
+name: Wrong changes
+# Temporary. Runs what a merge runs on a commit that holds deliberate wrong
+# changes, a few jobs at a time. Branch tests run the Linux tests of the same commit.
+on:
+  push:
+    branches: [ci/measure-coverage]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: mutants-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KSCRIPT_CATALOG: ${{ github.workspace }}/target/kscript-libraries-v1.json
+  KSCRIPT_TEST_NO_OPT: '1'
+
+jobs:
+  packages:
+    if: contains(github.event.head_commit.message, '[mutants')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ contains(github.event.head_commit.message, '[mutants-all]') && fromJSON('["ubuntu-24.04", "windows-2022", "macos-15"]') || fromJSON('["ubuntu-24.04"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      KSCRIPT_FAST_TARGET: ${{ matrix.os == 'ubuntu-24.04' && 'x86_64-unknown-linux-musl' || '' }}
+      BUILD: ${{ matrix.os == 'ubuntu-24.04' && 'bash tools/debian12.sh' || '' }}
+      PY: ${{ matrix.os == 'windows-2022' && 'python' || 'python3' }}
+      EXE: ${{ matrix.os == 'windows-2022' && '.exe' || '' }}
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: rustup target add x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: 'false'
+          key: package-debian-12
+          save-if: false
+      - run: $PY -B tools/catalogue.py fetch --output target
+      - name: Production build, preview and package
+        run: |
+          set -euo pipefail
+          $BUILD cargo build --locked --release --no-default-features
+          $PY -B tools/preview.py
+          if [ "$RUNNER_OS" = Linux ]; then
+            target=x86_64-unknown-linux-musl
+            $BUILD cargo build --locked --release --no-default-features --bin kscript --target "$target"
+            $BUILD python3 -B tools/dist.py --bin-dir "target/$target/release" --output dist --production --target "$target"
+          else
+            $PY -B tools/dist.py --bin-dir target/release --output dist --production
+          fi
+          mkdir -p target/minimal && cp "target/release/kscript$EXE" target/minimal/
+      - name: Developer build and package
+        run: |
+          set -euo pipefail
+          $BUILD cargo build --locked --release --features host,mcp,fmt,lsp,debug,ide,fast-build --bins
+          $BUILD $PY -B tools/dist.py --bin-dir target/release --output dist
+      - name: Migrations
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: python3 -B tests/compatibility/migration.py --kscript target/release/kscript
+      - name: Installer
+        if: ${{ !cancelled() }}
+        run: $PY -B tests/installer/smoke.py --dist dist
+      - name: Debian 12
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: bash tests/installer/debian12.sh dist
+      - name: Guide
+        if: ${{ !cancelled() }}
+        run: $PY -B tests/installer/guide.py "target/release/kscript$EXE"
+      - name: Uninstall
+        if: ${{ !cancelled() }}
+        run: $PY -B tests/installer/uninstall.py --dist dist
+      - name: Attacks
+        if: ${{ !cancelled() }}
+        run: >-
+          $PY -B tests/attacks/attacks.py "target/release/kscript$EXE"
+          --production "target/minimal/kscript$EXE"
+          ${{ runner.os == 'Linux' && '--targets build,static,vm' || runner.os == 'Windows' && '--targets build,vm' || '' }}
+
+  soak:
+    if: contains(github.event.head_commit.message, '[mutants')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      KSCRIPT_FAST_TARGET: x86_64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: 'false'
+          key: soak
+          save-if: false
+      - run: rustup target add x86_64-unknown-linux-musl
+      - run: python3 -B tools/catalogue.py fetch --output target
+      - run: cargo build --locked --release --features host,fast-build --bin kscript
+      - run: |
+          failed=0
+          for check in native:28 fast:28 static:28 fast:128 static:128 vm:128; do
+            python3 -B tools/soak.py check target/release/kscript --only "$check" || { echo "SOAK FAILED $check"; failed=1; }
+          done
+          exit $failed
+
+  frontend:
+    needs: [packages, soak]
+    if: ${{ !cancelled() && contains(github.event.head_commit.message, '[mutants-all]') }}
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        os: [windows-2022, macos-15]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      PY: ${{ matrix.os == 'windows-2022' && 'python' || 'python3' }}
+      SHARD: count:${{ matrix.shard }}/8
+      ALL: host,lsp,mcp,fmt,debug,ide,fast-build
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: 'false'
+          key: frontend
+          save-if: false
+      - run: $PY -B tools/catalogue.py fetch --output target
+      - run: $PY -B tools/nextest.py
+      - name: No features
+        run: cargo nextest run --locked --no-fail-fast --partition "$SHARD"
+      - name: Catalogue tests with stand-ins
+        if: ${{ !cancelled() }}
+        run: |
+          unset KSCRIPT_CATALOG
+          cargo nextest run --locked --no-fail-fast --partition "$SHARD" --features "$ALL" --test it -E 'test(/^(catalogue|projects|update|lsp|mcp|debug|commands)::/)'
+      - name: Every feature
+        if: ${{ !cancelled() }}
+        env:
+          KSCRIPT_REQUIRE_RELEASED_CATALOGUE: "1"
+        run: cargo nextest run --locked --no-fail-fast --partition "$SHARD" --features "$ALL" --bins --tests
+      - name: Formatter and parallel reads
+        if: ${{ !cancelled() && matrix.shard == 8 }}
+        run: |
+          failed=0
+          cargo nextest run --locked --no-fail-fast --features fmt --test it -E 'test(/^formatter::/)' || failed=1
+          cargo nextest run --locked --no-fail-fast --features parallel-exec,host --bin kscript --test it -E 'kind(bin) | test(/^(parallel|parallel_reads)::/)' || failed=1
+          exit $failed
