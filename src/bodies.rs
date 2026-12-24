@@ -12,14 +12,17 @@ use std::{
     net::TcpStream,
     path::Path,
     rc::Rc,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 /// The largest body that waits in a file.
 pub const LARGEST: u64 = 1 << 30;
-/// The parts of one form, and the head of each.
+/// The parts of one form, the head of each, and all of their heads together,
+/// which stay in memory and which the program reads.
 const PARTS: usize = 256;
 const HEAD: usize = 8 * 1024;
+const HEADS: usize = 64 * 1024;
 const CHUNK: usize = 64 * 1024;
 /// A client that sends nothing for this long, or keeps below this rate, is
 /// not waited for.
@@ -42,6 +45,14 @@ pub struct Part {
 pub struct Spool {
     file: fs::File,
     parts: Option<Vec<Part>>,
+    place: Option<Arc<()>>,
+}
+
+impl Spool {
+    /// Keeps a place for as long as the file is there.
+    pub fn holds(&mut self, place: Arc<()>) {
+        self.place = Some(place);
+    }
 }
 
 enum Data {
@@ -52,6 +63,7 @@ enum Data {
 pub struct Body {
     data: Data,
     parts: Option<Vec<Part>>,
+    _place: Option<Arc<()>>,
 }
 
 impl From<Rc<[u8]>> for Body {
@@ -59,6 +71,7 @@ impl From<Rc<[u8]>> for Body {
         Body {
             data: Data::Memory(bytes),
             parts: None,
+            _place: None,
         }
     }
 }
@@ -68,6 +81,7 @@ impl From<Spool> for Body {
         Body {
             data: Data::File(spool.file),
             parts: spool.parts,
+            _place: spool.place,
         }
     }
 }
@@ -241,6 +255,7 @@ impl Incoming {
         Ok(Spool {
             file: self.file,
             parts,
+            place: None,
         })
     }
 }
@@ -338,6 +353,7 @@ fn split(input: impl Read, boundary: &str) -> Checked<Option<Vec<Part>>> {
         return Ok(None);
     }
     let mut parts = Vec::new();
+    let mut heads = 0;
     loop {
         if input.follows(b"--")? {
             input.follows(b"\r\n")?;
@@ -353,6 +369,10 @@ fn split(input: impl Read, boundary: &str) -> Checked<Option<Vec<Part>>> {
         let Some(Ok(head)) = end.map(|end| String::from_utf8(near[..end].to_vec())) else {
             return Ok(None);
         };
+        heads += head.len();
+        if heads > HEADS {
+            return Ok(None);
+        }
         input.take(head.len() + 4);
         let from = input.at;
         let mut text = Text {
@@ -445,6 +465,8 @@ mod tests {
         }
         let long = "a".repeat(HEAD);
         let many = vec![("a: 1", &b"x"[..]); PARTS + 1];
+        let full = "a".repeat(HEAD - 4);
+        let heads = vec![(&*full, &b"x"[..]); HEADS / HEAD + 1];
         for body in [
             [&whole[..], b"more"].concat(),
             [b"before", &whole[..]].concat(),
@@ -452,11 +474,13 @@ mod tests {
             b"--x7 \r\na: 1\r\n\r\nx\r\n--x7--\r\n".to_vec(),
             form(&[(&long, b"x")]),
             form(&many),
+            form(&heads),
         ] {
             assert_eq!(split(&body[..], "x7").unwrap(), None);
         }
         assert_eq!(split(&whole[..], "").unwrap(), None);
         assert!(split(&form(&many[1..])[..], "x7").unwrap().is_some());
+        assert!(split(&form(&heads[1..])[..], "x7").unwrap().is_some());
     }
 
     #[test]

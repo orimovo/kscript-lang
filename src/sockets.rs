@@ -12,7 +12,7 @@ use std::{
     io::{self, Read, Write},
     net::{IpAddr, TcpListener, TcpStream},
     sync::{
-        Arc, Condvar, Mutex, MutexGuard,
+        Arc, Condvar, Mutex, MutexGuard, Weak,
         atomic::{AtomicU64, Ordering},
         mpsc::{Receiver, Sender},
     },
@@ -75,7 +75,8 @@ const MAX_HEADS: usize = 256;
 const MAX_PARKED: usize = 112;
 // Replies the host sends for the workers.
 const MAX_REPLIES: usize = 128;
-// Large bodies on their way into a file, each with a thread that waits for it.
+// Large bodies in a file, from the first byte until their request ends. While
+// one arrives a thread waits for it.
 const MAX_UPLOADS: usize = 8;
 // When there is no room for more, whoever is further behind than this gives
 // way: a request that is not all here, or a reply taken slower than MIN_RATE.
@@ -548,8 +549,8 @@ struct Table {
     ready: VecDeque<Ready>,
     parked: VecDeque<(TcpStream, IpAddr, Time)>,
     replies: Vec<Reply>,
-    /// Bodies that threads of their own read into files.
-    uploads: usize,
+    /// Large bodies that are in a file or on their way into one.
+    uploads: Vec<(IpAddr, Weak<()>)>,
     load: Load,
     /// When a worker was last asked for, from those that wait for memory.
     asked: Option<Time>,
@@ -856,6 +857,21 @@ impl Table {
         } else {
             DEFAULT_PER_IP
         })
+    }
+
+    /// A place for a large body, which ends with what it is given to. Whoever
+    /// sends slowly could keep all of them for hours, so an address that stands
+    /// for one client has half.
+    fn upload_place(&mut self, ip: IpAddr) -> Option<Arc<()>> {
+        self.uploads.retain(|(_, place)| place.strong_count() > 0);
+        let one = !self.loopback && self.limits.per_ip.is_none();
+        let own = self.uploads.iter().filter(|(other, _)| *other == ip);
+        if self.uploads.len() == MAX_UPLOADS || one && own.count() == MAX_UPLOADS / 2 {
+            return None;
+        }
+        let place = Arc::new(());
+        self.uploads.push((ip, Arc::downgrade(&place)));
+        Some(place)
     }
 
     fn sockets_of(&self, ip: IpAddr) -> usize {
@@ -2264,12 +2280,11 @@ impl Sockets {
     /// then waits for a worker as if it had just arrived. Without a place for
     /// it the caller has it back.
     pub fn receive(&self, upload: Upload) -> Checked<Option<Upload>> {
-        let mut table = self.lock();
-        if table.uploads == MAX_UPLOADS {
+        let ip = upload.claim.as_ref().map(|claim| claim.ip);
+        let place = ip.and_then(|ip| self.lock().upload_place(ip));
+        let Some(place) = place else {
             return Ok(Some(upload));
-        }
-        table.uploads += 1;
-        drop(table);
+        };
         let sockets = self.clone();
         let read = move || {
             let Upload {
@@ -2282,9 +2297,9 @@ impl Sockets {
             let _ = stream.set_nonblocking(true);
             let mut table = sockets.lock();
             table.refresh();
-            table.uploads -= 1;
-            match (done, claim.as_ref().map(|claim| claim.ip)) {
-                (Ok(body), Some(ip)) => {
+            match (done, ip) {
+                (Ok(mut body), Some(ip)) => {
+                    body.holds(place);
                     // The table gives the place back from here on.
                     *table.ips.entry(ip).or_default() += 1;
                     let since = table.now;
@@ -2309,10 +2324,7 @@ impl Sockets {
             sockets.0.wake.notify_all();
         };
         let thread = thread::Builder::new().name("kscript-upload".into());
-        if thread.spawn(read).is_err() {
-            self.lock().uploads -= 1;
-            return Err("KS_IO");
-        }
+        thread.spawn(read).map_err(|_| "KS_IO")?;
         Ok(None)
     }
 

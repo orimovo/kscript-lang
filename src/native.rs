@@ -377,6 +377,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             runtime_source(include_str!("bodies.rs"))
         } else {
             r#"pub enum Spool {}
+            impl Spool { pub fn holds(&mut self, _: std::sync::Arc<()>) {} }
             pub struct Part { pub head: String, pub size: u64, pub text: bool }
             pub struct Body;
             pub const LARGEST: u64 = 0;

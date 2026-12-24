@@ -862,7 +862,6 @@ fn a_large_body_takes_no_worker_and_its_request_comes_again() {
     other.write_all(b"GET /y HTTP/1.1\r\n\r\n").unwrap();
     let between = ready(&sockets, Duration::from_secs(2)).expect("another request");
     assert!(between.head.starts_with("GET /y") && !between.unread);
-    assert_eq!(sockets.lock().uploads, 1);
     drop(between);
     client.write_all(&body[1000..]).unwrap();
     let got = ready(&sockets, Duration::from_secs(10)).expect("the whole request");
@@ -871,9 +870,90 @@ fn a_large_body_takes_no_worker_and_its_request_comes_again() {
     let parts = whole.parts("x7").unwrap().unwrap();
     assert_eq!(parts.len(), 1);
     assert_eq!(parts[0].size as usize, size - 14 - 10);
-    assert_eq!(sockets.lock().uploads, 0);
     drop(got.claim);
     assert!(sockets.lock().ips.is_empty());
+}
+
+/// Its file is on the disk until the request ends, not until it is read.
+#[test]
+fn a_large_body_keeps_its_place_until_its_request_ends() {
+    let (sockets, address) = serve(64, 5);
+    let size = 2 * crate::values::MAX_BYTES;
+    let mut clients: Vec<_> = (0..MAX_UPLOADS)
+        .map(|_| {
+            let client = post(address, size, size);
+            let got = ready(&sockets, Duration::from_secs(2)).expect("the head alone");
+            assert!(sockets.receive(upload(got, size)).unwrap().is_none());
+            client
+        })
+        .collect();
+    for client in &mut clients {
+        client.write_all(&large(size)).unwrap();
+    }
+    // All are there. One waits for a worker, the others have one.
+    let mut running: Vec<_> = (1..clients.len())
+        .map(|_| {
+            let got = ready(&sockets, Duration::from_secs(10)).expect("a whole request");
+            crate::bodies::Body::from(got.body.unwrap())
+        })
+        .collect();
+    while sockets.lock().ready.is_empty() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    for _ in 0..2 {
+        assert!(sockets.lock().ready[0].body.is_some());
+        let _client = post(address, size, size);
+        while sockets.lock().ready.len() == 1 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut got = sockets.lock().ready.pop_back().unwrap();
+        got.claim = Some(Claim {
+            inner: Arc::clone(&sockets.0),
+            ip: got.ip,
+        });
+        let back = sockets.receive(upload(got, size)).unwrap();
+        // The second time a request has ended.
+        assert_eq!(back.is_some(), running.len() == MAX_UPLOADS - 1);
+        running.pop();
+    }
+}
+
+/// Others can still send a file while one address keeps all that it may.
+#[test]
+fn one_address_has_half_of_the_places_for_large_bodies() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let size = 2 * crate::values::MAX_BYTES;
+    // Behind a proxy here, or one the operator speaks of, all have one address.
+    for (loopback, per_ip, most) in [
+        (false, None, MAX_UPLOADS / 2),
+        (true, None, MAX_UPLOADS),
+        (false, Some(64), MAX_UPLOADS),
+    ] {
+        let sockets = Sockets::default();
+        sockets.configure(None, None, per_ip);
+        sockets.lock().loopback = loopback;
+        let ask = |ip| {
+            let client = connect(address);
+            let claim = Claim {
+                inner: Arc::clone(&sockets.0),
+                ip,
+            };
+            *sockets.lock().ips.entry(ip).or_default() += 1;
+            let mut got = waits("POST /x HTTP/1.1\r\n\r\n");
+            got.stream = listener.accept().unwrap().0;
+            got.claim = Some(claim);
+            (client, sockets.receive(upload(got, size)).unwrap())
+        };
+        let mut clients = Vec::new();
+        for _ in 0..most {
+            let (client, back) = ask(HERE);
+            assert!(back.is_none());
+            clients.push(client);
+        }
+        assert!(ask(HERE).1.is_some());
+        assert_eq!(ask(THERE).1.is_some(), most == MAX_UPLOADS);
+    }
 }
 
 #[test]
