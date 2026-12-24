@@ -155,9 +155,9 @@ if due != null {
 | --- | --- |
 | `matches(p)` | Whether the pattern is anywhere in it. `/^…$/` asks for the whole text |
 | `find(p)` | The first `Match`, or `null` |
-| `findAll(p)` | A list of each `Match`, at most 10,000 |
+| `findAll(p)` | A list of each `Match`, at most 10,000. One match or list holds at most 1 MiB, and counts its text again for each group |
 | `replace(p, text)` | Each match replaced. The text is put in as written, so `$1` is no group |
-| `replace(p, fn(m) => ...)` | Each match replaced by the text that the function returns |
+| `replace(p, fn(m) => ...)` | Each match replaced by the text that the function returns. Any number of matches |
 | `split(p)` | The parts between the matches. Parts at the ends may be empty |
 | `escapeRegex()` | The text as a pattern of exactly that text |
 | `toRegex()`, `toRegex("i")` | A pattern from text without slashes. A bad one throws `Type` |
@@ -174,7 +174,7 @@ if due != null {
 | `i` | Either case, in all of Unicode. A letter outside ASCII never equals one inside it |
 | `m` | `^` and `$` also match at each line |
 | `s` | `.` also matches a new line |
-| `x` | Spaces and `# comments` in the pattern are left out |
+| `x` | Spaces, tabs, new lines and `# comments` in the pattern are left out |
 
 ### Keep a pattern
 
@@ -209,8 +209,8 @@ A slash is written `\/`, or `/` inside `[ ]`. Two limits keep every match quick:
 
 | Limit | Size |
 | --- | --- |
-| One pattern | 1,024 bytes, 32 groups, a count of 1,000 and 1,024 places after counts are written out |
-| One call | 134,217,728 characters times places, then `KS_RESOURCE_LIMIT`. Every 64 of them are one step of the run |
+| One pattern | 1,024 bytes with each slash as `\/`, 32 groups, a count of 1,000 and 1,024 places after counts are written out |
+| One call | 134,217,728 characters times places, then `KS_RESOURCE_LIMIT`. Every 64 of them are one step of the run, also when nothing matches |
 
 Matching never goes back in the text. It takes time in proportion to the text for every pattern, so `/^(a+)+$/` is as safe as any other. The first alternative that fits wins, as in Python and Go. When a group repeats and can match nothing, such as `(a*)*`, it holds what Go gives, which is not always what Python gives. [The tests](../tests/regex.rs) run on the VM and as built programs.
 

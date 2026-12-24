@@ -165,13 +165,16 @@ fn saved(input: string): string {
 assert(saved("/a/x") == "x" and saved("/a/g") == "no" and saved("a") == "no")
 let long = "(?<year>\\d+)  # the year\n -\n (?<month>\\d+)"->toRegex("x")
 for m in "2026-11"->findAll(long) { assert(m.groups["month"] == "11") }
-for c in "\\.+*?()|[]\{\}^$/#- &~"->chars() {
+for c in "\\.+*?()|[]\{\}^$/#- &~\t\n\r\u{A0}\u{0B}"->chars() {
     assert("a{c}b"->matches("^a{c->escapeRegex()}b$"->toRegex()))
     assert("a{c}b"->matches("^a{c->escapeRegex()}b$"->toRegex("x")))
 }
 "##,
     );
     stops("fn f(s: string) => s->toRegex()\necho f('a**(')", "KS_TYPE");
+    // With its slashes escaped it would be too long to read back.
+    stops("echo \"/\"->repeat(600)->toRegex().flags", "KS_TYPE");
+    holds("let p = \"/\"->repeat(500)->toRegex()\nlet q: regex = p->toString()\nassert(p == q)");
     stops("fn f(s: string): regex => s\necho f('[a-z]+')", "KS_REGEX");
 }
 
@@ -242,6 +245,13 @@ assert("é 3 cats, 4 é"->replace(/\d+/, fn(n) => "{n.text->toInt() * 2}") == "�
 assert("none"->replace(/\d/, fn(n) => "x") == "none")
 assert("ab"->replace(/x*/, "-") == "-a-b-")
 assert("5"->replace(/\d/, "$9") == "$9")
+assert("tea"->replace(/(tea)/, "$1.50") == "$1.50")
+// More matches than a list holds, over the end of a round.
+let words = "é b "->repeat(6000)
+let marked = words->replace(/\S+/, fn(m) => "{m.start}{m.text}")
+assert(marked->countOf("é") == 6000 and marked->endsWith("23996é 23998b "))
+let gaps = "ab"->repeat(4096)->replace(/b*/, fn(m) => "-")
+assert(gaps == "-a"->repeat(4096) + "-")
 fn double(m: map): string => m.text + m.text
 assert("a1b2"->replace(/\d/, double) == "a11b22")
 let twice = fn(m) => "<{m.text}>"
@@ -327,7 +337,25 @@ fn pick(text: string): bool { return /x/ == /x/ and text->matches(/a/) }
 assert(pick("a") and not not /x/->toString()->startsWith("/"))
 "##,
     );
+    // Names that are words elsewhere still divide.
+    holds(
+        r##"
+let or = 8
+fn half(in: int): float => in / 2 / 1
+assert(or / 2 / 2 == 2 and half(in: 4) == 2)
+assert("x"->matches(/y/) or /x/ == /x/)
+assert({in: 6}.in / 2 / 3 == 1)
+fn pick(a: regex, b: string): string => b->replace(a, "")
+assert(pick(/\,/, "a,b"->replace(/,/, ",")) == "ab")
+"##,
+    );
     for (source, code) in [
+        (
+            "fn f(a: string, p: regex) => a\necho f(\"a\", ‹/b›, c/)",
+            "KS_SYNTAX",
+        ),
+        ("echo ‹<›/p>", "KS_SYNTAX"),
+        ("echo \"a‹{›/b\"", "KS_SYNTAX"),
         ("let a = ‹/›abc\necho a", "KS_SYNTAX"),
         (
             "fn f(t: string, p: regex) => t\necho f(\"a\", ‹/›,\\s*/)",
@@ -400,6 +428,12 @@ fn a_call_that_mixes_text_and_pattern_is_refused() {
         let error = Script::new(&source).invoke("check", &[], 3);
         assert_eq!(error["suggestion"], better, "{word}");
     }
+    // No other word is taken for one of these.
+    let error = Script::new("echo /x/->upper()").invoke("check", &[], 3);
+    assert_eq!(
+        (&error["code"], &error["method"]),
+        (&"KS_METHOD".into(), &"upper".into())
+    );
     for (source, code) in [
         ("echo \"x\"->replace(/x/, fn(m) => 3)", "KS_TYPE"),
         ("echo \"x\"->replace(\"x\", fn(m) => \"y\")", "KS_TYPE"),
@@ -447,6 +481,10 @@ fn a_hidden_text_is_not_matched() {
         let error = Script::new(&source).invoke("run", &[], 3);
         assert_eq!(error["code"], code, "{source} {error}");
     }
+    let source = "fn any(v: any): any => v\n\
+        fn f(t: hidden string) { echo \"x\"->replace(/x/, fn(m): any => any(t)) }\nf(\"x\")";
+    let error = Script::new(source).invoke("run", &[], 3);
+    assert_eq!(error["code"], "KS_HIDDEN", "{error}");
     stops(
         "fn any(v: any): any => v\nfn f(token: hidden string) { echo any(token)->replace(/x/, fn(m) => \"y\") }\nf(\"x\")",
         "KS_HIDDEN",
@@ -476,6 +514,40 @@ assert(long->find(/a*?$/)?.end == 60000)
         "echo \"a\"->repeat(20000)->findAll(/a/).length",
         "KS_VALUE_LIMIT",
     );
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn a_pattern_that_does_not_match_costs_steps() {
+    let script = Script::new(
+        r##"
+type Odd with [string] { pattern: /(?:[a-z]*[0-9]*){100}!/ }
+fn odd(text: string): bool {
+    let o: Odd = text catch Type => return false
+    return true
+}
+let text = "a"->repeat(500)
+for i in 0..40 { let o = odd(text) }
+"##,
+    );
+    let budget = ["--deadline", "300", "--steps", "50000"];
+    assert_eq!(script.invoke("run", &budget, 3)["code"], "KS_STEP_LIMIT");
+}
+
+#[test]
+fn a_tag_of_a_view_takes_a_pattern() {
+    let script = Script::new("import './pages.kscript' as pages\necho pages.Row(\"a>b\")\n");
+    let library = "export sealed type Html with [string] {}\n\
+        export fn escapeValue(value: any): string => \"{value}\"\n\
+        export fn escapeUrl(value: any, attribute: string, next: string): string => \"{value}\"\n\
+        export fn escapePath(value: any): string => \"{value}\"\n\
+        export fn unsafeRaw(text: string): Html => text\n";
+    fs::write(script.0.join("view.kscript"), library).unwrap();
+    let pages = "import './view.kscript' as view\n\
+        export view Row(t: string) {\n\
+        <k:if t->matches(/>|\\}/)><b>{t->replace(/[>\"}]/, \"-\")}</b></k:if><k:let n = 4 / 2/>{n / 2}\n}\n";
+    fs::write(script.0.join("pages.kscript"), pages).unwrap();
+    assert_eq!(script.invoke("run", &[], 0)["output"], "<b>a-b</b>1.0");
 }
 
 #[test]

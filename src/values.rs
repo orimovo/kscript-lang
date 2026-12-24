@@ -824,7 +824,10 @@ impl Val {
             "false" => Ok(Bool(false)),
             "null" => Ok(Null),
             _ if text.starts_with('@') => Str(text.into()).coerce("handle"),
-            _ if text.starts_with('/') => Ok(Native(Domain::parse("regex", text)?)),
+            _ if text.starts_with('/') => {
+                let made = crate::regex::literal(text).ok_or("KS_REGEX")?;
+                Ok(Native(Domain::Regex(made)))
+            }
             _ if text
                 .get(..3)
                 .is_some_and(|c| c.bytes().all(|b| b.is_ascii_uppercase())) =>
@@ -1508,7 +1511,7 @@ impl Val {
                     order.into_iter().map(|i| xs[i].clone()).collect(),
                 )))
             }
-            (Str(s), "#replaced", _) => crate::regex::method(&s, name, args),
+            (Str(s), "#round" | "#replaced", _) => crate::regex::method(&s, name, args),
             (_, "#items" | "#pairs", []) => Err("KS_TYPE".into()),
             _ => Err("KS_METHOD".into()),
         }

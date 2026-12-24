@@ -196,7 +196,9 @@ const NO_REGEX: &str = r#"#[derive(Clone, Debug, PartialEq)]
                 pub fn text(&self) -> String { String::new() }
                 pub fn is_match(&self, _: &str, _: bool) -> Result<bool, &'static str> { Err("KS_METHOD") }
             }
-            pub fn read(_: &str) -> Option<std::rc::Rc<Regex>> { None }
+            pub fn spent() -> usize { 0 }
+            pub fn parse(_: &str) -> Option<Regex> { None }
+            pub fn literal(_: &str) -> Option<std::rc::Rc<Regex>> { None }
             pub fn method(_: &str, _: &str, _: &[crate::values::Val]) -> Result<crate::values::Val, String> {
                 Err("KS_METHOD".into())
             }"#;
@@ -785,7 +787,12 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             } else {
                 ""
             };
-            write!(source, "}})(); if let Some(value)=s.thrown.take(){{if let Some((height,dest))=guards.pop(){{{reset}{caught}s.stack.truncate(height);s.stack.push(value);block=dest;continue}} s.thrown=Some(value);}}return result;}}").unwrap();
+            let spent = if patterns {
+                "s.remaining=s.remaining.saturating_sub(regex::spent());"
+            } else {
+                ""
+            };
+            write!(source, "}})(); if let Some(value)=s.thrown.take(){{if let Some((height,dest))=guards.pop(){{{reset}{caught}{spent}s.stack.truncate(height);s.stack.push(value);block=dest;continue}} s.thrown=Some(value);}}return result;}}").unwrap();
         }
         source.push_str("}\n");
     }

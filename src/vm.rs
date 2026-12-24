@@ -363,6 +363,7 @@ impl Program {
         use Op::*;
         // Dropped after everything this run made.
         let _memory = crate::memory::enter(false);
+        crate::regex::spent();
         let methods = runtime::MethodScope::default();
         // A joined entry counts its caller's captures against the same limit.
         #[cfg(feature = "parallel-exec")]
@@ -413,6 +414,8 @@ impl Program {
         macro_rules! raise {
             ($value:expr,$code:expr) => {{
                 let exception = $value;
+                // A pattern that did not match costs as much as one that did.
+                remaining = remaining.saturating_sub(crate::regex::spent());
                 let Some((depth, height, dest)) = guards.pop() else {
                     #[cfg(feature = "testing")]
                     crate::checked::threw(&exception);

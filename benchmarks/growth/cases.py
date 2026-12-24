@@ -192,8 +192,9 @@ CASES = {
     "string.equals": once(TEXT + "\nlet o = prose(n)", "s == o"),
     "string.pattern": once('let s = "a1"->repeat(100)\nvar t = 0\n'
                            "for i in 0..n { let w: Word = s\nt += 1 }", "t"),
-    # An engine that goes back never finishes these.
-    **{f"string.pattern {name}": once('let s = "a"->repeat(n * 10)', f"s->{call}") for name, call in {
+    # An engine that goes back never finishes these. A shorter text costs less
+    # than starting the program varies.
+    **{f"string.pattern {name}": once('let s = "a"->repeat(n * 80)', f"s->{call}") for name, call in {
         "nested": "matches(/^(a+)+$b/)", "empty": "matches(/(a*)*b/)",
         "choice": "find(/(a|aa)+$b/)?.start ?? -1",
         "lazy": "find(/(.*?a){9}b/)?.start ?? -1",

@@ -4442,7 +4442,7 @@ impl Compiler<'_, '_> {
         if let E::Route(path, _) = &e.kind {
             // `(t, /,/)` reads as the route `/` and more.
             let message = match path.as_str() {
-                "/" => "Write \\, for a comma that starts a pattern, or name the pattern with let",
+                "/" => "Write \\, for the comma in this pattern, or name the pattern with let",
                 _ => "A /path literal is only the path of a route",
             };
             return Err(err("KS_SYNTAX", span(e), message));

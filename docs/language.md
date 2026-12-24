@@ -1109,11 +1109,11 @@ Double-quoted strings interpolate `{expression}`. Their escapes are `\"`, `\\`, 
 | Where | A `/` is |
 | --- | --- |
 | After a name, a number, text, `)`, `]` or `}`, also on the next line | Division: `total / n / 2` |
-| Where a value starts: after an operator, `(`, `[`, `,`, `:`, `=>`, `return`, `echo`, `not`, `in`, `and`, `or`, `if`, `while` | A [pattern](native-types.md#regular-expressions): `let word = /^[a-z]+$/i` |
+| Where a value starts: after an operator, `(`, `[`, `,`, `:`, `=>`, `return`, `echo`, `not`, `if`, `while`, and `in`, `and` or `or` between two values | A [pattern](native-types.md#regular-expressions): `let word = /^[a-z]+$/i` |
 | In a call that is no method, when it runs up to `,`, `)` or the end of the line | A [route](#typed-route-literals): `get(/users/:id<int>, show)`. `/cat/` and `/cat/i` are patterns where no route is expected |
 | Anywhere else | `//` and `/*` start a comment |
 
-A pattern ends at the first `/` on its line that is not `\/` and not inside `[ ]`. Text in it is never filled in. In a plain call, write a pattern that starts with a comma as `/\,\s*/`, because `/,` is the route `/` there. Write a long pattern as text and `->toRegex("x")`.
+A pattern ends at the first `/` on its line that is not `\/` and not inside `[ ]`. Text in it is never filled in. In a plain call, write a comma in a pattern as `/\,\s*/` or `/a\, b/`, because the route could end there. Write a long pattern as text and `->toRegex("x")`.
 
 ## Exceptions
 
@@ -1767,7 +1767,7 @@ An unknown named field is `KS_LABEL`, beside a record too, an unknown `.word` is
 | `trim`, `lower`, `upper` | Rules on `type … with [string]` |
 | `pattern: /…/` | A [regular expression](native-types.md#regular-expressions) that the whole text must match |
 | Field flags | `username: Username(unique)`. Each flag is an optional `bool` member of the library's `FieldType`. Unknown flag `KS_ARGUMENT`, repeat `KS_DUPLICATE` |
-| Rule data | `FieldType.rule` carries `[min, max, oneOf, fold, pattern, ...]` for `CHECK`. A pattern with flags is written `/…/i` |
+| Rule data | `FieldType.rule` carries `[min, max, oneOf, fold, pattern, ...]` for `CHECK`. A pattern with flags is written `/…/i`. A slash in a pattern is `\/`, so a first `/` always means that form |
 | Errors | A duplicate on a non-key `unique` field is 422 `{path, code: "unique"}`. A duplicate key is 409. The storage service never reports SQL text |
 
 ## Other proposals to prototype

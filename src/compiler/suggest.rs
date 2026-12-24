@@ -61,8 +61,9 @@ impl Compiler<'_, '_> {
         }
         let named = || crate::domain::methods().filter(|m| accepts_receiver(m.0, base));
         let shown = self.cx.spell_kind(t);
-        if base == "regex" && name != "toString" {
-            let text = self.on_pattern(target, name, args);
+        if base == "regex"
+            && let Some(text) = self.on_pattern(target, name, args)
+        {
             return err("KS_METHOD", place, &text);
         }
         if named().any(|m| m.1 == name) {

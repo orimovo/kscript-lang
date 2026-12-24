@@ -170,7 +170,10 @@ impl Domain {
                 Ok(Slug(s.into()))
             }
             "semver" => Ok(Semver(Rc::new(Version::parse(s)?))),
-            "regex" => crate::regex::read(s).map(Self::Regex).ok_or("KS_REGEX"),
+            "regex" => {
+                let made = crate::regex::parse(s).ok_or("KS_REGEX")?;
+                Ok(Self::Regex(Rc::new(made)))
+            }
             _ => Err("KS_TYPE"),
         }
     }

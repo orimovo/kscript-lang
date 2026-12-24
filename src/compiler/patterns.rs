@@ -66,11 +66,14 @@ fn placeholder(text: &str, shape: &Shape) -> Option<String> {
         rest = &rest[at + 1..];
         let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
         let number = rest[..digits].parse::<usize>().ok();
+        // `$1.50` is a price.
+        let price = rest[digits..].strip_prefix('.');
+        let price = price.is_some_and(|cents| cents.starts_with(|c: char| c.is_ascii_digit()));
         let name = [('{', '}'), ('<', '>')].iter().find_map(|&(open, close)| {
             let (name, _) = rest.strip_prefix(open)?.split_once(close)?;
             shape.names.iter().any(|(n, _)| n == name).then_some(name)
         });
-        if let Some(number) = number.filter(|n| *n <= shape.count) {
+        if let Some(number) = number.filter(|n| *n <= shape.count && !price) {
             let _ = write!(out, "{{m.captures[{number}]}}");
             rest = &rest[digits..];
             found = true;
@@ -197,20 +200,21 @@ impl Compiler<'_, '_> {
     }
 
     /// `/x/->test(text)`, as other languages write it.
-    pub(super) fn on_pattern(&self, target: &Expr, name: &str, args: &[Arg]) -> String {
+    pub(super) fn on_pattern(&self, target: &Expr, name: &str, args: &[Arg]) -> Option<String> {
         let better = match name {
-            "find" | "exec" | "search" => "find",
+            "find" | "match" | "exec" | "search" => "find",
             "findAll" | "matchAll" | "match_all" => "findAll",
             "replace" | "split" => name,
-            _ => "matches",
+            "test" | "matches" | "isMatch" => "matches",
+            _ => return None,
         };
         let pattern = pattern_text(target).map(str::to_owned).or(dotted(target));
         let text = args.first().and_then(|arg| dotted(&arg.value));
-        format!(
+        Some(format!(
             "Call it on the text: {}->{better}({})",
             text.as_deref().unwrap_or("text"),
             pattern.as_deref().unwrap_or("pattern")
-        )
+        ))
     }
 
     /// The first argument of a method of a text, already on the stack.

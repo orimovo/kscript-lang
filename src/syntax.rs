@@ -903,9 +903,9 @@ struct Lexer<'a> {
 }
 
 /// The words that a value follows.
-const BEFORE_VALUE: [&str; 10] = [
-    "return", "echo", "not", "in", "and", "or", "if", "while", "throw", "assert",
-];
+const BEFORE_VALUE: [&str; 5] = ["return", "echo", "not", "if", "while"];
+/// These can be names too. They are words only after a value.
+const BETWEEN_VALUES: [&str; 3] = ["in", "and", "or"];
 /// No pattern is this long, so a missing slash is not looked for any further.
 const LONGEST_PATTERN: usize = 2048;
 
@@ -939,6 +939,17 @@ fn closing_slash(source: &str, start: usize) -> Result<usize> {
         start,
         start + 1,
     ))
+}
+
+/// Whether the text behind a comma ends a pattern: `, b/)` would divide by
+/// nothing.
+fn closes(more: &str) -> bool {
+    more.split_once('/').is_some_and(|(body, rest)| {
+        let value = |c: char| c.is_alphanumeric() || ")]}_".contains(c);
+        body.trim_end().ends_with(value)
+            && !body.contains(['"', '\'', '`', '\n'])
+            && rest.starts_with([')', ','])
+    })
 }
 
 /// The pattern and the flags of a literal such as `/[a-z]+/i`.
@@ -1055,6 +1066,10 @@ impl<'a> Lexer<'a> {
         loop {
             let token = match self.next(level) {
                 Err(e) if e["message"] == "Unterminated string" => return Err(unclosed()),
+                // Text such as "{/name".
+                Err(e) if e["start"] == open + 1 && e["code"] == "KS_SYNTAX" => {
+                    return Err(unclosed());
+                }
                 token => token?,
             };
             match token.text {
@@ -1072,8 +1087,9 @@ impl<'a> Lexer<'a> {
     /// The next `>` outside brackets, or `None` when the header has none.
     fn angle(&mut self, level: usize) -> Result<Option<usize>> {
         let mut depth = 0usize;
-        self.tag = true;
         loop {
+            // `/>` ends the tag only outside brackets.
+            self.tag = depth == 0;
             let token = self.next(level)?;
             depth = match token.text {
                 "" => return Ok(None),
@@ -1118,6 +1134,8 @@ impl<'a> Lexer<'a> {
         } else if c == '/'
             && self.slash != Slash::Divides
             && !(self.tag && self.rest().starts_with('>'))
+            // `</p>` in a place that takes no markup.
+            && !self.source[..start].ends_with('<')
         {
             let path = match self.slash {
                 Slash::Route => self.path_end(start)?,
@@ -1242,15 +1260,16 @@ impl<'a> Lexer<'a> {
         }
         let rest = self.rest();
         // `/,\s*/` would be the route `/` and then nonsense.
-        if self.pos == start + 1
-            && let Some(more) = rest.strip_prefix(',')
-            && (more.starts_with("/)")
-                || more.starts_with("/,")
-                || more.trim_start().starts_with(['\\', '+', '*', '?', '|']))
+        if let Some(more) = rest.strip_prefix(',')
+            && (self.pos == start + 1
+                && (more.starts_with("/)")
+                    || more.starts_with("/,")
+                    || more.trim_start().starts_with(['\\', '+', '*', '?', '|']))
+                || closes(more))
         {
-            return Err(self.token(start).error(
-                "Write \\, for a comma that starts a pattern, or name the pattern with let",
-            ));
+            return Err(self
+                .token(start)
+                .error("Write \\, for the comma in this pattern, or name the pattern with let"));
         }
         let after = rest.trim_start_matches([' ', '\t']);
         let ends = after.is_empty() || after.starts_with([',', ')', '\r', '\n']);
@@ -1272,7 +1291,8 @@ impl<'a> Lexer<'a> {
             ")" | "]" | "}" => Slash::Divides,
             _ if token.route || token.pattern => Slash::Divides,
             text if token.word() => {
-                if chain == Chain::No && BEFORE_VALUE.contains(&text) {
+                let after = self.slash == Slash::Divides && BETWEEN_VALUES.contains(&text);
+                if chain == Chain::No && (after || BEFORE_VALUE.contains(&text)) {
                     Slash::Pattern
                 } else {
                     Slash::Divides

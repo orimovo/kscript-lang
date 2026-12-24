@@ -5,7 +5,7 @@
 //! places a match can still end. The way forward then never tries in vain.
 use crate::{
     gc::Shared,
-    values::{MAX_BYTES, MAX_ITEMS, Val, ordered},
+    values::{MAX_BYTES, MAX_ITEMS, SECRET, Val, ordered},
 };
 use std::{cell::Cell, cell::RefCell, rc::Rc};
 
@@ -22,6 +22,11 @@ const MAX_WORK: usize = 1 << 27;
 const STEP: usize = 64;
 /// How many characters are read before the budget and the deadline are asked.
 const BLOCK: usize = 4096;
+/// So much uncharged work asks for the deadline between two short texts.
+const POLL: usize = 1 << 22;
+/// The matches that `replace` hands to a function at once, and their size.
+const ROUND: usize = 4096;
+const ROUND_BYTES: usize = 1 << 19;
 const LIMIT: &str = "KS_VALUE_LIMIT";
 const NONE: usize = usize::MAX;
 
@@ -287,7 +292,8 @@ impl Parser<'_> {
                     let rest = &self.source[self.at..];
                     self.at += rest.find('\n').unwrap_or(rest.len());
                 }
-                Some(c) if c.is_whitespace() => self.at += c.len_utf8(),
+                // The same characters that `escape` writes with a backslash.
+                Some(' ' | '\t' | '\n' | '\r') => self.at += 1,
                 _ => return,
             }
         }
@@ -797,7 +803,8 @@ impl Regex {
         if pattern.is_empty() {
             return fault(0, 0, "Write a pattern. (?:) matches everywhere");
         }
-        if pattern.len() > MAX_PATTERN {
+        let pattern_text = slashed(pattern);
+        if pattern_text.len() > MAX_PATTERN {
             return fault(0, pattern.len(), "A pattern has at most 1,024 bytes");
         }
         let mut parser = Parser {
@@ -807,7 +814,7 @@ impl Regex {
             dot: flag('s'),
             spaced: flag('x'),
             re: Regex {
-                pattern: slashed(pattern),
+                pattern: pattern_text,
                 flags: "imsx".chars().filter(|c| flag(*c)).collect(),
                 names: vec![],
                 groups: 0,
@@ -879,6 +886,10 @@ impl Regex {
             return Ok(false);
         }
         let mut work = Work(0);
+        // A list of short texts asks between them.
+        if SPENT.get() > POLL {
+            work.check()?;
+        }
         let mut seen = vec![0; self.ops.len()];
         let (mut now, mut next) = (vec![0], vec![]);
         let mut chars = text.chars();
@@ -921,7 +932,7 @@ impl Regex {
                 now.push(0);
             }
             work.0 += 1;
-            if turn % BLOCK == 0 {
+            if turn % BLOCK == 0 || work.0 > MAX_WORK {
                 work.check()?;
             }
         }
@@ -948,11 +959,13 @@ fn slashed(pattern: &str) -> String {
 }
 
 thread_local! {
-    static SPENT: Cell<usize> = const { Cell::new(0) };
+    pub(crate) static SPENT: Cell<usize> = const { Cell::new(0) };
     static CACHE: RefCell<Vec<(String, Rc<Regex>)>> = const { RefCell::new(vec![]) };
 }
+const CACHED: usize = 64;
 
-/// The steps that matching has cost since the last question.
+/// The steps that matching has cost since the last question. A run asks once
+/// when it starts, so it does not pay for what stopped the one before.
 pub fn spent() -> usize {
     SPENT.replace(0) / STEP
 }
@@ -975,26 +988,29 @@ impl Drop for Work {
     }
 }
 
+/// Reads `/pattern/flags`.
 pub fn parse(text: &str) -> Option<Regex> {
+    // Reading costs steps too, for text that a program was sent.
+    drop(Work(text.len().min(MAX_PATTERN) * STEP));
     let (pattern, flags) = text.strip_prefix('/')?.rsplit_once('/')?;
     Regex::new(pattern, flags).ok()
 }
 
-/// Reads `/pattern/flags`. A program keeps the last patterns that it used.
-pub fn read(text: &str) -> Option<Rc<Regex>> {
+/// Reads a literal. The first ones of a program are kept for good, beside the
+/// memory of its runs. Any other pattern counts for the run that made it.
+pub fn literal(text: &str) -> Option<Rc<Regex>> {
     CACHE.with_borrow_mut(|cache| {
-        if let Some(at) = cache.iter().position(|(key, _)| key == text) {
-            cache[..=at].rotate_right(1);
-        } else {
-            // What is kept outlives the run that asked first.
-            crate::memory::aside(|| {
-                let found = Rc::new(parse(text)?);
-                cache.truncate(15);
-                cache.insert(0, (text.to_owned(), found));
-                Some(())
-            })?;
+        if let Some((_, found)) = cache.iter().find(|(key, _)| key == text) {
+            return Some(found.clone());
         }
-        Some(cache[0].1.clone())
+        if cache.len() == CACHED {
+            return parse(text).map(Rc::new);
+        }
+        crate::memory::aside(|| {
+            let found = Rc::new(parse(text)?);
+            cache.push((text.to_owned(), found.clone()));
+            Some(found)
+        })
     })
 }
 
@@ -1023,6 +1039,9 @@ struct Search<'a> {
     at: usize,
     byte: usize,
     ended: bool,
+    /// The turn in which each place was last seen. Each position has its own.
+    seen: Vec<usize>,
+    turn: usize,
     /// Where the last match started, and its groups in bytes.
     start: usize,
     spans: Vec<usize>,
@@ -1030,7 +1049,8 @@ struct Search<'a> {
 }
 
 impl<'a> Search<'a> {
-    fn new(re: &'a Regex, text: &'a str) -> Checked<Self> {
+    /// Matches are looked for from character `first` on.
+    fn new(re: &'a Regex, text: &'a str, first: usize) -> Checked<Self> {
         let words = re.after.len();
         let mut starts: Vec<_> = text.char_indices().step_by(BLOCK).map(|(i, _)| i).collect();
         if starts.is_empty() {
@@ -1048,13 +1068,15 @@ impl<'a> Search<'a> {
             at: 0,
             byte: 0,
             ended: false,
+            seen: vec![0; re.ops.len()],
+            turn: 0,
             start: 0,
             spans: vec![NONE; 2 * re.groups + 2],
             work: Work(0),
         };
         let last = &mut search.kept[blocks * words..];
         search.work.0 += re.row(&[], None, text.chars().next_back(), last, &mut vec![]);
-        for block in (0..blocks).rev() {
+        for block in ((first / BLOCK).min(blocks - 1)..blocks).rev() {
             search.load(block)?;
             search.kept[block * words..][..words].copy_from_slice(&search.rows[..words]);
         }
@@ -1088,6 +1110,19 @@ impl<'a> Search<'a> {
                     .row(&next[..words], Some(self.chars[i]), before, row, &mut stack);
         }
         self.work.check()
+    }
+
+    /// Goes on behind a match that ended at character `end`.
+    fn resume(&mut self, end: usize, empty: bool) -> Checked<()> {
+        // The block that `new` read last.
+        let block = self.block;
+        (self.at, self.byte) = (block * BLOCK, self.starts[block]);
+        while self.at < end && self.step() {}
+        self.spans[1] = self.byte;
+        if empty {
+            self.ended = !self.step();
+        }
+        Ok(())
     }
 
     /// The row of the place in the text.
@@ -1137,7 +1172,7 @@ impl<'a> Search<'a> {
         self.spans.fill(NONE);
         self.spans[0] = self.byte;
         self.start = self.at;
-        let mut seen = vec![NONE; self.re.ops.len()];
+        self.turn += 1;
         let mut jobs = vec![Job::Visit(0)];
         let mut row = self.row()?;
         while let Some(job) = jobs.pop() {
@@ -1149,7 +1184,7 @@ impl<'a> Search<'a> {
                 Job::Visit(at) => at,
             };
             if !bit(&self.rows[row..], at)
-                || std::mem::replace(&mut seen[at as usize], self.at) == self.at
+                || std::mem::replace(&mut self.seen[at as usize], self.turn) == self.turn
             {
                 continue;
             }
@@ -1166,6 +1201,7 @@ impl<'a> Search<'a> {
                     // Its row says that this character fits and that a match
                     // can still end after it, so no other way is needed.
                     self.step();
+                    self.turn += 1;
                     jobs.clear();
                     jobs.push(Job::Visit(at + 1));
                     row = self.row()?;
@@ -1297,29 +1333,77 @@ fn escape(text: &str) -> Checked<String> {
     Ok(out)
 }
 
-/// The text with each match that `findAll` gave replaced by its part.
-fn replaced(text: &str, items: &[Val], parts: &[Val]) -> Result<Val, String> {
-    let mut out = String::new();
-    // Matches come in order, so one way through the text finds them all.
-    let mut places = text.char_indices().map(|(i, _)| i).chain([text.len()]);
-    let (mut next, mut from) = (0, 0);
-    let mut byte = |at: usize| {
-        let found = places.nth(at - next);
-        next = at + 1;
-        found.ok_or("KS_INDEX")
+/// The next matches for `replace` with a function, behind the ones that
+/// `state` says. The first item is the state for the next round: twice the
+/// character where the last match ended, and one more after an empty match.
+/// It is -1 when no match is left.
+fn round(re: &Regex, text: &str, state: i64) -> Result<Val, String> {
+    let end = usize::try_from(state / 2).map_err(|_| "KS_INDEX")?;
+    let mut search = Search::new(re, text, end)?;
+    if state > 0 {
+        search.resume(end, state % 2 == 1)?;
+    }
+    let mut items = vec![Val::Int(-1)];
+    // What the names and numbers of one match take as text.
+    let one = 80 + re.names.iter().map(|n| n.0.len()).sum::<usize>() + 12 * re.groups;
+    let (mut size, mut state) = (0, 0);
+    while search.next()? {
+        let texts = search.spans.chunks(2);
+        size += one + 3 * texts.map(|s| s[1].saturating_sub(s[0])).sum::<usize>();
+        if items.len() > 1 && (items.len() > ROUND || size > ROUND_BYTES) {
+            items[0] = Val::Int(state);
+            break;
+        }
+        items.push(search.value());
+        let empty = search.spans[0] == search.spans[1];
+        let end = if empty { search.start } else { search.at };
+        state = 2 * end as i64 + i64::from(empty);
+        crate::memory::check()?;
+    }
+    Ok(Val::List(Shared::new(items)))
+}
+
+/// `out` with one round of matches replaced by their parts.
+fn replaced(text: &str, args: &[Val]) -> Result<Val, String> {
+    let [
+        Val::List(items),
+        Val::List(parts),
+        Val::Str(done),
+        Val::Int(state),
+    ] = args
+    else {
+        return Err("KS_TYPE".into());
     };
-    for (item, part) in items.iter().zip(parts) {
+    let mut out = done.to_string();
+    // Matches come in order, so one way through the text finds them all.
+    let mut place = (0, 0);
+    let mut byte = |at: i64| {
+        let at = usize::try_from(at).ok()?;
+        let rest = &text[place.1..];
+        let mut places = rest.char_indices().map(|(i, _)| i).chain([rest.len()]);
+        place = (at, place.1 + places.nth(at.checked_sub(place.0)?)?);
+        Some(place.1)
+    };
+    let mut from = byte(*state / 2).ok_or("KS_INDEX")?;
+    for (item, part) in items.iter().skip(1).zip(parts.iter()) {
         let (Val::Int(start), Val::Str(old), Val::Str(new)) =
             (item.field("start")?, item.field("text")?, part)
         else {
-            return Err("KS_TYPE".into());
+            return Err(if part.holds_hidden() {
+                SECRET
+            } else {
+                "KS_TYPE"
+            }
+            .into());
         };
-        let start = byte(start as usize)?;
-        append(&mut out, &text[from..start])?;
+        let start = byte(start).ok_or("KS_INDEX")?;
+        append(&mut out, text.get(from..start).ok_or("KS_INDEX")?)?;
         append(&mut out, new)?;
         from = start + old.len();
     }
-    append(&mut out, &text[from..])?;
+    if let Some(Val::Int(-1)) = items.first() {
+        append(&mut out, text.get(from..).ok_or("KS_INDEX")?)?;
+    }
     Ok(Val::Str(out.into()))
 }
 
@@ -1336,17 +1420,21 @@ pub fn method(text: &str, name: &str, args: &[Val]) -> Result<Val, String> {
             if flags.contains('/') {
                 return Err("KS_TYPE".into());
             }
-            let made = read(&format!("/{text}/{flags}")).ok_or("KS_TYPE")?;
-            return Ok(Val::Native(Domain::Regex(made)));
+            let made = parse(&format!("/{text}/{flags}")).ok_or("KS_TYPE")?;
+            return Ok(Val::Native(Domain::Regex(Rc::new(made))));
         }
-        ("#replaced", [Val::List(items), Val::List(parts)]) => return replaced(text, items, parts),
+        ("#replaced", _) => return replaced(text, args),
+        ("#round", [Val::Native(Domain::Regex(re)), Val::Int(state)]) => {
+            return round(re, text, *state);
+        }
         (_, [Val::Native(Domain::Regex(re)), ..]) => re.clone(),
+        (_, [Val::Hidden(_), ..]) => return Err(SECRET.into()),
         _ => return Err("KS_TYPE".into()),
     };
     if name == "matches" {
         return Ok(Val::Bool(re.is_match(text, false)?));
     }
-    let mut search = Search::new(&re, text)?;
+    let mut search = Search::new(&re, text, 0)?;
     let mut items = vec![];
     let mut out = String::new();
     let mut from = 0;
@@ -1390,3 +1478,6 @@ pub fn method(text: &str, name: &str, args: &[Val]) -> Result<Val, String> {
         }
     })
 }
+
+#[cfg(test)]
+mod tests;
