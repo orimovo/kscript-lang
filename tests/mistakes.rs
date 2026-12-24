@@ -1,5 +1,6 @@
 //! Every mistake of a program at once, from the real command. A mistake that
 //! follows from another is not one, so these cases count them exactly.
+#![cfg(feature = "lsp")]
 use serde_json::{Value, json};
 use std::{
     fs,

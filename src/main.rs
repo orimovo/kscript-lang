@@ -343,16 +343,15 @@ fn command(
     if !runnable && !extra.is_empty() {
         return Err(usage());
     }
-    let all = |first| modules::mistakes::program(first, path, dev);
-    let modules = modules::load(path, dev).map_err(all)?;
+    let modules = modules::mistakes::of(modules::load(path, dev), path, dev)?;
     if action == "lock" {
         if locked {
             return Err(usage());
         }
-        compiler::compile(&modules).map_err(all)?;
+        modules::mistakes::of(compiler::compile(&modules), path, dev)?;
         return modules::lock_program(&modules);
     }
-    let _graph = modules::lock_auto(&modules, locked).map_err(all)?;
+    let _graph = modules::mistakes::of(modules::lock_auto(&modules, locked), path, dev)?;
     let module_info = || {
         modules
             .iter()
@@ -386,7 +385,7 @@ fn command(
             _ => Err(usage()),
         };
     }
-    let mut compiled = compiler::compile(&modules).map_err(all)?;
+    let mut compiled = modules::mistakes::of(compiler::compile(&modules), path, dev)?;
     #[cfg(feature = "parallel-exec")]
     if action == "run" {
         compiled.program.arm();
@@ -1201,7 +1200,13 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         ));
     }
     if args.first().is_some_and(|s| s == "lsp") {
+        #[cfg(not(feature = "lsp"))]
+        if !matches!(args.len(), 1 | 3) {
+            return Err(usage());
+        }
+        #[cfg(feature = "lsp")]
         let mut folders = vec![];
+        #[cfg(feature = "lsp")]
         for pair in args[1..].chunks(2) {
             match pair {
                 [flag, dir] if flag == "--workspace" && !dir.is_empty() => {
@@ -1403,6 +1408,12 @@ fn script_words(mut args: Vec<String>) -> std::result::Result<Vec<String>, words
 }
 
 /// The document of a failure, with everything else that is wrong.
+#[cfg(not(feature = "lsp"))]
+fn report(mut first: Value) -> Value {
+    codes::enrich(&mut first);
+    json!({"schemaVersion":1,"diagnostics":[first]})
+}
+#[cfg(feature = "lsp")]
 fn report(first: Value) -> Value {
     let (mut mistakes, more) = modules::mistakes::split(first);
     mistakes.iter_mut().for_each(codes::enrich);

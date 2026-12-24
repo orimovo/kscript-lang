@@ -104,6 +104,11 @@ pub(crate) fn program(first: Value, path: &Path, dev: bool) -> Value {
     })
 }
 
+/// The result, with every mistake of the program at `path` when it failed.
+pub(crate) fn of<T>(result: Result<T>, path: &Path, dev: bool) -> Result<T> {
+    result.map_err(|first| program(first, path, dev))
+}
+
 /// Mistakes that were found together, as one error.
 #[cfg(feature = "lsp")]
 pub(crate) fn joined(mut found: Vec<Value>) -> Option<Value> {

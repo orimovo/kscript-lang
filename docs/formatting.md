@@ -73,7 +73,7 @@ main.kscript:7:6      KS_NAME  Unknown name totl
 3 mistakes in 2 files
 ```
 
-Every command that compiles shows this list: `check`, `run`, `serve`, `build` and `test`. The editor shows the same one.
+Every command that compiles shows this list: `check`, `run`, `serve`, `build` and `test`. The editor shows the same one. The small production command has no developer tools, and tells the first mistake only.
 
 | Rule | Example |
 | --- | --- |

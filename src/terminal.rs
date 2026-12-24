@@ -16,13 +16,20 @@ pub fn clean(s: &str) -> String {
 /// One mistake in full, or several as a list.
 pub fn diagnostics(report: &Value) {
     match report["diagnostics"].as_array().map(Vec::as_slice) {
+        #[cfg(not(feature = "lsp"))]
+        Some([error, ..]) => eprint!("{}", crate::codes::render(error)),
+        #[cfg(not(feature = "lsp"))]
+        _ => {}
+        #[cfg(feature = "lsp")]
         Some([error]) if report["more"].is_null() => eprint!("{}", crate::codes::render(error)),
+        #[cfg(feature = "lsp")]
         _ => eprint!("{}", mistakes(report)),
     }
 }
 
 /// Mistakes by file and line, a line each, with a count. One without a place,
 /// such as a lock to review, comes first and in full.
+#[cfg(feature = "lsp")]
 #[cold]
 pub fn mistakes(report: &Value) -> String {
     let text = |error: &Value, key: &str| clean(error[key].as_str().unwrap_or_default());

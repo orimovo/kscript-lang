@@ -4,7 +4,7 @@ Rows 14-056, 14-057, 14-058, 14-091, 14-092 and 14-093 of [the old KScript table
 
 | Row | Now | Test |
 | --- | --- | --- |
-| 14-058 | Every command that compiles and the editor [list every mistake](../docs/formatting.md#find-mistakes) | [mistakes.rs](../tests/mistakes.rs) |
+| 14-058 | Every command of the developer build that compiles, and the editor, [list every mistake](../docs/formatting.md#find-mistakes) | [mistakes.rs](../tests/mistakes.rs) |
 | 14-056 | A trusted window is read by itself, and each file shows its own mistakes | [projects.rs](../tests/lsp/protocol/projects.rs) |
 | 14-057 | New, renamed, deleted and changed files are followed without a restart | `files_that_come_and_go_are_followed` |
 | 14-091 | One blank line stays, none at the edge of a file or a block | `one_blank_line_parts_two_things_and_none_opens_or_closes_a_block` |
@@ -38,7 +38,7 @@ An older extension still formats: `kscript fmt FILE --env dev --json` keeps `res
 
 | What | Result |
 | --- | --- |
-| Production command, `x86_64-unknown-linux-musl`, both halves | 2,881,800 bytes, from 2,840,392 on `45845f40`: 41,408 more, 118,200 below the limit. The debugger is 320 of that, for one more code that `kscript explain` knows |
+| Production command, `x86_64-unknown-linux-musl`, both halves | 2,841,800 bytes, from 2,840,392 on `45845f40`: 1,408 more, 158,200 below the limit. It was 41,088 more until the search for every mistake left this build |
 | Every `.kscript` file of both repositories and a program for each library, main against the branch | 205 compile to the same program. 274 fail, all with the same first mistake and exit code |
 | One random edit each in 7,000 copies of the programs of both repositories | 2,697 still compile. 4,053 list one mistake. 250 list more, all where the edit broke another place, such as each use of a renamed function. No mistake at the edit itself brought a second one |
 | The editor against `kscript check`, 800 broken copies with one to three edits | The same code, file and line each time. The editor shows a mistake without a place on an import or the first line |
@@ -51,6 +51,7 @@ cargo test --locked --features ide,host --test it -- mistakes:: lsp:: formatter:
 
 ## Limits
 
+- The small production command tells the first mistake only. The Linux build of the release check has 2,520 bytes left on main, and the search takes about 40,000.
 - A file with syntax mistakes lists no type mistakes until they are corrected.
 - After a bracket or a text that stays open, the rest of a file is not read.
 - An editor without file watching sees a change on disk when a file is opened or saved.
@@ -89,5 +90,13 @@ Rows 14-043 to 14-051. [How to use it](../docs/debugging.md), [what guards it](.
 | A value that may be null, in a condition | Checked as declared, then as if it were there. When it runs, its real value decides | `limit > 2` works on an `int?` that has a value |
 | `environment: ci` | Refused | The debugger never runs in CI |
 | A listener for a program without pages | Refused at launch | It would start a program that nobody can reach |
+
+The first full run of the branch failed. Its causes, and what was done:
+
+| Job | Cause | Now |
+| --- | --- | --- |
+| performance | 3,038,592 bytes in the production build of the runner | The search for every mistake is in the developer build only |
+| The three packages | `tools/dist.py` expected `kscript-fmt FILE` to print | It asks with `--stdout` |
+| Library tests | A test of the extension on main formats its own file | Merge the branch of kscript-libraries first. Its extension check passes with the compiler of main and of this branch |
 
 Owed: the [security review](../SCRATCHPAD.md#editor-2--rights-and-questions-of-the-debugger--review-owed), the library tests with this branch, Windows, Linux, a real VS Code window, and a new catalogue with the extension.
