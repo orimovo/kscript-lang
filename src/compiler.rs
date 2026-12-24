@@ -30,6 +30,7 @@ mod crossfield;
 mod entry;
 #[cfg(feature = "ide")]
 pub(crate) use builders::compile_builder;
+mod error_names;
 mod exceptions;
 mod exposure;
 pub(crate) use exposure::library as model_library;

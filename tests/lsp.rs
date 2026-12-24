@@ -1539,6 +1539,17 @@ routes {
         fs::remove_dir_all(root).unwrap();
     }
 
+    #[test]
+    fn a_misspelt_error_name_is_a_warning_in_the_editor() {
+        let mut c = Client::launch_with(&mut cli(), None);
+        c.initialize();
+        let found = c.open("file:///slip.kscript", "throw NotFuond \"No page\"");
+        assert_eq!(found[0]["code"], "KS_ERROR_NAME", "{found}");
+        assert_eq!(found[0]["severity"], 2, "{found}");
+        assert_eq!(found[0]["range"], span(0, 6, 14), "{found}");
+        c.finish();
+    }
+
     // `through:` names a model like any other use, and a wrong `by:` is
     // reported at its word.
     #[test]

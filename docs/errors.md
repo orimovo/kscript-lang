@@ -50,6 +50,8 @@ echo age("no") catch Validation => err.message
 | `catch failure` | Everything, bound as `failure` |
 | `catch err when err.type == "Validation"` | Failures that pass the test |
 
+A misspelt name is a warning in `kscript check` and in your editor: `throw NotFuond` reports `KS_ERROR_NAME` and offers `NotFound`. An `error` that you declare under that name is never questioned.
+
 A capital letter filters by type. A lowercase word only names the failure. `kscript check` reports `KS_CATCH` if a lowercase word looks like a type name, such as `catch custom` for `Custom`.
 
 ## Give an error its own fields

@@ -55,6 +55,7 @@ mod edit_files;
 mod empty_defaults;
 mod entry;
 mod environments;
+mod error_names;
 mod error_status;
 mod example_environment;
 mod extensions;
