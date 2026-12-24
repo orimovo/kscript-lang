@@ -28,12 +28,12 @@ A verb called in a file that does not import its library, `shop.Book()->find(1)`
 | A field compared with another field, `.starts < .ends` | Refused with a clear message. No row asks for it |
 | Completion after `rule` in a model block | It works in a struct |
 
-| Production CLI, measured by CI | main at `45845f40` | With this |
+| Measured by CI, in bytes | main at `e005d736` | This branch |
 | --- | ---: | ---: |
-| Linux musl | 2,845,088 | 2,877,856 (+32,768) |
-| Linux glibc | 2,997,480 | ⚠️ 3,031,536 (+34,056), over the limit of 3,000,000 |
+| Production CLI, Linux musl | 2,565,488 | 2,596,240 (+30,752) |
+| Production CLI, Linux glibc | 2,521,368 | 2,552,080 (+30,712) |
 
-`perf/smaller-command` must be in main first. A local musl build with both is 2,577,120 bytes. A built program does not change.
+The limit is 3,000,000. The largest built program stays at 887,144.
 
 Checks: `cargo test --locked --features host,ide --test it -- model_filters::` on the VM and as built programs. The library's own tests run on SQLite and PostgreSQL.
 
@@ -57,6 +57,7 @@ What `kscript/sql` 0.1.0-rc.10, `kscript/migration` 0.1.0-rc.4 and `kscript/data
 | `kscript/service` stays as it is | Its source is pinned by digest. The host does the marking |
 | `db` checks the lock of the main program | It runs the same packages |
 | A library without a pin may offer such a command | It runs as the project's own code, with no right by itself |
+| `kscript lib add` gives a library with such a command no labels | Programs import it too. With `dev` labels a normal build refused the import |
 | One call may take 15 minutes in a command | A change of a large table takes longer than a query. A program keeps its five seconds |
 
 Checks: `cargo test --locked --features host,ide --test it -- project_blocks:: bootstrap_folders:: commands::` and `cargo test --features host --bin kscript service::`. The libraries run `tests/atomic.py`, `tests/database_command.py` and `tests/migration.py` on SQLite and PostgreSQL.
