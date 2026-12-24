@@ -1587,6 +1587,7 @@ Note->add({id: 7, title: "Milk"})        // the same, as one record
 Note->add(note)                          // a Note, or any value checked as one
 Note->update(7, {title: "Bread"})        // some fields
 let recent = Book->where(owner: user)->sortBy(.title)->take(10)->rows()
+let novels = Book->where(.pages > 300 and .genre == novel)->rows()
 ```
 
 | One record | Rule |
@@ -1631,11 +1632,7 @@ An unknown named field is `KS_LABEL`, beside a record too, an unknown `.word` is
 
 #### Conditions
 
-```kscript fragment
-Book->where(.pages > 300 and .genre == novel)
-Book->where(.sold or not (.title->contains("sea", ignoreCase)))
-Book->where(.author_id in [ada.id, eve.id])
-```
+`where(.pages > 300 and .genre == novel)` above is a condition. Others are `.sold or not (.title->contains("sea", ignoreCase))` and `.author_id in [ada.id, eve.id]`.
 
 | Piece | Rule |
 | --- | --- |
