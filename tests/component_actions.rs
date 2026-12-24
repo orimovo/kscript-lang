@@ -21,6 +21,11 @@ export fn escapeValue(value: any): string => "{value}"->replace("&", "&amp;")->r
 export fn escapeUrl(value: any, attribute: string, next: string): string => "{value}"
 export fn escapePath(value: any): string => "{value}"
 export fn control(action: string): string => 'name="_action" value="' + action + '"'
+export fn attributes(values: map): string {
+    var text = ""
+    for name, value in values { if value != null and value != false { text += value == true ? " " + name : " " + name + '="' + escapeValue(value) + '"' } }
+    return text
+}
 "#;
 
 const HEAD: &str = r#"import './component.kscript' as component
@@ -298,21 +303,6 @@ fn a_generated_name_is_reserved() {
     }
 }
 
-const FORMS: &str = r#"import './view.kscript' as view
-export interface FieldType { name: string, nullable: bool, refinement: string?, default: any }
-export interface Comp { members: int }
-export interface Key { token: string }
-export fn block(name: string): Comp => {members: 0}
-export fn field(self: Comp, name: string, type: FieldType): Comp => self
-export fn member(self: Comp, name: string): Comp => {members: self.members + 1}
-view Hidden(token: string) {
-    ```html
-<input type="hidden" name="_token" value="{token}">
-    ```
-}
-export fn fields(key: Key): view.Html => Hidden(key.token)
-"#;
-
 const CART: &str = r#"import './component.kscript' as component
 import './view.kscript' as view
 type Count with [int] { min: 1, max: 9 }
@@ -324,8 +314,8 @@ component Line {
     action order(title: Title, count: Count, extra: int?) => {title: title->toString(), count: count + (extra ?? 0)}
     action clear() => {count: 0}
     ```html
-    <form on:submit={order} action="/lines"><input name="title" value="{title}"><button>Order</button></form>
-    <form method="post">{component.fields({token: "own"})}<button on={clear}>Clear</button></form>
+    <form on:submit={order}><input bind={title}><input bind={count}><input bind={extra}><button>Order</button></form>
+    <form method="post"><button on={clear}>Clear</button></form>
     ```
 }
 let s: Line = {title: "Tea", count: 2, note: null}
@@ -335,34 +325,38 @@ fn post(s: Line, input: map): string {
 }
 "#;
 
+/// A library that draws live pages. A file of the project may not keep notes.
+fn live() -> String {
+    include_str!("support/stand_ins/live.kscript")
+        .replace("hostNote(name, null)", "false")
+        .replace("hostNote(name, value)", "")
+        .replace("hostSeal(text, stamp, 60)", "null")
+}
+
 fn forms(name: &str) -> Project {
     let p = Project::new(name);
-    p.put("component.kscript", FORMS);
+    p.put("component.kscript", &live());
     p
 }
 
 #[test]
-fn a_submit_form_carries_the_same_fields_as_a_hand_written_one() {
+fn a_component_that_runs_an_action_needs_a_library_that_draws_live_pages() {
     let p = forms("submit");
-    let show = "let html: string = Line.view(s, {token: \"<t>\"})\necho html\nlet next: string = Line.dispatch(s, Line.Action.clear, {}, {token: \"n\"})\necho next->contains(\"value=\\\"n\\\"\")";
+    p.output(CART);
+    p.put("component.kscript", COMPONENT);
     assert_eq!(
-        p.output(&format!("{CART}{show}")),
-        "<form method=\"post\" action=\"/lines\"><input type=\"hidden\" name=\"_token\" value=\"&lt;t>\"><input type=\"hidden\" name=\"_action\" value=\"order\"><input name=\"title\" value=\"Tea\"><button>Order</button></form>\n    <form method=\"post\"><input type=\"hidden\" name=\"_token\" value=\"own\"><button name=\"_action\" value=\"clear\">Clear</button></form>\ntrue"
-    );
-    // Without the key there is nothing to print, so it does not compile.
-    assert_eq!(
-        p.refused(&format!("{CART}let html = Line.view(s)")).0,
-        "KS_MISSING"
+        p.refused(CART),
+        ("KS_VIEW".into(), "on:submit={order}".into())
     );
 }
 
 #[test]
 fn a_submit_form_is_checked_where_it_is_written() {
     let p = forms("submit-errors");
-    let form = "<form on:submit={order} action=\"/lines\">";
+    let form = "<form on:submit={order}>";
     for (to, code, at) in [
         ("<form on:submit={nope}>", "KS_NAME", "{nope}"),
-        ("<form on:submit={title}>", "KS_VIEW", "{title}"),
+        ("<form on:submit={title}>", "KS_NAME", "{title}"),
         (
             "<form on:submit={order} method=\"get\">",
             "KS_VIEW",
@@ -380,11 +374,6 @@ fn a_submit_form_is_checked_where_it_is_written() {
             "on:submit={clear}",
         ),
         ("<p on:submit={order}>", "KS_VIEW", "on:submit={order}"),
-        (
-            "<form on:submit={order}><button on={clear}>x</button>",
-            "KS_VIEW",
-            "{clear}",
-        ),
         (
             "<form on:submit={order}><form method=\"post\">",
             "KS_VIEW",
@@ -462,28 +451,10 @@ fn a_submit_form_is_checked_where_it_is_written() {
         assert_eq!(p.refused(&source), (code.into(), at.into()), "{to}");
     }
     let open = CART.replace("<button>Order</button></form>", "").replace(
-        "    <form method=\"post\">{component.fields({token: \"own\"})}<button on={clear}>Clear</button></form>\n",
+        "    <form method=\"post\"><button on={clear}>Clear</button></form>\n",
         "",
     );
     assert_eq!(p.refused(&open), ("KS_VIEW".into(), "{order}".into()));
-    // Fields that are not markup would print the token as text.
-    let html = "export fn fields(key: Key): view.Html => Hidden(key.token)";
-    for result in [
-        "export fn fields(key: Key): string => key.token",
-        "export fn fields(key: Key): view.Html? => null",
-    ] {
-        p.put("component.kscript", &FORMS.replace(html, result));
-        let plain = CART.replace("{component.fields({token: \"own\"})}", "");
-        assert_eq!(p.refused(&plain), ("KS_SIGNATURE".into(), "order".into()));
-    }
-    let untyped = "export fn fields(key: string): view.Html => Hidden(key)";
-    p.put("component.kscript", &FORMS.replace(html, untyped));
-    let plain = CART.replace("{component.fields({token: \"own\"})}", "");
-    assert_eq!(p.refused(&plain), ("KS_VIEW".into(), "order".into()));
-    // A library without the hook cannot protect the form.
-    p.put("component.kscript", COMPONENT);
-    let plain = CART.replace("{component.fields({token: \"own\"})}", "");
-    assert_eq!(p.refused(&plain), ("KS_VIEW".into(), "order".into()));
 }
 
 const POSTS: &str = r#"for input in [
@@ -608,7 +579,7 @@ component Rename {
     action clear() => {count: 0}
     ```html
     <form on:submit={rename}>
-    <label>{caption()} <input name="title" bind={title} value="{title}"></label><select bind={by}><option>1</option></select>
+    <label>{caption()} <input class="wide" bind={title}></label><select bind={by}><option value="1">1</option></select>
     </form>
     <button on:click={clear}>{caption()}</button>
     ```
@@ -619,8 +590,8 @@ fn stars(n: int): string => "*"->repeat(n)
 #[test]
 fn bound_inputs_clicks_and_computed_values_render_on_both_backends() {
     let p = forms("bind");
-    let show = "let s: Rename = {title: \"<Tea>\", count: 2}\nlet html: string = Rename.view(s, {token: \"t\"})\necho html\nlet next: Rename = Rename.apply(s, Rename.Action.rename, {title: \"Milk\", by: \"3\"})\nlet after: string = Rename.view(next, {token: \"t\"})\necho after->contains(\"Rename Milk*****\")";
-    let expected = "<form method=\"post\"><input type=\"hidden\" name=\"_token\" value=\"t\"><input type=\"hidden\" name=\"_action\" value=\"rename\">\n    <label>Rename &lt;Tea>** <input name=\"title\"  value=\"&lt;Tea>\"></label><select name=\"by\"><option>1</option></select>\n    </form>\n    <button name=\"_action\" value=\"clear\">Rename &lt;Tea>**</button>\ntrue";
+    let show = "let s: Rename = {title: \"<Tea>\", count: 2}\nlet html: string = Rename.view(s)\necho html\nlet next: Rename = Rename.apply(s, Rename.Action.rename, {title: \"Milk\", by: \"3\"})\nlet after: string = Rename.view(next)\necho after->contains(\"Rename Milk*****\")";
+    let expected = "<form data-files=\"0\" method=\"post\"><input type=\"hidden\" name=\"_call\" value=\"rename\">\n    <label>Rename &lt;Tea>** <input class=\"wide\" data-kind=\"text\" data-value=\"&quot;&lt;Tea>&quot;\" name=\"title\"></label><select data-kind=\"select\" data-value=\"null\" name=\"by\"><option value=\"1\" data-choice=\"1\" data-kind=\"option\" data-value=\"null\" name=\"by\">1</option></select>\n    </form>\n    <button data-call=\"clear\">Rename &lt;Tea>**</button>\ntrue";
     p.put("main.test.kscript", &format!("{RENAME}{show}"));
     p.ok(&["lock", "main.test.kscript"]);
     assert_eq!(
@@ -643,8 +614,8 @@ fn bound_inputs_clicks_and_computed_values_render_on_both_backends() {
 #[test]
 fn a_binding_names_one_input_of_its_form() {
     let p = forms("bind-errors");
-    let bound = "<input name=\"title\" bind={title} value=\"{title}\">";
-    let select = "<select bind={by}><option>1</option></select>";
+    let bound = "<input class=\"wide\" bind={title}>";
+    let select = "<select bind={by}><option value=\"1\">1</option></select>";
     for (from, to, code, at) in [
         (bound, "<input bind={titel}>", "KS_NAME", "{titel}"),
         // A field of the component is not an input of the action.
@@ -660,7 +631,7 @@ fn a_binding_names_one_input_of_its_form() {
             bound,
             "<input bind={title} name=\"title\">",
             "KS_VIEW",
-            "name=\"title\"",
+            "title",
         ),
         (bound, "<input bind=\"title\">", "KS_VIEW", "bind"),
         (bound, "<input bind>", "KS_VIEW", "bind"),
@@ -669,10 +640,10 @@ fn a_binding_names_one_input_of_its_form() {
         (
             bound,
             "<input bind={title} type=\"checkbox\">",
-            "KS_VIEW",
-            "checkbox",
+            "KS_TYPE",
+            "title",
         ),
-        (bound, "<input type=FILE bind={title}>", "KS_VIEW", "FILE"),
+        (bound, "<input type=FILE bind={title}>", "KS_TYPE", "title"),
         (
             bound,
             "<input type=\"{title}\" bind={title}>",
@@ -687,12 +658,6 @@ fn a_binding_names_one_input_of_its_form() {
         ),
         (
             bound,
-            "<input bind={title} disabled>",
-            "KS_VIEW",
-            "disabled",
-        ),
-        (
-            bound,
             "<input bind={title}><input bind={title}>",
             "KS_VIEW",
             "{title}",
@@ -702,12 +667,6 @@ fn a_binding_names_one_input_of_its_form() {
             "<input bind={title}><input name=\"title\">",
             "KS_VIEW",
             "title",
-        ),
-        (
-            bound,
-            "<k:if (count > 1)><input bind={title}></k:if>",
-            "KS_VIEW",
-            "bind={title}",
         ),
         (
             select,
@@ -748,14 +707,8 @@ fn a_binding_names_one_input_of_its_form() {
             "<k:raw></form>",
         ),
         // Every input or none.
-        (bound, "", "KS_VIEW", "{rename}"),
-        (select, "<input name=\"by\">", "KS_VIEW", "{rename}"),
-        (
-            "<button on:click={clear}>",
-            "<input bind={title}><button>",
-            "KS_VIEW",
-            "bind={title}",
-        ),
+        (bound, "", "KS_ARGUMENT", "rename"),
+        (select, "<input name=\"by\">", "KS_VIEW", "by"),
         (
             "<button on:click={clear}>",
             "<p on:click={clear}><button>",
@@ -771,7 +724,7 @@ fn a_binding_names_one_input_of_its_form() {
         (
             "<button on:click={clear}>",
             "<button on:click={title}>",
-            "KS_VIEW",
+            "KS_NAME",
             "{title}",
         ),
         (
@@ -790,14 +743,9 @@ fn a_binding_names_one_input_of_its_form() {
         "</form><k:raw><p bind=\"x\" on:click=\"y\"></p></k:raw>",
         1,
     ));
-    // Two forms may bind the same input, and a form without bind is as before.
+    // Two forms may bind the same input.
     let twice = "</form><form on:submit={rename}><input bind={title}><input bind={by}></form>";
     p.output(&RENAME.replacen("</form>", twice, 1));
-    p.output(&RENAME.replacen(
-        "</form>",
-        "</form><form on:submit={rename}><input name=\"title\"></form>",
-        1,
-    ));
 }
 
 #[test]
@@ -883,9 +831,9 @@ component Draft { n: int
 
 const LINES_APP: &str = r#"echo lines.Line.apply(s, lines.Line.Action.add, {by: "2"}).count
 echo lines.Line.add(s, 3).count
-let html: string = lines.Line.view(s, {token: "t"})
-echo html->contains("<b>a &lt; b 1</b><input name=\"by\">")
-let next: string = lines.Line.dispatch(s, lines.Line.Action.add, {by: 4}, {token: "t"})
+let html: string = lines.Line.view(s)
+echo html->contains("<b>a &lt; b 1</b><input data-kind=\"text\"")
+let next: string = lines.Line.view(lines.Line.apply(s, lines.Line.Action.add, {by: 4}))
 echo next->contains("<b>a &lt; b 5</b>")
 fn post(name: string, input: map): string {
     let action: lines.Line.Action = name catch Type => return "refused"
@@ -942,13 +890,12 @@ fn another_file_reaches_only_what_a_component_exports() {
     let state = "import './lines.kscript' as lines\nlet s: lines.Line = {title: \"a\", count: 1}\n";
     for (line, code) in [
         ("echo lines.Line.reset(s)", "KS_PRIVATE"),
-        ("echo lines.Line.caption(s)", "KS_PRIVATE"),
-        ("echo lines.Line.view(s)", "KS_MISSING"),
+        ("echo lines.Line.caption(s)", "KS_FIELD"),
         ("echo lines.Line.Action.reset", "KS_ENUM"),
         ("echo lines.Line.Action.caption", "KS_ENUM"),
         ("let p: lines.Line.Patch = {count: 1}", "KS_TYPE"),
-        ("echo lines.Line()", "KS_PRIVATE"),
-        ("echo lines.Line", "KS_PRIVATE"),
+        ("echo lines.Line()", "KS_MISSING"),
+        ("echo lines.Line.@block", "KS_SYNTAX"),
         ("let d: lines.Draft = {n: 1}", "KS_TYPE"),
         ("echo lines.Draft.up({n: 1})", "KS_PRIVATE"),
         ("echo lines.Draft.Action.up", "KS_PRIVATE"),

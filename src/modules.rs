@@ -3705,25 +3705,27 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 Some(span),
             ));
         }
-        // `Counter(count: 5)` draws it. The block has no other value, so its
-        // private factory gives way.
-        lifted.retain_mut(|(_, stmt)| {
-            let S::Fn(draw) = &mut stmt.kind else {
-                return true;
+        // `Counter(count: 5)` draws it. The private factory keeps another
+        // name, since the library's checks of the block are in it.
+        for (_, stmt) in &mut lifted {
+            let S::Fn(draw) = &stmt.kind else {
+                continue;
             };
             if !drawn_names.contains(&draw.name) {
-                return true;
+                continue;
             }
             let factory = module.stmts.iter_mut().find(|s| {
                 matches!(&s.kind, S::Fn(f) if f.name == draw.name
                     && f.result.as_deref() == Some(MODEL_FACTORY))
             });
-            let Some(factory) = factory else {
-                return true;
-            };
-            std::mem::swap(factory, stmt);
-            false
-        });
+            if let Some(factory) = factory {
+                std::mem::swap(factory, stmt);
+                if let S::Fn(f) = &mut stmt.kind {
+                    f.name.push_str(".@block");
+                    f.export = false;
+                }
+            }
+        }
         for (shift, (at, stmt)) in lifted.into_iter().enumerate() {
             let at = at + shift + 1;
             module.stmts.insert(at, stmt);
@@ -3929,7 +3931,10 @@ fn reject_stray_views(graph: &[Module]) -> Result<()> {
                 && let Some(child) = children.iter().find(|c| c.name == "#html")
             {
                 return Err(at_span(
-                    error("KS_VIEW", "An html view belongs in a component block"),
+                    error(
+                        "KS_VIEW",
+                        "Import \"kscript/component\" as component to write html in a component",
+                    ),
                     module.statement_file(at),
                     Some((child.start, child.end)),
                 ));

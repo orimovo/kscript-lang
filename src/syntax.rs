@@ -534,6 +534,10 @@ pub enum Markup {
     /// How many bytes the files of the record of this name may hold, or 0.
     #[cfg(feature = "host")]
     Files(String),
+    /// The kind of a control, for the input of this name in this record, whose
+    /// type it has to fit.
+    #[cfg(feature = "host")]
+    Fits(String, String),
     /// What a page sends back as text: the value of an action's input, or what
     /// a control shows.
     Given,

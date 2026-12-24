@@ -10,7 +10,7 @@ const FILES: i64 = 16;
 impl Context<'_> {
     /// The most bytes of a file that this type takes, when it is the upload of
     /// the HTTP library or composes it.
-    fn largest_file(&self, kind: &str) -> Option<i64> {
+    pub(in crate::compiler) fn largest_file(&self, kind: &str) -> Option<i64> {
         let id = rule_id(kind)?;
         let gid = self.base_of(id);
         let upload = |t: &usize| {

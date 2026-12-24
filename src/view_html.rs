@@ -55,6 +55,9 @@ struct Lower<'a> {
     bound: BTreeSet<String>,
     /// The text of the call that the open form makes, in a local.
     form: Option<String>,
+    /// Where its action is named.
+    #[cfg_attr(not(feature = "host"), allow(dead_code))]
+    action: Option<Range>,
     layout: Option<(Expr, Layout)>,
     /// The value of `k:page` was read, and where it is written.
     page: Option<Range>,
@@ -276,15 +279,35 @@ impl Lower<'_> {
         node(E::Call(Box::new(write), given), at)
     }
 
+    /// The record that declares the inputs of the action named at `code`.
+    #[cfg(feature = "host")]
+    fn inputs(&self, component: &Component<'_>, code: Range) -> String {
+        let at = self.file(code);
+        let action = self.source[at.0..at.1].split('(').next();
+        let action = action.unwrap_or_default().trim();
+        format!("{}.@in_{action}", component.name)
+    }
+
+    /// The kind of a control, once its input has a type that it can send.
+    fn fitting(&self, kind: &str, input: &str, at: Range) -> Expr {
+        let kind = string(kind, at);
+        #[cfg(feature = "host")]
+        if let Some(component) = self.component {
+            let record = match self.action {
+                Some(code) if self.form.is_some() => self.inputs(component, code),
+                _ => component.name.to_owned(),
+            };
+            return self.markup(Markup::Fits(record, input.to_owned()), kind);
+        }
+        kind
+    }
+
     /// The most bytes that a form with files may send.
     fn file_bytes(&self, code: Range) -> Expr {
         let none = node(E::Int(0), self.file(code));
         #[cfg(feature = "host")]
         if let Some(component) = self.component {
-            let at = self.file(code);
-            let text = &self.source[at.0..at.1];
-            let action = text.split('(').next().unwrap_or_default().trim();
-            let record = format!("{}.@in_{action}", component.name);
+            let record = self.inputs(component, code);
             return self.markup(Markup::Files(record), none);
         }
         none
@@ -396,7 +419,7 @@ impl Lower<'_> {
         let args = vec![
             self.within(at),
             string(&input, at),
-            string(field.kind, at),
+            self.fitting(field.kind, &input, at),
             value,
             self.given(field.choice, E::Null, at)?,
             self.given(field.disabled, E::Bool(false), at)?,
@@ -493,6 +516,7 @@ impl Lower<'_> {
                     };
                     let args = vec![name(&local, at), files];
                     self.form = Some(local);
+                    self.action = Some(code);
                     parts.push(self.attributes("open", args, at));
                 }
                 Piece::Hidden => {
@@ -697,6 +721,7 @@ pub(crate) fn lower(
         calls: Calls::new(),
         bound: Default::default(),
         form: None,
+        action: None,
         layout: None,
         page: None,
         body: false,

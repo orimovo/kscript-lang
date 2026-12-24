@@ -22,6 +22,11 @@ impl Compiler<'_, '_> {
             self.emit(Op::Int(self.files_of(&ty).unwrap_or(0)));
             return Ok("int".into());
         }
+        #[cfg(feature = "host")]
+        if let Markup::Fits(record, input) = kind {
+            self.fitting(record, input, value)?;
+            return self.expr(value);
+        }
         if matches!(kind, Markup::Given) {
             let actual = self.expr(value)?;
             let item = actual.trim_end_matches('?');
@@ -179,6 +184,47 @@ impl Compiler<'_, '_> {
         let layout = self.layout((0..=literals.len()).collect());
         self.emit(Op::Call(id, layout));
         Ok("string".into())
+    }
+
+    /// Refuses a control that cannot send what its input takes, and names one
+    /// that can.
+    #[cfg(feature = "host")]
+    fn fitting(&self, record: &str, input: &str, kind: &Expr) -> Result<()> {
+        let E::Str(control) = &kind.kind else {
+            return Ok(());
+        };
+        let record = self.cx.checked_type(self.module, record, self.at)?;
+        let fields = rule_id(&record).map(|id| &self.cx.program.rules[id].fields);
+        let Some(ty) = fields.and_then(|fields| fields.get(input)) else {
+            return Ok(());
+        };
+        let ty = ty.trim_start_matches("hidden ").trim_end_matches('?');
+        let item = ty.strip_suffix("[]").map(|item| item.trim_end_matches('?'));
+        let file = self.cx.largest_file(item.unwrap_or(ty)).is_some();
+        let (takes, better) = match (file, item.is_some()) {
+            (true, false) => (&["file"][..], "one file. Use <input type=\"file\">"),
+            (true, true) => (
+                &["files"][..],
+                "a list of files. Use <input type=\"file\" multiple>",
+            ),
+            (false, true) => (
+                &["many", "selects"][..],
+                "a list. Use tick boxes with a value, or <select multiple>",
+            ),
+            _ if self.cx.underlying(ty) == "bool" => (
+                &["flag", "one", "select"][..],
+                "true or false. Use <input type=\"checkbox\"> without a value",
+            ),
+            _ => (
+                &["text", "secret", "area", "one", "select"][..],
+                "one value. Use a text input, <select> or radio buttons",
+            ),
+        };
+        if control == "option" || takes.contains(&control.as_str()) {
+            return Ok(());
+        }
+        let message = format!("This control cannot send {input}, which is {better}");
+        Err(err("KS_TYPE", span(kind), &message))
     }
 
     /// The JSON of a changed field, which the page carries to its next request.

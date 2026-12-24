@@ -82,6 +82,7 @@ mod lazy_guards;
 mod less_ceremony;
 mod library_bundles;
 mod literal_defaults;
+mod live_components;
 mod lsp;
 mod make;
 mod managed_run;
