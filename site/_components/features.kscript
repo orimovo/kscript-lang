@@ -94,7 +94,7 @@ export fn render(): string {
           <div><dt><code><span aria-hidden="true">$ </span>kscript serve</code></dt><dd>Run your site on your computer</dd></div>
           <div><dt><code><span aria-hidden="true">$ </span>kscript test</code></dt><dd>Run the tests</dd></div>
           <div><dt><code><span aria-hidden="true">$ </span>kscript check main.kscript</code></dt><dd>Report problems in a script and its imports, for CI</dd></div>
-          <div><dt><code><span aria-hidden="true">$ </span>kscript fmt main.kscript</code></dt><dd>Tidy a script</dd></div>
+          <div><dt><code><span aria-hidden="true">$ </span>kscript fmt main.kscript --env dev</code></dt><dd>Print a script in the standard style</dd></div>
           <div><dt><code><span aria-hidden="true">$ </span>kscript build main.kscript --out demo</code></dt><dd>A program for your platform that runs without kscript</dd></div>
           <div><dt><code><span aria-hidden="true">$ </span>kscript ide install</code></dt><dd>Add the extension to VS Code</dd></div>
           <div><dt><code><span aria-hidden="true">$ </span>kscript docs</code></dt><dd>These docs, offline, with examples you can run</dd></div>

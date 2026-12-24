@@ -21,8 +21,7 @@ export component RecipeCard {
       <small>{recipe.tag}</small>
       <h3>{recipe.title}</h3>
       <p>Serves {servings}</p>
-      <details open={open}>
-        <summary>Method</summary>
+      <details open={open}><summary>Method</summary>
         <ol><k:for step in recipe.steps><li>{step}</li></k:for></ol>
       </details>
     </article>
@@ -38,8 +37,8 @@ export component RecipeCard {
     }
 
     look terminal {
-        let title = terminal.text("{recipe.title}, serves {servings}")
-        let steps = recipe.steps->map(fn(step) => terminal.text("  - {step}"))
-        return terminal.lines([title, terminal.lines(steps)])
+        let title = "{recipe.title}, serves {servings}"
+        let steps = recipe.steps->map(fn(step) => "  - {step}")
+        return terminal.text(title + "\n" + steps->join("\n"))
     }
 }

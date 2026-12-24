@@ -35,7 +35,7 @@ Every example on the homepage is a file in [examples](examples), and the page sh
 | Scripts, data, web, desktop | `big-files.kscript`, `stars.kscript`, `todos.kscript`, `counter.kscript` |
 | Components | The looks of `recipe-card.kscript`, and the last block of `page.kscript`, `window.kscript` and `print.kscript` |
 | Tools | `greeting.test.kscript` |
-| Not shown | `todos-page.kscript`, the small server for `todos.kscript` |
+| Linked, not shown | `todos-page.kscript`, the small server for `todos.kscript` |
 
 [test_site_samples.py](../tools/test_site_samples.py) checks and runs all of them, and [test_docs_site.py](../tools/test_docs_site.py) checks that the page shows them.
 
@@ -118,7 +118,7 @@ The home, download, releases, benchmarks and 404 pages are translated by the sam
 
 | Where the words come from | How |
 | --- | --- |
-| The original site's `locales/*.json` | `python3 -B tools/site_locale_import.py --old-locales OLD/site/locales --site target/site --output site/locales` stores each translation where the English is unchanged (reviewed, in git) |
+| The original site's `locales/*.json` | `python3 -B tools/site_locale_import.py --old-locales OLD/site/locales --site target/site --output site/locales` stores each translation where the English is unchanged (reviewed, in git), also for the words inside a link or a tab |
 | Everything else | The release step's OpenAI translation, with the same checks and cost cap as the docs |
 
 A language with under half its pieces translated is not offered.

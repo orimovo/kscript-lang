@@ -44,3 +44,6 @@ body > main#main { overflow-x: clip }
 .run-editor { font-size: min(13px, (100cqi - 40px) / 37); }
 .typo-line { width: 8ch; }
 .typo-text { color: inherit; }
+/* A closed look is out of reach for the keyboard too. It hides when it has folded up. */
+.item-fold { visibility: hidden; transition: grid-template-rows .5s cubic-bezier(.6, 0, .2, 1), visibility 0s .5s; }
+.m-web .item-web .item-fold, .m-app .item-app .item-fold, .m-term .item-term .item-fold { visibility: visible; transition-delay: 0s; }

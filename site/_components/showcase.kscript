@@ -8,12 +8,12 @@ export fn render(): string {
     <div class="show-copy" style="--x: 0px; --y: 0px; --w: auto">
       <p class="kicker">Scripts</p>
       <h2>Scripts that read like what they do</h2>
-      <p class="show-body">Real values with methods on every one, lambdas, try and catch, and words after the file name that arrive as typed arguments. This one lists the files over 1 MB in a folder, largest first.</p>
+      <p class="show-body">Real values with methods on every one, lambdas, try and catch, and typed arguments. This one lists the files over 1 MB in a folder, largest first: <code>kscript big-files.kscript --read ~</code></p>
       <a class="arrow-link" href="/docs/language/">The language <span aria-hidden="true">→</span></a>
     </div>
     <div class="show-media show-lift" style="--x: 0px; --y: 0px; --w: 663px">
       {{>scripts}}
-      <span class="show-art" style="--left: 72%; --top: 89%; --size: 42%; --fade: 0.85; --spread: 12%">
+      <span class="show-art" style="--left: 72%; --top: calc(100% - 94px); --size: 42%; --fade: 0.85; --spread: 12%">
         <img src="/assets/art/scripts.webp" alt="" width="640" height="640" loading="lazy">
       </span>
     </div>
@@ -24,12 +24,12 @@ export fn render(): string {
     <div class="show-copy" style="--x: 101px; --y: 9px; --w: auto">
       <p class="kicker">Data</p>
       <h2>Say what the data looks like, once</h2>
-      <p class="show-body">Declare a type and the response is checked and turned into records your editor knows the fields of. Every mismatch is reported at once, with its JSON path.</p>
+      <p class="show-body">Declare a type and the response is checked and turned into records your editor knows the fields of. An error lists every mismatch, with its JSON path. <code>kscript-services</code> sends the request.</p>
       <a class="arrow-link" href="/docs/native-types/">Types and validation <span aria-hidden="true">→</span></a>
     </div>
     <div class="show-media show-lift" style="--x: 157px; --y: -5px; --w: 558px">
       {{>stars}}
-      <span class="show-art" style="--left: -40%; --top: 8%; --size: 44%; --fade: 0.85; --spread: 40%">
+      <span class="show-art" style="--left: -40%; --top: 28px; --size: 44%; --fade: 0.85; --spread: 40%">
         <img src="/assets/art/data.webp" alt="" width="640" height="640" loading="lazy">
       </span>
     </div>
@@ -40,12 +40,12 @@ export fn render(): string {
     <div class="show-copy" style="--x: 6px; --y: -14px; --w: 533px">
       <p class="kicker">Web pages</p>
       <h2>Pages that react, with no JavaScript</h2>
-      <p class="show-body">Put a component in a page and its buttons, inputs and forms run KScript on the server. A page can call only the actions you declare, and every value is escaped. This website is a KScript site too.</p>
+      <p class="show-body">Put a component in a page and its buttons, inputs and forms run KScript on the server. A page can call only the actions you declare, and every value is escaped. <a href="https://github.com/orimovo/kscript-lang/blob/main/site/examples/todos-page.kscript">todos-page.kscript</a> serves this list and keeps it in a file. This website is a KScript site too.</p>
       <a class="arrow-link" href="/docs/components/">Web pages <span aria-hidden="true">→</span></a>
     </div>
     <div class="show-media show-lift" style="--x: -24px; --y: -17px; --w: 618px">
       {{>todos}}
-      <span class="show-art" style="--left: 77%; --top: -34%; --size: 44%; --fade: 0.85; --spread: 40%">
+      <span class="show-art" style="--left: 77%; --top: -149px; --size: 44%; --fade: 0.85; --spread: 40%">
         <img src="/assets/art/web.webp" alt="" width="640" height="640" loading="lazy">
       </span>
     </div>
@@ -56,12 +56,12 @@ export fn render(): string {
     <div class="show-copy" style="--x: 108px; --y: 5px; --w: auto">
       <p class="kicker">Desktop apps</p>
       <h2>Native windows, still just KScript</h2>
-      <p class="show-body">A function draws the window, and it is drawn again after every click, with controls in the look of the system. A small program beside your script opens it. It works on macOS today, and not yet on Windows and Linux.</p>
+      <p class="show-body">A function draws the window, and draws it again after every click, in the look of your system. The window program, <code>kscript-desktop</code>, works on macOS for now, and you build it from source.</p>
       <a class="arrow-link" href="https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-desktop">Desktop apps <span aria-hidden="true">→</span></a>
     </div>
     <div class="show-media" style="--x: 184px; --y: 20px; --w: 583px">
       {{>counter}}
-      <span class="show-art" style="--left: -36%; --top: -60%; --size: 43%; --fade: 0.9; --spread: 12%">
+      <span class="show-art" style="--left: -36%; --top: -149px; --size: 43%; --fade: 0.9; --spread: 12%">
         <img src="/assets/art/desktop.webp" alt="" width="640" height="640" loading="lazy">
       </span>
     </div>

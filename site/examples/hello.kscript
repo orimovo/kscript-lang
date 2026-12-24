@@ -1,4 +1,5 @@
 import "kscript/terminal" as terminal
 
-let name = terminal.ask("What's your name?", min: 1)
-echo "Hello, {name->first()->upper()}{name->slice(1)}!"
+let name = terminal.ask("What's your name?")
+let first = name->slice(0, 1)->upper()
+echo "Hello, {first}{name->slice(1)}!"
