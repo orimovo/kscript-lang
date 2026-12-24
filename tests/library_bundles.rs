@@ -645,6 +645,43 @@ fn changed_bytes_of_a_bundle_or_a_member_are_drift() {
     }
 }
 
+// A second program beside the main one uses the main lock and never writes it.
+#[test]
+fn a_second_program_names_only_the_members_the_lock_lists() {
+    let p = Project::site();
+    p.main("import \"acme/site\" as web\necho web.html.LIMIT\n");
+    p.lock();
+    let lock = fs::read_to_string(p.root.join("kscript.lock")).unwrap();
+    let other = |text: &str| p.put("other.kscript", text);
+    other("import \"acme/site\" as web\necho web.html.LIMIT + 1\n");
+    p.ok(&["check", "other.kscript"]);
+    assert_eq!(p.ok(&["run", "other.kscript"])["output"], "8");
+    // A direct import of a listed member is the same package.
+    other("import \"acme/html\" as html\necho html.LIMIT\n");
+    p.ok(&["check", "other.kscript"]);
+
+    other("import \"acme/site\" as web\necho web.view.escapeValue(1)\n");
+    for command in ["check", "run"] {
+        let refused = p.fails(&[command, "other.kscript"], "KS_LOCK_DRIFT");
+        assert_eq!(refused["package"], "acme/view");
+        assert_eq!(refused["fix"], "package-unlisted");
+    }
+    assert_eq!(
+        fs::read_to_string(p.root.join("kscript.lock")).unwrap(),
+        lock
+    );
+
+    // A lock that says a bundle offers something else is no review of it.
+    other("import \"acme/site\" as web\necho web.html.LIMIT\n");
+    let mut data: Value = serde_json::from_str(&lock).unwrap();
+    let site = "libraries/acme-site/src/index.kscript";
+    assert_eq!(data["files"][site]["exports"]["html"], "acme/html");
+    data["files"][site]["exports"]["html"] = json!("acme/view");
+    p.put("kscript.lock", &format!("{data:#}\n"));
+    let refused = p.fails(&["check", "other.kscript"], "KS_LOCK_DRIFT");
+    assert_eq!(refused["fix"], "package-changed");
+}
+
 #[test]
 fn the_tree_explains_a_member_by_its_bundle() {
     let p = Project::site();
@@ -1081,5 +1118,100 @@ mod commands {
         }]);
         assert_eq!(reply["needs"], needs);
         assert!(app.declared().contains(&"kscript/http".to_owned()));
+    }
+}
+
+/// Completion in a file that imports a bundle.
+#[cfg(feature = "lsp")]
+mod completion {
+    use super::*;
+
+    fn complete(p: &Project, marked: &str) -> Value {
+        let (before, after) = marked.split_once('▏').unwrap();
+        p.main(&format!("{before}{after}"));
+        p.ok(&["complete", MAIN, &before.len().to_string()])
+    }
+
+    /// The bundle, imported as `web`, against the libraries on their own.
+    fn same(p: &Project, body: &str) {
+        let direct = "import \"acme/html\" as html\nimport \"acme/view\" as view\nimport \"acme/badge\" as badge\n";
+        let bundle = "import \"acme/site\" as web\n";
+        let expected = complete(p, &format!("{direct}{}", body.replace('#', "")));
+        assert_ne!(expected["items"], json!([]), "{body}");
+        let found = complete(p, &format!("{bundle}{}", body.replace('#', "web.")));
+        assert_eq!(found["items"], expected["items"], "{body}");
+    }
+
+    #[test]
+    fn each_member_is_offered_with_its_identity() {
+        let mut p = Project::site();
+        p.undeclare("acme/sql");
+        for source in [
+            "import \"acme/site\" as web\necho web.▏",
+            "import \"acme/site\" as web\nfn f(tag: web.▏",
+            "import \"acme/site\" as web\nfn f(tag: web.▏): int => 1\necho web.html.LIMIT",
+        ] {
+            let answer = complete(&p, source);
+            assert_eq!(answer["items"], json!(["html", "view", "badge", "sql"]));
+            let members = answer["members"].as_array().unwrap();
+            assert_eq!(members[0]["package"], "acme/html");
+            assert_eq!(members[0]["version"], "1.0.0");
+            assert_eq!(members[0]["documentation"], "Escapes text.");
+            assert_eq!(members[3]["package"], "acme/sql");
+            assert_eq!(members[3]["version"], Value::Null);
+        }
+        let answer = complete(&p, "import \"acme/site\" as web\necho web.ht▏ml.tag(\"a\")");
+        assert_eq!(answer["items"], json!(["html"]));
+    }
+
+    #[test]
+    fn a_member_completes_as_a_direct_import_does() {
+        let p = Project::site();
+        for body in [
+            "echo #html.▏",
+            "echo #html.ta▏",
+            "echo #html.tag(▏",
+            "echo #html.Kind.▏",
+            "let row = #html.tag(\"a\")\necho row->op▏",
+            "fn f(tag: #html.▏",
+            "fn f(tag: #html.T▏): int => 1",
+            "fn f(tag: #html.Tag): string => tag.▏",
+            "let b = badge { ▏",
+            "let b = badge { title: \"a\", ▏ }",
+            "let b = badge { title: \"a\", tag: #html.tag(\"b\") }\necho b->sh▏",
+            "let b = badge { title: \"a\", tag: #html.tag(\"b\") }\necho b.▏",
+        ] {
+            same(&p, body);
+        }
+    }
+
+    #[test]
+    fn a_type_and_a_statement_start_offer_the_members() {
+        let p = Project::site();
+        let items = |source: &str| complete(&p, source)["items"].clone();
+        let types = items("import \"acme/site\" as web\nfn f(tag: we▏");
+        assert_eq!(types, json!(["web.badge.", "web.html.", "web.view."]));
+        let words = complete(&p, "import \"acme/site\" as web\nba▏");
+        assert_eq!(words["items"], json!(["badge"]));
+        assert_eq!(words["members"][0]["package"], "acme/badge");
+        // A name of the file is no block word.
+        let own = "import \"acme/site\" as web\nfn badge(): int => 1\nba▏";
+        assert!(complete(&p, own).get("members").is_none());
+        // Html is no block, and a name inside an expression no statement.
+        assert_eq!(items("import \"acme/site\" as web\nht▏"), json!([]));
+        assert_eq!(items("import \"acme/site\" as web\necho ba▏"), json!([]));
+    }
+
+    #[test]
+    fn a_member_the_lock_does_not_hold_yet_is_offered() {
+        let p = Project::site();
+        p.main("import \"acme/site\" as web\necho web.html.LIMIT");
+        p.lock();
+        let source = "import \"acme/site\" as web\necho web.badge.▏";
+        assert_eq!(complete(&p, source)["items"], json!(["block()", "shown()"]));
+        // The bytes the lock holds must still match.
+        let file = "libraries/acme-html/src/index.kscript";
+        p.put(file, &HTML.replace("= 7", "= 8"));
+        assert_eq!(complete(&p, source)["items"], json!([]));
     }
 }

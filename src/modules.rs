@@ -24,6 +24,9 @@ mod named;
 pub(crate) use grants::Grants;
 use members::Loader;
 pub(crate) use members::{Member, word};
+#[cfg(feature = "lsp")]
+#[path = "modules/open.rs"]
+pub(crate) mod open;
 
 #[derive(Debug)]
 #[cfg_attr(feature = "lsp", derive(Clone))]
@@ -2436,7 +2439,8 @@ pub fn load(path: &Path, dev: bool) -> Result<Vec<Module>> {
     load_with(path, None, dev)
 }
 
-pub fn load_with(path: &Path, partial: Option<Vec<Stmt>>, dev: bool) -> Result<Vec<Module>> {
+/// The package whose entry is `path`.
+fn application(path: &Path) -> Result<Rc<Package>> {
     let input = || error("KS_INPUT", "Cannot read source file");
     let dir = path
         .parent()
@@ -2445,7 +2449,11 @@ pub fn load_with(path: &Path, partial: Option<Vec<Stmt>>, dev: bool) -> Result<V
     let root = dir.canonicalize().map_err(|_| input())?;
     let entry = root.join(path.file_name().ok_or_else(input)?);
     entry.symlink_metadata().map_err(|_| input())?;
-    let app = Rc::new(Package::load(root, None, entry)?);
+    Package::load(root, None, entry).map(Rc::new)
+}
+
+pub fn load_with(path: &Path, partial: Option<Vec<Stmt>>, dev: bool) -> Result<Vec<Module>> {
+    let app = application(path)?;
     let mut graph = Graph::new(&app, app.selection(false)?, dev, partial);
     graph.visit(&app, app.entry.clone(), 0)?;
     link_factories(&mut graph.modules)?;
@@ -5860,6 +5868,7 @@ pub(crate) fn lock_covers(modules: &[Module], required: bool, refresh: bool) -> 
     let same = |v: &Value, file: &Value| {
         let (a, b) = (&v["manifest"], &file["manifest"]);
         v["sha256"] == file["sha256"]
+            && v["exports"] == file["exports"]
             && ["name", "version", "sha256", "parts"]
                 .iter()
                 .all(|key| a[key] == b[key])

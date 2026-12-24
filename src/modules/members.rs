@@ -27,9 +27,9 @@ pub(crate) struct Member {
     pub name: String,
     /// The library's identity, `owner/name`.
     pub id: String,
-    /// The name in the bundle's `export import` line.
-    #[cfg_attr(not(feature = "lsp"), allow(dead_code))]
-    pub at: (usize, usize),
+    /// Where an editor has loaded the library.
+    #[cfg(feature = "lsp")]
+    pub module: Option<usize>,
 }
 
 /// The import a block word such as `view` stands for: the file's own alias of
@@ -81,7 +81,8 @@ pub(super) fn offered(
                 members.push(Member {
                     name: member.clone(),
                     id: path.clone(),
-                    at: *at,
+                    #[cfg(feature = "lsp")]
+                    module: None,
                 });
                 // A library of its own choosing would reach every application
                 // that uses the bundle without being declared there.
@@ -121,22 +122,25 @@ pub(super) fn offered(
 /// source has run. A second run changes nothing. Returns a declaration that
 /// takes the alias of a bundle.
 pub(super) fn rename(module: &mut Module) -> Option<Clash> {
-    let reserved: Vec<&str> = module
-        .imports
+    rename_in(&mut module.stmts, &module.imports)
+}
+
+pub(super) fn rename_in(stmts: &mut [Stmt], imports: &BTreeMap<String, usize>) -> Option<Clash> {
+    let reserved: Vec<&str> = imports
         .keys()
         .filter_map(|alias| Some(alias.split_once('.')?.0))
         .collect();
     if reserved.is_empty() {
         return None;
     }
-    let own = own(&module.stmts);
+    let own = own(stmts);
     let mut members = Members {
-        imports: &module.imports,
+        imports,
         reserved: &reserved,
         own: &own,
         words: vec![],
     };
-    walk(&mut module.stmts, &mut members)
+    walk(stmts, &mut members)
 }
 
 /// The statement and the span of a name that is an alias already.

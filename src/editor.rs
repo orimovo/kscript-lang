@@ -1,3 +1,5 @@
+#[cfg(feature = "lsp")]
+use crate::modules::Member;
 use crate::{
     compiler::{self, Extension},
     modules::{self, Module},
@@ -9,6 +11,9 @@ use std::{
     collections::{BTreeMap, HashMap},
     path::Path,
 };
+
+#[cfg(feature = "lsp")]
+mod bundles;
 
 // cursor() can only return finished top-level statements. Give the parser a
 // complete member and close the surrounding expression and blocks so it can
@@ -1444,11 +1449,23 @@ fn functions(stmts: &[Stmt], public: bool) -> impl Iterator<Item = &syntax::Func
 
 // Isolated LSP buffers never open files. A project completion must honour
 // locks even when the caret is inside a partially written call.
-fn project(path: &Path, decls: &[Stmt], dev: bool) -> Option<Vec<Module>> {
+fn project(path: &Path, decls: &[Stmt], dev: bool, _names: Spelled<'_>) -> Option<Vec<Module>> {
     if path.as_os_str().is_empty() || !decls.iter().any(|s| matches!(&s.kind, S::Import { .. })) {
         return None;
     }
+    #[cfg(feature = "lsp")]
+    if !_names.is_empty() {
+        return modules::open::load_open(path, Some(decls.to_vec()), dev, _names).ok();
+    }
     let graph = modules::load_with(path, Some(decls.to_vec()), dev).ok()?;
+    #[cfg(feature = "lsp")]
+    if graph[0]
+        .imports
+        .values()
+        .any(|&id| !graph[id].members.is_empty())
+    {
+        return modules::open::load_open(path, Some(decls.to_vec()), dev, _names).ok();
+    }
     modules::lock_covers(&graph, false, false).ok()?;
     compiler::signatures(&graph).ok()?;
     Some(graph)
@@ -1895,6 +1912,21 @@ pub(crate) fn block_parameters(
     source: &str,
     at: usize,
     tokens: &[&str],
+    project: impl Fn(&[Stmt], Spelled<'_>) -> Option<Vec<Module>>,
+) -> Option<Vec<syntax::Param>> {
+    if let Some(reading) = bundles::Reading::new(source, at, &project) {
+        let (_, tokens) = syntax::cursor(&reading.text[..at])?;
+        let project = |tree: &[Stmt]| project(tree, &reading.names);
+        return parameters_in(&reading.text, at, &tokens, project);
+    }
+    parameters_in(source, at, tokens, |tree| project(tree, &[]))
+}
+
+#[cfg(feature = "lsp")]
+fn parameters_in(
+    source: &str,
+    at: usize,
+    tokens: &[&str],
     project: impl Fn(&[Stmt]) -> Option<Vec<Module>>,
 ) -> Option<Vec<syntax::Param>> {
     if let Some(ContractSite::Args(_, _, params, _)) =
@@ -2005,12 +2037,32 @@ fn handler_parameters(
 }
 
 pub fn complete(path: &Path, s: &str, pos: usize, dev: bool) -> crate::Result<Value> {
-    complete_with(s, pos, modules::is_test_source(path), |tree| {
-        project(path, tree, dev)
+    complete_with(s, pos, modules::is_test_source(path), |tree, names| {
+        project(path, tree, dev, names)
     })
 }
 
+/// The extra names a completion reads the members of a bundle by.
+type Spelled<'a> = &'a [(String, String)];
+
 pub(crate) fn complete_with(
+    s: &str,
+    pos: usize,
+    test_source: bool,
+    project: impl Fn(&[Stmt], Spelled<'_>) -> Option<Vec<Module>>,
+) -> crate::Result<Value> {
+    #[cfg(feature = "lsp")]
+    if s.is_char_boundary(pos)
+        && let Some(reading) = bundles::Reading::new(s, pos, &project)
+    {
+        let project = |tree: &[Stmt]| project(tree, &reading.names);
+        let answer = complete_in(&reading.text, pos, test_source, project)?;
+        return Ok(reading.answer(answer, s, pos));
+    }
+    complete_in(s, pos, test_source, |tree| project(tree, &[]))
+}
+
+fn complete_in(
     s: &str,
     pos: usize,
     test_source: bool,
