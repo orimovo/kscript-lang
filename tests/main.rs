@@ -108,6 +108,7 @@ mod private_fields;
 mod process;
 mod process_timeout;
 mod profiles;
+mod project_locks;
 mod project_root;
 mod projects;
 mod queries;

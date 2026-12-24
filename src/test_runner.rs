@@ -157,10 +157,12 @@ fn alias(file: &Path) -> String {
         .collect()
 }
 
+/// Each example of a file: its name, its offset there and a program that
+/// imports the file as a consumer does.
 fn examples(
     file: &Path,
     filter: Option<&str>,
-    mut report: impl FnMut(&str, Outcome),
+    mut each: impl FnMut(&str, usize, &str) -> Result<()>,
 ) -> Result<()> {
     let source = fs::read_to_string(file).map_err(|_| json!({"code":"KS_INPUT"}))?;
     let alias = alias(file);
@@ -189,26 +191,79 @@ fn examples(
         } else {
             &import
         };
-        let mut outcome = modules::load_beside(file, &format!("{prelude}{}\n", example.body))
-            .and_then(|graph| {
-                modules::lock_if_present(&graph)?;
-                Ok(execute(&graph))
-            })
-            .unwrap_or_else(Outcome::from);
-        if let Some(e) = &mut outcome.failure {
-            e["example"] = json!({"file":file,"start":example.start});
-        }
-        report(&name, outcome);
+        let source = format!("{prelude}{}\n", example.body);
+        each(&name, example.start, &source)?;
     }
     Ok(())
 }
 
-fn suite(file: &Path, filter: Option<&str>, mut report: impl FnMut(&str, Outcome)) -> Result<()> {
+/// What the tests and examples of a project reach, for its lock.
+pub(crate) fn reached(root: &Path) -> Result<modules::Reached> {
+    let mut all = modules::Reached::default();
+    let mut add = |graph: &[modules::Module]| {
+        // A project inside this one has a lock of its own.
+        if graph[0].project.root == root {
+            all.join(modules::Reached::of(graph)?);
+        }
+        Ok(())
+    };
+    for file in Discovery::of(root)? {
+        if modules::is_test_source(&file) {
+            add(&modules::load(&file, true)?)?;
+            continue;
+        }
+        examples(&file, None, |_, start, source| {
+            let found = modules::load_beside(&file, source).and_then(|graph| add(&graph));
+            found.map_err(|mut e| {
+                e["example"] = json!({"file":file,"start":start});
+                e
+            })
+        })?;
+    }
+    Ok(all)
+}
+
+/// Checks what a test or an example reaches against the project's lock.
+fn locked(graph: &[modules::Module], locked: bool, example: bool) -> Result<()> {
+    let mode = if locked {
+        modules::Mode::Locked
+    } else {
+        modules::Mode::Refresh
+    };
+    // An example runs with no host access, so nothing demands a lock for it.
+    let demand = if example {
+        modules::Demand::Never
+    } else if locked {
+        modules::Demand::Always
+    } else {
+        modules::Demand::Rights
+    };
+    modules::verify(graph, true, mode, demand).map(|_| ())
+}
+
+fn suite(
+    file: &Path,
+    filter: Option<&str>,
+    strict: bool,
+    mut report: impl FnMut(&str, Outcome),
+) -> Result<()> {
     if !modules::is_test_source(file) {
-        return examples(file, filter, report);
+        return examples(file, filter, |name, start, source| {
+            let mut outcome = modules::load_beside(file, source)
+                .and_then(|graph| {
+                    locked(&graph, strict, true)?;
+                    Ok(execute(&graph))
+                })
+                .unwrap_or_else(Outcome::from);
+            if let Some(e) = &mut outcome.failure {
+                e["example"] = json!({"file":file,"start":start});
+            }
+            report(name, outcome);
+            Ok(())
+        });
     }
     let mut graph = modules::load(file, true)?;
-    modules::lock_auto(&graph, false)?;
+    locked(&graph, strict, false)?;
     let mut cases = Vec::new();
     for stmt in &graph[0].stmts {
         if let S::Fn(f) = &stmt.kind
@@ -288,6 +343,7 @@ pub(crate) fn run(
     human: bool,
     path: &Path,
     filter: Option<&str>,
+    strict: bool,
 ) -> Result<std::process::ExitCode> {
     let files = Discovery::of(path)?;
     if files.is_empty() {
@@ -334,7 +390,7 @@ pub(crate) fn run(
             };
             broken |= written.is_err();
         };
-        if let Err(e) = suite(&file, filter, &mut report) {
+        if let Err(e) = suite(&file, filter, strict, &mut report) {
             report("suite", e.into());
         }
         if broken {

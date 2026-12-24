@@ -444,7 +444,16 @@ impl<'a> Registry<'a> {
             }
         }
         if self.legacy.is_some() {
-            return lock(&self.graphs[0], write, required).map(|_| ());
+            let graph = &self.graphs[0];
+            if write {
+                return lock_program(graph).map(|_| ());
+            }
+            let demand = if required {
+                Demand::Always
+            } else {
+                Demand::Rights
+            };
+            return verify(graph, false, Mode::Locked, demand).map(|_| ());
         }
         let path = self
             .app

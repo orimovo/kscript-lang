@@ -344,7 +344,7 @@ fn command(
             return Err(usage());
         }
         compiler::compile(&modules)?;
-        return modules::lock(&modules, true, false);
+        return modules::lock_program(&modules);
     }
     let _graph = modules::lock_auto(&modules, locked)?;
     let module_info = || {
@@ -1062,11 +1062,23 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         return Err(usage());
     }
     #[cfg(feature = "testing")]
+    if args == ["lock", "--tests"] {
+        if environment == "prod" && !implicit {
+            return Err(failure("KS_TEST_ENVIRONMENT"));
+        }
+        terminal::result(&args, &modules::lock_tests(Path::new("."))?, human);
+        return Ok(ExitCode::SUCCESS);
+    }
+    #[cfg(feature = "testing")]
     if args.first().is_some_and(|s| s == "test") {
         if environment == "prod" && !implicit {
             return Err(failure("KS_TEST_ENVIRONMENT"));
         }
         modules::check_tool(&tool_root()?, "kscript/test", "KS_TEST_OMITTED")?;
+        let locked = args.last().is_some_and(|s| s == "--locked");
+        if locked {
+            args.pop();
+        }
         let (path, filter) = match args.as_slice() {
             [_] => (".", None),
             [_, path] if path != "--filter" => (path.as_str(), None),
@@ -1076,7 +1088,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             }
             _ => return Err(usage()),
         };
-        return test_runner::run(human, Path::new(path), filter);
+        return test_runner::run(human, Path::new(path), filter, locked);
     }
     if args
         .first()
@@ -1355,11 +1367,12 @@ fn managed_site(
                 let next = modules::load(path, dev)?;
                 // The lock covers manifests, package imports and package sources.
                 // The app's own files are editable without updating the lock.
-                let lock = if locked {
-                    modules::lock(&next, false, true)
+                let mode = if locked {
+                    modules::Mode::Locked
                 } else {
-                    modules::lock_covers(&next, true, false)
-                }?;
+                    modules::Mode::Check
+                };
+                let lock = modules::verify(&next, false, mode, modules::Demand::Always)?;
                 if lock == graph && current == fingerprint(&next) {
                     return Ok(None);
                 }

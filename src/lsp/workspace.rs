@@ -186,7 +186,13 @@ impl Workspace {
             if graph.iter().any(|m| {
                 single_file(&m.path).is_none()
                     || m.parts.iter().any(|(part, _)| single_file(part).is_none())
-            }) || modules::lock_covers(&graph, false, false).is_err()
+            }) || modules::verify(
+                &graph,
+                modules::is_test_source(&path),
+                modules::Mode::Check,
+                modules::Demand::Rights,
+            )
+            .is_err()
             {
                 continue;
             }
