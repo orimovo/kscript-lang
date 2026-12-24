@@ -211,6 +211,8 @@ echo id->toString()
 
 The result is `3f2a8c1e-9b7d-4c2a-8e1f-0a9b8c7d6e5f`. Typed text accepts the compact and dashed forms, optionally prefixed with `urn:uuid:`. Braces may wrap the dashed form. Versions 1–8 require the standard variant. Nil and max report 0 and 15. The catalogue exposes `.version`, `->upper()`, `->startsWith()`, `->endsWith()`, `->includes()`, `->split()` and `->toString()`. Unquoted UUIDs remain deferred.
 
+One migration edge needs review. The pinned C# parser accepts an extra hyphen in place of a digit in `3F2-8C1E-9B7D-4C2A-8E1F-0A9B8C7D6E5F`. The new parser rejects it with `KS_UUID` to enforce the documented number of hex digits. Request a valid source identifier before migrating that value. The [tests](../tests/native_types.rs) exercise formatting, validation, diagnostics, completion and both backends.
+
 ### New IDs
 
 ```kscript
@@ -222,8 +224,6 @@ echo third > second         // true
 ```
 
 Take `uuid.v7()` for the key of a table: new rows go to the end of the index. Each is greater than the one before it, also inside one millisecond. A [test](testing.md#fix-the-time-and-the-numbers) can make both repeat.
-
-One migration edge needs review. The pinned C# parser accepts an extra hyphen in place of a digit in `3F2-8C1E-9B7D-4C2A-8E1F-0A9B8C7D6E5F`. The new parser rejects it with `KS_UUID` to enforce the documented number of hex digits. Request a valid source identifier before migrating that value. The [tests](../tests/native_types.rs) exercise formatting, validation, diagnostics, completion and both backends.
 
 ## Dates and times
 

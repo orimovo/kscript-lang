@@ -471,6 +471,7 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
         // 0.1.0-rc.1 has no host operation, so it needs no review.
         "kscript/terminal" => "09f40e10a387d7dd463f01cb376605c37e03087900b8c36ce104eded51baf8dd",
         "kscript/net" => "0432916e55530f2d2fcbc4442c4181127078f38b9290ee9f2e4805757afed7af",
+        "kscript/random" => "6d6148b42022fe499e750f7a07b2c2d8f6ab9b70928f9554dfa651494475818b",
         "kscript/redis" => {
             return matches!(
                 digest(source).as_str(),
