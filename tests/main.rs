@@ -54,6 +54,7 @@ mod echo;
 mod edit_files;
 mod entry;
 mod environments;
+mod error_status;
 mod example_environment;
 mod extensions;
 mod fast_build;

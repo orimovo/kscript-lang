@@ -14,6 +14,7 @@ type Result<T> = std::result::Result<T, Value>;
 type Span = (usize, usize);
 mod add_ons;
 mod arguments;
+mod answers;
 mod asks;
 mod derived;
 #[cfg(feature = "docs")]
@@ -703,7 +704,8 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
     }
     compose(cx, owner, decl, at, &mut rule)?;
     maps::sort(&mut rule.variants);
-    for item in &decl.choices {
+    // An error has its status there, see `answers`.
+    for item in decl.choices.iter().filter(|_| !decl.error) {
         let value = rule_literal(item, blocks)
             .ok_or_else(|| err("KS_REFINEMENT", span(item), "Expected a literal rule value"))?
             .and_then(|v| v.coerce(base))
@@ -986,6 +988,7 @@ impl<'a> Context<'a> {
                     .or_insert(Some(index));
             }
         }
+        cx.finish_answers(first)?;
         Ok(cx)
     }
 
@@ -2151,6 +2154,10 @@ fn compile_with_root(
                 }
                 "interface" => {
                     descriptor["kind"] = json!(if decl.error { "error" } else { "interface" });
+                    if let Some(status) = rule.min {
+                        descriptor["status"] = json!(status);
+                        descriptor["exposed"] = json!(rule.one_of);
+                    }
                     // A `private` field is not part of what others see.
                     for (key, set_only) in &decl.private {
                         if *set_only {

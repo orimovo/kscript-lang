@@ -163,11 +163,11 @@ impl Compiler<'_, '_> {
         let Some(&id) = first.implicit_name().and_then(|name| types.get(name)) else {
             return Ok(());
         };
-        if !self.model_exposed(id).is_some_and(|(_, exposed)| exposed) {
+        if !self.cx.model_exposed(id).is_some_and(|(_, exposed)| exposed) {
             return Ok(());
         }
         for part in self.cx.traits(id, at)? {
-            if let Some(name) = self.unexposed(part) {
+            if let Some(name) = self.cx.unexposed(part) {
                 let mut diag = err(
                     "KS_EXPOSE",
                     at,
@@ -192,7 +192,7 @@ impl Compiler<'_, '_> {
         }
         let mut skipped = Skipped::new();
         let mut seen = HashSet::new();
-        self.visible(actual, at, &mut seen, &mut skipped)?;
+        self.cx.visible(actual, at, &mut seen, &mut skipped)?;
         if skipped.is_empty() {
             return Ok(());
         }
@@ -221,85 +221,10 @@ impl Compiler<'_, '_> {
     /// program's own `declare` returning one) is still not a view.
     pub(super) fn renderable(&self, actual: &str, at: Span) -> Result<()> {
         let item = actual.trim_end_matches('?').trim_end_matches("[]");
-        if rule_id(item).is_some_and(|id| self.unexposed(id).is_some()) {
-            return self.visible(item, at, &mut HashSet::new(), &mut Skipped::new());
+        if rule_id(item).is_some_and(|id| self.cx.unexposed(id).is_some()) {
+            return self.cx.visible(item, at, &mut HashSet::new(), &mut Skipped::new());
         }
         Ok(())
-    }
-
-    /// `skipped` receives each field of an exposed model to leave out, by the
-    /// model's rule and the field, with both names.
-    fn visible(
-        &self,
-        ty: &str,
-        at: Span,
-        seen: &mut HashSet<usize>,
-        skipped: &mut Skipped,
-    ) -> Result<()> {
-        let ty = ty.strip_prefix("hidden ").unwrap_or(ty);
-        let ty = ty.trim_end_matches('?');
-        if let Some(item) = ty.strip_suffix("[]") {
-            return self.visible(item, at, seen, skipped);
-        }
-        let Some(id) = rule_id(ty) else {
-            return if scalar(ty) { Ok(()) } else { Err(unseen(at)) };
-        };
-        if !seen.insert(id) {
-            return Ok(());
-        }
-        if let Some(name) = self.unexposed(id) {
-            let mut diag = err(
-                "KS_EXPOSE",
-                at,
-                "An unexposed model cannot be returned. Mark the model exposed, or return a struct with only its public fields",
-            );
-            diag["model"] = name.into();
-            return Err(diag);
-        }
-        let rule = &self.cx.program.rules[id];
-        match rule.base {
-            "map" if !rule.fields.is_empty() => {}
-            "list" | "tagged" | UNION => {}
-            // A refinement or a string enum is its scalar base. Any other
-            // kind of rule is refused until it is understood here.
-            base if scalar(base) => return Ok(()),
-            _ => return Err(unseen(at)),
-        }
-        let model = self.model_exposed(id).map(|(name, _)| name);
-        for (field, kind) in &rule.fields {
-            // A private value is sealed, so no output writes it.
-            if rule.private(field) == Some(true) {
-                continue;
-            }
-            if let Some(model) = model
-                && let Some(inner) = self.holds_unexposed(kind, &mut HashSet::new())
-            {
-                let names = (format!("{model}.{field}"), inner.to_owned());
-                skipped.insert((id, field.clone()), names);
-                continue;
-            }
-            self.visible(kind, at, seen, skipped)?;
-        }
-        Ok(())
-    }
-
-    /// The unexposed model a type holds, without looking inside an exposed
-    /// one: that model leaves out its own fields.
-    fn holds_unexposed(&self, ty: &str, seen: &mut HashSet<usize>) -> Option<&str> {
-        let id = held(ty)?;
-        if !seen.insert(id) {
-            return None;
-        }
-        match self.model_exposed(id) {
-            Some((name, exposed)) => (!exposed).then_some(name),
-            None => {
-                let rule = &self.cx.program.rules[id];
-                rule.fields
-                    .iter()
-                    .filter(|(field, _)| rule.private(field) != Some(true))
-                    .find_map(|(_, kind)| self.holds_unexposed(kind, seen))
-            }
-        }
     }
 
     /// Check the value on the stack against a copy of its type without the
@@ -375,6 +300,98 @@ impl Compiler<'_, '_> {
         self.spans[pc] = at;
         Ok(())
     }
+}
+
+impl Context<'_> {
+    /// Refuse the type of an error field that is sent to visitors and could
+    /// hold more than was declared.
+    pub(super) fn sendable(&self, ty: &str, at: Span) -> Result<()> {
+        let mut skipped = Skipped::new();
+        let seen = self.visible(ty, at, &mut HashSet::new(), &mut skipped);
+        match seen.is_ok() && skipped.is_empty() {
+            true => Ok(()),
+            false => Err(err(
+                "KS_EXPOSE",
+                at,
+                "An exposed error sends this field. Give it a type that says all it can hold, or leave out exposed",
+            )),
+        }
+    }
+
+    /// `skipped` receives each field of an exposed model to leave out, by the
+    /// model's rule and the field, with both names.
+    fn visible(
+        &self,
+        ty: &str,
+        at: Span,
+        seen: &mut HashSet<usize>,
+        skipped: &mut Skipped,
+    ) -> Result<()> {
+        let ty = ty.strip_prefix("hidden ").unwrap_or(ty);
+        let ty = ty.trim_end_matches('?');
+        if let Some(item) = ty.strip_suffix("[]") {
+            return self.visible(item, at, seen, skipped);
+        }
+        let Some(id) = rule_id(ty) else {
+            return if scalar(ty) { Ok(()) } else { Err(unseen(at)) };
+        };
+        if !seen.insert(id) {
+            return Ok(());
+        }
+        if let Some(name) = self.unexposed(id) {
+            let mut diag = err(
+                "KS_EXPOSE",
+                at,
+                "An unexposed model cannot be returned. Mark the model exposed, or return a struct with only its public fields",
+            );
+            diag["model"] = name.into();
+            return Err(diag);
+        }
+        let rule = &self.program.rules[id];
+        match rule.base {
+            "map" if !rule.fields.is_empty() => {}
+            "list" | "tagged" | UNION => {}
+            // A refinement or a string enum is its scalar base. Any other
+            // kind of rule is refused until it is understood here.
+            base if scalar(base) => return Ok(()),
+            _ => return Err(unseen(at)),
+        }
+        let model = self.model_exposed(id).map(|(name, _)| name);
+        for (field, kind) in &rule.fields {
+            // A private value is sealed, so no output writes it.
+            if rule.private(field) == Some(true) {
+                continue;
+            }
+            if let Some(model) = model
+                && let Some(inner) = self.holds_unexposed(kind, &mut HashSet::new())
+            {
+                let names = (format!("{model}.{field}"), inner.to_owned());
+                skipped.insert((id, field.clone()), names);
+                continue;
+            }
+            self.visible(kind, at, seen, skipped)?;
+        }
+        Ok(())
+    }
+
+    /// The unexposed model a type holds, without looking inside an exposed
+    /// one: that model leaves out its own fields.
+    fn holds_unexposed(&self, ty: &str, seen: &mut HashSet<usize>) -> Option<&str> {
+        let id = held(ty)?;
+        if !seen.insert(id) {
+            return None;
+        }
+        match self.model_exposed(id) {
+            Some((name, exposed)) => (!exposed).then_some(name),
+            None => {
+                let rule = &self.program.rules[id];
+                rule.fields
+                    .iter()
+                    .filter(|(field, _)| rule.private(field) != Some(true))
+                    .find_map(|(_, kind)| self.holds_unexposed(kind, seen))
+            }
+        }
+    }
 
     /// The name of the model behind `#id` when it is not exposed.
     fn unexposed(&self, id: usize) -> Option<&str> {
@@ -384,12 +401,12 @@ impl Compiler<'_, '_> {
 
     /// The model behind `#id` of a library that opted in, and its mark.
     fn model_exposed(&self, id: usize) -> Option<(&str, bool)> {
-        let name = self.cx.declarations.get(id)?.name.as_str();
+        let name = self.declarations.get(id)?.name.as_str();
         let module =
-            (0..self.cx.type_ids.len()).find(|&m| self.cx.type_ids[m].get(name) == Some(&id))?;
-        let module = &self.cx.modules[module];
+            (0..self.type_ids.len()).find(|&m| self.type_ids[m].get(name) == Some(&id))?;
+        let module = &self.modules[module];
         let (alias, args, _) = declared(module, name)?;
-        let library = &self.cx.modules[*module.imports.get(alias)?];
+        let library = &self.modules[*module.imports.get(alias)?];
         let exposed = args
             .iter()
             .skip(1)

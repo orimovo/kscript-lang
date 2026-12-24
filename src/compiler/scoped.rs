@@ -1495,6 +1495,7 @@ impl Compiler<'_, '_> {
             }
             #[cfg(feature = "host")]
             self.thrown_validation(c, s);
+            self.say_answer();
             self.emit(Op::Call(fail, s.two));
             c.exits.push(self.emit(Op::Jump(0)));
         }
@@ -2074,16 +2075,34 @@ impl Compiler<'_, '_> {
         self.emit(Op::Load(state));
         self.emit(Op::Call(test, one));
         let skip = self.emit(Op::BranchFalse(0));
+        // A guard that throws is answered like a handler that throws. The
+        // handler and the guards after it never run.
+        let fail = c.selection.and_then(|s| s.fail);
         let site = Site {
             hook: "pathParam",
             slot: state,
             loaded: false,
-            guarded: false,
+            guarded: fail.is_some(),
             one,
             two: self.layout(vec![0, 1]),
             hit: self.fixed_hook(c, "handle", 2)?,
         };
+        let guard = fail.map(|_| self.emit(Op::Guard(0)));
         self.decision(c, check, site, first)?;
+        if let (Some(guard), Some(fail)) = (guard, fail) {
+            self.emit(Op::Unguard);
+            let decided = self.emit(Op::Jump(0));
+            self.patch(guard);
+            let failure = self.slot()?;
+            self.emit(Op::Store(failure));
+            self.emit(Op::Load(state));
+            self.emit(Op::Load(failure));
+            self.emit(Op::Clear(first, self.body.slots));
+            self.say_answer();
+            self.emit(Op::Call(fail, site.two));
+            c.exits.push(self.emit(Op::Jump(0)));
+            self.patch(decided);
+        }
         let at = span(check);
         let allowed = self.declare("#allowed", "bool".into(), false)?;
         self.emit(Op::Store(allowed));

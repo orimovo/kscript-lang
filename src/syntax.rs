@@ -5,6 +5,8 @@ use std::{fs::File, io::Read, path::Path};
 
 #[path = "syntax/derive.rs"]
 mod derive;
+#[path = "syntax/errors.rs"]
+mod errors;
 #[path = "syntax/mapping.rs"]
 mod mapping;
 #[path = "syntax/rules.rs"]
@@ -180,6 +182,7 @@ pub struct Refinement {
     /// Member spans for a declaration a block lowered. Empty when parsed.
     pub spans: Vec<(usize, usize)>,
     /// `error Name { … }`: a failure type whose payload a `catch` can read.
+    /// `choices` then holds its `status:` and `one_of` says `exposed`.
     pub error: bool,
     /// `hidden: true`: every value of this type is covered.
     pub hidden: bool,
@@ -2684,16 +2687,16 @@ impl<'a> Parser<'a> {
             "export"
                 if top
                     && (matches!(self.ahead(1), "type" | "interface" | "enum")
-                        || self.ahead(1) == "error" && self.ahead(3) == "{"
+                        || self.ahead(1) == "error" && matches!(self.ahead(3), "{" | "(")
                         || self.ahead(1) == "sealed" && self.ahead(2) == "type"
                         || self.ahead(1) == "json" && self.ahead(3) == "for") =>
             {
                 self.bump();
                 S::Type(self.refinement(true)?)
             }
-            // `error` stays an ordinary name unless a name and `{` follow.
+            // `error` stays an ordinary name unless a name and a bracket follow.
             "error"
-                if self.ahead(2) == "{"
+                if matches!(self.ahead(2), "{" | "(")
                     && self.tokens.get(self.at + 1).is_some_and(|next| {
                         next.word()
                             && !next.newline
@@ -2926,14 +2929,19 @@ impl<'a> Parser<'a> {
                 word.end,
             ));
         }
-        self.tokens[self.at].block = true;
-        self.need("{")?;
+        let (choices, one_of) = errors::answer(self)?;
+        // The braces may be left out when the brackets already make it one.
+        let fields = choices.is_empty() || self.text() == "{";
+        if fields {
+            self.tokens[self.at].block = true;
+            self.need("{")?;
+        }
         let mut members: Vec<(String, String)> = ["type", "message"]
             .map(|key| (key.to_owned(), "string".to_owned()))
             .into();
         members.push(("cause".into(), "any".into()));
         let mut spans = vec![(0, 0); members.len()];
-        while !matches!(self.text(), "}" | "") {
+        while fields && !matches!(self.text(), "}" | "") {
             self.tokens[self.at].statement = true;
             let field = self.peek();
             let label = self.name()?;
@@ -2951,37 +2959,26 @@ impl<'a> Parser<'a> {
             self.need(":")?;
             let kind = self.peek();
             members.push((label, self.ty()?));
-            spans.push((kind.start, kind.end));
+            spans.push((kind.start, self.end()));
             if !self.take(",") && !self.take(";") && !self.peek().newline && self.text() != "}" {
                 return Err(self.peek().error("Expected a separator between fields"));
             }
         }
-        self.tokens[self.at].block = true;
-        self.need("}")?;
+        if fields {
+            self.tokens[self.at].block = true;
+            self.need("}")?;
+        }
         Ok(Refinement {
-            sealed: false,
             export,
             members,
             optional: vec!["cause".into()],
             name,
             base: "interface".into(),
-            min: None,
-            max: None,
-            one_of: false,
-            fold: 0,
-            with: vec![],
-            requires: vec![],
-            params: vec![],
-            contract: vec![],
-            pattern: None,
-            choices: vec![],
-            hidden: false,
-            private: vec![],
-            mapping: None,
-            rules: vec![],
-            asked: None,
+            choices,
+            one_of,
             error: true,
             spans,
+            ..Refinement::default()
         })
     }
     fn key_separator(&mut self) -> Result<()> {

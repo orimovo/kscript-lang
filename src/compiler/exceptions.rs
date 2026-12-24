@@ -162,6 +162,7 @@ impl Compiler<'_, '_> {
         }
         let actual = self.expr_for(&checked, &ty)?;
         self.cast(&actual, &ty, Some(&checked))?;
+        self.mark_answer(&ty);
         Ok(true)
     }
     pub(super) fn return_value(&mut self, v: Option<&Expr>) -> Result<()> {

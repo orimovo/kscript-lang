@@ -616,7 +616,9 @@ impl Program {
                     continue;
                 }
                 Raise => {
-                    let callers = frames.iter().rev().map(|f| (f.body, f.pc - 1));
+                    // The frame that a helper thread starts in has run nothing.
+                    let callers = frames.iter().rev();
+                    let callers = callers.map(|f| (f.body, f.pc.saturating_sub(1)));
                     let here = std::iter::once((f.body, f.pc - 1));
                     raise!(runtime::raise(pop!(), here.chain(callers))?, "KS_THROW")
                 }

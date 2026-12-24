@@ -804,6 +804,9 @@ pub fn boundary(
     if let Some(spec) = ty.strip_prefix('!') {
         return crate::form::answered(value, spec, rules).map(Ok);
     }
+    if let Some(ty) = ty.strip_prefix('^') {
+        return Ok(Ok(answer(value, ty, rules)));
+    }
     // A leading `~` marks decoded request text: each field of the interface
     // is converted from text to its declared scalar type first (F22).
     // A leading `%` is an explicit decode (`Enum.decode`). `~` also decodes,
@@ -831,6 +834,28 @@ pub fn boundary(
             Ok(Err(type_failure(&code, &failures)))
         }
     }
+}
+
+/// `^#4` marks a thrown failure as the declared error it was checked as. `^`
+/// writes the status that the mark allows as `#answer`, or null. The mark is no
+/// part of the data, so no failure can claim one.
+fn answer(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
+    let Val::Map(mut failure) = value else {
+        return value;
+    };
+    if let Some(id) = crate::refinement::rule_id(ty) {
+        return Val::Map(failure.with_mark(id as u32 + 2));
+    }
+    let id = failure.mark().checked_sub(2);
+    let rule = id.and_then(|id| rules.get(id as usize)).filter(|r| r.base == "map");
+    let answer = rule.and_then(|rule| {
+        let fields = [("status", Val::Int(rule.min?)), ("exposed", Val::Bool(rule.one_of))];
+        Some(Val::Map(Shared::new(ordered(
+            fields.map(|(key, value)| (key.to_owned(), value)),
+        ))))
+    });
+    failure.make_mut().insert("#answer".into(), answer.unwrap_or(Val::Null));
+    Val::Map(failure)
 }
 
 /// Each field of a decoded request that is text, as its declared scalar type.
