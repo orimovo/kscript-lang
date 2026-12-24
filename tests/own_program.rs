@@ -725,7 +725,7 @@ fn opened(program: &str, folder: &std::path::Path) -> (Vec<String>, Output) {
 }
 
 #[test]
-#[cfg(all(feature = "fast-build", not(fast_musl)))]
+#[cfg(feature = "fast-build")]
 fn an_app_speaks_to_the_program_that_opened_it() {
     let project = Project::new("app", "echo desk.wait([\"open\"]).values");
     let service = given();
@@ -761,7 +761,7 @@ fn an_app_speaks_to_the_program_that_opened_it() {
 }
 
 #[test]
-#[cfg(all(feature = "fast-build", not(fast_musl)))]
+#[cfg(feature = "fast-build")]
 fn an_app_is_refused_with_the_reason() {
     let project = Project::new("refused", "echo desk.wait([\"open\"])");
     let service = given();

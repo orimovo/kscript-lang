@@ -28,7 +28,11 @@ Evidence, remaining checks and next owner
 | `kscript/desktop` starts its program without a flag | Only that package, only the program with the digest in the catalogue, never a download in production |
 | Functions of the application keep their rights when a package with `handlers` calls them | No other package gets a right through a function value |
 | Functions of the window's package need no right from a library that calls them | They reach the window only |
+| A packaged app: `src/app_build.rs`, `desktop=-` in `src/own.rs`, `Service::own` without a child, and `desktop/src/{app,opened,pack}.rs` in kscript-libraries | Rights come only from `app.rights`, never count for `kscript FILE`, and every program is checked before it starts |
+| `kscript build --app --target` gets a runtime from the KScript release | Only the version of this command, and only with the digest in its `SHA256SUMS`. That list has no signature yet |
 | `hostGuard` turns a failure into a value | Memory, the deadline and a lost program still end the run |
+
+Read by the author only: static review and the tests above. Not tried: a hostile `app.json` on Windows, where `%APPDATA%` is a link.
 
 Open: a function of another package that reaches a service, as in `kscript/queue`, `kscript/job` and `kscript/schedule`, makes the build ask for `"service": true` on `kscript/desktop`. That gives the window package more than it needs.
 

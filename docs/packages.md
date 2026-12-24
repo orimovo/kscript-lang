@@ -155,6 +155,10 @@ kscript run main.kscript --read messages --locked
 
 Removing the runtime grant produces `KS_GRANT`. Editing the library invalidates the lock. The adapter could read **any permitted file** under the granted root, so keep unrelated files elsewhere. See [operation scope](security.md#third-party-host-operations) and [the regression suite](../tests/package_authority.rs).
 
+## Settings of a desktop app
+
+`app` in the `kscript.json` of an application holds the name, version, id, icon, files and rights of a [packaged app](desktop.md#make-an-app-to-open-with-a-double-click). A library cannot have it. The command checks only that it is an object: the window program knows its settings and says which one is wrong.
+
 ## Choose libraries by label
 
 ### Inspect installed libraries

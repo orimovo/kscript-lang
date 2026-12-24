@@ -828,6 +828,30 @@ A protocol failure or timeout discards the channel without replaying a request. 
 
 A library of yours can get the same with `"handlers": true` in the application's manifest. The lock records it and `kscript lib why` shows it. Without it the [older rule](language.md#function-values-and-callbacks) holds: a library that calls functions needs every right that any function value of the application uses.
 
+**A packaged app.** `kscript build --app` puts the script's program and the window program together. The person opens the window program, and that starts the script. Nobody types a flag, so the rights come from the app.
+
+| Question | Answer |
+| --- | --- |
+| Who grants | The maker, under `app.rights` in `kscript.json`. The person accepts it by opening the app |
+| Where it is seen | The build prints each right. The app shows them under About, and with `--about` in a terminal |
+| Does `app.rights` count for `kscript FILE`, `serve` or a plain build | Never. The host reads the key only as an object of at most the size of a manifest, and only in an application |
+| What is granted without a word there | A window, and nothing else |
+| What a file right can name | One folder: the app's own, or one of five of the person. Never a path |
+| Can words after the app's name add a right | No. They come after `--` and reach the script as words |
+| What is checked at each opening | The SHA-256 of the script's program, of kscript-services and of its settings. Another one never starts |
+| Can the script change its own rights | Not through `edit`: the app refuses to open from inside that folder. An app that may edit the whole home folder may start no program and no service |
+| Where kscript-services stands | In the cache folder of the person, outside of `data`, with settings only they can read |
+| `--service desktop=-` | The program that started this one is the window program. Only the runtime of a packaged app knows it, and only when its input carries frames. It gives no right |
+| The parts for another system | The window program and the services by the signed catalogue. The runtime by the checksums of the KScript release with the version of the command, over HTTPS |
+
+⚠️ The digests find a broken or half-changed app. They do not stop somebody who can write to the app: they can change `app.json` as well. Only a signature of the maker would, and there is none. On macOS the ad-hoc signature shows a change to `codesign`, and says nothing about who made the app.
+
+⚠️ The settings of a service are a file in the app. The build warns when they hold a password or the address of a database.
+
+⚠️ The runtime of another system is not covered by a signature yet, as the [installers](install.md) are not either.
+
+Checks: `an_app_speaks_to_the_program_that_opened_it` in the same tests, and `tests/app_program.py` in kscript-libraries, which builds an app, looks into it with the tools of the system, opens it and breaks it.
+
 **Time.** A wait for a person has no limit, and each one gives the 50,000,000 steps of the run back. `--deadline` still ends the run. After each wait, every call first makes sure that the program still runs, else `KS_SERVICE`, so a script whose window is gone does not go on working.
 
 **Failures.** `hostGuard` gives the package the failure of a handler instead of ending the run. A step limit is such a failure. These still end the run: no memory left, `KS_TIMEOUT` and the loss of the window program.
