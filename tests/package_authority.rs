@@ -275,7 +275,11 @@ fn a_type_method_cannot_lend_authority_to_a_caller_without_the_grant() {
 fn a_package_cannot_reach_the_public_file_calls() {
     let a = App::new();
     a.grant(json!(["listen", "read"]));
-    for call in ["hostFileInfo('x')", "hostSendFile('h','x','s')"] {
+    for call in [
+        "hostFileInfo('x')",
+        "hostSendFile('h', 'x', 's')",
+        "hostSendRange('h', 'x', 0, 1, 1, 0)",
+    ] {
         a.put(
             "reader/index.kscript",
             &format!("export fn load(): any => {call}"),

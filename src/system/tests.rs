@@ -611,6 +611,76 @@ fn sending_a_file_does_not_raise_the_request_budget() {
 }
 
 #[test]
+fn a_reply_takes_bytes_and_a_part_of_a_file_that_is_still_the_same() {
+    let dir = Temp::new();
+    fs::write(dir.0.join("raw"), b"\x89PNG\0\xff").unwrap();
+    let root = dir.0.to_str().unwrap();
+    let send = |name: &str, args: &[Val]| call(name, &mut args.to_vec());
+    let head = text("reply:");
+    let raw = Val::Bytes(b"\0\xff".as_slice().into());
+    let part = |name: &str, from: i64, length: i64, size: i64, changed: i64| {
+        let numbers = [from, length, size, changed].map(Val::Int);
+        [&[text("reply:"), text(name)], &numbers[..]].concat()
+    };
+    // The right to answer is not the right to read, nor the reverse.
+    for grant in [["--listen", "127.0.0.1:0"], ["--read", root]] {
+        flags(&grant).unwrap();
+        let refused = send("hostSendRange", &part("raw", 0, 1, 6, 0));
+        assert_eq!(refused, Err(DENIED.into()));
+    }
+    flags(&["--read", root, "--listen", "127.0.0.1:0"]).unwrap();
+    let Ok(Val::Map(info)) = invoke("hostStat", &["raw"]) else {
+        panic!("a plain file is described");
+    };
+    let Val::Int(changed) = info["changed"] else {
+        panic!("the time is a number");
+    };
+    let address = HOST.with_borrow_mut(|h| h.listener().unwrap().local_addr().unwrap());
+    let asked = |name: &str, args: &[Val]| {
+        let client = std::thread::spawn(move || {
+            let mut stream = TcpStream::connect(address).unwrap();
+            stream.write_all(b"head\n").unwrap();
+            let mut reply = Vec::new();
+            stream.read_to_end(&mut reply).unwrap();
+            reply
+        });
+        assert_eq!(invoke("hostReceive", &["\n"]), Ok(text("head\n")));
+        // None of these is sent, and the connection stays for the reply.
+        for (at, (size, time)) in [(5, changed), (6, changed + 1), (7, changed)]
+            .into_iter()
+            .enumerate()
+        {
+            let old = part("raw", 0, 1, size, time);
+            assert_eq!(send("hostSendRange", &old), Ok(Val::Bool(false)), "{at}");
+        }
+        for (name, from, length) in [
+            ("none", 0, 1),
+            ("../raw", 0, 1),
+            ("raw", 0, 7),
+            ("raw", 5, 2),
+            ("raw", -1, 1),
+            ("raw", 0, -1),
+            ("raw", i64::MAX, 1),
+        ] {
+            let outside = part(name, from, length, 6, changed);
+            assert_eq!(send("hostSendRange", &outside), Ok(Val::Bool(false)));
+        }
+        assert_eq!(send(name, args), Ok(Val::Bool(true)));
+        assert_eq!(send(name, args), Err("KS_STREAM".into()));
+        client.join().unwrap()
+    };
+    assert_eq!(asked("hostSend", &[head.clone(), raw]), b"reply:\0\xff");
+    let middle = part("raw", 4, 2, 6, changed);
+    assert_eq!(asked("hostSendRange", &middle), b"reply:\0\xff");
+    let whole = part("raw", 0, 6, 6, changed);
+    assert_eq!(asked("hostSendRange", &whole), b"reply:\x89PNG\0\xff");
+    // Text and bytes are all that a body can be.
+    for body in [Val::Null, Val::Int(1), Val::Bool(true)] {
+        assert_ne!(send("hostSend", &[head.clone(), body]), Ok(Val::Bool(true)));
+    }
+}
+
+#[test]
 fn a_redis_read_spends_what_is_left_of_the_request() {
     // Accepts into the backlog and never answers.
     let silent = TcpListener::bind("127.0.0.1:0").unwrap();

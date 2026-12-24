@@ -5068,10 +5068,12 @@ impl Compiler<'_, '_> {
                 // A reviewed adapter has no record of its own delegations.
                 // The clock and the environment always need an explicit one.
                 let explicit = matches!(n.as_str(), "hostClock" | "hostEnv");
-                let files = matches!(
-                    n.as_str(),
-                    "hostFileInfo" | "hostSendFile" | "hostSendRange"
-                );
+                // What it does with a file is for the caller: see `RIGHTS`.
+                let files = adapter
+                    && matches!(
+                        n.as_str(),
+                        "hostFileInfo" | "hostSendFile" | "hostSendRange" | "hostStat"
+                    );
                 if !files && (explicit || grants.any()) && !grants.allows(n) {
                     return Err(err(
                         "KS_GRANT",
