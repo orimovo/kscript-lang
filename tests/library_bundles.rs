@@ -504,6 +504,10 @@ fn a_part_file_may_name_a_member_but_not_export_one() {
     manifest("export fn one(): int => 1", line, &mut p);
     p.main("import \"acme/parts\" as parts");
     p.refused_in("types.kscript", line, "KS_REEXPORT", line);
+    // The entry file shares its names with the contract files.
+    let taken = "export const html = 1";
+    manifest(line, taken, &mut p);
+    p.refused_in("index.kscript", line, "KS_REEXPORT", "html");
 }
 
 #[test]
@@ -1254,4 +1258,16 @@ fn a_member_without_its_bundle_is_unknown_and_says_how_to_write_it() {
         assert_eq!(error["suggestion"], "web.html", "{error}");
         assert_eq!(error["start"], source.rfind(at).unwrap());
     }
+}
+
+#[cfg(feature = "fmt")]
+#[test]
+fn the_formatter_keeps_a_bundle() {
+    let p = Project::empty();
+    let manifest = json!({"schemaVersion": 1, "dependencies": {"kscript/fmt": {"version": "0.1.0"}}});
+    p.put("kscript.json", &manifest.to_string());
+    let tidy = "/// Escapes text.\nexport import \"acme/html\" as html\nexport import \"acme/view\" as view\n";
+    p.main(&tidy.replace(" as ", "   as  "));
+    let reply = p.ok(&["fmt", MAIN, "--env", "dev"]);
+    assert_eq!(reply["formatted"], tidy.trim_end(), "{reply}");
 }
