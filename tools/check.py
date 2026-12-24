@@ -94,6 +94,39 @@ def check_feature_tests(workflow):
         raise ValueError(f"{workflow.name} must end a run with the host features and --bins --tests, unfiltered")
 
 
+def check_shared_tests(workflows):
+    """ci.yml and branch.yml run the tests of tests.yml, each of them once.
+
+    A shard left out of a list would drop its tests without a failure.
+    """
+    for path in sorted(workflows.glob("*.yml")):
+        jobs = re.split(r"(?m)^  (?=[\w-]+:$)", path.read_text(encoding="utf-8"))
+        calls = [job for job in jobs if "uses: ./.github/workflows/tests.yml" in job]
+        if len(calls) != (path.name in ("ci.yml", "branch.yml")):
+            raise ValueError(f"{path.name} must {'' if not calls else 'not '}run tests.yml exactly once")
+        for job in calls:
+            shards = [json.loads(found) for found in re.findall(r"\[[\d, ]*\]", re.search(r"(?m)^ *shards: (.*)$", job)[1])]
+            counts = [int(found) for found in re.findall(r"\d+", re.search(r"(?m)^ *of: (.*)$", job)[1])]
+            if not shards or shards != [list(range(1, count + 1)) for count in counts]:
+                raise ValueError(f"{path.name} must list every shard from 1 to `of`")
+            if path.name == "ci.yml" and re.search(r"(?m)^ *(only|if):", job):
+                raise ValueError("ci.yml must always run every test")
+
+
+def check_gate_names(workflows):
+    """Only ci.yml reports the check that lets a pull request merge.
+
+    GitHub and the queue find a check by its name. A smaller workflow with a job
+    of that name could let a commit through that was hardly tested.
+    """
+    for path in sorted(workflows.glob("*.yml")):
+        text = path.read_text(encoding="utf-8")
+        names = re.findall(r"(?m)^  ['\"]?([\w-]+)['\"]? *:", text) + re.findall(r"(?m)^    name: *(.*?) *$", text)
+        gates = [name for name in names if re.search(r"\b(ci-ok|required)\b", name) or path.name != "ci.yml" and "${{" in name]
+        if gates != (["ci-ok"] if path.name == "ci.yml" else []):
+            raise ValueError(f"{path.name} must not name a job {gates or 'other than ci-ok'}")
+
+
 def check_test_modules(tests, manifest):
     """The one integration test binary holds every test file.
 
@@ -167,7 +200,9 @@ def main():
     if not suite.countTestCases() or not unittest.TextTestRunner().run(suite).wasSuccessful():
         return 1
     check_catalogue_pins(ROOT / ".github/workflows")
-    check_feature_tests(ROOT / ".github/workflows/ci.yml")
+    check_feature_tests(ROOT / ".github/workflows/tests.yml")
+    check_shared_tests(ROOT / ".github/workflows")
+    check_gate_names(ROOT / ".github/workflows")
     check_rust_cache(ROOT / ".github/workflows")
     check_test_modules(ROOT / "tests", ROOT / "Cargo.toml")
     check_test_filters(ROOT / ".github/workflows", ROOT / "tests")

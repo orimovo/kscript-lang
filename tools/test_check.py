@@ -2,7 +2,8 @@ import tempfile
 from pathlib import Path
 import unittest
 
-from check import check_catalogue_pins, check_doc, check_feature_tests, check_rust_cache, check_suggestions, check_test_modules, check_test_filters
+from check import (check_catalogue_pins, check_doc, check_feature_tests, check_gate_names, check_rust_cache,
+                   check_shared_tests, check_suggestions, check_test_modules, check_test_filters)
 
 
 class MarkdownChecks(unittest.TestCase):
@@ -55,7 +56,7 @@ class FeatureTestChecks(unittest.TestCase):
     def test_ci_runs_every_test_target_with_the_host_features(self):
         step = "      - run: cargo nextest run --locked --features host,lsp "
         with tempfile.TemporaryDirectory() as tmp:
-            workflow = Path(tmp) / "ci.yml"
+            workflow = Path(tmp) / "tests.yml"
             offline = step + "--test catalogue\n"
             workflow.write_text(offline + step + "--bins --tests\n", encoding="utf-8")
             check_feature_tests(workflow)
@@ -64,6 +65,53 @@ class FeatureTestChecks(unittest.TestCase):
                 workflow.write_text(offline + step + broken + "\n", encoding="utf-8")
                 with self.subTest(broken), self.assertRaises(ValueError):
                     check_feature_tests(workflow)
+
+
+class SharedTestChecks(unittest.TestCase):
+    CALL = "jobs:\n  tests:\n    uses: ./.github/workflows/tests.yml\n    with:\n      shards: {}\n      of: {}\n"
+
+    def check(self, ci, branch, other="jobs:\n"):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in (("ci.yml", ci), ("branch.yml", branch), ("docs.yml", other)):
+                (Path(tmp) / name).write_text(text, encoding="utf-8")
+            check_shared_tests(Path(tmp))
+
+    def test_every_caller_runs_every_shard(self):
+        full = self.CALL.format("'[1, 2, 3]'", 3)
+        either = self.CALL.format("${{ inputs.tests && '[1]' || '[1, 2]' }}", "${{ inputs.tests && 1 || 2 }}")
+        self.check(full, full)
+        self.check(full, either)
+        for name, ci, branch in (
+                ("a shard is missing", self.CALL.format("'[1, 3]'", 3), full),
+                ("the last shard is missing", full, self.CALL.format("'[1, 2]'", 3)),
+                ("one of two lists is short", full, either.replace("&& 1 || 2", "&& 1 || 3")),
+                ("no list", self.CALL.format("${{ inputs.shards }}", 3), full),
+                ("ci.yml tests nothing", "jobs:\n", full),
+                ("ci.yml picks tests", full + "      only: word\n", full),
+                ("ci.yml may skip the tests", full + "    if: false\n", full)):
+            with self.subTest(name), self.assertRaises(ValueError):
+                self.check(ci, branch)
+        with self.assertRaises(ValueError):
+            self.check(full, full, full)
+
+
+class GateNameChecks(unittest.TestCase):
+    def test_only_ci_reports_the_required_check(self):
+        gate, other = "jobs:\n  ci-ok:\n    if: always()\n", "jobs:\n  tests:\n    name: quick\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            ci, branch = Path(tmp) / "ci.yml", Path(tmp) / "branch.yml"
+            ci.write_text(gate, encoding="utf-8")
+            branch.write_text(other, encoding="utf-8")
+            check_gate_names(Path(tmp))
+            for broken in (gate, "jobs:\n  'ci-ok':\n", "jobs:\n  required:\n", other.replace("quick", "ci-ok"),
+                           other.replace("quick", "'ci-ok'"), other.replace("quick", "${{ inputs.name }}")):
+                branch.write_text(broken, encoding="utf-8")
+                with self.subTest(broken), self.assertRaises(ValueError):
+                    check_gate_names(Path(tmp))
+            branch.write_text(other, encoding="utf-8")
+            ci.write_text(other, encoding="utf-8")
+            with self.assertRaises(ValueError):
+                check_gate_names(Path(tmp))
 
 
 class TestModuleChecks(unittest.TestCase):
