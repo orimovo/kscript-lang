@@ -563,6 +563,8 @@ pub struct Child {
     /// `look ui => ..`: how a component is drawn for the library imported
     /// under this name. The body is in `body`.
     pub look: bool,
+    /// A `rule` line of the record the block declares.
+    pub rule: Option<Box<StructRule>>,
     pub children: Option<Vec<Child>>,
     pub name: String,
     pub args: Vec<Arg>,
@@ -585,6 +587,7 @@ impl Child {
             action: false,
             computed: false,
             look: false,
+            rule: None,
             children: None,
         }
     }
@@ -4719,11 +4722,22 @@ impl<'a> Parser<'a> {
         self.text() == "look" && self.word_follows() && matches!(self.ahead(2), "=>" | "{")
     }
 
+    /// `rule a < b`. A hook of that name takes brackets: `rule(..)`.
+    fn rule_ahead(&self) -> bool {
+        let next = self.tokens.get(self.at + 1);
+        self.text() == "rule"
+            && next.is_some_and(|t| !t.newline)
+            && !matches!(
+                self.ahead(1),
+                "(" | ":" | "?" | "->" | "=>" | "=" | "{" | "}" | ";" | "," | ""
+            )
+    }
+
     fn children(&mut self, typed: bool) -> Result<Vec<Child>> {
         self.enter()?;
         self.tokens[self.at].block = true;
         self.need("{")?;
-        let mut children = vec![];
+        let mut children: Vec<Child> = vec![];
         let mut properties = 0;
         while self.text() != "}" {
             self.tokens[self.at].statement = true;
@@ -4805,6 +4819,21 @@ impl<'a> Parser<'a> {
                     child.method = Some(Box::new(method));
                     child.action = action;
                     child.computed = computed;
+                    child
+                } else if typed && self.rule_ahead() {
+                    self.bump();
+                    let rule = rules::rule(self)?;
+                    // No library hook can take this name.
+                    let mut child = Child::new("#rule".into(), start, self.end());
+                    child.rule = Some(Box::new(rule));
+                    if children.iter().filter(|c| c.rule.is_some()).count() >= 32 {
+                        return Err(diagnostic_at(
+                            "KS_SYNTAX",
+                            "A block declares at most 32 rules",
+                            start,
+                            self.end(),
+                        ));
+                    }
                     child
                 } else if typed && self.look_ahead() {
                     self.bump();

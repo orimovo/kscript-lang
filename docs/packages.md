@@ -374,6 +374,39 @@ When `acme/welcome` and `example/hello` both provide `greet`, use `kscript acme/
 
 Each simple command uses one self-contained export. Imports, executable hooks and implicit grants are unavailable. Command results are data. The developer formatter belongs to `kscript/fmt`, so `kscript kscript/fmt main.kscript --env dev` always selects the installed formatter. The global IDE and [Chrome](install.md#chrome-syntax-highlighting) integrations verify their registrations against the installed catalogue before a native action. Explicit production mode disables developer commands.
 
+### A command that works in the project
+
+`kscript db` of `kscript/database` is one. The library writes it, and it sees the models and files of the project as the main program does.
+
+```json
+{ "folders": ["database/migrations"], "commands": { "db": { "program": "command" } } }
+```
+
+```text
+import "kscript/orm" as orm
+fn files(): list<map> => projectBlocks("migrations")
+fn models(): list<map> => projectBlocks("kscript/orm")
+export fn command(words: list<string>): map {
+    return {text: "{files().length} files, {models().length} models", exitCode: 0}
+}
+```
+
+| Part | Rule |
+| --- | --- |
+| `projectBlocks("migrations")` | The files of a folder that the library declares, by name. Each exports exactly one block, or `KS_FOLDER` |
+| `projectBlocks("kscript/orm")` | Every block at the top of a module of the project that this library makes |
+| Its result | A list of `{file, name, block}`. The compiler fills it in, so a built program has it too. It reads nothing when it runs |
+| Where it may stand | As the whole body of a library function without parameters |
+| `command(words)` | Gets every word after the name. Returns `text`, and if it likes `exitCode` and `files` |
+| `files` | New files as `{path: "migrations/0002_x.kscript", text: ".."}`, in a folder of the library. All of them or none, and never over one that is there |
+| The project's own program | Is checked and locked as usual, and does not run |
+| Rights | None without a flag: `--service`, `--connect`, `--read`, `--read-env`, `--exec`. Also `--deadline` and `--memory`. Every word after `--` goes to the library |
+| Time | One call may take as long as the run, 15 minutes or `--deadline` |
+| Labels | None. `kscript lib add` keeps it an ordinary library, because programs import it too |
+| Production | Refused when `KSCRIPT_ENV` is `prod`. The production CLI has no such commands |
+
+`kscript help` lists them. A library in the project's own folder needs no pin for this. Tests: [project_blocks.rs](../tests/project_blocks.rs).
+
 A direct import can offer a method using a required, typed first parameter named `self`. With `export fn doubled(self: int): int => self * 2` in `math.kscript`, the following compiles to a normal call.
 
 ```kscript fragment
@@ -554,7 +587,7 @@ See the [notebook](https://github.com/orimovo/kscript-libraries/tree/main/exampl
 | B · Compatibility job | [compatibility.yml](../.github/workflows/compatibility.yml) runs nightly and on demand against the pinned tag, the newest `catalog/*` release and a catalogue built from libraries main. It runs the catalogue tests with `KSCRIPT_REQUIRE_RELEASED_CATALOGUE=1`, so a marked case fails instead of skipping, and the first application guide. A failure opens or updates one issue. A release calls it for the pinned tag |
 | C · Catalogue by release tag | [tools/catalogue.py](../tools/catalogue.py) `fetch` downloads the pinned tag and checks the catalogue digest, the editor digest, `SHA256SUMS`, artifact tags and a signed index's tag. A mismatch fails CI, the docs site and the release. A release refuses a catalogue older than the previous release's. When B passes, the job opens a PR that raises `catalogue.json`. It never pushes to main |
 | D · Library CI on kscript-lang main | A library manifest may declare `"kscript": ">=0.5.0"`. Loading the package or `kscript lib add` fails with `KS_PACKAGE_VERSION` and reports `required` and `compiler`. kscript-libraries `catalog.py --compiler VERSION` leaves out packages that version cannot load |
-| Signing | A developer CLI built with `KSCRIPT_CATALOGUE_PUBLIC_KEY` requires the Ed25519-signed `kscript-registry-v1.json` index beside the catalogue. It fails with `KS_CATALOG_SIGNATURE` on a missing, invalid or foreign signature, a tampered tag or a digest mismatch. The installer runs that check through the staged CLI and refuses a lower signed tag or an unsigned replacement. Without a key, unsigned catalogues still install, as before |
+| Signing | A developer CLI built with `KSCRIPT_CATALOGUE_PUBLIC_KEY` requires the Ed25519-signed `kscript-registry-v1.json` index beside the catalogue. It fails with `KS_CATALOG_SIGNATURE` on a missing, invalid or foreign signature, a tampered tag or a digest mismatch. The installer runs that check through the staged CLI and refuses a lower signed tag or an unsigned replacement. A build from source has no key and still accepts an unsigned catalogue |
 
 ### What is kept
 
@@ -579,7 +612,7 @@ See the [notebook](https://github.com/orimovo/kscript-libraries/tree/main/exampl
 
 | Question | Decision |
 | --- | --- |
-| Catalogue signing | Verified in the CLI and installer once a publisher key is provisioned. Provisioning is pending. See [security](security.md) |
+| Catalogue signing | Required since 24 December. A release stops before it builds when no publisher key is set or the pinned catalogue is unsigned, and every released developer CLI checks the signature. The library repository publishes nothing unsigned. See [security](security.md) |
 | A feature that spans both repositories | Land the compiler first. The library's `"kscript"` range keeps it out of a catalogue release until a compiler that meets the range ships |
 | How the CLI reads `"kscript"` ranges | `KS_PACKAGE_VERSION` with `required` and `compiler` fields |
 | Who owns a compatibility failure | The author of the change that broke it. Otherwise the release owner |

@@ -34,7 +34,7 @@ A way round does not close a row (decided 24 December). When a library cannot do
 | [Found at the end](critic.md) | 23 | 9 | 6 | 8 | 0 | 3 |
 | **Total** | **1627** | **748** | **650** | **221** | **8** | **194** |
 
-Rows for dates, numbers and money, desktop windows, component looks, defaults in typed literals, files, questions in a terminal, CSV and YAML, sorting and counting records, queues, Markdown, and tests and second programs of a project already include what merged on 24 December, after 0.16.0. They need the next release of the compiler and of the libraries.
+Rows for saving, filtering and joining records, dates, numbers and money, desktop windows, component looks, defaults in typed literals, files, questions in a terminal, CSV and YAML, sorting and counting records, transactions, migrations, queues, Markdown, and tests and second programs of a project already include what merged on 24 December, after 0.16.0. They need the next release of the compiler and of the libraries.
 
 ## Keep it true
 

@@ -41,6 +41,55 @@ Executed: every verb form over generated programs against 0.16.0, on the VM and 
 
 Reproduce with `cargo test --locked --features host --test it -- model_records:: model_paths:: queries:: model_exposure::`.
 
+### FILTERS-1 · Conditions and new records for a model library · Reviewed
+
+24 December · Compiler maintainers · `feat/databases`. Files: `src/compiler/filters.rs`, `src/compiler/records.rs` (`filled`, `view`), `src/compiler/relations.rs` (`belongs_to`, `references`), `src/compiler/tables.rs` (`table_of`), `src/syntax.rs` and `src/modules.rs` (`rule` in a block).
+
+| Change to review | Rule it must keep |
+| --- | --- |
+| `Self.Filter` gives the library a tree of field names and values | A name comes from the model in the source, never from data. No order or text test on a `hidden` field, no test on another file's `private` field |
+| `Self.New` takes the fields out that the library fills in | An ID in data never reaches the library as part of the record |
+| `FieldType.references` tells a library the table and key of another model | Only a table name written in the source |
+| `rule` lines in a model block | Checked as those of a struct, on the VM and in built programs |
+
+Executed: `cargo test --locked --features host,ide --test it -- model_filters::` on macOS, and `kscript/orm` on SQLite and PostgreSQL.
+
+Independent review, 24 December, on macOS.
+
+| Checked | How | Result |
+| --- | --- | --- |
+| Odd text, `LIKE` signs, NUL, empty and 201-value lists, null rules, brackets and `not`, on both databases | Run | Same rows on both. NUL is now refused on both |
+| `where({})`, `findBy({})` | Run | Matched every row. Fixed in `kscript/orm`, `tests/storage-where.test.kscript` |
+| A column the table lacks | Run | SQLite matched every row, also for a delete. Fixed in the provider, `a_name_without_a_column_is_never_a_text` |
+| `hidden` and `private` fields in JSON, errors, joins, pages and conditions | Run | Not shown. ⚠️ By name, `where(code: "x")` still asks another file's `private` field, as in RECORDS-1 |
+| The compiler difference, editor and help included | Read only | Nothing found |
+
+### DATABASES-1 · Open transactions and commands that run in a project · Reviewed
+
+24 December · Compiler maintainers · `feat/databases`. Files: `src/service.rs` (`held`, `done`), `src/modules/blocks.rs`, `src/program_command.rs`, `src/project_command.rs` (`program`), `src/system.rs` (`attended`). In kscript-libraries: `services/src/storage/` (`open.rs`, `migrations.rs`, `adopt.rs`).
+
+| Change to review | Rule it must keep |
+| --- | --- |
+| The host marks `sql.begin` and sends `done` | No request begins inside the transaction of another one, also after a timeout, a throw or a fatal limit |
+| `projectBlocks("..")` | Fixed when the program is compiled, from the project's own modules. It gives a library no file access |
+| A library command runs as a program | No grant without a flag on the command line, the same lock as the main program, refused in production, and the main program's own statements never run |
+| The files that a command returns | New `.kscript` files directly in a folder that the library declares. No path out of it, no link, nothing replaced |
+| One call of a command may take 15 minutes | Only in such a command. A request keeps five seconds |
+| A SQLite file of another program opens closed | Every operation but `sql.adopt` is refused, and `sql.adopt` writes only after its copy is complete |
+
+Executed on macOS: the tests named in [the progress file](progress/2026-12-24-databases.md), with programs killed inside a transaction and inside a migration.
+
+Independent review, 24 December, on macOS. The problems were all in the libraries. [The progress file](progress/2026-12-24-databases.md#security-review) lists each with its test.
+
+| Checked | How | Result |
+| --- | --- | --- |
+| A throw, a time limit, a killed connection, two at once, nesting, a migration inside `atomic` | Run | Nothing half saved. Totals held |
+| Migrations edited, out of order, stopped, six at once, undone twice at once, in production | Run | Two undone at once went too far. Fixed |
+| Drops, rebuilds, renames, foreign keys, cycles, existing rows that break a key | Run | Three ways to lose data on SQLite. Fixed |
+| `held` and `done` beside the byte frames of main | Run | `cargo test --features host --bin kscript service::` |
+| A library command: paths out of its folder, links as file, folder and parent, existing files, two names that differ in case, names of built-in commands, rights without a flag, a changed library, production | Run | Each refused, and nothing was written |
+| `projectBlocks` beyond its own tests, Windows and Linux paths | Read only | Nothing found |
+
 ### LOCKS-1 · Second program and failed add · Reviewed, other platforms owed
 
 24 December · Compiler maintainers · `fix/everyday-bugs`. Files: `src/modules.rs` (`lock_covers`, `rights`), `src/commands.rs` (`Made`), `src/main.rs` (`managed_site`).
@@ -137,12 +186,12 @@ Independent review, static plus executed. No critical or high findings. Fixed wi
 
 | Open finding | Evidence | Next check |
 | --- | --- | --- |
-| No CI job builds the CLI with a test key, so the signed `Catalogue::load` path runs only in unit tests | Static | Add a job: build with a throwaway key, sign a fixture, run `--verify-libraries` on good, unsigned, foreign-key and tampered-tag catalogues |
 | A release CLI accepts a `prerelease`-signed index | Static | Pin the accepted channel at build time |
+| Setup takes its rollback limit from the installed index, also when the publisher did not sign it. A leaked key that signed a very high tag blocks every update until KScript is uninstalled | Executed, 24 December | Decide whether an update may ignore the tag of an index that it has just refused |
 | A PR that lowers `catalogue.json` passes CI. Only release and the raise bot refuse it | Static | Run `tools/catalogue.py check --not-older-than` against the base branch's file in the quick job |
 | Sibling index and signature reads check metadata, then read (TOCTOU, unbounded read by a local writer). The signature still protects integrity | Static | Open without following links and read with a size cap |
 | A new test file using `needs_released_catalogue!()` could miss the `KSCRIPT_REQUIRE_RELEASED_CATALOGUE` run and skip silently | Static | Have `check.py` compare macro users with the CI test lists |
-| The raise bot's PR uses `GITHUB_TOKEN`, so CI does not start on it, and `pin` runs without the key | Static | Use an App token or review manually. Pass the key once provisioned |
+| The raise bot's PR uses `GITHUB_TOKEN`, so CI does not start on it | Static | Use an App token or review manually |
 | `check.py` matches `repository:` then `ref:` only in that order | Static | Parse the YAML |
 
 **17 December · F18 `kscript docs` · security review.** Branch `feat/docs-command-e94064`, libraries `feat/docs-library`. An independent review (executed against a dev build and the 8 `tests/docs.rs` cases; export race static) found nothing high or medium. Sound: HTML escaping, link allow-list (local, `#`, https), 127.0.0.1-only bind with Host check, route and export path checks, renderer sandbox (no echo, host calls, adapters or undeclared imports), size caps, absence from production. Owner: F18 session until merged. [Parity inventory](docs/docs-parity.md): Playground and `/api/run` are not built yet and need their own review.

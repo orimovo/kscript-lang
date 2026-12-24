@@ -311,6 +311,15 @@ pub fn check_deadline() -> Checked<()> {
     Ok(())
 }
 
+/// A person started this command and can stop it, so one call may take as long
+/// as the whole run.
+pub(crate) fn attended() {
+    HOST.with_borrow_mut(|host| {
+        let longest = Instant::now() + Duration::from_secs(MAX_RUN_SECONDS);
+        host.deadline = Some(host.until.unwrap_or(longest));
+    });
+}
+
 /// The earliest deadline of this thread, for the threads it joins.
 #[cfg(feature = "parallel-exec")]
 pub(crate) fn deadline() -> Option<Instant> {
@@ -470,6 +479,7 @@ fn worker<T, E>(
         crate::ahead::finish();
         let failed = result.is_err();
         let handled = HOST.with_borrow_mut(|host| {
+            host.service.done();
             if !host.serve || host.deadline.take().is_none() {
                 return false;
             }
@@ -2107,6 +2117,7 @@ fn serve_managed(
         // As in `worker`: nothing of a failed block reaches the next request.
         crate::ahead::finish();
         let handled = HOST.with_borrow_mut(|h| {
+            h.service.done();
             h.stream = None;
             h.pending = None;
             h.deadline.take().is_some()

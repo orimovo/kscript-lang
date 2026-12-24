@@ -415,6 +415,16 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
             }
         }
     }
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if name.is_none() {
+        let programs = crate::modules::commands::programs();
+        if !programs.is_empty() {
+            text.push_str("\nThis project\n");
+        }
+        for (command, library) in programs {
+            text.push_str(&format!("  {command:<12} {library}\n"));
+        }
+    }
     if name.is_none() && !cfg!(feature = "ide") {
         text.push_str("\nDeveloper tools require the developer installation.\n");
     }

@@ -1,0 +1,13 @@
+import "kscript/routes" as routes
+import "kscript/view" as view
+import "./recipe-card.kscript" { Recipe, RecipeCard }
+
+fn pancakes(): Recipe => {
+    title: "Pancakes",
+    tag: "Breakfast",
+    steps: ["Whisk flour, eggs and milk", "Rest the batter for 10 minutes", "Fry in a hot buttered pan"],
+}
+
+fn card(): RecipeCard => { recipe: pancakes(), servings: 4 }
+fn page(): view.Html => RecipeCard.view(card())
+routes { get("/", page) }
