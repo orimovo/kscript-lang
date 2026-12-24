@@ -469,11 +469,30 @@ Pre-existing on `main` (6db49c78), not from this change: `a_run_is_charged_for_w
 | A folder on the path that is swapped between check and call | Reading. Not prevented, and [the rules](docs/security.md#changing-files) say so |
 
 Open: the Windows calls in `meter/src/terminal.rs` have never run. The Linux ones have only been built.
-### BYTES-1 · Bytes, forms with files, downloads, security review · Open
+### BYTES-1 · Bytes, forms with files, downloads, security review · Reviewed
 
-24 December · Compiler maintainers, `feat/binary-data` in both repositories. New input parser, new files below `--write` and two new delegations. [Rules](docs/security.md#files-from-outside), [progress](progress/2026-12-24-binary-data.md). An independent review is owed before the merge.
+24 December · Compiler maintainers, `feat/binary-data` in both repositories. New input parser, new files below `--write` and two new delegations. [Rules](docs/security.md#files-from-outside), [progress](progress/2026-12-24-binary-data.md).
 
-| Reviewer checks | Files |
+| Found by an independent review | Fixed, with the test |
+| --- | --- |
+| A form over 1 MiB was read before `user: auth.User` or the handler's own `->can` could refuse it, so anybody could fill the disk with eight of them | `large` in `file_uploads.py` |
+| Eight forms at a time counted only those still on their way. Whole ones that waited for a worker or had one lay on the disk beside them | `a_large_body_keeps_its_place_until_its_request_ends` |
+| One slow visitor could keep all eight places | `one_address_has_half_of_the_places_for_large_bodies` |
+| The files of a `list<Photo>` did not count, so a form with several over 1 MiB answered 413 | `large` in `file_uploads.py` |
+| 1 MiB of part heads full of `\"` took a worker 0.35 s. Now 0.015 s | `what_is_not_a_whole_form_has_no_parts` |
+| A file was refused with `KS_GRANT` in the moment it got its name | `a_file_that_gets_its_name_is_not_refused` |
+| A `rule size` near the largest `int` failed each large form with 500 | `large` in `file_uploads.py` |
+| A request that failed while its form was still coming reset the connection, so its 500 was lost | `main` in `file_uploads.py` |
+
+| Checked | How |
+| --- | --- |
+| Clear and unclear lengths, chunks, folded and repeated fields, a second request behind the first, hostile file names | Run, macOS |
+| A package with `listen` alone that chooses, makes, alters or saves a file: directly, through a closure, a function value, `any`, JSON, a struct of its own, a guard or a provider of a parameter | Run: all refused |
+| Bytes in `echo`, a text, JSON, an error, a loop and a cast | Run: a type error each |
+| Eight forms of 120 MB at once and one of 1 GiB, saved | Run, macOS: peak memory 11,888 KB, 1,760 KB over the start |
+| Downloads, `--fast` programs, Windows, a kill between the two names of a new file | Reading and the tests of both repositories |
+
+| What it covered | Files |
 | --- | --- |
 | The form reader: boundaries across reads, heads, names, part and size limits, what is dropped | `src/bodies.rs` |
 | The waiting file: no name on Unix, nobody else can open it on Windows, gone after a crash, eight at a time | `src/bodies.rs` |

@@ -50,4 +50,13 @@ Checks: `cargo test --features host,fast-build --bin kscript -- bodies:: service
 
 In a browser (Chromium 159, macOS): a form with a picture of 2,701,788 bytes and a second one arrived unchanged, and a PNG, a PDF and a text opened with `show`.
 
-Not run: sound and video in a browser, Firefox and Safari, a real mail account, and an [independent security review](../SCRATCHPAD.md).
+An [independent security review](../SCRATCHPAD.md) followed. It changed these rules:
+
+| Before | Now |
+| --- | --- |
+| A form over 1 MiB was read after the guards of the route | After the handler's other parameters and its own `->can` too |
+| Eight such forms arrive at a time | Eight are there at a time, until their requests end, and four from one address |
+| Files in a list did not count for the largest form | They do, up to 16 |
+| Part heads up to 2 MiB in all | 64 KiB |
+
+Not run: sound and video in a browser, Firefox and Safari, and a real mail account.

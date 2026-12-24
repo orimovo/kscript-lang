@@ -194,10 +194,11 @@ Bytes that a visitor or another server sends, and files that a program sends bac
 | --- | --- |
 | Up to 1 MiB | Read into memory like any body, inside the [budget](#memory-budget) |
 | Larger | Only for a route whose type names files, up to what their `rule size` lines allow, never over 1 GiB. It waits below `--write` in a file that has no name (Unix) or that nobody else can open (Windows). The system removes it when the request ends or the process does, whatever happens |
-| Who may send one | Whoever the guards of the route let in. They run before the body is read, and again when it is there, because the program then begins again |
-| At the same time | 8. One more answers 503. ⚠️ So the folder needs room for eight of the largest form |
+| Who may send one | Whoever the guards of the route let in, then the other parameters of the handler, such as `user: auth.User`, then its own `->can`. They run before the body is read, and again when it is there, because the program then begins again |
+| At the same time | 8, each from its first byte until its request ends. One more answers 503. ⚠️ So the folder needs room for eight of the largest form |
+| From one address | 4, so one slow visitor does not keep others out. Not on a loopback listener or with `--socket-per-ip`: behind a proxy all visitors have one address |
 | Slow | Ends after 5 s without a byte, or below 16 KiB a second in all. No worker waits meanwhile |
-| Not a form as RFC 7578 writes it | 400. At most 256 parts, 8 KiB of head each |
+| Not a form as RFC 7578 writes it | 400. At most 256 parts, 8 KiB of head each and 64 KiB of heads in all |
 | What a file is | Told by its first bytes, never by what the browser says. Web pages, SVG and scripts become `text/plain` |
 
 | A file as an answer | Rule |
@@ -213,7 +214,7 @@ Bytes that a visitor or another server sends, and files that a program sends bac
 | Size and time | At most 4 GiB and 15 minutes, and never past the deadline of the request or the run |
 | What came | The program gets the size and the SHA-256 of what is on disk |
 
-⚠️ Not covered: a kept file is as harmful as before. Its type says how it begins, a picture can also be a valid zip, and an office file can hold macros. Nothing scans it. Do not run what visitors send, and send it back from a handler and not from `--public`. A disk that is full fails the upload (500) or the download (`disk`).
+⚠️ Not covered: a kept file is as harmful as before. Its type says how it begins, a picture can also be a valid zip, and an office file can hold macros. Nothing scans it. Do not run what visitors send, and send it back from a handler and not from `--public`. A disk that is full fails the upload (500) or the download (`disk`). `->save(name)` copies the file within the five seconds of its request, so a form near 1 GiB needs a disk that writes that fast.
 
 Tests: [bodies](../src/bodies.rs), [host rules](../src/system/tests.rs), [provider frames](../src/service.rs), [delegations](../tests/package_authority.rs) and, in kscript-libraries, `file_answers.py`, `file_uploads.py` and `client_files.py`.
 

@@ -136,7 +136,7 @@ kscript serve main.kscript --write photos --read photos --locked
 | `routes.file(http.file(name))` | A file of any size below `--read`, with parts for a player, or 404 |
 | `show: true` | A picture, PDF, sound, video or text opens in the browser |
 
-A form over 1 MiB waits below `--write` and not in memory. The guards of the route run before it is read. All rules are in the [reference](https://kscript.orimovo.co.uk/docs/lib/routes/) and the [security guide](security.md#files-from-outside).
+A form over 1 MiB waits below `--write` and not in memory. The guards of the route, the other parameters of the handler and its own `->can` come before it is read. All rules are in the [reference](https://kscript.orimovo.co.uk/docs/lib/routes/) and the [security guide](security.md#files-from-outside).
 
 ### Files of other servers
 
