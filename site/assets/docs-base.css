@@ -374,13 +374,19 @@ td .deprecation { margin: 0 0 4px; }
 .sig { font-style: italic; }
 
 /* The version picker of a copy written with --export-to --versions. */
-.version-pick { position: relative; padding: 0; display: inline-flex; }
-.version-pick select { appearance: none; -webkit-appearance: none; font: inherit; color: inherit; background: transparent; border: 0; border-radius: 999px; padding: 1px 20px 1px 8px; cursor: pointer; }
-.version-pick::after { content: ""; position: absolute; right: 8px; top: 50%; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-70%) rotate(45deg); pointer-events: none; }
+.version-pick { position: relative; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex: none; min-height: 36px; border-radius: 12px; }
+.version-pick:focus-within { outline: 2px solid #B48CFF; outline-offset: 2px; }
+.version-pick select { appearance: none; -webkit-appearance: none; font: inherit; color: inherit; background: transparent; border: 0; outline: 0; border-radius: 12px; align-self: stretch; padding: 0 26px 0 12px; cursor: pointer; }
+.version-pick::after { content: ""; position: absolute; right: 10px; top: 50%; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-70%) rotate(45deg); pointer-events: none; }
 .version-pick select option { color: var(--fg); background: var(--bg); }
+.version-icon { display: none; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* No room for the words: an icon, with the real list laid over it. */
 @media (max-width: 900px) {
-  .version.version-pick { display: inline-flex; }
+  .version.version-pick { display: inline-flex; width: 36px; height: 36px; }
+  .version-pick::after { display: none; }
+  .version-icon { display: block; }
+  .version-pick select { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; opacity: 0; }
   .top:has(.version-pick) .brand > span { display: none; }
 }
 /* Phones: every example has its own .kscript/XML switch, so the bar drops its
@@ -391,7 +397,4 @@ td .deprecation { margin: 0 0 4px; }
   .search { min-width: 0; }
   .search input { padding: 0 30px 0 10px; }
   .results { position: fixed; top: 64px; left: 10px; right: 10px; width: auto; max-height: calc(100vh - 80px); }
-}
-@media (max-width: 380px) {
-  .version.version-pick { display: none; }
 }

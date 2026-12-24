@@ -115,7 +115,6 @@ code, kbd, pre, textarea.code-input { font-variant-ligatures: none; }
   .search input { padding: 0 30px 0 10px; }
   .results { position: fixed; top: 64px; left: 10px; right: 10px; width: auto; max-height: calc(100vh - 80px); }
 }
-@media (max-width: 380px) { .version.version-pick { display: none; } }
 
 /* Light mode: when the device is light the docs are too, with frosted white glass and
    the light code colours from KScript's own docs. It switches live with the device. */
