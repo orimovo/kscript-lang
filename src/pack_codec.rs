@@ -99,8 +99,11 @@ impl Table {
             counts[usize::from(length)] += 1;
         }
         counts[0] = 0;
-        let mut symbols: Vec<usize> = (0..lengths.len()).filter(|&s| lengths[s] > 0).collect();
-        symbols.sort_by_key(|&s| (lengths[s], s));
+        // Shortest code first, then by symbol, without a sort.
+        let mut symbols = Vec::with_capacity(lengths.len());
+        for length in 1..16 {
+            symbols.extend((0..lengths.len()).filter(|&s| usize::from(lengths[s]) == length));
+        }
         Self { counts, symbols }
     }
 

@@ -126,6 +126,17 @@ pub(crate) fn describe(catalogue: &Catalogue, name: &str) -> Result<Value> {
             add_ons.push(item);
         }
     }
+    let mut members = Vec::new();
+    for stmt in &root.stmts {
+        if let S::Reexport { path, member, .. } = &stmt.kind {
+            let mut item = json!({"name": member, "package": path});
+            comment(&mut item, &root.source, stmt.start);
+            members.push(item);
+        }
+    }
+    if !members.is_empty() {
+        info["members"] = json!(members);
+    }
     info["functions"] = json!(functions);
     info["addOns"] = json!(add_ons);
     info["types"] = json!(types);
