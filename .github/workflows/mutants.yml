@@ -31,8 +31,6 @@ jobs:
       BUILD: ${{ matrix.os == 'ubuntu-24.04' && 'bash tools/debian12.sh' || '' }}
       PY: ${{ matrix.os == 'windows-2022' && 'python' || 'python3' }}
       EXE: ${{ matrix.os == 'windows-2022' && '.exe' || '' }}
-      CARGO_PROFILE_RELEASE_LTO: thin
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
     defaults:
       run:
         shell: bash
@@ -62,6 +60,9 @@ jobs:
           fi
           mkdir -p target/minimal && cp "target/release/kscript$EXE" target/minimal/
       - name: Developer build and package
+        env:
+          CARGO_PROFILE_RELEASE_LTO: thin
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
         run: |
           set -euo pipefail
           $BUILD cargo build --locked --release --features host,mcp,fmt,lsp,debug,ide,fast-build --bins
@@ -87,6 +88,14 @@ jobs:
           $PY -B tests/attacks/attacks.py "target/release/kscript$EXE"
           --production "target/minimal/kscript$EXE"
           ${{ runner.os == 'Linux' && '--targets build,static,vm' || runner.os == 'Windows' && '--targets build,vm' || '' }}
+      - name: Growth and deployed
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          command -v valgrind >/dev/null || { sudo apt-get update -qq; sudo apt-get install -y --no-install-recommends valgrind; }
+          failed=0
+          python3 -B tools/growth.py --kscript target/release/kscript --backends fast || failed=1
+          python3 -B tools/deployed.py --kscript target/release/kscript --backends fast || failed=1
+          exit $failed
 
   soak:
     if: contains(github.event.head_commit.message, '[mutants')
@@ -113,12 +122,74 @@ jobs:
           done
           exit $failed
 
+  # The libraries with their own wrong changes, on the last compiler that passed
+  # with them, and the checks of theirs that no workflow runs.
+  libraries:
+    if: contains(github.event.head_commit.message, '[mutants')
+    strategy:
+      fail-fast: false
+      matrix:
+        tree: [clean, wrong]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      KSCRIPT_CATALOG: ${{ github.workspace }}/libs/target/catalog/kscript-libraries-v1.json
+      CARGO_TARGET_DIR: ${{ github.workspace }}/libs/target/native
+      PYTHONUTF8: '1'
+    defaults:
+      run:
+        shell: bash
+        working-directory: libs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: tools-only
+          sparse-checkout: tools/coverage
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: orimovo/kscript-libraries
+          ref: 0dcef147e6e49154786f11fb8cff54721c74bc3b
+          path: libs
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: orimovo/kscript-lang
+          ref: 5f36371f10fb9618f11ec125046e6a6ccb35434d
+          path: libs/toolchain
+          fetch-depth: 0
+          persist-credentials: false
+      - if: matrix.tree == 'wrong'
+        run: python3 -B ../tools-only/tools/coverage/libmut.py .
+      - name: Catalogue
+        run: |
+          set -euo pipefail
+          for library in $(python3 -B tools/builds.py --list | jq -r '.[]'); do
+            python3 -B tools/builds.py "$library" --output "target/builds/library-$library"
+          done
+          python3 -B tools/catalog.py --editor target/builds/library-ide/kscript-ide.vsix --builds target/builds \
+            --tag "catalog/$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" --output target/catalog \
+            --compiler "$(python3 -c 'import tomllib; print(tomllib.load(open("toolchain/Cargo.toml","rb"))["package"]["version"])')"
+      - name: Host and services
+        run: |
+          set -euo pipefail
+          (cd toolchain && env -u CARGO_TARGET_DIR cargo build --locked --release --features host,debug,ide,mcp,fast-build --bins) & host=$!
+          rustup toolchain install 1.91.1 --profile minimal
+          cargo +1.91.1 build --locked --release --manifest-path services/Cargo.toml
+          wait "$host"
+      - name: Checks
+        run: |
+          mkdir -p target/run
+          sed -n '/Test packages on VM/,/test libraries/p' .github/workflows/libraries.yml | sed 's/^ *//' > target/run/test_packages.sh
+          bash ../tools-only/tools/coverage/lib_run.sh ${{ matrix.tree }}
+
   frontend:
-    needs: [packages, soak]
+    needs: packages
     if: ${{ !cancelled() && contains(github.event.head_commit.message, '[mutants-all]') }}
     strategy:
       fail-fast: false
-      max-parallel: 10
+      max-parallel: 9
       matrix:
         os: [windows-2022, macos-15]
         shard: [1, 2, 3, 4, 5, 6, 7, 8]

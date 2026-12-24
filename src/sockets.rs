@@ -1974,7 +1974,10 @@ fn handshake(head: &str) -> Option<Handshake> {
         }
     }
     // A body or a second framing rule could smuggle a request.
-    if seen.contains_key("transfer-encoding") || !seen.contains_key("host") {
+    if seen.contains_key("transfer-encoding")
+        || seen.get("content-length").is_some_and(|v| v != "0")
+        || !seen.contains_key("host")
+    {
         return None;
     }
     let tokens = |name: &str| -> Vec<String> {

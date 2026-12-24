@@ -5616,7 +5616,6 @@ pub fn lock_auto(modules: &[Module], locked: bool) -> Result<Value> {
                             .into_iter()
                             .flatten()
                             .filter_map(Value::as_str)
-                            .filter(|_| key.is_empty())
                             .map(|v| format!("http.{key}:{v}")),
                     );
             }
@@ -5631,7 +5630,7 @@ pub fn lock_auto(modules: &[Module], locked: bool) -> Result<Value> {
                 ("serviceDelegated", "service"),
                 ("listenDelegated", "listen"),
             ] {
-                if m[key] == true && label != "listen" {
+                if m[key] == true {
                     set.insert(label.to_owned());
                 }
             }
