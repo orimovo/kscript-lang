@@ -1,21 +1,27 @@
+import "./highlight.kscript" as code
 import "kscript/html" as html
+import "kscript/io" as io
 
-// Only highlighted, author-owned code fragments belong in the source slot.
-export fn render(filename: string, source: string, output: string = ""): string {
+/// The text of a file in site/examples. Every example on the site is that file.
+export fn source(file: string): string => io.readText("examples/" + file)->trim()
+
+/// An example in a window, with what it prints below it.
+export fn render(file: string, printed: list<string>, title: string = "", style: string = "window"): string {
     let template = ```html
 <figure class="{{@style}}">
   <figcaption class="window-bar">
     <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
-    <span class="window-title">{{filename}}</span>
+    <span class="window-title">{{title}}</span>
   </figcaption>
   <div class="window-code">
     <pre><code>{{>source}}</code></pre>
   </div>
-  {{>console}}
+  {{>printed}}
 </figure>
 ```
-    let style = output == "" ? "window" : "window hero-window"
-    let line = '<div class="window-out"><pre><span>{{output}}</span></pre></div>'
-    let console = output == "" ? "" : html.compose(line, {output: output}, {})
-    return html.compose(template, {style: style, filename: filename}, {source: source, console: console})
+    let output = printed->map(fn(line) => "<span>" + html.escape(line) + "</span>")->join("")
+    return html.compose(template, {style: style, title: title == "" ? file : title}, {
+        source: code.highlight(source(file)),
+        printed: output == "" ? "" : '<div class="window-out"><pre>' + output + "</pre></div>"
+    })
 }

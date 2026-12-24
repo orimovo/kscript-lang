@@ -107,6 +107,7 @@ By an agent that wrote none of it, on `6aea26f1`. Each test failed before its fi
 
 | Found | Now | Test |
 | --- | --- | --- |
+| No developer installer worked: it formats one line to check itself, and `kscript-fmt FILE` no longer prints only that | It asks with `--stdout`, as `tools/dist.py` does | `upgrade_requires_the_matching_older_installation` in `tools/setup.rs` |
 | A program that prints went on for ever when the editor left without reading, though the limit was two seconds | It ends within them | `an_editor_that_stopped_reading_leaves_no_program_behind` |
 | `kscript fmt LINK` followed a link to a folder and rewrote the files behind it | Refused, as a link to a file is | `a_link_is_never_followed_and_rights_are_kept` |
 | `kscript fmt .env` and other files that are no script were rewritten | Refused with exit code 2, as the old command did | `a_file_that_is_no_script_is_left_alone` |
@@ -124,5 +125,7 @@ By an agent that wrote none of it, on `6aea26f1`. Each test failed before its fi
 | Links, `..`, a project above the folder, events for foreign files | Real server |
 | 2,300 programs with one or three unknown names | `kscript check` |
 | Formatter on links, pipes, read-only files and folders, broken text, 4 MiB | Real command |
+
+The review changed nothing in the production command. The full run on `6aea26f1` measured 2,998,832 bytes on the Linux runner and 2,849,184 for musl.
 
 Left as they are: one check of 6,000 lines with 50 mistakes takes about 4.6 seconds, and a folder that a project names with `path` is formatted when the walk meets it before that project.
