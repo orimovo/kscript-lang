@@ -747,7 +747,7 @@ fn only_a_script_that_never_runs_takes_page_data() {
 // A library without `escapeCss` still fills numbers, never text.
 #[test]
 fn text_in_css_needs_the_library_to_check_it() {
-    let p = Project::new("older");
+    let p = Project::new("no-css");
     let (before, after) = LIB.split_once("export fn escapeCss").unwrap();
     let (_, after) = after.split_once("\n}\n").unwrap();
     p.put("view.kscript", &format!("{before}{after}"));

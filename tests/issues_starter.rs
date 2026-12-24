@@ -144,7 +144,7 @@ fn an_existing_path_is_never_replaced() {
 #[test]
 fn a_catalogue_cannot_choose_another_place_or_package() {
     let work = Work::new("hostile");
-    // An older catalogue has no such starter.
+    // A catalogue without the starter.
     assert_eq!(
         work.make(&[], &["tracker", "--issues"]).unwrap_err(),
         "KS_CATALOG"

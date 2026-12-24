@@ -362,16 +362,8 @@ pub(crate) fn policy_lines(root: &Module) -> String {
     lines.join("\n")
 }
 
-// Adapters that apply `http.sessionSameSite`. An older one would ignore the
-// key and send Lax cookies, so the application is refused instead.
-#[cfg(feature = "host")]
-const SESSION_POLICY_ADAPTERS: [&str; 2] = [
-    // 0.3.0-rc.3
-    "d7746bc847c72dbb25fccc2880dc87dcbbf8cd9cb494966cf042dc43256f2f4e",
-    // 0.3.0-rc.4
-    "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505",
-];
-
+// Only the reviewed adapter is known to apply `http.sessionSameSite`. Another
+// one could ignore it and send Lax cookies, so the application is refused.
 #[cfg(feature = "host")]
 fn session_policy(modules: &[Module]) -> Result<()> {
     let declared = modules[0]
@@ -379,97 +371,69 @@ fn session_policy(modules: &[Module]) -> Result<()> {
         .as_ref()
         .is_some_and(|m| m["httpPolicy"].get("sessionSameSite").is_some());
     let ignored = modules.iter().any(|module| {
-        module.manifest.as_ref().is_some_and(|m| {
-            m["name"] == "kscript/http"
-                && !SESSION_POLICY_ADAPTERS.contains(&digest(&module.source).as_str())
-        })
+        let manifest = module.manifest.as_ref();
+        manifest.is_some_and(|m| m["name"] == "kscript/http") && !module.host_adapter()
     });
     if declared && ignored {
         return Err(error(
             "KS_MANIFEST",
-            "http.sessionSameSite needs kscript/http 0.3.0-rc.3 or later",
+            "http.sessionSameSite needs a reviewed kscript/http",
         ));
     }
     Ok(())
 }
 
+/// A package, the digest of its entry file, and its other files with theirs.
+#[cfg(feature = "host")]
+type Adapter = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+);
+
 // Authority belongs to the compiler. Installing a new catalogue cannot
 // whitelist an altered host adapter, even if it reuses a package name.
+// The files of an adapter are reviewed together, since a declaration can
+// change validation just as an implementation can.
+#[cfg(feature = "host")]
+#[rustfmt::skip]
+const REVIEWED: [Adapter; 9] = [
+    ("kscript/http", "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505", &[
+        ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
+        ("types.kscript", "adad1408254bd6bd9f74cfdb959345c57a262e72c9502fe8845bb8527e9f246d"),
+    ]),
+    ("kscript/service", "5ba1af08e1a66169a7018b85107eb9378baa0c70b73c87b8b699eb402ac54f6e", &[
+        ("types.kscript", "c0878b349a0c4025197a0a1344dcdb78ae8fd9d3053328c7890d96190ad6024c"),
+    ]),
+    // The catalogue in catalogue.json has 0.1.1, the libraries publish 0.2.0.
+    ("kscript/io", "dcc7f7df6518a2bb2eb853d1b62ca09441eeabf8c9c9324f03818c07dfa153a7", &[]),
+    ("kscript/io", "94076a7220ef74fc26a48cb7adf5c86eb7f3e37269102b09de94e656331d157a", &[]),
+    // 0.1.0-rc.1 has no host operation, so it needs no review.
+    ("kscript/terminal", "09f40e10a387d7dd463f01cb376605c37e03087900b8c36ce104eded51baf8dd", &[]),
+    ("kscript/net", "0432916e55530f2d2fcbc4442c4181127078f38b9290ee9f2e4805757afed7af", &[]),
+    ("kscript/redis", "e2e5e7ed7ba490f4d2b95e693228fdc33195f29ef5ee02f02c44c0194eb83a60", &[]),
+    ("kscript/socket", "26786860ef6b66c6463d46deebadad5a978ed8c378c073e71bf926ecfe5001ca", &[]),
+    ("kscript/process", "df80f6b458eb16cee1dae7370df23c15d037e4f7cd8f0c07aca186e754028f66", &[]),
+];
+
+/// Whether this is a reviewed adapter. `parts` holds the digest of each file
+/// beside the entry file.
 #[cfg(feature = "host")]
 pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool {
-    // A declaration can change validation just as an implementation can.
-    // Older adapters had no separate contracts.
-    if let Some(parts) = parts {
-        if name == "kscript/http" && parts.get("status.kscript").is_some() {
-            return parts.as_object().is_some_and(|o| o.len() == 2)
-                && http_set(
-                    parts["types.kscript"].as_str().unwrap_or(""),
-                    parts["status.kscript"].as_str().unwrap_or(""),
-                    &digest(source),
-                );
-        }
-        let (entries, types): (&[&str], _) = match name {
-            "kscript/service" => (
-                &[
-                    "53f51991cbfd33f810dc3cf212dfe71553fc7328e5321d5da221a32aebfdc9d0",
-                    // 0.1.0-rc.3 adds `read` over `hostServiceRead`.
-                    "5ba1af08e1a66169a7018b85107eb9378baa0c70b73c87b8b699eb402ac54f6e",
-                ],
-                "c0878b349a0c4025197a0a1344dcdb78ae8fd9d3053328c7890d96190ad6024c",
-            ),
-            "kscript/http" => (
-                &["804729d6e5d9cdc47ea4f326abb93b132c616a9e0f8ffe12320467ac8fc160a9"],
-                "1feaeadb87f30c5bf549cb4cf233ce9806339175afb7cee5e8eda60635e561bf",
-            ),
-            _ => return false,
-        };
-        return parts
-            .as_object()
-            .is_some_and(|o| o.len() == 1 && parts["types.kscript"] == types)
-            && entries.contains(&digest(source).as_str());
-    }
-    let expected = match name {
-        // Preserve 0.1.1 project locks beside 0.2.0, which also lists and edits.
-        "kscript/io" => {
-            return matches!(
-                digest(source).as_str(),
-                "dcc7f7df6518a2bb2eb853d1b62ca09441eeabf8c9c9324f03818c07dfa153a7"
-                    | "94076a7220ef74fc26a48cb7adf5c86eb7f3e37269102b09de94e656331d157a"
-            );
-        }
-        // 0.1.0-rc.1 has no host operation, so it needs no review.
-        "kscript/terminal" => "09f40e10a387d7dd463f01cb376605c37e03087900b8c36ce104eded51baf8dd",
-        "kscript/net" => "0432916e55530f2d2fcbc4442c4181127078f38b9290ee9f2e4805757afed7af",
-        "kscript/redis" => {
-            return matches!(
-                digest(source).as_str(),
-                "1f9cfd6ea0b1e80f0cbae55d6b23e6b59383765d3cc36c5de75b3a0555806b27"
-                    // 0.1.3 reads over `hostRedisRead`.
-                    | "e2e5e7ed7ba490f4d2b95e693228fdc33195f29ef5ee02f02c44c0194eb83a60"
-            );
-        }
-        // Reviewed with plan step 22, timer wrappers and joined list headers added in step 23. Change this pin with the library.
-        "kscript/socket" => "26786860ef6b66c6463d46deebadad5a978ed8c378c073e71bf926ecfe5001ca",
-        // Preserve existing 0.2.0 project locks alongside the reviewed
-        // character validation changes in 0.2.1-rc.1.
-        "kscript/http" => {
-            return matches!(
-                digest(source).as_str(),
-                "33a3d5081edbda16e9cca1a675a9ce3a20c8b536da41824f0dab6eb7d793a27d"
-                    | "12c80d5500346b0618fa1d90c97fa38d7535b2f22a3120e63a4876d1576b10a4"
-            );
-        }
-        // Preserve 0.1.2 project locks beside 0.1.3, which adds `timeout`.
-        "kscript/process" => {
-            return matches!(
-                digest(source).as_str(),
-                "f6cf0508d14f329db0e210b42fe89fae6123ce05565a0d08450ca1586fccb62a"
-                    | "df80f6b458eb16cee1dae7370df23c15d037e4f7cd8f0c07aca186e754028f66"
-            );
-        }
-        _ => return false,
+    REVIEWED.iter().any(|(package, entry, files)| {
+        *package == name && same_files(files, parts) && digest(source) == *entry
+    })
+}
+
+/// Exactly these files with these digests, and no `parts` at all without one.
+#[cfg(feature = "host")]
+fn same_files(files: &[(&str, &str)], parts: Option<&Value>) -> bool {
+    let Some(parts) = parts else {
+        return files.is_empty();
     };
-    digest(source) == expected
+    !files.is_empty()
+        && parts.as_object().is_some_and(|o| o.len() == files.len())
+        && files.iter().all(|(file, digest)| parts[*file] == *digest)
 }
 
 // The root manifest's `http` object. Every entry is an exact value the
@@ -556,56 +520,6 @@ fn https_origin(value: &str) -> bool {
     }
 }
 
-// The adapter, its types and its status constants are reviewed together.
-// 0.3.0-rc.1 adds checked headers, typed cookies, declared redirect origins,
-// an explicit failure body and the `Cookie` type. 0.3.0-rc.2 adds
-// `serveFile` over the two public file calls.
-#[cfg(feature = "host")]
-fn http_set(types: &str, status: &str, source: &str) -> bool {
-    match types {
-        "1feaeadb87f30c5bf549cb4cf233ce9806339175afb7cee5e8eda60635e561bf" => {
-            http_pair(status, source)
-        }
-        "adad1408254bd6bd9f74cfdb959345c57a262e72c9502fe8845bb8527e9f246d" => {
-            status == "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"
-                && matches!(
-                    source,
-                    "966cd3c4e9b849ed5dbf805cb776174f4a1173a7e0696ef3c6e5091d3db924f0"
-                        | "cd97561eb60fd2ceec8abac945d9f54bbef829fdb186807e7ea321dfe2e444cf"
-                    // 0.3.0-rc.3 allows a Lax or Strict session cookie.
-                    | "d7746bc847c72dbb25fccc2880dc87dcbbf8cd9cb494966cf042dc43256f2f4e"
-                    // 0.3.0-rc.4 serves `.webmanifest` files.
-                    | "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505"
-                )
-        }
-        _ => false,
-    }
-}
-
-// Status constants and the adapter are reviewed as a pair, so an old
-// status file cannot pass with a newer adapter or the reverse.
-// 0.2.1-rc.7 adds redirects with a same-origin Location.
-#[cfg(feature = "host")]
-fn http_pair(status: &str, source: &str) -> bool {
-    match status {
-        "b0ef6eb15e4f3985aae0c9290ca699a1b04cf46b109a04e76f291a2251722420" => matches!(
-            source,
-            "98b424b800f07805c5b737f61021a4ca015579252f39b7f5e40eeec21a7f10a4"
-                | "202c089435648ec8d4cacd62af0a167ef4333bb6cb15bdc3f87c2bec885e44f1"
-                | "3a394079cd8781ebce271e442540f79d12d867b8cc83e3658a51286fa2cdac45"
-                | "30b8faaf95cefe69d87e4cf4521280526d80b01aa47a66014cee22a5efbe958a"
-        ),
-        "f531c01dc6b6339402f22aaa22607a23874c9ea2c8fb8f3fa482e2801b93919f" => {
-            source == "4eb63890444697ab6f0d22aad80b23e41efa38d177ff7bf4e9b7e412eb0e2df4"
-        }
-        // 0.2.1-rc.8 adds `unauthorized` (401 with `WWW-Authenticate: Bearer`).
-        "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50" => {
-            source == "d89d7c80d6b5a628353fd13f9c01ef50df4ee1a5b68f33164e33fd806ddedef7"
-        }
-        _ => false,
-    }
-}
-
 #[cfg(all(test, feature = "host"))]
 #[test]
 fn an_altered_service_adapter_is_not_reviewed() {
@@ -644,52 +558,40 @@ fn an_altered_socket_adapter_is_not_reviewed() {
 
 #[cfg(all(test, feature = "host"))]
 #[test]
-fn http_adapter_status_and_source_are_reviewed_together() {
-    let (old_status, old_source) = (
-        "b0ef6eb15e4f3985aae0c9290ca699a1b04cf46b109a04e76f291a2251722420",
-        "30b8faaf95cefe69d87e4cf4521280526d80b01aa47a66014cee22a5efbe958a",
-    );
-    let (new_status, new_source) = (
-        "f531c01dc6b6339402f22aaa22607a23874c9ea2c8fb8f3fa482e2801b93919f",
-        "4eb63890444697ab6f0d22aad80b23e41efa38d177ff7bf4e9b7e412eb0e2df4",
-    );
-    assert!(http_pair(old_status, old_source));
-    assert!(http_pair(new_status, new_source));
-    assert!(!http_pair(old_status, new_source));
-    assert!(!http_pair(new_status, old_source));
-    let (auth_status, auth_source) = (
-        "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50",
-        "d89d7c80d6b5a628353fd13f9c01ef50df4ee1a5b68f33164e33fd806ddedef7",
-    );
-    assert!(http_pair(auth_status, auth_source));
-    assert!(!http_pair(auth_status, new_source));
-    assert!(!http_pair(new_status, auth_source));
-    assert!(!http_pair("", new_source));
-    let old_types = "1feaeadb87f30c5bf549cb4cf233ce9806339175afb7cee5e8eda60635e561bf";
-    let (types, source) = (
-        "adad1408254bd6bd9f74cfdb959345c57a262e72c9502fe8845bb8527e9f246d",
-        "966cd3c4e9b849ed5dbf805cb776174f4a1173a7e0696ef3c6e5091d3db924f0",
-    );
-    assert!(http_set(old_types, auth_status, auth_source));
-    assert!(http_set(types, auth_status, source));
-    assert!(http_set(
-        types,
-        auth_status,
-        "d7746bc847c72dbb25fccc2880dc87dcbbf8cd9cb494966cf042dc43256f2f4e"
-    ));
-    assert!(http_set(
-        types,
-        auth_status,
-        "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505"
-    ));
-    assert!(!http_set(old_types, auth_status, source));
-    assert!(!http_set(types, auth_status, auth_source));
-    assert!(!http_set(types, new_status, source));
+fn the_files_of_an_adapter_are_reviewed_together() {
+    let of = |package: &str| {
+        let mut all = REVIEWED.iter().filter(|(name, ..)| *name == package);
+        all.next().unwrap().2
+    };
+    let files = of("kscript/http");
+    let mut whole = json!({});
+    for (file, digest) in files {
+        whole[*file] = json!(digest);
+    }
+    assert!(same_files(files, Some(&whole)));
+    assert!(!same_files(files, None));
+    // A changed, missing or further file, each beside the others unchanged.
+    for file in ["status.kscript", "types.kscript"] {
+        let mut parts = whole.clone();
+        parts[file] = json!("0".repeat(64));
+        assert!(!same_files(files, Some(&parts)));
+        parts.as_object_mut().unwrap().remove(file);
+        assert!(!same_files(files, Some(&parts)));
+    }
+    let mut parts = whole.clone();
+    parts["more.kscript"] = json!("0".repeat(64));
+    assert!(!same_files(files, Some(&parts)));
+    // An adapter of one file has no others.
+    let one = of("kscript/net");
+    assert!(same_files(one, None));
+    assert!(!same_files(one, Some(&json!({}))) && !same_files(one, Some(&whole)));
 }
 
 type Result<T> = std::result::Result<T, Value>;
 const MANIFEST: &str = "kscript.json";
 const TOOL_VERSION: &str = "0.1.0";
+const LSP: &str = "kscript/lsp";
+const LSP_VERSION: &str = "0.3.2";
 #[path = "inventory.rs"]
 mod inventory;
 pub use inventory::lib_list;
@@ -1063,7 +965,7 @@ fn read(path: &Path, budget: &mut u64) -> Result<String> {
 // Manifest paths always descend. A source can also use ../ up to its
 // own package root. Reject Windows drive prefixes and alternate streams
 // on every host so an accepted import stays portable.
-/// The manifest key that `main` and `paths` replaced.
+/// The C# manifest key that `main` and `paths` replace.
 const RENAMED_ENTRY_KEY: &str = "app";
 
 fn local_path(path: &str) -> bool {
@@ -1214,20 +1116,11 @@ impl Dependency {
             None
         } else if (matches!(id, MCP | FMT) && !source_mcp)
             || (application
-                && matches!(
-                    id,
-                    "kscript/lsp" | "kscript/debug" | "kscript/ide" | "kscript/test"
-                )
+                && matches!(id, LSP | "kscript/debug")
                 && fields.contains_key("version"))
         {
-            if !application
-                || (value["version"] != TOOL_VERSION
-                    && !(matches!(id, "kscript/lsp" | "kscript/ide")
-                        && matches!(
-                            value["version"].as_str(),
-                            Some("0.2.0" | "0.3.0" | "0.3.1" | "0.3.2")
-                        )))
-            {
+            let version = if id == LSP { LSP_VERSION } else { TOOL_VERSION };
+            if !application || value["version"] != version {
                 return Err(manifest_error());
             }
             if explicit.is_none() {
@@ -1443,7 +1336,7 @@ impl Package {
     fn validate(&mut self, text: &str, expected: Option<&str>) -> Result<()> {
         let data: Value = serde_json::from_str(text).map_err(|_| manifest_error())?;
         let fields = data.as_object().ok_or_else(manifest_error)?;
-        // The older entry key is renamed, never half-supported.
+        // A C# project names its program here.
         if fields.contains_key(RENAMED_ENTRY_KEY) {
             return Err(error(
                 "KS_RENAMED",
@@ -2330,7 +2223,7 @@ impl<'a> Graph<'a> {
     }
 
     /// F17 (`host` builds, which can serve): the files an entry's
-    /// `app { … }` block lists join the program
+    /// `bootstrap { … }` block lists join the program
     /// as hidden imports `#app0`, `#use1`, … in order. Paths are literal and
     /// resolve like `./` imports, so they stay inside the project. The block
     /// is rewritten into one `#routes { … }` block whose children compile in
@@ -2352,22 +2245,6 @@ impl<'a> Graph<'a> {
                 if matches!(&t.kind, E::Name(n) if n == "bootstrap")))
                 && !imports.contains_key("bootstrap")
         };
-        // The older name is renamed, never half-supported.
-        let is_old = |s: &Stmt| {
-            matches!(&s.kind, S::Expr(e) if matches!(&e.kind, E::Scope(t, ..)
-                if matches!(&t.kind, E::Name(n) if n == "app")))
-                && !imports.contains_key("app")
-        };
-        if let Some(old) = stmts.iter().find(|s| is_old(s)) {
-            // The span is the name, so the editor fix replaces only `app`.
-            let mut e = at_span(
-                error("KS_RENAMED", "The app block is now bootstrap"),
-                path,
-                Some((old.start, old.start + "app".len())),
-            );
-            e["fix"] = json!("bootstrap");
-            return Err(e);
-        }
         let Some(pos) = stmts.iter().position(is_app) else {
             return Ok(());
         };

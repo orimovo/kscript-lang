@@ -172,8 +172,7 @@ const STEP_SECONDS: u64 = 300;
 const MAX_STEP_SECONDS: u64 = 900;
 
 /// The programs a plan runs, in order: its `steps`, or the plan itself. None
-/// when the list, or a step, is not in the closed shape. A CLI that predates
-/// `steps` finds no program in such a plan and refuses it.
+/// when the list, or a step, is not in the closed shape.
 #[cfg(feature = "host")]
 fn steps(plan: &Value) -> Option<Vec<&Value>> {
     let Some(steps) = plan.get("steps") else {

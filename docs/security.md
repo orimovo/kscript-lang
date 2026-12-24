@@ -365,7 +365,7 @@ The HTTP adapter sends strict headers, same-origin redirects and no cross-site c
 }
 ```
 
-`sessionSameSite` is the one entry that tightens. Sign-in cookies from `kscript/auth` and `kscript/oidc` are `SameSite=Lax` by default, and `["Strict"]` holds both to `Strict`. It takes one value, `Lax` or `Strict`, and needs `kscript/http` 0.3.0-rc.3 or later. With an older adapter the application is refused as `KS_MANIFEST`. Removing the entry loosens the cookies without the `kscript lock` review that a new entry needs, though `--locked` still reports the changed manifest. The OIDC sign-in state cookie stays `Lax`.
+`sessionSameSite` is the one entry that tightens. Sign-in cookies from `kscript/auth` and `kscript/oidc` are `SameSite=Lax` by default, and `["Strict"]` holds both to `Strict`. It takes one value, `Lax` or `Strict`. With a `kscript/http` that is not the reviewed one the application is refused as `KS_MANIFEST`. Removing the entry loosens the cookies without the `kscript lock` review that a new entry needs, though `--locked` still reports the changed manifest. The OIDC sign-in state cookie stays `Lax`.
 
 Each entry is an exact value. A dependency manifest with `http` is `KS_MANIFEST`. A new or widened entry stops with `KS_LOCK_DRIFT` until `kscript lock`, and the values are fixed into a standalone build. A build without the `host` feature, such as the production `kscript`, refuses a manifest with `http` as `KS_MANIFEST`. A library can select a declared value, so declare only values that are safe for every response. A library delegated raw `listen` writes its own responses and is not bound by these entries.
 

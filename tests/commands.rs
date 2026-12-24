@@ -278,10 +278,7 @@ fn developer_tool_declarations_use_the_installed_host_and_respect_labels() {
             .add(support::stand_in::mcp()),
     );
     let lsp = p.invoke(&["lib", "add", "kscript/lsp"], true);
-    assert!(matches!(
-        lsp["version"].as_str(),
-        Some("0.1.0" | "0.2.0" | "0.3.0" | "0.3.1" | "0.3.2")
-    ));
+    assert_eq!(lsp["version"], "0.3.2");
     for id in ["fmt", "debug", "mcp"] {
         let spec = format!("kscript/{id}@^0.1.0");
         assert_eq!(p.invoke(&["lib", "add", &spec], true)["version"], "0.1.0");
@@ -334,7 +331,7 @@ fn documented_deploy_blocks_register_and_plan_without_execution() {
     }
 }
 
-const TARGETS: &str = include_str!("../examples/deploy/legacy.kscript");
+const TARGETS: &str = include_str!("../examples/deploy/selector.kscript");
 
 fn deployment(name: &str) -> Project {
     let p = Project::new(name);

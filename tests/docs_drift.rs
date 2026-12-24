@@ -493,16 +493,9 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
 /// coloured token means the grammar was not applied.
 #[test]
 fn kscript_blocks_are_coloured_from_the_editor_grammar() {
-    let Some((path, data)) = support::catalogue() else {
+    let Some((path, _)) = support::catalogue() else {
         return;
     };
-    let library = data["files"]["kscript-docs/src/index.kscript"]
-        .as_str()
-        .unwrap_or("");
-    if !library.contains("export fn grammar") {
-        eprintln!("skipped: the catalogue predates the docs grammar");
-        return;
-    }
     let dir = std::env::temp_dir().join(format!("kscript-drift-colour-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     let output = cli()

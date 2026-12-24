@@ -446,30 +446,6 @@ fn holds(project: &Project, program: &str) -> Result<bool> {
         && super::in_project(&project.root, &path)?)
 }
 
-/// Tells once about a lock beside a program of a project further up. It was
-/// that program's own before the project had one lock.
-fn stray(modules: &[Module]) {
-    static SAID: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
-    let entry = &modules[0];
-    let Some(dir) = entry.path.parent().filter(|dir| *dir != entry.project.root) else {
-        return;
-    };
-    for name in [file_name(false), file_name(true)] {
-        let path = dir.join(name);
-        if path.symlink_metadata().is_err() {
-            continue;
-        }
-        let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
-        if !said.contains(&path) {
-            eprintln!(
-                "{}",
-                json!({"schemaVersion":1,"notice":"KS_LOCK_STRAY","file":path})
-            );
-            said.push(path);
-        }
-    }
-}
-
 /// Checks a program against the project's lock, from the bytes that were
 /// parsed and not a second read of files that may have changed. Gives the lock
 /// of this program alone, or null when the project has none and needs none.
@@ -485,9 +461,6 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
     } else {
         List::Program(&program)
     };
-    if mode == Mode::Refresh {
-        stray(modules);
-    }
     if !lock_exists(&path)? {
         #[cfg(feature = "host")]
         let rights = modules.iter().any(|m| m.grants.any() || m.listen_access);

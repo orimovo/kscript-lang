@@ -1442,7 +1442,7 @@ An exported record with methods or defaults also exports its constructor. A plai
 
 ### `struct`, the second spelling
 
-`struct` declares exactly what `interface` declares today, with the same fields, defaults, methods, `with` list and rules, and both can sit in one module graph. A value of one is accepted where the other is named, so packages migrate leaf first without a flag day. `interface` stays valid; the plan retires it only after the catalogue moves. `kscript migrate FILE --dry-run` prints the edits (keyword spans, each file's SHA-256) and lists declarations that need manual review: a record with no members of its own, only a `with` list. Dependencies appear under `prerequisites` and are never edited. Running it again on migrated source finds no edit. Nothing is written yet, and applying the edits is not built. Check: the `migrate` tests in `tests/records.rs`.
+`struct` declares exactly what `interface` declares today, with the same fields, defaults, methods, `with` list and rules, and both can sit in one module graph. A value of one is accepted where the other is named. `interface` stays valid for a record because the libraries still use it; the plan retires it only after the catalogue moves.
 
 ### Behaviour contracts
 
@@ -1466,7 +1466,7 @@ echo show(Fake())
 
 | Rule | Detail |
 | --- | --- |
-| Declaring | Only `fn name(a: T): R` lines, no bodies, fields, defaults, `with` or `requires`. A contract has no constructor. `struct` with a bodyless method is `KS_SYNTAX`. `kscript migrate` leaves it as `interface` |
+| Declaring | Only `fn name(a: T): R` lines, no bodies, fields, defaults, `with` or `requires`. A contract has no constructor. `struct` with a bodyless method is `KS_SYNTAX`. |
 | Meeting | Where a struct value reaches a slot typed as the contract (argument, `let`, field, result, assignment): every contract method must be visible on the struct, composed ones included, with the same parameter names in order, the same parameter types, all required, and an assignable result (`R`, or `R?` in the contract). Anything else is `KS_CONTRACT` at the use, with `related` pointing at the contract line and `requirement` naming the method. ⚠️ A contract method with no result type is met only by a method that returns no value (`=> put(n)` counts when `put` is a function of the same module that returns none), so `item->log(1)` can stand alone on a line |
 | Held value | A dispatch table of function values that call the struct's own methods, the same checked calls as a direct call. The table has only the contract's methods: `->other()` is `KS_METHOD`, there is no field access and no `toJson`. The struct is not exposed or serialized |
 | Not accepted | A map, `any`, `null` for a non-null slot, or a nullable struct (`KS_TYPE`, `KS_FIELD` or `KS_NULLABLE`). A list of a contract is `KS_CONTRACT` for now |
@@ -1551,7 +1551,7 @@ bootstrap {
 
 | Rule | Behaviour |
 | --- | --- |
-| Entry | `kscript.json` `"main"`, else `main.kscript`. `app.kscript`, `index.kscript` and `web.kscript` give `KS_ENTRY` with a rename hint. `"app": {"main": …}` and an `app { … }` block give `KS_RENAMED` |
+| Entry | `kscript.json` `"main"`, else `main.kscript`. `app.kscript`, `index.kscript` and `web.kscript` give `KS_ENTRY` with a rename hint. `"app": {"main": …}`, as C# projects write it, gives `KS_RENAMED` |
 | Block | One top-level `bootstrap { }` without arguments. `bootstrap` is not a keyword: an import with that name keeps its meaning |
 | Listing | Literal project-relative `.kscript` paths, resolved like `./` imports. `..`, absolute paths, links, missing files, test modules and repeats are errors (`KS_IMPORT_PATH`, `KS_TEST_ONLY`, `KS_DUPLICATE_IMPORT`, `KS_BOOTSTRAP`). No globbing |
 | Route files | Imports, functions, types and exactly one `routes { }` block. Importing one elsewhere is `KS_MODULE_BODY` |
@@ -1683,7 +1683,7 @@ The parser translates `tag { title: "Ready" }` to `tag.block(title: "Ready")`. T
 - Put the opening brace on the same line as the alias. Supply at least one `label: expression` field. Separate fields with commas. A trailing comma is allowed. Use explicit values for flags, including `visible: false`.
 - The first field distinguishes a call from a statement body. `if ready {}`, `while ready {}` and `for item in items {}` keep their meaning. For a function requiring no arguments, use `tag.block()`.
 - Fields evaluate once in source order. The [ordinary call rules](#calls-are-a-language-feature) check names, types, defaults and alternatives. A field can take a nested block or a typed interface. Checking or formatting the caller never runs the library. Locks, visibility and host grants apply exactly as for the qualified call.
-- Older compilers reject this brace syntax. For an existing export, keep the explicit call or replace its named argument list with the block. Existing calls continue to work.
+- The explicit call with named arguments stays valid.
 
 The [block tests](../tests/typed_blocks.rs) cover both execution paths, invalid fields, editor suggestions and denied host access.
 
@@ -1859,7 +1859,7 @@ echo column(title) == Book.Field.title
 
 - A top-level block with a capitalised name declares `interface Book` and `enum Book.Field` in its module. `Book` also remains the block value, so `Book->find(7)` still works. A function or route handler can read `Book` too: the lowering adds a private zero-argument factory that rebuilds the same value wherever the name is not a local binding. `export model Book` exports both types, spelled `models.Book` and `models.Book.Field` by an importer.
 - Each field type is an ordinary type annotation. An unknown type reports `KS_TYPE` at the field. A duplicate field reports `KS_DUPLICATE`. A name already used by a type reports `KS_DUPLICATE`.
-- A default must be a scalar literal or a qualified enum member of the field type, or `null` for a nullable field. Other expressions report `KS_CONST`. A library with the older `typeName` contract rejects a default with `KS_SIGNATURE`.
+- A default must be a scalar literal or a qualified enum member of the field type, or `null` for a nullable field. Other expressions report `KS_CONST`. A library whose `field` takes `typeName` rejects a default with `KS_SIGNATURE`.
 - The library receives one descriptor per field: `name` is the base type (`int`, `string`, `map` and so on), `nullable`, `refinement` is the declared type as written (such as `Title`) or `null` for a core type, and `default` is the literal or `null`. A `FieldType` that declares `hasDefault?: bool` also learns whether there is one, so `= null` differs from no default. The library never sees source text.
 - A block takes at most 256 fields (`KS_SYNTAX`). A block interface with its own `Field` member is shadowed by the declared enum in `Book.Field.x`, so avoid that member name. Lowercase names and blocks inside functions declare no type. Records require every field. A default is data for the library, such as a column default, not a default for the record type. An importer writes `models.Book.Field.title`, or the bare member where a `Book.Field` is expected.
 - Hover, go-to-definition and type completion include the declared types. `kscript describe` lists them. See the [block tests](../tests/typed_blocks.rs) and [contract tests](../tests/contracts.rs).

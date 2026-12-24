@@ -524,19 +524,6 @@ fn a_project_without_a_main_program_is_told_a_command_that_works() {
 }
 
 #[test]
-fn a_lock_left_in_a_folder_is_named_and_not_used() {
-    let p = Project::new();
-    p.run(&["lock", "scripts/import.kscript"]).ok();
-    p.write("scripts/kscript.lock", "{}");
-    let answer = p.run(&["run", "scripts/import.kscript"]).ok();
-    let notice = answer.notice();
-    assert_eq!(notice["notice"], "KS_LOCK_STRAY");
-    let file = PathBuf::from(notice["file"].as_str().unwrap());
-    assert_eq!(file, p.0.join("scripts").join(LOCK));
-    assert_eq!(p.text("scripts/kscript.lock"), "{}");
-}
-
-#[test]
 fn a_program_outside_the_project_is_not_in_its_lock() {
     let p = Project::new();
     p.run(&["lock"]).ok();

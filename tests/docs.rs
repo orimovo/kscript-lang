@@ -636,11 +636,6 @@ export fn page(site: map, path: string, text: string): string => path == "/quick
         let Some((path, data)) = support::catalogue() else {
             return;
         };
-        if data["files"]["kscript-docs/kscript.json"].is_null() {
-            // Catalogues before kscript/docs; the pin that adds it runs this.
-            eprintln!("skipped: the catalogue predates kscript/docs");
-            return;
-        }
         let dir = scratch("real");
         let out = dir.join("site");
         let output = docs(&path, &["--export", out.to_str().unwrap()]);

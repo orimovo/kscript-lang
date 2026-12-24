@@ -59,7 +59,6 @@ mod lsp;
 mod make;
 mod maps;
 mod memory;
-mod migrate;
 mod modules;
 mod naming;
 mod native;
@@ -139,7 +138,6 @@ const COMMANDS: &[&str] = &[
     "build",
     "bench",
     "tree",
-    "migrate",
     "lock",
     "lib",
     "make",
@@ -322,13 +320,6 @@ fn command(
             offset.parse().map_err(|_| usage())?,
             dev,
         );
-    }
-    if action == "migrate" {
-        // Only the preview exists. Applying a reviewed report comes later.
-        return match extra {
-            [flag] if flag == "--dry-run" => migrate::preview(path, dev),
-            _ => Err(usage()),
-        };
     }
     let locked = extra.last().is_some_and(|s| s == "--locked");
     let extra = if locked {
@@ -906,10 +897,7 @@ fn stylesheets(args: &[String], json_mode: bool) -> Result<ExitCode> {
 fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     #[cfg(feature = "ide")]
     if args == ["--install-default-tools"] && env::var("KSCRIPT_ENV").as_deref() == Ok("dev") {
-        let libraries = catalogue::Catalogue::load()?;
-        if libraries.file("kscript-chrome/kscript.json").is_ok() {
-            modules::commands::add("kscript/chrome", true)?;
-        }
+        modules::commands::add("kscript/chrome", true)?;
         return Ok(ExitCode::SUCCESS);
     }
     #[cfg(feature = "ide")]
