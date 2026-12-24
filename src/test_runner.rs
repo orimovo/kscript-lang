@@ -1,10 +1,11 @@
 //! Test discovery is a developer tool. Discovery and the compiler use the same test suffix.
+use crate::json::json;
 use crate::{
     Result, codes, compiler, modules,
     runtime::Output,
     syntax::{E, Expr, S, Stmt},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::BTreeSet,
     fs,

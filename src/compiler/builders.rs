@@ -181,7 +181,7 @@ tag unused {{ fn build(item: Card) {{ assert(false); return item }} }}"
         let program = compile_builder(&modules, 1, builder, None)?;
         program
             .call_export(vec![Val::Str(name.into()), parent])
-            .map_err(|code| serde_json::json!({ "code": code }))
+            .map_err(|code| crate::json::json!({ "code": code }))
     }
 
     #[test]

@@ -1,8 +1,9 @@
 // Developer-only, offline generators. A project may override source text,
 // never the destination pattern or the set of operations.
 mod templates;
+use crate::json::json;
 use crate::{Result, modules, terminal};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::BTreeMap,
     env, fs,

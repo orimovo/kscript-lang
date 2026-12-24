@@ -1,6 +1,7 @@
 //! LSP transport and compiler access. A URI is an opaque key, never a file path.
+use crate::json::json;
 use crate::{compiler, editor, embedded::Handler, frontend, modules, stdio, values::MAX_BYTES};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::HashMap,
     io::{self, BufRead, ErrorKind::InvalidData, Read, Write},

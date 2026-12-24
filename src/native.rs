@@ -1,11 +1,9 @@
 // Lower the same checked operations as the VM into ordinary Rust functions.
 // Branches target basic blocks. Program data is emitted only as quoted
 // literals, numeric IDs and compiler-owned instructions.
-use crate::{
-    values::distinct,
-    vm::{Op, Program},
-};
-use std::{collections::BTreeSet, fmt::Write};
+use crate::maps::{BTreeSet, distinct};
+use crate::vm::{Op, Program};
+use std::fmt::Write;
 mod scalar_text;
 
 pub fn emit(program: &Program) -> crate::Result<String> {
@@ -569,7 +567,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         }
         // Consider complete basic blocks only. A deadline or a jump into the
         // middle of the loop disallows reusing earlier iterations.
-        let mut periodic = std::collections::BTreeMap::new();
+        let mut periodic = crate::maps::BTreeMap::new();
         if setup.is_empty() {
             for (pc, op) in body.ops.iter().enumerate() {
                 if let Op::Jump(start) = *op

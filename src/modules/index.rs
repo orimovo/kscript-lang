@@ -4,11 +4,11 @@
 //! returns `{word: "arg\narg"}`: the literal arguments of the enclosing groups
 //! and then the child. The library owns their meaning. No library code runs.
 use super::{Module, Result};
+use crate::json::json;
 use crate::{
     naming::{Item, visit},
     syntax::{self, Child, E, Expr, S, Stmt},
 };
-use serde_json::json;
 
 /// The enum a library's `modifyName` takes, when it also declares `index`.
 pub(crate) fn contract(module: &Module) -> Option<&str> {

@@ -2,8 +2,9 @@
 //! it stands, why it is refused and the name it may have meant. The checks
 //! themselves are in `Package::validate`. Never repeats a value.
 use super::{Result, manifest_error};
-use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use crate::json::json;
+use crate::maps::BTreeSet;
+use serde_json::Value;
 
 // The keys of each object: the type of the value, who may set it (`a` an
 // application, `l` a library, `*` both), then the name. One text each, because

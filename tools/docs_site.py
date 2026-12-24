@@ -152,6 +152,10 @@ def home_pages(root, files, releases=None):
         source.mkdir()
         output.mkdir()
         (source / ".keep").write_bytes(b"")
+        # The homepage shows the text of these files.
+        (source / "examples").mkdir()
+        for path in sorted((root / "site/examples").glob("*.kscript")):
+            shutil.copyfile(checked_file(root, path), source / "examples" / path.name)
         (source / "releases.txt").write_bytes(b"")
         (source / "earlier.txt").write_bytes(b"")
         if releases:

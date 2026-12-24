@@ -1,14 +1,13 @@
 //! Resolve local source imports once, before binding. The entry's directory is
 //! the project root. Like the copy prototype, this assumes a stationary tree.
+use crate::json::json;
+use crate::maps::{BTreeMap, BTreeSet, distinct, ordered};
 #[cfg(feature = "host")]
 use crate::syntax::E;
-use crate::{
-    syntax::{self, S, Stmt},
-    values::{distinct, ordered},
-};
-use serde_json::{Value, json};
+use crate::syntax::{self, S, Stmt};
+use serde_json::Value;
 use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::VecDeque,
     fs,
     io::{ErrorKind, Read},
     path::{Path, PathBuf},
@@ -4006,7 +4005,7 @@ impl Fences<'_> {
 /// against the parameter's type.
 fn lower_view_declaration(
     stmt: &Stmt,
-    imports: &std::collections::BTreeMap<String, usize>,
+    imports: &BTreeMap<String, usize>,
     declares: &[Option<String>],
     html: &[bool],
 ) -> Option<
@@ -4884,7 +4883,7 @@ struct ViewPlan {
 fn view_plan(
     name: &str,
     children: &[syntax::Child],
-    imports: &std::collections::BTreeMap<String, usize>,
+    imports: &BTreeMap<String, usize>,
     declares: &[Option<String>],
     html: &[bool],
     forms: Option<(&str, &String)>,

@@ -421,7 +421,9 @@ impl<'a> Context<'a> {
 
     /// Build the rules of instances interned while the context was made.
     pub(super) fn finish_instances(&mut self) -> Result<()> {
-        for id in distinct(std::mem::take(&mut self.pending)) {
+        let mut pending = std::mem::take(&mut self.pending);
+        maps::sort(&mut pending);
+        for id in pending {
             let rule = self
                 .instance_rule(id)
                 .map_err(|e| in_module(&self.modules[self.owner_of(self.base_of(id))], e))?;

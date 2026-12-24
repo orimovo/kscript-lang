@@ -1,11 +1,12 @@
 //! Offline developer guides. Read only the checked application's graph, never
 //! templates, project commands, comments, bodies or literals as instructions.
+use crate::json::json;
 use crate::{
     Result, compiler, entry, help, make,
     modules::{self, Module},
     syntax::{self, S},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,

@@ -1,5 +1,6 @@
 //! A single DAP launch over stdio. The VM suspends in its instruction loop,
 //! so inspecting a frame never replays code or resets a resource budget.
+use crate::json::json;
 use crate::{
     compiler::{self, DebugInfo},
     embedded::Handler,
@@ -8,7 +9,7 @@ use crate::{
     vm::{Frame, Program},
     words,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashSet},
     io::{self, BufRead, ErrorKind::InvalidData, Write},

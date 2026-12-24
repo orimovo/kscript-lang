@@ -170,11 +170,8 @@ impl Lock {
         let entry = data["entry"].as_str()?.to_owned();
         let files = data["files"].as_object()?.clone();
         let names = |list: &Value| -> Option<Names> {
-            let mut names = Names::new();
-            for name in list.as_array()? {
-                names.insert(name.as_str()?.to_owned());
-            }
-            Some(names)
+            let list = list.as_array()?.iter();
+            list.map(|name| name.as_str().map(str::to_owned)).collect()
         };
         let mut lock = Self {
             entry,
@@ -186,7 +183,7 @@ impl Lock {
         };
         if data["schemaVersion"] == 1 {
             let all = lock.files.values().filter_map(|file| lock.package(file));
-            let all = distinct(all.map(str::to_owned));
+            let all = all.map(str::to_owned).collect();
             lock.programs.insert(lock.entry.clone(), all);
             lock.set(&lock.entry.clone(), &data["settings"]);
         } else {
@@ -200,9 +197,9 @@ impl Lock {
                 lock.set(program, settings);
             }
         }
-        let listed = distinct(lock.lists().flatten().map(String::as_str));
+        let listed: BTreeSet<&str> = lock.lists().flatten().map(String::as_str).collect();
         let recorded = lock.files.values().filter_map(|file| lock.package(file));
-        let sound = listed == distinct(recorded)
+        let sound = listed == recorded.collect()
             && lock.programs.contains_key(&lock.entry) == lock.files.contains_key(&lock.entry)
             && lock.settings.keys().all(|program| lock.programs.contains_key(program))
             // Production holds nothing that only development may load.

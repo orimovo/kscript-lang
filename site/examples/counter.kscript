@@ -1,0 +1,8 @@
+import "kscript/desktop" as ui
+
+fn counter(count: int): ui.Element => ui.column([
+    ui.text("{count}", size: 32),
+    ui.button("Add one", fn() => count + 1, primary),
+])
+
+ui.window("Counter", 0, counter, width: 320, height: 200)

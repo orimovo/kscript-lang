@@ -4,6 +4,7 @@
 //! of each library. The kscript/docs library renders every page. Package
 //! text and rendered output are untrusted data: the host fixes the routes'
 //! file names, content types, headers, sizes and the loopback address.
+use crate::json::json;
 use crate::{
     Result,
     catalogue::Catalogue,
@@ -15,7 +16,7 @@ use crate::{
     values::Val,
     vm::{Op, Program},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,

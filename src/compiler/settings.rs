@@ -4,6 +4,7 @@
 //! types and gives `App` the declared type, so that every backend and the
 //! debugger read the same thing.
 use super::{Compiler, Context, S, Span, err, rule_id, span};
+use crate::json::json;
 use crate::{
     Result,
     modules::{
@@ -14,7 +15,7 @@ use crate::{
     values::Val,
     vm::Op,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 
 /// One program declares at most this many settings.
 const MAX_FIELDS: usize = 128;
@@ -720,7 +721,7 @@ fn layered(block: &Block, field: &Field, sources: &Sources) -> Option<(String, V
 /// program, those the server must give it and those it may give.
 #[cfg(feature = "ide")]
 pub(crate) fn settings_plan(modules: &[crate::modules::Module]) -> Result<Value> {
-    use std::collections::BTreeSet;
+    use crate::maps::BTreeSet;
     let mut cx = Context::new(modules, 0)?;
     cx.settings_functions()?;
     if cx.settings.blocks.is_empty() {

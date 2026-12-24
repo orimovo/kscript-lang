@@ -571,6 +571,10 @@ Accepted: `kscript/test-app` is known by its name, not by a reviewed digest, bec
 | The settings a test overrides do not reach the main program it asks | A gap, not a leak |
 | The files that `docker build` of `kscript/server` gets | The image and its programs hold no `.env` file. The files still go to the Docker machine unless `.dockerignore` names them |
 
+### LANE-1 · A lane of a queue stays behind when workers are killed · Open
+
+24 December · kscript-libraries, owner: whoever works on `kscript/queue`. `tests/queue_insight.py` kills workers at random moments. In [one run](https://github.com/orimovo/kscript-libraries/actions/runs/51657965513/attempts/1) it ended with one `ks-lane-imports` row too many, and passed on the second attempt with the same commits. The cause is not known. It may be the test or the queue.
+
 ### CI-BYPASS-1 · Merge gate · Open
 
 24 December · CI reviewer · base `caaa27ed` on `ci/branch-tests`. No file can fix this: it is a repository setting.

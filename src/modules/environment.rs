@@ -2,7 +2,8 @@
 //! CLI chooses it once. The compiler asks for the committed layers and hands
 //! the `.env` files to the running program: a built program has none.
 use super::{Module, Result, error, has_manifest, lock_exists, read};
-use serde_json::{Value, json};
+use crate::json::json;
+use serde_json::Value;
 use std::{
     cell::RefCell,
     collections::BTreeMap,

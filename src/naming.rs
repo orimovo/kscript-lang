@@ -4,12 +4,15 @@
 //! syntax-level error instead, since a capitalised `catch` word filters by type.
 //! External spellings keep their form: import aliases, map keys, record and
 //! interface fields, named arguments and library block hooks.
+use crate::json::json;
+#[cfg(feature = "lsp")]
+use crate::maps::BTreeSet;
+use crate::maps::HashSet;
 use crate::{
     modules::Module,
     syntax::{Arg, Child, E, Expr, Function, S, Stmt},
 };
-use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use serde_json::Value;
 
 const NAMING: &str = "KS_NAMING";
 const CATCH: &str = "KS_CATCH";
@@ -122,8 +125,8 @@ pub fn warnings(graph: &[Module]) -> Vec<Value> {
     let Some(entry) = graph.first() else {
         return vec![];
     };
-    let mut errors = BTreeSet::from(["Type".to_owned()]);
-    let mut types = BTreeSet::new();
+    let mut errors = HashSet::from(["Type".to_owned()]);
+    let mut types = HashSet::new();
     for module in graph {
         for stmt in &module.stmts {
             if let S::Type(decl) = &stmt.kind {
@@ -392,8 +395,8 @@ fn pascal(name: &str) -> bool {
 struct Lint<'a> {
     source: &'a str,
     file: String,
-    errors: BTreeSet<String>,
-    types: BTreeSet<String>,
+    errors: HashSet<String>,
+    types: HashSet<String>,
     found: Vec<Value>,
 }
 

@@ -1794,13 +1794,6 @@ pub fn distinct<T: Ord>(items: impl IntoIterator<Item = T>) -> BTreeSet<T> {
     set
 }
 
-/// Texts in order, each one once. A sort of its own is about 5 KB.
-pub fn in_order(items: Vec<String>) -> Vec<String> {
-    let mut sorted = vec![];
-    sorted.extend(distinct(items));
-    sorted
-}
-
 fn list(items: impl Iterator<Item = Val>) -> ValueResult {
     let mut out = Vec::with_capacity(items.size_hint().0.min(MAX_ITEMS));
     for item in items {
