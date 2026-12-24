@@ -128,6 +128,7 @@ fn a_side_is_evaluated_once_and_other_conditions_report_none() {
     assert!(error.get("left").is_none());
 }
 
+#[cfg(feature = "testing")]
 #[test]
 fn the_reason_of_a_failed_test_is_told() {
     let p = Project::new();
@@ -165,6 +166,7 @@ fn the_reason_of_a_failed_test_is_told() {
     assert_eq!(out.status.code(), Some(1));
 }
 
+#[cfg(feature = "testing")]
 #[test]
 fn a_test_failure_carries_both_values() {
     let p = Project::new();
