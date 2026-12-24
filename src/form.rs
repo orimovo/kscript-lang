@@ -6,7 +6,7 @@ use crate::{
     gc::Shared,
     refinement::{Failure, MAX_FAILURES, Rule, name, rule_id},
     runtime,
-    values::{Val, ordered},
+    values::{Val, distinct, ordered},
 };
 use std::collections::BTreeMap;
 
@@ -239,16 +239,12 @@ pub fn showable(ty: &str, rules: &[Rule]) -> Vec<String> {
         let kind = rule.fields.get(key);
         kind.is_none_or(|kind| rule.private(key).is_none() && shown(kind, true, rules))
     };
-    let mut names: Vec<String> = members
+    let names = members
         .iter()
         .filter(|rule| rule.base == "map")
         .flat_map(|rule| rule.fields.keys())
-        .filter(|key| members.iter().all(|rule| open(rule, key)))
-        .cloned()
-        .collect();
-    names.sort_unstable();
-    names.dedup();
-    names
+        .filter(|key| members.iter().all(|rule| open(rule, key)));
+    distinct(names).into_iter().cloned().collect()
 }
 
 /// How the language spells `list<…>` of the type named `item`.

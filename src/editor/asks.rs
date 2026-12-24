@@ -2,6 +2,7 @@
 //! its fields, what the libraries of the visible models answer, the models of
 //! the libraries that answer that word, and the columns.
 use super::*;
+use crate::values::distinct;
 
 /// What the library `module` answers: `free` for its hook `askFree`.
 fn answers(module: &Module) -> impl Iterator<Item = String> + '_ {
@@ -69,13 +70,9 @@ pub(super) fn words(
     // The own file first, then each import in the order of its name.
     let mut files: Vec<(&str, usize)> = vec![];
     if let Some(own) = graph.first() {
-        files.extend(
-            own.imports
-                .iter()
-                .map(|(alias, &owner)| (alias.as_str(), owner)),
-        );
-        files.sort_unstable();
-        files.insert(0, ("", 0));
+        files.push(("", 0));
+        let aliases = distinct(own.imports.keys().map(String::as_str));
+        files.extend(aliases.into_iter().map(|alias| (alias, own.imports[alias])));
     }
     let seen = || files.iter().flat_map(|&(_, owner)| models(graph, owner));
     let columns = |owner: usize, model: &str| {
@@ -91,9 +88,8 @@ pub(super) fn words(
             .map(|(name, _)| name.to_owned())
             .collect(),
         [field] => {
-            let mut words: Vec<String> = seen().flat_map(|(_, of)| answers(&graph[of])).collect();
-            words.sort_unstable();
-            words.dedup();
+            let words = distinct(seen().flat_map(|(_, of)| answers(&graph[of])));
+            let mut words: Vec<String> = words.into_iter().collect();
             // The one word that takes a list.
             let mut many = structs.iter().flat_map(|d| readable(d));
             if many.any(|(name, ty)| name == *field && list(ty)) {
