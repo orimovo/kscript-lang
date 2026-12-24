@@ -29,6 +29,41 @@ echo "order {order.id} has {order.lines.length} lines"
 
 Hidden values print as `<hidden>`, so secrets do not reach your terminal.
 
+## Step through in the terminal
+
+```sh
+kscript debug main.kscript
+```
+
+```text
+main.kscript:1  <main>  let total = price(3)
+> break 9 if n > 2
+It stops at main.kscript:9.
+> continue
+main.kscript:9  price  return n * 500
+> print n * 500
+1500
+```
+
+It runs the file and stands at the first statement. The script's own words and the rights follow the file, as in `kscript run main.kscript --count 3 --read data`.
+
+| Type | Short | It does |
+| --- | --- | --- |
+| `break 12`, `break lib/a.kscript:3`, `break 12 if n > 5` | `b` | Stops there |
+| `break` | | Lists where it stops |
+| `clear 12`, `clear all` | | Does not stop there any more |
+| `continue` | `c` | Goes on to the next stop, or to the end |
+| `step` | `s` | The next statement, also into a function |
+| `next` | `n` | The next statement of this function |
+| `out` | `o` | Goes on until this function returns |
+| `print order.total` | `p` | Shows a value, or [what comes of an expression](#ask-while-paused) |
+| `names` | | Shows every name here and its value |
+| `where` | `w` | Shows the calls that led here |
+| `pause` | | Stops a running program |
+| `help`, `quit` | `h`, `q` | |
+
+Enter alone repeats `step`, `next` or `continue`. It stops by itself where an error is thrown that nothing catches. The exit code is that of the program, and 0 after `quit`. With words from a pipe, each waits for the next stop.
+
 ## Step through in VS Code
 
 1. Install the [editor extension](editor.md).
@@ -106,12 +141,23 @@ A question reads and never acts, so asking twice gives the same answer.
 
 | Works | Refused |
 | --- | --- |
-| Names, fields, indexes and operators | A function of yours or of a library (`KS_DEBUG_EFFECT`) |
-| Built-in methods that leave their value alone | Assignments, `->push` and other changes (`KS_DEBUG_EFFECT`) |
-| Lambdas inside such a method | Files, network and other host calls (`KS_DEBUG_EFFECT`) |
-| | Comparing, measuring or revealing a hidden value (`KS_DEBUG_HIDDEN`) |
+| Names, fields, indexes and operators | Assignments, `->push` and other changes (`KS_DEBUG_EFFECT`) |
+| Built-in methods that leave their value alone | Files, network, time and other host calls (`KS_DEBUG_EFFECT`) |
+| A function that only reads, such as `tax(price)` | A function that prints, asks the host, keeps values between calls or runs in parallel (`KS_DEBUG_EFFECT`) |
+| Lambdas inside such a call | Comparing, measuring or revealing a hidden value (`KS_DEBUG_HIDDEN`) |
 
-Hidden values print as `<hidden>` in every panel and log message. A question has up to 1,024 bytes and 100,000 steps.
+The compiler looks at everything a function can reach, and refuses it before it runs. The message says why:
+
+```text
+> print save(order)
+KS_DEBUG_EFFECT  save calls log, which prints. Only functions that just read are called while paused.
+```
+
+| Also refused | What to do |
+| --- | --- |
+| A function inside another one, and a function value of the program such as a parameter `f` | Step into it, or look at its arguments |
+
+Hidden values print as `<hidden>` in every panel and log message, and bytes as `bytes (3)`. A question has up to 1,024 bytes, 100,000 steps, one second and 32 MB of its own.
 
 ## Launch fields
 
@@ -126,7 +172,7 @@ Hidden values print as `<hidden>` in every panel and log message. A question has
 | `environment` | `dev` or `local` |
 | `grants` | The rights to ask for. Only the VS Code extension reads it |
 
-## Use another debugger client
+## Use another editor
 
 ```sh
 kscript debug --env dev --read data --connect 127.0.0.1:5432
@@ -139,9 +185,9 @@ It speaks the Debug Adapter Protocol over standard input and output. Send `initi
 | Limit | What to do |
 | --- | --- |
 | Rights for the public network, more than one worker, or asking a person in a terminal | Use `kscript serve` or `kscript run` |
-| Change a value, or call your own function while paused | Edit the script and start again |
+| Change a value while paused | Edit the script and start again |
 | Pause inside one host call, such as a long download | It pauses at the next statement |
-| Production and CI are refused (`KS_DEBUG_ENVIRONMENT`) | Use `--env dev` or `--env local` |
+| Production and CI are refused (`KS_DEBUG_ENVIRONMENT`) | Use `--env dev`, which is what it takes by itself, or `--env local` |
 | No debugger in a CLI built without it (`KS_DEBUG_UNAVAILABLE`) | Install the developer profile |
 | Log messages end after 1 MiB in a session | Add a condition to the breakpoint |
 

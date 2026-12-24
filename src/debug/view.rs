@@ -32,7 +32,9 @@ pub(super) fn text(value: &Val) -> String {
     fn plain(value: &Val) -> Val {
         match value {
             Val::Bytes(bytes) => Val::Str(format!("bytes ({})", bytes.len()).as_str().into()),
-            Val::List(items) => Val::List(crate::gc::Shared::new(items.iter().map(plain).collect())),
+            Val::List(items) => {
+                Val::List(crate::gc::Shared::new(items.iter().map(plain).collect()))
+            }
             Val::Map(items) => {
                 let items = items.iter().map(|(key, v)| (key.clone(), plain(v)));
                 Val::Map(crate::gc::Shared::new(items.collect()))

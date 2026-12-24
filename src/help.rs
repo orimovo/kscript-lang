@@ -35,7 +35,7 @@ Developer tools
   css         Compile .ks.css and .ks.scss stylesheets
   ide         Install the VS Code extension
   lsp         Start the language server
-  debug       Start the debug adapter
+  debug       Stop, step and look inside a running file
   mcp         Start the Model Context Protocol server
 
 Inspect
@@ -283,13 +283,23 @@ Format files in place, or the whole project without a path.
         "debug" => {
             #[cfg(not(feature = "debug"))]
             {
-                "kscript debug --env dev\n\nServe the debug adapter protocol over standard input and output."
+                "kscript debug FILE [WORDS]\n\nRun a file and stop, step and look in the terminal. Needs the developer CLI."
             }
             #[cfg(feature = "debug")]
-            r#"kscript debug --env dev [RIGHTS]
+            r#"kscript debug FILE [WORDS] [RIGHTS]
+  kscript debug --env dev [RIGHTS]
 
-Serve the debug adapter protocol over standard input and output.
-A launch request cannot give a right. Name each one here, as for kscript run:
+With a file, run it and stop at its first statement. Then type what to do:
+
+break 12          Stop at line 12. Also: break lib/a.kscript:3, break 12 if n > 5
+continue          Go on to the next stop
+step, next, out   Go to the next statement: into a function, over it, out of it
+print total       Show a value, or what comes of an expression
+names, where      Show the names here, or the calls that led here
+help, quit
+
+Without a file, serve the debug adapter protocol for an editor. A launch
+request cannot give a right. Name each one here, as for kscript run:
 
 --read, --write, --edit DIR    Files below DIR
 --read-env NAME                An environment variable

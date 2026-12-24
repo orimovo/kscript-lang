@@ -811,10 +811,13 @@ fn tool_root() -> Result<std::path::PathBuf> {
 }
 
 fn environment(args: &mut Vec<String>) -> Result<&'static str> {
-    // The rights of a debugger may follow its environment.
+    // The rights of a debugger may stand around its environment.
     #[cfg(feature = "debug")]
-    if args.len() > 3 && args[0] == "debug" && args[1] == "--env" {
-        args[1..].rotate_left(2);
+    if args.first().is_some_and(|first| first == "debug")
+        && let Some(at) = args.iter().position(|arg| arg == "--env")
+        && at + 2 < args.len()
+    {
+        args[at..].rotate_left(2);
     }
     let invalid = || {
         diagnostic(
@@ -851,6 +854,10 @@ fn environment(args: &mut Vec<String>) -> Result<&'static str> {
         Some("build" | "emit-rust")
     ) {
         return Ok("prod");
+    }
+    // A debugger ships nothing, and only works while developing.
+    if ambient.is_none() && args.first().is_some_and(|first| first == "debug") {
+        return Ok("dev");
     }
     Ok(ambient.unwrap_or("prod"))
 }
@@ -1179,25 +1186,40 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         modules::check_tool(&tool_root()?, "kscript/debug", "KS_DEBUG_OMITTED")?;
         #[cfg(feature = "debug")]
         {
-            let flags = &args[1..];
+            let file = args.get(1).filter(|file| !file.starts_with('-'));
+            let mut flags = args[1 + usize::from(file.is_some())..].to_vec();
+            let count = flags.len();
+            if file.is_some() {
+                flags.retain(|flag| flag != "--locked");
+            }
+            let locked = flags.len() < count;
+            let flags = &flags[..];
             debug::rights(flags).map_err(|code| {
                 let mut error = failure(&code);
                 error["help"] = json!("The debugger takes the rights of 'kscript run' and a listener on this machine, for one worker. See 'kscript help debug'.");
                 error
             })?;
             let given = debug::Given { flags, environment };
-            return debug::serve(
+            let broken = |_| {
+                eprintln!("KS_DEBUG_IO");
+                ExitCode::from(3)
+            };
+            if let Some(file) = file {
+                let path = Path::new(file).canonicalize().map_err(|_| {
+                    diagnostic("KS_INPUT", "Cannot read this file. Name a .kscript file.")
+                })?;
+                // As for `kscript run`, every mistake of the program is told.
+                let modules = modules::mistakes::of(modules::load(&path, true), &path, true)?;
+                modules::mistakes::of(compiler::compile(&modules), &path, true)?;
+                let done = debug::talk::run(given, &path, words::given(), locked);
+                return Ok(done.map_or_else(broken, ExitCode::from));
+            }
+            return Ok(debug::serve(
                 given,
                 std::io::BufReader::new(std::io::stdin()),
                 std::io::stdout(),
             )
-            .map_or_else(
-                |_| {
-                    eprintln!("KS_DEBUG_IO");
-                    Ok(ExitCode::from(3))
-                },
-                |_| Ok(ExitCode::SUCCESS),
-            );
+            .map_or_else(broken, |()| ExitCode::SUCCESS));
         }
         #[cfg(not(feature = "debug"))]
         return Err(diagnostic(
@@ -1390,15 +1412,17 @@ fn misfit(problem: words::Problem) -> Value {
 }
 
 /// Puts the words of a script aside, so that all that follows sees only
-/// options of KScript: `kscript FILE` and `kscript run FILE` take them.
+/// options of KScript: `kscript FILE`, `kscript run FILE` and `kscript debug
+/// FILE` take them.
 fn script_words(mut args: Vec<String>) -> std::result::Result<Vec<String>, words::Problem> {
-    let run = args.first().is_some_and(|first| first == "run");
+    let debug = args.first().is_some_and(|first| first == "debug");
+    let run = debug || args.first().is_some_and(|first| first == "run");
     // `kscript run --env NAME FILE` is the same as with the file first.
     let env = run && args.get(1).is_some_and(|flag| flag == "--env");
     let at = if env { 3 } else { usize::from(run) };
     let named = |file: &String| !file.starts_with('-') && (run || file.ends_with(".kscript"));
     let file = args.get(at).is_some_and(named);
-    if !run && !file {
+    if !(run || file) || debug && !file {
         return Ok(args);
     }
     if file {

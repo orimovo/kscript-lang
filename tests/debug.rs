@@ -1067,7 +1067,10 @@ echo "end"
             }
         }
         // As in the program itself, bytes are no text.
-        assert_eq!(client.refused(&here, "watch", "'x' + photo.data"), "KS_TYPE");
+        assert_eq!(
+            client.refused(&here, "watch", "'x' + photo.data"),
+            "KS_TYPE"
+        );
         let all = client.ask(&here, "watch", "all");
         let of = json!({"variablesReference":all["variablesReference"]});
         let inside = client.request("variables", of);
@@ -1736,5 +1739,192 @@ fn main() {
             client.prints("from the file\n");
             client.exit(0);
         }
+    }
+}
+
+/// `kscript debug FILE`, with the words of a person on its input.
+#[cfg(feature = "debug")]
+mod terminal {
+    use super::*;
+    use std::{
+        fs,
+        io::Write,
+        path::PathBuf,
+        process::{Output, Stdio},
+        sync::atomic::{AtomicU32, Ordering},
+    };
+
+    struct Folder(PathBuf);
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    impl Folder {
+        fn new(files: &[(&str, &str)]) -> Self {
+            static NEXT: AtomicU32 = AtomicU32::new(0);
+            let name = format!(
+                "ks-debug-words-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            );
+            let root = std::env::temp_dir().canonicalize().unwrap().join(name);
+            fs::create_dir_all(root.join("lib")).unwrap();
+            for (name, text) in files {
+                fs::write(root.join(name), text).unwrap();
+            }
+            Self(root)
+        }
+
+        fn debug(&self, args: &[&str], words: &[&str]) -> Output {
+            let mut child = cli()
+                .arg("debug")
+                .args(args)
+                .current_dir(&self.0)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut input = child.stdin.take().unwrap();
+            // One that refuses to start reads nothing.
+            let _ = input.write_all((words.join("\n") + "\n").as_bytes());
+            drop(input);
+            child.wait_with_output().unwrap()
+        }
+    }
+
+    const TAX: &str =
+        "export fn tax(price: int): int {\n    let rate = 20\n    return price * rate\n}\n";
+    const MAIN: &str = r#"import "./lib/tax.kscript" as tax
+fn main(count: int = 2) {
+    var total = 0
+    for price in [500, 900] {
+        total += price + tax.tax(price)
+    }
+    echo "total {total * count}"
+    if total > 20000 { throw TooMuch "over" }
+}
+"#;
+
+    fn text(bytes: &[u8]) -> Vec<String> {
+        let text = String::from_utf8(bytes.to_vec()).unwrap();
+        // The prompt has no line of its own.
+        let lines = text.lines();
+        lines
+            .map(|line| line.trim_start_matches("> ").replace('\\', "/"))
+            .collect()
+    }
+
+    /// Each part comes in the output, in this order.
+    fn follows(lines: &[String], parts: &[&str]) {
+        let mut lines = lines.iter();
+        for part in parts {
+            assert!(
+                lines.any(|line| line.contains(part)),
+                "{part}: {:?}",
+                lines.collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
+    fn a_person_stops_steps_looks_and_goes_on() {
+        let folder = Folder::new(&[("main.kscript", MAIN), ("lib/tax.kscript", TAX)]);
+        let words = [
+            "break 5 if price > 600",
+            "break lib/tax.kscript:2",
+            "continue",
+            "where",
+            "next",
+            "print price * rate",
+            "names",
+            "clear lib/tax.kscript:2",
+            "c",
+            "p tax.tax(4)",
+            "print total = 1",
+            "print",
+            "nothing",
+            "step",
+            "out",
+            "clear all",
+            "continue",
+            "where",
+            "continue",
+        ];
+        let output = folder.debug(&["main.kscript", "--count", "3"], &words);
+        assert_eq!(output.status.code(), Some(3), "{output:?}");
+        let lines = text(&output.stdout);
+        follows(
+            &lines,
+            &[
+                // The first statement, then a stop with its calls.
+                "main.kscript:2",
+                "lib/tax.kscript:2",
+                "lib/tax.kscript:2",
+                "main.kscript:5",
+                "lib/tax.kscript:3",
+                "10000",
+                "price = 500",
+                "rate = 20",
+                "main.kscript:5",
+                "80",
+                "KS_DEBUG_EFFECT",
+                // Into the function and out of it again.
+                "lib/tax.kscript:2",
+                "main.kscript:",
+            ],
+        );
+        // What the program prints is as it is without a debugger.
+        assert!(lines.iter().any(|line| line == "total 88200"), "{lines:?}");
+        // An error that nothing catches stops where it is thrown.
+        follows(&lines, &["total 88200", "KS_THROW", "main.kscript:8"]);
+    }
+
+    #[test]
+    fn the_end_of_the_words_ends_the_debugger() {
+        let folder = Folder::new(&[("main.kscript", "echo 1\necho 2\n")]);
+        for words in [&["quit"][..], &[], &["step"], &["next", "", "quit"]] {
+            let output = folder.debug(&["main.kscript"], words);
+            assert_eq!(output.status.code(), Some(0), "{words:?} {output:?}");
+        }
+        let output = folder.debug(&["main.kscript"], &["continue"]);
+        assert_eq!(output.status.code(), Some(0));
+        let lines = text(&output.stdout);
+        follows(&lines, &["1", "2"]);
+    }
+
+    #[test]
+    fn it_starts_only_a_program_that_compiles_with_rights_it_can_have() {
+        let folder = Folder::new(&[
+            ("main.kscript", "echo 1\n"),
+            ("bad.kscript", "echo totl\nlet a: int = \"x\"\n"),
+        ]);
+        let refused = |args: &[&str], status: i32| {
+            let output = folder.debug(args, &["continue"]);
+            assert_eq!(output.status.code(), Some(status), "{args:?} {output:?}");
+            let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+            let all = report["diagnostics"].as_array().unwrap();
+            all.iter()
+                .map(|e| e["code"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(refused(&["bad.kscript"], 3), ["KS_NAME", "KS_TYPE"]);
+        assert_eq!(refused(&["gone.kscript"], 2), ["KS_INPUT"]);
+        let prod = refused(&["main.kscript", "--env", "prod"], 3);
+        assert_eq!(prod, ["KS_DEBUG_ENVIRONMENT"]);
+        refused(&["main.kscript", "--workers", "2"], 3);
+        // The environment can stand on either side of the file.
+        for args in [
+            &["main.kscript", "--env", "local"][..],
+            &["--env", "dev", "main.kscript"],
+        ] {
+            assert_eq!(folder.debug(args, &["c"]).status.code(), Some(0));
+        }
+        // A word that the script does not take.
+        let output = folder.debug(&["main.kscript", "--nope"], &["continue"]);
+        assert_ne!(output.status.code(), Some(0));
     }
 }

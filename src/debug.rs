@@ -3,6 +3,7 @@
 //! resource budget.
 mod ask;
 mod points;
+pub(crate) mod talk;
 mod view;
 mod wire;
 

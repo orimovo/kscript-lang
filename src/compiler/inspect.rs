@@ -350,8 +350,9 @@ fn pure(cx: &Context<'_>, first: usize) -> Result<Vec<usize>> {
                             (Some(outer), _) => format!("{outer} {does}"),
                             _ => format!("This {does}"),
                         };
-                        let message =
-                            format!("{what}. Only functions that just read are called while paused.");
+                        let message = format!(
+                            "{what}. Only functions that just read are called while paused."
+                        );
                         return Err(err(code, at, &message));
                     }
                     next.extend(target(op).filter(|id| !known.contains(id)));

@@ -642,15 +642,16 @@ A launch configuration is a file of the project. It can ask for a right, and onl
 
 | Guard | Effect |
 | --- | --- |
-| `kscript debug` takes rights on its command line only | A `launch` request with a right is `KS_GRANT`. The parser and the checks are those of `kscript run` |
+| `kscript debug` takes rights on its command line only | A `launch` request with a right is `KS_GRANT`. The parser and the checks are those of `kscript run`. `kscript debug FILE` is a client of the same server, so it can do no more |
 | The extension asks in a modal dialog | It names the program and each right with its full path. Control characters are refused, so a name cannot look like another line |
 | "Always" is kept outside the project | It holds for one folder, one program and exactly these rights. `--exec`, `--service` and `--edit` are asked for each time |
 | A folder outside the project | The dialog says so |
 | `${env:NAME}` in a launch configuration is refused | It would hand over a variable without `--read-env` |
 | `env` fills only what `hostEnv` reads | A program that the script starts never gets it |
 | Loopback, one worker | `--listen-public`, `--workers 2`, `prod` and `ci` are refused |
-| A question while paused only reads | It is compiled by the real compiler as a body of its own. Calls of program functions, host calls and changes are refused before it runs, and the VM runs no function value of another run |
-| Hidden values | They print as `<hidden>`. Comparing, measuring or revealing one is refused, also in a condition or a log message |
+| A question while paused only reads | It is compiled by the real compiler as a body of its own. Host calls and changes are refused before it runs. A function of the program is called only when nothing it can reach prints, asks the host, keeps a value, runs in parallel or reveals something. The VM runs no function value of another run, and no body that this check did not see |
+| A question ends | 1,024 bytes, 100,000 steps, one second, and 32 MB beside the memory of the program |
+| Hidden values | They print as `<hidden>`. Comparing, measuring or revealing one is refused, also in a condition, a log message or a function that a question calls |
 
 ## Records given to a model library
 
