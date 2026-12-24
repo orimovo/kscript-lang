@@ -62,7 +62,10 @@ Until the tag is raised, the pinned `kscript/component` is the old one. `on:` an
 | `cargo test --locked --features host,ide --test it -- live_components:: component_ literal typed_forms::` | Passes on the VM and as built programs |
 | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings` | Clean |
 | `python3 -B tests/live.py CLI --browser` in kscript-libraries | Chromium here. CI also has Firefox and WebKit |
-| Production command, macOS arm64 | SIZE |
+| `python3 -B tools/test_site_samples.py` with the new and with the pinned libraries | Passes. The old ones skip one test |
+| `docs_drift::` and `issues_starter::` with a catalogue of these libraries | Passes |
+| Production command, macOS arm64, against `ce99e992` | 2,411,216 bytes both times. The code in it is 6,268 bytes smaller, as it no longer holds the markup of components |
+| Broken on purpose: any press accepted, no signature check, any choice, posts from other sites, focus not restored | Each is caught by `tests/live.py` |
 
 ## Open
 
@@ -72,4 +75,4 @@ Until the tag is raised, the pinned `kscript/component` is the old one. `on:` an
 | Components in components, timers, keys, dragging, going to another page | The next builder |
 | Saving by itself while typing (06-122) | The next builder. `bind.live` keeps the value in the page, it does not run an action |
 | `component.policy` has to be copied into `kscript.json` | A decision |
-| Firefox, WebKit, Windows and Linux | Only CI has run them, see the run in the result |
+| Firefox, WebKit, Windows | CI only |
