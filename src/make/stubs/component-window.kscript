@@ -1,7 +1,7 @@
 import "kscript/component" as component
 import "kscript/desktop" as ui
 
-component {{Name}} {
+export component {{Name}} {
     title: string
     open: bool = false
     action toggle() => {open: not open}
