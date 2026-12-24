@@ -92,6 +92,8 @@ struct Names {
     actions: Vec<usize>,
     /// Each method, with where its child starts.
     methods: Vec<(usize, usize)>,
+    /// Each `look ui`, which `Card.ui` names.
+    looks: Vec<usize>,
 }
 
 impl<'a> Contract<'a> {
@@ -1222,6 +1224,16 @@ impl<'a> Analysis<'a> {
             contract.field.then_some("field")
         } else if child.method.is_some() {
             contract.methods.get(&child.name).copied().flatten()
+        } else if child.look {
+            // The name is the import that draws it.
+            self.external.push(External {
+                span: span.clone(),
+                name: "look",
+                alias: Some(child.name.as_str().into()),
+                call: false,
+                scoped: false,
+            });
+            None
         } else {
             self.source.get(span.clone())
         };
@@ -1338,19 +1350,27 @@ impl<'a> Analysis<'a> {
                 s.exported = exported && names.actions.contains(&id);
                 methods.insert(s.name.clone(), id);
             }
+            for &id in &names.looks {
+                let s = &mut self.symbols[id];
+                s.exported = exported;
+                methods.insert(s.name.clone(), id);
+            }
             self.methods.insert(ty, methods);
             self.components.insert(value.start, names);
         }
     }
 
     /// The fields a component method reads as locals. Only a computed value
-    /// reads the others.
+    /// and a look read the others, and only a look has the methods as handlers.
     fn component_scope(&self, names: &Names, child: &syntax::Child) -> Scope {
         let method = |id: usize| names.methods.iter().any(|m| m.0 == id);
         names
             .slots
             .iter()
-            .filter(|&&id| child.method.is_some() && (child.computed || !method(id)))
+            .filter(|&&id| {
+                child.look || child.method.is_some() && (child.computed || !method(id))
+            })
+            .chain(names.methods.iter().filter(|_| child.look).map(|m| &m.0))
             .map(|&id| (self.symbols[id].name.clone(), id))
             .collect()
     }
@@ -1405,6 +1425,7 @@ impl<'a> Analysis<'a> {
         let mut methods = vec![];
         let mut slots = vec![];
         let mut actions = vec![];
+        let mut looks = vec![];
         let declare = |this: &mut Self,
                        name: &str,
                        at: usize,
@@ -1442,6 +1463,18 @@ impl<'a> Analysis<'a> {
                     format!("{}: {ty}", child.name),
                 );
                 slots.push(id);
+            } else if child.look {
+                let signature = format!("look {}", child.name);
+                let (start, end) = (child.start, child.end);
+                looks.push(declare(
+                    self,
+                    &child.name,
+                    start,
+                    end,
+                    "action",
+                    "action",
+                    signature,
+                ));
             } else if let Some(method) = &child.method {
                 let name_at = child.start
                     + self.source[child.start..child.end]
@@ -1501,6 +1534,7 @@ impl<'a> Analysis<'a> {
             slots,
             actions,
             methods,
+            looks,
         }
     }
 

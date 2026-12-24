@@ -4604,9 +4604,13 @@ impl Compiler<'_, '_> {
                     self.emit(Op::String(key));
                     return Ok(format!("#{id}"));
                 }
-                // `lib.double` names an exported function.
-                if let E::Name(alias) = &v.kind
-                    && self.find(alias).is_err()
+                // `lib.double` names an exported function, and `Card.ui` or
+                // `lib.Card.ui` one that a block lifted.
+                let named = match &v.kind {
+                    E::Name(alias) => self.find(alias).is_err(),
+                    _ => self.imported_variant(v, name).is_some(),
+                };
+                if named
                     && let Some(kind) = self.function_expression(e)?
                 {
                     return Ok(kind);

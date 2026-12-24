@@ -2673,6 +2673,51 @@ echo plain";
         c.finish();
     }
 
+    #[test]
+    fn a_look_navigates_completes_and_renames_across_files() {
+        let ui = "export struct Element { label: string, press?: function }\nexport fn button(label: string, press: fn(): any): Element => Element(label: label, press: press)\nexport fn look(value: Element): Element => value\n";
+        let cards = "import './component.kscript' as component\nimport './ui.kscript' as ui\nexport component Card {\n    title: string\n    computed line(): string => \"{title}!\"\n    action clear() => {title: \"\"}\n    look ui => ui.button(line() + title, clear)\n}\nfn own(c: Card): ui.Element => Card.ui(c)\n";
+        let main = "import './cards.kscript' as cards\nlet s: cards.Card = {title: \"Tea\"}\necho cards.Card.ui(s).label\n";
+        let parts = [
+            ("component.kscript", COMPONENT),
+            ("ui.kscript", ui),
+            ("cards.kscript", cards),
+        ];
+        let Some(mut p) = Project::open("component-look", main, &parts) else {
+            return;
+        };
+        let found = p.ask("textDocument/definition", "Card.ui", 0, 5);
+        assert_eq!(found["uri"], p.uri("cards.kscript"), "{found}");
+        let (line, column) = find(cards, "ui => ui", 0, 0);
+        assert_eq!(
+            found["range"]["start"],
+            json!({"line":line,"character":column})
+        );
+        let members = p.ask("textDocument/completion", "Card.ui", 0, 5);
+        assert!(labels(&members).iter().any(|l| l == "ui"), "{members}");
+        p.finish();
+        let parts = [("component.kscript", COMPONENT), ("ui.kscript", ui)];
+        let Some(mut p) = Project::open("component-look-body", cards, &parts) else {
+            return;
+        };
+        for (used, skip, declared) in [
+            ("line() +", 0, "line(): string"),
+            ("+ title,", 2, "title: string"),
+            ("clear)", 0, "clear() =>"),
+            ("Card.ui(c)", 5, "ui => ui"),
+        ] {
+            let found = p.ask("textDocument/definition", used, 0, skip);
+            let (line, column) = find(cards, declared, 0, 0);
+            let start = json!({"line":line,"character":column});
+            assert_eq!(found["range"]["start"], start, "{used}");
+        }
+        assert_eq!(
+            p.renamed("line() +", 0, 0, "label"),
+            Some(cards.replace("line()", "label()"))
+        );
+        p.finish();
+    }
+
     const ROUTES: &str = include_str!("fixtures/route_literals.kscript");
 
     // The position `skip` bytes into the `nth` match of `needle`.
