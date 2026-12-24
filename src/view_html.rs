@@ -32,7 +32,7 @@ pub(crate) struct Lowered {
 }
 
 /// The production command has no components, so it leaves their markup out.
-pub(crate) const HOST: bool = cfg!(feature = "host");
+pub(crate) const HOST: bool = cfg!(any(feature = "host", test));
 
 /// The accumulator. No source name holds `#`, so no slot can reach it.
 const OUT: &str = "#out";

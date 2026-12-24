@@ -556,7 +556,7 @@ A [component](components.md) keeps the values that changed in the page. The page
 | An old page | 12 hours at most |
 | ⚠️ The same page is sent twice in that time | Possible. The press is checked against the data of that moment. Pass a revision for a change that may happen once |
 | An action or a value that the page did not offer | The page function runs for this request, with its guards. The press must equal one that it wrote now, else 403 |
-| A field that nobody offered | Only a field that a control of the drawn page binds is read. Others are ignored |
+| A field that nobody offered | Only a field that a control of the drawn page binds is read, and only a choice that it offers. Another one is 403 |
 | A secret in the page | Signed text can be read. A `hidden` or `private` field and an unexposed model cannot be kept: a build error, at any depth |
 | A post from another site | `Sec-Fetch-Site` or `Origin` must be this site |
 | A guessed key | `KSCRIPT_SECRET` has at least 32 bytes, else nothing starts (`KS_SECRET`). Without it, 32 random bytes at each start. It is in no log and in no answer |
