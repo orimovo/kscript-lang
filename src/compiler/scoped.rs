@@ -1468,10 +1468,14 @@ impl Compiler<'_, '_> {
         // A page that changed something while it was drawn is drawn once more,
         // with fresh data: the library's `redraws(self): bool` says so.
         #[cfg(feature = "host")]
-        if let Hook::Named(id) = hook
-            && self.cx.names[c.owner].get("handleHtml") == Some(&id)
-            && self.exported(c.owner, "redraws")
-        {
+        let page = match hook {
+            Hook::Named(id) => self.cx.names[c.owner].get("handleHtml") == Some(&id),
+            // `routes.html(…)->withHeader(…)` may hold a page as well.
+            Hook::Value => true,
+            _ => false,
+        };
+        #[cfg(feature = "host")]
+        if page && self.exported(c.owner, "redraws") {
             let again = self.fixed_hook(c, "redraws", 1)?;
             if self.cx.functions[again - 1].1.result.as_deref() != Some("bool") {
                 return Err(err("KS_SIGNATURE", member, "Expected redraws(self): bool"));
