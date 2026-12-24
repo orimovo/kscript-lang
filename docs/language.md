@@ -1315,6 +1315,7 @@ This prints `{"likes":0,"title":"Pancakes"}`.
 | Left out | Result |
 | --- | --- |
 | A field with a default, in a `struct`, component or model | The default, as the declaring file means it. An optional field (`note?: string = "none"`) takes it too |
+| A field of an item added on its own line: `cards->push({title: "a"})`, `prepend`, `insert`, `replaceAt` | The same, as the list is stored again. With the result used elsewhere, the item is plain data |
 | A required field without one | `KS_FIELD` |
 | A label such as `kind: "cat"` | `KS_FIELD`. It says which struct this is, so write it. In a union it picks the struct whose defaults are used |
 | A `private` or `private set` field with a default | The default in the declaring file, for a literal that is the whole value or a field of one. `KS_FIELD` in another file, a list or a branch: call the constructor |
