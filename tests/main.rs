@@ -28,6 +28,7 @@ mod completion;
 mod component_actions;
 mod component_block;
 mod component_dispatch;
+mod component_looks;
 mod connect;
 mod contract_completion;
 mod contracts;
