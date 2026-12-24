@@ -126,7 +126,7 @@ echo checkout(fake)                           // fake 25
 
 This provider returns the wrong type, so `check` reports `KS_TYPE` at `amount`:
 
-```kscript fragment
+```kscript error
 interface Payments { charge: fn(int): string }
 echo Payments(charge: fn(amount: int) => amount)
 ```
@@ -315,6 +315,7 @@ orm Team { id: orm.Id, name: string }
 orm User { id: orm.Id, email: email(unique), team: Team.Id, password: hidden string }
 
 struct Signup {
+    id: int
     email: email
     team: Team.Id
     password: hidden string with { min: 15 }

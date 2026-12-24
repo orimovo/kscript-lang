@@ -82,7 +82,7 @@ flowchart LR
 
 The checker rejects the first program at the literal. The second passes static analysis and fails during the conversion at runtime. Neither diagnostic needs to print the input.
 
-```kscript fragment
+```kscript error
 let address: email = "bad"
 echo address.domain
 ```

@@ -73,6 +73,8 @@ Closes 06-034 and 06-042 of the [old feature table](../plans/parity/http-web.md)
 | The body is bound after the other parameters | That record has to be known first |
 | The policy of the handler is asked before the questions and again by the function | A caller it refuses must not learn what is taken |
 
+⚠️ Two new examples, in [HTTP](../docs/http.md#ask-the-database-about-a-form) and the [language chapter](../docs/language.md#ask-a-model-about-a-field), are `fragment` until the catalogue has these libraries. Both were compiled by hand against the library branch. Tag the HTTP one `service` when the catalogue moves. Two older fragments became checked `error` examples, so the ceiling of `tests/docs_drift.rs` stays at 43.
+
 | Not built | Why |
 | --- | --- |
 | Asking outside a typed handler, two fields together, a scope such as "in this team", a live "is it free" address | Not part of the design |

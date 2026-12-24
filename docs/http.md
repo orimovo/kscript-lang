@@ -110,7 +110,16 @@ For a redirect to another site, use `routes.external("https://...")`. List that 
 `->asks(budget)` lets the declared type of the body ask a model: is this email free, does this team exist. The client gets those problems together with all others.
 
 ```kscript fragment
+import "kscript/http" as http
+import "kscript/orm" as orm
+import "kscript/routes" as routes
+import "kscript/shared" as shared
+
+orm Team { id: orm.Id, name: string }
+orm User { id: orm.Id, email: email(unique), team: Team.Id }
+
 struct Signup {
+    id: int
     email: email
     team: Team.Id
     ask email free in User.email
@@ -122,9 +131,9 @@ fn budget(request: http.Request): bool {
     return shared.take("asks:{who}", limit: 20, per: 1m).allowed
 }
 
-fn signup(input: Signup): routes.Redirect {
+fn signup(input: Signup): string {
     User->create(input)->orRefuse()
-    return routes.redirect(users)
+    return "Saved {input.email}"
 }
 
 routes {
