@@ -143,12 +143,7 @@ A `kscript/` package never takes that list. What it may do through a reviewed ad
 
 The same list delegates the [clock and named environment variables](security.md#clock-and-environment), as in `"host":["clock","env:API_KEY"]`. Adding a name needs `kscript lock` again. Run with `--read-env API_KEY`.
 
-Import it in `main.kscript`.
-
-```kscript fragment
-import "acme/config" as config
-echo config.greeting()
-```
+In `main.kscript`, write `import "acme/config" as config` and then `echo config.greeting()`.
 
 Place a UTF-8 `welcome.txt` inside a private directory named `messages`. Review the dependency source before generating the lock.
 

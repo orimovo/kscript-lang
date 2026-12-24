@@ -1139,10 +1139,6 @@ fn read(path: &Path, budget: &mut u64) -> Result<String> {
 // Manifest paths always descend. A source can also use ../ up to its
 // own package root. Reject Windows drive prefixes and alternate streams
 // on every host so an accepted import stays portable.
-/// How a packaged app is named and what it may do. `kscript build --app` hands
-/// it to the window program, which knows its settings.
-const PACKAGED: &str = "app";
-
 fn local_path(path: &str) -> bool {
     path.len() <= 1024
         && path.split('/').all(|part| {
@@ -1550,14 +1546,14 @@ impl Package {
                         | "commands"
                         | "http"
                         | "kscript"
-                        | PACKAGED
+                        | "app"
                 )
             })
             || member_count(text) != member_count(&data.to_string())
             || (!cfg!(feature = "host") && fields.contains_key("http"))
             || (expected.is_some()
-                && (fields.contains_key("devDependencies") || fields.contains_key(PACKAGED)))
-            || fields.get(PACKAGED).is_some_and(|app| !app.is_object())
+                && (fields.contains_key("devDependencies") || fields.contains_key("app")))
+            || fields.get("app").is_some_and(|app| !app.is_object())
             || fields.get("capabilities").is_some_and(|v| v != &json!([]))
         {
             return Err(manifest_error());

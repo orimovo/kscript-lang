@@ -727,7 +727,7 @@ fn opened(program: &str, folder: &std::path::Path) -> (Vec<String>, Output) {
 #[test]
 #[cfg(all(feature = "fast-build", not(fast_musl)))]
 fn an_app_speaks_to_the_program_that_opened_it() {
-    let project = Project::new("app", "echo desk.wait([\"open\"])");
+    let project = Project::new("app", "echo desk.wait([\"open\"]).values");
     let service = given();
     assert!(project.cli(&["lock", "main.kscript"]).status.success());
     let out = project.0.join("made");
