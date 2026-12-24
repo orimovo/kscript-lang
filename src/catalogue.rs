@@ -123,7 +123,7 @@ impl Catalogue {
         }
         let bytes = fs::read(&path).map_err(|_| invalid())?;
         let tag = match PUBLISHER {
-            Some(key) => signed_tag(&bytes, &path, key).ok(),
+            Some(key) => Some(signed_tag(&bytes, &path, key)?),
             None => None,
         };
         let data: Value = serde_json::from_slice(&bytes).map_err(|_| invalid())?;

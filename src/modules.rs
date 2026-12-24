@@ -768,7 +768,7 @@ pub(crate) fn regular(path: &Path) -> Result<fs::Metadata> {
     {
         use std::os::windows::fs::MetadataExt;
         if meta.file_attributes() & 0x400 != 0 {
-            return path.metadata().map_err(|_| denied());
+            return Err(denied());
         }
     }
     if meta.is_symlink() || !(meta.is_dir() || meta.is_file()) {
@@ -1321,8 +1321,10 @@ impl Package {
                 if self.dependencies.contains_key(id) {
                     return Err(manifest_error());
                 }
-                if let Some(path) = &dependency.path {
-                    self.dependency_roots.insert(self.root.join(path));
+                if let Some(path) = &dependency.path
+                    && !self.dependency_roots.insert(self.root.join(path))
+                {
+                    return Err(denied());
                 }
                 self.dependencies.insert(id.clone(), dependency);
             }
@@ -1405,7 +1407,9 @@ impl Package {
         if !refresh {
             let pins = self.dependencies.iter();
             let pins = ordered(pins.filter_map(|(id, dep)| Some((id, dep.pin.as_ref()?))));
-            if !pins.is_empty() && data.get("packages").is_none() {
+            if (!pins.is_empty() && data["packages"] != json!(pins))
+                || (pins.is_empty() && data.get("packages").is_some())
+            {
                 return Err(invalid());
             }
         }
@@ -1960,7 +1964,7 @@ impl<'a> Graph<'a> {
                 continue;
             };
             let real = full.canonicalize().map_err(|_| bad("Unreadable folder"))?;
-            if real == root {
+            if !real.starts_with(&root) {
                 return Err(bad("A folder must stay inside the project"));
             }
             let mut files: Vec<String> = vec![];

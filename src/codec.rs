@@ -344,7 +344,8 @@ fn encode(value: &Val, out: &mut String, depth: usize, shown: bool) -> Result<()
             }
             out.push('}');
         }
-        Val::Hidden(v) => encode(v, out, depth + 1, shown)?,
+        Val::Hidden(v) if shown && !value.is_private() => encode(v, out, depth + 1, shown)?,
+        Val::Hidden(_) => return Err("KS_HIDDEN".into()),
         // A function has no data form.
         Val::Function(_) => return Err("KS_TYPE".into()),
         _ => quote(&value.checked_text()?, out),

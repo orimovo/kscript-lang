@@ -8,7 +8,7 @@ use crate::{gc::Shared, values::Val};
 use std::{
     cell::Cell,
     collections::{BTreeMap, VecDeque},
-    hash::{BuildHasher, BuildHasherDefault, DefaultHasher},
+    hash::{BuildHasher, RandomState},
     io::{self, Read, Write},
     net::{IpAddr, TcpListener, TcpStream},
     sync::{
@@ -40,7 +40,7 @@ const MAX_OUT: usize = 2 << 20;
 const MAX_KEPT: usize = 32 << 20;
 // A peer that does not read for this long loses its socket.
 #[cfg(not(test))]
-const SLOW_READER: Duration = Duration::from_secs(36_000);
+const SLOW_READER: Duration = Duration::from_secs(10);
 #[cfg(test)]
 const SLOW_READER: Duration = Duration::from_millis(300);
 // The wait for a peer's close frame after ours.
@@ -54,7 +54,7 @@ const CLOSE_LIMIT: Duration = Duration::from_secs(30);
 const MAX_CONTROL: usize = 125;
 // A frame that starts and does not finish.
 #[cfg(not(test))]
-const STALLED: Duration = Duration::from_secs(36_000);
+const STALLED: Duration = Duration::from_secs(30);
 #[cfg(test)]
 const STALLED: Duration = Duration::from_millis(300);
 // Strict defaults. The operator may change them with `--socket-idle`,
@@ -2404,7 +2404,7 @@ impl Sockets {
             }
         }
         // Unguessable handles: a stale or forged integer reaches nothing.
-        let hasher = BuildHasherDefault::<DefaultHasher>::default();
+        let hasher = RandomState::new();
         let id = loop {
             table.counter += 1;
             let id = hasher.hash_one(table.counter) >> 2;
@@ -2632,6 +2632,9 @@ impl Sockets {
                     return Err(LIMIT);
                 }
                 let time = Duration::from_millis(ms as u64);
+                if time > table.limits.idle {
+                    return Err(LIMIT);
+                }
                 let now = table.now;
                 let sock = table.sockets.get_mut(&id).unwrap();
                 sock.idle = time;

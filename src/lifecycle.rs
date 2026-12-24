@@ -248,9 +248,10 @@ impl Lifecycle {
         if !programs.is_empty() {
             variables = required(&setup["required"])?;
             for (key, value) in setup["variables"].as_object().ok_or_else(invalid)? {
-                if pass.contains(key) {
-                    consumed.insert(key.clone());
+                if !pass.contains(key) {
+                    return Err(grant());
                 }
+                consumed.insert(key.clone());
                 variables.insert(key.clone(), text(value)?.into());
             }
         }
@@ -421,8 +422,10 @@ impl Service {
             }
             args.extend(["--memory".into(), m.into()]);
         }
-        if let Some(flag) = spec.get("readOnly") {
-            flag.as_bool().ok_or_else(invalid)?;
+        if let Some(flag) = spec.get("readOnly")
+            && flag.as_bool().ok_or_else(invalid)?
+        {
+            args.push("--read-only".into())
         }
         // Feed container variables through stdin, keeping them out of argv and
         // the Docker client's environment (including DOCKER_HOST and loader flags).

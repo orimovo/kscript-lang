@@ -662,7 +662,15 @@ pub fn sent(bytes: usize) {
 #[allow(dead_code)] // A program without host calls takes no flags.
 pub fn configure(value: Option<&str>) -> Result<(), &'static str> {
     let budget = match value {
-        Some(text) => size(text).ok_or(SETTING)?,
+        Some(text) => {
+            let budget = size(text).ok_or(SETTING)?;
+            // Above it the system would end the process instead.
+            let most = limit().map(within).or_else(physical);
+            if most.is_some_and(|most| budget > most) {
+                return Err(SETTING);
+            }
+            budget
+        }
         None => available(),
     };
     if budget < MIN {

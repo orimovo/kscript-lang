@@ -14,7 +14,7 @@ trap 'rm -rf "$d"' EXIT
 trap 'exit 1' HUP INT TERM
 cd "$d"
 get() {
-    curl -q -fsSL --max-time 120 --max-filesize "$2" -o "$1" "$3"
+    curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize "$2" -o "$1" "$3"
     [ "$(wc -c < "$1")" -le "$2" ] || fail "Oversized $1"
 }
 get pin 65536 https://raw.githubusercontent.com/orimovo/kscript-lang/main/install.sh

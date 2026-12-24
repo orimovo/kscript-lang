@@ -26,7 +26,7 @@ const MAX_VALUE: usize = 16 * 1024;
 pub(crate) const MAX_NAMES: usize = 16;
 const MAX_EXPANDED: usize = 1 << 20;
 /// Longer than one step can take: each step marks the folder as in use.
-const STALE_SECONDS: u64 = 1_200_000_000;
+const STALE_SECONDS: u64 = 1200;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(crate) enum Kind {

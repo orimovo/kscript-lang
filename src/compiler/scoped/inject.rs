@@ -340,6 +340,13 @@ impl Compiler<'_, '_> {
         first: usize,
     ) -> Result<()> {
         let at = self.at;
+        if !s.loaded {
+            return Err(err(
+                "KS_ROUTE_PARAM",
+                at,
+                "A guard cannot read the request body",
+            ));
+        }
         // A body interface that shares a name with an imported provider's
         // type is almost certainly a missing qualifier, and would let the
         // request choose the identity. Refuse it.
