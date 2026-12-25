@@ -8,25 +8,78 @@ Choose a new directory. The CLI uses the local library catalogue and needs no ne
 
 | Command | What you get |
 | --- | --- |
+| `kscript make app shop --api` | An API that saves notes in a database, with a migration, a policy and tests |
+| `kscript make app shop --fullstack` | The same, and a page with a form |
 | `kscript make app invoice` | A command-line application with a typed user, a greeting and a test |
 | `kscript make app site --web` | An HTTP listener with a page, reusable components and a data file |
-| `kscript make app billing --api` | An invoice API with a health endpoint and request validation |
-| `kscript make app accounts --fullstack` | An invoice service with server-rendered HTML and JSON routes |
 | `kscript make app my-notes --desktop` | A window with a counter and a menu, ready for `kscript build --app` ([windows](desktop.md)). Unreleased: an older catalogue answers `KS_CATALOG` |
 | `kscript make app tracker --issues` | An issue tracker with sign-in, SQL, a job and a component that also updates in place |
 | `kscript make lib acme/pricing pricing` | A library with its own manifest and exported function |
 
-For example, try the full-stack project in a terminal.
+### A site that saves
+
+Unreleased. It needs the next library catalogue.
 
 ```sh
-kscript make app accounts --fullstack
-cd accounts
-kscript check --locked
-kscript test
-kscript serve --port 8080 --locked
+kscript make app shop --fullstack
+cd shop
+kscript test --service local
+kscript serve --service local
 ```
 
-Open [the page](http://127.0.0.1:8080/) or [the invoice API](http://127.0.0.1:8080/api/invoices/1?seats=3). The CLI listens only on the address you granted. Review the generated README for routes and permissions before exposing a service.
+Open <http://127.0.0.1:8000/>. Guests read the notes, and nobody can add one yet. To let them, write `=> true` behind `create` in `policies/note.kscript`, start again and write a note. It is still there after a restart.
+
+| Part | Detail |
+| --- | --- |
+| `--service local` | A [local database](queues.md#the-local-queue) in `.kscript/services`, with the `kscript-services` program beside `kscript` |
+| `kscript serve --service local` | Runs new migrations first and prints their names. If one fails, nothing starts and the message names it. Any other service is never migrated by `serve`: use `kscript db migrate` |
+| `README.md` of the project | The commands and what each file is for |
+| ⚠️ `policies/note.kscript` | Nobody can add, change or delete notes until you write there who may. The tests of the project expect that too |
+
+### Choose the parts
+
+```sh
+kscript make app shop --api --database postgres --cache --port 8123
+kscript make app shop --fullstack --docker --deploy server
+```
+
+With only a directory, a terminal asks for each part. Enter takes the first answer, which is the command-line application. A script, CI and `--defaults` never ask.
+
+| Flag | Without it | What it adds |
+| --- | --- | --- |
+| `--database sqlite` | This one | A model, its migration, a policy and a controller |
+| `--database postgres` | | The same, and `.env` with a new password that only you can read |
+| `--database none` | | One route that needs no database |
+| `--cache` | No cache | `lib/cache.kscript`, a [cache](cache.md) that every process shares |
+| `--port 8123` | 8000 | [`http.port`](settings.md#the-port-of-a-site) in `kscript.json` |
+| `--docker`, `--deploy server` | Neither | The files of [Docker and deployment](#docker-and-deployment) |
+| `--dry-run` | | Shows every file and writes nothing |
+
+- These flags need `--api` or `--fullstack`. A value that does not exist is an error with the list.
+- The directory must be new or empty. If one file cannot be written, none is left. A new directory gets its name when all files are in it, so a command that is killed leaves no half project there.
+- MySQL and MariaDB have no driver yet. `--auth` waits for `kscript make auth`.
+
+### PostgreSQL on your machine
+
+```text
+DATABASE_URL=postgresql://app@127.0.0.1:5432/shop?sslmode=disable
+DATABASE_PASSWORD=...
+```
+
+```sh
+kscript serve --service local \
+  --docker "$(realpath "$(command -v docker)")" --pass-env DATABASE_PASSWORD
+```
+
+This starts [PostgreSQL in Docker](packages.md#databases-and-other-services) with the password in `.env`, runs new migrations and starts the project. With a server of your own, write its address in `.env` and `external: true` in `environments/local.kscript`. `--service local` uses the database that `DATABASE_URL` names, and says so when that changes.
+
+| Refused | Why |
+| --- | --- |
+| A host that is not `127.0.0.1` or `::1` | `serve` changes tables, so it stays on this machine |
+| A `.env` that others can read | Run `chmod 600 .env` |
+| A `.env` that is a link | Nobody notices which file it names |
+| Other words after `?` than `sslmode`, `connect_timeout` and `application_name` | One can name another host, or hold a password that is shown |
+| `.env` on Windows | Give a `kscript-services` of your own with `--service FILE` |
 
 ### The issue tracker
 
@@ -39,7 +92,7 @@ kscript make app tracker --issues
 
 | Step | Behaviour |
 | --- | --- |
-| `--dry-run` | Lists every file and writes nothing. Put it last. Only this starter has it |
+| `--dry-run` | Lists every file and writes nothing |
 | Create | Refuses an existing directory. Contacts no database and enables no deployment |
 | Grants | Names `--service` and `--public`, which the project needs to run. It gives none. It also lists what the generated `kscript.json` allows: packages with `service` or `listen`, and the `http` entries |
 | Next | `kscript check --locked` and `kscript test` work offline. The generated README lists the setup for accounts and the database |
@@ -87,13 +140,189 @@ kscript test
 
 `kscript make window Notes` writes a [window](desktop.md) to run with `kscript windows/notes.kscript`. `kscript make component NoteCard --for window` writes a component that draws itself in one. Both name the packages that the project still needs.
 
-Open `_components/invoice-card.kscript` and import the component in a page as needed. Generators leave permissions and dependencies unchanged. The deployment command discovers generated environment files automatically. Inspect each file before use. The generators produce source code. For example, generating a job creates its data and state transitions. It does not start a background worker. `kscript make schedule` takes no name: it writes the one `schedule.kscript` that [`kscript schedule`](scheduling.md) runs.
+Open `_components/invoice-card.kscript` and import the component in a page as needed. Generators leave permissions and dependencies unchanged, unless you say yes to [libraries that are missing](#missing-libraries). The deployment command discovers generated environment files automatically. Inspect each file before use. The generators produce source code. For example, generating a job creates its data and state transitions. It does not start a background worker. `kscript make schedule` takes no name: it writes the one `schedule.kscript` that [`kscript schedule`](scheduling.md) runs.
 
 The guard checks whether a verified subject owns a record. The middleware turns a policy decision and public failure status into a typed guard. Wire them into the [middleware pipeline](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-middleware) before the controller runs. Scope database writes to the same identity.
 
+## Write the fields in the command
+
+Type the fields after the name, as you would write them in a file. Put quotes around a word with a space, `?`, `(` or `<`.
+
+```sh
+kscript make type Address street:string "city?:string"
+kscript make request NewBook title:string "pages?:int"
+kscript make event BookLent book_id:int
+kscript make error CardRefused reason:string
+kscript make config Shop "perPage:int = 20"
+kscript make enum Size --values small,medium,large
+kscript make module Prices --functions subtotal,total
+```
+
+The first command writes `types/address.kscript`:
+
+```kscript
+export struct Address {
+    street: string
+    city?: string
+}
+```
+
+| Word | Means |
+| --- | --- |
+| `title:string` | A field that must be there |
+| `"pages:int = 1"` | A default |
+| `"city?:string"` | May be left out. A model has no such fields: write `"city:string?"` |
+| `"name:string(unique)"`, `"secret:hidden string"` | As in a [model](language.md#models) |
+| `size:Size` | A type of the project. The command writes its import |
+
+`model`, `type`, `request`, `component`, `view`, `event`, `error` and `config` take fields, at most 64.
+
+| Without | What happens |
+| --- | --- |
+| Fields, at a terminal | The command asks for one field on each line. Enter ends the list |
+| Fields, in a script, in CI or with `--json` | Nothing is asked. You get the sample file |
+| A name, in a script | An error with an example |
+
+The fields of a model become columns, so their names have small letters, digits and `_`, such as `per_page`.
+
+`--dry-run` shows the files and lines and writes nothing. A word that does not fit is named in the error, and then nothing is written either. No command writes over a file.
+
+`kscript make error CardRefused --status 402` writes the [status of the request](errors.md#tell-a-visitor-of-a-site) that ends with this error.
+
+## Make a type from JSON
+
+Another program sends JSON with its own names. Save one answer as a file in the project, such as `data/repo.json`:
+
+```json
+{
+    "name": "kscript",
+    "stargazers_count": 12,
+    "owner": { "login": "kyle", "site_admin": true },
+    "topics": ["language"]
+}
+```
+
+```sh
+kscript make type Repo --sample data/repo.json
+```
+
+This writes `types/repo.kscript`:
+
+```kscript
+export struct RepoOwner {
+    login: string
+    siteAdmin: bool
+}
+
+export json RepoOwnerApi for RepoOwner {
+    siteAdmin: "site_admin"
+}
+
+export struct Repo {
+    name: string
+    stargazersCount: int
+    owner: RepoOwner
+    topics: list<string>
+}
+
+export json RepoApi for Repo {
+    stargazersCount: "stargazers_count"
+    owner: RepoOwnerApi
+}
+```
+
+Read an answer with `text->parseJson(RepoApi)`, or [a request](http.md#json-with-other-names) with `->reads(RepoApi)`.
+
+| In the sample | Becomes |
+| --- | --- |
+| A list at the top | The type of one item. Read it with `parseJson([RepoApi])` |
+| A key that some items do not have | `note?: string` |
+| `null` in some items | `note: string?` |
+| Only `null`, an empty list, or a number here and a text there | `any`, and the command names the place. Write the type yourself |
+| An object with more than 256 keys, one for each customer for example | `map` |
+| Two keys with one name, such as `user_name` and `user-name` | `userName` and `userName2`, and the command says so |
+
+⚠️ The types say only what the sample shows. `12` gives `int`, so use a sample with `12.5` where fractions are possible.
+
+The sample is a file of the project, at most 1 MiB and 32 levels deep. No value of it is written or printed. Its keys are. The command does not use your own [template](#customise-a-template).
+
+## A model with everything around it
+
+Unreleased. It needs the next library catalogue.
+
+```sh
+kscript make model Author name:string
+kscript make model Book title:string "pages:int = 100" "price:float?" author:Author --all
+kscript lock
+kscript lock --env dev
+kscript lock --tests
+kscript test --service local
+```
+
+`kscript-services` is the [program that holds the database](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md). The test makes its own data and throws it away. To see the pages of your own database, run `kscript db migrate`, the seeder and `kscript serve`, each with the same `--service`. The command prints these lines too.
+
+| Flag | File | On its own |
+| --- | --- | --- |
+| | `models/book.kscript` | |
+| `--migration` | `database/migrations/0001_create_tables.kscript` | `kscript db make` |
+| `--policy` | `policies/book.kscript` | `kscript make policy Book --model Book` |
+| `--controller` | `controllers/books.kscript`, `tests/books.test.kscript` and five routes | `kscript make controller Books --model Book` |
+| `--seeder` | `database/seeders/books.kscript` | `kscript make seeder Books --model Book` |
+| `--component` | `_components/book-card.kscript` | `kscript make component BookCard --model Book` |
+| `--all` | All of them | |
+
+`author:Author` names another model of the project. It becomes the column `author_id` and the relation `author`. Write `"author:Author?"` when a book may have none. A list such as `books:list<Book>` is refused, because the other table holds the ID.
+
+| Route | Handler | Answer |
+| --- | --- | --- |
+| `GET /books` | `index` | 20 books a page, with `?page=2` for the next |
+| `GET /books/:book` | `show` | The book, or 404 |
+| `POST /books` | `store` | 201 and the book. 422 names the fields that do not fit |
+| `PUT /books/:book` | `update` | The book. A field that has a default or may be null can be left out and stays as it is |
+| `DELETE /books/:book` | `destroy` | 204, or 409 while another row points to it |
+
+| Safety | Rule |
+| --- | --- |
+| Who may change rows | ⚠️ Nobody, until you write `=> true` or a rule of your own into the policy. The command and the file say so. When a file of the project imports `kscript/auth`, adding, changing and deleting need a signed-in user. Ownership is never checked |
+| What a request may set | ⚠️ Every field of the model that is not `hidden`, also one such as `admin`. They are listed in `BookInput`, in the controller. Take out what only you decide |
+| `hidden` fields | Not taken from a request and not in an answer. One without a default stops the command |
+| The list, `GET /books` | It asks no policy and shows every row |
+| Seeder | Adds one example book, and nothing when the table has rows |
+| Together or not at all | Every file is compiled in a copy of the project first. If one cannot be written, the others are taken back |
+
+### Missing libraries
+
+A project without `kscript/orm` gets nothing written. The command lists the libraries and the rights they need, such as `kscript/orm needs service`. At a terminal it asks, and Enter means no. In a script add `--add`. It then does what [`kscript lib add`](packages.md) does and allows the listed rights in `kscript.json`, no others.
+
+A [lock](packages.md#one-lock-for-a-project) is refreshed when the new files bring no library and no right, and every library is still the one in the lock. Otherwise the command prints the `kscript lock` line for you to run.
+
+## Add a route
+
+```sh
+kscript make route /books/:book/cover --to books.cover
+kscript make route "/loans/:id<int>" --to loans.show
+kscript make route /about --view About --name about
+kscript make route /pens --resource pens
+kscript make route /health --to health.show --api
+```
+
+| Part | Detail |
+| --- | --- |
+| Path | `:book` gives the handler a `Book` when the project has that model, else text. `:id<int>` gives a number |
+| `--to books.cover` | The function `cover` in `controllers/books.kscript`. If it is not there, it is added with the parameters of the path |
+| `--view About` | A view whose parameters all have a default |
+| `--resource pens` | Every standard handler that `controllers/pens.kscript` has |
+| `--method post` | `get` when left out |
+| `--api` | `routes/api.kscript`, below `/api`. Else `routes/web.kscript`. A program that lists one route file uses that one |
+| New route file | Also listed in the `bootstrap` block of the program |
+| Policy | A model with a policy gets `->can(…)` for its route. A policy without that function stops the command, and `--resource` is refused, because it asks no policy |
+| No policy | The command says that anyone can send the request, when it is not a `get` |
+
+The line goes to the end of the `routes` block. Every other byte of the file stays as it was. The command refuses a route that an earlier one would answer, and says which line that is. If the file has no `routes` block or two of them, the error says which line goes where.
+
 ## Generate routes and environments
 
-Use a development build and matching catalogue. New API and full-stack projects include a public [text route](packages.md#text-routes) at `/ping`. The entry receives each request once. It passes the request into the block for `/ping` and uses the existing dispatcher for HTML and JSON.
+Use a development build and matching catalogue. New API and full-stack projects answer `/api/health` with a public [text route](packages.md#text-routes).
 
 In one of these projects, generate a **separate entry** for a public status endpoint.
 
@@ -117,6 +346,45 @@ For a [named environment](packages.md#named-run-environments), add `kscript/run`
 
 Review `environments/staging.kscript` and replace its placeholder image digest before deployment. The generated block registers the name `staging`. Run `kscript deploy --lock` after reviewing the inputs. Refresh any application locks affected by the manifest change.
 
+## Docker and deployment
+
+Unreleased. It needs the next library catalogue.
+
+```sh
+kscript make docker
+kscript make deploy --to server
+```
+
+Each command writes one file in `environments/`, asks before it adds a library, and prints what to fill in and the next commands. A project made with `--docker` or `--deploy` has the same files.
+
+```text
+Created  database/migrate.kscript
+Created  environments/production.kscript
+Next:
+  kscript lock database/migrate.kscript
+  kscript deploy --lock
+  kscript deploy --env production --plan
+```
+
+| Target | What runs | The database |
+| --- | --- | --- |
+| `kscript make docker` | [Compose](https://github.com/orimovo/kscript-libraries/blob/main/providers/kscript-docker/README.md) builds the image on this machine and starts it | SQLite in a volume, or PostgreSQL beside it |
+| `--to server` | Builds and pushes the image, then your [server](https://github.com/orimovo/kscript-libraries/blob/main/providers/kscript-server/README.md) starts it over SSH | SQLite in a volume, or PostgreSQL beside it |
+| `--to fly` | An image that you pushed, on Fly | Not a part of it |
+| `--to kubernetes` | An image that you pushed, in a cluster | Not a part of it |
+| `--to systemd` | A release that lies on your server | Not a part of it |
+
+- Without `--to` a terminal asks, and a script gets `server`.
+- The image holds the program, its migrations and `kscript-services`. The migrations run before the program at each start, and a failed one keeps it from starting.
+- The health check asks `/health` or `/api/health`, when the project has that route.
+- The files hold names of variables, never a value. `make` connects to nothing and deploys nothing.
+- An environments file that exists is never changed.
+- ⚠️ Fill in the two SHA-256 sums that the command names. A build stops at a sum that does not fit.
+- ⚠️ The command names each policy that still lets anyone change the data, and each file in `routes/` with a changing route that asks no policy. It reads the text and tries nothing, so a rule that is wrong in another way is not seen.
+- The first of these commands also writes `environments/local.kscript`, so that `kscript serve` still knows which environment you mean.
+- PostgreSQL beside the application has a password that nobody types. A server makes its own. For Docker on this machine `make docker` writes `.secrets/DATABASE_PASSWORD`, if `.gitignore` names `.secrets/` and only you can open that folder. Otherwise it says what to type.
+- Not written yet: backups, and Caddy as a container. The server file shows the lines for a Caddy of your own.
+
 ## Generate settings
 
 ```sh
@@ -134,6 +402,6 @@ Without `kscript/settings` in the project the file holds a plain interface with 
 
 ## Customise a template
 
-Run `kscript make templates component` to copy the built-in component into `_templates/component.kscript`. Edit it, review the changes and try `kscript make component AccountCard --dry-run`. The three substitutions are `{{Name}}` for `AccountCard`, `{{name}}` for `accountCard` and `{{file}}` for `account-card`. Templates can change source text. The CLI decides the output path and does not execute templates or overwrite files.
+Run `kscript make templates component` to copy the built-in component into `_templates/component.kscript`. Edit it, review the changes and try `kscript make component AccountCard --dry-run`. The substitutions are `{{Name}}` for `AccountCard`, `{{name}}` for `accountCard`, `{{file}}` for `account-card` and `{{fields}}` for the fields that were typed. Templates can change source text. The CLI decides the output path and does not execute templates or overwrite files.
 
 Use `kscript make --list --json` to build an editor picker from the installed CLI. In the IDE extension, **KScript: Make** uses that list and opens the resulting file. See [editor setup](install.md#flowide-desktop).

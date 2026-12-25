@@ -904,7 +904,7 @@ const FMT_LABELS: [&str; 2] = ["dev", "ci"];
 pub(crate) const MAX_BYTES: u64 = 4 * 1024 * 1024;
 
 /// No path resolution, file reads, implicit imports or ambient project.
-#[cfg(any(feature = "mcp", feature = "lsp"))]
+#[cfg(any(feature = "host", feature = "mcp", feature = "lsp"))]
 pub(crate) fn memory(source: &str) -> Result<Module> {
     memory_source(source, false)
 }

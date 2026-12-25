@@ -30,9 +30,9 @@ A way round does not close a row (decided 24 December). When a library cannot do
 | [Documents](documents.md) | 81 | 64 | 14 | 2 | 1 | 0 |
 | [Desktop](desktop.md) | 74 | 0 | 43 | 31 | 0 | 25 |
 | [Tests, debugging and errors](devtools.md) | 150 | 79 | 47 | 23 | 1 | 3 |
-| [Commands and projects](cli-projects.md) | 198 | 96 | 71 | 30 | 1 | 22 |
+| [Commands and projects](cli-projects.md) | 198 | 98 | 71 | 28 | 1 | 18 |
 | [Found at the end](critic.md) | 23 | 10 | 6 | 7 | 0 | 2 |
-| **Total** | **1627** | **941** | **498** | **180** | **8** | **108** |
+| **Total** | **1627** | **943** | **498** | **178** | **8** | **104** |
 
 The rows count what is on `main` of kscript-lang (up to pull request 366) and of kscript-libraries (up to 173). What merged after 0.16.0 needs the next release of the compiler and of the libraries.
 

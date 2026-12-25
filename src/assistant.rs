@@ -54,7 +54,7 @@ impl Server {
         let handler = Handler::compile(catalogue.package("kscript/mcp")?.1, "reply")
             .map_err(|code| failure(&code))?;
         let library = library::Library::new(catalogue);
-        let made = crate::make::run(&[])?;
+        let made = crate::make::run(&[], false)?;
         let context = json!({
             "version": env!("CARGO_PKG_VERSION"),
             "catalog": crate::catalog().to_string(),

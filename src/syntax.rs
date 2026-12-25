@@ -5845,7 +5845,7 @@ pub(crate) fn words(source: &str) -> Vec<(usize, &str, Word)> {
 }
 
 /// An open bracket, or the file itself.
-#[cfg(any(test, feature = "fmt"))]
+#[cfg(any(test, feature = "fmt", feature = "host"))]
 struct Open {
     /// The indentation of what it holds. Its closing bracket has one less.
     indent: usize,
@@ -5857,7 +5857,7 @@ struct Open {
 /// the parser, since '{', '-' and '(' have several grammatical roles. A line
 /// break the author put inside brackets, before `->` or around an operator
 /// stays, and so does one blank line wherever there were some.
-#[cfg(any(test, feature = "fmt"))]
+#[cfg(any(test, feature = "fmt", feature = "host"))]
 #[allow(dead_code)] // Only the formatter binary and parser tests call this.
 pub fn format(source: &str) -> Result<String> {
     let mut parser = Parser::new(source, 0, 0)?;

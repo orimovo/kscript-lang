@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-type Lines = BTreeMap<String, String>;
+pub(crate) type Lines = BTreeMap<String, String>;
 
 /// Profiles of the CLI itself. They stay valid names without a declaration.
 const PROFILES: [&str; 4] = ["prod", "dev", "local", "ci"];
@@ -693,11 +693,11 @@ pub(crate) fn stamp(entry: &Module) -> String {
     super::digest(&text)
 }
 
-type Broken = Vec<(String, usize)>;
+pub(crate) type Broken = Vec<(String, usize)>;
 
 /// Read one `.env` file of the project. `below` holds the names a `${NAME}`
 /// may take from the file this one overlays. The shell is never asked.
-pub(super) fn lines(root: &Path, file: &str, below: &Lines) -> Result<(Lines, Broken)> {
+pub(crate) fn lines(root: &Path, file: &str, below: &Lines) -> Result<(Lines, Broken)> {
     let path = root.join(file);
     if !lock_exists(&path).map_err(|_| unusable(file))? {
         return Ok(Default::default());
@@ -706,7 +706,7 @@ pub(super) fn lines(root: &Path, file: &str, below: &Lines) -> Result<(Lines, Br
     Ok(parse(&text, below))
 }
 
-fn parse(text: &str, below: &Lines) -> (Lines, Broken) {
+pub(crate) fn parse(text: &str, below: &Lines) -> (Lines, Broken) {
     let mut found = Lines::new();
     let mut broken = Broken::new();
     for (index, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {

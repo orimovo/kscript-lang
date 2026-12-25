@@ -1,0 +1,9 @@
+import "kscript/test" as test
+import "../lib/cache.kscript" as cache
+
+fn testRemember() {
+    test.equal(cache.remember("list", fn() => "first"), "first")
+    test.equal(cache.remember("list", fn() => "second"), "first")
+    test.expect(cache.forget("list"))
+    test.equal(cache.remember("list", fn() => "third"), "third")
+}

@@ -1,0 +1,6 @@
+import "kscript/routes" as routes
+import "../controllers/pages.kscript" as pages
+
+routes {
+    get("/", pages.index)->name(home)
+}

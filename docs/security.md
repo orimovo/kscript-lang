@@ -661,7 +661,7 @@ Regression: [`tests/private_fields.rs`](../tests/private_fields.rs) and [`tests/
 
 [`json Name for Type`](language.md#json-mappings) renames keys and chooses what happens to unknown ones. `parseJson(Name)` builds a new map of declared fields and hands it to the struct's ordinary data check, so it adds no way to build a value: a supplied private field is still `KS_PRIVATE`, and failures carry keys, types and codes, never values. Like a typed request body it decodes nested tagged enums. `toJson(Name)` writes declared fields only and leaves `hidden` and `private` ones out; it is refused for a struct whose own `toJson` could leave more out. Regression: [`tests/json_mapping.rs`](../tests/json_mapping.rs).
 
-A path into nested data is fixed when the program is built and has at most 16 steps. All keys are renamed first and the struct is checked once, so nested mappings add no second way in: a private field of a nested struct is refused under its name and under its path. A key that arrives with the mapping's inner separator in it is an unknown key. `->reads(Name)` changes only how the names of a JSON body are read. Regression: [`tests/mapping_paths.rs`](../tests/mapping_paths.rs) and [`tests/body_mapping.rs`](../tests/body_mapping.rs).
+A path into nested data is fixed when the program is built and has at most 16 steps. All keys are renamed first and the struct is checked once, so nested mappings add no second way in: a private field of a nested struct is refused under its name and under its path. A key that arrives with the mapping's inner separator in it is an unknown key. `->reads(Name)` and `->reads([Name])` change only how the names of a JSON body are read. A list body has no `ask` lines, because a check for each item would be one database question for each. `kscript make type --sample` reads one file of the project, follows no link and puts no value of it in its output. Regression: [`tests/mapping_paths.rs`](../tests/mapping_paths.rs), [`tests/body_mapping.rs`](../tests/body_mapping.rs) and [`tests/make_sample.rs`](../tests/make_sample.rs).
 
 `...field` keeps unknown keys inside one `map` field, never beside the declared fields, so none of them can set a field. A declared field's name or key is never kept, and `toJson(Name)` applies the same filter again, so a map filled by code cannot replace or pose as a declared, `hidden` or `private` field. Kept values are unchecked data: check them before use. A `#tag` among them is data like any other and does not make a tagged enum. `strict` failures carry the unknown key itself (cut at 128 characters, 64 entries), never its value, so treat `path` as untrusted text. Both are bounded by the ordinary `parseJson` limits.
 
@@ -1264,19 +1264,35 @@ A handler of a job is the application's code. It runs with the application's rig
 
 ## The local service
 
-`--service local` starts the `kscript-services` beside `kscript`, with settings and a queue in `.kscript/services` of the project.
+`--service local` starts the `kscript-services` beside `kscript`, with settings and data in `.kscript/services` of the project.
 
 | Threat | Guard |
 | --- | --- |
 | Another program in its place | Its SHA-256 must be the one that the installed library release lists. A project, `PATH` and the network are never asked |
 | A project that brings a changed copy | The copy and its settings are written again at each start when they differ |
-| Settings that point elsewhere | They name one file, the queue of this project. There is no database, mail or key in them |
+| Settings that point elsewhere | They name files of this folder, and at most one PostgreSQL database. There is no mail or key in them |
+| A `.env` of somebody else that names your database | Read only when it is yours, has one link and mode 0600. Git and an archive do not keep that mode. It is opened once, so a file that is exchanged after the check is not read. The address must be `127.0.0.1` or `::1`, and only `sslmode`, `connect_timeout` and `application_name` may stand after `?`. The start names the database when it changes |
+| The password in `.env` | It goes into the settings with mode 0600. No error, log, argument or lock holds it |
+| A migration of a project that you just got | Runs only with `--service local`, so only in the data of this project. Any other service needs `kscript db migrate` |
 | A link, a hard link or a folder of somebody else at one of these paths | Refused, also for `.kscript` itself |
 | Another user of the machine | The folder has mode 0700 and its files 0600. On Windows it has the rights of the project folder |
 | A program that changes the service it uses | Refused when a folder of `--edit` contains it |
-| Use on a server | Refused in the environment `prod` or `production` and in `kscript build` |
+| Use on a server | Refused in `prod` and `production`, before a file is made or a migration runs, whether `KSCRIPT_ENV`, `--env`, `.env` or a launch setup chooses it. A launch setup that extends one of them counts too. Refused in `kscript build` |
 
-Tests: [worker.rs](../tests/worker.rs), [local_service.rs](../tests/local_service.rs) and, in kscript-libraries, `worker_command.py`.
+Tests: [worker.rs](../tests/worker.rs), [local_service.rs](../tests/local_service.rs) and, in kscript-libraries, `worker_command.py` and `new_projects.py`.
+
+## New projects and deployment files
+
+| Threat | Guard |
+| --- | --- |
+| A new project that everyone can change | Its policies refuse guests until you open them. `kscript make docker` and `kscript make deploy` name each open policy, and each routes file with a changing route that asks no policy |
+| A password in the repository | `.env` is new, has mode 0600 and is in `.gitignore`. Neither the output nor `--dry-run` shows it |
+| A password in an image | The image has a list of SQLite files at most. The address of PostgreSQL is a file on the server. `.dockerignore` keeps `.env` files, `.secrets`, `.git` and `.kscript` out of the build in every folder, and `kscript/server` also takes them out of what it copies |
+| Another `kscript-services` in the image | It is downloaded from the release that you name, and the build stops when its SHA-256 differs. It runs as user 65532 |
+| A file that is there already | Never changed. All files of one command are written, or none |
+| The password of a database [beside the application](packages.md#databases-and-other-services) | Always a mounted file, never a variable, argument, label, plan line or lock. `kscript run` gives it only with `--pass-env`, in a folder that others cannot open, and removes it at the end. A server makes its own and names it only to the containers that ask |
+| The image of such a service | Pinned by digest. It is fetched only with `--docker`, and the plan shows the command first |
+| Rights | `make` gives a library `listen` or `service` only after a yes, `--add` or for a new project. It connects to nothing |
 
 ## Lines typed in the shell
 

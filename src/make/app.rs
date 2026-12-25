@@ -1,0 +1,530 @@
+//! `kscript make app`: what the project needs, and the files for it. They are
+//! made in a private copy with the commands that a person would type, so a new
+//! project holds what `kscript make` writes. Then they move to their place.
+use super::deploy::TARGETS;
+use super::plan::{Plan, Stage};
+use super::words::{Words, answer, attended, bad_word, refused};
+use super::*;
+use std::borrow::Cow;
+
+const KINDS: [(&str, &str); 5] = [
+    ("app", "a program for the command line"),
+    ("api", "an HTTP API"),
+    ("fullstack", "pages and an API"),
+    ("web", "one page and a data file"),
+    ("desktop", "a program with a window"),
+];
+const DATABASES: [&str; 3] = ["sqlite", "postgres", "none"];
+/// The choices of a project that serves an API.
+const CHOICES: [&str; 6] = [
+    "--database",
+    "--auth",
+    "--cache",
+    "--port",
+    "--docker",
+    "--deploy",
+];
+/// The port that `kscript serve` takes.
+const PORT: u16 = 8000;
+
+macro_rules! project {
+    ($name:literal) => {
+        include_str!(concat!("../starters/project/", $name))
+    };
+}
+
+#[derive(Debug)]
+struct Choices {
+    kind: String,
+    database: String,
+    cache: bool,
+    port: u16,
+    docker: bool,
+    deploy: Option<String>,
+}
+
+/// One of the words, or an error that lists them.
+pub(super) fn one(flag: &str, value: &str, list: &[&str]) -> Result<String> {
+    if list.contains(&value) {
+        return Ok(value.to_owned());
+    }
+    let help = if flag == "--database" && matches!(value, "mysql" | "mariadb") {
+        "There is no driver for MySQL and MariaDB yet. Use sqlite, postgres or none".to_owned()
+    } else {
+        format!("Use one of {}", list.join(", "))
+    };
+    let mut e = bad_word(value, &format!("{flag} does not take this value"), &help);
+    e["values"] = json!(list);
+    Err(e)
+}
+
+fn port(value: &str) -> Result<u16> {
+    let port = value.parse().ok().filter(|port| *port > 0);
+    port.filter(|_| value.bytes().all(|b| b.is_ascii_digit()))
+        .ok_or_else(|| {
+            bad_word(
+                value,
+                "--port does not take this value",
+                "Use a number from 1 to 65535",
+            )
+        })
+}
+
+fn no_sign_in() -> Value {
+    refused(
+        "kscript make auth is not in this release, so --auth cannot make the sign-in pages",
+        "Leave out --auth. The policies of the project say who may change data",
+    )
+}
+
+/// Asks until the answer is one of the list. Enter takes the first one.
+pub(super) fn pick(question: &str, list: &[&str]) -> Result<String> {
+    loop {
+        let typed = answer(&format!("{question} ({}) [{}]: ", list.join(", "), list[0]))?;
+        let Some(typed) = typed else {
+            return Ok(list[0].to_owned());
+        };
+        let typed = typed.to_ascii_lowercase();
+        if list.contains(&typed.as_str()) {
+            return Ok(typed);
+        }
+        println!("Use one of {}", list.join(", "));
+    }
+}
+
+impl Choices {
+    fn from(words: &Words, human: bool) -> Result<Self> {
+        let given: Vec<_> = KINDS[1..]
+            .iter()
+            .map(|(kind, _)| *kind)
+            .chain(["issues"])
+            .filter(|kind| words.has(&format!("--{kind}")))
+            .collect();
+        words.one_of(&["--api", "--fullstack", "--web", "--desktop", "--issues"])?;
+        let mut choices = Self {
+            kind: given.first().unwrap_or(&"app").to_string(),
+            database: DATABASES[0].to_owned(),
+            cache: words.has("--cache"),
+            port: words.value("--port").map(port).transpose()?.unwrap_or(PORT),
+            docker: words.has("--docker"),
+            deploy: None,
+        };
+        if let Some(value) = words.value("--database") {
+            choices.database = one("--database", value, &DATABASES)?;
+        }
+        if let Some(value) = words.value("--deploy") {
+            choices.deploy = Some(one("--deploy", value, &TARGETS)?);
+        }
+        if words.flags.is_empty() && !words.dry && human && attended() {
+            return Self::ask();
+        }
+        let extra = CHOICES.iter().find(|flag| words.has(flag));
+        if let Some(flag) = extra.filter(|_| !choices.serves()) {
+            return Err(bad_word(
+                flag,
+                "Only a project with an API takes this flag",
+                "Add --api or --fullstack",
+            ));
+        }
+        if words.has("--auth") {
+            return Err(no_sign_in());
+        }
+        Ok(choices)
+    }
+
+    /// The questions for a person who typed only a name. Enter to the first
+    /// one makes what a script gets.
+    fn ask() -> Result<Self> {
+        for (kind, what) in KINDS {
+            println!("  {kind:<10} {what}");
+        }
+        let kinds: Vec<_> = KINDS.iter().map(|(kind, _)| *kind).collect();
+        let mut choices = Self {
+            kind: pick("What do you want to make?", &kinds)?,
+            database: DATABASES[0].to_owned(),
+            cache: false,
+            port: PORT,
+            docker: false,
+            deploy: None,
+        };
+        if !choices.serves() {
+            return Ok(choices);
+        }
+        let yes = |question: &str| pick(question, &["no", "yes"]).map(|typed| typed == "yes");
+        choices.database = pick("Database", &DATABASES)?;
+        choices.cache = yes("A cache that every process shares?")?;
+        while let Some(typed) = answer(&format!("Port [{PORT}]: "))? {
+            match port(&typed) {
+                Ok(port) => {
+                    choices.port = port;
+                    break;
+                }
+                Err(e) => println!("{}", terminal::clean(e["help"].as_str().unwrap_or(""))),
+            }
+        }
+        choices.docker = yes("Run it in Docker?")?;
+        let mut targets = vec!["no"];
+        targets.extend(TARGETS);
+        let target = pick("Deploy it to", &targets)?;
+        choices.deploy = (target != "no").then_some(target);
+        Ok(choices)
+    }
+
+    fn serves(&self) -> bool {
+        matches!(self.kind.as_str(), "api" | "fullstack")
+    }
+
+    fn stores(&self) -> bool {
+        self.database != "none"
+    }
+
+    /// The command that starts the project.
+    fn serve(&self) -> String {
+        format!("kscript serve{}", self.service())
+    }
+
+    /// Only a project with a store needs the program that keeps it.
+    fn service(&self) -> &'static str {
+        if self.stores() || self.cache {
+            " --service local"
+        } else {
+            ""
+        }
+    }
+}
+
+/// Starts PostgreSQL and then the project. Docker is given by its real path,
+/// because a link could lead to another program tomorrow.
+const SERVE: &str = "kscript serve --service local --docker \"$(realpath \"$(command -v docker)\")\" --pass-env DATABASE_PASSWORD";
+
+/// The name of the project in a container, a database and a server: its
+/// folder, in the letters that all of them take.
+pub(super) fn slug(root: &Path) -> String {
+    let name = root.file_name().and_then(|n| n.to_str()).unwrap_or("app");
+    let mut slug = String::new();
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    slug.truncate(32);
+    let slug = slug.trim_end_matches('-');
+    if slug.starts_with(|c: char| c.is_ascii_lowercase()) {
+        slug.to_owned()
+    } else {
+        format!("app-{slug}").trim_end_matches('-').to_owned()
+    }
+}
+
+pub(super) fn run(args: &[String], human: bool) -> Result<Value> {
+    let words = Words::parse("app", args)?;
+    let Some(dir) = words.name.clone().filter(|dir| !dir.is_empty()) else {
+        return Err(crate::usage());
+    };
+    if let Some(word) = words.fields.first() {
+        return Err(bad_word(
+            word,
+            "Name one new directory",
+            "Example: kscript make app shop --api",
+        ));
+    }
+    let root = Path::new(&dir);
+    let choices = Choices::from(&words, human)?;
+    if !choices.serves() {
+        return crate::starters::create(&choices.kind, root, words.dry);
+    }
+    modules::directory(root.parent().ok_or_else(crate::usage)?)?;
+    if !crate::starters::free(root) {
+        return Err(crate::starters::occupied());
+    }
+    make(root, &choices, words.dry)
+}
+
+/// Adds files as one step of `kscript make`, with the libraries they import.
+fn add(stage: &Path, files: &[(&str, &str)], main: Option<&str>) -> Result<()> {
+    let mut plan = Plan {
+        together: main.is_some(),
+        ..Plan::default()
+    };
+    for (name, text) in files {
+        plan.new.insert((*name).to_owned(), (*text).to_owned());
+    }
+    if let Some(main) = main {
+        let old = fs::read_to_string(stage.join("main.kscript")).map_err(|_| conflict())?;
+        let texts = (old, main.to_owned());
+        plan.changed.insert("main.kscript".to_owned(), texts);
+    }
+    let words = Words::parse("model", &["--add".to_owned()])?;
+    plan.finish(stage, &words, false).map(|_| ())
+}
+
+fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
+    let stage = Stage::empty()?;
+    let dir = stage.path().to_owned();
+    let called = |args: &[&str]| stage.call(root, args);
+    stage.put(
+        "kscript.json",
+        include_str!("../../examples/starter/kscript.json"),
+    )?;
+    let pages = choices.kind == "fullstack";
+    let old = |file: &str| {
+        let catalogue = crate::catalogue::Catalogue::load()?;
+        Ok::<_, Value>(catalogue.file(file).is_err())
+    };
+    // An older catalogue has no package that asks an application for a page.
+    let no_requests = !choices.stores() && old("kscript-test-app/kscript.json")?;
+    let bootstrap = |web: bool| {
+        let web = if web {
+            "    routes(\"routes/web.kscript\")\n"
+        } else {
+            ""
+        };
+        format!("bootstrap {{\n{web}    routes(\"routes/api.kscript\", prefix: \"/api\")\n}}\n")
+    };
+    let first = bootstrap(false);
+    // Files go in first, because a manifest names no entry that is not there.
+    let begin = |files: &[(&str, &str)]| {
+        add(&dir, files, None)?;
+        let mut manifest: Value =
+            serde_json::from_str(&stage.read("kscript.json")?).map_err(|_| conflict())?;
+        manifest["main"] = json!("main.kscript");
+        if choices.port != PORT {
+            manifest["http"] = json!({"port": choices.port});
+        }
+        let text = serde_json::to_string_pretty(&manifest).map_err(|_| conflict())? + "\n";
+        stage.put("kscript.json", &text)?;
+        called(&["lib", "get"])
+    };
+    if choices.stores() {
+        let files = [
+            ("main.kscript", first.as_str()),
+            ("routes/api.kscript", project!("api_routes.kscript")),
+        ];
+        begin(&files)?;
+        called(&[
+            "make",
+            "model",
+            "Note",
+            "text:string",
+            "--migration",
+            "--policy",
+            "--controller",
+            "--add",
+        ])?;
+    } else {
+        let test = if no_requests {
+            project!("hello-function.test.kscript")
+        } else {
+            project!("hello.test.kscript")
+        };
+        let files = [
+            ("main.kscript", first.as_str()),
+            ("routes/api.kscript", project!("plain_routes.kscript")),
+            ("controllers/hello.kscript", project!("hello.kscript")),
+            ("tests/hello.test.kscript", test),
+        ];
+        begin(&files)?;
+    }
+    let mut files = vec![];
+    if pages && choices.stores() {
+        files.extend([
+            ("routes/web.kscript", project!("web.kscript")),
+            ("controllers/pages.kscript", project!("pages.kscript")),
+            ("views/notes-page.kscript", project!("notes-page.kscript")),
+            ("tests/pages.test.kscript", project!("pages.test.kscript")),
+        ]);
+    } else if pages {
+        files.extend([
+            ("routes/web.kscript", project!("plain_web.kscript")),
+            ("controllers/pages.kscript", project!("plain_pages.kscript")),
+            ("views/hello-page.kscript", project!("hello-page.kscript")),
+        ]);
+        if !no_requests {
+            files.push((
+                "tests/pages.test.kscript",
+                project!("plain_pages.test.kscript"),
+            ));
+        }
+    }
+    if choices.cache {
+        files.extend([
+            ("lib/cache.kscript", project!("cache.kscript")),
+            ("tests/cache.test.kscript", project!("cache.test.kscript")),
+        ]);
+    }
+    if !files.is_empty() {
+        let main = pages.then(|| bootstrap(true));
+        add(&dir, &files, main.as_deref())?;
+    }
+    let docker = choices.docker.then_some("docker").into_iter();
+    let targets: Vec<_> = docker.chain(choices.deploy.as_deref()).collect();
+    let (mut notes, mut later) = (vec![], vec![]);
+    if choices.stores() {
+        notes.push(
+            "Nobody can add, change and delete notes yet. Decide who may in policies/note.kscript"
+                .to_owned(),
+        );
+    }
+    if choices.database == "postgres" {
+        stage.put(".env.example", &values(root, ""))?;
+        let base = slug(root).replace('-', "_");
+        let text = super::deploy::local("main.kscript", choices.port.into(), Some(&base));
+        add(&dir, &[(super::deploy::LOCAL, &text)], None)?;
+    }
+    for target in &targets {
+        let mut plan = super::deploy::plan(&dir, slug(root), target)?;
+        plan.notes.retain(|note| !notes.contains(note));
+        notes.append(&mut plan.notes);
+        later.extend(plan.next.pop());
+        let words = Words::parse("deploy", &["--add".to_owned()])?;
+        plan.finish(&dir, &words, false)?;
+    }
+    let manifest: Value =
+        serde_json::from_str(&stage.read("kscript.json")?).map_err(|_| conflict())?;
+    for (name, text) in crate::agents::starter(&manifest) {
+        stage.put(&name, &text)?;
+    }
+    stage.put(".gitignore", include_str!("../starters/gitignore"))?;
+    stage.put("README.md", &readme(root, choices))?;
+    // A person reviews the project as a whole, so it starts with its locks.
+    for args in [
+        &["lock"][..],
+        &["lock", "--env", "dev"],
+        &["lock", "--tests"],
+    ] {
+        called(args)?;
+    }
+    if !targets.is_empty() && dir.join(super::deploy::MIGRATE).is_file() {
+        called(&["lock", super::deploy::MIGRATE])?;
+    }
+    if !targets.is_empty() || choices.database == "postgres" {
+        called(&["deploy", "--lock"])?;
+    }
+    let mut files = BTreeMap::new();
+    plan::gather(&dir, &dir, &mut files)?;
+    drop(stage);
+    let mut shown: Vec<_> = files
+        .keys()
+        .filter(|f| !f.starts_with("libraries/"))
+        .cloned()
+        .collect();
+    let postgres = choices.database == "postgres";
+    if postgres {
+        if let Some(password) = password() {
+            shown.push(".env".to_owned());
+            files.insert(".env".to_owned(), values(root, &password));
+            notes.push("Wrote a new database password to .env, which Git ignores".to_owned());
+        } else {
+            notes.push("Copy .env.example to .env and write a password in it".to_owned());
+        }
+        shown.sort();
+    }
+    let mut next = vec![
+        format!("cd {}", typed(root)),
+        format!("kscript test{}", choices.service()),
+        if postgres {
+            SERVE.to_owned()
+        } else {
+            choices.serve()
+        },
+    ];
+    next.extend(later);
+    let mut result = json!({
+        "directory":root,"entry":"main.kscript","files":shown,"changed":[],
+        "notes":notes,"next":next,"dryRun":dry
+    });
+    if dry {
+        let texts: BTreeMap<_, _> = files
+            .iter()
+            .filter(|(f, _)| shown.contains(f) && !f.ends_with(".lock") && *f != ".env")
+            .collect();
+        result["preview"] = json!(texts);
+        if postgres
+            && choices.docker
+            && let Some(files) = result["files"].as_array_mut()
+        {
+            files.push(json!(super::deploy::SECRET));
+        }
+        return Ok(result);
+    }
+    let files = files.into_iter().map(|(f, text)| (f, Cow::Owned(text)));
+    crate::starters::place(root, files.collect(), |_| Ok(()))?;
+    if postgres && choices.docker {
+        super::deploy::secret(root, &mut result);
+    }
+    Ok(result)
+}
+
+/// A path as a person types it in a shell, where each other character than
+/// these can have a meaning of its own.
+fn typed(path: &Path) -> String {
+    let text = path.display().to_string();
+    let plain = |c: char| c.is_alphanumeric() || "-_./\\:~+@".contains(c);
+    if text.chars().all(plain) && !text.starts_with('~') {
+        return text;
+    }
+    match cfg!(windows) {
+        true => format!("\"{text}\""),
+        false => format!("'{}'", text.replace('\'', r"'\''")),
+    }
+}
+
+/// The settings of the database, with a password or with none to share.
+fn values(root: &Path, password: &str) -> String {
+    let base = slug(root).replace('-', "_");
+    project!("env")
+        .replace("{{base}}", &base)
+        .replace("{{password}}", password)
+}
+
+/// A new secret from the system, where it can be read as a file.
+pub(super) fn password() -> Option<String> {
+    use std::io::Read;
+    let mut bytes = [0; 24];
+    let mut source = fs::File::open("/dev/urandom").ok()?;
+    source.read_exact(&mut bytes).ok()?;
+    Some(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+fn readme(root: &Path, choices: &Choices) -> String {
+    let name = root.file_name().and_then(|n| n.to_str()).unwrap_or("app");
+    // One line of text, whatever the folder is called.
+    let name = name.replace(|c: char| c.is_control() || "`<>[]#*".contains(c), " ");
+    let name = match name.trim() {
+        "" => "app",
+        name => name,
+    };
+    let site = format!("http://127.0.0.1:{}", choices.port);
+    let mut text = format!("# {name}\n\n");
+    if choices.database == "postgres" {
+        text.push_str(project!("postgres.md"));
+    } else {
+        text.push_str(&format!(
+            "```sh\nkscript test{}\n{}\n```\n\n",
+            choices.service(),
+            choices.serve()
+        ));
+    }
+    if choices.kind == "fullstack" {
+        text.push_str(&format!("Open <{site}/>.\n\n"));
+    }
+    let (body, path) = if choices.stores() {
+        (project!("notes.md"), "notes")
+    } else {
+        (project!("hello.md"), "hello/Joan")
+    };
+    let place = if choices.database == "postgres" {
+        "in the database that `.env` names"
+    } else {
+        "in `.kscript/services`"
+    };
+    let body = body.replace("{{site}}", &site).replace("{{path}}", path);
+    text.push_str(&body.replace("{{where}}", place));
+    if choices.cache {
+        text.push_str(project!("cache.md"));
+    }
+    text.push_str(project!("end.md"));
+    text
+}
