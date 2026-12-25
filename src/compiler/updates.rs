@@ -436,7 +436,6 @@ impl Compiler<'_, '_> {
         &mut self,
         call: &Expr,
         t: &str,
-        owned: bool,
         mark: &Mark,
     ) -> Result<Option<String>> {
         let E::Method(value, name, args, at) = &call.kind else {
@@ -475,14 +474,6 @@ impl Compiler<'_, '_> {
         else {
             return Ok(None);
         };
-        // The type declares this name too, but here the built-in runs.
-        if owned {
-            return Err(err(
-                "KS_METHOD_AMBIGUOUS",
-                self.at,
-                &format!("{name} is both a built-in and a method of this type"),
-            ));
-        }
         // The table names no item type, but these keep the receiver's items.
         let result = match super::receiver(&base) == "list" && result == "list" {
             true => &base,

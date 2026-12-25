@@ -1670,6 +1670,20 @@ echo van->describe()
 echo literal->describe()
 ```
 
+### A type's own method wins
+
+A method of a type runs where a built-in or an imported function has the same name, also when the type comes from another file or a package (unreleased; up to 0.17.0 the built-in ran). `check` never picks the built-in for a value that may be such a type:
+
+| The value | Result |
+| --- | --- |
+| Of the type | Its own method |
+| Written `map`, `list` or another type | That type's built-in |
+| Of the type, from a file that this file does not import | `KS_METHOD`. Import the file |
+| `any`, or of no written type, while this file or one it imports has a type with the method | `KS_METHOD`. Write the type, or `map` for the built-in |
+| `any->toJson()` | Written as data. JSON follows the static type |
+
+Check: `cargo test --locked --test it own_methods::`.
+
 ### Lists and maps that start empty
 
 ```kscript

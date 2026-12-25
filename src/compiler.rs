@@ -33,6 +33,7 @@ mod every;
 pub(crate) use builders::compile_builder;
 mod error_names;
 mod exceptions;
+mod own_methods;
 #[cfg(feature = "host")]
 mod settings;
 #[cfg(all(feature = "host", feature = "ide"))]
@@ -5059,7 +5060,6 @@ impl Compiler<'_, '_> {
                     self.cx.plain_json(id, self.at)?;
                     base = "map".into();
                 }
-                let mut foreign = None;
                 if let Some(id) = rule_id(&t) {
                     if let Some((owner, signature, required)) = self.deferred_signature(&t, name)? {
                         self.check_access(owner, signature, self.at)?;
@@ -5094,19 +5094,19 @@ impl Compiler<'_, '_> {
                         }
                         return Ok(result);
                     }
+                    // A type's own method wins over a built-in and over an
+                    // imported function of the same name.
                     if let Some((owner, method)) = self.cx.method_of(self.module, id, name) {
-                        if owner == self.module {
-                            return self.bind_call(owner, method, args, Some((&t, v)));
-                        }
-                        // A method of an imported type is the type's own
-                        // behaviour, so it follows the type's visibility, but
-                        // the call still needs the callee's host delegations.
-                        // Imported extensions and built-ins keep priority.
+                        // An imported method follows the visibility of its
+                        // type, and still needs the callee's host delegations.
                         #[cfg(feature = "host")]
-                        self.cx.check_grants(self.module, owner, self.at)?;
-                        foreign = Some((owner, method));
+                        if owner != self.module {
+                            self.cx.check_grants(self.module, owner, self.at)?;
+                        }
+                        return self.bind_call(owner, method, args, Some((&t, v)));
                     }
                 }
+                self.unsure_method(&t, &base, name)?;
                 let module = &self.cx.modules[self.module];
                 let candidates = module.imports.iter().filter_map(|(alias, &owner)| {
                     if !module.exposes(alias, name) {
@@ -5161,9 +5161,8 @@ impl Compiler<'_, '_> {
                     }
                     None => {}
                 }
-                let owned = foreign.is_some() && !crate::domain::CODEC.iter().any(|m| m.1 == name);
                 if let Some(mark) = mark
-                    && let Some(kind) = self.builtin_update(e, &t, owned, &mark)?
+                    && let Some(kind) = self.builtin_update(e, &t, &mark)?
                 {
                     return Ok(kind);
                 }
@@ -5172,18 +5171,7 @@ impl Compiler<'_, '_> {
                 {
                     return self.callback_method(&t, name, args);
                 }
-                // JSON and base64url never replace a type's own method: a
-                // `toJson` that leaves a field out must stay the one called.
-                if let Some((owner, method)) = foreign
-                    && (crate::domain::CODEC.iter().any(|m| m.1 == name)
-                        || !crate::domain::methods()
-                            .any(|(recv, n, ..)| accepts_receiver(recv, &base) && n == name))
-                {
-                    return self.bind_call(owner, method, args, Some((&t, v)));
-                }
-                if foreign.is_none()
-                    && let Some(kind) = self.hidden_method(&base, name, args)?
-                {
+                if let Some(kind) = self.hidden_method(&base, name, args)? {
                     return Ok(kind);
                 }
                 if matches!(name.as_str(), "get" | "set")
@@ -5205,9 +5193,7 @@ impl Compiler<'_, '_> {
                         self.literal(&a.value, &format!("#{item}"), false)?;
                     }
                 }
-                if foreign.is_none() {
-                    self.unimported_method(&t, &base, name)?;
-                }
+                self.unimported_method(&t, &base, name)?;
                 let given = self.builtin_args(&base, name, args)?;
                 let arity = given.count;
                 if let Some(kind) = given.kind {
