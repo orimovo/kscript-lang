@@ -1523,7 +1523,10 @@ impl Val {
     }
 
     pub fn method(self, name: &str, args: &[Self]) -> ValueResult {
-        room::work(args.iter().map(room::heft).sum::<usize>() + room::heft(&self))?;
+        room::work(
+            args.iter()
+                .fold(room::heft(&self), |n, v| n + room::heft(v)),
+        )?;
         let exposed = match &self {
             Hidden(_) => true,
             // Finding, grouping and removing elements compare them.

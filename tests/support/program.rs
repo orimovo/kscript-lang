@@ -117,6 +117,7 @@ pub fn rejects(source: &str, code: &str, offending: &str) {
 /// say what it prints.
 pub fn documented(chapter: &str, heading: &str) {
     let text = fs::read_to_string(format!("docs/{chapter}")).unwrap();
+    let text = text.replace("\r\n", "\n");
     let (_, text) = text.split_once(&format!("\n{heading}\n")).unwrap();
     let (_, text) = text.split_once("```kscript\n").unwrap();
     let (source, _) = text.split_once("\n```").unwrap();

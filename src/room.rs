@@ -59,7 +59,17 @@ pub fn request() -> bool {
 
 /// Refuses `bytes` that the budget does not have. Outside a run, where nothing
 /// counts, a value keeps to a few MiB.
+#[inline]
 pub fn room(bytes: usize) -> Result<(), &'static str> {
+    // The check after each operation sees what is small.
+    if bytes <= 1 << 16 {
+        return Ok(());
+    }
+    much(bytes)
+}
+
+#[inline(never)]
+fn much(bytes: usize) -> Result<(), &'static str> {
     // The value itself and the copy that it is made from.
     if bytes > 2 * MOST || bytes > 4 * MAX_BYTES && !memory::entered() {
         return Err(LIMIT);
@@ -160,10 +170,19 @@ pub fn edge(value: &Val) -> Result<(), String> {
 }
 
 /// How much there is to read in a value, near enough.
+#[inline]
 pub fn heft(value: &Val) -> usize {
     match value {
         // Reading it as a `str` checks each byte.
         Val::Str(text) => text.as_bytes().len(),
+        Val::Int(_) | Val::Float(_) | Val::Bool(_) | Val::Null => 0,
+        _ => whole(value),
+    }
+}
+
+#[inline(never)]
+fn whole(value: &Val) -> usize {
+    match value {
         Val::Bytes(bytes) => bytes.len(),
         Val::List(list) => list.measured().0.max(list.len()),
         Val::Map(map) => map.measured().0.max(map.len()),

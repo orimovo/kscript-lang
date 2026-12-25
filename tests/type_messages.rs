@@ -165,6 +165,11 @@ fn a_type_takes_only_functions_that_look_at_the_value() {
             "KS_CYCLE",
         ),
     ] {
+        // A command without a host has no clock and no ids at all.
+        let hosted = ["uuid.v7()", "datetime.now()"];
+        if !cfg!(feature = "host") && hosted.iter().any(|call| function.contains(call)) {
+            continue;
+        }
         let name = line.split(' ').next_back().unwrap();
         rejects(&typed(function, line), code, name);
     }

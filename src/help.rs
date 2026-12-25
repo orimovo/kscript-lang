@@ -96,7 +96,8 @@ pub(crate) fn topic(name: &str) -> Result<&'static str> {
         #[cfg(not(feature = "host"))]
         "run" => concat!(
             run_usage!(),
-            "  --memory SIZE        Stay inside this much memory, such as 64MB or 2GB\n\n",
+            "  --memory SIZE        Stay inside this much memory, such as 64MB or 2GB\n",
+            "  --steps N            Stop after N steps. Without this there is no limit\n\n",
             "Example\n  kscript run main.kscript --gc-stats"
         ),
         #[cfg(feature = "host")]
