@@ -35,6 +35,10 @@ jobs:
           sed -i "s/'new', '--web', 'app'/'make', 'app', 'app', '--web'/" bench.py
           # Keep only the files that exist: the fingerprints do not matter here.
           sed -i "s/for p in files}/for p in files if Path(p).is_file()}/" load.py
+          room() { echo "ROOM $1: connections $(cat /proc/sys/net/netfilter/nf_conntrack_count) of $(cat /proc/sys/net/netfilter/nf_conntrack_max), $(ss -s | sed -n 's/^TCP: *//p')"; sudo dmesg 2>/dev/null | grep -c "table full" || true; }
+          room before
+          sudo sysctl -w net.netfilter.nf_conntrack_max=1048576 net.netfilter.nf_conntrack_tcp_timeout_time_wait=5 || true
+          trap 'room end' EXIT
           python3 -B bench.py --build
           python3 -B - <<'P'
           b = open("bench.py").read(); line = "    'PHP': ['php', '-n', '-S', '{}', 'health.php'],\n"
