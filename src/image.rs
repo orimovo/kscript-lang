@@ -38,29 +38,41 @@ pub struct Image {
     pub bytes: Vec<u8>,
 }
 
-struct Encoder(Vec<u8>);
+/// Words, and apart from them all text in one piece.
+#[derive(Default)]
+struct Encoder {
+    words: Vec<u8>,
+    text: String,
+}
 impl Encoder {
+    fn word(&mut self, n: u32) -> Option<()> {
+        self.words.extend_from_slice(&n.to_le_bytes());
+        (self.words.len() + self.text.len() < LIMIT).then_some(())
+    }
     fn usize(&mut self, n: usize) -> Option<()> {
-        self.0
-            .extend_from_slice(&u32::try_from(n).ok()?.to_le_bytes());
+        self.word(u32::try_from(n).ok()?)
+    }
+    /// In the instruction just written, above its number.
+    fn at(&mut self, n: usize) -> Option<()> {
+        let index = u32::try_from(n).ok().filter(|n| n >> 24 == 0)?;
+        let start = self.words.len() - 3;
+        self.words[start..].copy_from_slice(&index.to_le_bytes()[..3]);
         Some(())
     }
     fn i64(&mut self, n: i64) -> Option<()> {
-        self.0.extend_from_slice(&n.to_le_bytes());
+        self.words.extend_from_slice(&n.to_le_bytes());
         Some(())
     }
     fn f64(&mut self, n: f64) -> Option<()> {
-        self.0.extend_from_slice(&n.to_le_bytes());
+        self.words.extend_from_slice(&n.to_le_bytes());
         Some(())
     }
     fn bool(&mut self, b: bool) -> Option<()> {
-        self.0.push(b.into());
-        Some(())
+        self.word(b.into())
     }
     fn text(&mut self, s: &str) -> Option<()> {
-        self.usize(s.len())?;
-        self.0.extend_from_slice(s.as_bytes());
-        (self.0.len() <= LIMIT).then_some(())
+        self.text.push_str(s);
+        self.usize(s.len())
     }
     fn program(mut self, program: &Program) -> Option<Vec<u8>> {
         macro_rules! write_ops {
@@ -68,18 +80,18 @@ impl Encoder {
                 fn put(e:&mut Encoder, op:Op) -> Option<()> {
                     match op {
                         $(Op::$op $(($($arg),+))? => {
-                            e.0.push($tag);
+                            e.word($tag)?;
                             $($(e.$kind($arg)?;)+)?
                         })*
                         #[cfg(feature="host")]
-                        Op::Host(k) => {e.0.push(40);e.usize(k)?;},
+                        Op::Host(k) => {e.word(40)?;e.at(k)?;},
                         // Only `run` arms a program, and it writes no image.
                         #[cfg(feature="parallel-exec")]
                         Op::Fork(_) => return None,
                         // A built program tells its code and place only.
                         Op::Compare(k) => return put(e, Op::Binary(k)),
                     }
-                    (e.0.len() <= LIMIT).then_some(())
+                    Some(())
                 }
             }
         }
@@ -97,6 +109,7 @@ impl Encoder {
             self.text(s)?;
         }
         self.usize(program.slots.len())?;
+        self.usize(program.slots.iter().map(Vec::len).sum())?;
         for layout in &program.slots {
             self.usize(layout.len())?;
             for &i in layout {
@@ -144,55 +157,51 @@ impl Encoder {
                 self.text(term)?;
             }
         }
-        (self.0.len() <= LIMIT).then_some(self.0)
+        self.image()
+    }
+    fn image(self) -> Option<Vec<u8>> {
+        let mut image = u32::try_from(self.text.len()).ok()?.to_le_bytes().to_vec();
+        image.extend_from_slice(self.text.as_bytes());
+        image.extend_from_slice(&self.words);
+        (image.len() <= LIMIT).then_some(image)
     }
 }
 
 pub fn emit(program: &Program) -> crate::Result<Image> {
     let scalar = scalar_output(program);
-    let mut encoder = Encoder(Vec::new());
-    let bytes = if scalar {
+    let mut encoder = Encoder::default();
+    if scalar {
         // Keep literal-only executables independent of the VM decoder. Use
         // the same scalar representation as other programs, without indices.
-        for pair in program.bodies[0].ops.chunks_exact(2) {
+        let all = program.bodies[0].ops.chunks_exact(2).try_for_each(|pair| {
             use Op::*;
             match pair[0] {
-                Int(n) => {
-                    encoder.0.push(0);
-                    encoder.i64(n);
-                }
-                Float(n) => {
-                    encoder.0.push(1);
-                    encoder.f64(n);
-                }
-                Bool(b) => {
-                    encoder.0.push(2);
-                    encoder.bool(b);
-                }
-                Null => encoder.0.push(3),
-                String(k) | Handle(k) => {
-                    encoder
-                        .0
-                        .push(if matches!(pair[0], String(_)) { 4 } else { 5 });
-                    if encoder.text(&program.strings[k]).is_none() {
-                        break;
-                    }
-                }
+                Int(n) => encoder.word(0).and_then(|()| encoder.i64(n)),
+                Float(n) => encoder.word(1).and_then(|()| encoder.f64(n)),
+                Bool(b) => encoder.word(2).and_then(|()| encoder.bool(b)),
+                Null => encoder.word(3),
+                String(k) => encoder
+                    .word(4)
+                    .and_then(|()| encoder.text(&program.strings[k])),
+                Handle(k) => encoder
+                    .word(5)
+                    .and_then(|()| encoder.text(&program.strings[k])),
                 _ => unreachable!(),
             }
-        }
-        if encoder.0.len() <= crate::image_codec::INLINE {
+        });
+        if let Some(bytes) = all.and_then(|()| encoder.image())
+            && bytes.len() <= crate::image_codec::INLINE
+        {
             return Ok(Image {
                 kind: Kind::Scalar,
-                bytes: encoder.0,
+                bytes,
             });
         }
-        Encoder(Vec::new()).program(program)
-    } else {
-        encoder.program(program)
-    };
-    let bytes =
-        bytes.ok_or_else(|| crate::diagnostic("KS_NATIVE_LIMIT", "Generated program too large"))?;
+        encoder = Encoder::default();
+    }
+    let bytes = encoder
+        .program(program)
+        .ok_or_else(|| crate::diagnostic("KS_NATIVE_LIMIT", "Generated program too large"))?;
     let kind = Kind::Pure;
     #[cfg(feature = "host")]
     let kind = if program
