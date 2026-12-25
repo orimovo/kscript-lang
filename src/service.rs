@@ -487,8 +487,8 @@ fn reads(fields: &[Val]) -> bool {
         _ => "",
     };
     match text(0) {
-        "sql.query" => true,
-        "http.request" | "http.requestBytes" => matches!(text(1), "GET" | "HEAD"),
+        "sql.query" | "http.wait" => true,
+        "http.request" | "http.requestBytes" | "http.start" => matches!(text(1), "GET" | "HEAD"),
         _ => false,
     }
 }
@@ -789,6 +789,8 @@ mod tests {
             &["http.request", "GET", "https://a.test"],
             &["http.request", "HEAD", "https://a.test"],
             &["http.requestBytes", "GET", "https://a.test"],
+            &["http.start", "GET", "https://a.test"],
+            &["http.wait", "x", "0"],
         ] {
             assert!(reads(&fields(read)), "{read:?}");
         }
@@ -811,6 +813,7 @@ mod tests {
             &["http.request", "OPTIONS"],
             &["http.jsonString"],
             &["http.requestBytes", "POST"],
+            &["http.start", "POST"],
             &["http.download", "GET"],
             &["stream", "1", "9", "http.download"],
             &["auth.user"],

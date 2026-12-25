@@ -61,9 +61,12 @@ def project(catalog, folder):
     """The application with its libraries copied from the catalogue."""
     shutil.copytree(APP, folder)
     files = json.loads(Path(catalog).read_text(encoding="utf-8"))["files"]
-    dependencies = {}
-    for name in LIBRARIES:
+    dependencies, waiting = {}, list(LIBRARIES)
+    for name in waiting:
         package = "kscript-" + name
+        # Some releases of a library need one more.
+        needed = json.loads(files[package + "/kscript.json"])["dependencies"]
+        waiting += [other for other in (key.partition("/")[2] for key in needed) if other not in waiting]
         for key in [k for k in files if k.startswith(package + "/")]:
             target = folder / key
             target.parent.mkdir(parents=True, exist_ok=True)

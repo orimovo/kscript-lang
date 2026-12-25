@@ -764,6 +764,56 @@ fn only_routes_sends_a_live_page_or_its_script() {
     }
 }
 
+/// Any library can bring a package called `kscript/routes`. Only the one that
+/// the application itself names has the rights of that name.
+#[test]
+fn a_routes_package_that_a_library_brings_sends_and_steers_nothing() {
+    let p = Project::new("brought");
+    let http = "export fn respondLive(body: string): string => body\nexport fn respondScript(body: string): string => body\n";
+    let bodies = [
+        "import \"kscript/http\" as http\nexport fn page(): string => http.respondLive(\"x\")\n",
+        "import \"kscript/http\" as http\nexport fn page(): string => http.respondScript(\"x\")\n",
+        "import \"kscript/component\" as component\nexport fn page() { component.send(\"done\", {}, {}, {}) }\n",
+    ];
+    let pages = "import \"kscript/routes\" as routes\nexport fn page() { let _ = routes.page() }\n";
+    let shared = json!({"kscript/http": {"shared": true}, "kscript/component": {"shared": true}});
+    for (name, folder, source, dependencies) in [
+        ("kscript/http", "http", http, json!({})),
+        ("kscript/routes", "pages/routes", bodies[0], shared),
+        (
+            "acme/pages",
+            "pages",
+            pages,
+            json!({"kscript/routes": {"path": "routes"}}),
+        ),
+    ] {
+        fs::create_dir_all(p.0.join(folder).join("src")).unwrap();
+        let manifest = json!({"schemaVersion": 1, "name": name, "kind": "library", "version": "0.1.0",
+            "exports": {".": "src/index.kscript"}, "dependencies": dependencies, "capabilities": []});
+        p.put(&format!("{folder}/kscript.json"), &manifest.to_string());
+        p.put(&format!("{folder}/src/index.kscript"), source);
+    }
+    let project = |routes: bool| {
+        let mut dependencies = json!({"kscript/component": {"path": "component"}, "kscript/view": {"path": "view"},
+            "kscript/http": {"path": "http"}, "acme/pages": {"path": "pages"}});
+        if routes {
+            dependencies["kscript/routes"] = json!({"path": "pages/routes"});
+        }
+        let manifest =
+            json!({"schemaVersion": 1, "main": "main.kscript", "dependencies": dependencies});
+        p.put("kscript.json", &manifest.to_string());
+    };
+    let used = "import \"acme/pages\" as pages\npages.page()\n";
+    for body in bodies {
+        p.put("pages/routes/src/index.kscript", body);
+        project(false);
+        assert_eq!(p.refused(used).0, "KS_GRANT", "{body}");
+        // The application names that very folder.
+        project(true);
+        p.both(used);
+    }
+}
+
 #[test]
 fn only_the_component_package_signs_and_keeps_notes() {
     let p = Project::new("host");

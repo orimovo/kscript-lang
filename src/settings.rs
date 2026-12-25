@@ -21,26 +21,37 @@ type Lines = BTreeMap<String, String>;
 /// A value as text, and where it came from.
 type Given = Option<(String, String)>;
 
+/// What the running program has, and what a changed one tries beside it.
+const SIDES: usize = if cfg!(feature = "ide") { 2 } else { 1 };
+type Sides<T> = [Mutex<T>; SIDES];
+type Files = Vec<(String, Lines)>;
+
 /// The `.env` files the CLI read, nearest first. A built program has none.
-static FILES: Mutex<Vec<(String, Lines)>> = Mutex::new(Vec::new());
+static FILES: Sides<Files> = [const { Mutex::new(Vec::new()) }; SIDES];
 /// What each name gave when it was first read. A thread that helps has no
 /// rights of its own, and one program sees one value.
-static FOUND: Mutex<BTreeMap<String, Given>> = Mutex::new(BTreeMap::new());
+static FOUND: Sides<BTreeMap<String, Given>> = [const { Mutex::new(BTreeMap::new()) }; SIDES];
 /// Counts the programs this process ran, so no thread keeps an older value.
 static TURN: AtomicUsize = AtomicUsize::new(0);
 static TESTING: AtomicBool = AtomicBool::new(false);
 /// What is wrong with the settings of a program that starts: each message, and
 /// the names of each problem.
-static FAILED: Mutex<Vec<(String, Vec<Lines>)>> = Mutex::new(Vec::new());
+static FAILED: Sides<Vec<(String, Vec<Lines>)>> = [const { Mutex::new(Vec::new()) }; SIDES];
 /// The CLI reports a failure itself. A built program has only its error output.
 static TOLD: AtomicBool = AtomicBool::new(true);
 
 thread_local! {
     static KEPT: RefCell<(usize, BTreeMap<String, Val>)> = const { RefCell::new((0, BTreeMap::new())) };
+    #[cfg(feature = "ide")]
+    static SIDE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn own<T>(lock: &'static Mutex<T>) -> MutexGuard<'static, T> {
-    lock.lock().unwrap_or_else(PoisonError::into_inner)
+fn own<T>(sides: &'static Sides<T>) -> MutexGuard<'static, T> {
+    #[cfg(feature = "ide")]
+    let side = SIDE.get();
+    #[cfg(not(feature = "ide"))]
+    let side = 0;
+    sides[side].lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Forget every value, before another program or test case runs here.
@@ -60,19 +71,34 @@ pub fn files(files: Vec<(String, Lines)>) {
     }
 }
 
-/// What a site read, to go on with it when a change is refused.
-#[allow(dead_code)]
-pub struct Held(Vec<(String, Lines)>, BTreeMap<String, Given>);
+/// What a program read, to go on with it when a changed one does not start.
+#[cfg(feature = "ide")]
+#[derive(Clone, Default)]
+pub struct Held(Files, BTreeMap<String, Given>);
 
-#[allow(dead_code)]
+/// From here on this thread tries other values, which the program that runs
+/// never sees.
+#[cfg(feature = "ide")]
+pub fn aside() {
+    SIDE.set(1);
+}
+
+/// What this thread read.
+#[cfg(feature = "ide")]
 pub fn hold() -> Held {
     Held(own(&FILES).clone(), own(&FOUND).clone())
 }
 
-#[allow(dead_code)]
-pub fn restore(held: Held) {
-    files(held.0);
+/// Gives the program that runs these values, and returns those it had.
+#[cfg(feature = "ide")]
+pub fn restore(held: Held) -> Held {
+    let side = SIDE.replace(0);
+    let old = hold();
+    *own(&FILES) = held.0;
+    clear();
     *own(&FOUND) = held.1;
+    SIDE.set(side);
+    old
 }
 
 /// The failures that ended a start.

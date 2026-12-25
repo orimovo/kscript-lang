@@ -181,3 +181,48 @@ pub(super) fn link(graph: &mut [Module]) -> Result<()> {
     }
     Ok(())
 }
+
+/// The functions and the type with which a program sends the files of the
+/// `--public` folder by a route of its own.
+#[cfg(feature = "host")]
+pub(crate) const FILES: [&str; 3] = ["files", "Files", "handleFiles"];
+
+/// Whether a file beside the module `routes`, which is `kscript/routes`, lists
+/// one of [`FILES`] at its import or writes `Files` as a type, used or not.
+/// Calls are looked for in the finished program.
+#[cfg(feature = "host")]
+pub(crate) fn names_files(graph: &[Module], routes: usize) -> bool {
+    // Each alias, from every file: the routes of a file that `bootstrap` lists
+    // are compiled with its own names, but written into the entry.
+    let imports = graph.iter().flat_map(|module| &module.imports);
+    let aliases: Vec<&str> = imports
+        .filter(|(_, target)| **target == routes)
+        .map(|(alias, _)| alias.as_str())
+        .collect();
+    let typed = |ty: &str| {
+        ty.match_indices(".Files")
+            .any(|(at, _)| aliases.iter().any(|alias| ty[..at].ends_with(alias)))
+    };
+    let others = graph.iter().enumerate().filter(|(id, _)| *id != routes);
+    others.into_iter().any(|(_, module)| {
+        let mut named = false;
+        visit(&module.stmts, &mut |item| {
+            named |= match item {
+                Item::Function(f) => {
+                    f.params.iter().any(|p| typed(&p.ty)) || f.result.as_deref().is_some_and(typed)
+                }
+                Item::Stmt(Stmt { kind, .. }) => match kind {
+                    S::Import { alias, names, .. } => {
+                        module.imports.get(alias) == Some(&routes)
+                            && names.iter().any(|n| FILES.contains(&n.0.as_str()))
+                    }
+                    S::Type(d) => typed(&d.base) || d.members.iter().any(|m| typed(&m.1)),
+                    S::Bind { ty, .. } => ty.as_deref().is_some_and(typed),
+                    _ => false,
+                },
+                _ => false,
+            };
+        });
+        named
+    })
+}
