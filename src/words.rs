@@ -24,7 +24,7 @@ pub const TRACE: &str = "trace";
 /// Options of KScript itself, the first with a value. They mean the same in
 /// every profile and wherever they stand, so no parameter can have their name.
 const TAKES: &str = "read write edit exec read-env service connect listen listen-public workers deadline steps memory env port public socket-idle socket-head socket-per-ip trust-proxy pass-env step-exec docker timeout-ms";
-const PLAIN: &str = "serve dev gc-stats audit locked json list plan help version";
+const PLAIN: &str = "serve dev no-reload gc-stats audit locked json list plan help version";
 
 const MOST: usize = 10_000;
 const CALLS: usize = 16;

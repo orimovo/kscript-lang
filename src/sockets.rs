@@ -128,6 +128,8 @@ const ABNORMAL: u16 = 1006;
 const BAD_DATA: u16 = 1007;
 const POLICY: u16 = 1008;
 const TOO_BIG: u16 = 1009;
+#[cfg(feature = "ide")]
+const RESTART: u16 = 1012;
 const LATER: u16 = 1013;
 
 /// Time since the host started, from a clock that never goes backwards. Every
@@ -529,10 +531,16 @@ impl Reply {
 pub enum Next {
     Socket(u64, Val),
     Http(Ready),
+    /// Another program answers from now on.
+    #[cfg(feature = "ide")]
+    Turned,
 }
 
 #[derive(Default)]
 struct Table {
+    /// No worker takes anything while another program takes over.
+    #[cfg(feature = "ide")]
+    paused: bool,
     sockets: BTreeMap<u64, Sock>,
     names: BTreeMap<String, u64>,
     counter: u64,
@@ -1913,7 +1921,7 @@ impl Table {
 // Standard base64, for the handshake only.
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-fn base64(bytes: &[u8]) -> String {
+pub(crate) fn base64(bytes: &[u8]) -> String {
     let mut out = String::new();
     for chunk in bytes.chunks(3) {
         let n = chunk
@@ -2194,6 +2202,13 @@ impl Sockets {
             table = self.lock();
         }
         loop {
+            #[cfg(feature = "ide")]
+            if table.paused {
+                table = self.rest(table, Duration::from_millis(20));
+                continue;
+            } else if crate::reload::turned() {
+                return Some(Next::Turned);
+            }
             table.turn = !table.turn;
             // Short of memory it waits for others to end, but not longer than
             // `time`: sockets free memory only when somebody takes their
@@ -2226,13 +2241,37 @@ impl Sockets {
             if short {
                 left = left.min(Duration::from_millis(20));
             }
-            table = self
-                .0
-                .ready
-                .wait_timeout(table, left)
-                .unwrap_or_else(|e| e.into_inner())
-                .0;
+            table = self.rest(table, left);
         }
+    }
+
+    /// Waits for work, at most this long.
+    fn rest<'a>(&self, table: MutexGuard<'a, Table>, time: Duration) -> MutexGuard<'a, Table> {
+        let woken = self.0.ready.wait_timeout(table, time);
+        woken.unwrap_or_else(|e| e.into_inner()).0
+    }
+
+    /// Does this while no worker has a request. One that takes longer than a
+    /// request may is not waited for. Open sockets belong to the program that
+    /// opened them, so their pages connect again.
+    #[cfg(feature = "ide")]
+    pub fn between(&self, act: impl FnOnce()) {
+        let until = Instant::now() + Duration::from_secs(6);
+        let mut table = self.lock();
+        table.paused = true;
+        while table.load.active > 0 && Instant::now() < until {
+            table = self.rest(table, Duration::from_millis(5));
+        }
+        act();
+        table.refresh();
+        let open: Vec<u64> = table.sockets.keys().copied().collect();
+        for id in open {
+            table.begin_close(id, RESTART, false);
+        }
+        table.paused = false;
+        drop(table);
+        self.0.ready.notify_all();
+        self.0.wake.notify_all();
     }
 
     /// Hands the listener to the host, which then accepts connections and reads

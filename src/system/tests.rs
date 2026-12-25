@@ -384,7 +384,7 @@ fn a_reply_after_the_deadline_is_not_begun() {
     assert_eq!(invoke("hostSend", &["late"]), Err("KS_TIMEOUT".into()));
     // Its worker still has the connection, to say so.
     let connection = HOST.with_borrow_mut(|h| h.stream.take()).unwrap();
-    failed(&connection.socket, false);
+    failed(&connection.socket, false, "");
     let mut reply = Vec::new();
     client.read_to_end(&mut reply).unwrap();
     assert!(reply.starts_with(b"HTTP/1.1 500"));

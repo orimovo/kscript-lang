@@ -26,6 +26,26 @@ routes {
 
 Open `http://127.0.0.1:8000/ping`. Use `--port 0` for any free port, or write [`"http": {"port": 8080}`](settings.md#the-port-of-a-site) in `kscript.json`. `GET` also answers `HEAD`.
 
+### Save, and the page follows
+
+`kscript serve` takes over what you save. The page in your browser reloads by itself.
+
+```text
+Serving http://127.0.0.1:8000/
+Reloads on a save
+Reloaded routes/books.kscript in 84 ms
+```
+
+| You save | What happens |
+| --- | --- |
+| Source, `kscript.json` or `.env` | The next request gets the new version. One that runs now ends with the old one |
+| A mistake | The version before it still answers. The terminal and a bar in the page name the file and line |
+| A setting that is missing or wrong | The same |
+| A file of the `--public` folder | The page reloads |
+| Another port, package or right | `KS_RESTART`: stop the command and start it again |
+
+A new version starts without the values that [add-ons](language.md#add-ons) kept, and open WebSockets close with 1012 so that their pages connect again. `--no-reload` or `--locked` keeps the version that started. So do production, `--listen-public` and every built program. Without a terminal, pass `--dev`. All rules: [security](security.md#serving-http).
+
 ## Methods, paths and inputs
 
 ```kscript service
@@ -162,6 +182,24 @@ kscript serve main.kscript --write photos --read photos --locked
 
 A form over 1 MiB waits below `--write` and not in memory. The guards of the route, the other parameters of the handler and its own `->can` come before it is read. All rules are in the [reference](https://kscript.orimovo.co.uk/docs/lib/routes/) and the [security guide](security.md#files-from-outside).
 
+### Files of your site
+
+```sh
+kscript serve --public public
+```
+
+`public/css/site.css` is now `/css/site.css`, with no route. Write `/css/site.css` in the page.
+
+| | |
+| --- | --- |
+| Names | As they are on the disk, such as `Über uns.pdf` or `Logo@2x.png`. One that starts with a dot is never sent |
+| A route with the same path | The route answers |
+| Again | The browser asks with `ETag` and gets 304 while nothing changed |
+| Parts | `Range` works, so a player can jump in a film. Up to 16 MiB with a digest, larger files without one |
+| Types | Pages, styles, scripts, pictures, fonts, sound, video, PDF, data and zip. Anything else is 404, and your terminal says so while you develop |
+
+A built program has the same flag.
+
 ### Files of other servers
 
 ```kscript fragment
@@ -260,6 +298,24 @@ routes {
 
 `/seats/7` answers 409 with `That seat is taken`, because its declaration says `exposed`. `/late/7` answers 429 with `Retry-After: 60`, and nobody sees `One a minute`: the message of an error that is not `exposed` never leaves the server.
 
+### See what failed
+
+While you develop, the page of an unexpected error shows the error, its message, the lines around it and each call. Nobody else gets that page.
+
+A site in use writes one line for each request that fails with 500 or more:
+
+```text
+Request failed method=GET route=/books/:id status=500 error=KS_INDEX at=books.kscript:7 calls=main.kscript:4 ms=3
+```
+
+| Field | Is |
+| --- | --- |
+| `route` | The pattern and not the address, which may hold a name or a token |
+| `error`, `at`, `calls` | The type, the place and up to 16 callers |
+| Never there | The message, the address, headers and the body. While you develop, `path` and `message` are there too |
+
+`"http": {"log": "requests"}` in `kscript.json` adds a `Request answered` line for every other request.
+
 `web.refuse("title", "That title is taken")` ends a handler with 422 and names the field. The client gets your words in the JSON, or the person gets [the form back](web.md#show-a-refused-form-again).
 
 ## Ask the database about a form
@@ -307,6 +363,32 @@ routes {
 ⚠️ Count each address and everyone together, as here. A guest can have many addresses. While the second limit is spent, nobody can send the form, so set it well above a busy minute.
 
 A route that asks must name a budget. The [language reference](language.md#ask-a-model-about-a-field) has every rule. Needs `kscript/routes` 0.6.0-rc.7, `kscript/orm` 0.1.0-rc.19 and a KScript after 0.16.0.
+
+## Remember a visitor
+
+[kscript/session](https://kscript.orimovo.co.uk/docs/lib/session/) keeps values for a visitor who is not signed in, such as a basket.
+
+```kscript next
+import "kscript/http" as http
+import "kscript/routes" as routes
+import "kscript/session" as session
+
+struct Cart { books: list<int> }
+
+fn cart(request: http.Request): Cart => session.get(request, "cart") ?? {books: []}
+fn show(request: http.Request): string => "{cart(request).books.length} books"
+fn add(request: http.Request, id: int): routes.Redirect {
+    session.put(request, "cart", {books: cart(request).books->push(id)})
+    return routes.redirect(cartPage)
+}
+
+routes {
+    get("/cart", show)->name(cartPage)
+    post("/cart/:id", add)
+}
+```
+
+It needs `"service": true` for the package and `--service` with [kscript-services](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md). For a cookie of your own, call `http.addCookie({name: "theme", value: "dark", maxAge: 86400})` anywhere before the answer, and read it with `http.cookie(request, "theme")`.
 
 ## Guards and groups
 

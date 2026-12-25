@@ -29,6 +29,8 @@ mod members;
 mod named;
 #[cfg(feature = "host")]
 pub(crate) use grants::Grants;
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) use locks::file_name as lock_name;
 #[cfg(feature = "lsp")]
 pub(crate) use locks::recorded;
 pub(crate) use locks::{Demand, Mode, lock_auto, lock_program, verify, why};
@@ -174,6 +176,43 @@ impl Module {
             }
         }
         Some(manifest)
+    }
+
+    /// What a running site never takes over by itself: the port, what
+    /// kscript.json gives to packages, and the packages. Another one than
+    /// before means a restart.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    pub(crate) fn fixed(modules: &[Self]) -> (String, BTreeMap<PathBuf, (String, bool)>) {
+        let first = &modules[0];
+        let mut manifest = first.pinned_manifest().unwrap_or_default();
+        if let Some(fields) = manifest.as_object_mut() {
+            for key in ["http", "httpPolicy"] {
+                fields.remove(key);
+            }
+        }
+        let chosen = environment::chosen();
+        let port = first.port(chosen.as_ref().map(|(name, _)| name.as_str()));
+        let packages = modules.iter().filter(|m| m.package).map(|m| {
+            let rights = m.grants.any() || m.listen_access || m.write_access || m.edit_access;
+            (
+                m.path.clone(),
+                (m.fingerprint(), rights || m.service_access),
+            )
+        });
+        (digest(&format!("{port:?} {manifest}")), packages.collect())
+    }
+
+    /// Every file it was read from.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    pub(crate) fn files(&self) -> impl Iterator<Item = &Path> {
+        let parts = self.part_starts.iter().map(|(_, part)| part.as_path());
+        parts.chain([self.path.as_path()])
+    }
+
+    /// The folder of kscript.json.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    pub(crate) fn root(&self) -> &Path {
+        &self.project.root
     }
 
     /// Choose the environment this program runs in, when the project has any.

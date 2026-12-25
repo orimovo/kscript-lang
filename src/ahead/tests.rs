@@ -410,57 +410,6 @@ fn a_helper_stopped_before_it_writes_sends_nothing() {
     assert!(sent.is_empty(), "{sent:?}");
 }
 
-/// The loop of a site that `kscript run` manages, which is not `worker`.
-#[cfg(feature = "ide")]
-#[test]
-fn a_managed_site_leaves_no_block_behind_after_a_failed_request() {
-    let _alone = alone();
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = port.local_addr().unwrap();
-    drop(port);
-    let flags = ["--serve", "--listen", &addr.to_string()].map(str::to_owned);
-    crate::system::configure(&flags).unwrap();
-    let client = std::thread::spawn(move || {
-        (0..500)
-            .find_map(|_| {
-                std::thread::sleep(Duration::from_millis(10));
-                std::net::TcpStream::connect(addr).ok()
-            })
-            .unwrap()
-    });
-    static DONE: AtomicBool = AtomicBool::new(false);
-    let layout = layout(4);
-    let result = crate::system::managed(
-        || DONE.load(SeqCst),
-        || {
-            DONE.store(true, SeqCst);
-            let run: Arc<Run> = Arc::new(|_, _, _| {
-                let _ = ask("a", || text("old"));
-            });
-            let mut stack = Vec::new();
-            mark(
-                "#block:0:0:a",
-                &layout,
-                0,
-                &[Val::Null],
-                &mut stack,
-                STEPS,
-                || Some(run),
-            )
-            .unwrap();
-            Err(serde_json::json!({"code": "KS_INDEX"}))
-        },
-    );
-    // The entry never received, which ends the site.
-    assert!(result.is_err());
-    drop(client.join().unwrap());
-    crate::system::configure(&[]).unwrap();
-    assert!(ROLE.with_borrow(|role| matches!(role, Role::Idle)));
-    assert_eq!(busy(), 0);
-    let next = block(4, Val::Null, |_| ask("a", || text("new")));
-    assert!(next.iter().all(|reply| *reply == text("new")));
-}
-
 #[test]
 fn closing_ends_resting_helpers_and_a_later_block_starts_new_ones() {
     let _alone = alone();

@@ -1,0 +1,523 @@
+//! `kscript serve` takes over a saved change between two requests. A thread
+//! looks at the files, compiles beside the program that answers and gives the
+//! result to every worker. What does not compile, or lacks a setting, never
+//! replaces the program that answers. No built program has this.
+use crate::{
+    Result, codes, compiler, diagnostic, failures,
+    json::json,
+    maps::BTreeMap,
+    modules::{self, Module, environment},
+    settings, slots, sockets, system, vm,
+};
+use serde_json::Value;
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+pub mod page;
+
+/// How often it looks.
+const LOOK: Duration = Duration::from_millis(300);
+/// An editor may write several files. They count once all are still this long.
+const STILL: Duration = Duration::from_millis(150);
+/// A file that was missing may be one that nobody looks at.
+const RETRY: u32 = 7;
+/// Most files of the public folder it looks at.
+const PUBLIC: usize = 10_000;
+/// The program that ends every worker.
+const LAST: u64 = u64::MAX;
+/// Where a page asks which version answers.
+pub const ADDRESS: &str = "GET /_kscript/reload";
+
+/// A program that can go to another thread.
+struct Plain {
+    bodies: Vec<vm::Body>,
+    strings: Vec<String>,
+    slots: Vec<Vec<usize>>,
+    rules: Vec<crate::refinement::Rule>,
+    ahead: vm::Ahead,
+}
+
+/// What answers. The first program is not here: each worker has it already.
+#[derive(Clone, Default)]
+struct Side {
+    program: Option<Arc<Plain>>,
+    settings: settings::Held,
+    rules: Vec<crate::refinement::Rule>,
+}
+
+#[derive(Default)]
+struct State {
+    now: Side,
+    before: Option<Side>,
+    /// A program that ended before it took a request, and why.
+    broken: Option<String>,
+    /// What a page shows until the next good change.
+    problem: Option<String>,
+}
+
+static STATE: Mutex<Option<State>> = Mutex::new(None);
+/// The program that answers, counted from 0.
+static TURN: AtomicU64 = AtomicU64::new(0);
+/// What a page compares. It also changes with a public file and a new start.
+static PAGE: AtomicU64 = AtomicU64::new(0);
+/// The newest program that a worker waited with.
+static READY: AtomicU64 = AtomicU64::new(0);
+static ON: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    /// The program this worker runs, and whether it waited for a request yet.
+    static MINE: Cell<(u64, bool)> = const { Cell::new((0, false)) };
+    static PROGRAM: RefCell<Option<(u64, Rc<vm::Program>)>> = const { RefCell::new(None) };
+}
+
+fn state() -> MutexGuard<'static, Option<State>> {
+    STATE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether changes are taken over.
+pub fn on() -> bool {
+    ON.load(Ordering::Relaxed)
+}
+
+/// Whether another program answers from now on. A worker asks before it takes
+/// a request, never with one in hand.
+pub fn turned() -> bool {
+    let (mine, waited) = MINE.get();
+    let turned = mine != TURN.load(Ordering::Relaxed);
+    if !turned && !waited {
+        MINE.set((mine, true));
+        READY.store(mine, Ordering::Relaxed);
+    }
+    turned
+}
+
+/// Runs the program that answers now. Nothing while it is still the first.
+pub fn run() -> Option<std::result::Result<String, vm::Fault>> {
+    let (turn, plain) = {
+        let state = state();
+        let turn = TURN.load(Ordering::Relaxed);
+        (turn, state.as_ref()?.now.program.clone())
+    };
+    MINE.set((turn, false));
+    let Some(plain) = plain else {
+        PROGRAM.set(None);
+        return None;
+    };
+    let mut held = PROGRAM.take().filter(|(at, _)| *at == turn);
+    let (_, program) = held.get_or_insert_with(|| {
+        let program = vm::Program {
+            bodies: plain.bodies.clone(),
+            strings: plain.strings.iter().map(|s| s.as_str().into()).collect(),
+            slots: plain.slots.clone(),
+            rules: plain.rules.clone(),
+            ahead: plain.ahead.clone(),
+        };
+        (turn, Rc::new(program))
+    });
+    let program = Rc::clone(program);
+    PROGRAM.set(held);
+    Some(program.run())
+}
+
+/// What a worker does when a run ends and no request ended with it.
+pub enum After {
+    /// Run again: another program answers now.
+    Again,
+    /// The site stops.
+    Stop,
+    /// It is the end of the site.
+    End,
+}
+
+pub fn after(code: Option<&str>) -> After {
+    if !on() && TURN.load(Ordering::Relaxed) == 0 {
+        return After::End;
+    }
+    let (mine, waited) = MINE.get();
+    let turn = || TURN.load(Ordering::Relaxed);
+    if turn() == mine {
+        // A changed program that ends before it waits for anybody is a
+        // mistake, and the one before it goes on.
+        if waited || mine == 0 || PROGRAM.with_borrow(Option::is_none) {
+            return After::End;
+        }
+        let failed = crate::runtime::failed();
+        let places = failed.as_ref().map(failures::places).unwrap_or_default();
+        let at = places
+            .first()
+            .map(|at| format!("{at} "))
+            .unwrap_or_default();
+        let kind = failed.as_ref().map(|failed| failed.kind.as_str());
+        let code = kind.or(code).unwrap_or("KS_SERVE");
+        if let Some(state) = state().as_mut() {
+            state.broken.get_or_insert(format!("{at}{code}"));
+        }
+        while turn() == mine {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    if turn() == LAST {
+        After::Stop
+    } else {
+        After::Again
+    }
+}
+
+/// The answer to `ADDRESS`.
+pub fn answer() -> String {
+    let problem = state().as_ref().and_then(|state| state.problem.clone());
+    json!({"version": PAGE.load(Ordering::Relaxed), "problem": problem}).to_string()
+}
+
+pub struct Site<'a> {
+    pub path: &'a Path,
+    pub dev: bool,
+    pub locked: bool,
+    /// Without it only `stopped` counts.
+    pub reload: bool,
+    pub modules: &'a [Module],
+    pub rules: &'a [crate::refinement::Rule],
+    /// Whether a person asked the site to stop.
+    pub stopped: Option<fn() -> bool>,
+}
+
+type Stamps = BTreeMap<PathBuf, Option<crate::files::Stamp>>;
+
+struct Watch {
+    path: PathBuf,
+    dev: bool,
+    locked: bool,
+    files: BTreeSet<PathBuf>,
+    lock: PathBuf,
+    public: Option<PathBuf>,
+    /// The text of the program that answers.
+    source: String,
+    fixed: (String, BTreeMap<PathBuf, (String, bool)>),
+    sockets: sockets::Sockets,
+    /// What was said last, so a retry does not repeat it.
+    told: String,
+    retry: bool,
+}
+
+/// Looks at the files of a site from here on, on a thread of its own.
+pub fn watch(site: Site) -> Result<()> {
+    *state() = Some(State {
+        now: Side {
+            program: None,
+            settings: settings::hold(),
+            rules: site.rules.to_vec(),
+        },
+        ..State::default()
+    });
+    TURN.store(0, Ordering::Relaxed);
+    let started = SystemTime::now().duration_since(UNIX_EPOCH);
+    let started = started.map_or(1, |time| time.as_millis() as u64);
+    PAGE.store(started, Ordering::Relaxed);
+    let (public, sockets, env) = system::shared();
+    let mut watch = Watch {
+        path: site.path.to_owned(),
+        dev: site.dev,
+        locked: site.locked,
+        files: BTreeSet::new(),
+        lock: site.modules[0].root().join(modules::lock_name(site.dev)),
+        public,
+        source: source(site.modules),
+        fixed: Module::fixed(site.modules),
+        sockets,
+        told: String::new(),
+        retry: false,
+    };
+    watch.look_at(site.modules);
+    let (reload, stopped, known) = (site.reload, site.stopped, environment::share());
+    let look = move || {
+        environment::adopt(known);
+        settings::aside();
+        system::only_env(env);
+        watch.run(reload, stopped);
+    };
+    let thread = std::thread::Builder::new().name("kscript-reload".into());
+    thread
+        .stack_size(crate::runtime::STACK)
+        .spawn(look)
+        .map_err(|_| diagnostic("KS_RESOURCE_LIMIT", "Cannot start the reload thread"))?;
+    ON.store(reload, Ordering::Relaxed);
+    Ok(())
+}
+
+/// Every source in the graph and every file of the settings.
+fn source(graph: &[Module]) -> String {
+    let sources = graph.iter().map(|m| modules::digest(&m.source));
+    let settings = environment::stamp(&graph[0]);
+    let manifest = modules::digest(&graph[0].fingerprint());
+    sources.chain([settings, manifest]).collect()
+}
+
+fn stamp(path: &Path) -> Option<crate::files::Stamp> {
+    path.metadata().ok().map(|meta| crate::files::stamp(&meta))
+}
+
+impl Watch {
+    /// The files themselves, and the folders in which one may appear.
+    fn look_at(&mut self, graph: &[Module]) {
+        let mut files: BTreeSet<_> = environment::files(&graph[0]).into_iter().collect();
+        let own = graph.iter().flat_map(Module::files);
+        files.extend(own.map(Path::to_owned));
+        let folders: Vec<_> = files.iter().filter_map(|file| file.parent()).collect();
+        let folders: Vec<_> = folders.into_iter().map(Path::to_owned).collect();
+        files.extend(folders);
+        files.insert(self.lock.clone());
+        self.files = files;
+    }
+
+    fn sources(&self) -> Stamps {
+        let all = self.files.iter();
+        all.map(|file| (file.clone(), stamp(file))).collect()
+    }
+
+    fn public(&self) -> Stamps {
+        let mut found = Stamps::new();
+        let mut folders: Vec<_> = self.public.iter().cloned().collect();
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                let Ok(meta) = entry.metadata() else { continue };
+                if found.len() == PUBLIC {
+                    return found;
+                }
+                if meta.is_dir() {
+                    folders.push(entry.path());
+                }
+                found.insert(entry.path(), Some(crate::files::stamp(&meta)));
+            }
+        }
+        found
+    }
+
+    fn run(&mut self, reload: bool, stopped: Option<fn() -> bool>) {
+        // Whether it is time to look. The site stops otherwise.
+        let wait = |time: Duration| {
+            let until = Instant::now() + time;
+            loop {
+                let left = until.saturating_duration_since(Instant::now());
+                if stopped.is_some_and(|stopped| stopped()) {
+                    return false;
+                }
+                if left.is_zero() {
+                    return true;
+                }
+                std::thread::sleep(left.min(Duration::from_millis(50)));
+            }
+        };
+        let look = |watch: &Self| match reload {
+            true => (watch.sources(), watch.public()),
+            false => Default::default(),
+        };
+        let mut seen = look(self);
+        let mut looks = 0;
+        while wait(LOOK) {
+            self.go_back();
+            looks += 1;
+            let again = self.retry && looks % RETRY == 0;
+            let mut now = look(self);
+            if now == seen && !again {
+                continue;
+            }
+            while wait(STILL) {
+                let next = look(self);
+                if std::mem::replace(&mut now, next) == now {
+                    break;
+                }
+            }
+            // A picture or a style changes the page and no program.
+            if now.1 != seen.1 {
+                PAGE.fetch_add(1, Ordering::Relaxed);
+            }
+            if now.0 != seen.0 || again {
+                let changed = now.0.iter().filter(|(file, at)| {
+                    at.is_some() && seen.0.get(*file) != Some(*at) && !file.is_dir()
+                });
+                let changed = changed.map(|(file, _)| self.shown(file)).next();
+                self.attempt(changed.as_deref());
+                // The lock may be its own work, and the program has other files.
+                let own = [Some(self.lock.as_path()), self.lock.parent()];
+                let known = |file: &PathBuf| {
+                    let known = now.0.get(file).filter(|_| !own.contains(&Some(file)));
+                    known.copied().unwrap_or_else(|| stamp(file))
+                };
+                now.0 = self.files.iter().map(|f| (f.clone(), known(f))).collect();
+            }
+            seen = now;
+        }
+        self.swap(LAST, None);
+    }
+
+    fn shown(&self, file: &Path) -> String {
+        let root = self.lock.parent().unwrap_or(Path::new(""));
+        let real = root.canonicalize();
+        let short = file.strip_prefix(root).ok();
+        let short = short.or_else(|| file.strip_prefix(real.as_ref().ok()?).ok());
+        crate::runtime::shown(&short.unwrap_or(file).to_string_lossy(), 200)
+    }
+
+    fn attempt(&mut self, changed: Option<&str>) {
+        let began = Instant::now();
+        match self.compiled() {
+            Ok(Some(next)) => {
+                let turn = TURN.load(Ordering::Relaxed) + 1;
+                self.swap(turn, Some(next));
+                // It says so once a worker is there, or what went wrong.
+                let until = began + Duration::from_secs(10);
+                while READY.load(Ordering::Relaxed) != turn && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(5));
+                    if self.go_back() {
+                        return;
+                    }
+                }
+                self.settled(format_args!(
+                    "Reloaded {} in {} ms",
+                    changed.unwrap_or("the project"),
+                    began.elapsed().as_millis()
+                ));
+            }
+            // What was wrong is as it was before.
+            Ok(None) if self.told.is_empty() => {}
+            Ok(None) => self.settled(format_args!("The version that answers is the saved one")),
+            Err(error) => self.refused(error),
+        }
+    }
+
+    fn settled(&mut self, line: std::fmt::Arguments) {
+        self.told.clear();
+        self.retry = false;
+        if let Some(state) = state().as_mut()
+            && state.problem.take().is_some()
+        {
+            PAGE.fetch_add(1, Ordering::Relaxed);
+        }
+        crate::runtime::report(line);
+    }
+
+    fn compiled(&mut self) -> Result<Option<Side>> {
+        let graph = modules::load(&self.path, self.dev)?;
+        self.look_at(&graph);
+        let source = source(&graph);
+        if source == self.source {
+            return Ok(None);
+        }
+        let _ = modules::lock_auto(&graph, self.locked)?;
+        let (outside, packages) = Module::fixed(&graph);
+        let held = &self.fixed.1;
+        let same = |(path, now): (&PathBuf, &(String, bool))| match held.get(path) {
+            Some(before) => before == now,
+            None => !now.1,
+        };
+        if outside != self.fixed.0 || !packages.iter().all(same) {
+            return Err(diagnostic(
+                "KS_RESTART",
+                "The port, the packages or their rights changed",
+            ));
+        }
+        let mut next = compiler::compile(&graph)?;
+        if !crate::receives(&next.program) {
+            return Err(diagnostic("KS_SERVE", "The entry does not listen"));
+        }
+        next.program.arm_reads();
+        next.program.lend();
+        next.trace(&graph[0], false);
+        next.check_settings()?;
+        self.source = source;
+        self.fixed.1.extend(packages);
+        let program = next.program;
+        Ok(Some(Side {
+            settings: settings::hold(),
+            rules: program.rules.clone(),
+            program: Some(Arc::new(Plain {
+                bodies: program.bodies,
+                strings: program.strings.iter().map(|s| s.to_string()).collect(),
+                slots: program.slots,
+                rules: program.rules,
+                ahead: program.ahead,
+            })),
+        }))
+    }
+
+    /// Between two requests of all workers.
+    fn swap(&self, turn: u64, side: Option<Side>) {
+        self.sockets.between(|| {
+            if let (Some(mut side), Some(state)) = (side, state().as_mut()) {
+                failures::watch(&side.rules);
+                // It may hold values of types that changed.
+                slots::clear();
+                let settings = settings::restore(std::mem::take(&mut side.settings));
+                let old = std::mem::replace(&mut state.now, side);
+                state.before = Some(Side { settings, ..old });
+                PAGE.fetch_add(1, Ordering::Relaxed);
+            }
+            TURN.store(turn, Ordering::Relaxed);
+        });
+    }
+
+    /// The changed program compiled and then ended before it took a request.
+    fn go_back(&mut self) -> bool {
+        let (broken, before) = {
+            let mut state = state();
+            let Some(state) = state.as_mut() else {
+                return false;
+            };
+            let Some(broken) = state.broken.take() else {
+                return false;
+            };
+            (broken, state.before.take())
+        };
+        let turn = before.as_ref().map(|_| TURN.load(Ordering::Relaxed) + 1);
+        self.swap(turn.unwrap_or(LAST), before);
+        if let Some(state) = state().as_mut() {
+            state.before = None;
+        }
+        // The same text gets another try when somebody saves it again.
+        self.source.clear();
+        self.told = broken.clone();
+        self.say(&broken, broken.clone());
+        true
+    }
+
+    fn refused(&mut self, mut error: Value) {
+        let code = error["code"].as_str().unwrap_or_default().to_owned();
+        let file = error["file"].as_str().map(PathBuf::from);
+        codes::enrich(&mut error);
+        let span = &error["span"];
+        let mut short = String::new();
+        if let Some(file) = file {
+            short = self.shown(&file);
+            if let (Some(line), Some(column)) = (span["line"].as_u64(), span["column"].as_u64()) {
+                short += &format!(":{line}:{column}");
+            }
+            short.push(' ');
+            // A file that the program never had until now.
+            self.files.insert(file);
+        }
+        self.retry = code != "KS_RESTART";
+        let text = codes::render(&error);
+        if self.told != text {
+            self.told.clone_from(&text);
+            self.say(text.trim_end(), short + &code);
+        }
+    }
+
+    fn say(&self, text: &str, problem: String) {
+        if let Some(state) = state().as_mut() {
+            state.problem = Some(problem);
+        }
+        crate::runtime::report(format_args!(
+            "{text}\nThe version before this change still answers"
+        ));
+    }
+}

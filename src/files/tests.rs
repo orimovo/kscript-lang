@@ -123,7 +123,7 @@ fn a_file_rewritten_after_its_check_is_cut_short() {
     fs::write(&path, "first").unwrap();
     let deadline = Instant::now() + STALL;
     let mut files = Files::default();
-    let Ok(Val::Map(info)) = files.info(&root, "a.txt", deadline) else {
+    let Ok(Val::Map(info)) = files.info(&root, "a.txt", deadline, |_| {}) else {
         panic!("a plain file is described");
     };
     let Val::Str(hash) = &info["sha256"] else {

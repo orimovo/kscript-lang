@@ -451,7 +451,7 @@ kscript lock main.kscript
 kscript run --step-exec /opt/tools/record --locked
 ```
 
-The local site runs `record` once before launch and once on shutdown. Edit the response to `/ping` and request it again. With `reload: true` a single worker checks the source graph on incoming requests, at most once every 100 ms. A failed compile or lock check keeps the previous program serving. Refresh the application lock after reviewing changes to locked imports. Restart for setup changes. Stop with Ctrl+C or SIGTERM.
+The local site runs `record` once before launch and once on shutdown. Edit the response to `/ping` and request it again. `reload: true` is the [reload of `kscript serve`](http.md#save-and-the-page-follows), also without a terminal and with `--locked`. Restart for changed packages, rights and setups. Stop with Ctrl+C or SIGTERM.
 
 Use a separate `--step-exec` for each executable basename. Steps run in the project directory with a cleared environment. String commands split on whitespace. Use argument lists for spaces. Steps receive declared setup variables and required names only with a matching `--pass-env KEY` for each. Values come from the setup, process, selected file and base `.env`, in that order.
 
