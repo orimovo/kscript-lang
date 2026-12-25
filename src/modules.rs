@@ -32,6 +32,8 @@ mod jobs;
 #[cfg(feature = "host")]
 mod live;
 mod locks;
+mod source;
+pub use source::Source;
 mod manifest;
 #[cfg(feature = "host")]
 pub(crate) use manifest::{escaped, nearest};
@@ -118,7 +120,7 @@ pub struct Module {
     // the application's rights, so those are neither local nor a package's.
     package: bool,
     dev: bool,
-    pub source: String,
+    pub source: Source,
     pub imports: BTreeMap<String, usize>,
     /// Each listed name and the alias of the import that lists it.
     pub(crate) named: BTreeMap<String, String>,
@@ -693,9 +695,8 @@ fn session_policy(modules: &[Module]) -> Result<()> {
             manifest.is_some_and(|m| m["name"] == "kscript/http") && !known(module)
         })
     };
-    let newer = |module: &Module| {
-        module.host_adapter() && HTTP_ADAPTERS.contains(&digest(&module.source).as_str())
-    };
+    let newer =
+        |module: &Module| module.host_adapter() && HTTP_ADAPTERS.contains(&module.source.digest());
     if let Some(key) = newest.filter(|_| ignored(newer)) {
         return Err(error(
             "KS_MANIFEST",
@@ -793,8 +794,8 @@ const REVIEWED: [Adapter; 23] = [
 /// Whether this is a reviewed adapter. `parts` holds the digest of each file
 /// beside the entry file.
 #[cfg(feature = "host")]
-pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool {
-    entries(name, parts).any(|entry| digest(source) == entry)
+pub(crate) fn reviewed(name: &str, source: &Source, parts: Option<&Value>) -> bool {
+    entries(name, parts).any(|entry| source.digest() == entry)
 }
 
 /// The digests of the entry files that make a package with these other files
@@ -828,8 +829,8 @@ fn an_altered_service_adapter_is_not_reviewed() {
         "export fn read(fields: list<string>): Reply => hostServiceRead(fields)\n",
         "export fn read(fields: list<string>): Reply => hostService(fields)\n",
     ] {
-        assert!(!reviewed("kscript/service", source, Some(&types)));
-        assert!(!reviewed("kscript/service", source, None));
+        assert!(!reviewed("kscript/service", &source.into(), Some(&types)));
+        assert!(!reviewed("kscript/service", &source.into(), None));
     }
 }
 
@@ -841,7 +842,7 @@ fn an_altered_redis_adapter_is_not_reviewed() {
         "export fn get(key: string): string => hostRedisRead([\"GET\", key])\n",
         "export fn get(key: string): string => hostExchange(key, \"\")\n",
     ] {
-        assert!(!reviewed("kscript/redis", source, None));
+        assert!(!reviewed("kscript/redis", &source.into(), None));
     }
 }
 
@@ -849,8 +850,12 @@ fn an_altered_redis_adapter_is_not_reviewed() {
 #[test]
 fn an_altered_socket_adapter_is_not_reviewed() {
     // Only the reviewed bytes may call the socket host operation.
-    assert!(!reviewed("kscript/socket", "export fn x() => 1", None));
-    assert!(!reviewed("acme/socket", "", None));
+    assert!(!reviewed(
+        "kscript/socket",
+        &"export fn x() => 1".into(),
+        None
+    ));
+    assert!(!reviewed("acme/socket", &"".into(), None));
 }
 
 #[cfg(all(test, feature = "host"))]
@@ -1142,7 +1147,7 @@ fn catalogue_visit(
         #[cfg(feature = "lsp")]
         pinned: false,
         dev: false,
-        source: source.to_owned(),
+        source: source.into(),
         imports: BTreeMap::new(),
         named: BTreeMap::new(),
         members,
@@ -2516,7 +2521,7 @@ impl<'a> Graph<'a> {
             #[cfg(feature = "host")]
             grants,
             path: path.clone(),
-            source,
+            source: source.into(),
             imports: BTreeMap::new(),
             named: BTreeMap::new(),
             members,
@@ -6049,8 +6054,16 @@ fn builder_steps(
     Ok((lets, chain))
 }
 
+#[cfg(test)]
+std::thread_local! {
+    /// The bytes that [`digest`] has read in this thread.
+    static HASHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(crate) fn digest(data: &str) -> String {
     use sha2::{Digest, Sha256};
+    #[cfg(test)]
+    HASHED.with(|read| read.set(read.get() + data.len()));
     format!("{:x}", Sha256::digest(data.as_bytes()))
 }
 
@@ -6230,7 +6243,7 @@ mod tests {
             format!("{IMPORT}\nimport \"./consumer.kscript\" as consumer\necho math.double(2)");
         let graph = project.parse(&code).unwrap();
         assert_eq!(graph.len(), 4);
-        assert_eq!(graph[0].source, code);
+        assert_eq!(*graph[0].source, code);
         assert!(graph[1].path.ends_with(INDEX));
         assert_eq!(graph[0].imports["math"], 1);
         assert_eq!(graph[1].imports["add"], 2);

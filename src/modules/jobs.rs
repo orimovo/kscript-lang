@@ -149,7 +149,7 @@ impl Graph<'_> {
             package: false,
             dev: first.dev,
             stmts: syntax::parse_source(&source, false)?,
-            source,
+            source: source.into(),
             imports: aliases,
             named: BTreeMap::new(),
             members: vec![],
