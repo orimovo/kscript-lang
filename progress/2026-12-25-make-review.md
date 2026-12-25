@@ -1,6 +1,6 @@
 # Review of kscript make: fields, routes, controllers and models
 
-Rows 15-151 to 15-154, written by the [starters work](2026-12-24-starters.md). The review ran on macOS with SQLite.
+Rows 15-151 to 15-154, written by the [starters work](2026-12-24-starters.md). The review ran on macOS with SQLite and PostgreSQL 17.
 
 ## Rules that the review added, each with a test
 
@@ -40,4 +40,4 @@ The files also say more now: which fields a request may set, that the list asks 
 
 What the old command had and this one lacks is in [the table](../plans/parity/cli-projects.md), rows 15-151 and 15-152.
 
-Only read, not run: Windows, Linux and PostgreSQL. CI runs them.
+Not run here: Windows and Linux. CI runs them.
