@@ -507,7 +507,7 @@ Compare the same operations with the same initial privileges. For example, try a
 | What goes in | Each listed file, and the files of a listed folder. Nothing else. The list has the form of [`app.files`](desktop.md#make-an-app-to-open-with-a-double-click) |
 | Settings files | `.env`, `.env.NAME`, `NAME.env`, `.envrc` and their copies, in any case, stop the build, listed or inside a folder. `.env.example` stays out |
 | Hidden names | Listed, they stop the build. Inside a listed folder they stay out, and the build names them (not `.DS_Store`) |
-| Links | A symbolic link or junction, on the way or inside, stops the build. So does a file with a second name, which Windows cannot show |
+| Links | A symbolic link or junction, on the way or inside, stops the build. So does a file with a second name, which Windows cannot show, and a folder that becomes a link while the build reads it |
 | Names | With `/`, inside the project and spelt as on disk: no `..`, `\`, `:`, absolute path, or dot or space at the end |
 | Limits | 256 names, 4,096 files and folders, 32 deep. 16 MB with the program, and 1 MB for a program with a window |
 | Which builds | The usual one, `--session` and `--app`. `--native` refuses, as does a command built without `fast-build`. A command without host calls, such as the production one, refuses a `kscript.json` with `build`, as with `settings` |

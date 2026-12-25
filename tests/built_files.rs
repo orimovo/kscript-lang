@@ -194,7 +194,13 @@ mod carried {
             refuses("data", &[&format!("data/{name}")], "env");
             refuses("data", &[&format!("data/deep/{name}")], "env");
         }
-        for name in ["prod.env.bak", "prod.env~", "#.env#", ".env-live"] {
+        for name in [
+            "prod.env.bak",
+            "prod.env~",
+            "#.env#",
+            ".env-live",
+            "prod.env2",
+        ] {
             refuses("data", &[&format!("data/{name}")], "env");
         }
         refuses(".env.d/live", &[".env.d/live"], "env");
@@ -232,6 +238,91 @@ mod carried {
         refuses("data/a.txt/b", &["data/a.txt"], "missing");
         refuses(".git/config", &[".git/config"], "hidden");
         refuses(".hidden", &[".hidden"], "hidden");
+    }
+
+    #[test]
+    fn the_other_names_of_windows_are_refused() {
+        let file = "data/long name of it.txt";
+        for (listed, reason) in [
+            ("data/long name of it.txt::$DATA", "path"),
+            ("data/long name of it.txt:more", "path"),
+            ("data/LONGNA~1.TXT", "missing"),
+            ("data/longna~1.txt", "missing"),
+            ("NUL", "missing"),
+            (".GIT/config", "hidden"),
+            ("GIT~1/config", "missing"),
+        ] {
+            refuses(listed, &[file, ".git/config"], reason);
+        }
+        // Such a file can be there elsewhere, and no Windows can hold it.
+        #[cfg(unix)]
+        refuses("data", &["data/a:b"], "path");
+    }
+
+    #[test]
+    fn only_the_list_of_the_application_counts() {
+        let library = json!({"schemaVersion":1,"name":"acme/lib","version":"1.0.0",
+            "kind":"library","exports":{".":"index.kscript"}});
+        let mut greedy = library.clone();
+        greedy["build"] = json!({"files":["index.kscript"]});
+        for (manifest, status) in [(library, 0), (greedy, 3)] {
+            let project = Project::new(json!({"files":["pages"]}))
+                .file("lib/kscript.json", &manifest.to_string())
+                .file("lib/index.kscript", "export fn one(): int => 1\n")
+                .file(
+                    "main.kscript",
+                    "import \"acme/lib\" as lib\necho lib.one()\n",
+                )
+                // Beside a page it is a file like any other.
+                .file("pages/kscript.json", r#"{"build":{"files":["../secret"]}}"#)
+                .file("secret", OUTSIDE);
+            let own = json!({"schemaVersion":1,"build":{"files":["pages"]},
+                "dependencies":{"acme/lib":{"path":"lib"}}});
+            let project = project.file("kscript.json", &own.to_string());
+            let (code, value) = project.build(&[]);
+            assert_eq!(code, Some(status), "{value}");
+            if status == 0 {
+                let files = value["result"]["files"].as_array().unwrap();
+                assert_eq!(files.len(), 1, "{value}");
+                assert_eq!(files[0]["path"], "pages/kscript.json");
+                assert!(!holds(&fs::read(project.out()).unwrap(), OUTSIDE));
+            } else {
+                assert_eq!(value["diagnostics"][0]["code"], "KS_MANIFEST", "{value}");
+                assert!(!project.out().exists());
+            }
+        }
+    }
+
+    #[test]
+    fn names_with_accents_go_in() {
+        for name in ["donn\u{e9}es/\u{e9}.txt", "donne\u{301}es/e\u{301}.txt"] {
+            let folder = name.split('/').next().unwrap();
+            let project = Project::new(json!({"files":[folder]})).file(name, INSIDE);
+            let (result, bytes) = built(&project);
+            assert_eq!(result["files"][0]["path"], name);
+            assert!(holds(&bytes, INSIDE));
+        }
+    }
+
+    /// A junction needs no rights, so anyone can make one.
+    #[cfg(windows)]
+    #[test]
+    fn junctions_never_go_in() {
+        for listed in ["away", "away/a.txt", "data"] {
+            let project = Project::new(json!({"files":[listed]})).file("data/b.txt", "b");
+            let outside = project.0.parent().unwrap().join("outside");
+            fs::create_dir_all(&outside).unwrap();
+            fs::write(outside.join("a.txt"), OUTSIDE).unwrap();
+            for link in ["away", "data\\inside"] {
+                let made = Command::new("cmd")
+                    .args(["/d", "/c", "mklink", "/J"])
+                    .args([&project.0.join(link), &outside])
+                    .output()
+                    .unwrap();
+                assert!(made.status.success(), "{made:?}");
+            }
+            project.refused("link");
+        }
     }
 
     #[cfg(unix)]

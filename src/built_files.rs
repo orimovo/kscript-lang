@@ -133,7 +133,8 @@ mod carried {
             .trim_end_matches(['#', '~', '.', ' ']);
         let env = |part: &str| {
             let more = part.strip_prefix("env");
-            part == "envrc" || more.is_some_and(|more| !more.starts_with(char::is_alphanumeric))
+            let more = more.map(|more| more.strip_prefix("rc").unwrap_or(more));
+            more.is_some_and(|more| !more.starts_with(char::is_alphabetic))
         };
         name != ".env.example" && name.split('.').skip(1).any(env)
     }
@@ -249,6 +250,10 @@ mod carried {
             }
             let file = system::open(at, fs::OpenOptions::new().read(true), meta)
                 .map_err(|_| refused("read", name))?;
+            // A folder above can have become a link since it was looked at.
+            if !fs::canonicalize(at).is_ok_and(|real| real == at) {
+                return Err(refused("link", name));
+            }
             let mut bytes = Vec::with_capacity(meta.len() as usize);
             file.take(room as u64 + 1)
                 .read_to_end(&mut bytes)
@@ -275,8 +280,12 @@ mod carried {
             room: LIMIT - 4,
             entries: ENTRIES,
         };
+        if names.is_empty() {
+            return Ok(Carried::default());
+        }
+        let root = fs::canonicalize(root).map_err(|_| refused("read", "."))?;
         for name in &names {
-            found.listed(root, name)?;
+            found.listed(&root, name)?;
         }
         let mut carried = Carried {
             left_out: found.left_out,
@@ -324,6 +333,8 @@ mod carried {
                 "live.env~",
                 "live.env.bak",
                 "live.env.",
+                "live.env2",
+                "live.envrc-old",
             ] {
                 assert!(private(name), "{name}");
             }
@@ -337,6 +348,60 @@ mod carried {
                 ".gitignore",
             ] {
                 assert!(!private(name), "{name}");
+            }
+        }
+
+        /// The check has seen `d` and `d/b`. Then another takes its place.
+        #[cfg(unix)]
+        #[test]
+        fn what_takes_the_place_of_a_checked_path_does_not_go_in() {
+            use std::{os::unix::fs::symlink, path::PathBuf};
+            fn away(path: &Path) -> PathBuf {
+                path.ancestors().nth(2).unwrap().join("away")
+            }
+            fn file(path: &Path) {
+                if path.ends_with("p/d/b") {
+                    let _ = fs::remove_file(path);
+                    fs::write(path, "new").unwrap();
+                }
+            }
+            fn linked(path: &Path) {
+                if path.ends_with("p/d/b") {
+                    let _ = fs::remove_file(path);
+                    symlink(path.ancestors().nth(3).unwrap().join("away/b"), path).unwrap();
+                }
+            }
+            fn folder(path: &Path) {
+                if path.ends_with("p/d") && !path.is_symlink() {
+                    fs::remove_dir_all(path).unwrap();
+                    symlink(away(path), path).unwrap();
+                }
+            }
+            // The second check of a listed folder is the last one before it is read.
+            fn later(path: &Path) {
+                thread_local!(static SEEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+                if path.ends_with("p/d") && SEEN.replace(true) {
+                    folder(path);
+                }
+            }
+            for (n, listed) in ["d", "d/b"].into_iter().enumerate() {
+                for (m, swap) in [file, linked, folder, later].into_iter().enumerate() {
+                    let base = std::env::temp_dir()
+                        .join(format!("ks-swap-{}-{n}-{m}", std::process::id()));
+                    let root = base.join("p");
+                    fs::create_dir_all(root.join("d")).unwrap();
+                    fs::create_dir_all(base.join("away")).unwrap();
+                    fs::write(base.join("away/b"), "secret").unwrap();
+                    fs::write(root.join("d/b"), "old").unwrap();
+                    let list = json!({"build":{"files":[listed]}}).to_string();
+                    fs::write(root.join("kscript.json"), list).unwrap();
+                    system::CHECKED.set(swap);
+                    let result = carried(&root).map(|carried| carried.pack);
+                    system::CHECKED.set(|_| {});
+                    fs::remove_dir_all(base).unwrap();
+                    let secret = |pack: &Vec<u8>| pack.windows(6).any(|w| w == b"secret");
+                    assert!(!result.as_ref().is_ok_and(secret), "{listed} {m}");
+                }
             }
         }
 
