@@ -9,7 +9,7 @@
 use std::{
     borrow::Borrow,
     cmp::Ordering,
-    hash::{BuildHasher, Hash, Hasher, RandomState},
+    hash::{BuildHasher, DefaultHasher, Hash, Hasher, RandomState},
     iter::Map,
     ops::{Bound, RangeBounds},
     slice, vec,
@@ -136,9 +136,24 @@ fn entry(hash: u32, at: usize) -> u64 {
 /// One seed for the whole process, from the system. Names that packages choose
 /// cannot aim for one slot.
 #[inline(never)]
-fn hasher() -> impl Hasher {
+fn hasher() -> Once {
     static SEED: std::sync::OnceLock<RandomState> = std::sync::OnceLock::new();
-    SEED.get_or_init(RandomState::new).build_hasher()
+    Once(SEED.get_or_init(RandomState::new).build_hasher())
+}
+
+/// The hasher of the standard library, compiled once and not for every key.
+struct Once(DefaultHasher);
+
+impl Hasher for Once {
+    #[inline(never)]
+    fn write(&mut self, bytes: &[u8]) {
+        self.0.write(bytes);
+    }
+
+    #[inline(never)]
+    fn finish(&self) -> u64 {
+        self.0.finish()
+    }
 }
 
 fn hash<Q: Hash + ?Sized>(key: &Q) -> u32 {
