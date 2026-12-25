@@ -188,7 +188,8 @@ Tests: [files](../tests/edit_files.rs), [host rules](../src/disk/tests.rs).
 | Checks | Each call checks the name and opens the file again, as every read does |
 | One call | Reads 64 KiB and ends at a line end, `\n` or `\r\n`. A longer line needs a longer read. A line over 1 MiB is `KS_VALUE_LIMIT`, text that is not UTF-8 `KS_UTF8`. `io.lines` keeps the name and place of the file beside the lines, so its longest line is about 200 bytes shorter |
 | A file that grows | Ends where it ended at the first call |
-| Another file under the name | `KS_FILE_CHANGED`: another file number or time of making, a file shorter than at the first call, no file, or other bytes in the 64 before the next line |
+| Another file under the name | `KS_FILE_CHANGED`: another file number or time of making, a file shorter than at the first call, no file, or other bytes in the 64 before the next line. No `catch` takes it |
+| No file at the first call | [`FileNotFound`](errors.md#catch-what-goes-wrong-outside), as for every other read |
 
 ⚠️ A change of the same file in its middle, more than 64 bytes before or anywhere behind the next line, is not noticed when the file is not shorter. The loop then reads what is there now.
 
