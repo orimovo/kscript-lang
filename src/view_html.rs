@@ -1,7 +1,5 @@
-//! Lowers a `view` declaration to statements. A typed view
-//! ([`crate::views::typed`]) concatenates its literal text with escaped
-//! values. A view kept as source ([`crate::views::check`]) hands the source,
-//! its references and its parameters to the library's `declare`.
+//! Lowers a view ([`crate::views::check`]) to statements that concatenate its
+//! literal text with escaped values.
 //!
 //! Every node is built by a function that is never inlined: the AST types are
 //! large, and building them in place made this the largest part of views in
@@ -11,9 +9,7 @@ use crate::maps::{BTreeMap, BTreeSet};
 use crate::syntax::{self, Arg, E, Expr, Markup, S, Stmt};
 #[cfg(feature = "host")]
 use crate::views::Heard;
-use crate::views::{
-    Component, Directive, Field, Given, Piece, Range, Reference, Rejection, Site, check, typed,
-};
+use crate::views::{Component, Directive, Field, Given, Piece, Range, Rejection, Site, check};
 
 /// A view's `{layout …}` call: the module alias, when qualified, and the name.
 pub(crate) struct Layout {
@@ -108,11 +104,6 @@ fn binary(left: Expr, op: &str, right: Expr) -> Expr {
 #[inline(never)]
 fn member(base: Expr, field: &str, at: Range) -> Expr {
     node(E::Property(Box::new(base), field.into(), false, at.0), at)
-}
-
-#[inline(never)]
-fn entry(entries: &mut Vec<(String, Expr)>, key: &str, value: Expr) {
-    entries.push((key.into(), value));
 }
 
 #[inline(never)]
@@ -632,10 +623,7 @@ impl Lower<'_> {
                         Site::Number => Markup::Number,
                         Site::Css => Markup::Css,
                         Site::Asset => Markup::Asset,
-                        // `on=` belongs to views kept as source.
-                        Site::Rcdata | Site::Attribute(_) | Site::Handler | Site::Json => {
-                            Markup::Attribute
-                        }
+                        Site::Rcdata | Site::Attribute(_) | Site::Json => Markup::Attribute,
                     };
                     #[cfg(feature = "host")]
                     let value = match kind {
@@ -886,7 +874,7 @@ pub(crate) fn lower(
     alias: &str,
     at: Range,
 ) -> Result<Lowered, Rejection> {
-    let pieces = typed(source, base, params, component)?;
+    let pieces = check(source, base, params, component)?;
     let mut padded = " ".repeat(base);
     padded.push_str(source);
     let mut lower = Lower {
@@ -940,76 +928,4 @@ pub(crate) fn lower(
         #[cfg(feature = "host")]
         bound: lower.bound,
     })
-}
-
-/// The body of a view kept as source: `alias.declare(source, refs, values)`.
-/// The checker sees the parameters as slots and no handlers, and every
-/// `{book.title}` also becomes a field access with the reference's span, so the
-/// compiler checks the path against the parameter's type. The value is unused
-/// and has no effect.
-pub(crate) fn declared(
-    source: String,
-    base: usize,
-    params: &[&str],
-    alias: &str,
-    at: Range,
-) -> Result<Vec<Stmt>, Rejection> {
-    let refs = check(&source, base, params, None)?;
-    let mut body = vec![];
-    for r in refs.iter().filter(|r| !r.path.is_empty()) {
-        let mut access = name(&r.name, r.span);
-        for field in &r.path {
-            access = member(access, field, r.span);
-        }
-        push(&mut body, S::Expr(access), r.span);
-    }
-    let mut entries = vec![];
-    for r in &refs {
-        entries.push(reference(r, &source, base, at));
-    }
-    let mut values = vec![];
-    for param in params {
-        entry(&mut values, param, name(param, at));
-    }
-    let args = vec![
-        argument(node(E::Str(source), at)),
-        argument(node(E::List(entries), at)),
-        argument(node(E::Map(values, vec![]), at)),
-    ];
-    let declare = member(name(alias, at), "declare", at);
-    let call = node(E::Call(Box::new(declare), args), at);
-    push(&mut body, S::Return(Some(call)), at);
-    Ok(body)
-}
-
-/// One reference as the data a library receives.
-#[inline(never)]
-pub(crate) fn reference(r: &Reference, source: &str, base: usize, at: Range) -> Expr {
-    // Characters, like `slice` and `length`, not bytes.
-    let chars = |to: usize| {
-        let to = to - base;
-        let count = source.get(..to).map_or(to, |head| head.chars().count());
-        node(E::Int(count as i64), at)
-    };
-    let (kind, attribute) = match &r.site {
-        Site::Text | Site::Rcdata => ("text", ""),
-        Site::Attribute(name) => ("attribute", name.as_str()),
-        Site::Url(name, _) => ("url", name.as_str()),
-        Site::Path(name) => ("path", name.as_str()),
-        Site::Handler => ("handler", ""),
-        // Typed views only.
-        Site::Asset | Site::Number | Site::Css | Site::Json => ("", ""),
-    };
-    let mut path = vec![];
-    for field in &r.path {
-        path.push(string(field, at));
-    }
-    let mut map = vec![];
-    entry(&mut map, "name", string(&r.name, at));
-    entry(&mut map, "path", node(E::List(path), at));
-    entry(&mut map, "start", chars(r.span.0));
-    entry(&mut map, "end", chars(r.span.1));
-    entry(&mut map, "kind", string(kind, at));
-    entry(&mut map, "attribute", string(attribute, at));
-    node(E::Map(map, vec![]), at)
 }

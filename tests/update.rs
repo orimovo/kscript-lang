@@ -117,7 +117,7 @@ fn chrome_is_developer_only_and_never_uses_project_commands() {
             run(&["chrome", "extension", "--url", "other"])["diagnostics"][0]["code"],
             "KS_USAGE"
         );
-        // Neither a stripped index nor a stale version may select the legacy ZIP.
+        // Without an index, or with one for another version, nothing is fetched.
         for index in [
             None,
             Some(serde_json::json!({"chrome":{"version":"0.1.0"}})),

@@ -28,23 +28,29 @@ mod files;
 mod form;
 mod gc;
 mod host;
+mod mapped;
 mod memory;
 #[cfg(feature = "host")]
 mod packed;
+mod problems;
 #[cfg(feature = "host")]
 mod process;
 mod refinement;
+mod regex;
 mod runtime;
 #[cfg(feature = "host")]
 mod seal;
 #[cfg(feature = "host")]
 mod service;
+#[cfg(feature = "host")]
+mod settings;
 mod sha256;
 mod slots;
 #[cfg(feature = "host")]
 mod sockets;
 #[cfg(feature = "host")]
 mod system;
+mod title;
 mod values;
 mod version;
 mod vm;
@@ -273,7 +279,7 @@ impl Input {
                     .ok()
                     .filter(|f| f & 6 != 6 && *f < 8)?,
                 pattern: if r.bool()? {
-                    Some(Box::new(refinement::Pat::new(r.text()?).ok()?))
+                    Some(std::sync::Arc::new(regex::parse(r.text()?)?))
                 } else {
                     None
                 },
@@ -301,6 +307,12 @@ impl Input {
             ahead: Default::default(),
         })
     }
+}
+
+fn check_deadline() -> Result<(), &'static str> {
+    #[cfg(feature = "host")]
+    system::check_deadline()?;
+    Ok(())
 }
 
 pub fn start(bytes: &'static [u8]) {
@@ -333,6 +345,7 @@ fn fault(code: String, pc: usize) -> vm::Fault {
         pc,
         callers: Vec::new(),
         message: None,
+        problems: Default::default(),
     }
 }
 
@@ -434,8 +447,8 @@ fn launch(options: &[String], rules: &[Rule], run: impl FnOnce() -> Result<Strin
             let mut places = vec![(e.body, e.pc)];
             places.extend(e.callers.iter().rev());
             let text = match &e.message {
-                Some(message) => words::uncaught(rules, message, &places),
-                None => words::stopped(&e.code, places[0]),
+                Some(message) => words::uncaught(rules, message, &places, &e.problems),
+                None => words::stopped(&e.code, places[0], &e.problems),
             };
             eprintln!("{text}");
             3

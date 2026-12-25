@@ -537,30 +537,23 @@ fn no_component_moves_where_a_form_posts() {
             "{head}component Card {{\n    title: string\n    ```html\n    <p>{{title}}</p>{tag}\n    ```\n}}\n"
         )
     };
-    let typed = "import './component.kscript' as component\nimport './view.kscript' as view\n";
-    let kept = "import './component.kscript' as component\nimport './kept.kscript' as view\n";
-    p.put(
-        "kept.kscript",
-        "export interface View { source: string }\nexport fn declare(source: string, refs: list, values: map): View => {source: source}\n",
-    );
-    for head in [typed, kept] {
-        for (tag, at) in [
-            (
-                "<button formaction=\"//evil.example\">x</button>",
-                "formaction",
-            ),
-            ("<input type=\"submit\" FORMMETHOD=\"get\">", "FORMMETHOD"),
-            ("<base href=\"//evil.example\">", "<base"),
-        ] {
-            assert_eq!(
-                p.refused(&source(head, tag)),
-                ("KS_VIEW".into(), at.into()),
-                "{head}{tag}"
-            );
-        }
+    let head = "import './component.kscript' as component\nimport './view.kscript' as view\n";
+    for (tag, at) in [
+        (
+            "<button formaction=\"//evil.example\">x</button>",
+            "formaction",
+        ),
+        ("<input type=\"submit\" FORMMETHOD=\"get\">", "FORMMETHOD"),
+        ("<base href=\"//evil.example\">", "<base"),
+    ] {
+        assert_eq!(
+            p.refused(&source(head, tag)),
+            ("KS_VIEW".into(), at.into()),
+            "{tag}"
+        );
     }
     p.output(&source(
-        typed,
+        head,
         "<button>formaction</button><!-- formmethod=\"get\" -->",
     ));
     // A plain view prints no token of its own, so it keeps them.

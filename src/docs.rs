@@ -277,6 +277,7 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                         "hostProcess" => "exec",
                         "hostClock" => "clock",
                         "hostEnv" => "env",
+                        s if s.starts_with("hostSetting") => "settings",
                         _ => "listen",
                     });
                 }

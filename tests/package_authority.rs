@@ -344,6 +344,39 @@ fn a_package_that_may_save_through_an_adapter_gets_no_raw_write() {
     }
 }
 
+// Another version of an adapter, or a changed copy, has no host interface. The
+// refusal names the package, since its reader did not write that file.
+#[test]
+fn an_adapter_of_another_release_is_refused_by_name() {
+    let a = App::new();
+    a.put(
+        "reader/kscript.json",
+        &json!({
+            "schemaVersion":1,"kind":"library","name":"kscript/http","version":"0.3.0-rc.3",
+            "exports":{".":"index.kscript"},"dependencies":{}
+        })
+        .to_string(),
+    );
+    a.put(
+        "reader/index.kscript",
+        "export fn load(): string => hostReceive('x')",
+    );
+    a.put(
+        "kscript.json",
+        &json!({"schemaVersion":1,"dependencies":{
+            "kscript/http":{"path":"reader","listen":true}
+        }})
+        .to_string(),
+    );
+    a.put(
+        "main.kscript",
+        "import 'kscript/http' as http\necho http.load()",
+    );
+    let refused = a.fail(&["lock", "main.kscript"])["diagnostics"][0].clone();
+    assert_eq!(refused["code"], "KS_CALL", "{refused}");
+    assert_eq!(refused["package"], "kscript/http", "{refused}");
+}
+
 // A host right and a delegation can share a name. Gaining the delegation
 // must still count as new authority.
 #[test]

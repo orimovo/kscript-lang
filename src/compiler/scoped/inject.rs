@@ -96,7 +96,7 @@ impl Compiler<'_, '_> {
                     && *k != "handleHtml"
             })
             .collect();
-        names.sort();
+        names.sort_unstable();
         let (mut named, mut json) = (vec![], None);
         for name in names {
             let id = self.cx.names[c.owner][name];
@@ -466,12 +466,9 @@ impl Compiler<'_, '_> {
     /// `form(self): map?`: the fields of a posted form, or null for another
     /// kind of body. A child of the block may have that name too, and so may a
     /// function of the library that takes more than the block.
-    fn form_hook(&self, c: &Contract) -> Result<Option<usize>> {
+    pub(super) fn form_hook(&self, c: &Contract) -> Result<Option<usize>> {
         let named = self.cx.names[c.owner].get("form").copied();
-        let hook = named.filter(|&id| {
-            let f = self.cx.functions[id - 1].1;
-            receiver_hook(c.block, f) && f.params.len() == 1 && f.result != c.block.result
-        });
+        let hook = named.filter(|&id| form_receiver(c.block, self.cx.functions[id - 1].1));
         let Some(id) = hook else {
             return Ok(None);
         };
@@ -584,15 +581,18 @@ impl Compiler<'_, '_> {
         self.patch(have);
         // `&` reads a form and `%` is strict. `~` converts the text of either
         // for a library that cannot tell them apart.
+        // A mapping's rule names the struct, and says how alone.
+        let mapped = c.reads.take().map(|id| format!("={id}"));
         let read = |this: &mut Self, how: char| {
+            let mapped = mapped.as_deref().filter(|_| how == '%');
             if let Some(asked) = asked {
-                let key = this.key(&how.to_string());
+                let key = this.key(mapped.unwrap_or(&how.to_string()));
                 this.emit(Op::Store(asked.sent));
                 this.emit(Op::String(key));
                 this.emit(Op::Store(asked.how));
                 this.emit(Op::Load(asked.sent));
             }
-            let key = this.key(&format!("{how}{base}"));
+            let key = this.key(mapped.unwrap_or(&format!("{how}{base}")));
             let boundary = this.emit(Op::Boundary(key));
             this.spans[boundary] = at;
         };
@@ -610,12 +610,9 @@ impl Compiler<'_, '_> {
         let mut ok = match asked {
             None => self.emit(Op::Jump(0)),
             Some(asked) => {
-                let checked = self.key("");
                 self.emit(Op::Store(slot));
                 self.emit(Op::Load(slot));
                 self.emit(Op::Store(asked.sent));
-                self.emit(Op::String(checked));
-                self.emit(Op::Store(asked.how));
                 self.emit(Op::Null);
                 self.emit(Op::Jump(0))
             }

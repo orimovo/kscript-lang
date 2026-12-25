@@ -1,7 +1,11 @@
-export const taskName: string = "{{file}}"
+import "kscript/schedule" as schedule
 
-// Both timestamps are in seconds.
-export fn due(now: int, lastRun: int?): bool {
-    if lastRun == null { return true }
-    return now - (lastRun ?? now) >= 3600
+fn cleanUp() {
+    echo "Cleaning"
 }
+
+// `kscript schedule` keeps this running. A job goes to its queue at a time with
+// schedule.job(Digest->prepare(), cron: "0 7 * * mon-fri", zone: "Europe/London")
+fn main(words?: list<string>): int => schedule.run(words, [
+    schedule.call("clean-up", cleanUp, cron: "*/10 * * * *")
+])

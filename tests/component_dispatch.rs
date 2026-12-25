@@ -12,19 +12,19 @@ export interface Comp { members: int }
 export fn block(name: string): Comp => {members: 0}
 export fn field(self: Comp, name: string, type: FieldType): Comp => self
 export fn member(self: Comp, name: string): Comp => {members: self.members + 1}
-export fn view(self: Comp, source: string, refs: list): Comp => self
 "#;
 
 const VIEW: &str = r#"
-export interface View { source: string, refs: list, values: map }
-export fn declare(source: string, refs: list, values: map): View => {source: source, refs: refs, values: values}
+export sealed type Html with [string] {}
+export fn escapeValue(value: any): string => "{value}"
+export fn control(action: string): string => 'value="' + action + '"'
 "#;
 
 const HEAD: &str = "import './component.kscript' as component\nimport './view.kscript' as view\ncomponent Counter {\n    count: int = 0\n    label: string\n    action up() => {count: count + 1}\n    action add(by: int) => {count: count + by}\n    action rename(label: string) => {label: label}\n    ```html\n<p>{count}</p><b>{label}</b><button on={up}>+</button>\n    ```\n}\nlet s: Counter = {count: 1, label: \"tea\"}\n";
 
-const APP: &str = "let a = Counter.dispatch(s, Counter.Action.up, {})\nlet b = Counter.dispatch(s, Counter.Action.add, {by: 4})\nlet c = Counter.dispatch(s, Counter.Action.rename, {label: \"coffee\"})\nlet bad = Counter.dispatch(s, Counter.Action.add, {by: \"x\"}) catch => Counter.view(s)\necho a.values.count\necho b.values.count\necho c.values.label\necho bad.values.count\necho Counter.view(s).refs.length\n";
+const APP: &str = "let a = Counter.dispatch(s, Counter.Action.up, {})\nlet b = Counter.dispatch(s, Counter.Action.add, {by: 4})\nlet c = Counter.dispatch(s, Counter.Action.rename, {label: \"coffee\"})\nlet bad = Counter.dispatch(s, Counter.Action.add, {by: \"x\"}) catch => Counter.view(s)\necho a\necho b\necho c\necho bad\n";
 
-const EXPECTED: &str = "2\n5\ncoffee\n1\n3";
+const EXPECTED: &str = "<p>2</p><b>tea</b><button value=\"up\">+</button>\n<p>5</p><b>tea</b><button value=\"up\">+</button>\n<p>1</p><b>coffee</b><button value=\"up\">+</button>\n<p>1</p><b>tea</b><button value=\"up\">+</button>";
 
 struct Project(PathBuf);
 
@@ -135,25 +135,16 @@ fn a_member_named_like_a_generated_function_is_refused() {
 }
 
 #[test]
-fn without_a_view_library_a_component_has_no_dispatch() {
+fn without_a_view_library_a_component_has_no_markup() {
     let p = Project::new("none");
     let source = HEAD.replace("import './view.kscript' as view\n", "");
     let d = p.diagnostic(&format!(
         "{source}echo Counter.dispatch(s, Counter.Action.up, {{}})"
     ));
-    assert_eq!(d["code"], "KS_IMPORT");
+    assert_eq!(d["code"], "KS_VIEW");
 }
 
 const LIMITED: &str = "import './component.kscript' as component\nimport './view.kscript' as view\ncomponent Counter {\n    count: Small = 0\n    secret: string\n    action up() => {count: count + 1}\n    action add(by: int) => {count: count + by}\n    ```html\n<p>{count}</p><button on={up}>+</button>\n    ```\n}\n";
-
-#[test]
-fn state_the_markup_never_shows_stays_out_of_the_view_values() {
-    let p = Project::new("values");
-    p.put(&format!(
-        "type Small with [int] {{ max: 2 }}\n{LIMITED}let s: Counter = {{count: 1, secret: \"k\"}}\nlet v = Counter.view(s)\necho \"secret\" in v.values\necho v.values.count\n"
-    ));
-    assert_eq!(p.ok(&["run", "main.test.kscript"])["output"], "false\n1");
-}
 
 #[test]
 fn a_method_name_the_view_library_would_refuse_is_a_compile_error() {
@@ -173,11 +164,14 @@ fn a_member_result_that_breaks_a_field_is_a_validation_failure() {
         "type Small with [int] {{ max: 2 }}\n{LIMITED}let s: Counter = {{count: 2, secret: \"k\"}}\n"
     );
     p.put(&format!(
-        "{head}let a = Counter.dispatch(s, Counter.Action.up, {{}}) catch => Counter.view(s)\necho a.values.count\nlet b = Counter.up(s) catch => s\necho b.count\n"
+        "{head}let a = Counter.dispatch(s, Counter.Action.up, {{}}) catch => Counter.view(s)\necho a\nlet b = Counter.up(s) catch => s\necho b.count\n"
     ));
     let (code, data) = p.run(&["run", "main.test.kscript"]);
     assert_eq!(code, Some(0), "{data}");
-    assert_eq!(data["result"]["output"], "2\n2");
+    assert_eq!(
+        data["result"]["output"],
+        "<p>2</p><button value=\"up\">+</button>\n2"
+    );
 }
 
 // Dispatch fills an action's parameters from client input, so a policy that

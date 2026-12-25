@@ -522,7 +522,7 @@ impl Compiler<'_, '_> {
         if !seen.insert(id) {
             return None;
         }
-        if self.is_model(id) {
+        if self.cx.is_model(id) {
             return Some(("KS_EXPOSE", "a model"));
         }
         let rule = &self.cx.program.rules[id];
