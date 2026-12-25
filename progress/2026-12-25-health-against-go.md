@@ -36,6 +36,8 @@ The gain over the step before it, built app and `kscript run`, in all jobs that 
 | 8 | A small reply with two calls of the system fewer | +0.6% to +3.2% | 1 of 8 | kept with step 5 |
 | 9 | The reactor is woken for a body on its way, and looks soon after each wake | a repair | | kept |
 | 10 | It does not rest beside a client that sends 32 KB or takes 64 KB at a time | a repair | | kept |
+| 11 | A worker wakes the reactor for a request in pieces, once in a millisecond | a repair | | kept |
+| 12 | After a silent client the accept thread waits for nobody during a millisecond | a repair | | kept |
 | 5 and 8 | Measured together, run 51742233286 | 0% to +4.7% | 3 of 8 | 3% to 5% less processor time for a request in all four jobs |
 
 Steps 1 to 5 are runs 51722467452 and 51724652952, step 6 is 51733582808, step 7 is 51736789271, step 8 is 51738872561, step 9 is 51746133121 and step 10 is 51748144347. Step 9 changed `/health` by less than the spread. Step 10 was not beside step 9 in one job. Against main it gains 16% to 26% there.
@@ -69,16 +71,36 @@ The one figure above main, eight long replies with one worker, is from one job o
 
 Steps 1 to 8 had made bodies and long replies 5% to 28% slower with one worker (run 51743782803). Nobody woke the reactor by chance any more, and it slept up to 5 ms beside a body that was on its way. Steps 9 and 10 repair the cause.
 
+### Measured again after the review
+
+Runs 51758966210 (step 11) and 51764905886 (step 12), eight jobs on six kinds of processor. Neither step changes `/health` by more than the spread. To Go, one worker and eight clients, the built app has −8.5% to +14.1% and `kscript run` −12.4% to +8.7%.
+
+- One 900 KB reply with one worker takes 22% to 51% less time than main, not 32% to 46%.
+- Eight clients with 900 KB replies and one worker: −40% to +43% in eight jobs, and three of them are above main. The times of main itself differ by a factor of two, so this shows neither a gain nor a loss.
+
+## Found in the review
+
+| Load | Main | Before the repair | Now |
+| --- | ---: | ---: | ---: |
+| A request in two pieces beside 8 clients that compute, 4 workers, slowest 5% | 8.3 to 16.7 ms | 46.0 to 54.4 ms | 8.3 to 19.6 ms |
+| 16 clients that compute, 4 workers, slowest 5% | 21 to 44 ms | 37 to 61 ms | 22 to 44 ms |
+| Silent connections of one address above its limit, turned away in a second | 21,000 to 49,000 | 10,800 to 14,500 | 25,300 to 68,600 |
+
+- The first two: nobody woke the reactor while each worker always found another request. So it slept its full 50 ms.
+- The third: each silent connection cost the accept thread its 50 µs. One address could hold up all others with a fifth to a half of the connections that main needs.
+- What is left: a request in two pieces, 6 ms apart, beside eight clients on `/health` has 0.7 to 1.5 ms in its slowest 5%. Main has 0.2 to 0.9 ms.
+- Not from this work: with many long replies at once, the slowest readers are cut off when their replies fill the share of the memory budget. On Linux with 64 MB these are 122 to 127 of 400, on main too, and none with 256 MB.
+
 ## Limits
 
-All time limits, limits for an address and the memory budget are as before. Slow clients, and those that wait for their address, still end at the same moment while the reactor sleeps: two tests for it were written before the first change. A silent client costs the accept thread 50 µs at most, and only while a worker rests.
+All time limits, limits for an address and the memory budget are as before. Slow clients, and those that wait for their address, still end at the same moment while the reactor sleeps: two tests for it were written before the first change. A silent client costs the accept thread 50 µs at most, only while a worker rests, and once in a millisecond for all of them together.
 
 ## Size
 
-| Linux x64 command, musl, on main `3662a792` | Main | Now |
+| Linux x64 command, musl, against main `9d2ec0e4` | Main | Now |
 | --- | ---: | ---: |
-| Production (`--no-default-features`) | 2,614,272 | 2,614,400 |
-| With `--features host` | 3,800,240 | 3,641,040 |
+| Production (`--no-default-features`) | 2,616,480 | 2,616,416 |
+| With `--features host` | 3,804,688 | 3,645,680 |
 
 The command with a host carried the text of `sockets.rs` and `system.rs` unpacked for `kscript build`: 4,032 of the 5,984 bytes that steps 1 to 8 added were such text. Both are now packed as the other sources are, which saves 158,816 bytes.
 
@@ -88,4 +110,6 @@ The command with a host carried the text of `sockets.rs` and `system.rs` unpacke
 | --- | --- |
 | Unit tests `sockets:: system:: memory::`, macOS arm64 | 156 passed, and 50 of 50 repeats |
 | All tests with `sockets`, `io::`, `echo`, `service_workers`, `mcp_http`, `memory`, `budgets`, `host_guards`, `connect::`, `native`, `fast_build`, `docs_drift`, `types_in_documentation` or `script_arguments` in the name | 285 passed with the features of CI, 86 without, 141 without a catalogue |
-| Windows | Not run by hand |
+| The same unit tests after the review | 158 passed, and 50 of 50 repeats |
+| Attacks on a running server, Linux, one and four workers, beside main: slow heads and bodies, half-closed, silent, smuggled and second requests, bursts, clients that never read | Same answers, and the same moment for each time limit |
+| Windows | Only on GitHub. Run 51753041887 was red there: a test helper took a line end of Windows for a text over two lines. Repaired |
