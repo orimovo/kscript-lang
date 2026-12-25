@@ -754,17 +754,17 @@ fn keep(path: &Path, delete: bool) -> fs::File {
     options.open(path).unwrap()
 }
 
-/// Runs a listing while the folder "name" is kept, then lets it go.
+/// Makes a call while the folder "name" is kept, then lets it go.
 #[cfg(windows)]
-fn list_while_kept(dir: &Temp, folder: &str, delete: bool) -> Result<Val, String> {
+fn while_kept(dir: &Temp, delete: bool, call: &str, folder: &str) -> Result<Val, String> {
     let kept = keep(&dir.0.join("name"), delete);
     let release = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(100));
         drop(kept);
     });
-    let listed = run("hostList", &[text(folder), Val::Bool(true)]);
+    let done = run(call, &[text(folder), Val::Bool(true)]);
     release.join().unwrap();
-    listed
+    done
 }
 
 #[cfg(windows)]
@@ -772,23 +772,73 @@ fn list_while_kept(dir: &Temp, folder: &str, delete: bool) -> Result<Val, String
 fn a_folder_that_is_deleted_while_it_is_listed_is_missing() {
     let dir = Temp::new(&["--read"]);
     fs::create_dir(dir.0.join("name")).unwrap();
-    let inside = list_while_kept(&dir, "name", true);
+    let inside = while_kept(&dir, true, "hostList", "name");
     assert_eq!(inside, Err(MISSING.into()));
     fs::create_dir(dir.0.join("name")).unwrap();
-    let above = list_while_kept(&dir, "", true);
+    let above = while_kept(&dir, true, "hostList", "");
     assert!(above.is_ok(), "{above:?}");
 }
 
 #[cfg(windows)]
 #[test]
-fn a_folder_that_is_busy_for_a_moment_is_listed() {
-    let dir = Temp::new(&["--read"]);
+fn a_folder_that_is_busy_for_a_moment_is_listed_and_deleted() {
+    let dir = Temp::new(&["--read", "--edit"]);
     fs::create_dir(dir.0.join("name")).unwrap();
     fs::write(dir.0.join("name/a"), "a").unwrap();
-    let inside = list_while_kept(&dir, "name", false).unwrap();
+    let inside = while_kept(&dir, false, "hostList", "name").unwrap();
     assert_eq!(listed(&inside), ["name/a"]);
-    let above = list_while_kept(&dir, "", false).unwrap();
+    let above = while_kept(&dir, false, "hostList", "").unwrap();
     assert_eq!(listed(&above), ["name", "name/a"]);
+    let deleted = while_kept(&dir, false, "hostDelete", "name");
+    assert_eq!(deleted, Ok(Val::Bool(true)));
+    assert!(dir.names().is_empty());
+}
+
+/// Windows follows a junction. One that takes a folder's place while the folder
+/// is busy must not be read. Its target is kept, so nothing here depends on time.
+#[cfg(windows)]
+#[test]
+fn a_junction_that_comes_while_a_folder_is_read_is_not_followed() {
+    let dir = Temp::new(&[]);
+    fs::create_dir_all(dir.0.join("in/sub")).unwrap();
+    fs::create_dir(dir.0.join("outside")).unwrap();
+    fs::write(dir.0.join("outside/secret"), "s").unwrap();
+    dir.grant(&["--read"], "in");
+    let _kept = keep(&dir.0.join("outside"), false);
+    crate::system::CHECKED.set(|path| {
+        let was = path.with_file_name("was");
+        if path.ends_with("sub") && !was.exists() {
+            fs::rename(path, was).unwrap();
+            // `mklink` knows no `\\?\` before a path.
+            let plain = |path: &Path| path.to_str().unwrap().replace(r"\\?\", "");
+            let target = path.parent().unwrap().with_file_name("outside");
+            let mut make = std::process::Command::new("cmd");
+            make.args(["/d", "/c", "mklink", "/J", &plain(path), &plain(&target)]);
+            assert!(make.output().unwrap().status.success());
+        }
+    });
+    let listed = run("hostList", &[text("sub"), Val::Bool(true)]);
+    crate::system::CHECKED.set(|_| {});
+    assert_eq!(listed, Err(DENIED.into()));
+}
+
+/// Runs `icacls` on a folder, and says whether it did it.
+#[cfg(windows)]
+fn rights(path: &Path, args: [&str; 2]) -> bool {
+    let mut command = std::process::Command::new("icacls");
+    let done = command.arg(path).args(args).output();
+    done.is_ok_and(|done| done.status.success())
+}
+
+/// Takes a denial away again, also when the test fails.
+#[cfg(windows)]
+struct Denied(PathBuf);
+
+#[cfg(windows)]
+impl Drop for Denied {
+    fn drop(&mut self) {
+        rights(&self.0, ["/remove:d", "*S-1-1-0"]);
+    }
 }
 
 /// A refusal that stays is no missing folder: access that is denied, or a
@@ -808,16 +858,11 @@ fn a_folder_that_stays_refused_is_not_called_missing() {
     refused("");
     drop(kept);
     // Everyone may not list it.
-    let rights = |args: [&str; 2]| {
-        let mut command = std::process::Command::new("icacls");
-        let done = command.arg(&name).args(args).output().unwrap();
-        assert!(done.status.success(), "{done:?}");
-    };
-    rights(["/deny", "*S-1-1-0:(RD)"]);
+    let _denied = Denied(name.clone());
+    assert!(rights(&name, ["/deny", "*S-1-1-0:(RD)"]));
     assert!(fs::read_dir(&name).is_err());
     refused("name");
     refused("");
-    rights(["/remove:d", "*S-1-1-0"]);
 }
 
 /// Both programs found no file. The first line must not go where the second is.
