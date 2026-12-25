@@ -118,6 +118,7 @@ fn standalone_runtime_sources_match_the_stripped_files() {
         include_str!("email.rs"),
         include_str!("gc.rs"),
         include_str!("refinement.rs"),
+        include_str!("name.rs"),
         include_str!("form.rs"),
         include_str!("mapped.rs"),
         include_str!("problems.rs"),
@@ -138,7 +139,7 @@ fn standalone_runtime_sources_match_the_stripped_files() {
         // The blanks before a line are gone, so no text may go over one.
         assert_eq!(text_over_a_line(file), None);
     }
-    assert_eq!(packed.len(), 21);
+    assert_eq!(packed.len(), 22);
 }
 
 /// The line where a text starts that ends on a later one without a backslash.
@@ -274,6 +275,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         email,
         gc,
         refinement,
+        name,
         form,
         mapped,
         problems,
@@ -289,8 +291,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         meter,
         cycle,
         standalone,
-    ] = <[&str; 21]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
-        .expect("twenty-one packed runtime sources");
+    ] = <[&str; 22]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
+        .expect("twenty-two packed runtime sources");
     // A function nothing calls is not written out. The others keep their
     // numbers, which a failure prints.
     let entered = program.reachable();
@@ -313,6 +315,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         ("sha256", sha256),
         ("gc", gc),
         ("refinement", refinement),
+        ("name", name),
         ("form", form),
         ("mapped", mapped),
         ("problems", problems),
@@ -616,20 +619,20 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         )
         .unwrap();
         for item in &rule.text {
-            write!(source, "{item:?}.to_owned(),").unwrap();
+            write!(source, "name::Name({item:?}),").unwrap();
         }
         source.push_str("],variants:vec![");
         for member in &rule.variants {
-            write!(source, "{member:?}.to_owned(),").unwrap();
+            write!(source, "name::Name({member:?}),").unwrap();
         }
         source.push_str("],fields:");
         // An empty one needs no code that fills a map.
         if rule.fields.is_empty() {
             source.push_str("Default::default()");
         } else {
-            source.push_str("values::ordered(vec![");
+            source.push_str("pairs(&[");
             for (key, kind) in &rule.fields {
-                write!(source, "({key:?}.to_owned(),{kind:?}.to_owned()),").unwrap();
+                write!(source, "({key:?},{kind:?}),").unwrap();
             }
             source.push_str("])");
         }
@@ -637,19 +640,19 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         if rule.optional.is_empty() {
             source.push_str("Default::default()");
         } else {
-            source.push_str("names(vec![");
+            source.push_str("names(&[");
             for key in &rule.optional {
-                write!(source, "{key:?}.to_owned(),").unwrap();
+                write!(source, "{key:?},").unwrap();
             }
             source.push_str("])");
         }
         source.push_str(",checks:vec![");
         for term in &rule.checks {
-            write!(source, "{term:?}.to_owned(),").unwrap();
+            write!(source, "name::Name({term:?}),").unwrap();
         }
         write!(
             source,
-            "],name:{:?}.to_owned(),hidden:{}}},",
+            "],name:name::Name({:?}),hidden:{}}},",
             rule.name, rule.hidden
         )
         .unwrap();
