@@ -4,7 +4,7 @@
 //! type, and only a string that the lowering put together.
 
 use super::*;
-use crate::syntax::Markup;
+use crate::syntax::{self, Markup};
 
 impl Compiler<'_, '_> {
     pub(super) fn markup(&mut self, kind: &Markup, alias: &str, value: &Expr) -> Result<String> {
@@ -17,6 +17,10 @@ impl Compiler<'_, '_> {
             return self.kept(field, *changed, alias, value);
         }
         #[cfg(feature = "host")]
+        if let Markup::Passed(property) = kind {
+            return Ok(self.passed(property, value));
+        }
+        #[cfg(feature = "host")]
         if let Markup::Files(record) = kind {
             let ty = self.cx.checked_type(self.module, record, self.at)?;
             self.emit(Op::Int(self.files_of(&ty).unwrap_or(0)));
@@ -24,7 +28,15 @@ impl Compiler<'_, '_> {
         }
         #[cfg(feature = "host")]
         if let Markup::Fits(record, input) = kind {
-            self.fitting(record, input, value)?;
+            let hidden = self.fitting(record, input, value)?;
+            // What was typed into it is not written back, as for a password.
+            if hidden
+                && matches!(&value.kind, E::Str(control) if control == "text" || control == "area")
+            {
+                let secret = self.key("secret");
+                self.emit(Op::String(secret));
+                return Ok("string".into());
+            }
             return self.expr(value);
         }
         if matches!(kind, Markup::Given) {
@@ -197,17 +209,18 @@ impl Compiler<'_, '_> {
     }
 
     /// Refuses a control that cannot send what its input takes, and names one
-    /// that can.
+    /// that can. Whether the input is hidden.
     #[cfg(feature = "host")]
-    fn fitting(&self, record: &str, input: &str, kind: &Expr) -> Result<()> {
+    fn fitting(&self, record: &str, input: &str, kind: &Expr) -> Result<bool> {
         let E::Str(control) = &kind.kind else {
-            return Ok(());
+            return Ok(false);
         };
         let record = self.cx.checked_type(self.module, record, self.at)?;
         let fields = rule_id(&record).map(|id| &self.cx.program.rules[id].fields);
         let Some(ty) = fields.and_then(|fields| fields.get(input)) else {
-            return Ok(());
+            return Ok(false);
         };
+        let hidden = ty.starts_with("hidden ");
         let ty = ty.trim_start_matches("hidden ").trim_end_matches('?');
         let item = ty.strip_suffix("[]").map(|item| item.trim_end_matches('?'));
         let file = self.cx.largest_file(item.unwrap_or(ty)).is_some();
@@ -231,7 +244,7 @@ impl Compiler<'_, '_> {
             ),
         };
         if control == "option" || takes.contains(&control.as_str()) {
-            return Ok(());
+            return Ok(hidden);
         }
         let message = format!("This control cannot send {input}, which is {better}");
         Err(err("KS_TYPE", span(kind), &message))
@@ -290,6 +303,91 @@ impl Compiler<'_, '_> {
         Ok("string".into())
     }
 
+    /// What the signature holds of a value that the page passed: the value, or
+    /// what names it when it stays on the server. The action itself reports a
+    /// property that does not exist.
+    #[cfg(feature = "host")]
+    fn passed(&mut self, path: &str, value: &Expr) -> String {
+        let start = self.body.ops.len();
+        let read = |this: &mut Self, value: &Expr, property: &str| {
+            let nullable = this.expr(value).is_ok_and(|ty| ty.ends_with('?'));
+            this.body.ops.truncate(start);
+            let base = Box::new(value.clone());
+            let kind = E::Property(base, property.into(), nullable, value.start);
+            Expr {
+                kind,
+                ..value.clone()
+            }
+        };
+        let mut value = value.clone();
+        for property in path.split('.').filter(|property| !property.is_empty()) {
+            value = read(self, &value, property);
+        }
+        let value = &value;
+        let ty = self.expr(value).unwrap_or_default();
+        self.body.ops.truncate(start);
+        let plain = ty.trim_end_matches('?');
+        let item = plain.strip_suffix("[]").unwrap_or(plain);
+        if let Some(ty) = self.travels(value) {
+            return ty;
+        }
+        let fields = rule_id(item).map(|id| self.cx.program.rules[id].fields.clone());
+        let mut fields = fields.unwrap_or_default();
+        let id = fields.remove_entry("id");
+        if item != plain {
+            // The list of the IDs. Its type does not say what it holds.
+            let kept = id.is_some_and(|(_, ty)| self.stays(&ty, &mut HashSet::new()).is_none());
+            let mut ids = syntax::fragment("x->map(.id)", 0).expect("a constant expression");
+            if let E::Method(list, ..) = &mut ids.kind {
+                **list = value.clone();
+            }
+            let ids = if kept { self.expr(&ids).ok() } else { None };
+            return ids.unwrap_or_else(|| {
+                self.body.ops.truncate(start);
+                self.none()
+            });
+        }
+        let fields: Vec<String> = match id {
+            Some((id, _)) => vec![id],
+            None => fields.into_keys().collect(),
+        };
+        let mut named = vec![];
+        for field in fields {
+            let value = read(self, value, &field);
+            if self.travels(&value).is_some() {
+                self.body.ops.truncate(start);
+                named.push((field, value));
+            }
+        }
+        if named.is_empty() {
+            return self.none();
+        }
+        let named = Expr {
+            kind: E::Map(named, vec![]),
+            ..value.clone()
+        };
+        self.expr(&named).unwrap_or_else(|_| self.none())
+    }
+
+    #[cfg(feature = "host")]
+    fn none(&mut self) -> String {
+        self.emit(Op::Null);
+        "null".into()
+    }
+
+    /// Emits a value that a page can hold.
+    #[cfg(feature = "host")]
+    fn travels(&mut self, value: &Expr) -> Option<String> {
+        let start = self.body.ops.len();
+        if let Ok(ty) = self.expr(value)
+            && self.stays(&ty, &mut HashSet::new()).is_none()
+        {
+            return Some(ty);
+        }
+        self.body.ops.truncate(start);
+        None
+    }
+
     /// Why a value of this type stays on the server, if it does.
     #[cfg(feature = "host")]
     fn stays(&self, ty: &str, seen: &mut HashSet<usize>) -> Option<(&'static str, &'static str)> {
@@ -314,6 +412,10 @@ impl Compiler<'_, '_> {
             return Some(("KS_EXPOSE", "a model"));
         }
         let rule = &self.cx.program.rules[id];
+        // The item of a list names its type without the mark.
+        if rule.hidden {
+            return Some(("KS_HIDDEN", "a hidden value"));
+        }
         match rule.base {
             "map" if !rule.fields.is_empty() => {}
             "list" | "tagged" | UNION => {}
@@ -321,8 +423,11 @@ impl Compiler<'_, '_> {
             _ => return other,
         }
         rule.fields.iter().find_map(|(field, kind)| {
-            if rule.private(field) == Some(true) {
-                return Some(("KS_HIDDEN", "a private field"));
+            match rule.private(field) {
+                Some(true) => return Some(("KS_HIDDEN", "a private field")),
+                // What comes back is data, which never sets it.
+                Some(false) => return Some(("KS_PRIVATE", "a private set field")),
+                None => {}
             }
             self.stays(kind, seen)
         })

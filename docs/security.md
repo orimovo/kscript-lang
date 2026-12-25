@@ -551,21 +551,25 @@ A [component](components.md) keeps the values that changed in the page. The page
 
 | Threat | Rule |
 | --- | --- |
-| A changed value is edited | HMAC-SHA-256 over the component, page, visitor and end time. The compiler carries `hostSeal` for `kscript/component` only |
-| A value of one visitor, page or component is used in another | The signature names all three. The visitor is the session cookie or the `Authorization` header. ⚠️ With another cookie name, a page is not bound to a person |
+| A changed value is edited | HMAC-SHA-256 over the component, site, page, visitor and time. The compiler carries `hostSeal` for `kscript/component` only |
+| Another package signs a state | Only the application, `kscript/routes` and the code that the compiler writes may call the functions of `kscript/component`. For another package it is `KS_GRANT`, also through a function value. It may still declare components |
+| A value of one visitor, page or component is used in another | The signature names all three. The visitor is a cookie whose name ends in `session`, `sessionid`, `sessid`, `sid`, `auth`, `token` or `guest`, that of `kscript/auth`, or the `Authorization` header |
+| ⚠️ A copied page | With such a cookie, a stranger gets 409. With another cookie name, a page is not bound to a person: the stranger can read it, and press it with their own rights |
+| A page from before the session cookie | Goes on for whoever has it, but only from a page of this site |
+| A press reaches the record that took its place | What the page passed in and an action reads is signed too. When it is no longer the same, the answer is 409 |
 | An old page | 12 hours at most |
 | ⚠️ The same page is sent twice in that time | Possible. The press is checked against the data of that moment. Pass a revision for a change that may happen once |
 | An action or a value that the page did not offer | The page function runs for this request, with its guards. The press must equal one that it wrote now, else 403 |
 | A field that nobody offered | Only a field that a control of the drawn page binds is read, and only a choice that it offers. Another one is 403 |
-| A secret in the page | Signed text can be read. A `hidden` or `private` field and an unexposed model cannot be kept: a build error, at any depth |
+| A secret in the page | Signed text can be read. A `hidden` or `private` field and an unexposed model cannot be kept: a build error, at any depth. A password input outside a form is one too. What was typed into a `hidden` input of an action is not written back |
 | A post from another site | `Sec-Fetch-Site` or `Origin` must be this site |
-| A guessed key | `KSCRIPT_SECRET` has at least 32 bytes, else nothing starts (`KS_SECRET`). Without it, 32 random bytes at each start. It is in no log and in no answer |
+| A guessed key | `KSCRIPT_SECRET` has at least 32 bytes, else nothing starts (`KS_SECRET`). Only its length is checked, so make it random. Without it, each start draws its own. It is in no log and in no answer, and programs that KScript starts do not get it. ⚠️ Whoever may read the environment of the process can read it |
 | A large post | 16 KiB of state for each component. Files up to the size that the type of that form allows |
 | Script in the page | None inline. One file from the same site, whose address is its hash |
 
-⚠️ The page function runs twice for each press. Keep changes in actions.
+⚠️ The page function runs twice for each press, and three times when files over 1 MiB come with it. The guards run once, before. Keep changes in actions.
 
-Tests: `live_components::`, `component_actions::` and `tests/live.py` in kscript-libraries, which also uses three browsers. ⚠️ An independent review is still needed.
+Tests: `live_components::`, `component_actions::` and `tests/live.py` in kscript-libraries, which also uses three browsers. Reviewed independently on 25 December. The [progress note](../progress/2026-12-25-live-components-review.md) says what was run.
 
 ## Derived fields and nested structs
 

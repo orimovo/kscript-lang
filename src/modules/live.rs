@@ -5,6 +5,7 @@
 //! visitor changed, draws, and answers the press that this request brought.
 //! The library decides all of that. Only what needs the declared types is here.
 use super::*;
+use crate::naming::{Item, visit};
 use crate::syntax::{Arg, Catch, E, Expr, Function, Markup, Param, Refinement};
 use crate::view_html::{Calls, LIVE};
 
@@ -28,6 +29,9 @@ pub(super) fn words(stmts: &[Stmt]) -> Option<String> {
 pub(super) struct Plan {
     /// The import that names the component library.
     pub library: String,
+    /// The package and file that declare it, so that two components of one
+    /// name do not take each other's state.
+    pub place: String,
     pub calls: Calls,
     pub bound: BTreeSet<String>,
 }
@@ -156,6 +160,69 @@ fn changes(body: &[Stmt], found: &mut BTreeSet<String>) {
     }
 }
 
+/// What the actions of a component read of its fields, as the properties that
+/// lead there: `[]` is all of it.
+type Reads<'a> = BTreeMap<&'a str, BTreeSet<Vec<&'a str>>>;
+
+/// `item.issue.id` as the name and its properties.
+fn chain(e: &Expr) -> Option<(&str, Vec<&str>)> {
+    match &e.kind {
+        E::Name(name) => Some((name, vec![])),
+        E::Property(base, property, ..) => {
+            let (name, mut path) = chain(base)?;
+            path.push(property);
+            Some((name, path))
+        }
+        _ => None,
+    }
+}
+
+fn reads<'a>(
+    fields: &[(&'a syntax::Child, &str)],
+    action: &'a syntax::Child,
+    found: &mut Reads<'a>,
+) {
+    let Some(f) = &action.method else { return };
+    // Each part of a longer chain is visited too, and does not count.
+    let mut uses: BTreeMap<(&str, Vec<&str>), isize> = BTreeMap::new();
+    visit(&f.body, &mut |item| {
+        let Item::Expr(e) = item else { return };
+        let mut count = |e: &'a Expr, by: isize| {
+            if let Some(path) = chain(e) {
+                *uses.entry(path).or_default() += by;
+            }
+        };
+        match &e.kind {
+            E::Name(_) => count(e, 1),
+            E::Property(base, ..) => {
+                count(e, 1);
+                count(base, -1);
+            }
+            // `item.price()` may read all of it.
+            E::Call(target, _) => {
+                if let E::Property(base, ..) = &target.kind {
+                    count(target, -1);
+                    count(base, 1);
+                }
+            }
+            _ => {}
+        }
+    });
+    let whole = uses.iter().any(|((name, _), n)| *name == "this" && *n > 0);
+    for (field, _) in fields {
+        let name = field.name.as_str();
+        if f.params.iter().any(|p| p.name == name) {
+            continue;
+        }
+        if whole {
+            found.entry(name).or_default().insert(vec![]);
+        }
+        for ((_, path), _) in uses.iter().filter(|((n, _), by)| *n == name && **by > 0) {
+            found.entry(name).or_default().insert(path.clone());
+        }
+    }
+}
+
 /// An action that returns nothing changes nothing.
 pub(super) fn finish(body: &mut Vec<Stmt>, at: (usize, usize)) {
     let at = At(at.0, at.1);
@@ -206,7 +273,9 @@ pub(super) fn lower(
 ) -> Vec<Stmt> {
     let at = At(span.0, span.1);
     let own = |part: &str| format!("{name}.{part}");
-    let hook = |name: &str, args: Vec<Expr>| at.call(at.get(&plan.library, name), args);
+    // `@` lets this call one of the library's own functions from a package.
+    let library = format!("@{}", plan.library);
+    let hook = |name: &str, args: Vec<Expr>| at.call(at.get(&library, name), args);
     let live = || at.name(LIVE);
     let fields: Vec<(&syntax::Child, &str)> = children
         .iter()
@@ -380,13 +449,35 @@ pub(super) fn lower(
         .iter()
         .map(|(field, ty)| format!("{}:{ty};", field.name))
         .collect();
-    let version = &crate::modules::digest(&format!("{name};{shape}"))[..12];
+    let version = &crate::modules::digest(&format!("{};{name};{shape}", plan.place))[..12];
+    // A press on what the page showed must not reach another record that has
+    // taken its place, so what the actions read of it is signed.
+    let mut read = Reads::new();
+    for action in actions {
+        reads(&fields, action, &mut read);
+    }
+    let mut passed = vec![];
+    for (field, paths) in &read {
+        for path in paths {
+            // Another action reads more of it.
+            if (0..path.len()).any(|end| paths.contains(&path[..end])) {
+                continue;
+            }
+            let kind = Markup::Passed(path.join("."));
+            let value = E::Markup(kind, plan.library.clone(), Box::new(at.get("this", field)));
+            let key = [&[*field], &path[..]].concat().join(".");
+            passed.push((key, at.expr(value)));
+        }
+    }
     let kept = hook("kept", vec![live()]);
     let mount = vec![
         at.bind(
             LIVE,
             None,
-            hook("begin", vec![at.text(name), at.text(version)]),
+            hook(
+                "begin",
+                vec![at.text(name), at.text(version), at.map(passed)],
+            ),
         ),
         at.bind(
             PATCH,

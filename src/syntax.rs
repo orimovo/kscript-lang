@@ -546,6 +546,10 @@ pub enum Markup {
     /// a type that cannot leave the server is an error here.
     #[cfg(feature = "host")]
     Keep(String, bool),
+    /// A value that the page passed to a component, or what these properties of
+    /// it lead to, such as `issue.id`. It is signed and never written.
+    #[cfg(feature = "host")]
+    Passed(String),
 }
 
 /// The parameter of a shorthand callback such as `.active` or `->trim()`.

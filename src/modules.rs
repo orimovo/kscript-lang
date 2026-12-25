@@ -128,6 +128,16 @@ impl Module {
         dots.find_map(|(at, _)| Some((*self.imports.get(&name[..at])?, &name[at + 1..])))
     }
 
+    /// The package and the file in it, the same on every host.
+    #[cfg(feature = "host")]
+    fn place(&self) -> String {
+        let file = match self.path.strip_prefix(&self.project.root) {
+            Ok(file) if self.local => file.to_string_lossy(),
+            _ => self.path.file_name().unwrap_or_default().to_string_lossy(),
+        };
+        format!("{}:{file}", self.package().unwrap_or_default())
+    }
+
     /// The identity of the package the file belongs to.
     pub(crate) fn package(&self) -> Option<&str> {
         self.manifest.as_ref()?["name"].as_str()
@@ -287,12 +297,20 @@ impl Module {
         manifest.is_some_and(|m| m["name"] == crate::test_app::PACKAGE)
     }
 
-    /// A file of the package that draws components. Its two calls sign and
-    /// remember its own text alone, so a name is enough here too.
+    /// A file of the package that draws components. Only the application picks
+    /// the one package of a name, so the name is enough here too.
     #[cfg(feature = "host")]
     pub(crate) fn draws(&self) -> bool {
         let manifest = self.manifest.as_ref();
         manifest.is_some_and(|m| m["name"] == "kscript/component")
+    }
+
+    /// Whether this file may call the functions of [`Module::draws`] that say
+    /// what was pressed and what the page keeps. Another package could sign a
+    /// state that no visitor reached.
+    #[cfg(feature = "host")]
+    pub(crate) fn steers(&self) -> bool {
+        self.local || self.draws() || self.package() == Some("kscript/routes")
     }
 
     pub(crate) fn host_adapter(&self) -> bool {
@@ -3365,6 +3383,7 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
     let looks: Vec<Option<LookHook>> = graph.iter().map(|m| look_hook(&m.stmts)).collect();
     for module in graph {
         let imports = &module.imports;
+        let place = module.place();
         let listed = module.stmts.iter().filter_map(|s| match &s.kind {
             S::Import { names, .. } => Some(names),
             _ => None,
@@ -3561,7 +3580,7 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 let drawn = events[imports[alias]]
                     .as_ref()
                     .map(|words| (alias.as_str(), words.as_str()));
-                let plan =
+                let mut plan =
                     match view_plan(name, children, imports, &declares, &html, drawn, stmt.start) {
                         Ok(plan) => plan,
                         // The markup may only fail because of the name.
@@ -3585,8 +3604,8 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                         "Reserved component member",
                     ));
                 }
-                let draws = plan.as_ref().is_some_and(|plan| plan.live.is_some());
-                if draws {
+                if let Some(live) = plan.as_mut().and_then(|plan| plan.live.as_mut()) {
+                    live.place.clone_from(&place);
                     drawn_names.insert(name.to_string());
                 }
                 for mut declared in
@@ -4969,6 +4988,7 @@ fn view_plan(
             result: format!("{alias}.Html"),
             live: drawn.map(|(library, _)| live::Plan {
                 library: library.to_owned(),
+                place: String::new(),
                 calls: built.calls,
                 bound: built.bound,
             }),

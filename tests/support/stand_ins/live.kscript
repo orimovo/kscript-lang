@@ -17,7 +17,9 @@ fn keep(name: string, value: any) { hostNote(name, value) }
 export fn send(call: string, inputs: map, fields: map, kept: map) { keep("press", {call: call, inputs: inputs, fields: fields, kept: kept}) }
 export fn said(): string { return note("said")->toJson() }
 
-export fn begin(name: string, version: string): Live {
+export fn passed(): string { return note("passed")->toJson() }
+export fn begin(name: string, version: string, given: map): Live {
+    keep("passed", {version: version, given: given})
     let press = note("press") ?? false
     return {name: name, version: version, kept: press == false ? {} : press.kept, pressed: press != false}
 }

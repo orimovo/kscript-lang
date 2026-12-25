@@ -70,6 +70,7 @@ impl Project {
         let vm = ok(&["run", "main.kscript", "--locked"]);
         let vm = vm["output"].as_str().unwrap().to_owned();
         let exe = format!("live{}", std::env::consts::EXE_SUFFIX);
+        let _ = fs::remove_file(self.0.join(&exe));
         ok(&["build", "main.kscript", "--out", &exe, "--locked"]);
         let built = Command::new(self.0.join(&exe)).output().unwrap();
         assert_eq!(
@@ -325,11 +326,165 @@ fn what_a_visitor_may_not_see_never_travels() {
         );
         assert_eq!(p.refused(&source).0, "KS_HIDDEN", "{field}");
     }
+    // The list names the type of its items without the mark. A `private set`
+    // field does not come back from data.
+    for (held, code) in [("list<Pin>", "KS_HIDDEN"), ("Seat", "KS_PRIVATE")] {
+        let types = "type Pin with [string] { hidden: true }\nstruct Seat { number: private set int = 4 }\n";
+        let source = format!(
+            "{types}component Safe {{\n    held: {held}\n    action set() => {{held: held}}\n    ```html\n<button on:click={{set}}>x</button>\n    ```\n}}\n"
+        );
+        assert_eq!(p.refused(&source).0, code, "{held}");
+    }
     // The page may pass one in, as long as nothing changes it.
     let kept = "component Safe {\n    pin: hidden string\n    n: int = 0\n    action add() => {n: n + 1}\n    ```html\n<button on:click={add}>{n}</button>\n    ```\n}\ncomponent.send(\"add\", {}, {}, {})\nlet html: string = Safe(pin: \"4711\")\necho \"{html} {component.said()}\"\n";
     let printed = p.both(kept);
     assert!(printed[0].ends_with(r#" {"n":"1"}"#), "{printed:?}");
     assert!(!printed[0].contains("4711"), "{printed:?}");
+}
+
+/// A page keeps what a control outside a form holds, and a visitor can read it.
+#[test]
+fn what_is_typed_in_secret_is_not_written_back() {
+    let p = Project::new("typed");
+    let source = |view: &str| {
+        format!(
+            "type Pin with [string] {{ hidden: true }}\ncomponent Door {{\n    code: string = \"\"\n    action enter(pin: Pin, why: hidden string, name: string) => {{code: name}}\n    ```html\n{view}\n    ```\n}}\n"
+        )
+    };
+    let outside = source("<input type=\"password\" bind={code}>");
+    assert_eq!(p.refused(&outside), ("KS_VIEW".into(), "code".into()));
+    let form = "<form on:submit={enter}><input bind={pin}><textarea bind={why}></textarea><input bind={name}></form>";
+    let printed = p.both(&(source(form) + "echo Door()\n"));
+    let html = printed.join("");
+    assert_eq!(html.matches("data-kind=\"secret\"").count(), 2, "{html}");
+    assert_eq!(html.matches("data-kind=\"text\"").count(), 1, "{html}");
+}
+
+/// What an action reads names the record that it changes. The library signs it,
+/// so that a press does not reach the record that took its place.
+#[test]
+fn the_library_gets_what_the_page_passed_in_and_an_action_reads() {
+    let p = Project::new("passed");
+    let types = "struct Tag {\n    id: int\n    note: hidden string\n    fn shown(): int => 1\n}\nstruct Deep { tag: Tag, open: bool }\nstruct Row {\n    id: int\n    likes: int\n    fn price(): int => 2\n}\n";
+    let component = |action: &str| {
+        format!(
+            "component One {{\n    row: Row\n    other: Row?\n    tag: Tag\n    tags: list<Tag>\n    deep: Deep\n    key: string\n    seen: int\n    n: int = 0\n    {action}\n    ```html\n<button on:click={{go}}>{{seen}}</button>\n    ```\n}}\n"
+        )
+    };
+    let shown = "let row: Row = {id: 7, likes: 3}\nlet tag: Tag = {id: 9, note: \"4711\"}\nlet html: string = One(row: row, other: null, tag: tag, tags: [tag], deep: {tag: tag, open: true}, key: \"k\", seen: 5)\necho component.passed()\n";
+    for (action, given) in [
+        ("action go() => {n: 1}", json!({})),
+        (
+            "action go() => {n: row.id + n}",
+            json!({"row.id": 7, "n": 0}),
+        ),
+        // All of what is used as a whole.
+        (
+            "action go() => {n: \"{row}\".length}",
+            json!({"row": {"id": 7, "likes": 3}}),
+        ),
+        (
+            "action go() => {n: row->price()}",
+            json!({"row": {"id": 7, "likes": 3}}),
+        ),
+        (
+            "action go() => {n: other?.id ?? 0}",
+            json!({"other.id": null}),
+        ),
+        // A whole value that stays on the server is named by its ID.
+        (
+            "action go() => {n: \"{tag->shown()}\".length}",
+            json!({"tag": {"id": 9}}),
+        ),
+        (
+            "action go() => {n: tags->map(fn(t) => t->shown()).length}",
+            json!({"tags": [9]}),
+        ),
+        // Of a longer path, only where it ends.
+        ("action go() => {n: deep.tag.id}", json!({"deep.tag.id": 9})),
+        (
+            "action go() => {n: deep.tag.id + deep.tag->shown()}",
+            json!({"deep.tag": {"id": 9}}),
+        ),
+        // An input of the same name is not the field, and a hidden value stays out.
+        (
+            "action go(key: string = \"\") => {n: key.length}",
+            json!({}),
+        ),
+        (
+            "action go() => {n: tag.id + tag.note->reveal().length}",
+            json!({"tag.id": 9, "tag.note": null}),
+        ),
+    ] {
+        let printed = p.both(&format!("{types}{}{shown}", component(action)));
+        let passed: Value = serde_json::from_str(&printed[0]).unwrap();
+        assert_eq!(passed["given"], given, "{action}");
+    }
+}
+
+/// A model that is not exposed is named by its ID too.
+#[test]
+fn a_press_on_a_model_is_bound_to_its_id() {
+    let p = Project::new("model");
+    p.put(
+        "orm.kscript",
+        r#"
+export interface FieldType { name: string, nullable: bool, refinement: string?, default: any }
+export interface Model { table: string }
+export fn block(name: string, table: string = "t", exposed: bool = false): Model => {table: table}
+export fn field(self: Model, name: string, type: FieldType): Model => self
+"#,
+    );
+    for exposed in ["", "(exposed)"] {
+        let source = format!(
+            "import \"./orm.kscript\" as orm\norm Post{exposed} {{ id: int, title: string }}\nfn drop(post: Post): string => \"dropped {{post.id}}\"\ncomponent One {{\n    post: Post\n    posts: list<Post>\n    done: string = \"\"\n    action go() => {{done: drop(post) + \"{{posts.length}}\"}}\n    ```html\n<button on:click={{go}}>x</button>\n    ```\n}}\nlet post: Post = {{id: 7, title: \"a\"}}\nlet html: string = One(post: post, posts: [post])\necho component.passed()\n"
+        );
+        let printed = p.both(&source);
+        let passed: Value = serde_json::from_str(&printed[0]).unwrap();
+        assert_eq!(passed["given"]["post"], json!({"id": 7}), "{exposed}");
+    }
+}
+
+/// Another package may declare a component. It may not say what was pressed or
+/// what a page keeps, which would sign a state that no visitor reached.
+#[test]
+fn another_package_draws_components_but_does_not_steer_them() {
+    let p = Project::new("steer");
+    let card = "import \"kscript/component\" as component\nimport \"kscript/view\" as view\nexport component Card {\n    n: int = 0\n    action done() => {n: n + 1}\n    ```html\n<button on:click={done}>{n}</button>\n    ```\n}\n";
+    fs::create_dir_all(p.0.join("widgets/src")).unwrap();
+    let shared = json!({"kscript/view": {"shared": true}, "kscript/component": {"shared": true}});
+    p.put(
+        "widgets/kscript.json",
+        &json!({"schemaVersion": 1, "name": "acme/widgets", "kind": "library", "version": "1.0.0",
+            "exports": {".": "src/index.kscript"}, "dependencies": shared, "capabilities": []})
+        .to_string(),
+    );
+    let manifest = fs::read_to_string(p.0.join("kscript.json")).unwrap();
+    let mut manifest: Value = serde_json::from_str(&manifest).unwrap();
+    manifest["dependencies"]["acme/widgets"] = json!({"path": "widgets"});
+    p.put("kscript.json", &manifest.to_string());
+    let own = "import \"acme/widgets\" as widgets\ncomponent Card {\n    n: int = 0\n    action done() => {n: n + 1}\n    ```html\n<button on:click={done}>{n}</button>\n    ```\n}\n";
+    p.put("widgets/src/index.kscript", card);
+    let printed = p.both(&format!(
+        "{own}component.send(\"done\", {{}}, {{}}, {{}})\nlet a: string = widgets.Card()\necho component.said()\necho component.passed()\nlet b: string = Card()\necho component.passed()\n"
+    ));
+    assert_eq!(printed[0], r#"{"n":"1"}"#);
+    // Two of one name and shape are still two.
+    let version = |line: &str| serde_json::from_str::<Value>(line).unwrap()["version"].clone();
+    assert_ne!(version(&printed[1]), version(&printed[2]));
+    for (body, named) in [
+        ("component.send(\"done\", {}, {}, {})", ""),
+        ("send(\"done\", {}, {}, {})", " { send }"),
+        ("[\"a\"]->map(component.passed)", ""),
+        ("let f = component.send\n f(\"done\", {}, {}, {})", ""),
+    ] {
+        let card = card.replacen("as component", &format!("as component{named}"), 1);
+        p.put(
+            "widgets/src/index.kscript",
+            &format!("{card}export fn act() {{ {body} }}\n"),
+        );
+        assert_eq!(p.refused(own).0, "KS_GRANT", "{body}");
+    }
 }
 
 #[test]

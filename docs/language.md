@@ -2186,7 +2186,9 @@ The component library carries out a press. The compiler gives it one function fo
 |---|---|
 | Offered | The action and its values must equal one that the markup wrote for this visitor. A button inside a `k:if` that is not taken was not written |
 | Fields | Only a field that an action returns or a control binds is kept. The page passes the others in again |
-| Never kept | A `hidden` or `private` field, and a model that is not exposed, at any depth. An action that returns one does not build (`KS_HIDDEN`, `KS_EXPOSE`) |
+| Never kept | A `hidden`, `private` or `private set` field, and a model that is not exposed, at any depth. An action that returns one does not build (`KS_HIDDEN`, `KS_PRIVATE`, `KS_EXPOSE`) |
+| Passed in | The library gets each field, or property such as `row.id`, that an action reads. A press is refused when the page now passes another value. A field that only the markup reads may change |
+| Another package | May declare components. It may not call the library's page functions itself (`KS_GRANT`) |
 | A state that no longer fits its types | Starts again from what the page passes |
 
 What the library signs and refuses is in [security](security.md#live-components).

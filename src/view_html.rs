@@ -274,6 +274,8 @@ impl Lower<'_> {
             .component
             .and_then(|c| c.live)
             .map_or("", |live| live.0);
+        // See `lower` in `modules/live.rs`.
+        let library = &format!("@{library}");
         let mut given = vec![argument(name(LIVE, at))];
         given.extend(args.into_iter().map(argument));
         let hook = member(name(library, at), name_, at);
@@ -415,6 +417,10 @@ impl Lower<'_> {
 
     fn field(&mut self, field: Field) -> Result<Expr, Rejection> {
         let at = self.file(field.input);
+        if field.kind == "secret" && self.form.is_none() {
+            let message = "A page keeps what this input holds, and a visitor can read it. Put a password in a <form on:submit={name}>";
+            return Err(self.rejected("KS_VIEW", message.into(), at));
+        }
         let input = self.source[at.0..at.1].to_owned();
         if self.form.is_none() {
             self.bound.insert(input.clone());

@@ -153,6 +153,7 @@ A press posts to the page itself. The page function runs again with its guards, 
 | --- | --- |
 | Only what the page offers now can run | A button that is gone, disabled or for someone else answers 403 |
 | Changed fields travel in the page, signed | They fit only this component, page and visitor, for 12 hours |
+| What the page passed in and an action reads must still be the same | Else 409, and the page is drawn again. So `Row(id: 1)` never removes the row that took its place |
 | ⚠️ Signed is not secret | A visitor can read a changed field in the source of the page |
 | A `hidden` or `private` field, and a model that is not exposed, never travel | An action that changes one does not build. Keep the id instead |
 | ⚠️ The page function runs twice for each press | Change data in actions only |

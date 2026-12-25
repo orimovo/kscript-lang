@@ -5141,6 +5141,26 @@ impl Compiler<'_, '_> {
         Ok(kind.into())
     }
     fn check_access(&self, owner: usize, id: usize, at: Span) -> Result<()> {
+        #[cfg(feature = "host")]
+        self.check_steering(owner, id, at)?;
+        self.reachable(owner, id, at)
+    }
+    /// The page functions of the component library belong to the code that the
+    /// compiler writes, also when a package declares the component.
+    #[cfg(feature = "host")]
+    fn check_steering(&self, owner: usize, id: usize, at: Span) -> Result<()> {
+        let modules = &self.cx.modules;
+        let open = ["block", "field", "member"];
+        if !modules[owner].draws()
+            || modules[self.module].steers()
+            || open.contains(&self.cx.functions[id - 1].1.name.as_str())
+        {
+            return Ok(());
+        }
+        let message = "Only the application and the pages that it draws may call this";
+        Err(err("KS_GRANT", at, message))
+    }
+    fn reachable(&self, owner: usize, id: usize, at: Span) -> Result<()> {
         if self.cx.entry == Some(id) {
             return Err(err(
                 "KS_ENTRY_CALL",
@@ -5189,6 +5209,10 @@ impl Compiler<'_, '_> {
             return self.value_call(target, args);
         }
         let lifted: String;
+        // No source can write this alias.
+        #[cfg(feature = "host")]
+        let generated = matches!(&target.kind, E::Property(library, ..)
+            if matches!(&library.kind, E::Name(alias) if alias.starts_with('@')));
         let (owner, name) = match &target.kind {
             // What it runs has the rights of the test and no listener, so the
             // package needs none.
@@ -5396,6 +5420,7 @@ impl Compiler<'_, '_> {
                     if self.find(alias).is_ok() {
                         return self.value_call(target, args);
                     }
+                    let alias = alias.trim_start_matches('@');
                     // `Book.update(ctx, book)` and `Counter.increment(state)` call
                     // the function a block lifted (F14 B, F16 B).
                     lifted = format!("{alias}.{n}");
@@ -5420,7 +5445,11 @@ impl Compiler<'_, '_> {
         let id = *self.cx.names[owner]
             .get(name.as_str())
             .ok_or_else(|| self.unknown_call(owner, target, name, args))?;
-        self.check_access(owner, id, span(target))?;
+        #[cfg(feature = "host")]
+        if !generated {
+            self.check_steering(owner, id, span(target))?;
+        }
+        self.reachable(owner, id, span(target))?;
         if let Some(args) = self.index_values(owner, id, args)? {
             return self.bind_call(owner, id, &args, None);
         }
