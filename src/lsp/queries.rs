@@ -97,7 +97,7 @@ const KEYWORDS: &[(&str, &str, &str)] = &[
     ),
     (
         "json",
-        "json Name for Type { field: \"key\" }",
+        "json Name for Type { field: \"key\", other: \"parent.key\" }",
         "Names the JSON keys of a struct, for parseJson and toJson.",
     ),
     (
@@ -106,9 +106,24 @@ const KEYWORDS: &[(&str, &str, &str)] = &[
         "Refuses input with a key the mapping does not name.",
     ),
     (
+        "reads",
+        "post(\"/path\", handler)->reads(Name)",
+        "Reads the JSON body of a route through a json mapping. A form keeps its field names.",
+    ),
+    (
         "error",
-        "error Name { field: Type }",
-        "A failure with a checked payload, for throw and catch.",
+        "error Name(status: 409, exposed) { field: Type }",
+        "A failure with a checked payload, for throw and catch. The brackets are for an error that a web visitor may meet.",
+    ),
+    (
+        "status",
+        "error Name(status: 409)",
+        "The HTTP status of a request that ends with this error, 400 to 599.",
+    ),
+    (
+        "exposed",
+        "error Name(status: 409, exposed)",
+        "The visitor also gets the message and the fields of this error.",
     ),
     (
         "private",

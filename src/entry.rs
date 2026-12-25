@@ -39,7 +39,7 @@ pub(crate) fn resolve(dir: &Path, parents: bool) -> Result<Option<String>> {
     if let Some(path) = configured {
         return file(&path).map_err(|_| missing());
     }
-    // F22: `main.kscript` is the entry and holds `app {}`. An older name is
+    // `main.kscript` is the entry. The names that C# projects also use are
     // never picked up silently, so the rename is the user's decision.
     let path = root.join("main.kscript");
     match path.symlink_metadata() {
@@ -64,7 +64,7 @@ pub(crate) fn expand(args: &mut Vec<String>) -> Result<()> {
         }
     } else if matches!(
         args[0].as_str(),
-        "run" | "serve" | "check" | "lock" | "build"
+        "run" | "serve" | "check" | "lock" | "build" | "env"
     ) {
         match args.get(1).map(String::as_str) {
             Some("--help" | "-h") => {}

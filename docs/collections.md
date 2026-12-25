@@ -129,6 +129,8 @@ echo numbers->sortWith(fn(a, b) => a - b)            // [1, 2, 3]
 echo numbers->find(fn(x) => x > 1)                   // 3
 ```
 
+To find, replace or split text by a pattern, see [regular expressions](native-types.md#regular-expressions).
+
 ## Limits
 
 A value holds at most 10,000 items and text is limited to 1 MiB. A run has a [step budget and a memory budget](security.md#memory-budget). Building a long list with `push` inside a loop counts against the steps.

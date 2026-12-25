@@ -66,6 +66,7 @@ Your own script needs no permission to ask. There is also `password`, `choose` a
 | `$name`, `;` at line ends | Plain names. One statement per line |
 | `&&`, `\|\|`, `!` | `and`, `or`, `not`. The compiler suggests the keyword |
 | `strtoupper($s)`, `strings.ToUpper(s)` | `s->upper()` |
+| `ucwords($s)`, `strings.Title(s)` | `s->title()` |
 | `count($xs)`, `len(xs)` | `xs.length` |
 | `$xs[] = 4`, `append(xs, 4)` | `xs->push(4)` |
 | `if err != nil { return err }` | Let the error propagate, or `try { } catch Name as e { }` |

@@ -1,0 +1,8 @@
+import "kscript/settings" as settings
+
+// A value comes from .env, kscript.json or the default. kscript env FILE shows which.
+export settings {{Name}} {
+    port: int = 8080
+    mailFrom: string?
+    databaseUrl: hidden string?
+}

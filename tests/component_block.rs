@@ -12,15 +12,12 @@ export interface Comp { members: int }
 export fn block(name: string): Comp => {members: 0}
 export fn field(self: Comp, name: string, type: FieldType): Comp => self
 export fn member(self: Comp, name: string): Comp => {members: self.members + 1}
-// The checked view arrives as data: the source and one entry per reference.
-export fn view(self: Comp, source: string, refs: list): Comp {
-    if refs.length != 2 => throw Unavailable "expected two references"
-    let first: map = refs[0]
-    let second: map = refs[1]
-    if first.name != "count" or first.kind != "text" or first.start != 3 or first.end != 10 => throw Unavailable "first"
-    if second.name != "up" or second.kind != "handler" => throw Unavailable "second"
-    return self
-}
+"#;
+
+const HTML: &str = r#"
+export sealed type Html with [string] {}
+export fn escapeValue(value: any): string => "{value}"
+export fn control(action: string): string => 'value="' + action + '"'
 "#;
 
 const APP: &str = r#"import './comp.kscript' as component
@@ -59,6 +56,7 @@ impl Project {
         fs::create_dir(&root).unwrap();
         let p = Self(root);
         p.put("comp.kscript", LIB);
+        p.put("view.kscript", HTML);
         p
     }
     fn put(&self, path: &str, source: &str) {
@@ -166,25 +164,14 @@ fn a_parameter_shadows_a_field_of_the_same_name() {
     assert_eq!(p.ok(&["run", "main.test.kscript"])["output"], "7");
 }
 
-const VIEW: &str = "import './comp.kscript' as component\ncomponent Counter {\n    count: int\n    note: string?\n    action up() => {count: count + 1}\n    fn clear() => {note: null}\n    ```html\n<p>{count}</p><button on={up}>+</button>\n    ```\n}\nlet s: Counter = {count: 1, note: \"x\"}\n";
-
-#[test]
-fn the_html_fence_reaches_the_library_as_checked_data() {
-    let p = Project::new("view");
-    p.put(
-        "main.test.kscript",
-        &format!("{VIEW}echo Counter.up(s).count\necho Counter.clear(s).note\n"),
-    );
-    // The view hook throws unless it received both references with spans.
-    assert_eq!(p.ok(&["run", "main.test.kscript"])["output"], "2\nnull");
-}
+const VIEW: &str = "import './comp.kscript' as component\nimport './view.kscript' as view\ncomponent Counter {\n    count: int\n    note: string?\n    action up() => {count: count + 1}\n    fn clear() => {note: null}\n    ```html\n<p>{count}</p><button on={up}>+</button>\n    ```\n}\nlet s: Counter = {count: 1, note: \"x\"}\n";
 
 #[test]
 fn a_view_reference_is_checked_at_its_source_span() {
     let p = Project::new("view-checks");
     let cases = [
         ("{count}", "{cnt}", "KS_NAME"),
-        ("{count}", "{up}", "KS_VIEW"),
+        ("{count}", "{up}", "KS_NAME"),
         ("on={up}", "on={count}", "KS_VIEW"),
         ("on={up}", "on={upp}", "KS_NAME"),
         ("<p>{count}</p>", "<a href=\"x{count}\">x</a>", "KS_VIEW"),
@@ -200,8 +187,9 @@ fn a_view_reference_is_checked_at_its_source_span() {
             d["start"].as_u64().unwrap() as usize,
             d["end"].as_u64().unwrap() as usize,
         );
+        let from = source.find(to).unwrap() + to.find('{').unwrap();
         assert!(
-            source[start..end].contains(&to[to.find('{').unwrap()..to.find('{').unwrap() + 2]),
+            start >= from && start < end && end <= from + to.len(),
             "{to}: {:?}",
             &source[start..end]
         );
@@ -243,6 +231,34 @@ fn a_fence_only_reaches_a_component_and_is_checked_once() {
         &VIEW.replace("    action up()", "    fn html() => {}\n    action up()"),
     );
     assert_eq!(p.run(&["check", "main.test.kscript"]).0, Some(0));
+}
+
+#[test]
+fn markup_that_nothing_compiles_is_refused_at_its_fence() {
+    let p = Project::new("fence-unread");
+    p.put(
+        "text.kscript",
+        "export fn escapeValue(value: any): string => \"{value}\"\n",
+    );
+    let import = "import './view.kscript' as view\n";
+    for (case, source) in [
+        ("no view library", VIEW.replace(import, "")),
+        (
+            "another library",
+            VIEW.replace("./view.kscript", "./text.kscript"),
+        ),
+        // This name lifts nothing, so no view would exist.
+        (
+            "a lower-case name",
+            VIEW.replace("component Counter", "component counter")
+                .replace("let s: Counter = {count: 1, note: \"x\"}\n", ""),
+        ),
+    ] {
+        let d = p.code(&source);
+        assert_eq!(d["code"], "KS_VIEW", "{case} {d}");
+        let start = d["start"].as_u64().unwrap() as usize;
+        assert!(source[start..].starts_with("```html"), "{case} {d}");
+    }
 }
 
 // A component action is one more way of calling a guarded method.
