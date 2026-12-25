@@ -135,6 +135,11 @@ fn link_once() {
         return;
     }
     let option = |text: String| println!("cargo:rustc-link-arg-bins={text}");
+    // Addresses to correct at the start take a bit each and not 24 bytes. The
+    // musl of Rust 1.93 and later reads them. An older one crashes at the start.
+    if is("CARGO_CFG_TARGET_ENV", "musl") {
+        option("-zpack-relative-relocs".into());
+    }
     if env::var("RUSTC_LINKER").is_ok_and(|linker| linker.ends_with("rust-lld")) {
         return option("--icf=all".into());
     }
@@ -170,6 +175,7 @@ fn main() {
             "src/email.rs",
             "src/gc.rs",
             "src/refinement.rs",
+            "src/name.rs",
             "src/form.rs",
             "src/mapped.rs",
             "src/problems.rs",
@@ -230,9 +236,10 @@ fn main() {
     // src. The sets share no file, so they are built at the same time.
     let discard = discard.as_deref();
     std::thread::scope(|scope| {
-        scope.spawn(|| templates(&out, &target, false, discard));
+        scope.spawn(|| templates(&out, &target, "", discard));
         if env::var_os("CARGO_FEATURE_HOST").is_some() {
-            scope.spawn(|| templates(&out, &target, true, discard));
+            scope.spawn(|| templates(&out, &target, "host", discard));
+            scope.spawn(|| templates(&out, &target, "own", discard));
             // The GNU developer distribution can also build a static Linux
             // executable on request. Avoid musl allocator contention in the
             // default host-enabled runtime when running several server workers.
@@ -240,18 +247,31 @@ fn main() {
                 let native = out.join("native");
                 std::fs::create_dir_all(&native).unwrap();
                 println!("cargo:rustc-cfg=fast_gnu_host");
-                let (host, native_out) = (host.clone(), native);
-                scope.spawn(move || templates(&native_out, &host, true, discard));
+                for feature in ["host", "own"] {
+                    let (host, native) = (host.clone(), native.clone());
+                    scope.spawn(move || templates(&native, &host, feature, discard));
+                }
             }
         }
     });
 }
 
-fn templates(out: &std::path::Path, target: &str, host: bool, discard: Option<&std::ffi::OsStr>) {
+// `feature` is empty for programs without host calls, and `own` for those that
+// also have a library's own program.
+fn templates(
+    out: &std::path::Path,
+    target: &str,
+    feature: &str,
+    discard: Option<&std::ffi::OsStr>,
+) {
+    let host = !feature.is_empty();
     let lib = if host && target.contains("-linux-") {
         // A private target directory keeps the inner build independent of
         // the publisher's lock. Only this template needs a socket helper.
-        let dir = out.join("runtime");
+        let dir = out.join(match feature {
+            "own" => "runtime-own",
+            _ => "runtime",
+        });
         let status = Command::new(env::var_os("CARGO").unwrap())
             .args([
                 "build",
@@ -261,7 +281,7 @@ fn templates(out: &std::path::Path, target: &str, host: bool, discard: Option<&s
                 "--profile",
                 "image",
                 "--features",
-                "host",
+                feature,
                 "--target",
                 target,
                 "--target-dir",
@@ -272,23 +292,23 @@ fn templates(out: &std::path::Path, target: &str, host: bool, discard: Option<&s
         assert!(status.success(), "Failed to build the KScript stream host");
         dir.join(target).join("image")
     } else {
-        let dir = out.join(if host { "rlib-host" } else { "rlib" });
+        let dir = out.join(format!("rlib{feature}"));
         std::fs::create_dir_all(&dir).unwrap();
-        compile_runtime(&dir, target, host);
+        compile_runtime(&dir, target, feature);
         dir
     };
     use image_codec::{INLINE, LIMIT, MARKER};
     use std::fs;
-    let variants: &[(&str, usize)] = if host {
-        &[("host", 256 * 1024), ("host-large", LIMIT)]
-    } else {
-        &[
+    let variants: &[(&str, usize)] = match feature {
+        "own" => &[("own", 1024 * 1024)],
+        "host" => &[("host", 256 * 1024), ("host-large", LIMIT)],
+        _ => &[
             ("copy", INLINE),
             ("scalar", INLINE),
             ("small", INLINE),
             ("medium", 256 * 1024),
             ("large", LIMIT),
-        ]
+        ],
     };
     let template = |name: &str, cap: usize| {
         let app = out.join(format!("{name}.exe"));
@@ -366,15 +386,20 @@ fn templates(out: &std::path::Path, target: &str, host: bool, discard: Option<&s
 
 // The runtime forbids unsafe code. Only the allocator it links is compiled
 // without that, so it stays a crate of its own here as well.
-fn compile_runtime(out: &std::path::Path, target: &str, host: bool) {
+fn compile_runtime(out: &std::path::Path, target: &str, feature: &str) {
     println!("cargo:rerun-if-changed=meter/src/terminal.rs");
     let meter = out.join("libkscript_meter.rlib");
     library(target, "kscript_meter", "meter/src/lib.rs", &meter, &[]);
     let mut link = std::ffi::OsString::from("kscript_meter=");
     link.push(&meter);
     let mut flags: Vec<std::ffi::OsString> = vec!["-Funsafe_code".into(), "--extern".into(), link];
-    if host {
-        flags.extend(["--cfg".into(), "feature=\"host\"".into()]);
+    let features: &[&str] = match feature {
+        "own" => &["host", "own"],
+        "host" => &["host"],
+        _ => &[],
+    };
+    for name in features {
+        flags.extend(["--cfg".into(), format!("feature=\"{name}\"").into()]);
     }
     let runtime = out.join("libks_image.rlib");
     library(target, "ks_image", "src/image_runtime.rs", &runtime, &flags);

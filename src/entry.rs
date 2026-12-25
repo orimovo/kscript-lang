@@ -70,6 +70,8 @@ pub(crate) fn expand(args: &mut Vec<String>) -> Result<()> {
             Some("--help" | "-h") => {}
             // The tests of the project, which need no main program.
             Some("--tests") if args[0] == "lock" => {}
+            // The worker of the project. `./worker` is a folder of that name.
+            Some("worker") if args[0] == "build" && cfg!(feature = "ide") => {}
             Some(name) if !name.starts_with('-') => {
                 if !name.ends_with(".kscript") && Path::new(name).is_dir() {
                     args[1] = resolve(Path::new(name), false)?.ok_or_else(missing)?;

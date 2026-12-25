@@ -13,6 +13,16 @@ mod maps;
 #[allow(dead_code)]
 mod syntax;
 
+/// What `maps.rs` takes from `values.rs`, without the rest of it.
+mod values {
+    pub fn arrange(
+        places: &mut [usize],
+        order: &mut dyn FnMut(usize, usize) -> std::cmp::Ordering,
+    ) {
+        places.sort_by(|&a, &b| order(a, b));
+    }
+}
+
 use crate::{
     in_place::{installed, is_link, named_link, read, write},
     json::json,

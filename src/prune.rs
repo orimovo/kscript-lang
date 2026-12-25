@@ -30,6 +30,34 @@ impl Program {
         found
     }
 
+    /// Whether it calls a library's own program: see `own.rs`.
+    #[cfg(feature = "host")]
+    pub(crate) fn owns(&self) -> bool {
+        let own = |op: &Op| {
+            matches!(*op, Op::Host(k) if matches!(
+                &*self.strings[k],
+                "hostOwn" | "hostOwnWait" | "hostGuard"
+            ))
+        };
+        let bodies = self.bodies.iter().zip(self.reachable());
+        bodies
+            .filter(|(_, r)| *r)
+            .any(|(b, _)| b.ops.iter().any(own))
+    }
+
+    /// Whether it can start the program of this name. The compiler writes the
+    /// name just before it, below the request.
+    #[cfg(feature = "host")]
+    pub(crate) fn calls_own(&self, name: &str) -> bool {
+        let text = |k: usize| &*self.strings[k];
+        let bodies = self.bodies.iter().zip(self.reachable());
+        bodies.filter(|(_, r)| *r).any(|(b, _)| {
+            let named = |op: &Op| matches!(*op, Op::String(k) if text(k) == name);
+            let asks = |op: &Op| matches!(*op, Op::Host(k) if matches!(text(k), "hostOwn" | "hostOwnWait"));
+            b.ops.iter().any(asks) && b.ops.iter().any(named)
+        })
+    }
+
     /// Keep the reachable bodies and the argument layouts they use, in their
     /// original order. Every operand that names a layout must be listed here.
     #[cfg(any(test, feature = "fast-build"))]

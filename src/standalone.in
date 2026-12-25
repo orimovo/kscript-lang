@@ -1,17 +1,10 @@
 use values::Val;
-type Name=String;
+use name::{Fields, Name, Names};
 use runtime::{LIMIT,boolean};
 
 // Data the program never changes, so requests, workers and helper threads read
 // one copy.
 static RULES: std::sync::OnceLock<Vec<refinement::Rule>> = std::sync::OnceLock::new();
-
-// Without the sort that `collect` brings.
-fn names(list: Vec<String>) -> std::collections::BTreeSet<String> {
-    let mut names = std::collections::BTreeSet::new();
-    names.extend(list);
-    names
-}
 
 struct State {
     methods: runtime::MethodScope,
@@ -30,6 +23,18 @@ struct State {
     null: (usize, usize),
     // Calls end here. The rest is for the function that is called last.
     floor: usize,
+}
+
+// Rust writes down the place of each call that can panic, and the start pays for
+// every one. Through these the calls of a whole program have one place.
+#[inline(always)]
+fn local(locals: &[Val], base: usize, slot: usize) -> &Val {
+    &locals[base + slot]
+}
+
+#[inline(always)]
+fn local_mut(locals: &mut [Val], base: usize, slot: usize) -> &mut Val {
+    &mut locals[base + slot]
 }
 
 impl State {
@@ -54,6 +59,11 @@ impl State {
     // poll, a partial iteration and any exact fuel exhaustion location.
     fn batch_steps(&self) -> usize {
         self.remaining.saturating_sub(self.next_check).saturating_sub(1)
+    }
+
+    #[inline(always)]
+    fn push(&mut self, value: Val) {
+        self.stack.push(value)
     }
 
     fn pop(&mut self) -> Result<Val, String> {

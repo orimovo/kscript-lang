@@ -19,6 +19,33 @@ Observation and reproduction command
 Evidence, remaining checks and next owner
 ```
 
+### DESKTOP-1 · Windows and handler rights · Reviewed, Windows run owed
+
+24 December, reviewed 25 December · Desktop apps · `feat/desktop-apps`. Files: `src/own.rs`, `src/programs.rs`, `src/service.rs`, `src/compiler/scoped.rs` (`check_deferred_grants`, `uses_host`, `RIGHTS`), `src/modules/locks.rs`.
+
+| Change to review | Rule it must keep |
+| --- | --- |
+| `kscript/desktop` starts its program without a flag | Only that package, only the program with the digest in the catalogue, never a download in production |
+| Functions of the application keep their rights when a package with `handlers` calls them | No other package gets a right through a function value |
+| Functions of the window's package need no right from a library that calls them | They reach the window only |
+| A packaged app: `src/app_build.rs`, `desktop=-` in `src/own.rs`, `Service::own` without a child, and `desktop/src/{app,opened,pack}.rs` in kscript-libraries | Rights come only from `app.rights`, never count for `kscript FILE`, and every program is checked before it starts |
+| `kscript build --app --target` gets a runtime from the KScript release | Only the version of this command, and only with the digest in its `SHA256SUMS`. That list has no signature yet |
+| `hostGuard` turns a failure into a value | Memory, the deadline and a lost program still end the run |
+
+Executed on macOS: 15 ways to hand a library's file right to the window package, each refused at `kscript lock`. Guards in a service. Odd names, icons and paths with `codesign`. A lost window program, a cut download, 100,000 events in one window. Fixes and tests are in the [progress file](progress/2026-12-24-desktop-apps.md).
+
+Read again after main went in, by somebody who made none of the choices: [what was attacked and repaired](progress/2026-12-25-desktop-merge-review.md).
+
+Read only: `release.yml`, `libraries.yml`, everything for Windows. Not tried: a hostile `app.json` on Windows, where `%APPDATA%` is a link, and a real download.
+
+| Left open | Effect |
+| --- | --- |
+| An `id` can be that of another program | The app shares its data folder. The build cannot know |
+| Old window programs stay in `~/.kscript/programs` | Disk space only |
+| A cut `app.pack` can leave a `.kscript-PID` folder beside the output | Disk space only |
+
+Open: a function of another package that reaches a service, as in `kscript/queue`, `kscript/job` and `kscript/schedule`, makes the build ask for `"service": true` on `kscript/desktop`. That gives the window package more than it needs.
+
 ### OLD-1 · Code for earlier native versions · Reviewed
 
 24 December · Compiler maintainers · `perf/drop-old-version-code`. Files: `src/modules.rs` (`REVIEWED`, `session_policy`, `view_plan`), `src/views.rs`, `src/view_html.rs`.

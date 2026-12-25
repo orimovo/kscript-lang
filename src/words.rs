@@ -20,9 +20,38 @@ pub const OPTIONAL: i64 = 2;
 /// A named alternative has the number of its group, from one, times this.
 pub const GROUP: i64 = 4;
 
+/// The name of the main rule in a program that does one job in each run.
+pub const TURNS: &str = "turns";
+/// What such a program answers after a job, or after none came: run it again.
+#[allow(dead_code)]
+pub const AGAIN: u8 = 75;
+/// The same after a job that failed.
+#[allow(dead_code)]
+pub const FAILED: u8 = 76;
+
+/// Runs a program once, or a worker until it has another answer. Every run has
+/// a step budget of its own.
+#[allow(dead_code)]
+pub fn turns<T, E>(rules: &[Rule], run: impl Fn() -> Result<T, E>) -> Result<T, E> {
+    let jobs = rules.iter().any(|r| r.base == MAIN && *r.name == *TURNS);
+    let _each = jobs.then(crate::runtime::bounded);
+    let mut failed = false;
+    loop {
+        let result = run()?;
+        let code = crate::runtime::exit_code();
+        if !matches!(code, AGAIN | FAILED) || !jobs {
+            if failed && code == 0 {
+                let _ = crate::runtime::exit(Some(Val::Int(1)));
+            }
+            return Ok(result);
+        }
+        failed |= code == FAILED;
+    }
+}
+
 /// Options of KScript itself, the first with a value. They mean the same in
 /// every profile and wherever they stand, so no parameter can have their name.
-const TAKES: &str = "read write edit exec read-env service connect listen listen-public workers deadline steps memory log-level log-format env port public socket-idle socket-head socket-per-ip pass-env step-exec docker timeout-ms";
+const TAKES: &str = "read write edit exec read-env service connect listen listen-public workers deadline steps memory log-level log-format env port public socket-idle socket-head socket-per-ip pass-env step-exec docker timeout-ms jobs";
 const PLAIN: &str = "serve gc-stats audit locked json list plan help version stack-trace";
 
 const MOST: usize = 10_000;

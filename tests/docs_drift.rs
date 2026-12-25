@@ -160,10 +160,12 @@ const PLANNED: &[&str] = &[
     "deploy",
     "pack",
     "publish",
+    "queue",
     "restore",
     "db",
     "greet",
     "inspect",
+    "--all",
     "--at",
     "--lock",
     "--offline",
@@ -293,11 +295,11 @@ const KNOWN_PROSE: &[&str] = &[
 
 /// Examples that illustrate a design or a planned form are tagged
 /// `kscript fragment` and are not checked. The count may only fall.
-const FRAGMENT_CEILING: usize = 38;
+const FRAGMENT_CEILING: usize = 31;
 /// Libraries that reach a service program, which a project grants by name.
 const SERVICES: &[&str] = &[
-    "ai", "auth", "cache", "client", "desktop", "job", "mail", "oidc", "orm", "queue", "shared",
-    "sql", "worker",
+    "ai", "auth", "cache", "client", "database", "desktop", "job", "mail", "oidc", "orm", "queue",
+    "shared", "sql", "worker",
 ];
 
 /// Libraries the pinned catalogue does not hold yet. Their examples are

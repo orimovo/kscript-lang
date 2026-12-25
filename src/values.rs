@@ -231,6 +231,135 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("filePath", "toString", 0, "string"),
 ];
 
+/// A type, a name, how many arguments it takes, and what it gives.
+pub type Method = (&'static str, &'static str, usize, &'static str);
+
+/// A table of methods as the program carries it: all texts as one. In a program
+/// that loads at any address each text of a plain table costs 40 bytes more.
+/// `table!` makes one, and the plain table then takes no room.
+pub struct Rows {
+    pub text: &'static str,
+    pub rows: &'static [Row],
+}
+
+/// Where the texts of a row start, and how long each of the three is.
+#[derive(Clone, Copy)]
+pub struct Row {
+    at: u16,
+    sizes: [u8; 3],
+    count: u8,
+}
+
+impl Rows {
+    pub fn get(&self, i: usize) -> Method {
+        let row = self.rows[i];
+        let kind = usize::from(row.at);
+        let name = kind + usize::from(row.sizes[0]);
+        let result = name + usize::from(row.sizes[1]);
+        let end = result + usize::from(row.sizes[2]);
+        let text = self.text;
+        (
+            &text[kind..name],
+            &text[name..result],
+            row.count.into(),
+            &text[result..end],
+        )
+    }
+
+    pub fn iter(&'static self) -> impl Iterator<Item = Method> {
+        (0..self.rows.len()).map(|i| self.get(i))
+    }
+}
+
+pub const fn placed<const N: usize>(table: &[Method]) -> [Row; N] {
+    const fn size(n: usize) -> u8 {
+        assert!(n <= u8::MAX as usize);
+        n as u8
+    }
+    let mut rows = [Row {
+        at: 0,
+        sizes: [0; 3],
+        count: 0,
+    }; N];
+    let (mut i, mut at) = (0, 0);
+    while i < N {
+        let (kind, name, count, result) = table[i];
+        assert!(at <= u16::MAX as usize);
+        rows[i] = Row {
+            at: at as u16,
+            sizes: [size(kind.len()), size(name.len()), size(result.len())],
+            count: size(count),
+        };
+        at += kind.len() + name.len() + result.len();
+        i += 1;
+    }
+    rows
+}
+
+pub const fn size(table: &[Method]) -> usize {
+    let (mut size, mut i) = (0, 0);
+    while i < table.len() {
+        size += table[i].0.len() + table[i].1.len() + table[i].3.len();
+        i += 1;
+    }
+    size
+}
+
+pub const fn joined<const SIZE: usize>(table: &[Method]) -> [u8; SIZE] {
+    let mut text = [0; SIZE];
+    let (mut i, mut at) = (0, 0);
+    while i < table.len() {
+        let parts = [table[i].0, table[i].1, table[i].3];
+        let mut part = 0;
+        while part < parts.len() {
+            let mut n = 0;
+            while n < parts[part].len() {
+                text[at] = parts[part].as_bytes()[n];
+                (n, at) = (n + 1, at + 1);
+            }
+            part += 1;
+        }
+        i += 1;
+    }
+    text
+}
+
+macro_rules! table {
+    ($show:vis $name:ident = $table:expr) => {
+        $show static $name: $crate::values::Rows = {
+            const ROWS: [$crate::values::Row; $table.len()] = $crate::values::placed($table);
+            const TEXT: [u8; $crate::values::size($table)] = $crate::values::joined($table);
+            $crate::values::Rows {
+                text: match std::str::from_utf8(&TEXT) {
+                    Ok(text) => text,
+                    Err(_) => panic!(),
+                },
+                rows: &ROWS,
+            }
+        };
+    };
+}
+pub(crate) use table;
+
+table!(pub OWN = METHODS);
+table!(
+    READ = &{
+        let mut rows = [("", "", 0, ""); FIELDS.len()];
+        let mut i = 0;
+        while i < rows.len() {
+            rows[i] = (FIELDS[i].0, FIELDS[i].1, 0, FIELDS[i].2);
+            i += 1;
+        }
+        rows
+    }
+);
+
+/// `FIELDS` as the program carries it.
+pub fn fields() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
+    READ.iter()
+        .map(|(kind, name, _, result)| (kind, name, result))
+}
+
 // Index the signature catalogue at compile time. A collision costs another
 // exact comparison, never a relaxed type or arity check.
 const fn bucket(name: &str) -> usize {
@@ -256,7 +385,7 @@ const INDEX: ([u8; 128], [u8; METHODS.len()]) = {
 fn accepts_method(kind: &str, name: &str, arity: usize) -> bool {
     let mut i = INDEX.0[bucket(name)];
     while i != u8::MAX {
-        let (ty, m, n, _) = METHODS[i as usize];
+        let (ty, m, n, _) = OWN.get(i.into());
         if n == arity && m == name && (ty == kind || (ty == "money[]" && kind == "list")) {
             return true;
         }
@@ -1513,10 +1642,11 @@ impl Val {
             (Hidden(_), _, _) => Err(SECRET.into()),
             (_, "#sortBy", [keys, _]) if keys.holds_hidden() => Err(SECRET.into()),
             (v @ List(_), "#items", []) => Ok(v),
-            (Map(xs), "#items", []) => list(xs.keys().map(|k| Str(k.as_str().into()))),
+            (Map(xs), "#items", []) => made(&mut xs.keys().map(|k| Str(k.as_str().into()))),
             (Str(s), "#items", []) => characters(&s),
-            (Map(xs), "#pairs", []) => list(
-                xs.iter()
+            (Map(xs), "#pairs", []) => made(
+                &mut xs
+                    .iter()
                     .map(|(k, v)| List(Shared::new(vec![Str(k.as_str().into()), v.clone()]))),
             ),
             (List(xs), "#sortBy", [List(keys), Bool(descending)]) if keys.len() == xs.len() => {
@@ -1526,7 +1656,7 @@ impl Val {
                 room::work((size + n * 8).saturating_mul(n.max(1).ilog2() as usize))?;
                 let mut order: Vec<usize> = (0..n).collect();
                 let mut failed = false;
-                order.sort_by(|&a, &b| {
+                arrange(&mut order, &mut |a, b| {
                     let ordering = keys[a].compare(&keys[b]).unwrap_or_else(|| {
                         failed = true;
                         Ordering::Equal
@@ -1878,11 +2008,25 @@ fn list(items: impl Iterator<Item = Val>) -> ValueResult {
 }
 
 fn text_items<'a>(items: impl Iterator<Item = &'a str>) -> ValueResult {
-    list(items.map(|s| Str(s.into())))
+    made(&mut items.map(|s| Str(s.into())))
 }
 
 fn characters(s: &str) -> ValueResult {
-    list(s.chars().map(|c| Str(c.to_string().into())))
+    made(&mut s.chars().map(|c| Str(c.to_string().into())))
+}
+
+/// `list` for items that each make a value of their own. Beside that, one call for
+/// each costs little, and each kind of iterator would copy `list`.
+#[inline(never)]
+fn made(items: &mut dyn Iterator<Item = Val>) -> ValueResult {
+    list(items)
+}
+
+/// Sorts the numbers of items. Equal ones stay as they stand. The one stable sort
+/// of the program: another costs 5 KB for each kind of item.
+#[inline(never)]
+pub(crate) fn arrange(places: &mut [usize], order: &mut dyn FnMut(usize, usize) -> Ordering) {
+    places.sort_by(|&a, &b| order(a, b));
 }
 
 fn number(s: &str, whole: bool, fallback: Option<&Val>) -> ValueResult {
@@ -2349,7 +2493,11 @@ fn grouped(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
         }
     }
     match name {
-        "common" => groups.sort_by_key(|(_, n)| std::cmp::Reverse(*n)),
+        "common" => {
+            let mut order: Vec<usize> = (0..groups.len()).collect();
+            arrange(&mut order, &mut |a, b| groups[b].1.cmp(&groups[a].1));
+            groups = order.into_iter().map(|at| groups[at]).collect();
+        }
         "difference" | "intersect" => {
             // A group that `other` holds too has its count set to 0, so no
             // second set is built.
@@ -2553,13 +2701,15 @@ fn list_method(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
                 })
                 .cloned(),
         ),
-        ("zip", [List(other)]) => list(
-            xs.iter()
+        ("zip", [List(other)]) => made(
+            &mut xs
+                .iter()
                 .zip(other.iter())
                 .map(|(a, b)| List(Shared::new(vec![a.clone(), b.clone()]))),
         ),
-        ("split", [separator]) => list(
-            xs.split(|v| v.equals(separator))
+        ("split", [separator]) => made(
+            &mut xs
+                .split(|v| v.equals(separator))
                 .map(|row| List(Shared::new(row.to_vec()))),
         ),
         ("pluck", [selector]) => pluck(xs, selector),
@@ -2575,9 +2725,9 @@ fn map_method(xs: &BTreeMap<String, Val>, name: &str, args: &[Val]) -> ValueResu
     }
     match (name, args) {
         ("isEmpty", _) => Ok(Bool(xs.is_empty())),
-        ("keys", _) => list(xs.keys().map(|k| Str(k.as_str().into()))),
+        ("keys", _) => made(&mut xs.keys().map(|k| Str(k.as_str().into()))),
         ("values", _) => list(xs.values().cloned()),
-        ("entries", _) => list(xs.iter().map(|(k, v)| {
+        ("entries", _) => made(&mut xs.iter().map(|(k, v)| {
             Map(Shared::new(ordered([
                 ("key".into(), Str(k.as_str().into())),
                 ("value".into(), v.clone()),

@@ -121,9 +121,9 @@ const SAFE: i64 = 1 << 53;
 
 /// Reached for any method the runtime's own table does not have.
 pub fn method(value: &Val, name: &str, args: &[Val]) -> Result<Val, String> {
-    if !METHODS
+    if !crate::domain::CODEC
         .iter()
-        .any(|&(kind, n, count, _)| n == name && count == args.len() && kind == value.ty())
+        .any(|(kind, n, count, _)| n == name && count == args.len() && kind == value.ty())
     {
         return Err("KS_METHOD".into());
     }

@@ -51,6 +51,14 @@ impl Drop for Allowed {
     }
 }
 
+/// A run that waited has its whole step budget again.
+#[allow(dead_code)] // Only a program with windows waits.
+pub fn renew(left: usize) {
+    let mut work = WORK.get();
+    (work.spent, work.left) = (0, left);
+    WORK.set(work);
+}
+
 /// Whether the program answers a request. What a visitor sends keeps to
 /// smaller limits then.
 pub fn request() -> bool {

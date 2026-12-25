@@ -139,15 +139,11 @@ A `kscript/` package never takes that list. What it may do through a reviewed ad
 | `"listen": true` | Take requests and answer them |
 | `"write": true` | [Keep files](security.md#files-from-outside) that a visitor or another server sent, below `--write` |
 | `"edit": true` | The same over a file that is there, below `--edit` |
+| `"handlers": true` | Call functions of the application [with the rights of the application](security.md#a-librarys-own-program). `kscript/desktop` may without it |
 
 The same list delegates the [clock, random values and named environment variables](security.md#clock-and-environment), as in `"host":["clock","random","env:API_KEY"]`. Adding a name needs `kscript lock` again. Put the value in `.env`, or allow the one of your shell with `--read-env API_KEY`.
 
-Import it in `main.kscript`.
-
-```kscript fragment
-import "acme/config" as config
-echo config.greeting()
-```
+In `main.kscript`, write `import "acme/config" as config` and then `echo config.greeting()`.
 
 Place a UTF-8 `welcome.txt` inside a private directory named `messages`. Review the dependency source before generating the lock.
 
@@ -158,6 +154,10 @@ kscript run main.kscript --read messages --locked
 ```
 
 Removing the runtime grant produces `KS_GRANT`. Editing the library invalidates the lock. The adapter could read **any permitted file** under the granted root, so keep unrelated files elsewhere. See [operation scope](security.md#third-party-host-operations) and [the regression suite](../tests/package_authority.rs).
+
+## Settings of a desktop app
+
+`app` in the `kscript.json` of an application holds the name, version, id, icon, files and rights of a [packaged app](desktop.md#make-an-app-to-open-with-a-double-click). A library cannot have it. The command checks only that it is an object: the window program knows its settings and says which one is wrong.
 
 ## Choose libraries by label
 
@@ -172,10 +172,41 @@ Neither list command creates a directory, modifies a lock or executes a command.
 | Command | What it does |
 | --- | --- |
 | `kscript lib add PACKAGE` | Installs the package and every shared package it declares, all or nothing. A package you already have is never changed: it is listed as kept. A copy whose folder is gone comes back as `kscript.json` pins it. Prints what still needs your permission and grants nothing |
+| `kscript lib add PACKAGE --allow service` | Also gives the rights you type (`service`, `listen`, `write`, `edit`, with commas between them) to the packages that ask for them, and prints which. A right that none of them asks for is refused |
+| `kscript lib update [PACKAGE...]` | [Moves libraries up](#move-libraries-up) to the versions of your KScript release |
 | `kscript lib remove PACKAGE...` | Removes the declaration, the pin and the folder. A folder that was changed or is broken is left and named. Refused with `KS_PACKAGE_CONFLICT` while another installed library needs the package. Prints the grants that went with it and the packages nothing needs any more |
 | `kscript lib why PACKAGE` | Version, grants, the libraries that need it and the [bundles](#decision-one-import-for-several-libraries) that offer it |
 
 After a change to a grant in `kscript.json`, run `kscript lib get` and `kscript lock FILE`.
+
+A copy that your project keeps can be too old for a new library. Then `lib add` changes nothing, shows what does not compile, and names the command that helps: `kscript lib update kscript/sql`.
+
+### Move libraries up
+
+```
+$ kscript lib update --dry-run
+  kscript/orm                  0.1.0-rc.18 -> 0.1.0-rc.20
+  kscript/html                 kept: you changed this folder
+
+Nothing was changed.
+
+$ kscript lib update
+$ kscript lock
+```
+
+| Rule | Detail |
+| --- | --- |
+| Where the versions come from | The installed release. The command uses no network. `kscript update` installs a newer release |
+| What it changes | Folders of `kscript/` libraries that hold exactly what they were installed with, and their pins. A version goes up, never down |
+| Shared packages that are new | Come along, and are listed |
+| One library that needs a newer other one | `KS_PACKAGE_CONFLICT` with the whole command, such as `kscript lib update kscript/orm kscript/sql`. Nothing changes |
+| Labels and rights | Stay. A right that a new version asks for is listed and not given |
+| A folder you changed, a package of your own | Stays. Name it, and the command is refused and changes nothing |
+| Your program | The main program is compiled with the new versions first. If that fails, nothing changes and you see the errors. `--anyway` takes the versions, so that you can change your code after it |
+| `kscript.lock` | Is not written. Review the change, then run `kscript lock` |
+| All or nothing | A failure puts everything back. If the command is killed, the next `kscript lib get`, `add`, `why` or `update` repairs the folders |
+
+Tests: [library_updates.rs](../tests/library_updates.rs).
 
 ### Select labels
 
@@ -341,7 +372,7 @@ Proposed commands share a resolver and policy engine.
 | `kscript restore --locked --offline` | Use verified cached artifacts, fail on missing input or drift, never run hooks |
 | `kscript tree --why acme/reports` | Explain dependency edges, selected version, origin, digest and effective grants |
 | `kscript audit` | Report advisories and affected symbols, unknown coverage and remediation |
-| `kscript update acme/reports` | Show API, provenance and permission differences before acceptance |
+| `kscript lib update acme/reports` | Show API, provenance and permission differences of a package from a registry before acceptance. [Built for `kscript/` libraries](#move-libraries-up), without the API differences |
 | `kscript pack --dry-run` | Show allowlisted files, licence, export diff, size and deterministic digest |
 | `kscript publish` | Require separate publisher authority, verified provenance and immutable versions |
 
@@ -394,6 +425,7 @@ export fn command(words: list<string>): map {
 | --- | --- |
 | `projectBlocks("migrations")` | The files of a folder that the library declares, by name. Each exports exactly one block, or `KS_FOLDER` |
 | `projectBlocks("kscript/orm")` | Every block at the top of a module of the project that this library makes |
+| `projectBlocks("kscript/queue")` in `kscript/queue` itself | The same for the library's own blocks, also those of the main program. Only its own command sees them. In every other program the list is empty |
 | Its result | A list of `{file, name, block}`. The compiler fills it in, so a built program has it too. It reads nothing when it runs |
 | Where it may stand | As the whole body of a library function without parameters |
 | `command(words)` | Gets every word after the name. Returns `text`, and if it likes `exitCode` and `files` |
@@ -402,7 +434,7 @@ export fn command(words: list<string>): map {
 | Rights | None without a flag: `--service`, `--connect`, `--read`, `--read-env`, `--exec`. Also `--deadline` and `--memory`. Every word after `--` goes to the library |
 | Time | One call may take as long as the run, 15 minutes or `--deadline` |
 | Labels | None. `kscript lib add` keeps it an ordinary library, because programs import it too |
-| Production | Refused when `KSCRIPT_ENV` is `prod`. The production CLI has no such commands |
+| Production | Refused in [production](settings.md#choose-an-environment), also when `.env` names it. The production CLI has no such commands |
 | Environment | The one that `kscript run` [chooses](settings.md#choose-an-environment). In `KSCRIPT_ENV` only `local`, `dev` and `ci` are taken here. `--env` is a word for the library |
 
 `kscript help` lists them. A library in the project's own folder needs no pin for this. Tests: [project_blocks.rs](../tests/project_blocks.rs).
@@ -560,7 +592,7 @@ environment staging(extends: production) {
 
 ## Select a package version
 
-`kscript lib add kscript/graph@latest` selects the stable version from your installed catalogue. Update the catalogue by running the installer again. The offline catalogue contains one version of each included library. `stable` is an alias for `latest`. Use `alpha`, `beta`, `rc` or `preview` to opt into the corresponding prereleases. A missing version fails. Exact versions, caret and tilde ranges, wildcard components, comparisons and alternatives such as `'>=0.2.0 <0.3.0 || ^1.0.0'` are supported. A range only admits a prerelease when its matching branch names a prerelease of that same major, minor and patch. Metadata has no precedence. Exact package pins include metadata.
+`kscript lib add kscript/graph` takes the stable version from your installed catalogue. If there is none, it takes the one there is and says so. `kscript lib add kscript/graph@latest` fails instead, and names the version that exists. `kscript update` brings a newer catalogue. The offline catalogue contains one version of each included library. `stable` is an alias for `latest`. Use `alpha`, `beta`, `rc` or `preview` to opt into the corresponding prereleases. A missing version fails. Exact versions, caret and tilde ranges, wildcard components, comparisons and alternatives such as `'>=0.2.0 <0.3.0 || ^1.0.0'` are supported. A range only admits a prerelease when its matching branch names a prerelease of that same major, minor and patch. Metadata has no precedence. Exact package pins include metadata.
 
 The CLI records the selected version, manifest digest and entry source digest in the application and `kscript.libs.lock`. A modified pinned file fails selection and loading. Existing local files and user declarations are preserved. Use `kscript lib add kscript/mcp`, `kscript/lsp`, `kscript/fmt` or `kscript/debug` for declarations that select tools supplied with the distribution. Adding a library never runs a build script. A [package-specific CI build](https://github.com/orimovo/kscript-libraries#custom-ci-builds) prepares extra artifacts on the publisher's builder.
 

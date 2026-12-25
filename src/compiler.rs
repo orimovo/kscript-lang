@@ -5,7 +5,7 @@ use crate::{
     modules::Module,
     refinement::{Rule, rule_id},
     syntax::{Arg, E, Expr, Function, Refinement, S, Stmt, UNION},
-    values::{FIELDS, TYPES, Val, distinct},
+    values::{TYPES, Val, distinct, fields},
     vm::{Body, Fault, Op, Program},
 };
 use serde_json::Value;
@@ -64,6 +64,8 @@ mod queries;
 mod records;
 mod relations;
 mod scoped;
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) mod shell;
 mod suggest;
 mod tables;
 mod unions;
@@ -1478,7 +1480,7 @@ impl<'a> Context<'a> {
             // them all, and none is covered.
             let set = |id: usize| {
                 let mut names: Vec<_> = self.declarations[id].private.iter().collect();
-                names.sort_unstable();
+                maps::sort(&mut names);
                 names.dedup();
                 names.iter().all(|(_, set)| *set) && names.len() == rule.text.len()
             };
@@ -4855,8 +4857,7 @@ impl Compiler<'_, '_> {
                 if matches!(base, "any" | "map") || base == "null" && *optional {
                     "any"
                 } else {
-                    let (_, _, kind) = FIELDS
-                        .iter()
+                    let (_, _, kind) = fields()
                         .find(|(recv, n, _)| *recv == base && n == name)
                         .ok_or_else(|| {
                             err("KS_FIELD", (*at, at + name.len()), "Unknown property")
@@ -4929,6 +4930,11 @@ impl Compiler<'_, '_> {
                 if let Some(id) = rule_id(&t) {
                     if let Some((owner, signature, required)) = self.deferred_signature(&t, name)? {
                         self.check_access(owner, signature, self.at)?;
+                        // `Resize->handle(item)` by the application that declares it.
+                        #[cfg(feature = "host")]
+                        if self.cx.application(self.module) {
+                            self.receiver_model = model;
+                        }
                         let result = self.bind_call(owner, signature, args, Some((&t, v)))?;
                         let call = self.body.ops.last_mut().unwrap();
                         let Op::Call(_, layout) = *call else {
@@ -5022,7 +5028,7 @@ impl Compiler<'_, '_> {
                     }
                     None => {}
                 }
-                let owned = foreign.is_some() && !crate::codec::METHODS.iter().any(|m| m.1 == name);
+                let owned = foreign.is_some() && !crate::domain::CODEC.iter().any(|m| m.1 == name);
                 if let Some(mark) = mark
                     && let Some(kind) = self.builtin_update(e, &t, owned, &mark)?
                 {
@@ -5036,7 +5042,7 @@ impl Compiler<'_, '_> {
                 // JSON and base64url never replace a type's own method: a
                 // `toJson` that leaves a field out must stay the one called.
                 if let Some((owner, method)) = foreign
-                    && (crate::codec::METHODS.iter().any(|m| m.1 == name)
+                    && (crate::domain::CODEC.iter().any(|m| m.1 == name)
                         || !crate::domain::methods()
                             .any(|(recv, n, ..)| accepts_receiver(recv, &base) && n == name))
                 {
@@ -5189,6 +5195,34 @@ impl Compiler<'_, '_> {
                     return Err(err("KS_ARGUMENT", span(target), "Invalid host operands"));
                 };
                 self.expr(&request.value)?;
+                let key = self.key(n);
+                self.emit(Op::Host(key));
+                return Ok("map".into());
+            }
+            // Only the package that the program belongs to, by its name in the
+            // manifest, and only when the application itself chose it. A copy
+            // that a project points at gets the same, and no more: a window,
+            // and functions that it was given.
+            #[cfg(feature = "host")]
+            E::Name(n)
+                if matches!(n.as_str(), "hostOwn" | "hostOwnWait" | "hostGuard")
+                    && self.cx.modules[self.module].program().is_some() =>
+            {
+                let program = self.cx.modules[self.module].program();
+                let [arg] = args else {
+                    return Err(err("KS_ARGUMENT", span(target), "Invalid host operands"));
+                };
+                if arg.label.is_some() {
+                    return Err(err("KS_ARGUMENT", span(target), "Invalid host operands"));
+                }
+                if n == "hostGuard" {
+                    let actual = self.expr_for(&arg.value, "function")?;
+                    self.cast(&actual, "function", Some(&arg.value))?;
+                } else {
+                    let name = self.key(program.unwrap_or_default());
+                    self.emit(Op::String(name));
+                    self.expr(&arg.value)?;
+                }
                 let key = self.key(n);
                 self.emit(Op::Host(key));
                 return Ok("map".into());

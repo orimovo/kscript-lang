@@ -278,6 +278,52 @@ fn places<'a>(here: &'a Frame, frames: &'a [Frame]) -> impl Iterator<Item = (usi
         .map(|f| (f.body, f.pc.saturating_sub(1)))
 }
 
+/// The failure `code` that ended a run: where it happened and what whoever
+/// started it is told. `table` says where the instructions were written.
+#[cfg_attr(not(feature = "host"), allow(unused_variables))]
+fn fault(code: String, here: &Frame, frames: &[Frame], table: &str) -> Fault {
+    let (message, places) = runtime::uncaught(&code, None);
+    let problems = runtime::problems(&code);
+    let mut fault = Fault {
+        code,
+        body: here.body,
+        pc: here.pc.saturating_sub(1),
+        callers: frames
+            .iter()
+            .map(|f| (f.body, f.pc.saturating_sub(1)))
+            .collect(),
+        message,
+        problems,
+    };
+    if let [(body, pc), callers @ ..] = places.as_slice() {
+        (fault.body, fault.pc) = (*body, *pc);
+        fault.callers = callers.iter().rev().copied().collect();
+    }
+    #[cfg(feature = "host")]
+    {
+        let places: Vec<_> = std::iter::once((fault.body, fault.pc))
+            .chain(fault.callers.iter().rev().copied())
+            .collect();
+        let said = fault.message.take();
+        fault.message = crate::system::told(&fault.code, said, &places, table);
+    }
+    fault
+}
+
+// The locals of a line of the shell that ended well.
+#[cfg(all(feature = "host", feature = "ide"))]
+thread_local! {
+    static LEFT: std::cell::RefCell<Option<Vec<Val>>> = const { std::cell::RefCell::new(None) };
+}
+#[cfg(all(feature = "host", feature = "ide"))]
+fn leave(locals: &mut Vec<Val>) {
+    LEFT.with_borrow_mut(|left| {
+        if let Some(left) = left {
+            *left = std::mem::take(locals);
+        }
+    });
+}
+
 /// Where the value just made goes, when the next instructions only check it
 /// and store it: a local and the number of keys under it. A failed check ends
 /// the program, even inside `try`, and `release_path` proved that the store
@@ -364,35 +410,116 @@ impl Program {
         }
         let result = result.and_then(runtime::exit).map_err(crate::memory::cause);
         // Also when it ends well: a caught exception does not outlive its run.
-        let ended = result.as_ref().err().map_or("", String::as_str);
-        let (message, places) = runtime::uncaught(ended, None);
-        let problems = runtime::problems(ended);
-        result.map_err(|code| {
-            let mut fault = Fault {
-                code,
-                body: here.body,
-                pc: here.pc.saturating_sub(1),
-                callers: frames
-                    .iter()
-                    .map(|f| (f.body, f.pc.saturating_sub(1)))
-                    .collect(),
-                message,
-                problems,
-            };
-            if let [(body, pc), callers @ ..] = places.as_slice() {
-                (fault.body, fault.pc) = (*body, *pc);
-                fault.callers = callers.iter().rev().copied().collect();
+        match result {
+            Ok(done) => {
+                runtime::uncaught("", None);
+                runtime::problems("");
+                Ok(done)
             }
-            #[cfg(feature = "host")]
-            {
-                let places: Vec<_> = std::iter::once((fault.body, fault.pc))
-                    .chain(fault.callers.iter().rev().copied())
-                    .collect();
-                let said = fault.message.take();
-                fault.message = crate::system::told(&fault.code, said, &places, &self.places);
+            Err(code) => Err(fault(code, &here, &frames, &self.places)),
+        }
+    }
+
+    /// Runs one line of the shell with the values of the lines before it. Gives
+    /// what its last expression left and the locals of the frame.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    pub(crate) fn run_line(
+        &self,
+        mut locals: Vec<Val>,
+        output: &mut Output,
+    ) -> Result<(Option<Val>, Vec<Val>), Fault> {
+        crate::slots::clear();
+        let _memory = crate::memory::enter(false);
+        let _vetted = crate::vetting::within(self);
+        locals.resize(self.bodies[0].slots, Val::Null);
+        LEFT.set(Some(vec![]));
+        let (mut here, mut frames) = (Frame::default(), Vec::new());
+        let result = self.execute_with(
+            &mut here,
+            locals,
+            output,
+            &mut frames,
+            Vec::with_capacity(32),
+            #[cfg(feature = "parallel-exec")]
+            &mut Default::default(),
+            #[cfg(feature = "debug")]
+            None,
+        );
+        let left = LEFT.take().unwrap_or_default();
+        let sent = output.send();
+        let result = result.and_then(|value| sent.map(|()| (value, left)));
+        let result = result.map_err(crate::memory::cause);
+        match result {
+            Ok(done) => {
+                runtime::uncaught("", None);
+                runtime::problems("");
+                Ok(done)
             }
-            fault
-        })
+            Err(code) => Err(fault(code, &here, &frames, &self.places)),
+        }
+    }
+
+    /// `hostGuard`: runs the function on the stack with steps of its own. A
+    /// failure is its answer and not the end of the program, unless nothing
+    /// can go on after it. That one keeps its place, below `f`.
+    #[cfg(feature = "host")]
+    #[inline(never)]
+    fn guard(
+        &self,
+        f: &mut Frame,
+        frames: &mut Vec<Frame>,
+        stack: &mut Vec<Val>,
+        output: &mut Output,
+        methods: &runtime::MethodScope,
+    ) -> Result<Val, String> {
+        let _level = crate::own::enter()?;
+        let callee = methods.function(stack, 0)?;
+        stack.pop();
+        let slots = self.bodies.get(callee.body).ok_or("KS_INSTRUCTION")?.slots;
+        let mut locals = vec![Val::Null; slots];
+        callee.restore(&mut locals)?;
+        let mut here = Frame {
+            body: callee.body,
+            ..Frame::default()
+        };
+        let mut calls = Vec::new();
+        let _event = runtime::bounded();
+        let result = self.execute_in(
+            methods,
+            &mut here,
+            locals,
+            output,
+            &mut calls,
+            Vec::with_capacity(32),
+            #[cfg(feature = "parallel-exec")]
+            &mut Default::default(),
+            #[cfg(feature = "debug")]
+            None,
+        );
+        let code = match result.map_err(crate::memory::cause) {
+            Ok(value) => return Ok(crate::own::worked(value.ok_or("KS_RETURN")?)),
+            Err(code) => code,
+        };
+        // It can leave a block before its end, and work on a pattern unpaid.
+        crate::ahead::finish();
+        crate::regex::spent();
+        if crate::own::fatal(&code) {
+            frames.push(std::mem::replace(f, here));
+            frames.extend(calls);
+            return Err(code);
+        }
+        let (message, mut stood) = runtime::uncaught(&code, None);
+        if stood.is_empty() {
+            stood = places(&here, &calls).collect();
+        }
+        let problems = runtime::problems(&code);
+        Ok(crate::own::failed(
+            &code,
+            message,
+            &stood,
+            problems,
+            &self.places,
+        ))
     }
 
     /// Runs a function that a type names, for one value.
@@ -500,6 +627,41 @@ impl Program {
     fn execute_with(
         &self,
         f: &mut Frame,
+        locals: Vec<Val>,
+        output: &mut Output,
+        frames: &mut Vec<Frame>,
+        stack: Vec<Val>,
+        #[cfg(feature = "parallel-exec")] state: &mut parallel::State,
+        #[cfg(feature = "debug")] observer: Option<&mut Observer<'_>>,
+    ) -> Result<Option<Val>, String> {
+        // Dropped after everything this run made.
+        let _memory = crate::memory::enter(false);
+        crate::regex::spent();
+        let methods = runtime::MethodScope::default();
+        // A joined entry counts its caller's captures against the same limit.
+        #[cfg(feature = "parallel-exec")]
+        methods.set_live(state.live);
+        self.execute_in(
+            &methods,
+            f,
+            locals,
+            output,
+            frames,
+            stack,
+            #[cfg(feature = "parallel-exec")]
+            state,
+            #[cfg(feature = "debug")]
+            observer,
+        )
+    }
+
+    // Function values belong to the execution whose `methods` they were made
+    // with, and a guarded call runs in that of its caller.
+    #[allow(clippy::too_many_arguments)]
+    fn execute_in(
+        &self,
+        methods: &runtime::MethodScope,
+        f: &mut Frame,
         #[cfg_attr(feature = "debug", allow(unused_mut))] mut locals: Vec<Val>,
         output: &mut Output,
         frames: &mut Vec<Frame>,
@@ -508,13 +670,6 @@ impl Program {
         #[cfg(feature = "debug")] mut observer: Option<&mut Observer<'_>>,
     ) -> Result<Option<Val>, String> {
         use Op::*;
-        // Dropped after everything this run made.
-        let _memory = crate::memory::enter(false);
-        crate::regex::spent();
-        let methods = runtime::MethodScope::default();
-        // A joined entry counts its caller's captures against the same limit.
-        #[cfg(feature = "parallel-exec")]
-        methods.set_live(state.live);
         let mut guards: Vec<((usize, usize, usize), bool)> = Vec::new();
         #[cfg(feature = "debug")]
         let mut locals = Kept {
@@ -696,6 +851,8 @@ impl Program {
                     {
                         state.left = remaining;
                     }
+                    #[cfg(all(feature = "host", feature = "ide"))]
+                    leave(&mut locals);
                     return Ok(stack.pop());
                 }
                 #[cfg(feature = "parallel-exec")]
@@ -833,11 +990,24 @@ impl Program {
                     )?
                 }
                 #[cfg(feature = "host")]
+                Host(k) if crate::own::HERE && &*strings[k] == "hostGuard" => {
+                    output.send()?;
+                    self.guard(f, frames, &mut stack, output, methods)?
+                }
+                #[cfg(feature = "host")]
                 Host(k) => {
                     output.send()?;
                     let call = |stack: &mut _| crate::system::call(&strings[k], stack);
                     match crate::faults::outside(&strings[k], &mut stack, call) {
-                        Ok(value) => value,
+                        Ok(value) => {
+                            // What came before the wait is over: a window may stay open.
+                            if crate::own::HERE && &*strings[k] == "hostOwnWait" {
+                                remaining = crate::system::steps();
+                                next_check = remaining.saturating_sub(1) / 1024 * 1024;
+                                crate::room::renew(remaining);
+                            }
+                            value
+                        }
                         Err((code, None)) => failed!(code, false),
                         Err((code, Some(failure))) => {
                             runtime::first(&failure, places(f, frames));
@@ -1076,7 +1246,8 @@ impl Program {
                 }
                 Return => {
                     locals.truncate(f.base);
-                    // Only a function that a type runs has no caller.
+                    // Only a function that a type runs, or a guarded one, has
+                    // no caller.
                     let Some(caller) = frames.pop() else {
                         return Ok(stack.pop());
                     };

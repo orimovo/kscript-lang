@@ -97,10 +97,32 @@ pub fn printing(how: Printing) {
     *PRINTING.lock().unwrap_or_else(PoisonError::into_inner) = how;
 }
 
+/// Whether each execution has a budget although a person started it.
+static BOUNDED: AtomicBool = AtomicBool::new(false);
+
+/// Until this is dropped.
+pub struct Bounded(bool);
+
+impl Drop for Bounded {
+    fn drop(&mut self) {
+        BOUNDED.store(self.0, Ordering::Relaxed);
+    }
+}
+
+/// Gives each execution from here on a step budget: a job, a line of the shell
+/// or one event of a window. Nobody can stop one of them and keep the others.
+#[allow(dead_code)]
+pub fn bounded() -> Bounded {
+    Bounded(BOUNDED.swap(true, Ordering::Relaxed))
+}
+
 /// The steps of one execution. A program that a person started has no limit:
 /// that person can stop it.
 #[allow(dead_code)]
 pub fn steps() -> usize {
+    if BOUNDED.load(Ordering::Relaxed) {
+        return STEPS;
+    }
     match *PRINTING.lock().unwrap_or_else(PoisonError::into_inner) {
         Printing::Held => STEPS,
         _ => ENDLESS,
@@ -115,7 +137,8 @@ pub fn live() -> bool {
 
 /// Whether another program may write to the streams of this one, and that it
 /// does. Not where they carry something else, such as a result as JSON, what
-/// a debugger speaks, or what a service prints without waiting for its reader.
+/// a debugger speaks, the calls to the window that opened an app, or what a
+/// service prints without waiting for its reader.
 #[allow(dead_code)]
 pub fn lend() -> bool {
     #[cfg(feature = "debug")]
@@ -124,6 +147,10 @@ pub fn lend() -> bool {
         .unwrap_or_else(PoisonError::into_inner)
         .is_some()
     {
+        return false;
+    }
+    #[cfg(feature = "own")]
+    if crate::own::parent() {
         return false;
     }
     let own = live() && !LOG.lock().on;
@@ -271,8 +298,7 @@ impl Log {
             let _ = if self.errors {
                 std::io::stderr().lock().write_all(text.as_bytes())
             } else {
-                let mut out = std::io::stdout().lock();
-                out.write_all(text.as_bytes()).and_then(|()| out.flush())
+                show(&text)
             };
             state = self.lock();
             // A reader of 4 MiB a second or more is never too slow.
@@ -326,6 +352,16 @@ pub fn printed() -> bool {
 }
 
 static PRINTED: AtomicBool = AtomicBool::new(false);
+
+/// Writes what the program says where a person reads it.
+fn show(text: &str) -> std::io::Result<()> {
+    #[cfg(feature = "own")]
+    if crate::own::parent() {
+        return std::io::stderr().lock().write_all(text.as_bytes());
+    }
+    let mut out = std::io::stdout().lock();
+    out.write_all(text.as_bytes()).and_then(|()| out.flush())
+}
 
 /// Takes a kind of output and its text.
 #[cfg(feature = "debug")]
@@ -454,13 +490,7 @@ impl Output {
         let taken = LOG.take(&self.text);
         #[cfg(feature = "debug")]
         let taken = taken || told("stdout", &self.text);
-        let sent = if taken {
-            Ok(())
-        } else {
-            let mut out = std::io::stdout().lock();
-            out.write_all(self.text.as_bytes())
-                .and_then(|()| out.flush())
-        };
+        let sent = if taken { Ok(()) } else { show(&self.text) };
         self.text.clear();
         self.at = Some(Instant::now());
         sent.map_err(|_| "KS_IO".into())
