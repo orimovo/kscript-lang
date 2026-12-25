@@ -19,6 +19,22 @@ Observation and reproduction command
 Evidence, remaining checks and next owner
 ```
 
+### MAKE-1 · Files and routes written by kscript make · Review owed
+
+25 December · Starters · `feat/starters`. Files: `src/make/*`, `src/make.rs`, `src/compiler/scoped.rs` (`model_binder`, `block_child`), `src/compiler/records.rs` (`fill_new`, `leave_out_nulls`).
+
+| Change to review | Rule it must keep |
+| --- | --- |
+| Words of the command become source text | Each is one name, field or path to the parser first. No word ends a declaration or starts another |
+| A file of the user is replaced | Never through a link or outside the project, and only if it still holds the text that was read. All old statements stay |
+| A copy of the project in the temporary folder | 0700, without hidden files, links, databases, keys and the configuration of the service. Gone at the end. ⚠️ A command that is killed leaves it there |
+| `--add` | Only packages of a fixed list, only `listen` and `service`, and only after a yes or the flag |
+| Locks are refreshed | Never with a new package or right |
+| A model is bound through the file that declares it | Only for files of the application, whose rights are one set |
+| Defaults for a struct in `create` | No `private` field from data, a hidden default stays hidden |
+
+Reproduce with the two commands in [the progress note](progress/2026-12-24-starters.md#checks). Executed on macOS with SQLite. Windows, Linux and PostgreSQL run in CI.
+
 ### RECORDS-1 · Records for a model library · Reviewed, one decision owed
 
 24 December · Compiler maintainers · `feat/model-records`. Files: `src/compiler/records.rs`, `src/compiler/queries.rs`, `src/compiler/relations.rs` (`returned_instance`), `src/refinement.rs` (`broken`).
