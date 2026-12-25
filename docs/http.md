@@ -326,6 +326,8 @@ Request failed method=GET route=/books/:id status=500 error=KS_INDEX at=books.ks
 | `error`, `at`, `calls` | The type, the place and up to 16 callers |
 | Never there | The message, the address, headers and the body. While you develop, `path` and `message` are there too |
 
+A visitor who leaves before the answer is not a failed request. Only a failure of your own program still gets its line.
+
 `"http": {"log": "requests"}` in `kscript.json` adds a `Request answered` line for every other request.
 
 `web.refuse("title", "That title is taken")` ends a handler with 422 and names the field. The client gets your words in the JSON, or the person gets [the form back](web.md#show-a-refused-form-again).
