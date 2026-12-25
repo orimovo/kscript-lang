@@ -2023,7 +2023,7 @@ pub(crate) fn read_string(
         // Include delimiters split across reads without rescanning the prefix.
         if let Some(end) = delimiter {
             let start = old.saturating_sub(end.len() - 1);
-            if let Some(i) = bytes[start..].windows(end.len()).position(|s| s == end) {
+            if let Some(i) = find(&bytes[start..], end) {
                 remainder = bytes.split_off(start + i + end.len());
                 break;
             }
@@ -2036,6 +2036,14 @@ pub(crate) fn read_string(
     Ok((text, remainder))
 }
 
+/// Where the first `delimiter` begins, which is not empty.
+pub(crate) fn find(bytes: &[u8], delimiter: &[u8]) -> Option<usize> {
+    // Few bytes are its first, so few need the whole comparison.
+    let first = delimiter[0];
+    let begins = |(at, byte): (usize, &u8)| *byte == first && bytes[at..].starts_with(delimiter);
+    bytes.iter().enumerate().position(begins)
+}
+
 // A close with unread input can reset the connection on macOS and discard
 // a queued reply. Half-close first, then discard only bytes already available.
 // Never wait for a peer to close or let a sender occupy a worker indefinitely.
@@ -2044,6 +2052,10 @@ pub(crate) fn end(mut stream: &TcpStream) -> Checked<()> {
         .shutdown(std::net::Shutdown::Write)
         .map_err(|_| "KS_IO")?;
     stream.set_nonblocking(true).map_err(|_| "KS_IO")?;
+    // Hardly any client has sent more, so only those who did cost a large buffer.
+    if !matches!(stream.read(&mut [0; 64]), Ok(1..)) {
+        return Ok(());
+    }
     let mut scratch = [0u8; 4096];
     for _ in 0..FRAME / scratch.len() {
         match stream.read(&mut scratch) {
