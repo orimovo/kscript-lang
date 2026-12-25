@@ -98,21 +98,15 @@ kscript run main.kscript --write out
 
 ## Text from other people
 
-⚠️ `kscript/latex` has no escaping function. Passing the check does not make text safe to compile. A name containing `&`, `%` or `\input` changes the document.
-
-Put only values you have limited into LaTeX. For example, allow plain letters, digits and spaces.
+⚠️ Passing the check does not make text safe to compile. A name containing `&`, `%` or `\input` changes the document. Put such a value through `latex.escape` first, so LaTeX prints it as it is.
 
 ```kscript
-fn plain(value: string): string {
-    let allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 "
-    if not value->containsOnly(allowed) => throw Invoice "Unsupported character in a name"
-    return value
-}
+import "kscript/latex" as latex
 
-echo plain("Design work")
+echo latex.escape("Salt & Sons, 100%")
 ```
 
-Compile documents built from outside input in an isolated place, with shell escape turned off in your TeX tool.
+This prints `Salt \& Sons, 100\%`. `escape` is for text, not for a formula or a file name. Compile documents built from outside input in an isolated place, with shell escape turned off in your TeX tool.
 
 ## Limits and permissions
 

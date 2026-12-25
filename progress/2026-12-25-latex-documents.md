@@ -19,6 +19,13 @@ The row asked for a value that opens Word, PDF and slide files. The old `documen
 | A label such as `eq:area` is an id | It becomes `eq-area` |
 | Sections number by default | `numbered: true`, or `article` and `report` |
 | A figure reads its file | The script passes the bytes in `pictures:` |
+| `\cite` reads a source of the bibliography | A `DocumentError` |
+| A `\label` in a paragraph can be referred to | It is passed over, so a `\ref` to it is a `DocumentError` |
+| Other content of a figure, and a second image, are dropped | A `DocumentError` |
+
+## Review
+
+An independent review found that a few thousand letters of LaTeX could stop the program past any catch, in five ways: a long list, a `$` in a comment or address that hid formulas from the count, `\\[` in many groups, many openers that nothing closes, and a long link over many pieces. All are fixed in kscript-libraries#186, with tests/documents-latex-limits.test.kscript. A writer can still meet the step limit on formulas close to 40,000 letters, as it can for `->formula` and `->markdown` (seen with `->toHtml`, not changed).
 
 ## Checks
 
@@ -29,4 +36,4 @@ The row asked for a value that opens Word, PDF and slide files. The old `documen
 | `tests/library_examples.py` | 230 passed |
 | 6,000 random hostile inputs | only `DocumentError` or `TooLarge` |
 
-Run on macOS with the compiler of main at 1bd8994c. Not checked: Linux and Windows (CI), the PDF and Word files by eye, an independent review of the reader.
+Run on macOS with the compiler of main at 1bd8994c. Not checked: Linux and Windows (CI), the PDF and Word files by eye.
