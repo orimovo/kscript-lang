@@ -1,0 +1,29 @@
+import "kscript/view" as view
+import "kscript/web" as web
+import "../models/note.kscript" { Note }
+
+export view NotesPage(form: web.Form, notes: list<Note>) {
+    ```html
+    <!doctype html>
+    <html lang="en">
+      <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width">
+        <title>Notes</title>
+      </head>
+      <body>
+        <h1>Notes</h1>
+        <form method="post" action="/">
+          <label>Note <input name="text" value="{form->old("text")}" required></label>
+          <button>Add</button>
+          <p role="alert">{form->message("text")}</p>
+        </form>
+        <ul>
+          <k:for note in notes>
+          <li>{note.text}</li>
+          </k:for>
+        </ul>
+      </body>
+    </html>
+    ```
+}

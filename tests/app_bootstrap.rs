@@ -188,6 +188,20 @@ fn route_files_join_one_program_block_on_both_backends() {
 }
 
 #[test]
+fn a_mistake_in_a_routes_file_is_shown_there() {
+    let p = Project::new("place");
+    let source = API.replace("get(\"/other\", books)", "get(\"/other\", missing)");
+    p.put("routes/api.kscript", &source);
+    let (status, data) = p.run(&["check", "main.kscript"]);
+    assert_eq!(status, Some(3), "{data}");
+    let d = &data["diagnostics"][0];
+    let file = d["file"].as_str().unwrap().replace('\\', "/");
+    assert!(file.ends_with("routes/api.kscript"), "{data}");
+    assert_eq!(d["start"], source.find("missing").unwrap(), "{data}");
+    assert_eq!(d["span"]["line"], 5, "{data}");
+}
+
+#[test]
 fn app_listings_are_checked() {
     let p = Project::new("invalid");
     let app =

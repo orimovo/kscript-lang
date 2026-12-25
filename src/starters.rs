@@ -5,7 +5,7 @@ use crate::{Result, catalogue::Catalogue, compiler, modules};
 use serde_json::Value;
 use std::{borrow::Cow, fs, io::Write, path::Path};
 
-type Files<'a> = Vec<(String, Cow<'a, str>)>;
+pub(crate) type Files<'a> = Vec<(String, Cow<'a, str>)>;
 
 macro_rules! template {
     ($name:literal, $file:literal) => {
@@ -47,55 +47,6 @@ pub(crate) fn create(kind: &str, root: &Path, dry: bool) -> Result<Value> {
             template!("user.test.kscript", "app/checks.test.kscript"),
             template!("README.md", "app/README.md"),
         ]),
-        "api" | "fullstack" => {
-            catalogue = Catalogue::load()?;
-            let mut packages = vec![
-                "http",
-                "router",
-                "query",
-                "web",
-                "middleware",
-                "routes",
-                "policy",
-                "json",
-            ];
-            files.extend([
-                template!("models/invoice.kscript", "api/invoice.kscript"),
-                template!("controllers/invoices.kscript", "api/invoices.kscript"),
-                template!("routes/site.kscript", "api/site.kscript"),
-                template!("routes/api.kscript", "api/api.kscript"),
-                template!("invoice.test.kscript", "api/checks.test.kscript"),
-            ]);
-            let mut web = "";
-            if kind == "fullstack" {
-                packages.push("html");
-                web = "    routes(\"routes/web.kscript\")\n";
-                files.extend([
-                    template!("_components/invoice.kscript", "fullstack/invoice.kscript"),
-                    template!("routes/web.kscript", "fullstack/web.kscript"),
-                    template!("web.test.kscript", "fullstack/checks.test.kscript"),
-                    template!("README.md", "fullstack/README.md"),
-                ]);
-            } else {
-                files.push(template!("README.md", "api/README.md"));
-            }
-            // Routes draws live components from its 0.6 line on.
-            let live = |manifest: &str| manifest.contains("\"kscript/component\"");
-            if (catalogue.file("kscript-routes/kscript.json")).is_ok_and(live) {
-                packages.extend(["component", "view"]);
-                if kind != "fullstack" {
-                    packages.push("html");
-                }
-            }
-            let main = include_str!("starters/api/main.kscript").replace("{{web}}", web);
-            files.push(("main.kscript".into(), main.into()));
-            for name in packages {
-                let path = format!("libraries/kscript-{name}");
-                library(&catalogue, name, &path, &mut files)?;
-                manifest["dependencies"][format!("kscript/{name}")] = json!({"path":path});
-            }
-            manifest["dependencies"]["kscript/routes"]["listen"] = json!(true);
-        }
         "desktop" => {
             catalogue = Catalogue::load()?;
             let index = catalogue.file("kscript-desktop/src/index.kscript");
@@ -188,9 +139,101 @@ pub(crate) fn occupied() -> Value {
     crate::diagnostic("KS_CREATE", "Use a fresh application directory.")
 }
 
+/// Whether a project can go here: nothing is there, or an empty folder.
+pub(crate) fn free(root: &Path) -> bool {
+    match root.symlink_metadata() {
+        Ok(_) => {
+            modules::regular(root).is_ok_and(|meta| meta.is_dir())
+                && fs::read_dir(root).is_ok_and(|mut files| files.next().is_none())
+        }
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
 pub(crate) fn write(root: &Path, files: Files<'_>, entry: &str) -> Result<Value> {
+    place(root, files, |dir| {
+        let graph = modules::load(&dir.join(entry), false)?;
+        compiler::compile(&graph)?;
+        if entry == "web.kscript" {
+            // Its lock comes with it.
+            modules::lock_auto(&graph, true)
+        } else {
+            modules::lock_program(&graph)
+        }
+        .map(|_| ())
+    })?;
+    Ok(json!({"directory":root,"entry":entry}))
+}
+
+/// How a project is called until it is whole, and the file that its command
+/// holds meanwhile.
+const PART: &str = ".kscript-new-";
+const HELD: &str = ".held";
+
+/// Writes a whole project, or nothing. `then` sees it before anybody else and
+/// can still refuse it. A new folder gets its name when it is whole, so a
+/// command that is killed leaves no half project under that name.
+pub(crate) fn place(
+    root: &Path,
+    files: Files<'_>,
+    then: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
     let fail = |_| occupied();
-    fs::create_dir(root).map_err(fail)?;
+    if !free(root) {
+        return Err(occupied());
+    }
+    if root.symlink_metadata().is_ok() {
+        return fill(root, files, then);
+    }
+    let parent = root.parent().ok_or_else(crate::usage)?;
+    sweep(parent);
+    let part = parent.join(format!("{PART}{}", std::process::id()));
+    fs::create_dir(&part).map_err(fail)?;
+    let result = (|| {
+        // Held before it has the name that another command looks for. Without
+        // locks on this file system, no later command removes the folder.
+        let early = part.join(PART);
+        let held = fs::File::create_new(&early).map_err(fail)?;
+        let _ = held.try_lock();
+        fs::rename(early, part.join(HELD)).map_err(fail)?;
+        fill(&part, files, then)?;
+        // Windows moves no folder with an open file.
+        #[cfg(windows)]
+        drop(held);
+        fs::remove_file(part.join(HELD)).map_err(fail)?;
+        // Moves over nothing, or over an empty folder that came meanwhile.
+        fs::rename(&part, root).map_err(fail)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(part.join(HELD));
+        // `fill` took its own files back. Only what `then` made is left.
+        let _ = fs::remove_dir_all(&part);
+    }
+    result
+}
+
+/// Removes the parts of commands of this user that were killed.
+fn sweep(parent: &Path) {
+    let parent = match parent.as_os_str().is_empty() {
+        true => Path::new("."),
+        false => parent,
+    };
+    for entry in fs::read_dir(parent).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let held = path.join(HELD);
+        let plain = entry.file_name().to_string_lossy().starts_with(PART)
+            && modules::regular(&path).is_ok_and(|meta| meta.is_dir())
+            && modules::regular(&held).is_ok_and(|meta| meta.is_file());
+        // Whoever still runs holds its file.
+        if plain && fs::File::open(&held).is_ok_and(|file| file.try_lock().is_ok()) {
+            let _ = fs::remove_dir_all(path);
+        }
+    }
+}
+
+/// Puts the files into an empty folder, or takes them back.
+fn fill(root: &Path, files: Files<'_>, then: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    let fail = |_| occupied();
     let mut created = Vec::new();
     let mut dirs = Vec::new();
     let result = (|| {
@@ -207,30 +250,26 @@ pub(crate) fn write(root: &Path, files: Files<'_>, entry: &str) -> Result<Value>
                     Err(e) => return Err(fail(e)),
                 }
             }
-            let mut file = fs::File::create_new(&path).map_err(fail)?;
+            let mut options = fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            if name == ".env" {
+                std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            }
+            let mut file = options.open(&path).map_err(fail)?;
             created.push(path);
             file.write_all(data.as_bytes()).map_err(fail)?;
         }
-        let graph = modules::load(&root.join(entry), false)?;
-        compiler::compile(&graph)?;
-        let web = entry == "web.kscript";
-        if web {
-            // Its lock comes with it.
-            modules::lock_auto(&graph, true)?;
-        } else {
-            modules::lock_program(&graph)?;
-        }
-        Ok(json!({"directory":root,"entry":entry}))
+        then(root)
     })();
     if result.is_err() {
-        // Never remove unknown entries or a pre-existing directory.
+        // Never remove unknown entries or a directory that was there.
         for path in created {
             let _ = fs::remove_file(path);
         }
         for dir in dirs.into_iter().rev() {
             let _ = fs::remove_dir(dir);
         }
-        let _ = fs::remove_dir(root);
     }
     result
 }

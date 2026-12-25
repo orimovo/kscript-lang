@@ -36,7 +36,11 @@ impl Work {
             .unwrap();
         let data: Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(out.status.success(), success, "{args:?} {data}");
-        data["result"].clone()
+        if success {
+            data["result"].clone()
+        } else {
+            data["diagnostics"][0].clone()
+        }
     }
     fn make(&self, args: &[&str], success: bool) -> Value {
         self.call(&self.0, &[&["make"][..], args].concat(), success)
@@ -155,7 +159,7 @@ fn settings_of_a_project_come_with_their_names() {
     project.make(&["app", "demo"], true);
     let ignored = read("demo/.gitignore");
     let rules: Vec<_> = ignored.lines().filter(|l| !l.starts_with('#')).collect();
-    assert_eq!(rules, [".env*", "!.env.example"]);
+    assert_eq!(rules, [".env*", "!.env.example", ".secrets/", ".kscript/"]);
 }
 #[test]
 #[cfg(unix)]
@@ -255,6 +259,163 @@ fn project_commands_are_discoverable_and_reject_invalid_options() {
     work.make(&["lib", "acme/pricing", "pricing"], true);
     assert!(work.0.join("pricing/src/index.kscript").is_file());
     work.make(&["lib", "acme/pricing", "pricing"], false);
+}
+
+#[test]
+fn a_choice_that_does_not_exist_writes_nothing() {
+    let work = Work::new();
+    for args in [
+        &["--api", "--database", "mysql"][..],
+        &["--api", "--database", "mariadb"],
+        &["--api", "--database"],
+        &["--api", "--deploy", "heroku"],
+        &["--api", "--port", "0"],
+        &["--api", "--port", "65536"],
+        &["--api", "--port", "-1"],
+        &["--api", "--auth"],
+        &["--cache"],
+        &["--web", "--port", "8123"],
+        &["--api", "--fullstack"],
+        &["--api", "--api"],
+        &["other", "--api"],
+    ] {
+        let found = work.make(&[&["app", "shop"], args].concat(), false);
+        assert_eq!(found["code"], "KS_MAKE", "{args:?}");
+        assert!(!work.0.join("shop").exists(), "{args:?}");
+    }
+    let found = work.make(&["app", "shop", "--api", "--auth"], false);
+    assert!(
+        found["help"]
+            .as_str()
+            .unwrap()
+            .contains("kscript make auth"),
+        "the way to sign-in pages is that command"
+    );
+    let found = work.make(&["app", "shop", "--api", "--deploy", "heroku"], false);
+    let targets = serde_json::json!(["server", "fly", "kubernetes", "systemd"]);
+    assert_eq!(found["values"], targets);
+}
+
+#[cfg(feature = "ide")]
+#[test]
+fn a_deployment_is_one_new_file_with_names_only() {
+    crate::support::needs_released_catalogue!();
+    let work = Work::new();
+    let args = [
+        "app",
+        "shop",
+        "--api",
+        "--database",
+        "none",
+        "--port",
+        "8123",
+    ];
+    work.make(&args, true);
+    let root = work.0.join("shop");
+    let read = |file: &str| fs::read_to_string(root.join(file)).unwrap();
+    let make = |args: &[&str], ok: bool| work.call(&root, &[&["make"], args].concat(), ok);
+    // A library is a question, and there is nobody to answer it.
+    assert_eq!(make(&["deploy"], false)["code"], "KS_MAKE");
+    assert!(!root.join("environments").exists());
+    let file = "environments/production.kscript";
+    for (target, word) in [
+        ("server", "ssh"),
+        ("fly", "FLY_API_TOKEN"),
+        ("kubernetes", "KUBECONFIG"),
+        ("systemd", "ssh"),
+    ] {
+        let shown = make(&["deploy", "--to", target, "--add", "--dry-run"], true);
+        assert!(!root.join(file).exists());
+        let made = make(&["deploy", "--to", target, "--add"], true);
+        assert_eq!(made["files"], shown["files"]);
+        let source = read(file);
+        assert!(
+            source.contains("8123") && !source.contains("{{"),
+            "{source}"
+        );
+        work.call(&root, &["deploy", "--lock"], true);
+        let plan = work.call(&root, &["deploy", "--env", "production", "--plan"], true);
+        assert!(plan.to_string().contains(word), "{plan}");
+        // The second one finds a file and leaves it.
+        make(&["deploy", "--to", "server", "--add"], false);
+        assert_eq!(read(file), source);
+        fs::remove_file(root.join(file)).unwrap();
+    }
+    // Also in a folder below: the pattern of Docker without ** is the root.
+    assert!(read(".dockerignore").lines().any(|line| line == "**/.env*"));
+    for args in [
+        &["deploy", "--to", "heroku"][..],
+        &["deploy", "shop"],
+        &["docker", "--to", "fly"],
+    ] {
+        assert_eq!(make(args, false)["code"], "KS_MAKE", "{args:?}");
+    }
+}
+
+#[test]
+fn a_new_project_appears_whole_or_not_at_all() {
+    crate::support::needs_released_catalogue!();
+    let work = Work::new();
+    // What a command that was killed left, and a folder that only looks so.
+    for (folder, file) in [(".kscript-new-1", ".held"), (".kscript-new-2", "mine")] {
+        fs::create_dir(work.0.join(folder)).unwrap();
+        fs::write(work.0.join(folder).join(file), "").unwrap();
+    }
+    let root = work.0.join("shop");
+    let mut run = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .current_dir(&work.0)
+        .env_remove("KSCRIPT_ENV")
+        .args(["make", "app", "shop", "--api", "--database", "none"])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    while !root.exists() && run.try_wait().unwrap().is_none() {}
+    // The moment that the folder has its name, before the command ends.
+    let first = files(&root);
+    assert!(run.wait().unwrap().success());
+    assert!(!first.is_empty());
+    assert_eq!(first, files(&root));
+    let mut left: Vec<_> = fs::read_dir(&work.0).unwrap().flatten().collect();
+    left.retain(|e| e.file_name().to_string_lossy().starts_with(".kscript-new-"));
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].file_name(), ".kscript-new-2");
+    // A file that is there stays the only one.
+    fs::create_dir(work.0.join("own")).unwrap();
+    fs::write(work.0.join("own/mine"), "mine").unwrap();
+    work.make(&["app", "own", "--api", "--database", "none"], false);
+    assert_eq!(files(&work.0.join("own")).len(), 1);
+}
+
+fn files(root: &Path) -> Vec<PathBuf> {
+    let mut found = vec![];
+    for entry in fs::read_dir(root).into_iter().flatten().flatten() {
+        match entry.path().is_dir() {
+            true => found.extend(files(&entry.path())),
+            false => found.push(entry.path()),
+        }
+    }
+    found.sort();
+    found
+}
+
+#[cfg(unix)]
+#[test]
+fn the_name_of_a_folder_is_one_word_of_the_next_command() {
+    crate::support::needs_released_catalogue!();
+    let work = Work::new();
+    for name in ["a;touch own", "a'b $(touch own)", "a\n# own"] {
+        let made = work.make(&["app", name, "--api", "--database", "none"], true);
+        let step = made["next"][0].as_str().unwrap();
+        let shell = Command::new("sh")
+            .current_dir(&work.0)
+            .args(["-c", &format!("{step} && ls kscript.json")])
+            .output()
+            .unwrap();
+        assert!(shell.status.success(), "{shell:?}");
+        assert!(!work.0.join("own").exists());
+        let readme = fs::read_to_string(work.0.join(name).join("README.md")).unwrap();
+        assert!(!readme.lines().any(|line| line == "# own"));
+    }
 }
 
 /// The generated files run in tests/desktop_make.py of kscript-libraries, with

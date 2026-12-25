@@ -77,7 +77,7 @@ Your own script needs no permission to ask. There is also `password`, `choose` a
 ## Next steps
 
 - [Read and change files](storage.md) in folders that you allow with `--read`, `--write` and `--edit`.
-- `kscript make app shop --web` creates a project. `kscript make --list` shows generators.
+- `kscript make app shop --fullstack` creates a [site that saves](scaffolding.md#a-site-that-saves). `kscript make --list` shows generators.
 - `kscript describe kscript/NAME --json` lists a library's exports, doc comments and required grants.
 - `kscript check FILE --json` reports diagnostics with stable codes and byte spans.
 - Read the [language chapter](language.md), [native types](native-types.md) and [packages](packages.md). Browse the [shop example](../examples/shop/main.kscript) in the repository.

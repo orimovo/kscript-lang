@@ -1,0 +1,9 @@
+import "kscript/shared" as shared
+
+// Text that is slow to make, kept for every process of this application.
+// It can go at any time, so never put the only copy of something here.
+export fn remember(key: string, make: fn(): string, ttl: duration = 1m): string {
+    return shared.get(key) ?? shared.add(key, make(), ttl)
+}
+
+export fn forget(key: string): bool => shared.forget(key)

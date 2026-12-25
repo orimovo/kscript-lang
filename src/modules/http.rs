@@ -315,7 +315,7 @@ fn domain_name(value: &str) -> bool {
 
 // `https://host` or `https://host:port` in canonical form. No path, query,
 // user information or default port.
-fn https_origin(value: &str) -> bool {
+pub(super) fn https_origin(value: &str) -> bool {
     let Some(authority) = value.strip_prefix("https://") else {
         return false;
     };

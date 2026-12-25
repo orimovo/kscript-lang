@@ -44,7 +44,7 @@ class PlatformTests(unittest.TestCase):
 
 class LibraryTests(unittest.TestCase):
     def test_the_command_and_its_settings_reach_the_libraries(self):
-        for path in ("src/vm.rs", "src/compiler/scoped/inject.rs", "src/starters/api/README.md", "src/latests.rs",
+        for path in ("src/vm.rs", "src/compiler/scoped/inject.rs", "src/starters/app/README.md", "src/latests.rs",
                      "build.rs", "Cargo.lock", "image/Cargo.toml", "meter/src/lib.rs", "rust-toolchain.toml",
                      "examples/copy.kscript", "catalogue.json", "a-new-folder/x", ".github/workflows/compatibility.yml"):
             with self.subTest(path):
