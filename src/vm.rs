@@ -102,8 +102,8 @@ pub struct Join {
 #[derive(Debug, Default)]
 pub struct Program {
     pub bodies: Vec<Body>,
-    pub strings: Vec<std::rc::Rc<str>>,
-    pub slots: Vec<Vec<usize>>,
+    pub strings: Vec<crate::Constant>,
+    pub slots: crate::Layouts,
     pub rules: Vec<crate::refinement::Rule>,
     #[cfg(feature = "host")]
     pub ahead: Ahead,
@@ -722,7 +722,7 @@ impl Program {
                 Host(k) if strings[k].starts_with('#') => {
                     let marker = &strings[k];
                     let id = marker.split(':').nth(1).and_then(|id| id.parse().ok());
-                    let layout: Option<&Vec<usize>> = id.and_then(|id: usize| self.slots.get(id));
+                    let layout = id.and_then(|id: usize| self.slots.get(id));
                     crate::ahead::mark(
                         marker,
                         layout.ok_or("KS_INSTRUCTION")?,

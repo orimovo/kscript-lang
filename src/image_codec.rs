@@ -8,7 +8,7 @@ pub const INLINE: usize = 4096;
 /// Whether a decoded struct rule list is one the evaluator can read: every
 /// term starts with a known ASCII byte and the last rule is closed.
 #[allow(dead_code)]
-pub fn checks(terms: &[String]) -> bool {
+pub fn checks(terms: &[impl std::ops::Deref<Target = str>]) -> bool {
     terms.iter().all(|term| {
         matches!(
             term.as_bytes().first(),
@@ -16,28 +16,30 @@ pub fn checks(terms: &[String]) -> bool {
                 | Some(b'!' | b'=' | b'<' | b'>' | b'&' | b'|' | b';')
                 | Some(b'?' | b',' | b'*' | b'~' | b'^')
         )
-    }) && terms.last().is_none_or(|term| term == ";")
+    }) && terms.last().is_none_or(|term| **term == *";")
 }
 
+// An instruction is a word: its number and, above that, its first index (`at`).
+// Every other operand has words of its own.
 #[allow(unused_macros)]
 macro_rules! instructions {
     ($visitor:ident) => {
         $visitor! {
             0 Int(n:i64), 1 Float(n:f64), 2 Bool(b:bool), 3 Null,
-            4 String(k:usize), 5 Literal(k:usize), 6 Load(i:usize), 7 Store(i:usize),
-            8 Clear(a:usize,b:usize), 9 Pop, 10 Echo, 11 List(n:usize), 12 Map(n:usize),
-            13 Join(n:usize), 14 Index, 15 Field(k:usize,opt:bool),
-            16 LocalField(i:usize,k:usize,opt:bool), 17 Method(k:usize,n:usize),
-            18 Unary(k:usize), 19 Binary(k:usize), 20 AddInt, 21 SubInt, 22 MulInt,
-            23 RangeEnd(a:usize,b:usize,end:usize), 24 Cast(k:usize), 25 CastChoice(k:usize),
-            26 Handle(k:usize), 27 Refine(k:usize,opt:bool,choice:bool), 28 Assert,
-            29 AssertBool, 30 Advance(a:usize,b:usize,end:usize), 31 Jump(d:usize),
-            32 BranchFalse(d:usize), 33 KeepTrue(d:usize), 34 KeepFalse(d:usize),
-            35 KeepValue(d:usize), 36 Call(id:usize,layout:usize),
-            37 Group(layout:usize,required:bool), 38 Return, 39 Halt, 41 Guard(dest:usize), 42 Unguard, 43 Raise,
-            44 Attach(id:usize,body:usize,layout:usize), 45 Invoke(id:usize,layout:usize,required:bool),
-            46 Closure(body:usize,layout:usize,arity:usize), 47 Apply(n:usize), 48 Boundary(k:usize), 49 Parse(k:usize),
-            50 OptionalField(k:usize), 51 SetPath(i:usize,n:usize)
+            4 String(k:at), 5 Literal(k:at), 6 Load(i:at), 7 Store(i:at),
+            8 Clear(a:at,b:usize), 9 Pop, 10 Echo, 11 List(n:at), 12 Map(n:at),
+            13 Join(n:at), 14 Index, 15 Field(k:at,opt:bool),
+            16 LocalField(i:at,k:usize,opt:bool), 17 Method(k:at,n:usize),
+            18 Unary(k:at), 19 Binary(k:at), 20 AddInt, 21 SubInt, 22 MulInt,
+            23 RangeEnd(a:at,b:usize,end:usize), 24 Cast(k:at), 25 CastChoice(k:at),
+            26 Handle(k:at), 27 Refine(k:at,opt:bool,choice:bool), 28 Assert,
+            29 AssertBool, 30 Advance(a:at,b:usize,end:usize), 31 Jump(d:at),
+            32 BranchFalse(d:at), 33 KeepTrue(d:at), 34 KeepFalse(d:at),
+            35 KeepValue(d:at), 36 Call(id:at,layout:usize),
+            37 Group(layout:at,required:bool), 38 Return, 39 Halt, 41 Guard(dest:at), 42 Unguard, 43 Raise,
+            44 Attach(id:at,body:usize,layout:usize), 45 Invoke(id:at,layout:usize,required:bool),
+            46 Closure(body:at,layout:usize,arity:usize), 47 Apply(n:at), 48 Boundary(k:at), 49 Parse(k:at),
+            50 OptionalField(k:at), 51 SetPath(i:at,n:usize)
         }
     };
 }

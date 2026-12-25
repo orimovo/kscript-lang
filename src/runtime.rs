@@ -943,7 +943,10 @@ pub fn texts(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
     };
     // Undeclared fields are dropped, so a spread never carries `role=admin`.
     let converted = |(k, v): (&String, &Val)| {
-        let parsed = rules[id].fields.get(k).filter(|_| matches!(v, Val::Str(_)));
+        let parsed = rules[id]
+            .fields
+            .get(k.as_str())
+            .filter(|_| matches!(v, Val::Str(_)));
         let parsed = parsed.map(|t| parse(v.clone(), t.trim_end_matches('?'), rules));
         (
             k.clone(),
@@ -954,7 +957,7 @@ pub fn texts(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
     };
     let declared = fields
         .iter()
-        .filter(|(k, _)| rules[id].fields.contains_key(*k));
+        .filter(|(k, _)| rules[id].fields.contains_key(k.as_str()));
     Val::Map(Shared::new(ordered(declared.map(converted))))
 }
 

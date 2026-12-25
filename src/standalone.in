@@ -1,4 +1,5 @@
 use values::Val;
+type Name=String;
 use runtime::{LIMIT,boolean};
 
 // Data the program never changes, so requests, workers and helper threads read

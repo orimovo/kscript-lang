@@ -134,6 +134,13 @@ static HEAP: meter::Meter = meter::Meter;
 #[global_allocator]
 static HEAP: &stats_alloc::StatsAlloc<std::alloc::System> = &stats_alloc::INSTRUMENTED_SYSTEM;
 
+/// A text constant of a program. The compiler adds them one at a time.
+type Constant = std::rc::Rc<str>;
+/// A text of a rule.
+type Name = String;
+/// The locals that a call fills or a function value keeps, one list for each.
+type Layouts = Vec<Vec<usize>>;
+
 const COMMANDS: &[&str] = &[
     "help",
     "update",
