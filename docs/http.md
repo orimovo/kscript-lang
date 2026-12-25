@@ -85,6 +85,23 @@ A final `:name*` segment takes the rest of the path. You can also type a path: `
 
 In a query, `?draft` is the same as `?draft=`: the value is empty.
 
+### Fields a client may leave out
+
+A field of the struct with a default may be left out, as in a typed literal.
+
+```kscript
+struct NewMember { name: string, role: string = "member", note: string? = "" }
+```
+
+| Sent | `role` |
+| --- | --- |
+| `{"name":"Ann"}`, or a form with only `name` | `member` |
+| `{"name":"Ann","role":"admin"}` | `admin` |
+| `{"name":"Ann","role":null}` | 422 |
+
+- A form sends nothing for a box without a tick or a list without a choice. There they stay `false` and `[]`, whatever the default.
+- A client still sends the fields of a struct inside another, and of a body read through a [mapping](#json-with-other-names).
+
 ### The address of a request
 
 | Write | For `GET /books/7?page=2` |
