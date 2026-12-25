@@ -73,6 +73,8 @@ mod ir;
 mod issues_starter;
 mod json;
 #[cfg(feature = "host")]
+mod lines;
+#[cfg(feature = "host")]
 mod log;
 #[cfg(feature = "lsp")]
 mod lsp;

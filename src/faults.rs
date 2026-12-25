@@ -119,6 +119,7 @@ fn files(call: &str) -> (usize, usize) {
         "hostRead" | "hostFileInfo" | "hostStat" | "hostCreateFolder" => (1, 1),
         "hostWrite" | "hostList" | "hostReplace" | "hostAppend" | "hostDelete" => (2, 1),
         "hostReadBytes" => (3, 1),
+        "hostReadLines" => (4, 1),
         "hostCopy" | "hostMove" => (2, 2),
         _ => (0, 0),
     }

@@ -206,6 +206,7 @@ mod outside {
             .file(
                 "files/index.kscript",
                 "export fn read(name: string): string => hostRead(name)\n\
+                 export fn lines(name: string): any => hostReadLines(name, 0, null, null)\n\
                  export fn write(name: string, text: string): any => hostWrite(name, text)\n\
                  export fn copy(from: string, to: string): any => hostCopy(from, to)\n\
                  export fn run(args: list<string>): any => hostProcess(args, 50ms)\n",
@@ -243,6 +244,8 @@ try { echo files.read("sub/notes.txt") } catch FileNotFound as err {
     echo err.path
     echo err.code
 }
+echo files.lines("taken.txt").items
+try { echo files.lines("sub/lines.txt") } catch FileNotFound as err { echo err.path }
 try { files.write("taken.txt", "y") } catch FileExists as err { echo err.path }
 try { files.copy("taken.txt", "taken.txt") } catch FileExists | IO as err { echo err.path }
 try { files.copy("gone.txt", "new.txt") } catch FileNotFound as err { echo err.path }
@@ -251,7 +254,7 @@ try { files.copy("gone.txt", "new.txt") } catch FileNotFound as err { echo err.p
         both(
             &program,
             &["--edit", "data", "--read", "data"],
-            "none\nbare\nsub/notes.txt\nKS_FILE_MISSING\ntaken.txt\ntaken.txt\ngone.txt",
+            "none\nbare\nsub/notes.txt\nKS_FILE_MISSING\n[x]\nsub/lines.txt\ntaken.txt\ntaken.txt\ngone.txt",
         );
     }
 
