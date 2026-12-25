@@ -81,6 +81,7 @@ impl Program {
 }
 
 /// The functions of a type follow to their new numbers.
+#[cfg(any(test, feature = "fast-build"))]
 fn renumber(rule: &mut crate::refinement::Rule, ids: &[usize]) {
     if rule.base == "map" {
         return;
