@@ -708,14 +708,17 @@ pub fn configure(value: Option<&str>) -> Result<(), &'static str> {
 /// except a limit that would not hold.
 #[allow(dead_code)]
 pub fn arguments(options: &[String]) -> Result<(), &'static str> {
-    let mut options = options.iter().peekable();
-    options.next_if(|flag| *flag == "--gc-stats");
-    if options.next_if(|flag| *flag == "--memory").is_some() {
-        configure(Some(options.next().map_or("", String::as_str)))?;
-    }
-    match options.any(|flag| matches!(&**flag, "--deadline" | "--steps" | "--memory")) {
-        true => Err("KS_USAGE"),
-        false => Ok(()),
+    let options = match options {
+        [flag, rest @ ..] if flag == "--gc-stats" => rest,
+        all => all,
+    };
+    let Some((flag, rest)) = options.split_first() else {
+        return Ok(());
+    };
+    match flag.as_str() {
+        "--memory" => configure(Some(rest.first().map_or("", String::as_str))),
+        "--deadline" | "--steps" => Err("KS_USAGE"),
+        _ => Ok(()),
     }
 }
 
