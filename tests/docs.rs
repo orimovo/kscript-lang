@@ -586,6 +586,31 @@ export fn page(site: map, path: string, text: string): string => site.highlight-
         fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Only a test may ask the app, and its library still has a page.
+    #[test]
+    fn describe_reads_a_library_that_only_tests_may_use() {
+        let manifest = json!({"schemaVersion":1,"name":"kscript/test-app","kind":"library",
+            "version":"0.1.0","exports":{".":"src/index.kscript"},"dependencies":{},
+            "capabilities":[]})
+        .to_string();
+        let catalogue = json!({"schemaVersion":1,"files":{
+            "kscript-test-app/kscript.json": manifest,
+            "kscript-test-app/src/index.kscript":
+                "export fn ask(request: map): map => hostTestRequest(request)\n",
+        }});
+        let dir = scratch("describe-test-app");
+        let path = dir.join("kscript-libraries-v1.json");
+        fs::write(&path, catalogue.to_string()).unwrap();
+        let output = cli()
+            .args(["describe", "kscript/test-app", "--json"])
+            .env("KSCRIPT_CATALOG", &path)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(json_out(&output)["result"]["functions"][0]["name"], "ask");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     /// `describe` lowers `view` blocks the way a normal load does.
     #[test]
     fn describe_lowers_view_declarations() {
