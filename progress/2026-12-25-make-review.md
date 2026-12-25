@@ -33,7 +33,6 @@ The files also say more now: which fields a request may set, that the list asks 
 
 | What | Detail |
 | --- | --- |
-| Without `kscript/auth` the policy lets anyone change rows | The old KScript asked for a signed-in user. It is written in the file, the guide and the output. A decision for the owner |
 | Text with a zero byte | Answers 500. The database service refuses it, also without `kscript make` |
 | `PATCH` | The five routes have no line for it. `resource` has |
 | `make config` with fields | Writes a struct, also where `kscript/settings` is there |

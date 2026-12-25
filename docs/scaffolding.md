@@ -379,7 +379,7 @@ Next:
 - ⚠️ Fill in the two SHA-256 sums that the command names. A build stops at a sum that does not fit.
 - ⚠️ The command names each policy that still lets anyone change the data, and each file in `routes/` with a changing route that asks no policy. It reads the text and tries nothing, so a rule that is wrong in another way is not seen.
 - The first of these commands also writes `environments/local.kscript`, so that `kscript serve` still knows which environment you mean.
-- PostgreSQL beside the application has a password that nobody types. A server makes its own. For Docker on this machine `make docker` writes `.secrets/DATABASE_PASSWORD`, if `.gitignore` names `.secrets/`.
+- PostgreSQL beside the application has a password that nobody types. A server makes its own. For Docker on this machine `make docker` writes `.secrets/DATABASE_PASSWORD`, if `.gitignore` names `.secrets/` and only you can open that folder. Otherwise it says what to type.
 - Not written yet: backups, and Caddy as a container. The server file shows the lines for a Caddy of your own.
 
 ## Generate settings

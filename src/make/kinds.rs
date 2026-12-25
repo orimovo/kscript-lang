@@ -33,8 +33,10 @@ struct Guards {
     abilities: Vec<String>,
     /// It asks who is signed in.
     signed: bool,
-    /// It is as this command writes it without sign-in: nobody changes a row.
+    /// Nobody adds a row, as this command writes it without sign-in.
     closed: bool,
+    /// Adding a row has another answer than changing or deleting one.
+    mixed: bool,
 }
 
 /// The imports of one new file.
@@ -566,11 +568,17 @@ impl Build<'_> {
             .find_map(|file| {
                 let text = self.view.read(file)?;
                 let closed = text.contains("fn create(): bool => false");
+                let no = |name: &str| {
+                    let mut lines = text.lines().map(str::trim);
+                    lines.any(|l| l.starts_with(name) && l.ends_with("bool => false"))
+                };
+                let mixed = [no("fn update("), no("fn delete(")] != [closed; 2];
                 let source = Source::read(file, text).ok()?;
                 Some(Guards {
                     abilities: source.abilities(&model.name)?,
                     signed: source.alias("kscript/auth").is_some(),
                     closed,
+                    mixed,
                     file: file.clone(),
                 })
             })
@@ -710,7 +718,10 @@ impl Build<'_> {
         }
         self.append(&target, &source, &added, &routes, &written)?;
         self.test(model, file, &format!("{}{address}", target.prefix), &rows)?;
-        if !guards.as_ref().is_some_and(|g| g.signed) {
+        if !guards
+            .as_ref()
+            .is_some_and(|g| g.signed || (g.closed && !g.mixed))
+        {
             let place = guards.map_or(path, |g| g.file);
             self.plan.notes.push(format!(
                 "Anyone can add, change and delete {}. Decide who may in {place}.",
@@ -905,6 +916,7 @@ impl Build<'_> {
         }
         let guards = self.guards(model);
         let closed = guards.as_ref().is_some_and(|g| g.closed);
+        let mixed = guards.as_ref().is_some_and(|g| g.mixed);
         let guarded = guards.is_some_and(|g| g.signed);
         // Nobody may send a row, so the test writes one itself.
         let row = match closed && whole {
@@ -959,8 +971,10 @@ impl Build<'_> {
             expect(format!("post(\"{address}\", json: {json})"), 403);
             if row.is_some() {
                 expect(format!("get(\"{address}/1\")"), 200);
-                expect(format!("put(\"{address}/1\", json: {json})"), 403);
-                expect(format!("delete(\"{address}/1\")"), 403);
+                if !mixed {
+                    expect(format!("put(\"{address}/1\", json: {json})"), 403);
+                    expect(format!("delete(\"{address}/1\")"), 403);
+                }
             }
         } else if whole && !guarded {
             let sent = if input.is_empty() {
@@ -970,10 +984,14 @@ impl Build<'_> {
             };
             expect(format!("post(\"{address}\"{sent})"), 201);
             expect(format!("get(\"{address}/1\")"), 200);
-            expect(format!("put(\"{address}/1\"{sent})"), 200);
-            expect(format!("delete(\"{address}/1\")"), 204);
+            if !mixed {
+                expect(format!("put(\"{address}/1\"{sent})"), 200);
+                expect(format!("delete(\"{address}/1\")"), 204);
+            }
         }
-        let missing = if row.is_some() { 2 } else { 1 };
+        // A row stays when the test may not delete the one that it sent.
+        let stays = row.is_some() || (mixed && whole && !closed && !guarded);
+        let missing = if stays { 2 } else { 1 };
         expect(format!("get(\"{address}/{missing}\")"), 404);
         if closed {
             // The policy is asked before the input is read.

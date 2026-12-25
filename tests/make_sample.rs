@@ -130,9 +130,11 @@ fn a_name_is_used_once() {
 #[test]
 fn a_key_that_no_mapping_can_name_is_left_out_and_told() {
     let long = "k".repeat(300);
-    let text = json!({"": 1, "a\u{1}b": 2, long.as_str(): 3, "good": 4, "in": {"": 1}}).to_string();
+    let text =
+        json!({"": 1, "a\u{1}b": 2, "c\u{202e}d": 5, long.as_str(): 3, "good": 4, "in": {"": 1}})
+            .to_string();
     let (work, made) = sample("Odd", &text);
-    assert_eq!(made["sample"]["leftOut"].as_array().unwrap().len(), 4);
+    assert_eq!(made["sample"]["leftOut"].as_array().unwrap().len(), 5);
     assert!(work.read("types/odd.kscript").contains("good: int"));
 }
 

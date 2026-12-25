@@ -50,8 +50,12 @@ fn text(root: &Path, file: &str) -> String {
 /// Whether Git leaves the secrets of the project alone.
 fn ignored(root: &Path) -> bool {
     let text = text(root, ".gitignore");
-    let mut lines = text.lines().map(|line| line.trim().trim_matches('/'));
-    lines.any(|line| line == SECRETS)
+    // Git goes by the last line that fits, and `!` takes a folder back in.
+    let last = text
+        .lines()
+        .map(|line| line.trim().trim_matches('/'))
+        .rfind(|line| line.trim_start_matches(['!', '/']) == SECRETS);
+    last == Some(SECRETS)
 }
 
 /// Makes the password of the database in Docker, once: one that is there fits
@@ -69,7 +73,7 @@ pub(super) fn secret(root: &Path, result: &mut Value) {
     } else {
         (
             "notes",
-            "Add .secrets/ to .gitignore and make the password: mkdir -m 700 .secrets; openssl rand -hex 32 > .secrets/DATABASE_PASSWORD; chmod 444 .secrets/DATABASE_PASSWORD",
+            "Add .secrets/ to .gitignore and make the password: mkdir -p .secrets; chmod 700 .secrets; openssl rand -hex 32 > .secrets/DATABASE_PASSWORD; chmod 444 .secrets/DATABASE_PASSWORD",
         )
     };
     if let Some(list) = result[list].as_array_mut() {
@@ -92,10 +96,20 @@ fn written(root: &Path, path: &Path) -> Option<()> {
     if folder.symlink_metadata().is_err() {
         dir.create(&folder).ok()?;
     }
-    modules::regular(&folder)
-        .ok()
-        .filter(|meta| meta.is_dir())?;
+    let meta = modules::regular(&folder).ok()?;
+    // Everybody may read the file, so a folder of the project has to be closed.
+    #[cfg(unix)]
+    let closed = std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o077 == 0;
+    #[cfg(not(unix))]
+    let closed = true;
+    if !meta.is_dir() || !closed {
+        return None;
+    }
     let mut file = file.open(path).ok()?;
+    // The mode above passes through the umask of the shell.
+    #[cfg(unix)]
+    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o444))
+        .ok()?;
     file.write_all(password.as_bytes()).ok()
 }
 
@@ -553,4 +567,49 @@ fn each_way_to_let_everybody_change_the_data_is_seen() {
     ] {
         assert!(!route(line), "{line}");
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn a_password_of_the_database_is_closed_in_or_not_made() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let root = std::env::temp_dir().join(format!("ks-password-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let folder = root.join(SECRETS);
+    let made = |ignore: &str, folder_mode: Option<u32>| {
+        fs::write(root.join(".gitignore"), ignore).unwrap();
+        if let Some(mode) = folder_mode {
+            fs::create_dir(&folder).unwrap();
+            fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+        }
+        let mut result = json!({"dryRun":false,"files":[],"notes":[]});
+        secret(&root, &mut result);
+        let there = root.join(SECRET).exists();
+        assert_eq!(
+            result["files"],
+            if there { json!([SECRET]) } else { json!([]) }
+        );
+        assert_eq!(result["notes"].as_array().unwrap().is_empty(), there);
+        if there {
+            assert_eq!((mode(&folder), mode(&root.join(SECRET))), (0o700, 0o444));
+        }
+        let _ = fs::remove_dir_all(&folder);
+        there
+    };
+    assert!(made(".secrets/\n", None));
+    assert!(made("!.secrets\n/.secrets\n", Some(0o700)));
+    // Everybody on this machine, or everybody who reads the repository.
+    for open in [0o755, 0o750, 0o711] {
+        assert!(!made(".secrets/\n", Some(open)), "{open:o}");
+    }
+    for ignore in [
+        "",
+        "secrets/\n",
+        ".secrets/\n!.secrets/\n",
+        ".secrets\n!/.secrets\n",
+    ] {
+        assert!(!made(ignore, None), "{ignore}");
+    }
+    fs::remove_dir_all(root).unwrap();
 }

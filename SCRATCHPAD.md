@@ -19,7 +19,7 @@ Observation and reproduction command
 Evidence, remaining checks and next owner
 ```
 
-### MAKE-1 · Files and routes written by kscript make · Reviewed, services beside the project still owed
+### MAKE-1 · Files and routes written by kscript make · Reviewed
 
 25 December · Starters · `feat/starters`. Files: `src/make/*`, `src/make.rs`, `src/compiler/scoped.rs` (`model_binder`, `block_child`), `src/compiler/records.rs` (`fill_new`, `leave_out_nulls`).
 
@@ -47,7 +47,7 @@ New projects and deployment files, also `feat/starters`: `src/make/app.rs`, `src
 
 New projects reviewed on 25 December, with programs of its own: [what changed](progress/2026-12-24-starters.md#second-review-of-new-projects-25-december). Next owner: Starters.
 
-⚠️ Review owed for the rest. Services beside the project and mapped JSON, also `feat/starters`: `src/lifecycle.rs`, `src/command_env.rs` (`Files::mounted`), `src/make/deploy.rs` (`secret`), `src/make/sample.rs`; in kscript-libraries `remote/receiver.py`, `services/src/private.rs` (`password`), `services/src/storage/pg.rs` (`near`), `kscript/run` 0.9.0.
+The rest was reviewed on 25 December: [what it found](progress/2026-12-24-starters.md#review-of-the-whole-branch-25-december). `privateNetwork`, a killed `kscript run` and two at once were only read, beside their tests. Services beside the project and mapped JSON, also `feat/starters`: `src/lifecycle.rs`, `src/command_env.rs` (`Files::mounted`), `src/make/deploy.rs` (`secret`), `src/make/sample.rs`; in kscript-libraries `remote/receiver.py`, `services/src/private.rs` (`password`), `services/src/storage/pg.rs` (`near`), `kscript/run` 0.9.0.
 
 | Try | Rule it must keep |
 | --- | --- |

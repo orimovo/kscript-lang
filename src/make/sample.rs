@@ -179,6 +179,11 @@ fn camel(key: &str) -> String {
 fn line(name: &str, key: &str) -> Option<String> {
     let mut text = String::new();
     for c in key.chars() {
+        // It would make the line read otherwise than it is.
+        if matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        {
+            return None;
+        }
         if matches!(c, '"' | '\\' | '{' | '}') {
             text.push('\\');
         }
