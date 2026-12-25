@@ -1075,13 +1075,13 @@ A handler of a job is the application's code. It runs with the application's rig
 | Another program in its place | Its SHA-256 must be the one that the installed library release lists. A project, `PATH` and the network are never asked |
 | A project that brings a changed copy | The copy and its settings are written again at each start when they differ |
 | Settings that point elsewhere | They name files of this folder, and at most one PostgreSQL database. There is no mail or key in them |
-| A `.env` of somebody else that names your database | Read only when it is yours, has one link and mode 0600. Git and an archive do not keep that mode. The address must be `127.0.0.1` or `::1`, and the start names the database when it changes |
+| A `.env` of somebody else that names your database | Read only when it is yours, has one link and mode 0600. Git and an archive do not keep that mode. It is opened once, so a file that is exchanged after the check is not read. The address must be `127.0.0.1` or `::1`, and only `sslmode`, `connect_timeout` and `application_name` may stand after `?`. The start names the database when it changes |
 | The password in `.env` | It goes into the settings with mode 0600. No error, log, argument or lock holds it |
 | A migration of a project that you just got | Runs only with `--service local`, so only in the data of this project. Any other service needs `kscript db migrate` |
 | A link, a hard link or a folder of somebody else at one of these paths | Refused, also for `.kscript` itself |
 | Another user of the machine | The folder has mode 0700 and its files 0600. On Windows it has the rights of the project folder |
 | A program that changes the service it uses | Refused when a folder of `--edit` contains it |
-| Use on a server | Refused with `KSCRIPT_ENV=prod` and in `kscript build` |
+| Use on a server | Refused in `prod` and `production`, before a file is made or a migration runs, whether `KSCRIPT_ENV`, `--env`, `.env` or a launch setup chooses it. A launch setup that extends one of them counts too. Refused in `kscript build` |
 
 Tests: [worker.rs](../tests/worker.rs), [local_service.rs](../tests/local_service.rs) and, in kscript-libraries, `worker_command.py` and `new_projects.py`.
 
@@ -1089,9 +1089,9 @@ Tests: [worker.rs](../tests/worker.rs), [local_service.rs](../tests/local_servic
 
 | Threat | Guard |
 | --- | --- |
-| A new project that everyone can change | The policy says so in its first lines. `kscript make app` and `kscript make deploy` name the file |
+| A new project that everyone can change | The policy says so in its first lines. `kscript make app`, `kscript make docker` and `kscript make deploy` name the file, and each routes file with a changing route that asks no policy |
 | A password in the repository | `.env` is new, has mode 0600 and is in `.gitignore`. Neither the output nor `--dry-run` shows it |
-| A password in an image | The image has a list of SQLite files at most. The address of PostgreSQL is a file on the server. `.dockerignore` keeps `.env` out of the build |
+| A password in an image | The image has a list of SQLite files at most. The address of PostgreSQL is a file on the server. `.dockerignore` keeps `.env` files, `.git` and `.kscript` out of the build in every folder, and `kscript/server` also takes them out of what it copies |
 | Another `kscript-services` in the image | It is downloaded from the release that you name, and the build stops when its SHA-256 differs. It runs as user 65532 |
 | A file that is there already | Never changed. All files of one command are written, or none |
 | Rights | `make` gives a library `listen` or `service` only after a yes, `--add` or for a new project. It connects to nothing |

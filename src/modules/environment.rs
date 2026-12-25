@@ -225,9 +225,69 @@ fn unusable(file: &str) -> Value {
     found
 }
 
+/// Whether KSCRIPT_ENV or the command line names production. One does not
+/// take back the other: a production host stays one.
+#[cfg(feature = "ide")]
+pub(crate) fn asks_production(args: &[String]) -> bool {
+    let flag = args.windows(2).find(|pair| pair[0] == "--env");
+    env::var("KSCRIPT_ENV").is_ok_and(|name| guarded(&name))
+        || flag.is_some_and(|pair| guarded(&pair[1]))
+}
+
+/// Whether the environment that runs is production, also when a `.env` file
+/// or a launch setup chose it.
+#[cfg(feature = "ide")]
+pub(crate) fn production() -> bool {
+    let name = STATE.with_borrow(|s| {
+        let chosen = s.chosen.as_ref().and_then(|(_, c)| c.name.clone());
+        chosen.or_else(|| s.asked.as_ref().map(|(name, _)| name.clone()))
+    });
+    name.is_some_and(|name| extends_production(&name))
+}
+
+/// Production, or a launch setup that takes everything from it.
+#[cfg(feature = "ide")]
+fn extends_production(name: &str) -> bool {
+    STATE.with_borrow(|s| {
+        let setups = s.setups.as_array().map_or(&[][..], Vec::as_slice);
+        let mut name = name;
+        // One step for each setup is enough, also for a circle.
+        for _ in 0..=setups.len() {
+            if guarded(name) {
+                return true;
+            }
+            let setup = setups.iter().find(|setup| setup["name"] == name);
+            match setup.and_then(|setup| setup["extends"].as_str()) {
+                Some(parent) => name = parent,
+                None => return false,
+            }
+        }
+        false
+    })
+}
+
 /// Whether an environment runs only when a person names it.
 pub(crate) fn guarded(name: &str) -> bool {
     GUARDED.contains(&name)
+}
+
+/// Whether the program of these words runs in production, asked before it is
+/// compiled: another process may do that, and what is for development should
+/// not even be prepared. A `.env` file counts when nothing goes before it.
+#[cfg(feature = "ide")]
+pub(crate) fn heads_for_production(args: &[String]) -> Result<bool> {
+    if asks_production(args) || production() {
+        return Ok(true);
+    }
+    let settled = STATE.with_borrow(|s| s.chosen.is_some() || s.asked.is_some());
+    let words = args.iter().any(|s| s == "--env") || env::var_os("KSCRIPT_ENV").is_some();
+    if settled || words || args.first().is_some_and(|s| s == "test") {
+        return Ok(false);
+    }
+    let file = args.iter().take(2).find(|s| s.ends_with(".kscript"));
+    let root = project(file.map(String::as_str))?;
+    let (mut base, broken) = lines(&root, ".env", &Lines::new())?;
+    Ok(noted(&mut base, &broken)?.is_some_and(|name| guarded(&name)))
 }
 
 /// Take `--env NAME`, or a `KSCRIPT_ENV` that is not one of the CLI's own
@@ -560,7 +620,7 @@ pub(crate) fn lines(root: &Path, file: &str, below: &Lines) -> Result<(Lines, Br
     Ok(parse(&text, below))
 }
 
-fn parse(text: &str, below: &Lines) -> (Lines, Broken) {
+pub(crate) fn parse(text: &str, below: &Lines) -> (Lines, Broken) {
     let mut found = Lines::new();
     let mut broken = Broken::new();
     for (index, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {

@@ -44,6 +44,7 @@ New projects and deployment files, also `feat/starters`: `src/make/app.rs`, `src
 | `server.Services`: a tag, sum, folder or store with other characters | Refused before a Dockerfile is written. No address can be a store |
 | `docker(build:)` with `$` in the recipe | Compose fills in nothing |
 
+<<<<<<< HEAD
 Services beside the project and mapped JSON, also `feat/starters`: `src/lifecycle.rs`, `src/command_env.rs` (`Files::mounted`), `src/make/deploy.rs` (`secret`), `src/make/sample.rs`; in kscript-libraries `remote/receiver.py`, `services/src/private.rs` (`password`), `services/src/storage/pg.rs` (`near`), `kscript/run` 0.9.0.
 
 | Try | Rule it must keep |
@@ -56,6 +57,9 @@ Services beside the project and mapped JSON, also `feat/starters`: `src/lifecycl
 | `kscript run` with a secret that is not allowed, a killed process, two runs at once | No secret without `--pass-env`. The private folder is swept later |
 | `make docker` where `.secrets` is a link or `.gitignore` does not name it | Nothing is written, and the note says what to do |
 | `make type --sample` with keys that end a string or a comment | The key is data. The file parses as one struct |
+=======
+New projects reviewed on 25 December, with programs of its own: [what changed](progress/2026-12-24-starters.md#second-review-of-new-projects-25-december). Next owner: Starters.
+>>>>>>> origin/feat/new-projects-review
 
 Reproduce with the two commands in [the progress note](progress/2026-12-24-starters.md#checks). Executed on macOS with SQLite and PostgreSQL 17. Windows and Linux run in CI only.
 ### OLD-1 · Code for earlier native versions · Reviewed

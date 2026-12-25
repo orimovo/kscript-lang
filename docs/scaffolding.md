@@ -55,7 +55,7 @@ With only a directory, a terminal asks for each part. Enter takes the first answ
 | `--dry-run` | | Shows every file and writes nothing |
 
 - These flags need `--api` or `--fullstack`. A value that does not exist is an error with the list.
-- The directory must be new or empty. If one file cannot be written, none is left.
+- The directory must be new or empty. If one file cannot be written, none is left. A new directory gets its name when all files are in it, so a command that is killed leaves no half project there.
 - MySQL and MariaDB have no driver yet. `--auth` waits for `kscript make auth`.
 
 ### PostgreSQL on your machine
@@ -76,6 +76,8 @@ This starts [PostgreSQL in Docker](packages.md#databases-and-other-services) wit
 | --- | --- |
 | A host that is not `127.0.0.1` or `::1` | `serve` changes tables, so it stays on this machine |
 | A `.env` that others can read | Run `chmod 600 .env` |
+| A `.env` that is a link | Nobody notices which file it names |
+| Other words after `?` than `sslmode`, `connect_timeout` and `application_name` | One can name another host, or hold a password that is shown |
 | `.env` on Windows | Give a `kscript-services` of your own with `--service FILE` |
 
 ### The issue tracker
@@ -370,7 +372,7 @@ Next:
 - The files hold names of variables, never a value. `make` connects to nothing and deploys nothing.
 - An environments file that exists is never changed.
 - ⚠️ Fill in the two SHA-256 sums that the command names. A build stops at a sum that does not fit.
-- ⚠️ The command names each policy that still lets anyone change the data.
+- ⚠️ The command names each policy that still lets anyone change the data, and each file in `routes/` with a changing route that asks no policy. It reads the text and tries nothing, so a rule that is wrong in another way is not seen.
 - The first of these commands also writes `environments/local.kscript`, so that `kscript serve` still knows which environment you mean.
 - PostgreSQL beside the application has a password that nobody types. A server makes its own. For Docker on this machine `make docker` writes `.secrets/DATABASE_PASSWORD`, if `.gitignore` names `.secrets/`.
 - Not written yet: backups, and Caddy as a container. The server file shows the lines for a Caddy of your own.

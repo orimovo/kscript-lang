@@ -103,8 +103,8 @@ pub(crate) fn free(root: &Path) -> bool {
 }
 
 pub(crate) fn write(root: &Path, files: Files<'_>, entry: &str) -> Result<Value> {
-    place(root, files, || {
-        let graph = modules::load(&root.join(entry), false)?;
+    place(root, files, |dir| {
+        let graph = modules::load(&dir.join(entry), false)?;
         compiler::compile(&graph)?;
         if entry == "web.kscript" {
             // Its lock comes with it.
@@ -117,20 +117,75 @@ pub(crate) fn write(root: &Path, files: Files<'_>, entry: &str) -> Result<Value>
     Ok(json!({"directory":root,"entry":entry}))
 }
 
-/// Writes a whole project, or nothing. `then` can still refuse it.
+/// How a project is called until it is whole, and the file that its command
+/// holds meanwhile.
+const PART: &str = ".kscript-new-";
+const HELD: &str = ".held";
+
+/// Writes a whole project, or nothing. `then` sees it before anybody else and
+/// can still refuse it. A new folder gets its name when it is whole, so a
+/// command that is killed leaves no half project under that name.
 pub(crate) fn place(
     root: &Path,
     files: Files<'_>,
-    then: impl FnOnce() -> Result<()>,
+    then: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<()> {
     let fail = |_| occupied();
     if !free(root) {
         return Err(occupied());
     }
-    let new = root.symlink_metadata().is_err();
-    if new {
-        fs::create_dir(root).map_err(fail)?;
+    if root.symlink_metadata().is_ok() {
+        return fill(root, files, then);
     }
+    let parent = root.parent().ok_or_else(crate::usage)?;
+    sweep(parent);
+    let part = parent.join(format!("{PART}{}", std::process::id()));
+    fs::create_dir(&part).map_err(fail)?;
+    let result = (|| {
+        // Held before it has the name that another command looks for. Without
+        // locks on this file system, no later command removes the folder.
+        let early = part.join(PART);
+        let held = fs::File::create_new(&early).map_err(fail)?;
+        let _ = held.try_lock();
+        fs::rename(early, part.join(HELD)).map_err(fail)?;
+        fill(&part, files, then)?;
+        // Windows moves no folder with an open file.
+        #[cfg(windows)]
+        drop(held);
+        fs::remove_file(part.join(HELD)).map_err(fail)?;
+        // Moves over nothing, or over an empty folder that came meanwhile.
+        fs::rename(&part, root).map_err(fail)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(part.join(HELD));
+        // `fill` took its own files back. Only what `then` made is left.
+        let _ = fs::remove_dir_all(&part);
+    }
+    result
+}
+
+/// Removes the parts of commands of this user that were killed.
+fn sweep(parent: &Path) {
+    let parent = match parent.as_os_str().is_empty() {
+        true => Path::new("."),
+        false => parent,
+    };
+    for entry in fs::read_dir(parent).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let held = path.join(HELD);
+        let plain = entry.file_name().to_string_lossy().starts_with(PART)
+            && modules::regular(&path).is_ok_and(|meta| meta.is_dir())
+            && modules::regular(&held).is_ok_and(|meta| meta.is_file());
+        // Whoever still runs holds its file.
+        if plain && fs::File::open(&held).is_ok_and(|file| file.try_lock().is_ok()) {
+            let _ = fs::remove_dir_all(path);
+        }
+    }
+}
+
+/// Puts the files into an empty folder, or takes them back.
+fn fill(root: &Path, files: Files<'_>, then: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    let fail = |_| occupied();
     let mut created = Vec::new();
     let mut dirs = Vec::new();
     let result = (|| {
@@ -157,7 +212,7 @@ pub(crate) fn place(
             created.push(path);
             file.write_all(data.as_bytes()).map_err(fail)?;
         }
-        then()
+        then(root)
     })();
     if result.is_err() {
         // Never remove unknown entries or a directory that was there.
@@ -166,9 +221,6 @@ pub(crate) fn place(
         }
         for dir in dirs.into_iter().rev() {
             let _ = fs::remove_dir(dir);
-        }
-        if new {
-            let _ = fs::remove_dir(root);
         }
     }
     result
