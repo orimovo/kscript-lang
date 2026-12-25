@@ -473,14 +473,20 @@ struct Running {
     since: Time,
 }
 
+impl Running {
+    /// For a worker that has the table anyway. Nothing is left to drop.
+    fn end(mut self, table: &mut Table) {
+        self.inner = Weak::new();
+        table.idle(self.since);
+    }
+}
+
 impl Drop for Running {
     fn drop(&mut self) {
         if let Some(inner) = self.inner.upgrade() {
             let mut table = inner.table.lock().unwrap_or_else(|e| e.into_inner());
             table.refresh();
-            let ran = table.now.saturating_sub(self.since);
-            table.load.active = table.load.active.saturating_sub(1);
-            table.load.ran = table.load.ran.max(ran);
+            table.idle(self.since);
         }
     }
 }
@@ -916,6 +922,13 @@ impl Table {
     /// Reads the clock. Every entry point calls this first.
     fn refresh(&mut self) {
         self.now = self.clock.now();
+    }
+
+    /// A worker is done with what it ran since then.
+    fn idle(&mut self, since: Time) {
+        let ran = self.now.saturating_sub(since);
+        self.load.active = self.load.active.saturating_sub(1);
+        self.load.ran = self.load.ran.max(ran);
     }
 
     /// Behind a proxy on this machine every client has one address, and nobody
@@ -2218,10 +2231,13 @@ impl Sockets {
     /// Without `sockets` only a plain request will do.
     pub fn next(&self, time: Duration, sockets: bool) -> Option<Next> {
         let until = Instant::now() + time;
-        // This worker is done with what it had.
-        drop(RUNS.take());
+        // This worker is done with what it had. Another host's is dropped here.
+        let own = |ended: &Running| ended.inner.as_ptr() == Arc::as_ptr(&self.0);
+        let ended = RUNS.take().filter(own);
         let mut table = self.lock();
-        table.refresh();
+        if let Some(ended) = ended {
+            ended.end(&mut table);
+        }
         let now = table.now;
         if let Some(load) = table.load.report(now) {
             drop(table);
