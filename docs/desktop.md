@@ -127,6 +127,8 @@ The other computer needs no KScript. The window program and the script are insid
 
 ⚠️ A person can read what is in the app: the settings of the service, with a password in them, are a file inside.
 
+⚠️ A folder in `files` is copied with its hidden files, such as `.git`, `.npmrc` and `.kscript`, and with files that have a second name. The build does not list them. [`build.files`](security.md#files-inside-a-built-program) is stricter. List only what everybody may read.
+
 ### The first opening on another computer
 
 The app is not signed by a developer. That needs an account with Apple or a certificate for Windows, and KScript has neither for you.
