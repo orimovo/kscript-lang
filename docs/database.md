@@ -190,7 +190,7 @@ Every file of the run is undone. The message names the file, the statement and a
 | `sql_no_table` | No table of that name |
 | `sql_no_column` | No column of that name |
 | `sql_syntax` | The database cannot read the statement |
-| `sql_unique`, `sql_reference`, `sql_not_null`, `sql_check` | A row does not fit |
+| `sql_constraint`, `sql_reference` | A row does not fit |
 | `sql_error` | Anything else |
 
 ⚠️ The database's own text is never shown, because it can quote a row.
