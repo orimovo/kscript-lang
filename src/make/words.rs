@@ -238,12 +238,12 @@ impl Words {
 }
 
 /// Whether a person reads the output and types the input.
-pub(super) fn attended() -> bool {
+pub(crate) fn attended() -> bool {
     env::var_os("CI").is_none() && std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
 }
 
 /// One line that is typed, or `None` for an empty one or the end.
-pub(super) fn answer(question: &str) -> Result<Option<String>> {
+pub(crate) fn answer(question: &str) -> Result<Option<String>> {
     print!("{question}");
     let failed = |_| refused("Cannot read the answer", "Write the fields in the command");
     std::io::stdout().flush().map_err(failed)?;

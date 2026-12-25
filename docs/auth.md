@@ -10,7 +10,7 @@ cd shop
 kscript make auth
 ```
 
-It writes the pages to sign up, sign in, ask for a new password, confirm an address and look after an account. Do the three things that it shows: add its line to `main.kscript`, lock, and serve.
+It writes the pages to sign up, sign in, ask for a new password, confirm an address and look after an account. First it shows the packages and rights that it adds, and asks. Enter means no. In a script add `--add`. Do the three things that it shows: add its line to `main.kscript`, lock, and serve.
 
 ```sh
 echo 'bootstrap { routes("auth.kscript") }' >> main.kscript
@@ -169,6 +169,7 @@ Unreleased: this part needs `kscript/auth` 0.1.0-rc.21.
 | `kscript make auth` | Accounts with an address and a password |
 | `kscript make auth --passkeys` | Accounts with only a [passkey](#passkeys), a page for a lost one, and `public/passkey.js`. Serve with `--public public` |
 | `kscript make auth --api` | Also a page with the tokens of the account, `GET /api/me`, and `POST /api/tokens` for `{"address", "password", "name"}`. With `--passkeys` a person makes the token on the page |
+| Any of them with `--add` | The same, without the question about packages and rights |
 | Any of them with `--dry-run` | Nothing. It shows what it would do |
 
 | File | Holds |

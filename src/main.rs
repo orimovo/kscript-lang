@@ -1301,7 +1301,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         if let [kind, flags @ ..] = rest
             && kind == "auth"
         {
-            let made = modules::commands::auth::make(flags)?;
+            let made = modules::commands::auth::make(flags, human)?;
             match human {
                 true => modules::commands::auth::display(&made),
                 false => terminal::result(&args, &made, human),

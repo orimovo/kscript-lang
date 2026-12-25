@@ -142,7 +142,9 @@ fn an_empty_project_gets_pages_packages_and_a_program() {
         let before = work.files();
         let mut planned = work.run(&[flags, &["--dry-run"]].concat()).unwrap();
         assert_eq!(work.files(), before);
-        let made = work.run(flags).unwrap();
+        // Without a yes it gives no right and adds no package.
+        work.refused(&flags[2..], "KS_MAKE");
+        let made = work.run(&[flags, &["--add"]].concat()).unwrap();
         planned["dryRun"] = json!(false);
         assert_eq!(planned, made);
         let manifest = work.manifest();
@@ -175,7 +177,7 @@ fn a_project_keeps_its_values_and_its_program() {
             "environments": {"dev": {"default": true}}}"#,
     );
     work.put("site.kscript", "echo \"Hello\"\n");
-    let made = work.run(&["make", "auth"]).unwrap();
+    let made = work.run(&["make", "auth", "--add"]).unwrap();
     assert_eq!(made["change"].as_array().unwrap().len(), 1, "{made}");
     assert_eq!(made["connect"]["file"], "site.kscript");
     let manifest = work.manifest();
@@ -217,7 +219,7 @@ fn nothing_is_made_when_something_is_wrong() {
     work.put("kscript.json", "{\"schemaVersion\": 1}\n");
     // Pages that do not compile, here as with an old copy of a package.
     work.catalogue(&PAGES.replace("auth.name()", "auth.gone()"));
-    work.refused(&[], "KS_CALL");
+    work.refused(&["--add"], "KS_CALL");
     let data = fs::read_to_string(work.0.join("catalogue.json")).unwrap();
     let old = data.replace("_starter/auth/", "_starter/other/");
     fs::write(work.0.join("catalogue.json"), old).unwrap();
@@ -235,7 +237,7 @@ fn a_link_is_never_followed() {
     for name in ["public", "libraries", "auth.kscript", "main.kscript"] {
         let link = work.0.join("site").join(name);
         symlink(&outside, &link).unwrap();
-        let told = work.run(&["make", "auth", "--passkeys"]);
+        let told = work.run(&["make", "auth", "--passkeys", "--add"]);
         if name == "main.kscript" {
             // A link is a program of the person's own: it stays, unread.
             assert!(told.unwrap()["connect"]["line"].is_string());

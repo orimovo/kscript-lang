@@ -19,6 +19,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use templates::{LOOK, TEMPLATES};
+pub(crate) use words::{answer, attended};
 
 fn invalid() -> Value {
     json!({"code":"KS_MAKE","message":"Use 'kscript make --list' or 'kscript help make'."})
@@ -327,7 +328,9 @@ pub(crate) fn display(result: &Value) {
             );
         }
         #[cfg(feature = "ide")]
-        println!("\nPages to sign up and sign in\n\n  kscript make auth [--api] [--passkeys]");
+        println!(
+            "\nPages to sign up and sign in\n\n  kscript make auth [--api] [--passkeys] [--add]"
+        );
         return;
     }
     if let Some(files) = result["files"].as_array() {

@@ -188,13 +188,31 @@ fn project() -> Result<PathBuf> {
     Err(e)
 }
 
-pub(crate) fn make(args: &[String]) -> Result<Value> {
-    let (mut api, mut passkeys, mut dry) = (false, false, false);
+/// A yes at a terminal, after what the pages bring along is shown.
+fn agreed(packages: &[Value], lines: &[String]) -> Result<bool> {
+    if !crate::make::attended() {
+        return Ok(false);
+    }
+    println!("The pages need this in the project.");
+    for item in packages {
+        let text = |key: &str| crate::terminal::clean(item[key].as_str().unwrap_or_default());
+        println!("  {} {}", text("package"), text("version"));
+    }
+    for line in lines {
+        println!("  {}", crate::terminal::clean(line));
+    }
+    let typed = crate::make::answer("Add them to the project? [y/N] ")?;
+    Ok(typed.is_some_and(|t| t.eq_ignore_ascii_case("y") || t.eq_ignore_ascii_case("yes")))
+}
+
+pub(crate) fn make(args: &[String], human: bool) -> Result<Value> {
+    let (mut api, mut passkeys, mut dry, mut add) = (false, false, false, false);
     for arg in args {
         let flag = match arg.as_str() {
             "--api" => &mut api,
             "--passkeys" => &mut passkeys,
             "--dry-run" => &mut dry,
+            "--add" => &mut add,
             _ => return Err(crate::usage()),
         };
         if std::mem::replace(flag, true) {
@@ -294,6 +312,19 @@ pub(crate) fn make(args: &[String]) -> Result<Value> {
     };
     for name in files.keys() {
         free(&root, name)?;
+    }
+    // As with every generator, packages and rights come only after a yes.
+    let nothing = packages.is_empty() && settings.added.is_empty();
+    if !(nothing || dry || add || human && agreed(&packages, &settings.added)?) {
+        let mut e = error(
+            "KS_MAKE",
+            "Nothing was made. The pages need packages and rights",
+        );
+        e["help"] =
+            json!("Run the command again with --add. With --dry-run it shows what it would add.");
+        e["libraries"] = json!(packages);
+        e["manifest"] = json!(settings.added);
+        return Err(e);
     }
     if !dry {
         let mut made = Made::new(&root)?;
