@@ -6,9 +6,9 @@
 use crate::{
     gc::Shared,
     system::{
-        Checked, Folders, Found, MOVED, beside, changed, check, clear, contents, kept, metadata,
-        open, opened, place, plain, resolve, retry, send, settled, since, take, temporary,
-        unfinished, whole,
+        Checked, Folders, Found, MOVED, beside, changed, check, claim, clear, contents, kept,
+        metadata, open, opened, place, plain, resolve, retry, send, settled, since, take,
+        temporary, unfinished, whole,
     },
     values::{MAX_BYTES, MAX_ITEMS, Val},
 };
@@ -330,7 +330,7 @@ fn holds(path: &Path, granted: &[&Root]) -> Checked<bool> {
 fn rename(root: &Root, from: &str, to: &str, granted: &[&Root], deadline: Instant) -> Checked<Val> {
     settled(|| {
         let source = resolve(root, from, deadline)?;
-        let found = metadata(&source)?;
+        let (_turn, found) = claim(&source)?;
         if !usable(&found) || holds(&source, granted)? {
             return Err(DENIED);
         }
@@ -369,7 +369,7 @@ fn delete(
 ) -> Checked<Val> {
     let done = settled(|| {
         let path = resolve(root, name, deadline)?;
-        let found = metadata(&path)?;
+        let (_turn, found) = claim(&path)?;
         if !usable(&found) || holds(&path, granted)? {
             return Err(DENIED);
         }

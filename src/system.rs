@@ -1790,6 +1790,34 @@ pub(crate) fn place(from: &Path, to: &Path) -> io::Result<()> {
     take(from, to)
 }
 
+/// What is there to move or delete, and the turn to do it.
+#[cfg(not(windows))]
+pub(crate) fn claim(path: &Path) -> Checked<((), Found)> {
+    Ok(((), metadata(path)?))
+}
+
+/// Windows tells two programs that move or delete one thing at once that each of
+/// them did it, so they take turns: only a look during the turn counts. The
+/// system deletes the file when the program closes it, also when it is killed.
+#[cfg(windows)]
+pub(crate) fn claim(path: &Path) -> Checked<(fs::File, Found)> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    use std::os::windows::fs::OpenOptionsExt;
+    metadata(path)?;
+    let mut hash = DefaultHasher::new();
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    // Two names with one hash only wait for each other.
+    name.to_lowercase().hash(&mut hash);
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    // Writes and deletes, shares with nobody, and is deleted when closed.
+    options.access_mode(0x4001_0000).share_mode(0);
+    options.custom_flags(0x0400_0000);
+    let own = format!(".kscript-turn-{:x}.tmp", hash.finish());
+    let turn = options.open(path.with_file_name(own)).map_err(since)?;
+    Ok((turn, metadata(path)?))
+}
+
 /// Gives a file another name, unless something has that name.
 pub(crate) fn take(from: &Path, to: &Path) -> io::Result<()> {
     // The system would replace what is there, so hold the name first.

@@ -450,7 +450,7 @@ fn what_is_gone_at_that_moment_is_missing() {
 
 /// Two calls at once on one name end as one after the other would, in one order
 /// or the other: what each is told, and what is there afterwards. No reader sees
-/// half a file, and a code says why.
+/// half a file, only the start of what is being added, and a code says why.
 #[test]
 fn two_calls_at_once_end_like_one_after_the_other() {
     // More than one frame.
@@ -581,8 +581,14 @@ fn two_calls_at_once_end_like_one_after_the_other() {
                     });
                     // Deleting a full folder is not one step either.
                     let folder = state == "folder" && other.0 == "hostDelete";
-                    let free = steps(one) || steps(other) || folder;
-                    if !known || !free && !orders.contains(&found) {
+                    // A reader can see the start of what is being added.
+                    let grows =
+                        ["hostRead", "hostStat"].contains(&one.0) && other.0 == "hostAppend";
+                    let cut = grows
+                        && (one.0, state) == ("hostRead", "file")
+                        && !found.0.as_ref().is_ok_and(|text| text.starts_with('n'));
+                    let free = steps(one) || steps(other) || folder || grows;
+                    if !known || cut || !free && !orders.contains(&found) {
                         wrong.push((state, one, other, found));
                     }
                 }

@@ -13,7 +13,7 @@ What each of two programs gets when both use one name at the same moment. The th
 | `KS_IO`, `KS_CLEANUP` or `KS_FILE_MISSING` from `delete`, `move`, `copy` and `createFolder` when something was gone since the look | The code of the system was not asked | They look again and say what is there now | `what_is_gone_at_that_moment_is_missing` |
 | `readTextOrNull` ended with `KS_FILE_MISSING` | It looked first and read then | One call, `hostReadOrNull` | The same |
 | A list counted a file that was just deleted as `skipped` | No difference to a link | Left out | The same |
-| Two programs that deleted one file both got `true` (macOS) | macOS tells both that they did it: 420 of 500 tries with two small programs in Python | The file is renamed first, which only one can do | `two_calls_at_once_end_like_one_after_the_other` |
+| Two programs that deleted one file both got `true` (macOS and Windows), and two that moved one folder (Windows) | The system tells both that they did it. macOS: 420 of 500 tries with two small programs in Python | On macOS the file is renamed first, which only one can do. On Windows they take turns | `two_calls_at_once_end_like_one_after_the_other` |
 | A page got a file of `--public` cut short, or `404`, when a new version took its place | The time of the last change counted, and that changes with the name | Only size and age count while it is sent | `a_file_replaced_while_it_is_sent_arrives_whole` |
 
 ## Two calls at once
@@ -22,11 +22,11 @@ What each of two programs gets when both use one name at the same moment. The th
 
 | | A file is replaced | Appended to | Created | Moved away | Deleted |
 | --- | --- | --- | --- | --- | --- |
-| `read`, `readOrNull`, bytes | All old or all new | With or without the new text | Missing or all of it | All of it or missing | All of it or missing |
-| `exists`, `info` | True, old or new size | Size before or after | Either | Either | Either |
+| `read`, `readOrNull`, bytes | All old or all new | With or without the new text, or with the start of it | Missing or all of it | All of it or missing | All of it or missing |
+| `exists`, `info` | True, old or new size | Size before, after or between | Either | Either | Either |
 | `lines`, later parts | `KS_FILE_CHANGED` | Ends where it ended at first | | `KS_FILE_CHANGED` | `KS_FILE_CHANGED` |
 | `list` | Always in it | In it | Either | ⚠️ Can show both names or none: it looks at one name after the other | Either |
-| `copy` from it | All old or all new | With or without the new text | Missing or all of it | All of it or `KS_FILE_MISSING` | The same |
+| `copy` from it | All old or all new | With or without the new text, or with the start of it | Missing or all of it | All of it or `KS_FILE_MISSING` | The same |
 | `write` | `KS_EXISTS`, or first and then replaced | `KS_EXISTS`, or first | One wins, the other `KS_EXISTS` | Either | Either |
 | `replace` | The last one wins | The added text stays or goes with the old file | Both are told that they did it, and the replacement stays | Both files are there, or only the moved one | Either |
 | `append` | See `replace` | Both, in one piece each | Both | The text is in the moved file or in a new one | Either |
@@ -52,3 +52,4 @@ What each of two programs gets when both use one name at the same moment. The th
 - macOS: two programs that delete one folder at once can both get `true`.
 - A folder that is moved while another program creates a file in it can keep a `.kscript-*.tmp`. That program gets `KS_FILE_MISSING`.
 - A network disk was not tried.
+- Windows: the turns were written after the last run there, on 25 December, and need a run of CI by hand.

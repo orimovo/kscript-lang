@@ -85,7 +85,7 @@ All calls are in the [reference](https://kscript.orimovo.co.uk/docs/lib/io/).
 | At the same time | What you can rely on |
 | --- | --- |
 | One replaces, others read | Each reads all of the old text or all of the new |
-| Several append | Every text is kept, in one piece. Which comes first is open |
+| Several append | Every text is kept, in one piece. Which comes first is open. A reader can see the start of a long one |
 | Several create, copy or move a file to one name | One gets the name, the others `KS_EXISTS` |
 | Two read a number, add one and replace it | ⚠️ One of the two is lost: these are two steps. Append a line for each, or use a [database](database.md) |
 
