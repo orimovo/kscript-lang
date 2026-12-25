@@ -169,7 +169,7 @@ impl Graph<'_> {
                 };
                 found.push((id, name.clone(), file(module)));
             }
-            found.sort_by(|a, b| a.2.cmp(&b.2));
+            crate::maps::arrange(&mut found, &mut |a, b| a.2.cmp(&b.2));
             return Ok(found);
         }
         let own = package.name.as_deref() == Some(what);

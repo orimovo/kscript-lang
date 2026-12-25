@@ -141,6 +141,24 @@ fn a_library_finds_the_blocks_of_the_project() {
     );
 }
 
+/// Migrations run in this order. The tenth import is not the second.
+#[test]
+fn more_than_ten_files_of_a_folder_keep_the_order_of_their_names() {
+    let p = Project::new("ten");
+    p.put("main.kscript", MAIN);
+    let mut expected = vec!["0001_one/one".to_owned(), "0002_two/two".to_owned()];
+    for at in 3..=12 {
+        p.put(
+            &format!("data/steps/{at:04}_s.kscript"),
+            &format!("import \"acme/deck\" as step\nexport step s{at}(label: \"s\") {{}}\n"),
+        );
+        expected.push(format!("{at:04}_s/s{at}"));
+    }
+    let output = p.output(&["run", "main.kscript"]);
+    let found = output.split('|').next().unwrap();
+    assert_eq!(found.split(' ').collect::<Vec<_>>(), expected);
+}
+
 #[test]
 fn a_file_of_a_folder_exports_one_block() {
     let p = Project::new("one");

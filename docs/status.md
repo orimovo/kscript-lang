@@ -37,7 +37,7 @@ Each entry in the [manifest](../examples/compatibility/cases.json) identifies it
 
 ## Milestone 1 prototype
 
-With rustup installed, the repository pins Rust 1.91.1. Run the same checks as CI.
+With rustup installed, the repository pins Rust 1.95.0. Run the same checks as CI.
 
 ```sh
 cargo fmt --all --check

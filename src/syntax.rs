@@ -886,6 +886,7 @@ enum Chain {
 }
 
 impl Token<'_> {
+    #[inline(never)]
     fn error(self, message: &str) -> Value {
         diagnostic_at("KS_SYNTAX", message, self.start, self.end)
     }
