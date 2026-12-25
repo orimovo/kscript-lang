@@ -122,6 +122,7 @@ fn standalone_runtime_sources_match_the_stripped_files() {
         include_str!("mapped.rs"),
         include_str!("problems.rs"),
         include_str!("faults.rs"),
+        include_str!("room.rs"),
         include_str!("title.rs"),
         include_str!("currencies.rs"),
         include_str!("dates.rs"),
@@ -139,7 +140,7 @@ fn standalone_runtime_sources_match_the_stripped_files() {
     ]) {
         assert_eq!(*packed, crate::pack_codec::strip(file));
     }
-    assert_eq!(packed.len(), 24);
+    assert_eq!(packed.len(), 25);
 }
 
 /// The operations of service.rs.
@@ -232,6 +233,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         mapped,
         problems,
         faults,
+        room,
         title,
         currencies,
         dates,
@@ -246,7 +248,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         meter,
         cycle,
         standalone,
-    ] = <[&str; 24]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
+    ] = <[&str; 25]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
         .expect("the packed runtime sources");
     // A function nothing calls is not written out. The others keep their
     // numbers, which a failure prints.
@@ -302,6 +304,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         ("mapped", mapped),
         ("problems", problems),
         ("faults", faults),
+        ("room", runtime_source(room)),
         ("title", title),
         ("currencies", currencies),
         (
@@ -595,10 +598,10 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     }
     if setup.is_empty() {
         writeln!(source, "mod cycle {{\n{cycle}\n}}").unwrap();
-        source.push_str("fn dispatch(slots: usize, options: &[String]) -> Execution { memory::arguments(options).map_err(|code| (code.into(), None, Vec::new(), Default::default()))?; execute(slots) }\nfn check_deadline() -> Result<(), &'static str> { Ok(()) }\nfn check_run() -> Result<(), &'static str> { Ok(()) }\nfn step_budget() -> usize { runtime::steps() }\n");
+        source.push_str("fn dispatch(slots: usize, options: &[String]) -> Execution { memory::arguments(options).map_err(|code| (code.into(), None, Vec::new(), Default::default()))?; execute(slots) }\nfn check_deadline() -> Result<(), &'static str> { Ok(()) }\nfn check_run() -> Result<(), &'static str> { Ok(()) }\nfn answering() -> bool { false }\nfn step_budget() -> usize { runtime::steps() }\n");
     } else {
         source.push_str(
-            "use system::{check_deadline, check_run, steps as step_budget};\nfn dispatch(slots: usize, _: &[String]) -> Execution { system::run(|| execute(slots), || || execute(slots), |error| &error.0) }\n"
+            "use system::{answering, check_deadline, check_run, steps as step_budget};\nfn dispatch(slots: usize, _: &[String]) -> Execution { system::run(|| execute(slots), || || execute(slots), |error| &error.0) }\n"
         );
     }
     let throws = reached().any(|(_, b)| b.ops.iter().any(|op| matches!(op, Op::Raise)));
@@ -916,7 +919,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         source.push_str("}\n");
     }
     if reads_ahead {
-        source.push_str("fn resume(body:usize,pc:usize,locals:Vec<Val>){ let _memory=memory::enter(true); let mut state=State::new(locals); let s=&mut state; let _=match body {");
+        source.push_str("fn resume(body:usize,pc:usize,locals:Vec<Val>){ let _memory=memory::enter(true); let mut state=State::new(locals); let _allowed=room::allow(state.remaining,check_deadline,answering); let s=&mut state; let _=match body {");
         for (id, _) in reached() {
             if !marked(program, id).is_empty() {
                 write!(source, "{id}=>e{id}(s,0,pc),").unwrap();

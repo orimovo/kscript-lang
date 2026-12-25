@@ -143,7 +143,7 @@ echo "{{nested}}"
 }
 
 // After 18 doublings, tile has 2^18 scalars at four bytes each. The
-// accumulated body is one tile character shorter, leaving four bytes free.
+// accumulated body is one tile character shorter.
 const MULTIBYTE: &str = r#"
 var body = ""
 var tile = "🦀"
@@ -156,27 +156,12 @@ let full = "{body}🦀"
 "#;
 
 #[test]
-fn aggregate_byte_limit() {
+fn text_of_many_bytes_joins_past_a_mebibyte() {
     parity(
         &format!(
-            "{MULTIBYTE}\nassert(full == tile)\nassert(below == body + '€')\necho \"{{below.length}} {{full.length}}\""
+            "{MULTIBYTE}\nassert(full == tile)\nassert(below == body + '€')\necho \"{{below.length}} {{full.length}}\"\n\
+             let more = \"{{full}}a{{full}}\"\necho \"{{more.length}} {{more[262144]}}\""
         ),
-        Ok("262144 262144"),
+        Ok("262144 262144\n524289 a"),
     );
-    parity(
-        &format!("{MULTIBYTE}\necho \"{{full}}a\""),
-        Err(("KS_RESOURCE_LIMIT", r#""{full}a""#)),
-    );
-}
-
-#[test]
-fn oversized_operand_and_error_precedence() {
-    let huge = "🦀".repeat(1 << 18) + "x";
-    let prefix = format!("{MULTIBYTE}\nlet huge = '{huge}'\n");
-    for (expr, code) in [
-        (r#""{full}{huge}""#, "KS_VALUE_LIMIT"),
-        (r#""{full}x{huge}""#, "KS_RESOURCE_LIMIT"),
-    ] {
-        parity(&format!("{prefix}echo {expr}"), Err((code, expr)));
-    }
 }

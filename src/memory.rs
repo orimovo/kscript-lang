@@ -434,6 +434,22 @@ pub fn check() -> Result<(), &'static str> {
     if left() < 0 { more() } else { Ok(()) }
 }
 
+/// Whether a program runs on this thread.
+pub fn entered() -> bool {
+    OWN.get().entered
+}
+
+/// Whether the program may take `bytes` more. It takes nothing yet.
+pub fn ask(bytes: usize) -> Result<(), &'static str> {
+    if left() > bytes as isize {
+        return check();
+    }
+    adopt(bytes as isize);
+    let found = check();
+    adopt(-(bytes as isize));
+    found
+}
+
 #[cold]
 #[inline(never)]
 fn more() -> Result<(), &'static str> {

@@ -41,6 +41,7 @@ mod problems;
 #[cfg(feature = "host")]
 mod process;
 mod refinement;
+mod room;
 mod runtime;
 #[cfg(feature = "host")]
 mod service;

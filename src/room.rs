@@ -1,0 +1,173 @@
+//! What one operation may take. A program asks for the memory of a value
+//! before it builds it, and work on a large value counts as steps, so the step
+//! count and the deadline of a request see it before it begins.
+use crate::{
+    memory,
+    values::{LIMIT, MAX_BYTES, MAX_ITEMS, Val},
+};
+use std::cell::Cell;
+
+/// The largest single value.
+pub const MOST: usize = i32::MAX as usize;
+const ITEM: usize = size_of::<Val>();
+/// What an entry of a map takes beside its key and value.
+pub const ENTRY: usize = 4 * ITEM;
+
+type Look = fn() -> Result<(), &'static str>;
+
+#[derive(Clone, Copy)]
+struct Work {
+    /// Steps that the run has not counted yet, and how many it has left.
+    spent: usize,
+    left: usize,
+    /// How the run looks at its deadline.
+    look: Look,
+    /// Whether it answers a request now.
+    request: fn() -> bool,
+}
+
+thread_local! {
+    static WORK: Cell<Work> = const {
+        Cell::new(Work { spent: 0, left: usize::MAX, look: || Ok(()), request: || false })
+    };
+}
+
+/// The run that counts, until this is dropped.
+pub struct Allowed(Work);
+
+pub fn allow(left: usize, look: Look, request: fn() -> bool) -> Allowed {
+    let work = Work {
+        spent: 0,
+        left,
+        look,
+        request,
+    };
+    Allowed(WORK.replace(work))
+}
+
+impl Drop for Allowed {
+    fn drop(&mut self) {
+        WORK.set(self.0);
+    }
+}
+
+/// Whether the program answers a request. What a visitor sends keeps to
+/// smaller limits then.
+pub fn request() -> bool {
+    (WORK.get().request)()
+}
+
+/// Refuses `bytes` that the budget does not have. Outside a run, where nothing
+/// counts, a value keeps to a few MiB.
+pub fn room(bytes: usize) -> Result<(), &'static str> {
+    if bytes > MOST || bytes > 4 * MAX_BYTES && !memory::entered() {
+        return Err(LIMIT);
+    }
+    memory::ask(bytes)
+}
+
+/// Room for `n` items that are copied or made.
+pub fn items(n: usize) -> Result<(), &'static str> {
+    room(n.saturating_mul(ITEM))
+}
+
+/// A list grows by half and asks first. The old block is copied to the new
+/// one, so both are there for a moment.
+#[cold]
+#[inline(never)]
+pub fn grow(list: &mut Vec<Val>, more: usize) -> Result<(), &'static str> {
+    let next = more.max(list.len() / 2).max(4);
+    items(list.len().saturating_add(next))?;
+    list.reserve_exact(next);
+    Ok(())
+}
+
+/// Adds an item to a list that is made. Each can be a record of its own.
+pub fn keep(list: &mut Vec<Val>, item: Val) -> Result<(), &'static str> {
+    if list.len() == list.capacity() {
+        grow(list, 1)?;
+    }
+    list.push(item);
+    memory::check()
+}
+
+/// Room for `more` text at the end.
+#[inline]
+pub fn fit(text: &mut String, more: usize) -> Result<(), &'static str> {
+    if more <= text.capacity() - text.len() {
+        return Ok(());
+    }
+    widen(text, more)
+}
+
+/// Text doubles, and is copied once more when it becomes a value.
+#[cold]
+#[inline(never)]
+fn widen(text: &mut String, more: usize) -> Result<(), &'static str> {
+    let next = more.max(text.len()).max(16);
+    room(text.len().saturating_add(next).saturating_mul(2))?;
+    text.reserve_exact(next);
+    Ok(())
+}
+
+/// Counts one operation on `bytes`: a step for each 16 above the first MiB.
+#[inline]
+pub fn work(bytes: usize) -> Result<(), &'static str> {
+    if bytes <= MAX_BYTES {
+        return Ok(());
+    }
+    count((bytes - MAX_BYTES) / 16)
+}
+
+#[cold]
+#[inline(never)]
+fn count(steps: usize) -> Result<(), &'static str> {
+    let mut work = WORK.get();
+    work.spent = work.spent.saturating_add(steps);
+    WORK.set(work);
+    if work.spent > work.left {
+        return Err("KS_STEP_LIMIT");
+    }
+    (work.look)()
+}
+
+/// The steps to count since the last call.
+pub fn worked() -> usize {
+    let mut work = WORK.get();
+    let spent = std::mem::take(&mut work.spent);
+    work.left = work.left.saturating_sub(spent);
+    WORK.set(work);
+    spent
+}
+
+/// Whether a value may enter or leave a program at once.
+#[allow(dead_code)] // Only a command serves tools.
+pub fn edge(value: &Val) -> Result<(), String> {
+    fn narrow(value: &Val) -> bool {
+        match value {
+            Val::List(list) => list.len() <= MAX_ITEMS && list.iter().all(narrow),
+            Val::Map(map) => map.len() <= MAX_ITEMS && map.values().all(narrow),
+            Val::Hidden(value) => narrow(value),
+            _ => true,
+        }
+    }
+    match value.measure(0)?.0 <= MAX_BYTES && narrow(value) {
+        true => Ok(()),
+        false => Err(LIMIT.into()),
+    }
+}
+
+/// How much there is to read in a value, near enough.
+pub fn heft(value: &Val) -> usize {
+    match value {
+        Val::Str(text) => text.len(),
+        Val::Bytes(bytes) => bytes.len(),
+        Val::List(list) => list.measured().0.max(list.len()),
+        Val::Map(map) => map.measured().0.max(map.len()),
+        Val::Hidden(value) => heft(value),
+        _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests;

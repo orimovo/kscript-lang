@@ -3,6 +3,7 @@
 //! `rustc`.
 use crate::{
     gc::Shared,
+    room,
     values::{MAX_BYTES, MAX_ITEMS, Val},
 };
 use std::collections::BTreeMap;
@@ -102,16 +103,10 @@ fn selected(value: &Val, names: &[Val], out: &mut String, depth: usize) -> Resul
                 quote(key, out);
                 out.push(':');
                 encode(item, out, depth + 1, false)?;
-                if out.len() > MAX_BYTES {
-                    return Err("KS_VALUE_LIMIT".into());
-                }
             }
             out.push('}');
         }
         other => encode(other, out, depth, false)?,
-    }
-    if out.len() > MAX_BYTES {
-        return Err("KS_VALUE_LIMIT".into());
     }
     Ok(())
 }
@@ -244,6 +239,7 @@ fn draw(generator: &str, name: &str, args: &[Val]) -> Option<Val> {
             items[between(&mut state, 0, items.len() as i64 - 1) as usize].clone()
         }
         ("randomShuffle", [Val::List(items)]) => {
+            room::items(items.len()).ok()?;
             let mut copy = items.to_vec();
             for i in (1..copy.len()).rev() {
                 let j = between(&mut state, 0, i as i64) as usize;
@@ -261,9 +257,7 @@ fn draw(generator: &str, name: &str, args: &[Val]) -> Option<Val> {
 }
 
 fn to_base64(bytes: &[u8]) -> Result<Val, String> {
-    if bytes.len().div_ceil(3) * 4 > MAX_BYTES {
-        return Err("KS_VALUE_LIMIT".into());
-    }
+    room::room(bytes.len().div_ceil(3) * 8)?;
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let mut word = [0; 4];
@@ -306,6 +300,8 @@ fn encode(value: &Val, out: &mut String, depth: usize, shown: bool) -> Result<()
         out.push_str("null");
         return Ok(());
     };
+    // Asked before every value: shared subtrees cannot expand without bound.
+    room::fit(out, 64)?;
     match value {
         Val::Null => out.push_str("null"),
         Val::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
@@ -348,11 +344,11 @@ fn encode(value: &Val, out: &mut String, depth: usize, shown: bool) -> Result<()
         Val::Hidden(_) => return Err("KS_HIDDEN".into()),
         // A function has no data form.
         Val::Function(_) => return Err("KS_TYPE".into()),
+        Val::Str(text) => {
+            room::fit(out, text.len() + 64)?;
+            quote(text, out);
+        }
         _ => quote(&value.checked_text()?, out),
-    }
-    // Checked after every value: shared subtrees cannot expand without bound.
-    if out.len() > MAX_BYTES {
-        return Err("KS_VALUE_LIMIT".into());
     }
     Ok(())
 }
@@ -360,10 +356,6 @@ fn encode(value: &Val, out: &mut String, depth: usize, shown: bool) -> Result<()
 fn quote(text: &str, out: &mut String) {
     out.push('"');
     for c in text.chars() {
-        // Refused by the caller. A control character is written as six.
-        if out.len() > MAX_BYTES {
-            return;
-        }
         match c {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
@@ -378,13 +370,21 @@ fn quote(text: &str, out: &mut String) {
 }
 
 fn parse(text: &str) -> Option<Val> {
-    if text.len() > MAX_BYTES {
+    // What a visitor sent stays small, however short its text is.
+    let small = room::request();
+    if small && text.len() > MAX_BYTES {
         return None;
     }
+    let (most, items) = match small {
+        true => (MAX_NODES, MAX_ITEMS),
+        false => (usize::MAX, usize::MAX),
+    };
     let mut parser = Parser {
         text,
         at: 0,
         nodes: 0,
+        most,
+        items,
     };
     let value = parser.value(0)?;
     parser.space();
@@ -397,6 +397,9 @@ struct Parser<'a> {
     text: &'a str,
     at: usize,
     nodes: usize,
+    /// How many values, and how many in one list or map.
+    most: usize,
+    items: usize,
 }
 
 impl Parser<'_> {
@@ -418,7 +421,7 @@ impl Parser<'_> {
 
     fn value(&mut self, depth: usize) -> Option<Val> {
         self.nodes += 1;
-        if self.nodes > MAX_NODES || crate::memory::check().is_err() {
+        if self.nodes > self.most || crate::memory::check().is_err() {
             return None;
         }
         self.space();
@@ -429,10 +432,11 @@ impl Parser<'_> {
                 let mut items = Vec::new();
                 self.space();
                 while !self.eat(b']') {
-                    if !items.is_empty() && !self.eat(b',') || items.len() == MAX_ITEMS {
+                    if !items.is_empty() && !self.eat(b',') || items.len() == self.items {
                         return None;
                     }
-                    items.push(self.value(depth + 1)?);
+                    let item = self.value(depth + 1)?;
+                    room::keep(&mut items, item).ok()?;
                     self.space();
                 }
                 Val::List(Shared::new(items))
@@ -442,7 +446,7 @@ impl Parser<'_> {
                 let mut items = BTreeMap::new();
                 self.space();
                 while !self.eat(b'}') {
-                    if !items.is_empty() && !self.eat(b',') || items.len() == MAX_ITEMS {
+                    if !items.is_empty() && !self.eat(b',') || items.len() == self.items {
                         return None;
                     }
                     self.space();

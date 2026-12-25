@@ -144,17 +144,12 @@ fn a_refused_write_changes_nothing_and_limits_hold() {
         ("key", "var m = { a: 1 }\nm['b']['c'] = 1", "KS_KEY"),
         (
             "bytes",
-            "var big = ['']\nfor i in 0..40 {\n  big[i] = 'x'->repeat(30000)\n}",
+            "let x = 'x'->repeat(300000)\nvar big = ['']\nfor i in 0..7200 {\n  big[i] = x\n}",
             "KS_VALUE_LIMIT",
         ),
         (
             "depth",
             "var deep = [0]\nfor i in 0..100 {\n  deep[0] = deep\n}",
-            "KS_VALUE_LIMIT",
-        ),
-        (
-            "items",
-            "var many = []\nfor i in 0..10001 {\n  many[i] = 1\n}",
             "KS_VALUE_LIMIT",
         ),
     ] {
@@ -183,6 +178,7 @@ fn replacing_a_large_value_is_charged() {
         let run = Command::new(env!("CARGO_BIN_EXE_kscript"))
             .arg("run")
             .arg(&script)
+            .args(["--steps", "50000000"])
             .output()
             .unwrap();
         assert!(!run.status.success(), "{run:?}");

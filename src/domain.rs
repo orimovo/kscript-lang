@@ -258,9 +258,9 @@ impl Domain {
             }
             (Hex(s), "bytes") => Int(s.len().div_ceil(2) as i64),
             (Slug(s), "words") => {
-                let words: Vec<_> = s.split('-').take(10001).map(|p| Str(p.into())).collect();
-                if words.len() > 10000 {
-                    return Err("KS_VALUE_LIMIT".into());
+                let mut words = Vec::new();
+                for word in s.split('-') {
+                    crate::room::keep(&mut words, Str(word.into()))?;
                 }
                 Val::List(Shared::new(words))
             }

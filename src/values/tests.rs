@@ -292,20 +292,7 @@ fn validation_matches_rendering_at_collection_limits() {
         assert_eq!(value.checked_text().map(drop), expected);
         assert_eq!(value.check_text_limits(), expected);
     };
-    let record = |suffix: &str| {
-        let body = "🦀".repeat((MAX_BYTES - "{k: []}".len()) / 4) + suffix;
-        Map(Shared::new(BTreeMap::from([(
-            "k".into(),
-            List(Shared::new(vec![Str(body.into())])),
-        )])))
-    };
-    check(record("a"), Ok(()));
-    check(record("aa"), Err(LIMIT.into()));
-    check(List(Shared::new(vec![Null; MAX_ITEMS])), Ok(()));
-    check(
-        List(Shared::new(vec![Null; MAX_ITEMS + 1])),
-        Err(LIMIT.into()),
-    );
+    check(List(Shared::new(vec![Null; 3 * MAX_ITEMS])), Ok(()));
     let mut nested = Money("XXX".into(), 0);
     for _ in 0..64 {
         nested = List(Shared::new(vec![nested]));
@@ -325,7 +312,7 @@ fn unicode_and_limits() {
         Str("aa".into())
             .method(
                 "replace",
-                &[Str("a".into()), Str("x".repeat(MAX_BYTES).into())]
+                &[Str("a".into()), Str("x".repeat(3 * MAX_BYTES).into())]
             )
             .is_err()
     );

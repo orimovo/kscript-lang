@@ -174,6 +174,7 @@ fn main() {
             "src/mapped.rs",
             "src/problems.rs",
             "src/faults.rs",
+            "src/room.rs",
             "src/title.rs",
             "src/currencies.rs",
             "src/dates.rs",

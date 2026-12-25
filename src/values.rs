@@ -1,5 +1,5 @@
 // Shared by the checker, interpreter and standalone Rust output.
-use crate::{domain::Domain, gc::Shared};
+use crate::{domain::Domain, gc::Shared, room};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write};
@@ -470,7 +470,7 @@ pub enum Val {
     Uuid(Text),
     Native(Domain),
     Path(Text),
-    /// Immutable raw bytes, at most `MAX_BYTES`. Never text until converted.
+    /// Immutable raw bytes. Never text until converted.
     Bytes(Rc<[u8]>),
     Function(FunctionValue),
     /// A value a `hidden` mark covers. Never wraps `null` or another mark.
@@ -500,6 +500,8 @@ pub(crate) const LIMIT: &str = "KS_VALUE_LIMIT";
 pub(crate) const SECRET: &str = "KS_HIDDEN";
 const OVERFLOW: &str = "KS_OVERFLOW";
 const ZERO: &str = "KS_DIV_ZERO";
+/// What enters a program or leaves it at once keeps to these. A value that a
+/// program makes has the room of the budget (src/room.rs).
 pub(crate) const MAX_BYTES: usize = 1 << 20;
 pub(crate) const MAX_ITEMS: usize = 10000;
 const UNITS: &[(&str, i64)] = &[
@@ -652,9 +654,7 @@ fn uuid(raw: Text) -> Result<Text, &'static str> {
 }
 
 fn append(to: &mut String, s: &str) -> Result<(), &'static str> {
-    if s.len() > MAX_BYTES.saturating_sub(to.len()) {
-        return Err(LIMIT);
-    }
+    room::fit(to, s.len())?;
     to.push_str(s);
     Ok(())
 }
@@ -879,6 +879,7 @@ impl Val {
                     return Ok(List(items));
                 }
             }
+            room::items(items.len())?;
             let checked = items
                 .iter()
                 .map(|v| {
@@ -974,12 +975,12 @@ impl Val {
         let mut target = Renderer {
             secrets: Secrets::Count,
             out: &mut Discard,
-            remaining: MAX_BYTES,
+            remaining: room::MOST,
             overflowed: false,
             deepest: depth,
         };
         self.render(&mut target, depth)?;
-        let (size, height) = (MAX_BYTES - target.remaining, target.deepest - depth);
+        let (size, height) = (room::MOST - target.remaining, target.deepest - depth);
         match self {
             List(xs) => xs.set_measured(size, height),
             Map(xs) => xs.set_measured(size, height),
@@ -1013,7 +1014,7 @@ impl Val {
         let mut target = Renderer {
             secrets,
             out,
-            remaining: MAX_BYTES,
+            remaining: room::MOST,
             overflowed: false,
             deepest: 0,
         };
@@ -1105,9 +1106,6 @@ impl Val {
                 Ok(())
             }
             List(xs) => {
-                if xs.len() > MAX_ITEMS {
-                    return Err(LIMIT.into());
-                }
                 out.push("[")?;
                 for (i, v) in xs.iter().enumerate() {
                     if i > 0 {
@@ -1118,9 +1116,6 @@ impl Val {
                 out.push("]")
             }
             Map(xs) => {
-                if xs.len() > MAX_ITEMS {
-                    return Err(LIMIT.into());
-                }
                 out.push("{")?;
                 for (i, (k, v)) in xs.iter().enumerate() {
                     if i > 0 {
@@ -1241,6 +1236,7 @@ impl Val {
 
     /// A hidden value answers only `??` and a test for `null`.
     pub fn equality(self, op: &str, right: Self) -> ValueResult {
+        room::work(room::heft(&self).max(room::heft(&right)))?;
         if self != Null && right != Null && (self.holds_hidden() || right.holds_hidden()) {
             return Err(SECRET.into());
         }
@@ -1254,6 +1250,7 @@ impl Val {
 
     pub fn order(self, op: &str, right: Self) -> ValueResult {
         self.open(&right)?;
+        room::work(room::heft(&self).min(room::heft(&right)))?;
         let cmp = self.compare(&right).ok_or("KS_COMPARE")?;
         Ok(Bool(match op {
             "<" => cmp.is_lt(),
@@ -1297,6 +1294,7 @@ impl Val {
                 return Err("KS_OPERATOR".into());
             }
             "+" if matches!(self, Str(_)) || matches!(right, Str(_)) => {
+                room::work(room::heft(&self) + room::heft(&right))?;
                 let mut s = self.checked_text()?;
                 right.append_text(&mut s, LIMIT)?;
                 return Ok(Str(s.into()));
@@ -1321,9 +1319,7 @@ impl Val {
                 } else {
                     a.abs_diff(b).saturating_add(u64::from(op == "..="))
                 };
-                if count > MAX_ITEMS as u64 {
-                    return Err(LIMIT.into());
-                }
+                room::items(usize::try_from(count).unwrap_or(usize::MAX))?;
                 Ok(List(Shared::new(
                     (0..count as i64).map(|i| Int(a + i)).collect(),
                 )))
@@ -1468,10 +1464,11 @@ impl Val {
             (List(xs), Int(n)) => xs
                 .get(usize::try_from(*n).map_err(|_| "KS_INDEX")?)
                 .cloned(),
-            (Str(s), Int(n)) => s
-                .chars()
-                .nth(usize::try_from(*n).map_err(|_| "KS_INDEX")?)
-                .map(|c| Str(c.to_string().into())),
+            (Str(s), Int(n)) => {
+                let at = usize::try_from(*n).map_err(|_| "KS_INDEX")?;
+                room::work(at.min(s.len()))?;
+                s.chars().nth(at).map(|c| Str(c.to_string().into()))
+            }
             (Map(xs), Str(k)) => {
                 return xs.get(k.as_str()).cloned().ok_or_else(|| "KS_KEY".into());
             }
@@ -1496,7 +1493,11 @@ impl Val {
                     .map(|(k, v)| List(Shared::new(vec![Str(k.as_str().into()), v.clone()]))),
             ),
             (List(xs), "#sortBy", [List(keys), Bool(descending)]) if keys.len() == xs.len() => {
-                let mut order: Vec<usize> = (0..xs.len()).collect();
+                // Two copies of the order while it is made, and one of the list.
+                let (size, n) = (keys.iter().map(room::heft).sum::<usize>(), xs.len());
+                room::items(n * 2)?;
+                room::work((size + n * 8).saturating_mul(n.max(1).ilog2() as usize))?;
+                let mut order: Vec<usize> = (0..n).collect();
                 let mut failed = false;
                 order.sort_by(|&a, &b| {
                     let ordering = keys[a].compare(&keys[b]).unwrap_or_else(|| {
@@ -1522,6 +1523,7 @@ impl Val {
     }
 
     pub fn method(self, name: &str, args: &[Self]) -> ValueResult {
+        room::work(args.iter().map(room::heft).sum::<usize>() + room::heft(&self))?;
         let exposed = match &self {
             Hidden(_) => true,
             // Finding, grouping and removing elements compare them.
@@ -1682,7 +1684,7 @@ impl Val {
 // A list renders to the sum of its items plus 2 for each, a map to the sum of
 // its keys and values plus 4 for each. Either renders to 2 when empty.
 fn rendered(sum: usize) -> Result<usize, String> {
-    if sum > MAX_BYTES {
+    if sum > room::MOST {
         return Err(LIMIT.into());
     }
     Ok(sum.max(2))
@@ -1713,9 +1715,8 @@ fn update_list(
         ("take", [Int(n)]) if *n >= 0 => (cut(*n, len), len - cut(*n, len), &args[1..]),
         _ => return Ok(false),
     };
-    if len - gone + added.len() > MAX_ITEMS {
-        return Err(LIMIT.into());
-    }
+    // Everything behind the change moves.
+    room::work((len - at) * size_of::<Val>())?;
     let mut sum = if len == 0 { 0 } else { size };
     for item in added {
         let (size, levels) = item.measure(1)?;
@@ -1727,8 +1728,11 @@ fn update_list(
     }
     let size = rendered(sum)?;
     let (kind, checked) = xs.checked_items();
-    xs.make_mut()
-        .splice(at..at + gone, added.iter().cloned())
+    let list = xs.make_mut();
+    if len + added.len() > list.capacity() {
+        room::grow(list, added.len())?;
+    }
+    list.splice(at..at + gone, added.iter().cloned())
         .for_each(drop);
     xs.set_measured(size, height);
     xs.set_checked(kind, checked.min(at));
@@ -1753,7 +1757,6 @@ fn update_map(
     let mut sum = if items.is_empty() { 0 } else { size };
     let mut set = |key: &str, value: &Val| -> Result<(), String> {
         let mut value = value.clone();
-        let full = items.len() == MAX_ITEMS;
         let old = items.get_mut(key);
         // Replacing a hidden entry keeps it hidden.
         if matches!(old, Some(Hidden(_))) {
@@ -1767,7 +1770,6 @@ fn update_map(
                 sum -= old.measure(1)?.0;
                 *old = value;
             }
-            None if full => return Err(LIMIT.into()),
             None => {
                 sum += key.len() + 4;
                 items.insert(key.to_string(), value);
@@ -1814,8 +1816,6 @@ impl Part {
     }
 }
 
-// Method results use the same caps as literals, ranges and interpolation.
-// Stop expanding before consuming the rest of an oversized iterator.
 /// Build a map by insertion. `collect` first sorts a temporary list, and each
 /// item type and iterator adds its own copy of the sort: about 4 KB a site.
 pub fn ordered<K: Ord, V>(items: impl IntoIterator<Item = (K, V)>) -> BTreeMap<K, V> {
@@ -1834,14 +1834,13 @@ pub fn distinct<T: Ord>(items: impl IntoIterator<Item = T>) -> BTreeSet<T> {
 }
 
 fn list(items: impl Iterator<Item = Val>) -> ValueResult {
-    let mut out = Vec::with_capacity(items.size_hint().0.min(MAX_ITEMS));
+    let mut out = Vec::new();
+    let least = items.size_hint().0;
+    if least > 0 {
+        room::grow(&mut out, least)?;
+    }
     for item in items {
-        if out.len() == MAX_ITEMS {
-            return Err(LIMIT.into());
-        }
-        out.push(item);
-        // Each item can be a record of its own.
-        crate::memory::check()?;
+        room::keep(&mut out, item)?;
     }
     Ok(List(Shared::new(out)))
 }
@@ -1877,9 +1876,6 @@ fn numbers(s: &str) -> ValueResult {
     let mut out = Vec::new();
     let mut cursor = 0;
     while let Some(offset) = s[cursor..].find(|c: char| c.is_ascii_digit()) {
-        if out.len() == MAX_ITEMS {
-            return Err(LIMIT.into());
-        }
         let first = cursor + offset;
         // A dash after a digit or identifier is a separator, as in 1-3.
         let negative = s[..first]
@@ -1893,7 +1889,7 @@ fn numbers(s: &str) -> ValueResult {
                 cursor += n + 1;
             }
         }
-        out.push(number(&s[start..cursor], false, None)?);
+        room::keep(&mut out, number(&s[start..cursor], false, None)?)?;
     }
     Ok(List(Shared::new(out)))
 }
@@ -1909,17 +1905,11 @@ fn words(text: &str) -> ValueResult {
             || !chars.peek().is_some_and(|(_, c)| c.is_alphanumeric()))
             && let Some(begin) = start.take()
         {
-            if out.len() == MAX_ITEMS {
-                return Err(LIMIT.into());
-            }
-            out.push(Str(text[begin..i].into()));
+            room::keep(&mut out, Str(text[begin..i].into()))?;
         }
     }
     if let Some(begin) = start {
-        if out.len() == MAX_ITEMS {
-            return Err(LIMIT.into());
-        }
-        out.push(Str(text[begin..].into()));
+        room::keep(&mut out, Str(text[begin..].into()))?;
     }
     Ok(List(Shared::new(out)))
 }
@@ -1967,13 +1957,8 @@ fn rows(s: &str, name: &str) -> ValueResult {
         return Ok(List(Shared::new(out)));
     }
     if name == "grid" {
-        let mut remaining = MAX_ITEMS;
         for line in text.split('\n') {
-            if out.len() == MAX_ITEMS {
-                return Err(LIMIT.into());
-            }
-            remaining = remaining.checked_sub(line.chars().count()).ok_or(LIMIT)?;
-            out.push(characters(line)?);
+            room::keep(&mut out, characters(line)?)?;
         }
     } else {
         // Only interior blank lines separate blocks. Keep surrounding spaces.
@@ -1983,19 +1968,13 @@ fn rows(s: &str, name: &str) -> ValueResult {
             let end = pos + line.len();
             if pos > 0 && line.ends_with('\n') && line.trim_matches([' ', '\t', '\n']).is_empty() {
                 if start < pos {
-                    if out.len() == MAX_ITEMS {
-                        return Err(LIMIT.into());
-                    }
-                    out.push(Str(text[start..pos - 1].into()));
+                    room::keep(&mut out, Str(text[start..pos - 1].into()))?;
                 }
                 start = end;
             }
             pos = end;
         }
-        if out.len() == MAX_ITEMS {
-            return Err(LIMIT.into());
-        }
-        out.push(Str(text[start..].into()));
+        room::keep(&mut out, Str(text[start..].into()))?;
     }
     Ok(List(Shared::new(out)))
 }
@@ -2023,9 +2002,7 @@ const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz
 
 fn to_base64(bytes: &[u8]) -> ValueResult {
     let size = bytes.len().div_ceil(3) * 4;
-    if size > MAX_BYTES {
-        return Err(LIMIT.into());
-    }
+    room::room(size * 2)?;
     let mut out = String::with_capacity(size);
     for chunk in bytes.chunks(3) {
         let mut word = [0; 4];
@@ -2069,14 +2046,14 @@ fn from_base64(text: &[u8]) -> Option<Vec<u8>> {
 }
 
 fn bytes_method(bytes: &[u8], name: &str, args: &[Val]) -> ValueResult {
+    // None makes more than this, but for `toBase64` and `join`.
+    room::room(bytes.len())?;
     match (name, args) {
         ("toBase64", []) => to_base64(bytes),
         ("utf8Text", []) => Ok(std::str::from_utf8(bytes).map_or(Null, |s| Str(s.into()))),
         ("slice", _) => Ok(Bytes(bytes[slice_bounds(args, bytes.len())?].into())),
         ("join", [Bytes(other)]) => {
-            if other.len() > MAX_BYTES.saturating_sub(bytes.len()) {
-                return Err(LIMIT.into());
-            }
+            room::room((bytes.len() + other.len()) * 2)?;
             Ok(Bytes([bytes, other].concat().into()))
         }
         _ => Err("KS_ARGUMENT".into()),
@@ -2084,16 +2061,28 @@ fn bytes_method(bytes: &[u8], name: &str, args: &[Val]) -> ValueResult {
 }
 
 fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
+    // These copy the text, once to change it and once as the value. The others
+    // look at it or ask as they go.
+    if !matches!(
+        name,
+        "contains"
+            | "countOf"
+            | "endsWith"
+            | "first"
+            | "indexOf"
+            | "isBlank"
+            | "isEmpty"
+            | "last"
+            | "startsWith"
+    ) || args.get(1) == Some(&Bool(true))
+    {
+        room::room(s.len() * 2)?;
+    }
     match (name, args) {
         ("toBytes", []) => Ok(Bytes(s.as_bytes().into())),
         // Standard padded base64 with one spelling per value.
         ("fromBase64", []) => Ok(from_base64(s.as_bytes()).map_or(Null, |b| Bytes(b.into()))),
-        ("utf8Bytes", []) => {
-            if s.as_bytes().len() > MAX_ITEMS {
-                return Err(LIMIT.into());
-            }
-            list(s.as_bytes().iter().map(|&b| Int(i64::from(b))))
-        }
+        ("utf8Bytes", []) => list(s.as_bytes().iter().map(|&b| Int(i64::from(b)))),
         ("containsOnly", [Str(allowed)]) => {
             // Avoid allocating a list of characters or repeatedly scanning a long alphabet.
             if allowed.as_bytes().is_ascii() {
@@ -2118,9 +2107,6 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
                 "lower" => s.to_lowercase(),
                 _ => crate::title::title(&s),
             };
-            if out.len() > MAX_BYTES {
-                return Err(LIMIT.into());
-            }
             Ok(Str(out.into()))
         }
         ("countOf", [Str(t)]) => Ok(Int(if t.is_empty() {
@@ -2204,9 +2190,7 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
             if s.is_empty() || *n == 0 {
                 return Ok(Str("".into()));
             }
-            if *n > (MAX_BYTES / s.len()) as i64 {
-                return Err(LIMIT.into());
-            }
+            room::room(s.len().saturating_mul(*n as usize).saturating_mul(2))?;
             Ok(Str(s.repeat(*n as usize).into()))
         }
         ("reverse", _) => Ok(Str(s.chars().rev().collect::<String>().into())),
@@ -2244,13 +2228,11 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
                 _ => '*',
             };
             let keep = match args.get(1) {
-                Some(Int(n)) => (*n).clamp(0, MAX_BYTES as i64) as usize,
+                Some(Int(n)) => (*n).clamp(0, room::MOST as i64) as usize,
                 _ => 0,
             };
             let hidden = s.chars().count().saturating_sub(keep);
-            if hidden > MAX_BYTES / fill.len_utf8() {
-                return Err(LIMIT.into());
-            }
+            room::room(hidden * fill.len_utf8())?;
             let mut out = fill.to_string().repeat(hidden);
             let suffix = s.char_indices().nth(hidden).map_or("", |(i, _)| &s[i..]);
             append(&mut out, suffix)?;
@@ -2263,11 +2245,11 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
 // Keep the first representative. Common's stable sort also preserves the
 // original order of ties. Unlike the set operations, unique uses ===.
 fn grouped(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
-    let mut count = MAX_ITEMS;
+    let mut count = usize::MAX;
     let other: &[Val] = match (name, args) {
         ("common", []) | ("unique", []) => &[],
         ("common", [Int(n)]) if *n >= 0 => {
-            count = (*n).min(MAX_ITEMS as i64) as usize;
+            count = *n as usize;
             &[]
         }
         ("difference" | "intersect" | "union", [List(items)]) => items,
@@ -2286,6 +2268,13 @@ fn grouped(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
             _ => (0, ""),
         }
     }
+    let all = xs.len() + other.len();
+    room::room(all * 2 * size_of::<Val>())?;
+    let size = xs.iter().chain(other).map(room::heft).sum::<usize>();
+    if !ordered && (all > 2 * MAX_ITEMS || size > MAX_BYTES) {
+        // Each is compared with every group.
+        room::work((size / 16 + all / 2).saturating_mul(all))?;
+    }
     let mut places = BTreeMap::new();
     for item in xs.iter().chain(extra) {
         let found = if ordered {
@@ -2303,9 +2292,6 @@ fn grouped(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
         if let Some(at) = found {
             groups[at].1 += 1;
         } else {
-            if groups.len() == MAX_ITEMS {
-                return Err(LIMIT.into());
-            }
             groups.push((item, 1));
         }
     }
@@ -2341,18 +2327,11 @@ fn pluck(xs: &[Val], selector: &Val) -> ValueResult {
     match selector {
         Str(k) => list(xs.iter().map(|row| field(row, k))),
         List(keys) => {
-            if keys.len().saturating_mul(xs.len()) > MAX_ITEMS {
-                return Err(LIMIT.into());
-            }
             let mut names = Vec::new();
-            let mut bytes = MAX_BYTES;
             for k in keys.iter() {
                 let Str(key) = k else {
                     return Err("KS_ARGUMENT".into());
                 };
-                bytes = bytes
-                    .checked_sub(key.len().saturating_mul(xs.len()))
-                    .ok_or(LIMIT)?;
                 names.push(key.as_str());
             }
             list(xs.iter().map(|row| {
@@ -2363,6 +2342,11 @@ fn pluck(xs: &[Val], selector: &Val) -> ValueResult {
         }
         _ => Err("KS_ARGUMENT".into()),
     }
+}
+
+fn copied(xs: &[Val]) -> Result<Vec<Val>, &'static str> {
+    room::items(xs.len())?;
+    Ok(xs.to_vec())
 }
 
 fn list_method(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
@@ -2449,26 +2433,23 @@ fn list_method(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
             }
             let at = cut(*n, xs.len());
             let slice = if name == "take" { &xs[..at] } else { &xs[at..] };
-            Ok(List(Shared::new(slice.to_vec())))
+            Ok(List(Shared::new(copied(slice)?)))
         }
-        ("slice", _) => Ok(List(Shared::new(
-            xs[slice_bounds(args, xs.len())?].to_vec(),
-        ))),
+        ("slice", _) => Ok(List(Shared::new(copied(
+            &xs[slice_bounds(args, xs.len())?],
+        )?))),
         ("push", _) => list(xs.iter().chain(args).cloned()),
         ("prepend", _) => list(args.iter().chain(xs).cloned()),
         ("reverse", _) => list(xs.iter().rev().cloned()),
         ("remove", [x]) => list(xs.iter().filter(|v| !v.equals(x)).cloned()),
         ("insert", [Int(i), x]) => {
-            if xs.len() == MAX_ITEMS {
-                return Err(LIMIT.into());
-            }
-            let mut copy = xs.to_vec();
+            let mut copy = copied(xs)?;
             copy.insert(cut(*i, xs.len()), x.clone());
             Ok(List(Shared::new(copy)))
         }
         ("removeAt", [Int(i)]) | ("replaceAt", [Int(i), _]) => {
             let at = if *i < 0 { *i + xs.len() as i64 } else { *i };
-            let mut copy = xs.to_vec();
+            let mut copy = copied(xs)?;
             if !(0..xs.len() as i64).contains(&at) {
                 if name == "replaceAt" {
                     return Err("KS_ARGUMENT".into());
@@ -2481,14 +2462,15 @@ fn list_method(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
             Ok(List(Shared::new(copy)))
         }
         ("rotate", [Int(n)]) => {
-            let mut copy = xs.to_vec();
+            let mut copy = copied(xs)?;
             if !xs.is_empty() {
                 copy.rotate_left(n.rem_euclid(xs.len() as i64) as usize);
             }
             Ok(List(Shared::new(copy)))
         }
         ("chunk", [Int(n)]) => {
-            let size = (*n).clamp(1, MAX_ITEMS as i64) as usize;
+            let size = (*n).clamp(1, xs.len().max(1) as i64) as usize;
+            room::items(xs.len())?;
             list(xs.chunks(size).map(|row| List(Shared::new(row.to_vec()))))
         }
         ("window", [Int(n)] | [Int(n), Int(_)]) => {
@@ -2505,11 +2487,9 @@ fn list_method(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
             let size = *n as usize;
             let windows = xs
                 .windows(size)
-                .step_by(step.min(MAX_ITEMS as i64) as usize);
+                .step_by(usize::try_from(step).unwrap_or(usize::MAX));
             // The outer list alone does not bound the cost of overlapping rows.
-            if windows.len() > MAX_ITEMS / size {
-                return Err(LIMIT.into());
-            }
+            room::items(windows.len().saturating_mul(size))?;
             list(windows.map(|w| List(Shared::new(w.to_vec()))))
         }
         ("flatten", _) => list(
@@ -2536,6 +2516,10 @@ fn list_method(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
 }
 
 fn map_method(xs: &BTreeMap<String, Val>, name: &str, args: &[Val]) -> ValueResult {
+    if updates(name, args.len()) {
+        // They change a copy.
+        room::room(xs.len() * room::ENTRY)?;
+    }
     match (name, args) {
         ("isEmpty", _) => Ok(Bool(xs.is_empty())),
         ("keys", _) => list(xs.keys().map(|k| Str(k.as_str().into()))),
@@ -2559,21 +2543,14 @@ fn map_method(xs: &BTreeMap<String, Val>, name: &str, args: &[Val]) -> ValueResu
         }
         ("set", [Str(_), _]) | ("merge", [Map(_)]) => {
             let mut copy = xs.clone();
-            let mut key_bytes = copy.keys().map(String::len).sum::<usize>();
-            let mut set = |key: &str, value: &Val| -> Result<(), String> {
-                if !copy.contains_key(key) {
-                    key_bytes = key_bytes.saturating_add(key.len());
-                    if copy.len() == MAX_ITEMS || key_bytes > MAX_BYTES {
-                        return Err(LIMIT.into());
-                    }
-                }
+            let mut set = |key: &str, value: &Val| {
                 // Replacing a hidden entry keeps it hidden.
                 let value = match copy.get(key) {
                     Some(Hidden(_)) => value.clone().hide(),
                     _ => value.clone(),
                 };
                 copy.insert(key.to_string(), value);
-                Ok(())
+                crate::memory::check()
             };
             match args {
                 [Str(k), v] => set(k, v)?,

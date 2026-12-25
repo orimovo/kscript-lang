@@ -309,6 +309,11 @@ pub fn check_deadline() -> Checked<()> {
     Ok(())
 }
 
+/// Whether this thread answers a request, whose deadline is its own.
+pub fn answering() -> bool {
+    HOST.with_borrow(|host| host.deadline.is_some())
+}
+
 /// The earliest deadline of this thread, for the threads it joins.
 #[cfg(feature = "parallel-exec")]
 pub(crate) fn deadline() -> Option<Instant> {

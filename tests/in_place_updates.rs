@@ -187,14 +187,15 @@ fn typed_lists_check_what_is_added_or_changed() {
 
 #[test]
 fn a_size_that_is_kept_still_stops_at_the_limit() {
+    // Seven thousand times the same text is more than 2 GB to render.
     let big = "let big = 'x'->repeat(300000)\n";
     for (at, change) in [
-        "var xs = []\nfor i in 1..9 { xs = xs->push(big) }",
-        "var xs = []\nfor i in 1..9 { xs = xs->prepend(big) }",
-        "var xs = 0..8\nfor i in 0..8 { xs = xs->replaceAt(i, big) }",
-        "var m = {}\nfor i in 1..9 { m = m->set(\"k{i}\", big) }",
-        "var m = {xs: []}\nfor i in 1..9 { try { m.xs = m.xs->push(big) } catch any => echo 1 }",
-        "var m = {a: []}\nvar xs = [big, big]\nfor i in 1..9 { m.a = xs\nxs = xs->push(1)\nm = m->set(\"k{i}\", xs) }",
+        "var xs = []\nfor i in 1..7200 { xs = xs->push(big) }",
+        "var xs = []\nfor i in 1..7200 { xs = xs->prepend(big) }",
+        "var xs = 0..7200\nfor i in 0..7200 { xs = xs->replaceAt(i, big) }",
+        "var m = {}\nfor i in 1..7200 { m = m->set(\"k{i}\", big) }",
+        "var m = {xs: []}\nfor i in 1..7200 { try { m.xs = m.xs->push(big) } catch any => echo 1 }",
+        "var m = {a: []}\nvar xs = [big, big]\nfor i in 1..7200 { m.a = xs\nxs = xs->push(1)\nm = m->set(\"k{i}\", xs) }",
         "var xs = []\nfor i in 1..80 { xs = [xs]->push(1) }",
         "var xs = []\nfor i in 1..80 { xs = xs->push(xs) }",
         // A hidden entry adds a level to whatever replaces it.

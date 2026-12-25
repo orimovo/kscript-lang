@@ -1191,7 +1191,15 @@ impl MethodScope {
             return Err(LIMIT.into());
         }
         let mut captures = Vec::with_capacity(layout.len() / 2);
-        let mut remaining = 65_536;
+        let held = || {
+            layout
+                .chunks_exact(2)
+                .filter_map(|pair| locals.get(pair[0]))
+        };
+        // Every value within a list or a map takes a byte or more of its text.
+        // What functions within them hold is not part of that.
+        let most = 65_536 + held().map(crate::room::heft).sum::<usize>();
+        let mut remaining = most;
         for pair in layout.chunks_exact(2) {
             let value = locals.get(pair[0]).ok_or("KS_STACK")?;
             check_capture(value, 1, &mut remaining)?;
@@ -1205,7 +1213,7 @@ impl MethodScope {
             signature,
             captures,
         };
-        Ok((callback, 65_536 - remaining))
+        Ok((callback, most - remaining))
     }
 
     // A function value, such as `fn(x) => x + n`, copies its captures now.
@@ -1388,7 +1396,7 @@ mod tests {
 
     #[test]
     fn join_checks_each_operand_before_reporting_aggregate_overflow() {
-        let full = Str("🦀".repeat(MAX_BYTES / 4).into());
+        let full = Str("🦀".repeat(MAX_BYTES / 2).into());
         let mut nested = Null;
         for _ in 0..64 {
             nested = List(Shared::new(vec![nested]));
@@ -1401,7 +1409,7 @@ mod tests {
         // that cannot be produced by the language's list constructor.
         for (item, error) in [
             (nested, "KS_VALUE_LIMIT"),
-            (full.clone(), "KS_VALUE_LIMIT"),
+            (full.clone(), "KS_RESOURCE_LIMIT"),
             (Money("BAD".into(), 1), "KS_CURRENCY"),
         ] {
             let mut stack = vec![Int(7), full.clone(), List(Shared::new(vec![item]))];
