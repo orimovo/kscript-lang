@@ -244,6 +244,8 @@ pub(crate) fn display(result: &Value) {
                 path.replace("{{file}}", "…")
             );
         }
+        #[cfg(feature = "ide")]
+        println!("\nPages to sign up and sign in\n\n  kscript make auth [--api] [--passkeys]");
         return;
     }
     if let Some(files) = result["files"].as_array() {
