@@ -201,7 +201,7 @@ let last = job.current()?.attempt == job.current()?.attempts
 if card == "" { job.giveUp("no card number") }
 ```
 
-`job.current()` has `id`, `attempt`, `attempts` and `queue`, and is null outside a worker. It needs `kscript-services` 0.1.0-rc.33. After `job.giveUp` the job is not tried again: it is in the failed list with your text.
+`job.current()` has `id`, `attempt`, `attempts` and `queue`, and is null outside a worker. It needs `kscript-services` 0.1.0-rc.33, so a test that calls `->handle` of such a job runs with `--service local`. After `job.giveUp` the job is not tried again: it is in the failed list with your text.
 
 ### Run a job without a queue
 
@@ -259,7 +259,7 @@ The library calls the handler here, so the handler has only the library's rights
 | --- | --- |
 | `done` | The handler returned `true` |
 | `retried` | It returned `false`, threw, or the payload was invalid. It waits for `backoff`, or the next of the queue's `waits` |
-| `deadLettered` | The last attempt failed and the queue has a `deadLetter` queue |
+| `deadLettered` | The last attempt failed and the queue has a `deadLetter` queue, or the job gave up or is past `retryFor` |
 | `idle` | Nothing to do |
 
 ```
