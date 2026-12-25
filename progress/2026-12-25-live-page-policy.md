@@ -11,7 +11,7 @@ Decided by the owner on 25 December: a page with a live component gets the wider
 | Rule | Where |
 | --- | --- |
 | Only `kscript/routes` may call `http.respondLive` and `http.respondScript`, else `KS_GRANT`: from a handler, another package, a name or a function value | `Module::opens` in `src/modules.rs`, `check_steering` in `src/compiler.rs` |
-| The component has to be in the page. One that was drawn and left out, or failed, does not count | `reply` in `kscript/component` |
+| The component has to be in the page, known by its seal. One that was drawn and left out, or failed, does not count, and neither does an `id` that looks like one | `reply` in `kscript/component` |
 | Any other page keeps the strict policy, and a page that names its own keeps that | `page` in `kscript/routes` |
 | A page with only `component.links()` holds no component. It needs the line in `kscript.json`, as before | `page` in `kscript/routes` |
 | The source of `kscript/http` is a reviewed adapter. `REVIEWED` has the digest of 0.3.0-rc.12 beside the older ones. That of rc.9 is not there, as it still sent downloads as scripts | `src/modules.rs` |
@@ -34,6 +34,16 @@ Tried in Chromium on a page with `script-src 'self'`, with `kscript/http` 0.3.0-
 | --- | --- |
 | `cargo test --locked --features host --test it -- only_routes_sends` | The rule in the compiler, with stand-ins for the packages |
 | `python3 -B tests/live.py CLI --browser` in kscript-libraries | `policies` asks 23 kinds of answer, `sent` 22 downloads and, in the browser, 66 scripts, `chosen` 24 programs. VM and built program |
+
+## Independent review, 25 December
+
+| Finding | Severity | Done |
+| --- | --- | --- |
+| A page counted as live when it held the text `<section id="live-` and something had drawn the client. With `component.links()` in the layout, or a component that was drawn and left out, `<section id="{slug}">` gave a visitor's `live-x` the wider policy | Medium. It ran only scripts of the site, but the page held no component | The seal of a component drawn for this request has to be in the page. `policies` in `tests/live.py`, seen failing first |
+| No test noticed when notes of one request stayed for the next | Test gap | `policies` also runs with one worker, and asks other pages right after a refused press |
+| Text, JSON, a page with a visitor's words and a worker were not tried as scripts in the browser | Test gap | `sent` in `tests/live_browser.js` |
+
+Tried without result: 14 more forms of the refused call (`KS_GRANT`), such as a listed import, an `export import`, an action, a computed field and a test, the call as a guard or a route handler (`KS_TYPE`), a package that brings or names itself `kscript/routes`, two requests on one connection, and `--public` inside, around or beside `--write` and `--edit`. Each check of the policy was taken out once and a test failed. The two checks for a server error stand behind each other: a test fails when both are out.
 
 ## Deeply nested source on Windows
 
