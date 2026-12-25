@@ -15,14 +15,25 @@ Third train, from the security reading of 25 December. Both rules were decided b
 | A name counts, used or not, a package's included | The compiler cannot tell which route runs |
 | `http.serveFile` counts too | A check of one's own around it has the same hole |
 
-Not covered: a handler that writes the `asset` field of `web.Response` by hand, and `routes.file` below a `--read` folder that lies inside the `--public` folder. Neither names a files route.
+## Second reading
+
+The first version left two ways to guard a file and still send it openly. Both are closed.
+
+| Way | Now |
+| --- | --- |
+| A handler or an `after:` that writes the `asset` of `web.Response`, or `routes.handleFiles` in the program | `routes.send` refuses such an answer with 500 while automatic serving is on. `handleFiles` counts as a files route |
+| `routes.file`, or any read of the program, in a `--read` folder that shares files with `--public` | The host never serves a file below `--read` by itself |
+| A package with a `kscript/http` of its own (by reading) | `serveFile` of any module counts, not only of the one that kscript/routes uses |
+
+⚠️ `kscript serve --read . --public public` sends no file without a route. Give `--read` a folder of its own.
 
 ## Checks
 
 | Check | Where |
 | --- | --- |
 | Group, mounted file, another file, listed name, own `Files`, two routers, own `serveFile`; HEAD, Range and odd paths; built programs | `tests/static_files.py` of kscript-libraries. Failed with `/plan.png` 200 before the change |
+| An answer by hand, and `--read` inside, equal to and around `--public`; VM and built | `check_less` in `tests/static_files.py`. Failed with the earlier library, and with the earlier host |
 | What counts as a name | `tests/app_bootstrap.rs` |
 | No source page in production, with `--locked` or built | `tests/http_answers.py` of kscript-libraries |
 
-Run on macOS (arm64) only, with a `--features host` release build without LTO.
+Run on macOS (arm64) only, with release builds without LTO: the VM, built programs and `--native --release`.

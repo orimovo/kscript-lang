@@ -405,6 +405,7 @@ fn a_policies_file_cannot_borrow_a_routes_files_rights_or_take_guards() {
 fn a_program_that_names_a_files_route_gets_no_automatic_files() {
     let p = Project::new("auto-files");
     p.put("http.kscript", "export fn serveFile(): bool => true\n");
+    p.put("other.kscript", "export fn serveFile(): bool => true\n");
     p.put(
         "lib.kscript",
         &format!(
@@ -412,6 +413,7 @@ fn a_program_that_names_a_files_route_gets_no_automatic_files() {
              export interface Files {{ prefix: string }}\n\
              export fn files(rest: string): Files => {{prefix: rest}}\n\
              export fn sent(): bool => web.serveFile()\n\
+             export fn handleFiles(value: Files): string => value.prefix\n\
              export fn autoFiles(): bool => false\n"
         ),
     );
@@ -429,6 +431,9 @@ fn a_program_that_names_a_files_route_gets_no_automatic_files() {
         "fn shelf(all: list<routes.Files>): int => all.length\n",
         "interface Shelf { held: routes.Files? }\n",
         "import \"./http.kscript\" as web\nfn send(): bool => web.serveFile()\n",
+        "fn send(): string => routes.handleFiles({prefix: \"a\"})\n",
+        // A version of the HTTP library that the routes library does not use.
+        "import \"./other.kscript\" as web\nfn send(): bool => web.serveFile()\n",
     ] {
         assert_eq!(shown(&format!("{import}{named}")), "false", "{named}");
     }

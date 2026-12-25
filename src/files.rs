@@ -176,6 +176,12 @@ fn steady(size: u64) -> Duration {
     STALL + Duration::from_secs(size / MIN_RATE)
 }
 
+/// Whether a name below the --public folder is also below the --read folder.
+pub(crate) fn below(root: &Path, raw: &str, read: &Option<PathBuf>) -> bool {
+    let both = named(raw).zip(read.as_deref());
+    both.is_some_and(|(name, read)| root.join(name).starts_with(read))
+}
+
 /// A file below the --public folder, which `info` has looked at.
 pub(crate) fn public(root: &Path, raw: &str, deadline: Instant) -> Option<fs::File> {
     Some(open(root, &named(raw)?, deadline)?.1)

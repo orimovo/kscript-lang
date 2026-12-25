@@ -546,6 +546,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub fn public(_:&Path,_:&str,_:Instant)->Option<File>{None}
             pub fn chosen(_:&Option<std::path::PathBuf>,_:&str,_:Instant)->Option<File>{None}
             pub fn part(_:File,_:(i64,i64),_:(i64,i64))->Option<Rest>{None}
+            pub fn below(_:&std::path::Path,_:&str,_:&Option<std::path::PathBuf>)->bool{false}
             pub struct Rest;
             impl Rest {
                 pub fn new(_: File, _: ()) -> Self { Rest }

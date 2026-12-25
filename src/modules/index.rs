@@ -185,8 +185,9 @@ pub(super) fn link(graph: &mut [Module]) -> Result<()> {
 /// `kscript/routes` answers a path that no route has with the file of the
 /// `--public` folder, which would pass by the guard of a route that sends it.
 /// So the library's `autoFiles(): bool` stays false unless nothing outside it
-/// and `kscript/http` names its `files` or `Files`, or `serveFile`. A mention
-/// counts, used or not: a program that may send files itself sends them all.
+/// and `kscript/http` names its `files`, `Files` or `handleFiles`, or
+/// `serveFile`. A mention counts, used or not: a program that may send files
+/// itself sends them all.
 #[cfg(feature = "host")]
 pub(super) fn auto_files(graph: &mut [Module]) {
     let has = |m: &Module, name: &str| {
@@ -197,10 +198,9 @@ pub(super) fn auto_files(graph: &mut [Module]) {
     let routes: Vec<usize> = (0..graph.len())
         .filter(|&m| has(&graph[m], "autoFiles") && has(&graph[m], "files"))
         .collect();
-    let http: Vec<usize> = routes
-        .iter()
-        .flat_map(|&r| graph[r].imports.values().copied())
-        .filter(|&m| has(&graph[m], "serveFile"))
+    // A package can bring a version of `kscript/http` of its own.
+    let http: Vec<usize> = (0..graph.len())
+        .filter(|&m| !routes.is_empty() && has(&graph[m], "serveFile"))
         .collect();
     // Each spelling, from every file: the routes of a file that `bootstrap`
     // lists are compiled with its own names, but written into the entry.
@@ -209,7 +209,7 @@ pub(super) fn auto_files(graph: &mut [Module]) {
     for (id, module) in graph.iter().enumerate() {
         for (alias, target) in &module.imports {
             let names: &[&str] = if routes.contains(target) {
-                &["files", "Files"]
+                &["files", "Files", "handleFiles"]
             } else if http.contains(target) {
                 &["serveFile"]
             } else {

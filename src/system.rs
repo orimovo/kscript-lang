@@ -1351,13 +1351,25 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                 None => (&**file, Some(host.assets.as_deref().ok_or(DENIED)?)),
             };
             let near = host.near;
-            public.map_or(Ok(Val::Null), |root| {
-                host.files.info(root, raw, deadline, |why| {
-                    if near {
-                        crate::runtime::report(format_args!("Not served: {raw}. {why}"));
-                    }
-                })
-            })
+            let note = |why: &str| {
+                if near {
+                    crate::runtime::report(format_args!("Not served: {raw}. {why}"));
+                }
+            };
+            let Some(root) = public else {
+                return Ok(Val::Null);
+            };
+            let found = host.files.info(root, raw, deadline, note)?;
+            // The program can read this one itself, and may have a check of its
+            // own before it answers with it. That needs no second address.
+            if raw.len() < file.len()
+                && !matches!(found, Val::Null)
+                && crate::files::below(root, raw, &host.read)
+            {
+                note("It is below the --read folder, so only a route sends it");
+                return Ok(Val::Null);
+            }
+            Ok(found)
         }
         ("hostSendFile", [Val::Str(head), Val::Str(file), Val::Str(sha256)]) => {
             host.listen.ok_or(DENIED)?;

@@ -190,7 +190,7 @@ kscript serve --public public
 
 `public/css/site.css` is now `/css/site.css`, with no route. Write `/css/site.css` in the page.
 
-⚠️ This stops when your program has a files route of its own. If any of its files names `routes.files`, the type `routes.Files` or `http.serveFile`, then only your routes send files. A file behind a guard has no second address.
+⚠️ This stops when your program has a files route of its own. If any of its files names `routes.files`, the type `routes.Files` or `http.serveFile`, then only your routes send files. A file behind a guard has no second address. A file that is also below the `--read` folder never has an address of its own, so give `--read` another folder.
 
 | | |
 | --- | --- |
