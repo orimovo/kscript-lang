@@ -13,9 +13,10 @@ run ends with the ten slowest. CI runs the parts side by side with `--part`:
 the libraries choose themselves (tools/test_list.sh there).
 
 With `--base`, a failure makes the run build that checkout of the compiler and
-run the part again with it. What fails there the same way is not the change's doing
-and does not stop it, so a library that the compiler's main breaks stops no other
-compiler change.
+run the part again with it, on the libraries as they were before the first run.
+What fails there the same way is not the change's doing and does not stop it, so a
+library that the compiler's main breaks stops no other compiler change. A list that
+ends early is never excused: the checks after that did not run.
 
     python3 -B tools/ecosystem.py run --libraries DIR --kscript BIN --output DIR [--part NAME] [--base DIR]
 """
@@ -79,6 +80,15 @@ def result(subject, kind, check, status, code=None, detail=None, seconds=0.0):
             "code": code, "detail": detail, "seconds": round(seconds, 1)}
 
 
+def case_key(case):
+    """A failed case by its file, its name and why it failed."""
+    file = str(case.get("file", ""))
+    # Without the folder of the checkout, which differs between the two runs.
+    found = PACKAGE.search(file) or EXAMPLE.search(file)
+    code = (case.get("diagnostic") or {}).get("code") or first_code(json.dumps(case))
+    return [file[found.start():] if found else file, str(case.get("name")), str(code)]
+
+
 def library_results(stdout, exit_code, check="kscript test libraries"):
     """Fold the JSON from `kscript test libraries` into one result per package and kind."""
     try:
@@ -101,7 +111,7 @@ def library_results(stdout, exit_code, check="kscript test libraries"):
             subject, "package", f"{check}: {label}", FAIL if failed else PASS,
             diagnostic.get("code") or first_code(json.dumps(first)) if first else None,
             first["name"] if first else None)
-        found.append({**row, "cases": sorted(str(c.get("name")) for c in failed)} if failed else row)
+        found.append({**row, "cases": sorted(map(case_key, failed))} if failed else row)
     if exit_code != 0 and not any(r["status"] == FAIL for r in found):
         found.append(result("libraries", "package", check, FAIL, None, f"exit {exit_code}"))
     return found
@@ -232,11 +242,12 @@ def blocking(results):
 
 def same(row, other):
     """Whether two failures are the same one. A group of tests may fail no new case."""
-    if any(row[key] != other[key] for key in ("subject", "check", "code")):
+    # A list's own row says that it ended early, so checks did not run.
+    if row["check"] in (PACKAGES, SERVICES) or any(row[key] != other[key] for key in ("subject", "check")):
         return False
     if "cases" in row:
-        return set(row["cases"]) <= set(other.get("cases", []))
-    return row["detail"] == other["detail"]
+        return {*map(tuple, row["cases"])} <= {*map(tuple, other.get("cases", []))}
+    return (row["code"], row["detail"]) == (other["code"], other["detail"])
 
 
 def excuse(results, before):
@@ -347,11 +358,14 @@ def main(argv=None):
     shutil.rmtree(output, ignore_errors=True)
     (output / "logs").mkdir(parents=True)
     service = args.service and args.service.resolve()
-    results = run_all(libraries, args.kscript.resolve(), output, service, args.part)
-    if args.base and broken(results):
-        print("Trying the same checks without this change", flush=True)
-        (output / "base" / "logs").mkdir(parents=True)
-        excuse(results, run_all(libraries, build(args.base.resolve()), output / "base", service, args.part))
+    with tempfile.TemporaryDirectory() as folder:
+        # Kept from before the first run: what a run leaves behind must not fail the next one.
+        clean = args.base and Path(shutil.copytree(libraries, Path(folder) / "libraries", symlinks=True))
+        results = run_all(libraries, args.kscript.resolve(), output, service, args.part)
+        if args.base and broken(results):
+            print("Trying the same checks without this change", flush=True)
+            (output / "base" / "logs").mkdir(parents=True)
+            excuse(results, run_all(clean.resolve(), build(args.base.resolve()), output / "base", service, args.part))
     meta = {"compiler": git_revision(Path(__file__).resolve().parents[1]), "libraries": git_revision(libraries),
             "platform": platform.system()}
     (output / "ecosystem.json").write_text(

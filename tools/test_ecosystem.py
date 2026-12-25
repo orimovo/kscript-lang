@@ -229,6 +229,25 @@ class Lists(unittest.TestCase):
         code, status, excused, _ = self.without({"new"}, set())
         self.assertEqual((code, status, excused), (1, e.FAIL, False))
 
+    def test_the_run_without_the_change_starts_from_clean_libraries(self):
+        # What the first run leaves behind must not make the second one fail too.
+        cli, base = self.root / "libraries/cli", self.root / "base/cli"
+        base.parent.mkdir()
+        base.write_text(CLI, encoding="utf-8")
+        base.chmod(0o755)
+        self.put(e.SERVICES, 'python3 -B tests/leftover.py\n')
+        self.put("tests/leftover.py", "from pathlib import Path\nimport os, sys\n"
+                                      "found = Path('left').exists()\nPath('left').touch()\n"
+                                      "with Path(os.environ['ECOSYSTEM_OUTPUT'], 'found').open('a') as file: print(found, file=file)\nsys.exit(3)")
+        argv = ["run", "--libraries", str(self.root / "libraries"), "--kscript", str(cli), "--catalog", str(cli),
+                "--output", str(self.root / "output"), "--service", str(self.root / "service"), "--base", str(base.parent)]
+        with mock.patch.object(e, "build", lambda folder: folder / "cli"), \
+                mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin:/usr/local/bin"}, clear=True), \
+                contextlib.redirect_stdout(io.StringIO()):
+            e.main(argv)
+        # Only its repeat, in the same run, sees what it left.
+        self.assertEqual((self.root / "output/base/found").read_text(encoding="utf-8").split()[0], "False")
+
     def test_nothing_is_built_while_every_check_passes(self):
         code, status, _, built = self.without(set(), set())
         self.assertEqual((code, status, built), (0, e.PASS, []))
@@ -249,10 +268,20 @@ class Excuses(unittest.TestCase):
                       {**self.row(), "status": e.PASS}):
             self.assertFalse(self.excused(self.row(), other), other)
 
-    def test_a_case_that_the_change_adds_is_not_excused(self):
-        before = self.row(detail="one", cases=["one", "two"])
-        self.assertTrue(self.excused(self.row(detail="two", cases=["two"]), before))
-        self.assertFalse(self.excused(self.row(detail="one", cases=["one", "three"]), before))
+    def group(self, *cases):
+        found = e.library_results(output(*(case("libraries/kscript-a/a.kscript", name, False, code)
+                                           for name, code in cases)), 1)
+        return found[0]
+
+    def test_each_case_is_excused_by_its_name_and_code(self):
+        before = self.group(("one", "KS_TYPE"), ("two", "KS_FIELD"))
+        self.assertTrue(self.excused(self.group(("two", "KS_FIELD")), before))
+        for cases in ([("one", "KS_TYPE"), ("three", "KS_TYPE")], [("one", "KS_TYPE"), ("two", "KS_TYPE")]):
+            self.assertFalse(self.excused(self.group(*cases), before), cases)
+
+    def test_a_list_that_ends_early_is_never_excused(self):
+        for check in (e.PACKAGES, e.SERVICES):
+            self.assertFalse(self.excused(self.row(check=check), self.row(check=check)), check)
 
     def test_the_report_keeps_the_two_apart(self):
         rows = [{**self.row(), "excused": True}]
