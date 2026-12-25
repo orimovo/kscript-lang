@@ -90,6 +90,7 @@ mod local_service;
 mod lsp;
 mod make;
 mod make_fields;
+mod make_sample;
 mod managed_run;
 mod mapping_paths;
 mod match_coverage;

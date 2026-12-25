@@ -6,6 +6,7 @@ mod edit;
 mod fields;
 mod kinds;
 mod plan;
+mod sample;
 mod templates;
 mod words;
 use crate::json::json;

@@ -180,6 +180,18 @@ pub(super) fn plan(root: &Path, words: &Words) -> Result<Option<Plan>> {
         }
         return Ok(Some(build.plan));
     }
+    if let Some(sample) = words.value("--sample") {
+        if !fields.is_empty() {
+            let help = "The fields come from the sample. Leave them out, or leave out --sample";
+            let text = "Fields and a sample contradict each other";
+            return Err(bad_word("--sample", text, help));
+        }
+        let made = super::sample::written(root, &title, sample)?;
+        build.plan.new.insert(place(kind, &file)?, made.source);
+        build.plan.notes = made.notes;
+        build.plan.sample = Some(made.found);
+        return Ok(Some(build.plan));
+    }
     match kind {
         "model" => build.model(&title, &file, fields)?,
         "enum" => {

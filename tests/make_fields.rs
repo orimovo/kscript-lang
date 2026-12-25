@@ -40,10 +40,10 @@ routes {
 }
 "#;
 
-struct Work(PathBuf);
+pub(crate) struct Work(pub(crate) PathBuf);
 
 impl Work {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!("ks-fields-{}-{id}", std::process::id()));
@@ -70,17 +70,17 @@ impl Work {
         work
     }
 
-    fn put(&self, file: &str, text: &str) {
+    pub(crate) fn put(&self, file: &str, text: &str) {
         let path = self.0.join(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
 
-    fn read(&self, file: &str) -> String {
+    pub(crate) fn read(&self, file: &str) -> String {
         fs::read_to_string(self.0.join(file)).unwrap()
     }
 
-    fn call(&self, args: &[&str]) -> (bool, Value) {
+    pub(crate) fn call(&self, args: &[&str]) -> (bool, Value) {
         let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
             .current_dir(&self.0)
             .env_remove("KSCRIPT_ENV")
@@ -92,14 +92,14 @@ impl Work {
         (out.status.success(), data)
     }
 
-    fn make(&self, args: &[&str]) -> Value {
+    pub(crate) fn make(&self, args: &[&str]) -> Value {
         let (done, data) = self.call(&[&["make"][..], args].concat());
         assert!(done, "{args:?} {data}");
         data["result"].clone()
     }
 
     /// Refuses the command, and leaves every file as it was.
-    fn refuse(&self, args: &[&str]) -> Value {
+    pub(crate) fn refuse(&self, args: &[&str]) -> Value {
         let before = self.files();
         let (done, data) = self.call(&[&["make"][..], args].concat());
         assert!(!done, "{args:?} {data}");
@@ -107,7 +107,7 @@ impl Work {
         data["diagnostics"][0].clone()
     }
 
-    fn files(&self) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+    pub(crate) fn files(&self) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
         fn walk(dir: &Path, found: &mut BTreeMap<PathBuf, Option<Vec<u8>>>) {
             for entry in fs::read_dir(dir).unwrap() {
                 let path = entry.unwrap().path();
@@ -126,7 +126,7 @@ impl Work {
     }
 
     /// The new files compile, and the formatter would not change them.
-    fn check(&self, result: &Value) {
+    pub(crate) fn check(&self, result: &Value) {
         for file in result["files"].as_array().unwrap() {
             let file = file.as_str().unwrap();
             let (done, data) = self.call(&["check", file]);
@@ -275,7 +275,7 @@ fn a_wrong_word_is_named_and_nothing_is_written() {
     let e = work.refuse(&["model"]);
     assert_eq!(e["code"], "KS_MAKE");
     let e = work.refuse(&["type", "Size2", "a:int", "--unknown"]);
-    assert_eq!(e["flags"], serde_json::json!(["--dry-run"]));
+    assert_eq!(e["flags"], serde_json::json!(["--sample", "--dry-run"]));
 }
 
 #[test]

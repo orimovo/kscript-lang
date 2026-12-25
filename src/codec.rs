@@ -377,15 +377,11 @@ fn quote(text: &str, out: &mut String) {
     out.push('"');
 }
 
-fn parse(text: &str) -> Option<Val> {
+pub(crate) fn parse(text: &str) -> Option<Val> {
     if text.len() > MAX_BYTES {
         return None;
     }
-    let mut parser = Parser {
-        text,
-        at: 0,
-        nodes: 0,
-    };
+    let mut parser = Parser::new(text);
     let value = parser.value(0)?;
     parser.space();
     // The runtime's aggregate size cap is fatal later, so apply it here where
@@ -393,24 +389,50 @@ fn parse(text: &str) -> Option<Val> {
     (parser.at == text.len() && value.check_text_limits().is_ok()).then_some(value)
 }
 
-struct Parser<'a> {
+pub(crate) struct Parser<'a> {
     text: &'a str,
     at: usize,
     nodes: usize,
 }
 
-impl Parser<'_> {
+impl<'a> Parser<'a> {
+    pub(crate) fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            at: 0,
+            nodes: 0,
+        }
+    }
+
+    /// How far the text is read.
+    #[cfg(feature = "host")]
+    pub(crate) fn at(&self) -> usize {
+        self.at
+    }
+
+    /// The type of the next value, which is no list and no object.
+    #[cfg(feature = "host")]
+    pub(crate) fn plain(&mut self) -> Option<&'static str> {
+        Some(match self.value(PARSE_DEPTH)? {
+            Val::Null => "null",
+            Val::Bool(_) => "bool",
+            Val::Int(_) => "int",
+            Val::Float(_) => "float",
+            _ => "string",
+        })
+    }
+
     fn peek(&self) -> Option<u8> {
         self.text.as_bytes().get(self.at).copied()
     }
 
-    fn eat(&mut self, byte: u8) -> bool {
+    pub(crate) fn eat(&mut self, byte: u8) -> bool {
         let found = self.peek() == Some(byte);
         self.at += usize::from(found);
         found
     }
 
-    fn space(&mut self) {
+    pub(crate) fn space(&mut self) {
         while matches!(self.peek(), Some(b' ' | b'\t' | b'\r' | b'\n')) {
             self.at += 1;
         }
@@ -517,7 +539,7 @@ impl Parser<'_> {
         }
     }
 
-    fn string(&mut self) -> Option<String> {
+    pub(crate) fn string(&mut self) -> Option<String> {
         if !self.eat(b'"') {
             return None;
         }

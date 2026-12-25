@@ -57,6 +57,8 @@ pub(super) struct Plan {
     /// Text that the user wrote keeps its layout.
     pub written: Vec<String>,
     pub migration: bool,
+    /// What a sample showed, for a program that reads the result.
+    pub sample: Option<Value>,
     pub notes: Vec<String>,
     pub next: Vec<String>,
     /// Only these files are checked, and not the whole project.
@@ -559,6 +561,9 @@ impl Plan {
             "directory":root,"files":files,"changed":changed,"notes":self.notes,
             "next":self.next,"dryRun":dry
         });
+        if let Some(sample) = self.sample {
+            result["sample"] = sample;
+        }
         if dry {
             let texts: BTreeMap<_, _> = self.new.iter().filter(|(f, _)| shown(f)).collect();
             result["preview"] = json!(texts);
