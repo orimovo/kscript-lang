@@ -66,7 +66,7 @@ A change to the language can break every library while all tests here pass. The 
 | A test that fails now and then | It runs once more. If it passes then, the run shows a warning and passes. After three failures nothing is repeated |
 | For which changes | Any that can reach a library: `src/`, the build files and `examples/`. Not documents, tests, tools or the site. The list is in [ci_platforms.py](../tools/ci_platforms.py), and a path it does not know runs them |
 | What it builds | Nothing of the compiler: it takes the CLI of the `package` job. The native service comes from a cache that only main fills, and is built when the libraries have changed it |
-| What it costs | COST |
+| What it costs | Each job may take 15 minutes. The pull request that changes these jobs has their measured times |
 | A branch without a PR | `gh workflow run branch.yml -R orimovo/kscript-libraries -f compiler=BRANCH` |
 | A change that the libraries must follow | Change the libraries first, so that they work with both compilers, then merge here |
 | When the libraries are broken on their own main | The job fails for every language change until they are repaired. The push run of [compatibility.yml](../.github/workflows/compatibility.yml) shows whether main fails too |
