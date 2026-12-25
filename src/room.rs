@@ -162,7 +162,8 @@ pub fn edge(value: &Val) -> Result<(), String> {
 /// How much there is to read in a value, near enough.
 pub fn heft(value: &Val) -> usize {
     match value {
-        Val::Str(text) => text.len(),
+        // Reading it as a `str` checks each byte.
+        Val::Str(text) => text.as_bytes().len(),
         Val::Bytes(bytes) => bytes.len(),
         Val::List(list) => list.measured().0.max(list.len()),
         Val::Map(map) => map.measured().0.max(map.len()),

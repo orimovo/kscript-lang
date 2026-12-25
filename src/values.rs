@@ -2064,9 +2064,9 @@ fn bytes_method(bytes: &[u8], name: &str, args: &[Val]) -> ValueResult {
 fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
     // These copy the text, once to change it and once as the value. The others
     // look at it or ask as they go. A short text needs no question.
-    let folds = args.get(1) == Some(&Bool(true));
-    if s.len() > 1 << 16
-        && (folds
+    let folds = || args.get(1) == Some(&Bool(true));
+    if s.as_bytes().len() > 1 << 16
+        && (folds()
             || !matches!(
                 name,
                 "contains"
