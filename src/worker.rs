@@ -202,7 +202,7 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
     graph[0].start_environment()?;
     let mut compiled = compiler::compile(&graph)?;
     crate::not_in_production()?;
-    words::repeat(&mut compiled.program.rules);
+    crate::repeat(&mut compiled.program.rules);
     compiled.program.arm_reads();
     compiled.program.lend();
     let (mut options, mut given) = words::split(args.clone()).map_err(misfit)?;

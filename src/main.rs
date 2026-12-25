@@ -852,7 +852,7 @@ fn fast_build(
         let mut compiled = compiler::compile(modules).map_err(all)?;
         #[cfg(all(feature = "host", feature = "ide"))]
         if worker::made(modules) {
-            words::repeat(&mut compiled.program.rules);
+            repeat(&mut compiled.program.rules);
         }
         compiled.trace(&modules[0].path, true);
         let mut program = compiled.program;
@@ -1267,7 +1267,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
                 {
                     let mut compiled = compiler::compile(&loaded).map_err(all)?;
                     if made {
-                        words::repeat(&mut compiled.program.rules);
+                        repeat(&mut compiled.program.rules);
                     }
                     #[cfg(feature = "host")]
                     compiled.program.arm_reads();
@@ -1787,6 +1787,19 @@ fn report(first: Value) -> Value {
         report["fixed"] = fixed;
     }
     report
+}
+
+/// Makes a program one that is run again. Its parameters get the names that a
+/// person types, which in the source could be those of an import. Only a build
+/// does this: a native program has its rules as data and cannot.
+#[allow(dead_code)]
+fn repeat(rules: &mut [refinement::Rule]) {
+    for rule in rules.iter_mut().filter(|rule| rule.base == words::MAIN) {
+        rule.name = words::TURNS.into();
+        let kinds = std::mem::take(&mut rule.fields).into_values();
+        rule.fields = kinds.map(|kind| ("log".into(), kind)).collect();
+        rule.text = ["command", "queue", "log"].map(Into::into).to_vec();
+    }
 }
 
 fn main() -> ExitCode {
