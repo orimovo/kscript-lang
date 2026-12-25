@@ -27,6 +27,15 @@ Rows 05-002, 05-021, 05-065, 10-083, 10-086 and 15-195 of the [parity plan](../p
 - Changed for every program that gets input, `kscript deploy` too: a program that stops reading early is no `KS_IO` any more. Its exit code decides.
 - Tests: `src/process/tests.rs`, `tests/process_timeout.rs`, `tests/process_run.py` in kscript-libraries.
 
+## Folders of the application (10-083)
+
+- `io.app(kind)` in `kscript/io` 0.5.0 and the flag `--app-data`: the folders that the system keeps for one application. `src/app_folders.rs` finds, makes and claims them.
+- One host call, `hostApp`. It gives the folder to the same operations as `--read` and `--edit` have, as an argument. The granted folders are not touched, so nothing has to be put back after an error.
+- The compiler writes the name in: `app_name` in `src/modules.rs`. A right that no manifest can give keeps packages out: `RIGHTS` in `src/compiler/scoped.rs`.
+- `kscript test --app-data` has a private folder for each test file: `src/test_data.rs`.
+- `app-data` is an option of KScript now, so no parameter of `main` can have the name `appData`.
+- Tests: `src/app_folders/tests.rs`, `tests/app_folders.py` in kscript-libraries.
+
 ## A file that is not there (10-086, 10-088)
 
 Worked already with `io.readTextOrNull`, `io.exists` and `io.appendText`. New is the test of a first start and of a log that grows, in `tests/io_files.py` of kscript-libraries.

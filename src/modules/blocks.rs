@@ -90,6 +90,12 @@ impl Graph<'_> {
                     continue;
                 };
                 let what = what.to_owned();
+                // Nothing on its line lets one from GitHub look through the
+                // project.
+                if self.published(&package) {
+                    let path = &self.modules[id].path;
+                    return Err(at_span(super::publisher::refused(), path, Some(span)));
+                }
                 // What a library's own blocks are is for its command. No other
                 // program carries them for it.
                 let own = package.name.as_deref() == Some(what.as_str());

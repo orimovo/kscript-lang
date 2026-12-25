@@ -5,6 +5,8 @@
 #[cfg(feature = "host")]
 mod ahead;
 #[cfg(feature = "host")]
+mod app_folders;
+#[cfg(feature = "host")]
 mod asking;
 mod assign;
 #[cfg(feature = "host")]

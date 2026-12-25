@@ -3,12 +3,10 @@
 // owns types and caching. This module only confines a name, hashes a static
 // file and streams either, cutting the reply short if the file is rewritten
 // before the last frame.
-// As with other grants the tree must be trusted: a directory swapped during a
-// request cannot be prevented with path checks.
 use crate::{
     gc::Shared,
     sha256,
-    system::{changed, existing, metadata, resolve},
+    system::{Found, changed, opened},
     values::Val,
 };
 use std::{
@@ -85,24 +83,11 @@ pub(crate) fn stamp(meta: &fs::Metadata) -> Stamp {
     (meta.len(), meta.modified().ok(), dev, ino, ctime, nanos)
 }
 
-// Open once and check the handle, so the final component cannot be swapped
-// for a link between the check and the read.
-fn open(root: &Path, name: &str, deadline: Instant) -> Option<(PathBuf, fs::File, fs::Metadata)> {
-    let path = resolve(&Some(root.to_path_buf()), name, deadline).ok()?;
-    let before = metadata(&path).ok()?;
-    if !before.is_file() {
-        return None;
-    }
-    let file = fs::File::open(&path).ok()?;
-    let meta = file.metadata().ok()?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if meta.nlink() != 1 || meta.dev() != before.dev() || meta.ino() != before.ino() {
-            return None;
-        }
-    }
-    meta.is_file().then_some((path, file, meta))
+// The file and what is known of it from its handle, for the names that a visitor
+// may ask for.
+fn asset(root: &Path, name: &str, deadline: Instant) -> Option<(PathBuf, fs::File, Found)> {
+    let (file, found) = opened(&Some(root.to_path_buf()), name, deadline).ok()?;
+    Some((root.join(name), file, found))
 }
 
 impl Files {
@@ -123,7 +108,7 @@ impl Files {
         let Some(name) = named(raw) else {
             return refused("A name with a dot in front, or that some systems cannot hold");
         };
-        let Some((path, mut file, meta)) = open(root, &name, deadline) else {
+        let Some((path, mut file, meta)) = asset(root, &name, deadline) else {
             let there = root.join(&name).symlink_metadata();
             return match there.is_ok_and(|meta| !meta.is_dir()) {
                 true => refused("A link, or a file with a second name"),
@@ -161,7 +146,7 @@ impl Files {
         sha256: &str,
         deadline: Instant,
     ) -> Option<(fs::File, Stamp)> {
-        let (path, file, meta) = open(root, &named(name)?, deadline)?;
+        let (path, file, meta) = asset(root, &named(name)?, deadline)?;
         let (old, hash) = self.0.get(&path)?;
         (*old == stamp(&meta) && hash == sha256).then_some((file, *old))
     }
@@ -184,13 +169,12 @@ pub(crate) fn below(root: &Path, raw: &str, read: &Option<PathBuf>) -> bool {
 
 /// A file below the --public folder, which `info` has looked at.
 pub(crate) fn public(root: &Path, raw: &str, deadline: Instant) -> Option<fs::File> {
-    Some(open(root, &named(raw)?, deadline)?.1)
+    Some(asset(root, &named(raw)?, deadline)?.1)
 }
 
 /// A file below the --read folder.
 pub(crate) fn chosen(root: &Option<PathBuf>, name: &str, deadline: Instant) -> Option<fs::File> {
-    let (path, meta) = existing(root, name, deadline).ok()?;
-    crate::system::open(&path, fs::OpenOptions::new().read(true), &meta).ok()
+    Some(opened(root, name, deadline).ok()?.0)
 }
 
 /// `length` bytes of a file, unless it is no longer of this size and age.
@@ -257,8 +241,13 @@ impl Rest {
         buffer.resize(want, 0);
         self.file.read_exact(buffer).map_err(|_| "KS_IO")?;
         self.left -= want as u64;
-        if self.left == 0 && stamp(&self.file.metadata().map_err(|_| "KS_IO")?) != self.seen {
-            return Err("KS_IO");
+        if self.left == 0 {
+            // Not the time of its last change of any kind: a file that another
+            // one replaced meanwhile has a new one and is still whole.
+            let now = stamp(&self.file.metadata().map_err(|_| "KS_IO")?);
+            if (now.0, now.1) != (self.seen.0, self.seen.1) {
+                return Err("KS_IO");
+            }
         }
         Ok(true)
     }

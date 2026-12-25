@@ -7,7 +7,10 @@ that they gain runs here too. On its own each list stops at the first failure. H
 one run names each broken package or example with the failing check and the first
 diagnostic code. It never installs packages, fetches code or widens any grant.
 
-    python3 -B tools/ecosystem.py run --libraries DIR --kscript BIN --output DIR
+Each check is named when it starts, and again with its time when it ends. With
+`--part` a run does only its own checks, so that CI can run the parts side by side.
+
+    python3 -B tools/ecosystem.py run --libraries DIR --kscript BIN --output DIR [--part NAME]
 """
 import argparse
 import json
@@ -16,6 +19,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -23,7 +27,17 @@ import time
 
 PASS, FAIL, SKIP = "pass", "fail", "skip"
 TIMEOUT, MISSING, UNSTABLE = "timeout", "missing", "passed when it was repeated"
-SECONDS = 600
+# A stopgap: tests/worker_deaths.py alone takes 540 to 630 seconds. Back to 600
+# when the libraries have made it shorter.
+SECONDS = 900
+# The long checks of the services list. `--part rest` runs what no other part
+# names, so that a new check is never left out.
+PARTS = {
+    "deaths": ("tests/worker_deaths.py",),
+    "queues": ("tests/queue_insight.py", "tests/queue_ops.py", "tests/schedule.py",
+               "tests/shared_state.py", "tests/worker_command.py", "tests/workers.py"),
+}
+REST = "rest"
 # Some library tests race with programs that they kill. So a failed check runs once
 # more, but only until this many have failed: a change that breaks much is not unstable.
 REPEATS = 3
@@ -62,6 +76,11 @@ def result(subject, kind, check, status, code=None, detail=None, seconds=0.0):
             "code": code, "detail": detail, "seconds": round(seconds, 1)}
 
 
+def part_of(args):
+    """The part that runs a check. Its script can come after that of a program that starts it."""
+    return next((name for name, scripts in PARTS.items() if set(scripts) & set(args)), REST)
+
+
 def library_results(stdout, exit_code, check="kscript test libraries"):
     """Fold the JSON from `kscript test libraries` into one result per package and kind."""
     try:
@@ -89,52 +108,101 @@ def library_results(stdout, exit_code, check="kscript test libraries"):
     return found
 
 
+def stop(running):
+    """End a check and all that it started, so that none of it runs beside the next one."""
+    if hasattr(os, "killpg"):
+        os.killpg(running.pid, signal.SIGKILL)
+    else:
+        running.kill()
+
+
 def check(args, output, seconds=SECONDS):
     """What `python3 ARGS` does in a list. A failed check is kept and does not end the list."""
     if args[:1] != ["-B"] or not args[1:2] or not args[1].endswith(".py"):
         return subprocess.run([sys.executable, *args]).returncode
     path = args[1]
+    part = os.environ.get("ECOSYSTEM_PART")
+    # What the list builds with its own tools, every part needs.
+    if part and not path.startswith("tools/") and part_of(args) != part:
+        return 0
     # Without the paths that differ from one machine to the next.
     name = " ".join([path, *(a for a in args[2:] if not os.path.isabs(a))])
     log = output / "logs" / (re.sub(r"[^\w.-]+", "_", name) + ".log")
     kept = output / "results.jsonl"
     earlier = [json.loads(line) for line in kept.read_text(encoding="utf-8").splitlines()] if kept.exists() else []
+    def say(*words):
+        with open(output / "progress.txt", "a", encoding="utf-8") as progress:
+            print(*words, sep="  ", file=progress)
+
+    say("start", name)
     started = time.monotonic()
     # A file and not a pipe: a program that a check leaves behind holds a pipe open.
     with open(log, "wb") as file:
         def once():
-            try:
-                code = subprocess.run([sys.executable, *args], stdout=file, stderr=file, timeout=seconds).returncode
-                return f"exit {code}" if code else None
-            except subprocess.TimeoutExpired:
-                return TIMEOUT
+            # A group of its own: a test is often a program of the one started here.
+            with subprocess.Popen([sys.executable, *args], stdout=file, stderr=file, start_new_session=True) as running:
+                try:
+                    code = running.wait(timeout=seconds)
+                    return f"exit {code}" if code else None
+                except BaseException as stopped:
+                    stop(running)
+                    if isinstance(stopped, subprocess.TimeoutExpired):
+                        return TIMEOUT
+                    raise
         status, detail = PASS, once()
-        if detail and (detail == TIMEOUT or len(broken(earlier)) >= REPEATS or once()):
-            status = FAIL
+        if detail:
+            if detail == TIMEOUT or len(broken(earlier)) >= REPEATS:
+                status = FAIL
+            else:
+                say("again", f"{time.monotonic() - started:.0f} s", name)
+                status = FAIL if once() else PASS
     found = first_code(log.read_text(encoding="utf-8", errors="replace")) if detail else None
     if status == PASS and detail:
         detail = UNSTABLE
     row = result(*describe(path), name, status, found, detail, time.monotonic() - started)
     with open(kept, "a", encoding="utf-8") as file:
         file.write(json.dumps({**row, "log": log.name}) + "\n")
+    say(row["status"], f"{row['seconds']:.0f} s", name)
     return 0
 
 
-def run_list(path, args, libraries, output):
+def follow(process, progress):
+    """Print what the checks say as they say it, until the list ends."""
+    with open(progress, encoding="utf-8") as heard:
+        while True:
+            try:
+                process.wait(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                pass
+            while line := heard.readline():
+                print(line, end="", flush=True)
+            if process.returncode is not None:
+                return process.returncode
+
+
+def run_list(path, args, libraries, output, part=None):
     """Every result of one of the libraries' lists."""
     kept, log = output / "results.jsonl", output / "logs" / (path.replace("/", "_") + ".log")
     kept.unlink(missing_ok=True)
+    progress = output / "progress.txt"
+    progress.write_text("", encoding="utf-8")
     printed = log.with_suffix(".json")
+    print(f"start  {path}", flush=True)
+    started = time.monotonic()
     with tempfile.TemporaryDirectory() as folder, open(printed, "wb") as out, open(log, "wb") as errors:
         shell = Path(folder) / "shell.sh"
         shell.write_text(SHELL, encoding="utf-8", newline="\n")
         system = {"Darwin": "macOS"}.get(platform.system(), platform.system())
         env = {"RUNNER_OS": system, **os.environ, "PYTHONUTF8": "1", "BASH_ENV": shell.as_posix(),
                "ECOSYSTEM_PYTHON": sys.executable, "ECOSYSTEM_TOOL": str(Path(__file__).resolve()),
-               "ECOSYSTEM_OUTPUT": str(output)}
+               "ECOSYSTEM_OUTPUT": str(output), "ECOSYSTEM_PART": part or "",
+               # The log of a check that is stopped has what it had printed.
+               "PYTHONUNBUFFERED": "1"}
         # On Windows a bare `bash` is the one of WSL, whatever PATH says.
-        code = subprocess.run([shutil.which("bash") or "bash", path, *args], cwd=libraries, env=env,
-                              stdin=subprocess.DEVNULL, stdout=out, stderr=errors).returncode
+        process = subprocess.Popen([shutil.which("bash") or "bash", path, *args], cwd=libraries, env=env,
+                                   stdin=subprocess.DEVNULL, stdout=out, stderr=errors)
+        code = follow(process, progress)
+    print(f"ended  {time.monotonic() - started:.0f} s  {path}", flush=True)
     printed, said = (file.read_text(encoding="utf-8", errors="replace") for file in (printed, log))
     rows = [json.loads(line) for line in kept.read_text(encoding="utf-8").splitlines()] if kept.exists() else []
     # Only the last command of the packages list, `kscript test libraries`, prints this.
@@ -146,11 +214,13 @@ def run_list(path, args, libraries, output):
     return rows
 
 
-def run_all(libraries, kscript, output, service=None):
-    # The packages list adds the .exe itself.
-    results = run_list(PACKAGES, [str(kscript).removesuffix(".exe")], libraries, output)
+def run_all(libraries, kscript, output, service=None, part=None):
+    results = []
+    # The packages list adds the .exe itself. It is short, and one part has all of it.
+    if part in (None, REST):
+        results = run_list(PACKAGES, [str(kscript).removesuffix(".exe")], libraries, output)
     if service:
-        return results + run_list(SERVICES, [str(kscript), str(service)], libraries, output)
+        return results + run_list(SERVICES, [str(kscript), str(service)], libraries, output, part)
     return [*results, result(SERVICES, "test", SERVICES, SKIP, detail=MISSING)]
 
 
@@ -222,15 +292,18 @@ def main(argv=None):
     run.add_argument("--output", type=Path, required=True)
     run.add_argument("--catalog", type=Path, default=os.environ.get("KSCRIPT_CATALOG"))
     run.add_argument("--service", type=Path, help="The native service. Without it the service checks are left out")
+    run.add_argument("--part", choices=[REST, *PARTS], help="Run only the checks of this part. Without it, all")
     args = parser.parse_args(argv)
 
+    if args.part not in (None, REST) and not args.service:
+        parser.error(f"--part {args.part} needs --service")
     if not args.catalog:
         parser.error("--catalog or KSCRIPT_CATALOG is needed")
     os.environ["KSCRIPT_CATALOG"] = str(args.catalog.resolve())
     libraries, output = args.libraries.resolve(), args.output.resolve()
     shutil.rmtree(output, ignore_errors=True)
     (output / "logs").mkdir(parents=True)
-    results = run_all(libraries, args.kscript.resolve(), output, args.service and args.service.resolve())
+    results = run_all(libraries, args.kscript.resolve(), output, args.service and args.service.resolve(), args.part)
     meta = {"compiler": git_revision(Path(__file__).resolve().parents[1]), "libraries": git_revision(libraries),
             "platform": platform.system()}
     (output / "ecosystem.json").write_text(

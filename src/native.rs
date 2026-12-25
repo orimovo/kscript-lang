@@ -589,7 +589,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             }"#
         };
         writeln!(source, "mod bodies {{\n{bodies}\n}}").unwrap();
-        let disk = if DISK.iter().any(|name| uses(name)) {
+        let disk = if uses("hostApp") || DISK.iter().any(|name| uses(name)) {
             runtime_source(include_str!("disk.rs"))
         } else {
             r#"pub fn call(_:&str,_:&[crate::values::Val],_:&crate::system::Folders,_:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_TYPE")}
@@ -604,7 +604,13 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub fn holds(_:&str,_:&str,_:u64,_:i64)->bool{false}"#
         };
         writeln!(source, "mod seal {{\n{seal}\n}}").unwrap();
-        let lines = if uses("hostReadLines") {
+        let apps = if uses("hostApp") {
+            runtime_source(include_str!("app_folders.rs"))
+        } else {
+            r#"pub fn folder(_:&str,_:&str,_:Option<&std::path::Path>)->Result<std::path::PathBuf,&'static str>{Err("KS_GRANT")}"#
+        };
+        writeln!(source, "mod app_folders {{\n{apps}\n}}").unwrap();
+        let lines = if uses("hostApp") || uses("hostReadLines") {
             runtime_source(include_str!("lines.rs"))
         } else {
             r#"pub fn call(_:&Option<std::path::PathBuf>,_:&[crate::values::Val],_:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#

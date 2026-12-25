@@ -38,6 +38,8 @@ The first version left two ways to guard a file and still send it openly. Both a
 
 Run on macOS (arm64) only, with release builds without LTO: the VM, built programs and `--native --release`.
 
-## Joined with main (#362, #366)
+## Joined with main (#362, #366, #374)
 
 The job "libraries / ecosystem" tests the main branch of kscript-libraries. That needs the block rule of #362 since kscript-libraries#173, so the train failed there with `KS_FOLDER` until it had main too.
+
+#374 also gives each Windows binary 8 MiB of stack. Without it `shell::odd_input_is_an_error_and_no_end` overflowed on Windows.

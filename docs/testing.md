@@ -215,6 +215,7 @@ kscript test --service /absolute/kscript-services --temp-data
 | `--read-env NAME` | One variable. Repeat it for more |
 | `--service FILE` | The [service program](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md), with the configuration beside it. What a test stores stays there |
 | `--temp-data` | Fresh data for each test file instead, with `--service` |
+| `--app-data` | The [folders of the program](storage.md#folders-of-your-own-program), empty for each test file and deleted afterwards. Never your own |
 | `--service local` | The [service of the installed release](queues.md#the-local-queue), with fresh data for each test file |
 | `--jobs now` | Runs a [job where it is dispatched](queues.md#run-a-job-without-a-queue), without a service. A `job.fake()` in a test still only records |
 

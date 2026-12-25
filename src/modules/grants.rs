@@ -118,7 +118,8 @@ impl Grants {
     /// The rights a host operation needs, all of them.
     fn rights(primitive: &str) -> &'static [&'static str] {
         match primitive {
-            "hostRead" | "hostReadBytes" | "hostReadLines" | "hostStat" | "hostList" => &["read"],
+            "hostRead" | "hostReadBytes" | "hostReadLines" | "hostReadOrNull" | "hostStat"
+            | "hostList" => &["read"],
             "hostWrite" | "hostCreateFolder" => &["write"],
             // What it creates is a copy of what it reads.
             "hostCopy" => &["read", "write"],

@@ -137,3 +137,32 @@ fn a_file_rewritten_after_its_check_is_cut_short() {
     assert_eq!(Rest::new(file, seen).next(&mut chunk), Err("KS_IO"));
     fs::remove_dir_all(&root).unwrap();
 }
+
+/// A new version of a file takes its place while a visitor still gets the old.
+#[test]
+fn a_file_replaced_while_it_is_sent_arrives_whole() {
+    let root = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("ks-files-replaced-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("a.txt"), "first").unwrap();
+    let deadline = Instant::now() + STALL;
+    let mut files = Files::default();
+    let Ok(Val::Map(info)) = files.info(&root, "a.txt", deadline, |_| {}) else {
+        panic!("a plain file is described");
+    };
+    let Val::Str(hash) = &info["sha256"] else {
+        panic!("the hash is text");
+    };
+    let (file, seen) = files.unchanged(&root, "a.txt", hash, deadline).unwrap();
+    fs::write(root.join("next"), "second").unwrap();
+    fs::rename(root.join("next"), root.join("a.txt")).unwrap();
+    let mut rest = Rest::new(file, seen);
+    let mut chunk = Vec::new();
+    assert_eq!(rest.next(&mut chunk), Ok(true));
+    assert_eq!(chunk, b"first");
+    assert!(files.unchanged(&root, "a.txt", hash, deadline).is_none());
+    fs::remove_dir_all(&root).unwrap();
+}

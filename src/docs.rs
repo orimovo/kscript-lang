@@ -270,8 +270,8 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                 #[cfg(feature = "host")]
                 Op::Host(k) => {
                     found.insert(match &*program.strings[*k] {
-                        "hostRead" | "hostReadBytes" | "hostReadLines" | "hostStat"
-                        | "hostList" => "read",
+                        "hostRead" | "hostReadBytes" | "hostReadLines" | "hostReadOrNull"
+                        | "hostStat" | "hostList" => "read",
                         "hostWrite" | "hostCreateFolder" => "write",
                         "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => "edit",
                         "hostAsk" | "hostAskHidden" | "hostOwn" | "hostOwnWait" => "ask",
@@ -281,6 +281,7 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                         "hostClock" => "clock",
                         "hostEnv" => "env",
                         s if s.starts_with("hostSetting") => "settings",
+                        "hostApp" => "app-data",
                         _ => "listen",
                     });
                 }
@@ -1006,6 +1007,8 @@ mod tests {
             ("hostStat", &["read"]),
             ("hostList", &["read"]),
             ("hostReadLines", &["read"]),
+            ("hostReadOrNull", &["read"]),
+            ("hostApp", &["app-data"]),
             ("hostCreateFolder", &["write"]),
             ("hostCopy", &["read", "write"]),
             ("hostReplace", &["edit"]),
@@ -1041,9 +1044,9 @@ mod tests {
             // A window whose handler lacks one says so, and so does `build --app`.
             let options = crate::programs::options(name);
             for right in grant.iter().filter(|g| !["ask", "listen"].contains(g)) {
-                let flag = format!("--{right} ");
+                let flag = format!("--{right}");
                 assert!(
-                    options.iter().any(|o| o.starts_with(&flag)),
+                    options.iter().any(|o| o.split(' ').next() == Some(&flag)),
                     "{name} {right}"
                 );
             }

@@ -306,10 +306,11 @@ fn listed(new: &mut [Stmt], kept: &[Stmt]) {
 /// The report of a run that failed. A missing right names its flag.
 fn refused(line: &lines::Line, fault: Fault) -> Value {
     let program = &line.compiled.program;
-    let options = match program.bodies[fault.body].ops.get(fault.pc) {
-        Some(Op::Host(name)) => crate::programs::options(&program.strings[*name]),
-        _ => &[],
+    let mut options = match program.bodies[fault.body].ops.get(fault.pc) {
+        Some(Op::Host(name)) => crate::programs::options(&program.strings[*name]).to_vec(),
+        _ => vec![],
     };
+    options.retain(|option| OPTIONS.contains(&option.split(' ').next().unwrap_or(option)));
     let mut error = line.compiled.report(fault);
     if matches!(error["code"].as_str(), Some("KS_GRANT" | "KS_EDIT")) {
         let mut start = "with the right that it needs".to_owned();
