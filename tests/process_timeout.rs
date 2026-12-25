@@ -105,6 +105,21 @@ fn a_program_has_its_own_time_limit() {
     }
 }
 
+/// A package that may run a program gets none of the variables, folders and
+/// input that `kscript/process` gives for the application.
+#[test]
+fn a_package_does_not_say_how_a_program_runs() {
+    let p = Project::new("how");
+    p.write(
+        "runner/index.kscript",
+        "export fn code(): map => hostProcess([], 5s, {keep: [\"PATH\"]})",
+    );
+    p.write("main.kscript", "import \"acme/runner\" as r\necho r.code()");
+    let (status, data) = p.cli(&["lock", "main.kscript"]);
+    assert_eq!(status, Some(3), "{data}");
+    assert_eq!(data["diagnostics"][0]["code"], "KS_ARGUMENT", "{data}");
+}
+
 #[test]
 fn a_run_deadline_still_bounds_the_program() {
     let p = Project::new("deadline");
