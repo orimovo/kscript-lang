@@ -5,7 +5,7 @@ use crate::{Result, catalogue::Catalogue, compiler, modules};
 use serde_json::Value;
 use std::{borrow::Cow, fs, io::Write, path::Path};
 
-type Files<'a> = Vec<(String, Cow<'a, str>)>;
+pub(crate) type Files<'a> = Vec<(String, Cow<'a, str>)>;
 
 macro_rules! template {
     ($name:literal, $file:literal) => {
@@ -30,133 +30,23 @@ pub(crate) fn create(kind: &str, root: &Path, dry: bool) -> Result<Value> {
     if kind == "web" {
         return crate::web_starter::create(root);
     }
+    if kind != "app" {
+        return Err(crate::usage());
+    }
     let mut manifest: Value =
         serde_json::from_str(include_str!("../examples/starter/kscript.json")).unwrap();
     let entry = "main.kscript";
-    let mut files = Files::new();
-    let catalogue;
-    match kind {
-        "app" => files.extend([
-            template!("main.kscript", "app/main.kscript"),
-            template!("models/user.kscript", "app/user.kscript"),
-            template!("user.test.kscript", "app/checks.test.kscript"),
-            template!("README.md", "app/README.md"),
-        ]),
-        "api" | "fullstack" => {
-            catalogue = Catalogue::load()?;
-            let mut packages = vec!["http", "router", "query"];
-            // Earlier catalogues only include the table-based router.
-            let blocks = catalogue.file("kscript-routes/kscript.json").is_ok();
-            files.extend([
-                template!("models/invoice.kscript", "api/invoice.kscript"),
-                template!("controllers/invoices.kscript", "api/invoices.kscript"),
-            ]);
-            if kind == "fullstack" {
-                packages.push("html");
-                files.push(template!(
-                    "_components/invoice.kscript",
-                    "fullstack/invoice.kscript"
-                ));
-            }
-            let mut readme = if kind == "api" {
-                include_str!("starters/api/README.md").to_owned()
-            } else {
-                include_str!("starters/fullstack/README.md").to_owned()
-            };
-            if blocks {
-                packages.extend(["web", "middleware", "routes"]);
-                if catalogue.file("kscript-policy/kscript.json").is_ok() {
-                    packages.push("policy");
-                }
-                // Routes imports json from its 0.4 line on; earlier catalogues have none.
-                if catalogue.file("kscript-json/kscript.json").is_ok() {
-                    packages.push("json");
-                }
-                let web = if kind == "fullstack" {
-                    "    routes(\"routes/web.kscript\")\n"
-                } else {
-                    ""
-                };
-                files.extend([
-                    (
-                        "main.kscript".into(),
-                        include_str!("starters/api/app.kscript")
-                            .replace("{{web}}", web)
-                            .into(),
-                    ),
-                    template!("routes/site.kscript", "api/blocks_site.kscript"),
-                    template!("routes/api.kscript", "api/blocks_api.kscript"),
-                ]);
-                if kind == "fullstack" {
-                    files.extend([
-                        template!("routes/web.kscript", "fullstack/blocks_web.kscript"),
-                        template!("web.test.kscript", "fullstack/blocks.test.kscript"),
-                    ]);
-                }
-                files.push(template!("invoice.test.kscript", "api/blocks.test.kscript"));
-                readme.push_str(include_str!("starters/api/blocks.md"));
-            } else {
-                files.extend([
-                    template!("routes/api.kscript", "api/api.kscript"),
-                    template!("invoice.test.kscript", "api/checks.test.kscript"),
-                ]);
-                if kind == "fullstack" {
-                    files.extend([
-                        template!("routes/web.kscript", "fullstack/web.kscript"),
-                        template!("web.test.kscript", "fullstack/checks.test.kscript"),
-                    ]);
-                }
-                if kind == "api" {
-                    files.push(template!("main.kscript", "api/main.kscript"));
-                } else {
-                    files.push(template!("main.kscript", "fullstack/main.kscript"));
-                }
-            }
-            files.push(("README.md".into(), readme.into()));
-            for name in packages {
-                let path = format!("libraries/kscript-{name}");
-                library(&catalogue, name, &path, &mut files)?;
-                manifest["dependencies"][format!("kscript/{name}")] = json!({"path":path});
-            }
-            if blocks {
-                manifest["dependencies"]["kscript/routes"]["listen"] = json!(true);
-            }
-            if !files
-                .iter()
-                .any(|(path, _)| path == "libraries/kscript-http/src/status.kscript")
-            {
-                legacy_statuses(&mut files);
-            }
-        }
-        _ => return Err(crate::usage()),
-    }
+    let mut files = Files::from([
+        template!("main.kscript", "app/main.kscript"),
+        template!("models/user.kscript", "app/user.kscript"),
+        template!("user.test.kscript", "app/checks.test.kscript"),
+        template!("README.md", "app/README.md"),
+    ]);
     manifest["main"] = json!(entry);
     files.extend(assistant(&manifest));
     let manifest = serde_json::to_string_pretty(&manifest).unwrap() + "\n";
     files.push(("kscript.json".into(), manifest.into()));
     write(root, files, entry)
-}
-
-// Only adapt our own application templates. Leave installed package bytes
-// intact so their reviewed hashes and the resulting lock still match.
-fn legacy_statuses(files: &mut Files<'_>) {
-    for (path, template) in files.iter_mut() {
-        if !path.starts_with("routes/") && !path.ends_with(".test.kscript") {
-            continue;
-        }
-        let base = if path.starts_with("routes/") {
-            ".."
-        } else {
-            "."
-        };
-        let mut text =
-            format!("import \"{base}/constants/status.kscript\" as statusCodes\n{template}");
-        for name in ["ok", "notFound", "methodNotAllowed", "unprocessableContent"] {
-            text = text.replace(&format!("http.{name}"), &format!("statusCodes.{name}"));
-        }
-        *template = text.into();
-    }
-    files.push(template!("constants/status.kscript", "api/status.kscript"));
 }
 
 // Package names and destinations are fixed by the starter. Only the
@@ -195,9 +85,46 @@ pub(crate) fn occupied() -> Value {
     crate::diagnostic("KS_CREATE", "Use a fresh application directory.")
 }
 
+/// Whether a project can go here: nothing is there, or an empty folder.
+pub(crate) fn free(root: &Path) -> bool {
+    match root.symlink_metadata() {
+        Ok(_) => {
+            modules::regular(root).is_ok_and(|meta| meta.is_dir())
+                && fs::read_dir(root).is_ok_and(|mut files| files.next().is_none())
+        }
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
 pub(crate) fn write(root: &Path, files: Files<'_>, entry: &str) -> Result<Value> {
+    place(root, files, || {
+        let graph = modules::load(&root.join(entry), false)?;
+        compiler::compile(&graph)?;
+        if entry == "web.kscript" {
+            // Its lock comes with it.
+            modules::lock_auto(&graph, true)
+        } else {
+            modules::lock_program(&graph)
+        }
+        .map(|_| ())
+    })?;
+    Ok(json!({"directory":root,"entry":entry}))
+}
+
+/// Writes a whole project, or nothing. `then` can still refuse it.
+pub(crate) fn place(
+    root: &Path,
+    files: Files<'_>,
+    then: impl FnOnce() -> Result<()>,
+) -> Result<()> {
     let fail = |_| occupied();
-    fs::create_dir(root).map_err(fail)?;
+    if !free(root) {
+        return Err(occupied());
+    }
+    let new = root.symlink_metadata().is_err();
+    if new {
+        fs::create_dir(root).map_err(fail)?;
+    }
     let mut created = Vec::new();
     let mut dirs = Vec::new();
     let result = (|| {
@@ -214,30 +141,29 @@ pub(crate) fn write(root: &Path, files: Files<'_>, entry: &str) -> Result<Value>
                     Err(e) => return Err(fail(e)),
                 }
             }
-            let mut file = fs::File::create_new(&path).map_err(fail)?;
+            let mut options = fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            if name == ".env" {
+                std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            }
+            let mut file = options.open(&path).map_err(fail)?;
             created.push(path);
             file.write_all(data.as_bytes()).map_err(fail)?;
         }
-        let graph = modules::load(&root.join(entry), false)?;
-        compiler::compile(&graph)?;
-        let web = entry == "web.kscript";
-        if web {
-            // Its lock comes with it.
-            modules::lock_auto(&graph, true)?;
-        } else {
-            modules::lock_program(&graph)?;
-        }
-        Ok(json!({"directory":root,"entry":entry}))
+        then()
     })();
     if result.is_err() {
-        // Never remove unknown entries or a pre-existing directory.
+        // Never remove unknown entries or a directory that was there.
         for path in created {
             let _ = fs::remove_file(path);
         }
         for dir in dirs.into_iter().rev() {
             let _ = fs::remove_dir(dir);
         }
-        let _ = fs::remove_dir(root);
+        if new {
+            let _ = fs::remove_dir(root);
+        }
     }
     result
 }

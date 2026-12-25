@@ -1,0 +1,7 @@
+import "kscript/routes" as routes
+
+fn health(): string => "ok"
+
+routes {
+    get("/health", health)->name(health)
+}

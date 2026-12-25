@@ -292,45 +292,34 @@ fn command(
         let root = if global { global_root()? } else { ".".into() };
         return modules::lib_get(&root, &omit);
     }
+    #[cfg(not(feature = "host"))]
     if action == "make" && file == "app" {
-        let known = |f: &str| matches!(f, "--web" | "--api" | "--fullstack" | "--issues");
-        let dry = extra.len() == 3 && extra[2] == "--dry-run";
-        let (directory, profile) = match &extra[..extra.len() - usize::from(dry)] {
-            [dir] => (dir, "app"),
-            [dir, flag] | [flag, dir] if known(flag) => (dir, &flag[2..]),
-            _ => return Err(usage()),
+        use std::io::Write;
+        let [directory] = extra else {
+            return Err(usage());
         };
         if directory.starts_with('-') {
             return Err(usage());
         }
-        #[cfg(feature = "host")]
-        return starters::create(profile, Path::new(directory), dry);
-        #[cfg(not(feature = "host"))]
-        {
-            if profile != "app" || dry {
-                return Err(usage());
-            }
-            use std::io::Write;
-            let root = Path::new(directory);
-            modules::directory(root.parent().ok_or_else(usage)?)?;
-            let fail = |_| diagnostic("KS_CREATE", "Use a fresh application directory.");
-            fs::create_dir(root).map_err(fail)?;
-            for (file, contents) in [
-                (
-                    "kscript.json",
-                    include_str!("../examples/starter/kscript.json"),
-                ),
-                (
-                    "main.kscript",
-                    include_str!("../examples/starter/main.kscript"),
-                ),
-            ] {
-                fs::File::create_new(root.join(file))
-                    .and_then(|mut f| f.write_all(contents.as_bytes()))
-                    .map_err(fail)?;
-            }
-            return Ok(json!({"directory":root,"entry":"main.kscript"}));
+        let root = Path::new(directory);
+        modules::directory(root.parent().ok_or_else(usage)?)?;
+        let fail = |_| diagnostic("KS_CREATE", "Use a fresh application directory.");
+        fs::create_dir(root).map_err(fail)?;
+        for (file, contents) in [
+            (
+                "kscript.json",
+                include_str!("../examples/starter/kscript.json"),
+            ),
+            (
+                "main.kscript",
+                include_str!("../examples/starter/main.kscript"),
+            ),
+        ] {
+            fs::File::create_new(root.join(file))
+                .and_then(|mut f| f.write_all(contents.as_bytes()))
+                .map_err(fail)?;
         }
+        return Ok(json!({"directory":root,"entry":"main.kscript"}));
     }
     if action == "make"
         && file == "lib"
@@ -1106,12 +1095,11 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     #[cfg(feature = "host")]
     if let [name, rest @ ..] = args.as_slice()
         && matches!(name.as_str(), "make" | "agents")
-        && !(name == "make"
-            && rest
-                .first()
-                .is_some_and(|s| matches!(s.as_str(), "app" | "lib")))
+        && !(name == "make" && rest.first().is_some_and(|s| s == "lib"))
     {
-        if !implicit && environment == "prod" {
+        // A new project belongs to no environment yet.
+        let new = rest.first().is_some_and(|s| s == "app");
+        if !new && !implicit && environment == "prod" {
             return Err(
                 json!({"code":"KS_TOOL_ENVIRONMENT","message":format!("Use a development environment for {name}.")}),
             );

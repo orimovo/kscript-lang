@@ -810,7 +810,7 @@ pub(crate) fn launch(
 // Only inspect project-local data. Never evaluate shell syntax or publish
 // the values to the process environment or the plan preview.
 #[cfg(feature = "host")]
-fn dotenv(root: &Path, file: &str) -> Result<BTreeMap<String, String>> {
+pub(crate) fn dotenv(root: &Path, file: &str) -> Result<BTreeMap<String, String>> {
     let path = root.join(file);
     let mut values = BTreeMap::new();
     if lock_exists(&path)? {

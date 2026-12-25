@@ -1,5 +1,6 @@
 // Developer-only, offline generators. A project may override source text,
 // never the destination pattern or the set of operations.
+mod app;
 mod edit;
 mod fields;
 mod kinds;
@@ -213,6 +214,9 @@ pub(crate) fn run(args: &[String], human: bool) -> Result<Value> {
     let [kind, rest @ ..] = args else {
         return Err(invalid());
     };
+    if kind == "app" {
+        return app::run(rest, human);
+    }
     if kind == "project" {
         let (dir, profile) = match rest {
             [dir] => (dir, "app"),

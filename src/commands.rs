@@ -8,7 +8,7 @@ use std::{env, io::Write, process::Command};
 mod project;
 pub(crate) use project::dispatch;
 #[cfg(feature = "host")]
-pub(crate) use project::launch;
+pub(crate) use project::{dotenv, launch};
 #[cfg(feature = "host")]
 pub(crate) use project::{program, programs};
 #[cfg(feature = "host")]

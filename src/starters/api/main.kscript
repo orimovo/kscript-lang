@@ -1,8 +1,0 @@
-import "kscript/http" as http
-import "./routes/api.kscript" as routes
-
-fn main() {
-    let request = http.receive()
-    let response = routes.dispatch(request)
-    if not http.respond(request, response.status, response.body, response.contentType, response.allow) => throw Network "Failed to send response"
-}

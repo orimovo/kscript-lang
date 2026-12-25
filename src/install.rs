@@ -100,7 +100,7 @@ impl Release {
         });
         if self.id == "kscript/providers" {
             dep["labels"] = json!(["dev", "ci", "providers"]);
-        } else if self.id == "kscript/test" || self.tool() {
+        } else if matches!(self.id.as_str(), "kscript/test" | "kscript/test-app") || self.tool() {
             dep["labels"] = json!(["dev", "local", "ci"]);
         }
         dep

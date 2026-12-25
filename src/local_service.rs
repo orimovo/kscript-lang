@@ -2,7 +2,7 @@
 //! its own for the project in `.kscript/services`. The program runs from a
 //! private copy, because it reads its settings from the file beside it.
 use crate::{Result, catalogue, diagnostic, environment, modules};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     env, fs,
@@ -13,7 +13,15 @@ use std::{
 const LOCAL: &str = "local";
 const FOLDER: [&str; 2] = [".kscript", "services"];
 const SETTINGS: &str = "kscript-services.json";
-const STORE: &str = "jobs.sqlite";
+/// The stores of the service, each in a file of its own. The first one is for
+/// every project, the others for a project with this package.
+const STORES: [(&str, &str); 3] = [
+    ("jobs", ""),
+    ("database", "kscript/sql"),
+    ("shared", "kscript/shared"),
+];
+/// Only the owner can open this file, so what it names can be a secret.
+const VALUES: &str = ".env";
 const RELEASES: &str = "https://github.com/orimovo/kscript-libraries/releases";
 /// No provider is as large. One that is, is not read.
 const MOST: u64 = 128 * 1024 * 1024;
@@ -80,9 +88,126 @@ pub(crate) fn expand(args: &mut Vec<String>) -> Result<()> {
     } else {
         folder(args)?
     };
-    let program = prepare(&folder, &bytes)?;
-    args[at + 1] = text(&program)?;
+    let packages = packages(&folder)?;
+    let program = text(&prepare(&folder, &packages, &bytes)?)?;
+    if args[0] == "serve" && packages.contains_key("kscript/database") {
+        migrate(&folder, &program)?;
+    }
+    args[at + 1] = program;
     Ok(())
+}
+
+/// The packages that the project names.
+fn packages(root: &Path) -> Result<Map<String, Value>> {
+    if !modules::has_manifest(root)? {
+        return Ok(Map::new());
+    }
+    let bad = |_| diagnostic("KS_MANIFEST", "Cannot read kscript.json");
+    let text = fs::read(root.join("kscript.json")).map_err(bad)?;
+    let mut manifest: Value = serde_json::from_slice(&text)
+        .map_err(|_| diagnostic("KS_MANIFEST", "Cannot read kscript.json"))?;
+    Ok(match manifest["dependencies"].take() {
+        Value::Object(packages) => packages,
+        _ => Map::new(),
+    })
+}
+
+/// Runs the migrations that wait, before the program listens. The command of
+/// the library does it, with the rights and the lock that it always has.
+fn migrate(root: &Path, program: &str) -> Result<()> {
+    let folder = root.join("database/migrations");
+    let is_source = |entry: std::io::Result<fs::DirEntry>| {
+        entry.is_ok_and(|e| e.path().extension().is_some_and(|end| end == "kscript"))
+    };
+    if !fs::read_dir(folder).is_ok_and(|mut files| files.any(is_source)) {
+        return Ok(());
+    }
+    let failed = |help: String| refused("The program did not start: a migration failed", help);
+    let output = env::current_exe()
+        .and_then(|exe| {
+            std::process::Command::new(exe)
+                .current_dir(root)
+                .args(["db", "migrate", "--service", program, "--json"])
+                .stdin(std::process::Stdio::null())
+                .stderr(std::process::Stdio::inherit())
+                .output()
+        })
+        .map_err(|_| failed("Run kscript db migrate --service local".into()))?;
+    let answer: Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
+    if let Some(problem) = answer["diagnostics"].get(0) {
+        let mut error = problem.clone();
+        let text = problem["message"].as_str().unwrap_or_default();
+        // A lock that is old, for example, needs its own help.
+        if problem["help"].is_null() || problem["code"] == "KS_THROW" {
+            error = failed(text.to_owned());
+        }
+        return Err(error);
+    }
+    let text = answer["result"]["text"].as_str().unwrap_or_default();
+    if !output.status.success() {
+        return Err(failed(text.to_owned()));
+    }
+    for line in text.lines().filter(|line| line.starts_with("Ran ")) {
+        eprintln!("{}", crate::terminal::clean(line));
+    }
+    Ok(())
+}
+
+/// The PostgreSQL database that `.env` names, on this machine only. The file
+/// has to be private, as no copy from somebody else's repository is.
+fn chosen(root: &Path, user: u32) -> Result<Option<String>> {
+    let path = root.join(VALUES);
+    let meta = match fs::symlink_metadata(&path) {
+        Ok(meta) => meta,
+        Err(_) => return Ok(None),
+    };
+    if !meta.is_file() || meta.len() > 65536 {
+        return Ok(None);
+    }
+    let mut values = modules::commands::dotenv(root, VALUES)?;
+    let Some(url) = values.remove("DATABASE_URL").filter(|url| !url.is_empty()) else {
+        return Ok(None);
+    };
+    let wrong = |help: &str| refused("Cannot use DATABASE_URL of .env", help.into());
+    #[cfg(unix)]
+    let open = std::os::unix::fs::MetadataExt::mode(&meta) & 0o077 != 0;
+    #[cfg(not(unix))]
+    let open = true;
+    if open || owner(&meta) != user || !single(&meta) {
+        return Err(wrong(if cfg!(unix) {
+            "Others can read the file. Run chmod 600 .env, after you have read which database it names."
+        } else {
+            "Name a kscript-services with a configuration of your own: --service FILE"
+        }));
+    }
+    let form = "Write postgresql://USER@127.0.0.1:5432/NAME?sslmode=disable, and the password as DATABASE_PASSWORD.";
+    let rest = url
+        .strip_prefix("postgresql://")
+        .ok_or_else(|| wrong(form))?;
+    let (who, place) = rest.split_once('@').ok_or_else(|| wrong(form))?;
+    let host = place.split(['/', '?']).next().unwrap_or_default();
+    if place.contains('@')
+        || !host
+            .parse::<std::net::SocketAddr>()
+            .is_ok_and(|a| a.ip().is_loopback())
+    {
+        return Err(wrong(form));
+    }
+    let Some(password) = values.remove("DATABASE_PASSWORD").filter(|p| !p.is_empty()) else {
+        return Ok(Some(url));
+    };
+    if who.contains(':') {
+        return Err(wrong(form));
+    }
+    let mut written = String::new();
+    for byte in password.bytes() {
+        if byte.is_ascii_alphanumeric() {
+            written.push(byte.into());
+        } else {
+            written.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    Ok(Some(format!("postgresql://{who}:{written}@{place}")))
 }
 
 fn text(path: &Path) -> Result<String> {
@@ -269,8 +394,37 @@ impl Folder {
     }
 }
 
+impl Folder {
+    /// The file of a store, and whether it is new. Only its owner can open it.
+    fn store(&self, name: &str) -> Result<(bool, String)> {
+        let file = format!("{name}.sqlite");
+        let fail = io(&self.path);
+        let new = !self.has(&file)?;
+        if new {
+            // Two commands may start together. Either file is an empty store.
+            match fresh(&self.path.join(&file), b"", 0o600) {
+                Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(fail(e)),
+                _ => {}
+            }
+        }
+        for end in ["", "-wal", "-shm", "-journal"] {
+            let part = format!("{file}{end}");
+            if self.has(&part)? {
+                // SQLite may remove one of the others at any time.
+                let done = private(&self.path.join(&part), 0o600);
+                if end.is_empty() {
+                    done.map_err(&fail)?;
+                }
+            }
+        }
+        let path = text(&self.path.join(&file))?;
+        // SQLite takes no path with this prefix of Windows.
+        Ok((new, path.trim_start_matches(r"\\?\").to_owned()))
+    }
+}
+
 /// Writes what the service needs, and nothing that is there already.
-fn prepare(root: &Path, program: &[u8]) -> Result<PathBuf> {
+fn prepare(root: &Path, packages: &Map<String, Value>, program: &[u8]) -> Result<PathBuf> {
     let outer = root.join(FOLDER[0]);
     let path = outer.join(FOLDER[1]);
     directory(&outer)?;
@@ -294,40 +448,50 @@ fn prepare(root: &Path, program: &[u8]) -> Result<PathBuf> {
         path: path.clone(),
         user,
     };
-    let new = !folder.has(STORE)?;
     folder.put(".gitignore", b"*\n", 0o600)?;
-    if new {
-        // Two commands may start together. Either file is an empty store.
-        match fresh(&folder.path.join(STORE), b"", 0o600) {
-            Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(fail(e)),
-            _ => {}
+    let mut settings = Map::new();
+    let mut made = Vec::new();
+    let mut named = None;
+    for (name, package) in STORES {
+        if !package.is_empty() && !packages.contains_key(package) {
+            continue;
         }
-    }
-    for name in [
-        STORE,
-        "jobs.sqlite-wal",
-        "jobs.sqlite-shm",
-        "jobs.sqlite-journal",
-    ] {
-        if folder.has(name)? {
-            // SQLite may remove one of the others at any time.
-            let done = private(&folder.path.join(name), 0o600);
-            if name == STORE {
-                done.map_err(&fail)?;
-            }
+        let server = if name == "database" {
+            chosen(root, user)?
+        } else {
+            None
+        };
+        if let Some(url) = server {
+            named = url.split_once('@').map(|(_, place)| place.to_owned());
+            settings.insert(name.into(), json!(url));
+            continue;
         }
+        let (new, store) = folder.store(name)?;
+        if new {
+            made.push(name);
+        }
+        let store = if name == "shared" {
+            json!({ "path": store })
+        } else {
+            json!(store)
+        };
+        settings.insert(name.into(), store);
     }
-    let store = text(&folder.path.join(STORE))?;
-    // SQLite takes no path with this prefix of Windows.
-    let store = store.trim_start_matches(r"\\?\");
-    let settings = json!({ "jobs": store }).to_string();
+    let settings = Value::Object(settings).to_string();
+    if let Some(place) = named
+        && !fs::read(folder.path.join(SETTINGS)).is_ok_and(|old| old == settings.as_bytes())
+    {
+        eprintln!("The local service uses the database that .env names: {place}");
+    }
     folder.put(SETTINGS, settings.as_bytes(), 0o600)?;
     let name = format!("kscript-services{}", env::consts::EXE_SUFFIX);
     folder.put(&name, program, 0o700)?;
-    if new {
+    if !made.is_empty() {
         eprintln!(
-            "Made a queue for this project in {}/{}",
-            FOLDER[0], FOLDER[1]
+            "Made local data for this project in {}/{}: {}",
+            FOLDER[0],
+            FOLDER[1],
+            made.join(", ")
         );
     }
     Ok(folder.path.join(name))

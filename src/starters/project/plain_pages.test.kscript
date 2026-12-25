@@ -1,0 +1,8 @@
+import "kscript/test" as test
+import "kscript/test-app" as app
+
+fn testPage() {
+    let page = app.get("/?name=Joan")
+    test.equal(page.status, 200)
+    test.contains(page.body, "<h1>Hello Joan</h1>")
+}

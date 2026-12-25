@@ -4,11 +4,14 @@ use super::*;
 use std::io::IsTerminal;
 
 /// The flags that a value follows.
-const VALUED: [&str; 9] = [
+const VALUED: [&str; 12] = [
+    "--database",
+    "--deploy",
     "--functions",
     "--method",
     "--model",
     "--name",
+    "--port",
     "--resource",
     "--status",
     "--to",
@@ -17,6 +20,22 @@ const VALUED: [&str; 9] = [
 ];
 /// The flags of each type, beside `--dry-run`.
 const FLAGS: &[(&str, &[&str])] = &[
+    (
+        "app",
+        &[
+            "--api",
+            "--fullstack",
+            "--web",
+            "--issues",
+            "--database",
+            "--auth",
+            "--cache",
+            "--port",
+            "--docker",
+            "--deploy",
+            "--defaults",
+        ],
+    ),
     (
         "model",
         &[

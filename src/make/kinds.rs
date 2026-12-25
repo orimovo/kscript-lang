@@ -9,7 +9,7 @@ use super::*;
 
 const API: &str = "routes/api.kscript";
 /// How a program gets its database, in a command to type.
-const SERVICE: &str = "--service FILE";
+const SERVICE: &str = "--service local";
 const WEB: &str = "routes/web.kscript";
 /// The abilities of a policy, by the handler that each guards.
 const ABILITIES: [(&str, &str); 4] = [

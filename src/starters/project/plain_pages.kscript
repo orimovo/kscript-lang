@@ -1,0 +1,4 @@
+import "kscript/view" as view
+import "../views/hello-page.kscript" { HelloPage }
+
+export fn index(name: string?): view.Html => HelloPage(name ?? "")

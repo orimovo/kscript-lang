@@ -1,0 +1,7 @@
+import "kscript/test" as test
+import "kscript/test-app" as app
+
+fn testHello() {
+    test.equal(app.get("/api/hello/Joan").body, "Hello Joan")
+    test.equal(app.get("/api/health").status, 200)
+}

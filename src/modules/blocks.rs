@@ -350,6 +350,8 @@ pub(crate) fn load_call(
     let stmts = with_import(&app.entry, library)?;
     let mut graph = Graph::new(&app, app.selection(false)?, true, Some(stmts));
     graph.visit(&app, app.entry.clone(), 0)?;
+    // A handler may name a route that only the bootstrap block leads to.
+    index::link(&mut graph.modules)?;
     graph.only_call(library, function, args);
     graph.find_blocks()?;
     link_factories(&mut graph.modules)?;

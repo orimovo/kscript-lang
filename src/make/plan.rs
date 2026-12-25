@@ -5,7 +5,7 @@ use super::*;
 use std::process::{Command, Stdio};
 
 /// What the generated code imports. No other package gets a right from here.
-const PACKAGES: [&str; 20] = [
+const PACKAGES: [&str; 21] = [
     "kscript/auth",
     "kscript/component",
     "kscript/convert",
@@ -21,6 +21,7 @@ const PACKAGES: [&str; 20] = [
     "kscript/router",
     "kscript/routes",
     "kscript/service",
+    "kscript/shared",
     "kscript/sql",
     "kscript/test",
     "kscript/test-app",
@@ -54,10 +55,12 @@ pub(super) struct Plan {
     pub next: Vec<String>,
     /// Only these files are checked, and not the whole project.
     pub alone: bool,
+    /// The program reaches every new file, and a controller may name a route.
+    pub together: bool,
 }
 
 /// A copy of the project that is gone when the command ends.
-struct Stage(PathBuf);
+pub(super) struct Stage(PathBuf);
 
 impl Drop for Stage {
     fn drop(&mut self) {
@@ -71,6 +74,12 @@ fn failed(what: &str) -> Value {
 
 impl Stage {
     fn new(root: &Path) -> Result<Self> {
+        let stage = Self::empty()?;
+        copy(root, &stage.0, &mut 0, &mut 0)?;
+        Ok(stage)
+    }
+
+    pub fn empty() -> Result<Self> {
         let unable = |_| failed("The folder for temporary files does not work");
         let base = env::temp_dir().canonicalize().map_err(unable)?;
         let mut made = None;
@@ -85,12 +94,14 @@ impl Stage {
                 break;
             }
         }
-        let stage = made.ok_or_else(|| failed("The folder for temporary files does not work"))?;
-        copy(root, &stage.0, &mut 0, &mut 0)?;
-        Ok(stage)
+        made.ok_or_else(|| failed("The folder for temporary files does not work"))
     }
 
-    fn put(&self, file: &str, text: &str) -> Result<()> {
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
+    pub fn put(&self, file: &str, text: &str) -> Result<()> {
         let path = self.0.join(file);
         let made = path.parent().map(fs::create_dir_all);
         let made = made.transpose().map(|_| ());
@@ -98,13 +109,13 @@ impl Stage {
             .map_err(|_| failed("The folder for temporary files does not work"))
     }
 
-    fn read(&self, file: &str) -> Result<String> {
+    pub fn read(&self, file: &str) -> Result<String> {
         fs::read_to_string(self.0.join(file)).map_err(|_| conflict())
     }
 
     /// Runs this command line tool in the copy. A refusal names the files of
     /// the project.
-    fn call(&self, root: &Path, args: &[&str]) -> Result<Value> {
+    pub fn call(&self, root: &Path, args: &[&str]) -> Result<Value> {
         let tool = env::current_exe().map_err(|_| conflict())?;
         let out = Command::new(tool)
             .current_dir(&self.0)
@@ -174,7 +185,7 @@ fn copy(from: &Path, to: &Path, files: &mut usize, bytes: &mut u64) -> Result<()
 }
 
 /// The text files below `dir`, by their path from `root`.
-fn gather(root: &Path, dir: &Path, files: &mut BTreeMap<String, String>) -> Result<()> {
+pub(super) fn gather(root: &Path, dir: &Path, files: &mut BTreeMap<String, String>) -> Result<()> {
     for entry in fs::read_dir(dir).map_err(|_| conflict())? {
         let path = entry.map_err(|_| conflict())?.path();
         if path.is_dir() {
@@ -500,7 +511,9 @@ impl Plan {
         }
         for file in &checked {
             // A file of routes or a migration compiles with the program.
-            let part = file.starts_with("routes/") || file.starts_with("database/migrations/");
+            let part = file.starts_with("routes/")
+                || file.starts_with("database/migrations/")
+                || self.together && self.new.contains_key(file);
             if !part {
                 stage.call(root, &["lock", file, "--env", "dev"])?;
             }
