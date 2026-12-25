@@ -117,6 +117,36 @@ echo {up: fn(s) => s->upper()}.up("hi")
 
 A function that is not a value of one parameter reports `KS_ARGUMENT` as a callback. A library that calls a function value needs every host delegation that any function value in the program requires, as for block methods. The check does not follow which values reach the library, so a generic helper such as `apply(f)` fails to lock with `KS_GRANT` once the application creates any function value that uses a granted library.
 
+`terminal.askAs` of `kscript/terminal` is the one exception. It is reviewed and calls only the function you give it, so whoever calls `askAs` answers for that function: your application may use any library in it, another package only what it was given.
+
+### A result that its caller can catch
+
+A `fn` written with a result type checks that type. A caller can catch a result that breaks it, as the type `Type`, and try something else.
+
+```kscript
+type Age with [int] { min: 18 }
+
+fn first(answers: list<string>, read: fn(string): any): any {
+    for answer in answers {
+        try { return read(answer) } catch Type as wrong => echo "no: {answer}"
+    }
+    return null
+}
+echo first(["ten", "12", "21"], fn(answer: string): Age => answer->toInt())
+```
+
+This prints `no: ten`, `no: 12` and `21`.
+
+| Case | Result |
+| --- | --- |
+| Nobody catches it | The program stops with the same code and place as before, such as `KS_REFINEMENT` |
+| The function has a `try` of its own around the `return` | It does not catch its own result. The caller does |
+| A declared function that is passed on, such as `first(answers, readAge)` | Its result check stays fatal. Write `fn(answer: string): Age => readAge(answer)` and let `readAge` return the base type |
+| A `fn` without a written result type, a direct call of `let f = fn…`, a callback of a list method | Fatal, as before |
+| A record written in the `return` with a mistake that can be seen | An error while compiling |
+
+Tests: [typed_readers.rs](../tests/typed_readers.rs), on the VM and as a program.
+
 ### Typed function types
 
 `fn(T, U): R` is the type of a function with those parameters and that result. Write it wherever a type is written. Without `: R` the result is `any`. A real provider and a fake fill the same slot, and a mismatch is found before the program runs.
@@ -1235,7 +1265,7 @@ The output is `1`. The function-level handler returns its value.
 
 ### Fatal failures
 
-Only three failures are catchable: a `throw` of text or of a value with text `type` and `message`, `KS_TYPE` from a method call such as `"x"->toInt()`, and a value checked in front of a `catch`: [a typed binding or a record for a model library](#catchable-typed-boundary). The last two are caught as type `Type`. Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the program stops with that code. For example `echo (1 / 0) catch => 5` fails with `KS_DIV_ZERO`. The [language tests](../tests/language.rs) check that this list covers every code the VM and host services return.
+Only four failures are catchable: a `throw` of text or of a value with text `type` and `message`, `KS_TYPE` from a method call such as `"x"->toInt()`, a value checked in front of a `catch`: [a typed binding or a record for a model library](#catchable-typed-boundary), and [the result of a `fn` with a written result type](#a-result-that-its-caller-can-catch). All but the first are caught as type `Type`. Every other runtime diagnostic is fatal. No `catch` or `finally` runs, and the program stops with that code. For example `echo (1 / 0) catch => 5` fails with `KS_DIV_ZERO`. The [language tests](../tests/language.rs) check that this list covers every code the VM and host services return.
 
 | Area | Fatal codes |
 | --- | --- |

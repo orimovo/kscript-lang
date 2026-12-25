@@ -481,7 +481,14 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
             );
         }
         // 0.1.0-rc.1 has no host operation, so it needs no review.
-        "kscript/terminal" => "09f40e10a387d7dd463f01cb376605c37e03087900b8c36ce104eded51baf8dd",
+        "kscript/terminal" => {
+            return matches!(
+                digest(source).as_str(),
+                "09f40e10a387d7dd463f01cb376605c37e03087900b8c36ce104eded51baf8dd"
+                    // 0.1.0-rc.3 asks for a type of the script's own.
+                    | "50f7932911310778dc93c8defff49f3822a41f1517ac6efea3f8eda0ee0843ee"
+            );
+        }
         "kscript/net" => "0432916e55530f2d2fcbc4442c4181127078f38b9290ee9f2e4805757afed7af",
         "kscript/redis" => {
             return matches!(

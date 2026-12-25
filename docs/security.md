@@ -255,6 +255,7 @@ Decided 24 December (user): a script that you run needs no flag to ask you somet
 | --- | --- |
 | Files of the application | Yes |
 | Another package, through `kscript/terminal` or a function of the application | Only with `"host": ["ask"]` in the application's `kscript.json`. Otherwise `KS_GRANT` when you build or lock. It could fake a password prompt |
+| Another package, with a function of the application through `terminal.askAs` | As if that package called the function itself: it needs every right that a function of the program uses |
 | Another package that only prints with `kscript/terminal` | Yes. `hostTerminal` and `hostPrintError` need no right |
 | `serve`, `--serve`, `--listen` and `--workers` | No, `KS_ASK`. Nobody is there |
 | The handler of a job, which `kscript/worker` calls | No, `KS_GRANT` when you build or lock. The script that starts the worker may still ask |

@@ -10,6 +10,35 @@ impl<'a> Compiler<'a, '_> {
         self.literal(e, expected, true)
     }
 
+    /// Checks each plain value in a literal that is built as untyped data, so a
+    /// mistake that can be seen here is still one while compiling.
+    pub(super) fn plain_fields(&mut self, e: &Expr, expected: &str) -> Result<()> {
+        let expected = expected.strip_prefix("hidden ").unwrap_or(expected);
+        match &e.kind {
+            E::Map(items, _) => {
+                let Some(id) = rule_id(expected.trim_end_matches('?')) else {
+                    return Ok(());
+                };
+                for (key, value) in items {
+                    let kind = self.cx.program.rules[id].fields.get(key).cloned();
+                    if let Some(kind) = kind.filter(|_| !key.starts_with('#')) {
+                        self.plain_fields(value, &kind)?;
+                    }
+                }
+                Ok(())
+            }
+            E::Int(_) | E::Str(_) | E::Float(_) | E::Bool(_) | E::Null | E::Name(_) => {
+                let before = self.body.ops.len();
+                let actual = self.expr_for(e, expected)?;
+                self.cast(&actual, expected, Some(e))?;
+                self.body.ops.truncate(before);
+                self.spans.truncate(before);
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// `own` is false in a list or a branch, where the check that runs later
     /// refuses a private field even in the file that declares it.
     pub(super) fn literal(&self, e: &Expr, expected: &str, own: bool) -> Result<()> {

@@ -781,3 +781,12 @@ Not run: Windows, Linux, a real VS Code window, the library tests with this bran
 [Independent review](progress/2026-12-24-editor-tools.md#independent-review), 24 December: no question acted or showed a hidden value, and no launch got a right. Fixed: a program that prints outlived an editor that had stopped reading.
 
 [Second independent review](progress/2026-12-24-editor-tools.md#second-independent-review), 24 December: no function called by a question acted, showed a hidden value or changed one. Fixed: a question that threw replaced the error that the program was stopped at.
+
+### SCRIPTS-FILES-1 · Questions, files and programs for scripts · Review owed
+
+25 December · Compiler maintainers, branch `feat/script-files` here and in kscript-libraries. [What changed](progress/2026-12-24-script-files.md).
+
+| Rule to review | Where |
+| --- | --- |
+| A package gets a function of the application called through `terminal.askAs` only with every right that the function needs. The application itself needs none | `passed_functions`, `check_deferred_grants` in `src/compiler/scoped.rs`, `packages` in `tests/terminal.py` of kscript-libraries |
+| Only the result of a `fn` with a written type can be caught. Any other check stays fatal | `typed` of `Lambda`, `late` of `Handler` in `src/compiler/scoped.rs` |
