@@ -48,6 +48,20 @@ Unreleased, `host` builds. Security-relevant: a package starts a program of its 
 | An app signed by its maker, installers, updates | They need an account with Apple or a certificate |
 | Dialogs to choose a file, an icon beside the clock, notifications, pictures | Not in the old KScript's rows |
 
+**Independent review, 25 December.** Attacked with programs, and fixed with a test each:
+
+| Found | Now |
+| --- | --- |
+| macOS refused the signature of an app with an accent in its name | The program inside such an app is called `app` |
+| A disabled `documents` folder on Linux is the home folder, and `"edit": "documents"` gave all of it | It counts as missing |
+| An app could `write` into its own folder | It does not open from there, as with `edit` |
+| A script went on after its window program was gone | Its next host call ends it, and closing a busy window stops it |
+| `hostGuard` in a service gave new steps without an end | `KS_GRANT` |
+| A window with lists grew for as long as it was open | It forgets lists that are no longer drawn |
+| A list inside a row with a key showed no rows when scrolled | It does |
+| A cut download was reported as a folder that cannot be written | `KS_CATALOG` |
+| Odd names, `files` that hold the output folder, line ends in a launcher | Refused at the build |
+
 Sizes on macOS arm64, release. Before is `ce99e992`, `feat/typed-forms`, on which this branch stands.
 
 | Size | Before | After |
@@ -66,4 +80,4 @@ cargo test --features host,fast-build --test it -- own_program make::
 python3 -B tools/check.py
 ```
 
-In kscript-libraries: `window.py`, `window_program.py`, `app_program.py --shell`, `desktop_samples.py`, `programs.py` and `cargo test --manifest-path desktop/Cargo.toml`. Its branch run does all of them on macOS, Linux and Windows.
+In kscript-libraries: `window.py`, `window_program.py`, `app_program.py --shell`, `desktop_samples.py`, `programs.py` and `cargo test --manifest-path desktop/Cargo.toml`. Its branch run does all of them on macOS and Linux. On Windows the run of 24 December ended at the first real window, because the machine has no OpenGL 2. It now gets Mesa for the test. Until a run passes, a window or an app on Windows is unproven.

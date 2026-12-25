@@ -91,7 +91,7 @@ The other computer needs no KScript. The window program and the script are insid
 
 | Setting | Default | Accepted |
 | --- | --- | --- |
-| `name` | The name of the script | Up to 64 characters that a file can have |
+| `name` | The name of the script | Up to 64 characters and 200 bytes that a file can have on every system |
 | `version` | `1.0.0` | Three numbers with dots |
 | `id` | `app.kscript.` and the name | Words with dots, like a domain backwards. The data folder has this name, so keep it |
 | `icon` | The one of KScript | A PNG of at least 256 x 256, better 1024 x 1024 |
@@ -117,7 +117,7 @@ The other computer needs no KScript. The window program and the script are insid
 | Words after the app's name in a terminal | Nothing. They reach the script as words |
 | `kscript notes.kscript` | Your flags only. It never reads `rights` |
 
-⚠️ `"edit": "home"` lets the script change everything of the person. The app does not start from inside the folder it may edit, because it could then give itself more rights.
+⚠️ `"edit": "home"` lets the script change everything of the person. The app does not start from inside the folder it may edit or write, because it could then give itself more rights.
 
 ⚠️ A person can read what is in the app: the settings of the service, with a password in them, are a file inside.
 
@@ -144,7 +144,7 @@ The app is not signed by a developer. That needs an account with Apple or a cert
 kscript build --app --target macos-arm64,windows-x64,linux-x64
 ```
 
-The names are `macos-arm64`, `macos-x64`, `windows-x64`, `windows-arm64`, `linux-x64` and `linux-arm64`. The parts for another system come from the release of KScript and of the libraries, and are checked against their digests. `--parts DIR` takes them from a folder instead.
+The names are `macos-arm64`, `macos-x64`, `windows-x64`, `windows-arm64`, `linux-x64` and `linux-arm64`. The parts for another system come from the release of KScript and of the libraries, and are checked against their digests. `--parts DIR` takes them from a folder instead, without that check.
 
 ⚠️ No release has these parts yet, nor the window program of your own system. Until then build it from kscript-libraries, and add `--service desktop=/absolute/path/to/kscript-desktop` on each system.
 
