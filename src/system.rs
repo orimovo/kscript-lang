@@ -1539,11 +1539,13 @@ impl Host {
                 let listener = TcpListener::bind(addr).map_err(|_| "KS_IO")?;
                 listener.set_nonblocking(!serve).map_err(|_| "KS_IO")?;
                 let address = listener.local_addr().map_err(|_| "KS_IO")?;
-                let _ = writeln!(io::stderr(), "LISTENING {address}");
+                // Nobody may read this, and every worker waits for it here.
+                use crate::runtime::report;
+                report(format_args!("LISTENING {address}"));
                 if self.announce_http {
-                    let _ = writeln!(io::stderr(), "Serving http://{address}/");
+                    report(format_args!("Serving http://{address}/"));
                     if self.public {
-                        let _ = writeln!(io::stderr(), "Warning  --listen-public exposes plain HTTP. Use a TLS reverse proxy for public HTTPS.");
+                        report(format_args!("Warning  --listen-public exposes plain HTTP. Use a TLS reverse proxy for public HTTPS."));
                     }
                 }
                 Ok(listener)
