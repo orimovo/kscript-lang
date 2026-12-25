@@ -898,3 +898,48 @@ fn a_form_is_read_and_saved_by_the_number_of_its_part() {
     assert_eq!(ask("hostBodyAccept", &wait), Ok(Val::Bool(false)));
     drop(client);
 }
+
+#[test]
+fn who_asks_goes_into_the_request_that_is_passed() {
+    let request = || {
+        Val::Map(Shared::new(BTreeMap::from([(
+            "path".to_owned(),
+            text("/"),
+        )])))
+    };
+    let field = |value: &Val, name: &str| match value {
+        Val::Map(map) => map.get(name).cloned(),
+        _ => None,
+    };
+    let seen = |ip: &str| {
+        Some(crate::proxy::Seen {
+            ip: ip.parse().unwrap(),
+            https: true,
+            proxied: false,
+            forwarded: false,
+        })
+    };
+    // A request that a test made has none of the three.
+    let none = with_peer(None, request());
+    assert_eq!(field(&none, "ip"), None);
+    assert_eq!(field(&none, "path"), Some(text("/")));
+    assert_eq!(with_peer(None, Val::Null), Val::Null);
+    for (ip, visitor) in [
+        ("203.0.113.9", "203.0.113.9"),
+        ("2001:db8:1:2:3::4", "2001:db8:1:2::/64"),
+    ] {
+        for into in [request(), Val::Null] {
+            let kept = field(&into, "path");
+            let found = with_peer(seen(ip), into);
+            assert_eq!(field(&found, "ip"), Some(text(ip)));
+            assert_eq!(field(&found, "visitor"), Some(text(visitor)));
+            assert_eq!(field(&found, "scheme"), Some(text("https")));
+            assert_eq!(field(&found, "path"), kept);
+        }
+    }
+    // A copy that something else holds does not change.
+    let held = request();
+    let found = with_peer(seen("203.0.113.9"), held.clone());
+    assert_eq!(field(&held, "ip"), None);
+    assert_eq!(field(&found, "ip"), Some(text("203.0.113.9")));
+}

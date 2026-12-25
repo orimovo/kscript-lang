@@ -539,9 +539,13 @@ pub(crate) fn policy_lines(root: &Module) -> String {
 }
 
 // 0.3.0-rc.10 has headers for every answer, other sites and body limits, and
-// says what an answer got wrong with `hostTell`.
+// says what an answer got wrong with `hostTell`. 0.3.0-rc.11 does the same for
+// fewer instructions, and passes its request to `hostPeer`.
 #[cfg(feature = "host")]
-const HTTP_ADAPTER: &str = "13bf3946f5eb7d5ad86dc3e5c0f9b504a9eeab34b1b77f366d9c1a9b5bfe1eee";
+const HTTP_ADAPTERS: [&str; 2] = [
+    "13bf3946f5eb7d5ad86dc3e5c0f9b504a9eeab34b1b77f366d9c1a9b5bfe1eee",
+    "525f0f4f1e7266052a1aeab3869501419b55fd3810a49e4b8a9a17a8feef99b8",
+];
 
 // Only a reviewed adapter is known to apply the policy of an application.
 // Another one could ignore it and send Lax cookies, so it is refused.
@@ -557,7 +561,9 @@ fn session_policy(modules: &[Module]) -> Result<()> {
             manifest.is_some_and(|m| m["name"] == "kscript/http") && !known(module)
         })
     };
-    let newer = |module: &Module| module.host_adapter() && digest(&module.source) == HTTP_ADAPTER;
+    let newer = |module: &Module| {
+        module.host_adapter() && HTTP_ADAPTERS.contains(&digest(&module.source).as_str())
+    };
     if let Some(key) = newest.filter(|_| ignored(newer)) {
         return Err(error(
             "KS_MANIFEST",
@@ -587,7 +593,7 @@ type Adapter = (
 // change validation just as an implementation can.
 #[cfg(feature = "host")]
 #[rustfmt::skip]
-const REVIEWED: [Adapter; 19] = [
+const REVIEWED: [Adapter; 20] = [
     ("kscript/http", "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505", &[
         ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
         ("types.kscript", "adad1408254bd6bd9f74cfdb959345c57a262e72c9502fe8845bb8527e9f246d"),
@@ -602,7 +608,11 @@ const REVIEWED: [Adapter; 19] = [
         ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
         ("types.kscript", "bfc54f9f5c317794e0efaf346bc85d363edf0e7e1e8d0ab94099e606ff1d2ef7"),
     ]),
-    ("kscript/http", HTTP_ADAPTER, &[
+    ("kscript/http", HTTP_ADAPTERS[0], &[
+        ("status.kscript", "09e4717632283a2e2f97f2fbc7f0084c3bdb376261d394c4592e02844121a837"),
+        ("types.kscript", "2ce598d22a617d3a41592e5ff47e94583409807e112b1454a044ab2bb21d7b1b"),
+    ]),
+    ("kscript/http", HTTP_ADAPTERS[1], &[
         ("status.kscript", "09e4717632283a2e2f97f2fbc7f0084c3bdb376261d394c4592e02844121a837"),
         ("types.kscript", "2ce598d22a617d3a41592e5ff47e94583409807e112b1454a044ab2bb21d7b1b"),
     ]),

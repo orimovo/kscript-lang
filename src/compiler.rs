@@ -5368,7 +5368,8 @@ impl Compiler<'_, '_> {
                     "hostBodyParts" if adapter => (1, "any"),
                     "hostBodyBytes" if adapter => (3, "bytes"),
                     "hostBodySave" if adapter => (2, "bool"),
-                    "hostPeer" if adapter => (0, "map?"),
+                    // With the request as a map, who asks goes into it.
+                    "hostPeer" if adapter => (1, if args.is_empty() { "map?" } else { "map" }),
                     "hostTell" | "hostCookie" if adapter => (2, "bool"),
                     "hostCookies" if adapter => (0, "string"),
                     "hostRead" | "hostReceive" => (1, "string"),
@@ -5441,7 +5442,7 @@ impl Compiler<'_, '_> {
                 // how it runs. A reply may take its body, which can be bytes.
                 let optional = match n.as_str() {
                     "hostProcess" => 2,
-                    "hostSend" => 1,
+                    "hostSend" | "hostPeer" => 1,
                     _ => 0,
                 };
                 // How it runs can hand on variables that the application has,
@@ -5487,6 +5488,7 @@ impl Compiler<'_, '_> {
                 for missing in args.len()..count {
                     let default = match (n.as_str(), missing) {
                         ("hostSend", _) => Op::String(self.key("")),
+                        ("hostPeer", _) => Op::Null,
                         (_, 1) => Op::Literal(self.key("5s")),
                         _ => Op::Null,
                     };

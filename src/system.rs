@@ -1039,6 +1039,28 @@ impl Host {
     }
 }
 
+/// `ip`, `scheme` and `visitor` of who asks: added to the request that the
+/// adapter passes, or a map of their own. A request that a test made has none.
+fn with_peer(seen: Option<crate::proxy::Seen>, into: Val) -> Val {
+    let Some(seen) = seen else { return into };
+    let mut map = match into {
+        Val::Map(map) => map,
+        _ => Shared::new(BTreeMap::new()),
+    };
+    let ip = Val::Str(seen.ip.to_string().into());
+    // An IPv4 address is its own network.
+    let visitor = match seen.ip {
+        std::net::IpAddr::V4(_) => ip.clone(),
+        std::net::IpAddr::V6(_) => Val::Str(seen.network().into()),
+    };
+    let scheme = Val::Str(if seen.https { "https" } else { "http" }.into());
+    let fields = map.make_mut();
+    fields.insert("ip".to_owned(), ip);
+    fields.insert("scheme".to_owned(), scheme);
+    fields.insert("visitor".to_owned(), visitor);
+    Val::Map(map)
+}
+
 pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     let count = match name {
         "hostSettingReady" => 0,
@@ -1058,13 +1080,14 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         | "hostNote" | "hostTell" | "hostCookie" => 2,
         "hostSeal" => 3,
         "hostReadLines" => 4,
-        "hostClock" | "hostTerminal" | "hostPeer" | "hostInRequest" | "hostCookies" => 0,
+        "hostClock" | "hostTerminal" | "hostInRequest" | "hostCookies" => 0,
+        "hostPeer" => 1,
         #[cfg(feature = "testing")]
         crate::test_app::CALL => 1,
         _ => return Err(DENIED.into()),
     };
     let start = stack.len().checked_sub(count).ok_or("KS_STACK")?;
-    let args = stack.drain(start..);
+    let mut args = stack.drain(start..);
     // A declared setting is read by every worker alike, may be secret and
     // stays in the program.
     if name.starts_with("hostSetting") {
@@ -1131,6 +1154,11 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     // an entry, and this holds even if it did.
     if crate::ahead::helping() && !matches!(name, "hostByteLength" | "hostInRequest") {
         return Err(DENIED.into());
+    }
+    // Taken by value: a request that nothing else holds is not copied.
+    if name == "hostPeer" {
+        let seen = HOST.with_borrow(|host| host.seen);
+        return Ok(with_peer(seen, args.next().unwrap_or(Val::Null)));
     }
     HOST.with_borrow_mut(|host| match (name, args.as_slice()) {
         ("hostExchange", [Val::Str(data), Val::Str(delimiter)]) => {
@@ -1241,15 +1269,6 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             crate::runtime::report(format_args!("{}", &**text));
             Ok(Val::Bool(true))
         }
-        ("hostPeer", []) => Ok(host.seen.map_or(Val::Null, |seen| {
-            let scheme = if seen.https { "https" } else { "http" };
-            let field = |name: &str, value: String| (name.to_owned(), Val::Str(value.into()));
-            Val::Map(Shared::new(BTreeMap::from([
-                field("ip", seen.ip.to_string()),
-                field("scheme", scheme.into()),
-                field("visitor", seen.network()),
-            ])))
-        })),
         // What an answer got wrong is for the developer alone.
         ("hostTell", [Val::Str(text), Val::Bool(always)]) => {
             if !text.is_empty() && (*always || host.near) {
