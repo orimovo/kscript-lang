@@ -159,22 +159,27 @@ Example
         }
         "lib" => {
             r#"kscript lib list [--global]
-  kscript lib add PACKAGE[@VERSION] [--global]
+  kscript lib add PACKAGE[@VERSION] [--allow RIGHT,...] [--global]
+  kscript lib update [PACKAGE...] [--dry-run] [--anyway]
   kscript lib remove PACKAGE...
   kscript lib why PACKAGE
   kscript lib get [--global] [--omit=LABEL,...]
 
   list, ls  Show project libraries or global tools without changing selection
   add       Add a package from the installed catalogue or a local directory,
-            with the packages it needs. Lists the permissions they need and
-            gives none
+            with the packages it needs. Lists the rights they need and gives
+            none but those after --allow: service, listen, write, edit
+  update    Move libraries up to the versions of this KScript release. Changes
+            nothing when the main program would not compile, except with
+            --anyway. Needs no network and gives no rights
   remove    Take packages out of the project with their permissions
   why       Show which libraries need a package and which offer it as a member
   get       Save the selection for the current manifest
 
 Examples
   kscript lib add kscript/html
-  kscript lib add kscript/ide
+  kscript lib add kscript/worker --allow service
+  kscript lib update --dry-run
   kscript lib list --global
   kscript lib get --omit=dev,local,ci"#
         }

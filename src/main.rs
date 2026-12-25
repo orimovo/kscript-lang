@@ -271,6 +271,10 @@ fn command(
         if file != "get" {
             return Err(usage());
         }
+        #[cfg(feature = "ide")]
+        if !extra.iter().any(|flag| flag == "--global") {
+            modules::commands::recover()?;
+        }
         let mut omit = Vec::new();
         let mut global = false;
         for flag in extra {
@@ -958,7 +962,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     if args == ["--install-default-tools"] && env::var("KSCRIPT_ENV").as_deref() == Ok("dev") {
         let libraries = catalogue::Catalogue::load()?;
         if libraries.file("kscript-chrome/kscript.json").is_ok() {
-            modules::commands::add("kscript/chrome", true)?;
+            modules::commands::add("kscript/chrome", true, &[])?;
         }
         return Ok(ExitCode::SUCCESS);
     }
@@ -1397,7 +1401,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         let library = first == "lib"
             && rest
                 .first()
-                .is_some_and(|s| matches!(s.as_str(), "add" | "remove" | "why"));
+                .is_some_and(|s| matches!(s.as_str(), "add" | "remove" | "why" | "update"));
         if library || !COMMANDS.contains(&first.as_str()) && modules::commands::candidate(first) {
             if environment == "prod" && !implicit {
                 return Err(failure("KS_TOOL_ENVIRONMENT"));
@@ -1408,9 +1412,21 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
                         modules::commands::remove(ids)?
                     }
                     [verb, name] if verb == "why" => modules::commands::why(name)?,
-                    [verb, name] if verb == "add" => modules::commands::add(name, false)?,
-                    [verb, name, flag] if verb == "add" && flag == "--global" => {
-                        modules::commands::add(name, true)?
+                    [verb, more @ ..] if verb == "add" => {
+                        let (name, global, allow) = added(more)?;
+                        modules::commands::add(name, global, &allow)?
+                    }
+                    [verb, more @ ..] if verb == "update" => {
+                        let has = |flag: &str| more.iter().any(|arg| arg == flag);
+                        let names: Vec<_> = more
+                            .iter()
+                            .filter(|arg| !matches!(arg.as_str(), "--dry-run" | "--anyway"))
+                            .cloned()
+                            .collect();
+                        if names.iter().any(|name| name.starts_with('-')) {
+                            return Err(usage());
+                        }
+                        modules::commands::update(&names, has("--dry-run"), has("--anyway"))?
                     }
                     _ => return Err(usage()),
                 }
@@ -1473,6 +1489,34 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         terminal::result(&args, &data, human);
     }
     Ok(ExitCode::from(runtime::exit_code()))
+}
+
+/// What follows `lib add`: a package, `--global`, and rights to allow.
+#[cfg(feature = "ide")]
+fn added(words: &[String]) -> Result<(&str, bool, Vec<String>)> {
+    let (mut name, mut global, mut allow) = (None, false, vec![]);
+    let mut words = words.iter();
+    while let Some(word) = words.next() {
+        match word.as_str() {
+            "--global" if !global => global = true,
+            "--allow" => {
+                let rights = words.next().ok_or_else(usage)?;
+                for right in rights.split(',') {
+                    if !matches!(right, "service" | "listen" | "write" | "edit") {
+                        return Err(
+                            json!({"code":"KS_USAGE","message":"--allow takes service, listen, write or edit","argument":right}),
+                        );
+                    }
+                    if !allow.iter().any(|known| known == right) {
+                        allow.push(right.to_owned());
+                    }
+                }
+            }
+            word if name.is_none() && !word.starts_with('-') => name = Some(word),
+            _ => return Err(usage()),
+        }
+    }
+    Ok((name.ok_or_else(usage)?, global, allow))
 }
 
 // A description never shows a hidden field, or the values a hidden type lists.

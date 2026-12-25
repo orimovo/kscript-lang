@@ -303,6 +303,8 @@ A [bundle](packages.md#decision-one-import-for-several-libraries) offers other l
 | A member that hides a name of the file | The alias is reserved, and a bare member name is never a value |
 | A member that takes the place of `bootstrap { }`, so that route files and their guards drop out | No member can have that name: `KS_REEXPORT` |
 | A changed member or bundle file | `KS_LOCK_DRIFT`. A pinned package is checked before it is read |
+| `lib add` or `lib update` that brings a package with rights | Neither gives one. They list what each package asks for. Only a right typed after `--allow` is written, and only for a package that asks for it |
+| An update that replaces your own changes, or another package with the same name | Only a folder whose files match its pin is replaced. The versions come from the signed catalogue of the installed release |
 | A right left behind | `lib remove` takes the declaration and its grants away together and prints them, also when the package itself is broken |
 | Many or circular bundles | The usual limits: depth 32, 256 modules, `KS_IMPORT_CYCLE` |
 

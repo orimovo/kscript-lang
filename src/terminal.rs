@@ -179,8 +179,18 @@ pub fn result(args: &[String], value: &Value, human: bool) {
         "lib" if value["removed"].is_array() => removed(value),
         #[cfg(feature = "ide")]
         "lib" if value["requiredBy"].is_array() => why(value),
+        #[cfg(feature = "ide")]
+        "lib" if value["updated"].is_array() => updated(value),
         "lib" if value["package"].is_string() => {
-            println!("Added  {}  {}", field("package"), field("version"));
+            let candidate = match value["prerelease"] == true {
+                true => "  (there is no stable version yet)",
+                false => "",
+            };
+            println!(
+                "Added  {}  {}{candidate}",
+                field("package"),
+                field("version")
+            );
             #[cfg(feature = "ide")]
             added(value);
         }
@@ -290,28 +300,88 @@ fn added(value: &Value) {
         let (package, version) = (text(item, "package"), text(item, "version"));
         println!("  {package:<39} {version:<15} {}", status(item));
     }
-    let needs = value["needs"].as_array().map_or(&[][..], Vec::as_slice);
-    if !needs.is_empty() {
-        println!("\nNeeds your permission (nothing was granted)");
+    for item in value["allowed"].as_array().into_iter().flatten() {
+        println!(
+            "Allowed  {}  {}",
+            text(item, "package"),
+            text(item, "right")
+        );
     }
-    for item in needs {
-        let allow = item["allow"].as_object().into_iter().flatten();
-        let allow: Vec<_> = allow
-            .map(|(k, v)| clean(&format!("\"{k}\": {v}")))
-            .collect();
-        let (package, add) = (text(item, "package"), allow.join(", "));
-        let rights = words(&item["needs"]);
-        println!("  {package:<24} {rights:<14} add {add} to \"{package}\" in kscript.json");
-    }
-    if !needs.is_empty() {
-        println!("  Then run kscript lib get");
-    }
+    needed(value);
     let package = text(value, "package");
     if value["installed"].is_array()
         && let Some((_, name)) = package.split_once('/')
     {
         println!("\nimport \"{package}\" as {}", name.replace('-', ""));
     }
+}
+
+/// The rights that packages ask for and do not have.
+#[cfg(feature = "ide")]
+fn needed(value: &Value) {
+    let needs = value["needs"].as_array().map_or(&[][..], Vec::as_slice);
+    if !needs.is_empty() {
+        println!("\nNeeds your permission (nothing was granted)");
+    }
+    let mut rights = vec![];
+    for item in needs {
+        println!("  {:<24} {}", text(item, "package"), words(&item["needs"]));
+        for right in item["needs"].as_array().into_iter().flatten() {
+            if let Some(right) = right.as_str().map(clean)
+                && !rights.contains(&right)
+            {
+                rights.push(right);
+            }
+        }
+    }
+    let named = text(value, "package");
+    if let Some(first) = needs.first() {
+        let package = match named.is_empty() {
+            true => text(first, "package"),
+            false => named,
+        };
+        println!(
+            "  To allow it: kscript lib add {package} --allow {}",
+            rights.join(",")
+        );
+    }
+}
+
+/// What `lib update` did, or would do.
+#[cfg(feature = "ide")]
+fn updated(value: &Value) {
+    for item in value["updated"].as_array().into_iter().flatten() {
+        let [package, from, to] = ["package", "from", "to"].map(|key| text(item, key));
+        println!("  {package:<28} {from} -> {to}");
+    }
+    for item in value["added"].as_array().into_iter().flatten() {
+        let (package, version) = (text(item, "package"), text(item, "version"));
+        println!("  {package:<28} {version}  new");
+    }
+    for item in value["kept"].as_array().into_iter().flatten() {
+        let why = match item["reason"].as_str() {
+            Some("changed") => "you changed this folder",
+            Some("elsewhere") => "kscript lib add did not install it",
+            Some("newer") => "newer than this KScript release",
+            Some("absent") => "not in this KScript release",
+            // It has this version already.
+            _ => continue,
+        };
+        println!("  {:<28} kept: {why}", text(item, "package"));
+    }
+    if value["compiles"] == false {
+        println!("\nThe main program does not compile with these versions yet.");
+    }
+    needed(value);
+    let any = |key: &str| value[key].as_array().is_some_and(|items| !items.is_empty());
+    println!(
+        "\n{}",
+        match (value["changed"] == true, any("updated") || any("added")) {
+            (true, _) => "Review the change, then run: kscript lock",
+            (false, true) => "Nothing was changed.",
+            (false, false) => "Everything has the version of this KScript release.",
+        }
+    );
 }
 
 #[cfg(feature = "ide")]

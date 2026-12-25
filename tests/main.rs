@@ -81,6 +81,7 @@ mod language;
 mod lazy_guards;
 mod less_ceremony;
 mod library_bundles;
+mod library_updates;
 mod literal_defaults;
 mod local_service;
 mod lsp;

@@ -2766,12 +2766,18 @@ fn spelled(typed: PathBuf) -> PathBuf {
 #[cfg(any(feature = "testing", feature = "mcp"))]
 pub(crate) const EXAMPLE: &str = ".example.test.kscript";
 
-/// Loads source that has no file as the entry of an application.
+/// Loads source that has no file as the entry of an application, or without
+/// source the entry that is there.
 #[cfg(feature = "ide")]
-fn probe(app: &Rc<Package>, omit: Labels, source: String) -> Result<Vec<Module>> {
+fn probe(app: &Rc<Package>, omit: Labels, source: Option<String>) -> Result<Vec<Module>> {
     let mut graph = Graph::new(app, omit, true, None);
-    graph.text = Some(source);
+    let file = source.is_none();
+    graph.text = source;
     graph.visit(app, app.entry.clone(), 0)?;
+    #[cfg(feature = "host")]
+    if file {
+        graph.find_blocks()?;
+    }
     link_factories(&mut graph.modules)?;
     Ok(graph.modules)
 }
