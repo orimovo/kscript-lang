@@ -66,10 +66,11 @@ fn developers_can_check_test_build_and_run_every_starter_offline() {
             1,
             "libraries/kscript-router/src/index.kscript",
         ),
+        // One case for the API and one for the page.
         (
             "fullstack",
             served,
-            1,
+            2,
             "libraries/kscript-html/src/index.kscript",
         ),
     ] {
