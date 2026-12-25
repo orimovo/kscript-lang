@@ -1623,10 +1623,11 @@ impl Val {
             (Hidden(_), _, _) => Err(SECRET.into()),
             (_, "#sortBy", [keys, _]) if keys.holds_hidden() => Err(SECRET.into()),
             (v @ List(_), "#items", []) => Ok(v),
-            (Map(xs), "#items", []) => list(xs.keys().map(|k| Str(k.as_str().into()))),
+            (Map(xs), "#items", []) => made(&mut xs.keys().map(|k| Str(k.as_str().into()))),
             (Str(s), "#items", []) => characters(&s),
-            (Map(xs), "#pairs", []) => list(
-                xs.iter()
+            (Map(xs), "#pairs", []) => made(
+                &mut xs
+                    .iter()
                     .map(|(k, v)| List(Shared::new(vec![Str(k.as_str().into()), v.clone()]))),
             ),
             (List(xs), "#sortBy", [List(keys), Bool(descending)]) if keys.len() == xs.len() => {
@@ -1966,11 +1967,18 @@ fn list(items: impl Iterator<Item = Val>) -> ValueResult {
 }
 
 fn text_items<'a>(items: impl Iterator<Item = &'a str>) -> ValueResult {
-    list(items.map(|s| Str(s.into())))
+    made(&mut items.map(|s| Str(s.into())))
 }
 
 fn characters(s: &str) -> ValueResult {
-    list(s.chars().map(|c| Str(c.to_string().into())))
+    made(&mut s.chars().map(|c| Str(c.to_string().into())))
+}
+
+/// `list` for items that each make a value of their own. Beside that, one call for
+/// each costs little, and each kind of iterator would copy `list`.
+#[inline(never)]
+fn made(items: &mut dyn Iterator<Item = Val>) -> ValueResult {
+    list(items)
 }
 
 /// Sorts the numbers of items. Equal ones stay as they stand. The one stable sort
@@ -2649,13 +2657,15 @@ fn list_method(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
                 })
                 .cloned(),
         ),
-        ("zip", [List(other)]) => list(
-            xs.iter()
+        ("zip", [List(other)]) => made(
+            &mut xs
+                .iter()
                 .zip(other.iter())
                 .map(|(a, b)| List(Shared::new(vec![a.clone(), b.clone()]))),
         ),
-        ("split", [separator]) => list(
-            xs.split(|v| v.equals(separator))
+        ("split", [separator]) => made(
+            &mut xs
+                .split(|v| v.equals(separator))
                 .map(|row| List(Shared::new(row.to_vec()))),
         ),
         ("pluck", [selector]) => pluck(xs, selector),
@@ -2667,9 +2677,9 @@ fn list_method(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
 fn map_method(xs: &BTreeMap<String, Val>, name: &str, args: &[Val]) -> ValueResult {
     match (name, args) {
         ("isEmpty", _) => Ok(Bool(xs.is_empty())),
-        ("keys", _) => list(xs.keys().map(|k| Str(k.as_str().into()))),
+        ("keys", _) => made(&mut xs.keys().map(|k| Str(k.as_str().into()))),
         ("values", _) => list(xs.values().cloned()),
-        ("entries", _) => list(xs.iter().map(|(k, v)| {
+        ("entries", _) => made(&mut xs.iter().map(|(k, v)| {
             Map(Shared::new(ordered([
                 ("key".into(), Str(k.as_str().into())),
                 ("value".into(), v.clone()),
