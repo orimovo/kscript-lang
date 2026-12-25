@@ -1,8 +1,6 @@
 #![cfg(feature = "fast-build")]
 
-#[cfg(feature = "host")]
 use crate::support;
-
 use serde_json::{Value, json};
 use std::{
     env::consts::EXE_SUFFIX,
@@ -419,9 +417,11 @@ fn replant(source: &Path, dest: &Path, start: usize, length: u32, image: &[u8]) 
     let mut file = fs::read(source).unwrap();
     file[start - 4..start].copy_from_slice(&length.to_le_bytes());
     file[start..start + image.len()].copy_from_slice(image);
+    let patched = dest.with_extension("patched");
+    fs::copy(source, &patched).unwrap();
+    fs::write(&patched, file).unwrap();
     let _ = fs::remove_file(dest);
-    fs::copy(source, dest).unwrap();
-    fs::write(dest, file).unwrap();
+    support::copy_program(&patched, dest);
     #[cfg(target_os = "macos")]
     {
         let signed = Command::new("/usr/bin/codesign")
