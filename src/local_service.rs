@@ -66,9 +66,7 @@ pub(crate) fn check() -> Result<()> {
 
 /// Puts the program that starts in the place of `--service local`.
 pub(crate) fn expand(args: &mut Vec<String>) -> Result<()> {
-    // Behind `--` are the words of the script.
-    let end = args.iter().position(|arg| arg == "--");
-    let Some(at) = args[..end.unwrap_or(args.len())]
+    let Some(at) = args
         .windows(2)
         .position(|pair| pair == ["--service", LOCAL])
     else {

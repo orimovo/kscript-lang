@@ -229,9 +229,7 @@ fn unusable(file: &str) -> Value {
 /// take back the other: a production host stays one.
 #[cfg(feature = "ide")]
 pub(crate) fn asks_production(args: &[String]) -> bool {
-    let words = args.iter().position(|arg| arg == "--");
-    let options = &args[..words.unwrap_or(args.len())];
-    let flag = options.windows(2).find(|pair| pair[0] == "--env");
+    let flag = args.windows(2).find(|pair| pair[0] == "--env");
     env::var("KSCRIPT_ENV").is_ok_and(|name| guarded(&name))
         || flag.is_some_and(|pair| guarded(&pair[1]))
 }
