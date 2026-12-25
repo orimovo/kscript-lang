@@ -927,3 +927,22 @@ Not run: Windows, Linux, a real VS Code window, the library tests with this bran
 | Only the result of a `fn` with a written type can be caught. Any other check stays fatal | `typed` of `Lambda`, `late` of `Handler` in `src/compiler/scoped.rs` |
 
 Reviewed on 25 December by somebody who built none of it: [what was attacked and repaired](progress/2026-12-25-script-files-review.md). `--app-data` had [a reading of its own](progress/2026-12-25-app-folders-review.md) on the same day. Open: `askAs` cannot ask again when `toInt()` meets a number that is too large, until such a failure has a name on `feat/scripts`.
+
+## 25 December · Scripts joined with the third train: two cost figures over
+
+```text
+SCRIPTS-JOIN-1 · Performance · Open
+25 December, Unni. Next: whoever reads the joined head.
+kscript-lang 922e08ce, kscript-libraries 83d6cd2. Runs 51795115165 and 51796101967.
+tools/deployed.py, fast: "body order" of the starter is 1.43 (released catalogue) and
+1.56 and 1.71 (branch libraries), limit 1.35. Main reads 1.11 to 1.29, Scripts alone
+1.11 to 1.22. With the branch libraries ownKiB is 496, limit 492.
+Not reproduced on macOS, whose counter also counts the kernel. Needs a Linux reading
+of bodyInstructions (artifact "growth" of the kscript-lang run).
+
+SCRIPTS-JOIN-2 · Tests · Open
+io::vm_and_standalone_serve_each_connection_with_a_fresh_handler times out at
+tests/io.rs:211 (10 s for a log line) in kscript-libraries, libraries (macos-15),
+both runs. It passes alone on macOS (server start 2.7 s) and in the other jobs.
+The same test on main takes over 60 s there. Not known which wait fails.
+```

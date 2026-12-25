@@ -15,3 +15,7 @@ Main `bb9d4dcc` merged into `feat/scripts`. Both branches had built a log of fai
 | The developer's own request logs the message as `message_` | `src/log.rs` |
 
 Checks: `tests/request_log.rs`, `tests/logging.rs`. Narrow tests with `--features host,mcp,fmt,lsp,debug,ide,fast-build` on macOS. The full run is on GitHub.
+
+`--steps N` alone is allowed, as Scripts has it: main refused it without `--deadline`.
+
+Open: SCRIPTS-JOIN-1 and 2 in the [scratch pad](../SCRATCHPAD.md).
