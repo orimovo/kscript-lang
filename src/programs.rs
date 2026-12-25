@@ -125,12 +125,7 @@ pub(crate) fn found(
         }
         // The next start fetches it again.
         let _ = fs::remove_file(&path);
-        return Err(diagnostic(
-            "KS_CATALOG",
-            &format!(
-                "The {called} is not the one that the library catalogue names. It was not started. Run the command again to get it again."
-            ),
-        ));
+        return Err(altered(called));
     }
     if OFFLINE.load(Relaxed) {
         return Err(refused(
@@ -152,24 +147,43 @@ pub(crate) fn found(
             ),
         ));
     };
-    keep(&folder, &path, &file, &bytes).map_err(|()| kept(name))?;
-    match checked(&path, &file) {
-        true => Ok(path),
+    stored(&folder, &path, &file, &bytes, name)?;
+    Ok(path)
+}
+
+fn altered(called: &str) -> serde_json::Value {
+    diagnostic(
+        "KS_CATALOG",
+        &format!(
+            "The {called} is not the one that the library catalogue names. It was not started. Run the command again to get it again."
+        ),
+    )
+}
+
+/// Keeps a download. A cut or changed one says so, as its folder is fine.
+fn stored(folder: &Path, path: &Path, file: &File, bytes: &[u8], name: &str) -> Result<()> {
+    if !is(file, bytes) {
+        return Err(altered(called(name)));
+    }
+    keep(folder, path, bytes).map_err(|()| kept(name))?;
+    match checked(path, file) {
+        true => Ok(()),
         false => Err(kept(name)),
     }
+}
+
+fn is(file: &File, bytes: &[u8]) -> bool {
+    bytes.len() == file.size && format!("{:x}", Sha256::digest(bytes)) == file.hash
 }
 
 fn checked(path: &Path, file: &File) -> bool {
     let regular = |m: fs::Metadata| m.is_file() && m.len() == file.size as u64;
     fs::symlink_metadata(path).is_ok_and(regular)
-        && fs::read(path).is_ok_and(|bytes| format!("{:x}", Sha256::digest(bytes)) == file.hash)
+        && fs::read(path).is_ok_and(|bytes| is(file, &bytes))
 }
 
 /// The name appears once all of it is there, so two starts at a time are safe.
-fn keep(folder: &Path, path: &Path, file: &File, bytes: &[u8]) -> std::result::Result<(), ()> {
-    if bytes.len() != file.size || format!("{:x}", Sha256::digest(bytes)) != file.hash {
-        return Err(());
-    }
+fn keep(folder: &Path, path: &Path, bytes: &[u8]) -> std::result::Result<(), ()> {
     let mut builder = fs::DirBuilder::new();
     let mut options = fs::OpenOptions::new();
     #[cfg(unix)]
@@ -180,6 +194,8 @@ fn keep(folder: &Path, path: &Path, file: &File, bytes: &[u8]) -> std::result::R
     }
     builder.recursive(true).create(folder).map_err(drop)?;
     let part = folder.join(format!("{}.part", std::process::id()));
+    // From a start with the same number that was cut short.
+    let _ = fs::remove_file(&part);
     let done = options
         .write(true)
         .create_new(true)
@@ -262,10 +278,15 @@ mod tests {
         let file = File::named(catalogue.program("desktop", target()).unwrap(), LIMIT).unwrap();
         let folder = home.join("programs").join(file.hash);
         let path = folder.join(FILE);
-        // Other bytes are never kept.
-        assert!(keep(&folder, &path, &file, b"another one").is_err());
-        assert!(!path.exists());
-        keep(&folder, &path, &file, bytes).unwrap();
+        // Other bytes, or only some of them, are never kept.
+        for other in [&b"another one"[..], b"the prog", b""] {
+            let error = stored(&folder, &path, &file, other, "desktop").unwrap_err();
+            assert_eq!(error["code"], "KS_CATALOG");
+            assert!(!path.exists());
+        }
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(format!("{}.part", std::process::id())), "cut").unwrap();
+        stored(&folder, &path, &file, bytes, "desktop").unwrap();
         assert_eq!(found(&catalogue, "desktop", target(), &home).unwrap(), path);
         // Nor started, when they get there some other way.
         fs::write(&path, b"changed one").unwrap();
