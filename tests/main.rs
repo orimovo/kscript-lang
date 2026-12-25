@@ -134,6 +134,7 @@ mod project_blocks;
 mod project_locks;
 mod project_root;
 mod projects;
+mod publishers;
 mod queries;
 mod recent_syntax_tooling;
 mod records;

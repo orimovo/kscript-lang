@@ -168,14 +168,14 @@ The compiler reads such a line and checks the folder against it. **Nothing fetch
 | Name | `acme/slugs` is GitHub account `acme`, repository `slugs`. Lower-case letters, digits and hyphens; at most 39 and 100 |
 | Refused names | `kscript`, names that start with it or read like it, and `con`, `nul` and the other Windows device names as the account |
 | Folder | `libraries/acme.slugs`, committed with the project. A dot, so no two names share a folder |
-| `sha256` | Of the hex SHA-256 of `kscript.json` followed by the code digest: that of the entry, or with `parts` that of the hex digests of the entry and each part. Lower-case. `LICENSE` is not covered |
+| `sha256` | Of the hex SHA-256 of `kscript.json` followed by the code digest: that of the entry, or with `parts` that of the hex digests of the entry and each part. Lower-case. `LICENSE` and any other file are not covered: the compiler reads none of them |
 | `commit` | Checked for its form only, until `restore` uses it |
 | Another byte or version | `KS_LOCK_DRIFT` |
 | Rights | Only those beside the line. A call into a package that has a right needs that right too |
 | It may hold | Its entry and `parts`, and `{"shared": true}` packages that are `kscript/` ones or from GitHub |
 | It may not | Add `commands` or `folders`, bring a copy of a package, find blocks of the project, import another file beside it, or share the project's own libraries |
 
-`kscript fmt`, `check --fix` and the editor do not rewrite the folder, and its tests are not the project's. Cases: [`src/modules/publisher/tests.rs`](../src/modules/publisher/tests.rs).
+`kscript fmt`, `check --fix` and the editor do not rewrite the folder, and its tests are not the project's. Without its line the folder is the project's own code, so `kscript lib remove` deletes the locked files with the line, and names a folder that was changed or holds more. Cases: [`src/modules/publisher/tests.rs`](../src/modules/publisher/tests.rs) and [`tests/publishers.rs`](../tests/publishers.rs).
 
 ## Settings of a desktop app
 
