@@ -270,15 +270,20 @@ fn service(label: &str, source: &str) -> Project {
     project
 }
 
-/// `kscript serve`, then each kind of standalone build.
 #[cfg(feature = "host")]
 fn services(project: &Project) -> Vec<Command> {
+    services_at(project, "127.0.0.1:0")
+}
+
+/// `kscript serve`, then each kind of standalone build.
+#[cfg(feature = "host")]
+fn services_at(project: &Project, address: &str) -> Vec<Command> {
     let mut serve = cli();
     serve
         .current_dir(&project.0)
-        .args(["serve", "main.kscript", "--listen", "127.0.0.1:0"]);
+        .args(["serve", "main.kscript", "--listen", address]);
     let builds = project.ways().into_iter().skip(1).map(|mut way| {
-        way.args(["--listen", "127.0.0.1:0", "--serve"]);
+        way.args(["--listen", address, "--serve"]);
         way
     });
     std::iter::once(serve).chain(builds).collect()
@@ -486,6 +491,46 @@ fn a_service_goes_on_when_nobody_reads_its_log() {
         }
         drop(log);
         assert!(filler.join().unwrap().is_err());
+    }
+}
+
+/// Others can have filled it before the service writes its first line.
+#[cfg(all(feature = "host", unix))]
+#[test]
+fn a_service_starts_when_nobody_reads_its_log() {
+    use std::{io::Write, os::fd::OwnedFd, os::unix::net::UnixStream};
+    let project = service("started", "let none: list<int> = []\necho none[3]");
+    // It cannot say where it listens. The system gives none of these ports to
+    // whoever asks for any.
+    let address = (std::process::id()..)
+        .map(|n| format!("127.0.0.1:{}", 20_000 + n % 12_000))
+        .find(|address| std::net::TcpListener::bind(address).is_ok())
+        .unwrap();
+    for mut way in services_at(&project, &address) {
+        let (_log, mut full) = UnixStream::pair().unwrap();
+        full.set_nonblocking(true).unwrap();
+        for size in [4096, 1] {
+            while full.write(&vec![b'.'; size]).is_ok() {}
+        }
+        full.set_nonblocking(false).unwrap();
+        let child = way.stdout(Stdio::null()).stderr(OwnedFd::from(full));
+        let child = child.spawn().unwrap();
+        let address = address.clone();
+        let mut service = Service { child, address };
+        let mut client = loop {
+            if let Ok(client) = std::net::TcpStream::connect(&service.address) {
+                break client;
+            }
+            assert!(service.child.try_wait().unwrap().is_none());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        // Only a service that stands still takes this long.
+        let limit = std::time::Duration::from_secs(60);
+        client.set_read_timeout(Some(limit)).unwrap();
+        client.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+        let mut reply = Vec::new();
+        client.read_to_end(&mut reply).unwrap();
+        assert!(reply.starts_with(b"HTTP/1.1 500"));
     }
 }
 
