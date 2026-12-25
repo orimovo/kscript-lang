@@ -247,7 +247,7 @@ Bytes that a visitor or another server sends, and files that a program sends bac
 | A file as an answer | Rule |
 | --- | --- |
 | Which | One below `--read` with the size and time it had when it was chosen, else 503. Links are refused as everywhere |
-| Shown in the browser | Only pictures, PDF, sound, video and plain text. Anything else is a download. Every file has `nosniff`, `default-src 'none'` and, as a download, `sandbox` |
+| Shown in the browser | Only pictures, PDF, sound, video and plain text. Anything else is a download. Every file has `nosniff`, `default-src 'none'` and, as a download, `sandbox`. A script is sent as `application/octet-stream`, so no page of the site can run it |
 | Slow | The host sends it, so no worker waits. The client keeps up 128 KiB a second or is cut off. There is no longest time, since a large file takes long |
 
 | A download | Rule |
@@ -289,7 +289,7 @@ Tests: [test_grants.rs](../tests/test_grants.rs).
 | Its service | Ends with the test file, with every copy that [reads ahead](#reading-ahead) |
 | Limits | A request of 1 MiB. A head of 64 KiB and a body of 1 MiB, else `KS_VALUE_LIMIT` |
 
-Not built: the package `kscript/test-app` itself, which belongs in kscript-libraries, and a cookie jar. Tests: [test_app.rs](../tests/test_app.rs).
+The package `kscript/test-app` is in kscript-libraries. Not built: a cookie jar. Tests: [test_app.rs](../tests/test_app.rs).
 
 #### Asking a person
 
@@ -646,6 +646,43 @@ A path into nested data is fixed when the program is built and has at most 16 st
 
 Tests: `typed_forms::`. Reviewed independently on 24 December. The [progress note](../progress/2026-12-24-typed-forms.md#independent-review) says what was run.
 
+## Live components
+
+A [component](components.md) keeps the values that changed in the page. The page comes back from a browser, so all of it is untrusted.
+
+| Threat | Rule |
+| --- | --- |
+| A changed value is edited | HMAC-SHA-256 over the component, site, page, visitor and time. The compiler carries `hostSeal` for `kscript/component` only |
+| Another package signs a state | Only the application, `kscript/routes` and the code that the compiler writes may call the functions of `kscript/component`. For another package it is `KS_GRANT`, also through a function value. It may still declare components |
+| A value of one visitor, page or component is used in another | The signature names all three. The visitor is a cookie whose name ends in `session`, `sessionid`, `sessid`, `sid`, `auth`, `token` or `guest`, that of `kscript/auth`, or the `Authorization` header |
+| ⚠️ A copied page | With such a cookie, a stranger gets 409. With another cookie name, a page is not bound to a person: the stranger can read it, and press it with their own rights |
+| A page from before the session cookie | Goes on for whoever has it, but only from a page of this site |
+| A press reaches the record that took its place | What the page passed in and an action reads is signed too. When it is no longer the same, the answer is 409 |
+| An old page | 12 hours at most |
+| ⚠️ The same page is sent twice in that time | Possible. The press is checked against the data of that moment. Pass a revision for a change that may happen once |
+| An action or a value that the page did not offer | The page function runs for this request, with its guards. The press must equal one that it wrote now, else 403 |
+| A field that nobody offered | Only a field that a control of the drawn page binds is read, and only a choice that it offers. Another one is 403 |
+| An event that no person caused | It runs like a button: only a call that the drawn page writes, and only with the inputs that this event fills. Another input, kind or value is 403 |
+| An item that was never shown | Something dropped or sorted must be an item that the page draws for this visitor now, else 403 |
+| A listener used as a way in | `on:done` runs only after an action that ran, on the server. A press that names it is 403. It runs once and sets off no other |
+| An action removes what its page shows | The page answers 404 or 403 from then on. Only the address or the file that this very action gave is sent instead |
+| Something on a page asks again and again | What comes into view asks again only when more has come above it, and never after a failure. A key that is held down runs as often as it is answered. `every` is at least a second |
+| A file name that hides what it is | `component.download` keeps `a-z`, `0-9`, `.` and `_`, so no letter turns the others around |
+| A hidden input told to another component | A build error (`KS_HIDDEN`), as is a hidden value in `drag=` |
+| An ID that the page may not show | An element is named by a keyed digest of it, never by the ID |
+| An action that sends the visitor away | `component.go` takes an address of this site only. The browser client checks that again |
+| A secret in the page | Signed text can be read. A `hidden` or `private` field and an unexposed model cannot be kept: a build error, at any depth. A password input outside a form is one too. What was typed into a `hidden` input of an action is not written back |
+| A post from another site | `Sec-Fetch-Site` or `Origin` must be this site |
+| A guessed key | `KSCRIPT_SECRET` has at least 32 bytes, else nothing starts (`KS_SECRET`). Only its length is checked, so make it random. Without it, each start draws its own. It is in no log and in no answer, and programs that KScript starts do not get it. ⚠️ Whoever may read the environment of the process can read it |
+| A large post | 16 KiB of state for each component. Files up to the size that the type of that form allows |
+| Script in the page | None inline. Two files from the same site, whose addresses are their hashes |
+| A wider policy for other pages | A page that holds a live component, known by the seal made for this request, is sent with `script-src 'self'` and `connect-src 'self'` beside the strict policy, with no line in `kscript.json`. Only `kscript/routes` sends it. For the application or another package the call is `KS_GRANT`. Every other answer keeps the strict policy: a page without a component, a server error, a redirect, JSON, a file, and a page that names a policy of its own |
+| A script that a visitor uploaded | Such a page runs any script file of the same site, so no answer of a program is one, whatever the file is called. A download named `x.js` says `application/octet-stream` and `nosniff`, because `<script src>` runs a download too. Two things are scripts: the client of live components, and `.js` and `.mjs` below `--public`. That folder may not overlap `--write` or `--edit`. ⚠️ Another program that copies the files of visitors into `--public` undoes this |
+
+⚠️ The page function runs twice for each press. It runs once more for files over 1 MiB, for a component that hears another, and for an item from a component further down. The guards run once, before. Keep changes in actions.
+
+Tests: `live_components::`, `component_actions::` and `tests/live.py` in kscript-libraries, which also uses three browsers. Both halves were reviewed independently on 25 December: [the first](../progress/2026-12-25-live-components-review.md) and [the second](../progress/2026-12-24-live-state.md#review-of-the-second-half-25-december).
+
 ## Derived fields and nested structs
 
 A [derived field](language.md#derived-fields-and-nested-structs) resolves to the source's own type and rule, so it cannot be looser. A `private` source can be derived only in the file that wrote the mark. A `private set` source, which every file may read, can be derived anywhere and stays `private set`: only the deriving file sets it, on its own struct, and data never does. A mark is tied to the deriving struct, whose value is not accepted as the source. The compiler checks each derived field against the strictest mark along the whole chain of sources and refuses one whose mark is missing. A default written on a derived field must pass the source's rules, and a [literal field](language.md#derived-fields-and-nested-structs) is a `oneOf` of one value, so input is never filled in or corrected. A nested struct composes its parent and cannot declare a parent field again, so no variant makes one optional, looser or visible. One file marks a private field: if any other part of a composed struct, from another file, declares it, marked or not, that is `KS_PRIVATE`. Otherwise that file could set it, read it, give it a default or clear the default its methods rely on. Regression: [`tests/derived_types.rs`](../tests/derived_types.rs).
@@ -952,7 +989,7 @@ A program with the pipe of another would keep the caller of that one waiting unt
 
 On the first run of a newly built program, Windows can take longer than usual to start it, probably because of an antivirus scan (not measured). Check: `cargo test --locked --all-features --test it -- process_timeout:: process::`.
 
-`--connect` grants a single numeric loopback or private TCP endpoint. The [network](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-net/src/index.kscript) and [Redis](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-redis/src/index.kscript) adapters share that grant. It grants access to the endpoint as a whole. Neither implements TLS. Use only trusted isolated endpoints. Redis currently requires unauthenticated RESP2, QUIT and the default database. Never assume a timed-out write was rolled back.
+`--connect` grants a single numeric loopback or private TCP endpoint. The [network](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-net/src/index.kscript) adapter and `kscript/redis` 0.1 share that grant. It grants access to the endpoint as a whole. Neither implements TLS. Use only trusted isolated endpoints. `kscript/redis` 0.1 requires unauthenticated RESP2, QUIT and the default database. Since 0.2.0 [`kscript/redis`](redis.md) uses `--service` in its place, with a password and TLS. Never assume a timed-out write was rolled back.
 
 ## Optional service processes
 
@@ -1099,7 +1136,7 @@ Regression: [`tests/parallel_reads.rs`](../tests/parallel_reads.rs), [`src/ahead
 | --- | --- |
 | Commands | A fixed list in the [host](../src/connect.rs), matched exactly with its operand count: `PING`, `GET key`, `EXISTS key`. Any other command is `KS_READ_ONLY`, and an argument that is not a list of text is `KS_TYPE`, before a connection opens |
 | Request | The host writes it, with each operand behind its length in bytes, then `QUIT`. An operand that holds line breaks or another command stays data |
-| Reply | Not read by the host. `kscript/redis` checks it, as before |
+| Reply | Not read by the host. `kscript/redis` 0.1 checks it, as before. 0.2.0 does not use this call |
 | Deadline | The connection is closed at the deadline (`KS_TIMEOUT`) and nothing is sent again. The server may still finish a read it has received |
 | ⚠️ Endpoint | The grant names an address, not a protocol. The command only reads if a Redis server answers there and has not renamed its commands. A line-based service such as memcached could take the lines of a key as commands, writes included, also from a `parallel` entry. Grant a Redis endpoint only |
 | ⚠️ Other calls | `hostExchange` with the same delegation can still send any bytes, a write included. It is refused in a `parallel` entry |

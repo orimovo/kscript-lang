@@ -98,9 +98,16 @@ fn runtime_source(source: &str) -> &str {
 
 // Inverse of `pack` in build.rs: `values`, then the other runtime sources.
 fn packed_sources() -> Vec<String> {
-    let bytes =
-        crate::pack_codec::decode(include_bytes!(concat!(env!("OUT_DIR"), "/runtime.pack")))
-            .expect("compiler-owned runtime source");
+    unpack(include_bytes!(concat!(env!("OUT_DIR"), "/runtime.pack")))
+}
+
+/// Those that only a program with a host needs: `sockets`, then `system`.
+fn packed_host() -> Vec<String> {
+    unpack(include_bytes!(concat!(env!("OUT_DIR"), "/host.pack")))
+}
+
+fn unpack(bytes: &[u8]) -> Vec<String> {
+    let bytes = crate::pack_codec::decode(bytes).expect("compiler-owned runtime source");
     String::from_utf8(bytes)
         .expect("compiler-owned runtime source")
         .split('\0')
@@ -140,6 +147,9 @@ fn standalone_runtime_sources_match_the_stripped_files() {
         assert_eq!(text_over_a_line(file), None);
     }
     assert_eq!(packed.len(), 22);
+    let host = [include_str!("sockets.rs"), include_str!("system.rs")];
+    assert_eq!(packed_host(), host.map(crate::pack_codec::strip));
+    assert_eq!(host.map(text_over_a_line), [None, None]);
 }
 
 /// The line where a text starts that ends on a later one without a backslash.
@@ -159,7 +169,12 @@ fn text_over_a_line(source: &str) -> Option<usize> {
             let mut chars = found.char_indices().skip(1);
             while let Some((_, c)) = chars.next() {
                 match c {
-                    '\\' => drop(chars.next()),
+                    // Windows has two characters at the end of a line.
+                    '\\' => {
+                        if let Some((_, '\r')) = chars.next() {
+                            chars.next();
+                        }
+                    }
                     '"' => break,
                     '\n' => return Some(source[..start].lines().count()),
                     _ => {}
@@ -247,6 +262,7 @@ fn a_text_over_a_line_is_found() {
     let fine =
         "// don't \"\nlet c = ('\"', '\\'', 'a', b\"\\\"\", \"a\\\n  b\", r\"/\");\nfn f<'a>() {}";
     assert_eq!(text_over_a_line(fine), None);
+    assert_eq!(text_over_a_line(&fine.replace('\n', "\r\n")), None);
 }
 
 /// The operations of service.rs.
@@ -584,6 +600,15 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub fn replace_by(_:&Option<std::path::PathBuf>,_:&str,_:std::time::Instant,_:impl FnOnce(&std::fs::File)->Result<(),&'static str>)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
         };
         writeln!(source, "mod disk {{\n{disk}\n}}").unwrap();
+        let seal = if uses("hostSeal") {
+            runtime_source(include_str!("seal.rs"))
+        } else {
+            r#"pub fn check()->Result<(),&'static str>{Ok(())}
+            pub fn sign(_:&str,_:u64)->String{String::new()}
+            pub fn name(_:&str)->String{String::new()}
+            pub fn holds(_:&str,_:&str,_:u64,_:i64)->bool{false}"#
+        };
+        writeln!(source, "mod seal {{\n{seal}\n}}").unwrap();
         let apps = if uses("hostApp") {
             runtime_source(include_str!("app_folders.rs"))
         } else {
@@ -610,8 +635,9 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub fn call(_:&str,_:&[crate::values::Val],_:impl Fn(&str)->Option<std::ffi::OsString>)->Result<crate::values::Val,String>{Err("KS_GRANT".into())}"#
         };
         writeln!(source, "mod settings {{\n{settings}\n}}").unwrap();
+        let host = packed_host();
         let sockets = if uses("hostSocket") || uses("hostReceive") {
-            runtime_source(include_str!("sockets.rs"))
+            runtime_source(&host[0])
         } else {
             r#"use std::{collections::BTreeMap, net::{TcpListener, TcpStream}, time::Duration};
             use crate::values::Val;
@@ -642,10 +668,10 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         writeln!(
             source,
             "pub mod system {{\n{}\n}}",
-            runtime_source(include_str!("system.rs"))
+            runtime_source(&host[1])
         )
         .unwrap();
-        setup = r#"if let Err(code) = system::configure(&options) { runtime::refuse(3, format_args!("{code}")) }"#;
+        setup = r#"if let Err(code) = system::configure(&options) { runtime::refuse(true, 3, format_args!("{code}")) }"#;
     }
     if setup.is_empty() {
         writeln!(source, "mod cycle {{\n{cycle}\n}}").unwrap();
@@ -1009,7 +1035,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     writeln!(
         source,
         // The first thread has whatever stack the system gives it.
-        "fn main() {{ let run=std::thread::Builder::new().stack_size(runtime::STACK).spawn(||{{ let options=words::begin::<WANTS>(RULES.get_or_init(rules)); {setup} launch({},&options); }}); match run.map(std::thread::JoinHandle::join) {{ Ok(Ok(()))=>(), Ok(Err(_))=>std::process::exit(101), Err(_)=>{{ eprintln!(\"{{}}\", runtime::LIMIT); std::process::exit(3) }} }} }}",
+        "fn main() {{ let run=std::thread::Builder::new().stack_size(runtime::STACK).spawn(||{{ let options=words::begin::<WANTS>(RULES.get_or_init(rules), {}); {setup} launch({},&options); }}); match run.map(std::thread::JoinHandle::join) {{ Ok(Ok(()))=>(), Ok(Err(_))=>std::process::exit(101), Err(_)=>{{ eprintln!(\"{{}}\", runtime::LIMIT); std::process::exit(3) }} }} }}",
+        !setup.is_empty(),
         program.bodies[0].slots
     )
     .unwrap();

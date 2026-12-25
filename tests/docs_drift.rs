@@ -299,12 +299,12 @@ const FRAGMENT_CEILING: usize = 31;
 /// Libraries that reach a service program, which a project grants by name.
 const SERVICES: &[&str] = &[
     "ai", "auth", "cache", "client", "database", "desktop", "job", "mail", "oidc", "orm", "queue",
-    "shared", "sql", "worker",
+    "redis", "shared", "sql", "worker",
 ];
 
 /// Libraries the pinned catalogue does not hold yet. Their examples are
 /// checked from the first catalogue that does. Then take the name out.
-const NEXT: &[&str] = &["settings"];
+const NEXT: &[&str] = &[];
 
 struct Block {
     chapter: String,
@@ -378,6 +378,10 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
         );
     }
     let catalogue = support::catalogue();
+    let live = catalogue.as_ref().is_some_and(|(_, data)| {
+        let library = data["files"]["kscript-component/src/index.kscript"].as_str();
+        library.is_some_and(|text| text.contains("export fn begin("))
+    });
     let mut failures = Vec::new();
     // A `more` example continues the ones above it, so it is checked with them.
     let mut above = (String::new(), String::new());
@@ -417,9 +421,11 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
             let files = catalogue.as_ref().map(|(_, data)| &data["files"]);
             files.is_none_or(|files| files[format!("kscript-{name}/kscript.json")].is_null())
         };
-        if NEXT
-            .iter()
-            .any(|name| imports.contains(*name) && waits(name))
+        // The pinned component package is from before components kept their own state.
+        if imports.contains("component") && !live
+            || NEXT
+                .iter()
+                .any(|name| imports.contains(*name) && waits(name))
         {
             continue;
         }

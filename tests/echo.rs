@@ -581,6 +581,34 @@ fn a_service_that_cannot_start_ends_when_nobody_reads_its_log() {
     }
 }
 
+/// Only a service leaves without its reader. The word alone makes none.
+#[cfg(all(feature = "host", unix))]
+#[test]
+fn a_program_that_is_no_service_waits_for_its_reader() {
+    use std::io::Read;
+    let project = Project::new("no-service", "echo 1\n");
+    for way in project.ways().split_off(1) {
+        let start = |log: Stdio| {
+            let mut program = Command::new(way.get_program());
+            program.args(["--serve", "no-such-word"]);
+            program.stdout(Stdio::null()).stderr(log).spawn().unwrap()
+        };
+        let (mut log, full) = full_log();
+        let mut child = start(full.into());
+        // A service would be gone after one second.
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        let mut told = Vec::new();
+        log.read_to_end(&mut told).unwrap();
+        assert_eq!(child.wait().unwrap().code(), Some(2), "{way:?}");
+        assert_ne!(told.last(), Some(&b'.'), "{way:?}");
+        // Nobody is there at all.
+        let (reader, closed) = std::os::unix::net::UnixStream::pair().unwrap();
+        drop(reader);
+        let mut child = start(std::os::fd::OwnedFd::from(closed).into());
+        assert_eq!(child.wait().unwrap().code(), Some(2), "{way:?}");
+    }
+}
+
 #[cfg(feature = "host")]
 #[test]
 fn a_service_that_cannot_start_says_why_after_all_it_printed() {
