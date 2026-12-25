@@ -1471,6 +1471,11 @@ fn instruction(
         }
         #[cfg(feature = "host")]
         Host(k) => {
+            // Random bytes are paid for before they are drawn.
+            let pay = match &*p.strings[k] {
+                "hostRandom" => "s.charge(system::random_steps(&s.stack))?;",
+                _ => "",
+            };
             // What came before the wait is over: a window may stay open.
             let renew = match &*p.strings[k] {
                 "hostOwnWait" => {
@@ -1479,7 +1484,7 @@ fn instruction(
                 _ => "",
             };
             format!(
-                "{{s.output.send()?;let value=system::call({}, &mut s.stack)?;{renew}value}}",
+                "{{s.output.send()?;{pay}let value=system::call({}, &mut s.stack)?;{renew}value}}",
                 string(k)
             )
         }

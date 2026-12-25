@@ -1,5 +1,5 @@
 // Build the optional application runtime once on the publisher's machine.
-// The Linux stream host also uses Cargo's locked offline dependencies.
+// The Linux and Windows hosts also use Cargo's locked offline dependencies.
 // Embed it in the build-capable CLI so linking never trusts project archives.
 #![forbid(unsafe_code)]
 use std::{env, path::PathBuf, process::Command};
@@ -277,14 +277,23 @@ fn templates(
     discard: Option<&std::ffi::OsStr>,
 ) {
     let host = !feature.is_empty();
-    let lib = if host && target.contains("-linux-") {
+    // These hosts link crates: a socket helper on Linux, the system's random
+    // source on Windows. Bare rustc has none, so Cargo builds them.
+    let windows = target.contains("-windows-");
+    let cargo = host && (windows || target.contains("-linux-"));
+    let lib = if cargo {
         // A private target directory keeps the inner build independent of
-        // the publisher's lock. Only this template needs a socket helper.
+        // the publisher's lock.
         let dir = out.join(match feature {
             "own" => "runtime-own",
             _ => "runtime",
         });
-        let status = Command::new(env::var_os("CARGO").unwrap())
+        let mut command = Command::new(env::var_os("CARGO").unwrap());
+        // Built programs on Windows are for size, like those without a host.
+        if windows {
+            command.env("CARGO_PROFILE_IMAGE_OPT_LEVEL", "s");
+        }
+        let status = command
             .args([
                 "build",
                 "--package",
@@ -300,8 +309,8 @@ fn templates(
             ])
             .arg(&dir)
             .status()
-            .expect("Cannot build the KScript stream host");
-        assert!(status.success(), "Failed to build the KScript stream host");
+            .expect("Cannot build the KScript host");
+        assert!(status.success(), "Failed to build the KScript host");
         dir.join(target).join("image")
     } else {
         let dir = out.join(format!("rlib{feature}"));
@@ -329,7 +338,7 @@ fn templates(
         let mut command = Command::new(env::var_os("RUSTC").unwrap());
         let mut archive = std::ffi::OsString::from("ks_image=");
         archive.push(lib.join("libks_image.rlib"));
-        if host && target.contains("-linux-") {
+        if cargo {
             command.arg("-L").arg(lib.join("deps"));
         } else {
             command.arg("-L").arg(&lib);

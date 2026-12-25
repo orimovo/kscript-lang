@@ -95,7 +95,7 @@ The other computer needs no KScript. The window program and the script are insid
 | `version` | `1.0.0` | Three numbers with dots |
 | `id` | `app.kscript.` and the name | Words with dots, like a domain backwards. The data folder has this name, so keep it |
 | `icon` | The one of KScript | A PNG of at least 256 x 256, better 1024 x 1024 |
-| `files` | None | Files and folders of the project. The app gets its own copies. A `.env` file among them stops the build |
+| `files` | None | Files and folders of the project. The app gets its own copies. [Not all of a folder goes in](#what-goes-into-the-app) |
 | `rights` | None | The table below |
 
 ### What the app may do
@@ -126,6 +126,21 @@ The other computer needs no KScript. The window program and the script are insid
 | `.env` and `.env.NAME` | Never read, neither at the build nor where the app starts. Name a variable under `rights.env` instead |
 
 ⚠️ A person can read what is in the app: the settings of the service, with a password in them, are a file inside. The file of `rights.service` is checked as one of [`build.files`](security.md#files-inside-a-built-program), and the build names it.
+
+### What goes into the app
+
+`files` keeps the rules of [`build.files`](security.md#files-inside-a-built-program) for what goes to other people.
+
+| In `files` | What the build does |
+| --- | --- |
+| A settings file, such as `.env` or `live.env.bak`, listed or in a folder | Stops |
+| A hidden file or folder in a listed folder, such as `.git` or `.npmrc` | Leaves it out, says how many and names up to ten. `.DS_Store` is not named |
+| A hidden name in the list | Stops. Writing its name does not put it in |
+| A link, or a file with a second name (hard link) | Stops |
+| A name spelt in another case, or one that ends in a dot or a space | Stops |
+| A file that changes during the build | Linux and macOS stop: build again. Windows lets no other program rename or delete it while it is read, and does not see a write into it |
+
+⚠️ An app that needs a hidden file stops getting it: give the file a name without a dot in front. ⚠️ A secret under another name, such as `keys.json`, goes in when it is listed or in a listed folder.
 
 ### The first opening on another computer
 

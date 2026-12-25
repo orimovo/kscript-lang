@@ -1,2 +1,8 @@
-// Supply these rows to the application's database seeding code.
-export fn rows(): list => [{id: 1, name: "{{Name}} A"}, {id: 2, name: "{{Name}} B"}]
+import "kscript/database" as seeder
+
+// Run it with: kscript db seed {{file}}
+export seeder {{name}} {
+    fn run() {
+        // Save rows here, with a model or with SQL.
+    }
+}

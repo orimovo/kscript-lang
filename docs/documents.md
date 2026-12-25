@@ -1,6 +1,20 @@
 # Documents and LaTeX
 
-KScript can keep LaTeX fragments in your source and check their structure with `kscript/latex`. It does not lay out pages or make PDF or Word files; you compile the `.tex` text with a TeX tool of your own.
+KScript can keep LaTeX fragments in your source and check their structure with `kscript/latex`. It can also render LaTeX itself, with no TeX tool, through `kscript/document`.
+
+## PDF, Word, Markdown and HTML from LaTeX
+
+From `kscript/document` 0.2.0, `->latex(text)` reads LaTeX into a document. A `.tex` file is its text from `io.readText`.
+
+| To get | Call | Package |
+| --- | --- | --- |
+| HTML | `->toHtml()` | `kscript/document` |
+| Markdown | `->toMarkdown()` | `kscript/document` |
+| PDF, and its page count | `pdf.bytes(doc)`, `pdf.pages(doc)` | `kscript/pdf` |
+| Word | `word.bytes(doc)` | `kscript/word` |
+| Words without formulas and code | `->words()` | `kscript/document` |
+
+It reads the common commands of a paper. Any other command is a `DocumentError` with its line, so nothing is dropped without a word. The [package guide](https://kscript.orimovo.co.uk/docs/lib/document/) lists them. Save the bytes with `io.writeBytes`.
 
 ## Smallest example
 
@@ -84,21 +98,15 @@ kscript run main.kscript --write out
 
 ## Text from other people
 
-⚠️ `kscript/latex` has no escaping function. Passing the check does not make text safe to compile. A name containing `&`, `%` or `\input` changes the document.
-
-Put only values you have limited into LaTeX. For example, allow plain letters, digits and spaces.
+⚠️ Passing the check does not make text safe to compile. A name containing `&`, `%` or `\input` changes the document. Put such a value through `latex.escape` first, so LaTeX prints it as it is.
 
 ```kscript
-fn plain(value: string): string {
-    let allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 "
-    if not value->containsOnly(allowed) => throw Invoice "Unsupported character in a name"
-    return value
-}
+import "kscript/latex" as latex
 
-echo plain("Design work")
+echo latex.escape("Salt & Sons, 100%")
 ```
 
-Compile documents built from outside input in an isolated place, with shell escape turned off in your TeX tool.
+This prints `Salt \& Sons, 100\%`. `escape` is for text, not for a formula or a file name. Compile documents built from outside input in an isolated place, with shell escape turned off in your TeX tool.
 
 ## Limits and permissions
 
