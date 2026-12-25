@@ -248,13 +248,14 @@ fn taken(outbox: &Path, site: &str) -> Vec<String> {
             let text = mail[key].as_str().unwrap_or_default();
             text.chars().filter(|c| !c.is_control()).collect()
         };
-        let link = plain("link");
-        let link = match link.strip_prefix(SITE) {
-            Some(page) if page.starts_with('/') => format!("      {site}{page}\n"),
-            _ => String::new(),
-        };
+        // The mail about a lost passkey has a second one, which stops it.
+        let links: String = [plain("link"), plain("stop")]
+            .iter()
+            .filter_map(|link| link.strip_prefix(SITE).filter(|page| page.starts_with('/')))
+            .map(|page| format!("      {site}{page}\n"))
+            .collect();
         Some(format!(
-            "MAIL  {}  {}\n{link}",
+            "MAIL  {}  {}\n{links}",
             plain("address"),
             plain("subject")
         ))
@@ -437,6 +438,8 @@ fn prepare(root: &Path, program: &[u8], accounts: bool) -> Result<PathBuf> {
         settings["identity"] = inside(ACCOUNTS)?;
         settings["recoveryOutbox"] = inside(OUTBOX)?;
         settings["mail"] = json!({ "site": SITE, "from": "site@example.test" });
+        // Nobody waits a day to try the page for a lost passkey.
+        settings["passkeys"] = json!({ "recoveryHours": 0 });
         let _ = MAIL.set(outbox);
     }
     folder.put(SETTINGS, settings.to_string().as_bytes(), 0o600)?;
@@ -496,6 +499,10 @@ mod tests {
             put("ks-sign-in-5.json", &mail(link));
             assert_eq!(taken(&outbox, SITE)[0].lines().count(), 1, "{link}");
         }
+        let lost = json!({"link":"http://localhost/a?code=x","stop":"http://localhost/b?code=y"});
+        put("ks-recover-1.json", &lost.to_string());
+        let shown = taken(&outbox, "http://localhost:8080").remove(0);
+        assert_eq!(shown.matches("http://localhost:8080/").count(), 2);
         fs::remove_dir_all(&outbox).unwrap();
         assert!(taken(&outbox, SITE).is_empty());
     }

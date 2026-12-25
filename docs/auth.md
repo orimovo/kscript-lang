@@ -126,7 +126,8 @@ MAIL  ada@example.com  Sign in to localhost
 
 - Open the address that is shown there. A cookie of `localhost` does not count on `127.0.0.1`.
 - A link opens a session, so it goes to a terminal only. Otherwise the mail stays in `.kscript/services/outbox`, and the program says so.
-- The links lead to `/sign-in`, `/verify-address`, `/change-address` and `/reset-password`.
+- The links lead to `/sign-in`, `/verify-address`, `/change-address`, `/reset-password`, `/recover-account` and `/stop-recovery`.
+- [Passkeys](#passkeys) work too, at `localhost` and not at `127.0.0.1`. The link for a lost one waits a day on a real site, and not at all here.
 
 `--env local` lets sign-in work on `http://localhost`, `127.0.0.1` and `[::1]` with any port, also in Safari. All of these must hold:
 
@@ -208,6 +209,19 @@ routes {
 
 Sign-out uses `oidc.logout(request, origin, csrf)` with the token from `oidc.viewer(request)`. Before a sensitive action, ask the person to sign in again with `oidc.begin(request, "/billing", prompt: "login", maxAge: 300)`. The [example site](https://github.com/orimovo/kscript-libraries/blob/main/examples/oidc-site/main.kscript) has sign-out, step-up and account deletion notices.
 
+## Passkeys
+
+A person can sign up and sign in with a fingerprint, a face or a PIN on their own device. It can be the only way in, or an extra one beside a password.
+
+| Step | Where |
+| --- | --- |
+| 1. Turn it on | `"passkeys": {}` in the [provider's configuration](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md#passkeys). `--service local` has it already |
+| 2. Set the address | `http.origin` in `kscript.json`. A passkey belongs to one site |
+| 3. Serve the script | A copy of `client/passkey.js` of `kscript/auth`. It works under `script-src 'self'` |
+| 4. Write the forms | [Options, helpers and a page to copy](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-auth/README.md#passkeys), or start from the [example](https://github.com/orimovo/kscript-libraries/tree/main/examples/passkeys) |
+
+⚠️ No mailed link opens an account that has only passkeys. A person who lost the device gets a link that waits for 24 hours, and the address gets a second link to stop it.
+
 ## Protect routes and records
 
 | Need | Write |
@@ -227,7 +241,7 @@ See [routes and guards](http.md#guards-and-groups). A guard does not replace the
 | Transport | HTTPS through a proxy that keeps `Host` and `Origin`. See [HTTPS](security.md#https-and-certificate-failures) |
 | Password attempts | Five in 60 seconds for each address. Add your own limit for each client |
 | Cookies | `Secure`, `HttpOnly`, `SameSite=Lax`, or `Strict` if you ask |
-| Not provided | Email address verification, passkeys, two-factor codes, roles |
+| Not provided | Two-factor codes, roles |
 | Logs | Keep passwords, tokens and cookies out |
 
 More: [OpenID Connect boundaries](security.md#signing-in-with-openid-connect).

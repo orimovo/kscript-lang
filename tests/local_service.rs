@@ -300,6 +300,7 @@ fn a_project_with_accounts_gets_a_private_store_and_outbox_for_them() {
     // It mails nobody, and its links open on this computer.
     assert_eq!(settings["mail"]["site"], "http://localhost");
     assert!(settings["mail"].get("sendgrid").is_none());
+    assert_eq!(settings["passkeys"], json!({ "recoveryHours": 0 }));
     assert_eq!(mode(&made.join("outbox")), 0o700);
     fs::set_permissions(made.join("outbox"), fs::Permissions::from_mode(0o755)).unwrap();
     place.ok();
