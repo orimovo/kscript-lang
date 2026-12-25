@@ -1,9 +1,46 @@
 //! `lib update`: the installed libraries at the versions of this release. It
 //! compiles the main program with them before anything changes, never replaces
 //! a folder that somebody changed, and gives no right.
-use super::change::{Change, exact, folder, missing};
+//!
+//! `kscript make app` copies libraries without a pin. Such a copy counts as
+//! installed only while its bytes are exactly those of a release.
+use super::change::{Change, exact, folder, missing, slug};
 use super::install::{Check, Release, conflict, declared, manifest, shares};
 use super::*;
+
+const RELEASED: &str = include_str!("released_packages.txt");
+
+/// Whether this is a `kscript/` library where `lib add` or `make app` puts one.
+fn ours(id: &str, dep: &Dependency) -> bool {
+    let at = dep.path.as_deref();
+    id.starts_with("kscript/") && at.is_some_and(|at| at == folder(id) || at == slug(id))
+}
+
+/// The pin of a copy that has none, when nothing in its folder is anybody's
+/// own: it holds what this release has, or what an earlier one had.
+fn copied(
+    place: &Path,
+    id: &str,
+    release: Option<&Release>,
+    libraries: &Catalogue,
+) -> Option<Value> {
+    if let Some(release) = release {
+        let pin = release.declaration()["pin"].take();
+        if exact(place, &pin) {
+            return Some(pin);
+        }
+    }
+    // A catalogue brings the list of the releases up to its own.
+    let later = libraries.file("released.txt").unwrap_or_default();
+    RELEASED.lines().chain(later.lines()).find_map(|line| {
+        let mut words = line.split(' ');
+        if words.next() != Some(id) {
+            return None;
+        }
+        let pin = json!({"version": words.next()?, "sha256": words.next()?});
+        exact(place, &pin).then_some(pin)
+    })
+}
 
 /// Whether `version` is after the one the project has, if it has one.
 pub(super) fn newer(version: &str, had: Option<&str>) -> bool {
@@ -23,7 +60,7 @@ fn refused(id: &str, reason: &str) -> Value {
     let (message, help) = match reason {
         "changed" => (
             "The folder of this library was changed",
-            "Take your changes out of it, or remove the folder, then update again.",
+            "Move the folder away, so that your changes stay in it, then update again.",
         ),
         "elsewhere" => (
             "This library is not one that kscript lib add installed",
@@ -88,6 +125,22 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
     let mut kept = vec![];
     let mut queue = VecDeque::new();
     let mut again = vec![];
+    // What each folder holds, and the folders that stay because somebody
+    // changed them.
+    let mut pins: BTreeMap<&str, Value> = BTreeMap::new();
+    let mut theirs: Vec<&str> = vec![];
+    for (id, dep) in &app.dependencies {
+        let pin = match (&dep.pin, &dep.path) {
+            (None, Some(at)) if ours(id, dep) => {
+                let release = Release::read(&libraries, id).ok();
+                copied(&root.join(at), id, release.as_ref(), &libraries)
+            }
+            (pin, _) => pin.clone(),
+        };
+        if let Some(pin) = pin {
+            pins.insert(id, pin);
+        }
+    }
     for (id, dep) in &app.dependencies {
         if !wanted(id) {
             continue;
@@ -105,14 +158,17 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
             }
             continue;
         }
-        let place = root.join(folder(id));
-        let had = dep.pin.as_ref().and_then(|pin| pin["version"].as_str());
+        let ours = ours(id, dep);
+        let place = match &dep.path {
+            Some(at) if ours => root.join(at),
+            _ => root.join(folder(id)),
+        };
         let release = Release::read(&libraries, id).ok();
-        let reason = match (&dep.pin, &release) {
-            (None, _) => "elsewhere",
-            _ if !id.starts_with("kscript/") || dep.path.as_ref() != Some(&folder(id)) => {
-                "elsewhere"
-            }
+        let pin = pins.get(id.as_str());
+        let had = pin.and_then(|pin| pin["version"].as_str());
+        let reason = match (pin, &release) {
+            _ if !ours => "elsewhere",
+            (None, _) if !missing(&place) => "changed",
             (Some(pin), _) if !missing(&place) && !exact(&place, pin) => "changed",
             (_, None) => "absent",
             (_, Some(release)) if newer(release.version(), had) => "",
@@ -130,13 +186,17 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
                 {
                     item["catalogue"] = json!(release.version());
                 }
+                if reason == "changed" {
+                    item["path"] = json!(dep.path);
+                    theirs.extend(dep.path.as_deref());
+                }
                 kept.push(item);
                 continue;
             }
             _ => return Err(refused(id, reason)),
         };
         release.compiler()?;
-        if newer(release.version(), had) {
+        if had.is_some() && newer(release.version(), had) {
             updated.push(json!({"package": id, "from": had, "to": release.version()}));
         } else {
             added.push(json!({"package": id, "version": release.version()}));
@@ -180,14 +240,30 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
         if let Some(dep) = declared(&mut data, &release.id) {
             dep["pin"] = release.declaration()["pin"].take();
         }
-        change.stage(&release, false)?;
+        change.stage(&release, false, app.dependencies.get(&release.id))?;
         ids.push(release.id);
     }
     let changed = !updated.is_empty() || !added.is_empty();
     let mut needs = vec![];
     let mut problems = Value::Null;
-    if !ids.is_empty() {
+    let main = match app.entry.as_os_str().is_empty() {
+        true => root.join("main.kscript"),
+        false => app.entry.clone(),
+    };
+    // Also when nothing moves: the reply says whether the project compiles.
+    let there = main.is_file();
+    let mut lacks = false;
+    if !ids.is_empty() || there {
         let mut check = Check::new(root, &data, &change, &omit)?;
+        // The main program first: a right that only a library lacks is not its.
+        let mut broken = None;
+        if there {
+            let scratch = check.entry();
+            check.enter(main.canonicalize().map_err(|_| denied())?)?;
+            broken = check.refusal(None)?;
+            lacks = !check.needs.is_empty();
+            check.enter(scratch)?;
+        }
         for id in &ids {
             let source = format!("import {} as it\n", json!(id));
             let Some(e) = check.refusal(Some(source))? else {
@@ -196,8 +272,8 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
             // It may only compile inside a program, unless an older copy that
             // stays is in the way.
             let behind = |other: &String| {
-                let dep = app.dependencies.get(other);
-                let had = dep.and_then(|dep| dep.pin.as_ref()?["version"].as_str());
+                let pin = pins.get(other.as_str());
+                let had = pin.and_then(|pin| pin["version"].as_str());
                 let release = Release::read(&libraries, other);
                 !ids.contains(other) && release.is_ok_and(|r| newer(r.version(), had))
             };
@@ -208,30 +284,30 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
                 problems = alone(id, &kept, change.named(e));
             }
         }
-        let main = match app.entry.as_os_str().is_empty() {
-            true => root.join("main.kscript"),
-            false => app.entry.clone(),
-        };
-        if problems.is_null() && main.is_file() {
-            let real = main.canonicalize().map_err(|_| denied())?;
-            check.enter(real)?;
-            if let Some(e) = check.refusal(None)? {
-                problems = change.named(e);
-            }
+        if problems.is_null()
+            && let Some(e) = broken
+        {
+            problems = change.named(e);
         }
         needs = check.needs;
     }
     if problems["outdated"].is_array() && !anyway {
         return Err(problems);
     }
-    if !problems.is_null() && !anyway {
+    // A program that was broken before stops no update that moves no library.
+    if !problems.is_null() && !anyway && !ids.is_empty() {
         let mut e = error(
             "KS_PACKAGE_CONFLICT",
             "The main program does not compile with the new versions",
         );
-        e["help"] = json!(
-            "Nothing was changed. To take the new versions first and then change your code: kscript lib update --anyway"
-        );
+        let mut help = "Nothing was changed. To take the new versions first and then change your code: kscript lib update --anyway".to_owned();
+        if !theirs.is_empty() {
+            help = format!(
+                "{help}\nThese folders hold changes of yours and were not updated: {}. To update one, move it away first.",
+                theirs.join(", ")
+            );
+        }
+        e["help"] = json!(help);
         let mut also = match problems.as_object_mut().and_then(|e| e.remove("also")) {
             Some(Value::Array(also)) => also,
             _ => vec![],
@@ -246,8 +322,10 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
         }
         change.commit(&data, &omit)?;
     }
+    // Unknown without a main program, unless a library already failed.
+    let compiles = (there || !problems.is_null()).then(|| problems.is_null() && !lacks);
     Ok(json!({
         "updated": updated, "added": added, "kept": kept, "needs": needs,
-        "changed": changed && !dry, "compiles": problems.is_null()
+        "changed": changed && !dry, "compiles": compiles
     }))
 }

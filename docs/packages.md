@@ -224,15 +224,27 @@ $ kscript lock
 | --- | --- |
 | Where the versions come from | The installed release. The command uses no network. `kscript update` installs a newer release |
 | What it changes | Folders of `kscript/` libraries that hold exactly what they were installed with, and their pins. A version goes up, never down |
+| Copies that `kscript make app` made | The same, though they have no pin: while a copy holds exactly the bytes of a release. It gets a pin, and stays where it is |
 | Shared packages that are new | Come along, and are listed |
 | One library that needs a newer other one | `KS_PACKAGE_CONFLICT` with the whole command, such as `kscript lib update kscript/orm kscript/sql`. Nothing changes |
 | Labels and rights | Stay. A right that a new version asks for is listed and not given |
-| A folder you changed, a package of your own | Stays. Name it, and the command is refused and changes nothing |
+| A folder you changed, a package of your own | Stays. Name it, and the command is refused and changes nothing. To take the new version, move your folder away first |
 | Your program | The main program is compiled with the new versions first. If that fails, nothing changes and you see the errors. `--anyway` takes the versions, so that you can change your code after it |
+| `compiles` in the reply | Also said when nothing moved. `false` when the main program does not compile, or lacks a right. `null` without a main program |
 | `kscript.lock` | Is not written. Review the change, then run `kscript lock` |
 | All or nothing | A failure puts everything back. If the command is killed, the next `kscript lib get`, `add`, `why` or `update` repairs the folders |
 
-Tests: [library_updates.rs](../tests/library_updates.rs).
+A project of the last KScript release, for example from `kscript make app shop --fullstack`:
+
+```
+$ kscript update          # the new release, with its libraries
+$ cd shop
+$ kscript lib update      # moves the copies up
+$ kscript lock
+$ kscript test
+```
+
+Tests: [library_updates.rs](../tests/library_updates.rs). Every pull request also moves the starters of the last release to the new build ([starter_upgrade.py](../tools/starter_upgrade.py)).
 
 ### Select labels
 
