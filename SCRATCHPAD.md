@@ -33,7 +33,7 @@ Evidence, remaining checks and next owner
 | A model is bound through the file that declares it | Only for files of the application, whose rights are one set |
 | Defaults for a struct in `create` | No `private` field from data, a hidden default stays hidden |
 
-Reproduce with the two commands in [the progress note](progress/2026-12-24-starters.md#checks). Executed on macOS with SQLite. Windows, Linux and PostgreSQL run in CI.
+Reproduce with the two commands in [the progress note](progress/2026-12-24-starters.md#checks). Executed on macOS with SQLite and PostgreSQL 17. Windows and Linux run in CI only.
 
 ### RECORDS-1 · Records for a model library · Reviewed, one decision owed
 
