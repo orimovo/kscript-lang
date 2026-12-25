@@ -274,6 +274,7 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                         "hostClock" => "clock",
                         "hostEnv" => "env",
                         s if s.starts_with("hostSetting") => "settings",
+                        "hostApp" => "app-data",
                         _ => "listen",
                     });
                 }
@@ -957,6 +958,7 @@ mod tests {
             ("hostStat", &["read"]),
             ("hostList", &["read"]),
             ("hostReadLines", &["read"]),
+            ("hostApp", &["app-data"]),
             ("hostCreateFolder", &["write"]),
             ("hostCopy", &["read", "write"]),
             ("hostReplace", &["edit"]),

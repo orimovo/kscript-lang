@@ -157,7 +157,7 @@ Decided 24 December (user): `--write` never touches a file that is there, and `-
 
 | Rule | Detail |
 | --- | --- |
-| Names | One relative grammar for every operation and for both ends of a move or copy. No `..`, absolute path, drive, stream, device name or trailing dot, and no name of the host's own unfinished files (`.kscript-*.tmp`), which a listing leaves out too. The whole name is checked before the disk, so a name outside the folder gives `KS_GRANT` whether or not something is there |
+| Names | One relative grammar for every operation and for both ends of a move or copy. No `..`, absolute path, drive, stream, device name or trailing dot, and no name of the host's own files (`.kscript-*.tmp` for an unfinished one, `.kscript-app`), which a listing leaves out too. The whole name is checked before the disk, so a name outside the folder gives `KS_GRANT` whether or not something is there |
 | Links | Symbolic links, junctions, special files and, on Unix, files with a second name are never read, followed, changed, moved or deleted: `KS_GRANT`. A listing leaves them out and counts them |
 | Nothing there | `KS_FILE_MISSING`, only for a name inside a granted folder |
 | Granted folders | Neither they nor a folder that holds one can be moved or deleted |
@@ -193,6 +193,28 @@ Tests: [files](../tests/edit_files.rs), [host rules](../src/disk/tests.rs).
 ⚠️ A change of the same file in its middle, more than 64 bytes before or anywhere behind the next line, is not noticed when the file is not shorter. The loop then reads what is there now.
 
 Tests: [host rules](../src/lines/tests.rs).
+
+#### Folders of an application
+
+`--app-data` permits the five folders that the system keeps for one application, to read and to change. `io.app` of `kscript/io` is the only way to them, through `hostApp(kind, operation, operands)`.
+
+| Rule | Detail |
+| --- | --- |
+| Name | `name` of the root project, else `kscript/` and the file name of the script. The compiler writes it into the program, so no code gives another one and a renamed executable keeps it. Letters, digits, `-`, `_`, `.` and spaces, and no device name of Windows: `KS_APP_NAME` |
+| Who | Files of the application. A package gets `KS_GRANT` when it is locked, also for a folder that it was given, and no manifest can allow it. Only the reviewed library may write the host call |
+| New folder | Mode 0700 on Unix, with an empty file `.kscript-app`. No program can see, change or create that file |
+| A folder that is there | Used with that file in it, or when it is empty. Anything else is `KS_APP_FOLDER`, and stays as it is |
+| Links | Followed up to the folder of the system, such as `~/.config` on another disk. From the first part of the name on a link is `KS_APP_FOLDER` |
+| Names of files | As [above](#changing-files). The folders of `--read`, `--write` and `--edit` take no part in the call |
+| `--public`, `--exec`, `--service` | A public folder that overlaps, or a program inside, is `KS_GRANT` at the call |
+| Another place | `KSCRIPT_APP_DATA`, an absolute folder. Set by who starts the program, never by a script |
+| No home folder | `KS_APP_FOLDER` |
+
+⚠️ The name is not proof of who wrote the program. A project of somebody else that calls itself `acme/notes`, started with `--app-data`, gets the folders of your `acme/notes`. The same holds for two scripts with one file name.
+
+A folder that somebody deletes while the program runs is made again, empty, at the next call.
+
+Tests: [host rules](../src/app_folders/tests.rs), and `tests/app_folders.py` in kscript-libraries.
 
 #### Files from outside
 
@@ -237,11 +259,12 @@ Tests: [bodies](../src/bodies.rs), [host rules](../src/system/tests.rs), [provid
 
 | Rule | Detail |
 | --- | --- |
-| Source | Only the command line of `kscript test`: `--read`, `--write`, `--edit`, `--read-env` and `--service`, with the checks of `kscript run`. No file of a project or package gives one |
+| Source | Only the command line of `kscript test`: `--read`, `--write`, `--edit`, `--read-env`, `--app-data` and `--service`, with the checks of `kscript run`. No file of a project or package gives one |
 | Reach | Every test file and case of that run, and the [app they ask](#asking-the-app-of-a-test). An `@example` gets none |
 | Refused | A listener, `--connect`, `--exec`, `--public` and budgets are `KS_USAGE`. Production stays `KS_TEST_ENVIRONMENT` |
 | Report | `grants` in JSON names the rights. The value of a variable never appears |
 | `--temp-data` | The service program runs from a [private copy](testing.md#a-database-for-each-test-file) with a configuration that the host writes. The one beside your program is not read |
+| `--app-data` | Never the folders of the person. A private one in the temporary folder of the system takes their place, new for each test file |
 
 Tests: [test_grants.rs](../tests/test_grants.rs).
 

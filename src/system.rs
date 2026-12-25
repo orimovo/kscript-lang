@@ -197,6 +197,8 @@ struct Host {
     edit: Option<PathBuf>,
     // Standard input belongs to a person or a pipe, not to a service.
     ask: bool,
+    // The folders of the application itself, and where a test has them.
+    apps: Option<Option<PathBuf>>,
     // Static files the HTTP adapter may serve, and their remembered hashes.
     assets: Option<PathBuf>,
     files: crate::files::Files,
@@ -415,6 +417,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
                 read: host.read.clone(),
                 write: host.write.clone(),
                 edit: host.edit.clone(),
+                apps: host.apps.clone(),
                 assets: host.assets.clone(),
                 listen: host.listen,
                 listener: host.listener.clone(),
@@ -533,8 +536,16 @@ pub fn configure(flags: &[String]) -> Result<(), String> {
 /// The rights a person gives to the tests of one file. Nobody is there to ask.
 #[cfg(feature = "testing")]
 pub fn configure_test(flags: &[String]) -> Result<(), String> {
+    // The runner names the folder that takes the place of the system's.
+    let (flags, apps) = match flags {
+        [flags @ .., flag, folder] if flag == "--app-data" => (flags, Some(root(folder)?)),
+        _ => (flags, None),
+    };
     configure_host(flags, false)?;
-    HOST.with_borrow_mut(|host| host.ask = false);
+    HOST.with_borrow_mut(|host| {
+        host.ask = false;
+        host.apps = apps.map(Some);
+    });
     Ok(())
 }
 
@@ -697,6 +708,10 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
     while let Some(flag) = args.next() {
         if flag == "--serve" && !host.serve {
             host.serve = true;
+            continue;
+        }
+        if flag == "--app-data" && host.apps.is_none() {
+            host.apps = Some(None);
             continue;
         }
         let value = args
@@ -948,6 +963,52 @@ impl Host {
         Ok(Reply::Provider(code, values, None).value())
     }
 
+    /// An operation on files in a folder of the application itself. The folders
+    /// that were granted take no part in it, so there is nothing to put back.
+    fn app(
+        &self,
+        app: &str,
+        kind: &str,
+        name: &str,
+        args: &[Val],
+        deadline: Instant,
+    ) -> Checked<Val> {
+        let given = self.apps.as_ref().ok_or(DENIED)?;
+        let folder = crate::app_folders::folder(app, kind, given.as_deref())?;
+        // A page or a program that is started may not be one it can change.
+        let programs = self.exec.iter().map(|(_, path)| path);
+        let mut fixed = programs.chain(&self.provider).chain(&self.assets);
+        let public = self.assets.as_ref();
+        if fixed.any(|path| path.starts_with(&folder))
+            || public.is_some_and(|public| folder.starts_with(public))
+        {
+            return Err(DENIED);
+        }
+        let shown = folder
+            .to_str()
+            .map(|path| path.trim_start_matches(r"\\?\").into());
+        let root = Some(folder);
+        let folders = Folders {
+            read: &root,
+            write: &root,
+            edit: &root,
+            public: &None,
+        };
+        match (name, args) {
+            ("path", []) => shown.map(Val::Str).ok_or("KS_UTF8"),
+            ("hostRead", [Val::Str(file)]) => {
+                let file = open_text(&root, file, deadline)?;
+                read_string(file, None, deadline).map(|(text, _)| Val::Str(text.into()))
+            }
+            ("hostReadBytes", [Val::Str(file), Val::Int(from), length]) => {
+                part(&root, file, *from, length, deadline).map(|bytes| Val::Bytes(bytes.into()))
+            }
+            ("hostReadLines", args) => crate::lines::call(&root, args, deadline),
+            ("hostWrite", [Val::Str(file), data]) => create(&root, file, data, deadline),
+            (name, args) => crate::disk::call(name, args, &folders, deadline),
+        }
+    }
+
     /// The operations in `AHEAD`, on the caller and on a helper alike.
     fn read(&mut self, name: &str, args: &[Val], deadline: Instant) -> Checked<Reply> {
         match (name, args) {
@@ -956,12 +1017,7 @@ impl Host {
                 read_string(file, None, deadline).map(|(text, _)| Reply::Text(text))
             }
             ("hostReadBytes", [Val::Str(file), Val::Int(from), length]) => {
-                let length = match length {
-                    Val::Null => None,
-                    Val::Int(length) => Some(*length),
-                    _ => return Err("KS_TYPE"),
-                };
-                read_part(&self.read, file, *from, length, deadline).map(Reply::Bytes)
+                part(&self.read, file, *from, length, deadline).map(Reply::Bytes)
             }
             ("hostRedisRead", [args]) => {
                 crate::connect::read(self.connect.ok_or(DENIED)?, args, deadline).map(Reply::Text)
@@ -993,7 +1049,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
         | "hostPrintError" => 1,
         "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => 2,
-        "hostReadLines" => 4,
+        "hostReadLines" | "hostApp" => 4,
         "hostClock" | "hostTerminal" => 0,
         #[cfg(feature = "testing")]
         crate::test_app::CALL => 1,
@@ -1114,6 +1170,15 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         }
         ("hostProcess", _) => Err("KS_TYPE"),
         ("hostReadLines", args) => crate::lines::call(&host.read, args, deadline),
+        (
+            "hostApp",
+            [
+                Val::Str(app),
+                Val::Str(kind),
+                Val::Str(name),
+                Val::List(args),
+            ],
+        ) => host.app(app, kind, name, args, deadline),
         ("hostClock", []) => SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .ok()
@@ -1137,19 +1202,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                     .map_err(|_| "KS_UTF8"),
             }
         }
-        ("hostWrite", [Val::Str(file), data]) => {
-            let path = resolve(&host.write, file, deadline)?;
-            let bytes = contents(data)?;
-            let file = fs::File::create_new(&path).map_err(|e| match e.kind() {
-                io::ErrorKind::AlreadyExists => "KS_EXISTS",
-                _ => "KS_IO",
-            })?;
-            if let Err(code) = send(file, bytes, deadline) {
-                fs::remove_file(path).map_err(|_| "KS_CLEANUP")?;
-                return Err(code);
-            }
-            Ok(Val::Bool(true))
-        }
+        ("hostWrite", [Val::Str(file), data]) => create(&host.write, file, data, deadline),
         ("hostTerminal", []) => Ok(crate::asking::screen(host.ask)),
         ("hostPrintError", [Val::Str(text)]) => {
             crate::runtime::report(format_args!("{}", &**text));
@@ -1290,6 +1343,20 @@ fn ask(question: &str, hidden: bool) -> Checked<Val> {
     answer
 }
 
+fn create(root: &Option<PathBuf>, file: &str, data: &Val, deadline: Instant) -> Checked<Val> {
+    let path = resolve(root, file, deadline)?;
+    let bytes = contents(data)?;
+    let file = fs::File::create_new(&path).map_err(|e| match e.kind() {
+        io::ErrorKind::AlreadyExists => "KS_EXISTS",
+        _ => "KS_IO",
+    })?;
+    if let Err(code) = send(file, bytes, deadline) {
+        fs::remove_file(path).map_err(|_| "KS_CLEANUP")?;
+        return Err(code);
+    }
+    Ok(Val::Bool(true))
+}
+
 /// The one way a script's file name becomes an open file to read.
 pub(crate) fn open_text(
     root: &Option<PathBuf>,
@@ -1322,6 +1389,21 @@ pub(crate) fn existing(
     let path = resolve(root, name, deadline)?;
     let meta = metadata(&path)?;
     regular(&meta).then_some((path, meta)).ok_or(DENIED)
+}
+
+fn part(
+    root: &Option<PathBuf>,
+    name: &str,
+    from: i64,
+    length: &Val,
+    deadline: Instant,
+) -> Checked<Vec<u8>> {
+    let length = match length {
+        Val::Null => None,
+        Val::Int(length) => Some(*length),
+        _ => return Err("KS_TYPE"),
+    };
+    read_part(root, name, from, length, deadline)
 }
 
 /// Part of a file as it is, up to its end. Without a length all that is left,
@@ -1542,12 +1624,16 @@ fn place(from: &Path, to: &Path) -> Checked<()> {
     })
 }
 
-/// The name of a file that the host has not finished. No program reaches one,
-/// whatever disk tells capitals apart.
+/// The file that says that a folder belongs to an application.
+pub(crate) const MARKER: &str = ".kscript-app";
+
+/// The name of a file that the host has not finished, or its marker. No program
+/// reaches one, whatever disk tells capitals apart.
 pub(crate) fn unfinished(part: &str) -> bool {
     let is =
         |found: Option<&str>, name| found.is_some_and(|found| found.eq_ignore_ascii_case(name));
     is(part.get(..9), ".kscript-") && is(part.get(part.len().saturating_sub(4)..), ".tmp")
+        || is(Some(part), MARKER)
 }
 
 /// Use one relative path grammar across platforms. Exclude Windows drive

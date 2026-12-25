@@ -28,6 +28,8 @@ pub(crate) struct Run<'a> {
     grants: Vec<String>,
     /// Each test file gets fresh data for the service.
     temp_data: bool,
+    /// Each test file gets the folders of the application, fresh.
+    app_data: bool,
     locked: bool,
 }
 
@@ -124,7 +126,7 @@ fn execute(graph: &[modules::Module], broken: &mut dyn FnMut(Value) -> Value) ->
 fn rights(e: &mut Value) {
     if e["code"] == "KS_GRANT" {
         e["help"] = json!(
-            "Give the right when you start the tests: --read DIR, --write DIR, --edit DIR, --read-env NAME or --service FILE. A test gets no listener, connection or other program."
+            "Give the right when you start the tests: --read DIR, --write DIR, --edit DIR, --read-env NAME, --app-data or --service FILE. A test gets no listener, connection or other program."
         );
     }
 }
@@ -506,12 +508,17 @@ impl<'a> Run<'a> {
             filter,
             grants: Vec::new(),
             temp_data: false,
+            app_data: false,
             locked,
         };
         let mut flags = grants.iter();
         while let Some(flag) = flags.next() {
             if flag == "--temp-data" && !run.temp_data {
                 run.temp_data = true;
+                continue;
+            }
+            if cfg!(feature = "host") && flag == "--app-data" && !run.app_data {
+                run.app_data = true;
                 continue;
             }
             let value = flags.next().filter(|value| {
@@ -555,6 +562,9 @@ impl<'a> Run<'a> {
         if self.temp_data {
             given["tempData"] = json!(true);
         }
+        if self.app_data {
+            given["appData"] = json!(true);
+        }
         given
     }
 
@@ -572,9 +582,11 @@ fn run(asked: &Run, human: bool) -> Result<std::process::ExitCode> {
         return Err(json!({"code":"KS_TEST_EMPTY","file":path}));
     }
     #[cfg(feature = "host")]
-    let mut data = match asked.service() {
-        Some(at) if asked.temp_data => Some(crate::test_data::Data::new(&asked.grants[at])?),
-        _ => None,
+    let mut data = match asked.service().filter(|_| asked.temp_data) {
+        None if !asked.app_data => None,
+        at => Some(crate::test_data::Data::new(
+            at.map(|at| asked.grants[at].as_str()),
+        )?),
     };
     let mut passed = 0;
     let mut failed = 0;
@@ -633,8 +645,13 @@ fn run(asked: &Run, human: bool) -> Result<std::process::ExitCode> {
         let give = || {
             let mut grants = asked.grants.clone();
             #[cfg(feature = "host")]
-            if let (Some(data), Some(at)) = (&mut data, asked.service()) {
-                data.next()?.clone_into(&mut grants[at]);
+            if let Some(data) = &mut data {
+                if let (Some(program), Some(at)) = (data.next()?, asked.service()) {
+                    program.clone_into(&mut grants[at]);
+                }
+                if asked.app_data {
+                    grants.extend(["--app-data".to_owned(), data.apps()?]);
+                }
             }
             Ok(grants)
         };
@@ -669,7 +686,7 @@ fn run(asked: &Run, human: bool) -> Result<std::process::ExitCode> {
     if human {
         writeln!(out, "\n{passed} passed, {failed} failed").map_err(io)?;
     } else {
-        let grants = if asked.grants.is_empty() {
+        let grants = if asked.grants.is_empty() && !asked.app_data {
             String::new()
         } else {
             format!(",\"grants\":{}", asked.given())

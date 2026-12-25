@@ -337,6 +337,11 @@ impl Module {
                 .is_some_and(|m| m["name"] == "kscript/http")
     }
 
+    #[cfg(feature = "host")]
+    pub(crate) fn files_adapter(&self) -> bool {
+        self.package() == Some("kscript/io") && self.host_adapter()
+    }
+
     /// The one library that reads the application's settings, or a package the
     /// application delegates `settings` to.
     pub(crate) fn settings_library(&self) -> bool {
@@ -462,6 +467,29 @@ pub(crate) fn policy_lines(root: &Module) -> String {
     lines.join("\n")
 }
 
+/// The name of the folders that the system keeps for an application: that of
+/// its project, or `kscript/FILE` for a script of its own. Empty when neither
+/// tells it from another application.
+#[cfg(feature = "host")]
+pub(crate) fn app_name(root: &Module) -> String {
+    let file = root.path.file_stem().and_then(|stem| stem.to_str());
+    let file = file.filter(|stem| !matches!(*stem, "main" | "index"));
+    let name = match (root.package(), file) {
+        (Some(name), _) => name.to_owned(),
+        (_, Some(file)) => format!("kscript/{file}"),
+        _ => String::new(),
+    };
+    // A folder of this name has to work on every system.
+    let fits = |part: &str| {
+        let known = |c: char| c.is_ascii_alphanumeric() || "-_. ".contains(c);
+        crate::system::plain(part) && !part.starts_with(['.', ' ']) && part.chars().all(known)
+    };
+    match name.split('/').all(fits) {
+        true => name,
+        false => String::new(),
+    }
+}
+
 // Only the reviewed adapter is known to apply `http.sessionSameSite`. Another
 // one could ignore it and send Lax cookies, so the application is refused.
 #[cfg(feature = "host")]
@@ -497,7 +525,7 @@ type Adapter = (
 // change validation just as an implementation can.
 #[cfg(feature = "host")]
 #[rustfmt::skip]
-const REVIEWED: [Adapter; 17] = [
+const REVIEWED: [Adapter; 18] = [
     ("kscript/http", "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505", &[
         ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
         ("types.kscript", "adad1408254bd6bd9f74cfdb959345c57a262e72c9502fe8845bb8527e9f246d"),
@@ -526,6 +554,8 @@ const REVIEWED: [Adapter; 17] = [
     ("kscript/io", "24296f8b7e39a85e4f5558ad08f97c13f1d3955997551afcaa8aa3798bf43cba", &[]),
     // 0.4.0 reads the lines of a file in parts.
     ("kscript/io", "362b510477b2aac8af86d6901f950da7160c54477b5539fddccaf8a214c61506", &[]),
+    // 0.5.0 has the folders of the application.
+    ("kscript/io", "694a6f7abce1196773f0098d9c05bd1bbcc5cfee7777fcaf064da25f50714c2d", &[]),
     // 0.1.0-rc.1 has no host operation, so it needs no review.
     ("kscript/terminal", "09f40e10a387d7dd463f01cb376605c37e03087900b8c36ce104eded51baf8dd", &[]),
     // 0.1.0-rc.3 asks for a type of the script's own.

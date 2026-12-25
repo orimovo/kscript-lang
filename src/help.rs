@@ -74,6 +74,7 @@ Permissions for host programs
   --read DIR           Allow reads below a directory
   --write DIR          Allow new files below a directory
   --edit DIR           Also allow replacing, moving and deleting there
+  --app-data           The program's own folders for settings, data and logs
   --exec [NAME=]ABSOLUTE_FILE
                        Allow one program (up to 8 times)
   --read-env NAME      Allow reading one environment variable (repeatable)
@@ -261,6 +262,7 @@ Rights, for every test of this run
   --read-env NAME   Read one variable. Repeat it for more
   --service FILE    Use the service program FILE
   --temp-data       With fresh data for each test file, deleted afterwards
+  --app-data        The program's own folders, fresh for each test file
 
 Nothing in a project gives a test a right. Examples in the code get none.
 --locked stops when the lock of the tests is missing or old. Write it with
@@ -327,6 +329,7 @@ Without a file, serve the debug adapter protocol for an editor. A launch
 request cannot give a right. Name each one here, as for kscript run:
 
 --read, --write, --edit DIR    Files below DIR
+--app-data                     The program's own folders
 --read-env NAME                An environment variable
 --connect HOST:PORT            One address
 --service, --exec PROGRAM      One program, by its absolute path

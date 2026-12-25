@@ -154,7 +154,7 @@ struct Launch {
 }
 
 /// Every right by the name an editor could give it.
-const RIGHTS: [&str; 17] = [
+const RIGHTS: [&str; 18] = [
     "grants",
     "read",
     "write",
@@ -172,6 +172,7 @@ const RIGHTS: [&str; 17] = [
     "serve",
     "workers",
     "memory",
+    "app-data",
 ];
 
 /// The command that gives a program the rights a launch asked for.

@@ -2,6 +2,8 @@
 mod agents;
 #[cfg(feature = "host")]
 mod ahead;
+#[cfg(feature = "host")]
+mod app_folders;
 #[cfg(any(feature = "host", feature = "parallel-exec"))]
 mod arm;
 #[cfg(feature = "host")]

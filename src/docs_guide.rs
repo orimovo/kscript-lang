@@ -207,6 +207,10 @@ pub(crate) const CHAPTERS: &[Chapter] = &[
 /// Environment variables the CLI reads, each with the build or run context.
 pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
     (
+        "KSCRIPT_APP_DATA",
+        "An absolute folder that takes the place of the system's for `--app-data`.",
+    ),
+    (
         "KSCRIPT_CATALOG",
         "Path to a catalogue index that replaces the bundled one in a development CLI.",
     ),

@@ -38,6 +38,7 @@ The file holds `Copied tea`.
 | `--read DIR` | Reading files, listing folders and asking what is there |
 | `--write DIR` | Creating files and folders. Nothing that is there changes |
 | `--edit DIR` | Creating, replacing, extending, moving and deleting |
+| `--app-data` | All of that, in the [folders of your own program](#folders-of-your-own-program) only |
 
 Paths in your code are relative to these folders. A built program takes the same flags.
 
@@ -78,6 +79,34 @@ kscript tidy.kscript --read data --edit data
 | `delete(name, all)` | A folder with something in it needs `all` |
 
 All calls are in the [reference](https://kscript.orimovo.co.uk/docs/lib/io/).
+
+## Folders of your own program
+
+⚠️ Needs a KScript newer than 0.16.0.
+
+`io.app` gives the folder that the system keeps for your program: `config`, `data`, `cache`, `state` or `logs`.
+
+```sh
+kscript notes.kscript --app-data
+```
+
+| In the script | What it does |
+| --- | --- |
+| `let settings = io.app("config")` | The folder. The first call makes it |
+| `settings->readOrNull("theme.txt")` | The text of a file, or null at the first start |
+| `settings->replace("theme.txt", "dark")` | Replaces the file in one step, or creates it |
+| `io.app("logs")->append("notes.log", line)` | Adds to a log |
+
+| Question | Answer |
+| --- | --- |
+| Where is it? | `~/.config/acme/notes` on Linux, `~/Library/Application Support/acme/notes` on macOS, `%APPDATA%\acme\notes` on Windows. `.path` has it |
+| Which name? | `name` in `kscript.json`. A script without a project has `kscript/` and its file name |
+| What does the flag allow? | These five folders and [nothing else](security.md#folders-of-an-application) |
+| In a test? | `kscript test --app-data` gives each test file empty ones |
+
+⚠️ On macOS `config`, `data` and `state` are one folder. Use other file names in each.
+
+A whole script and all calls: [kscript/io](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-io/README.md#folders-of-your-program).
 
 ## Pictures and other bytes
 
