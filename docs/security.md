@@ -388,6 +388,7 @@ kscript run worker.kscript --steps 200000000 --deadline 900
 - Each host call still gets at most five seconds, except a [process with a longer `timeout:`](#process-time-limit), which the deadline still ends.
 - The clock is read at least every 1,024 steps. One long built-in operation can overrun it.
 - A built program without host calls takes only a leading `--memory SIZE`.
+- A command that was built without host calls has no clock, so it takes `--steps N` and no `--deadline`. Ctrl+C also ends an endless loop there.
 
 See the [regressions](../tests/budgets.rs).
 
