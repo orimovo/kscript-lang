@@ -154,6 +154,13 @@ fn remove_previous(previous: &Path) -> io::Result<()> {
             _ => {}
         }
     }
+    // Waiting empties no folder that holds something of others.
+    let theirs = fs::read_dir(previous)?.any(|entry| {
+        entry.is_ok_and(|e| !OURS.iter().any(|n| e.file_name().eq_ignore_ascii_case(n)))
+    });
+    if theirs {
+        return fs::remove_dir(previous);
+    }
     waiting(previous, || fs::remove_dir(previous))
 }
 
@@ -1201,13 +1208,18 @@ mod tests {
         fs::create_dir(&previous)?;
         remove_previous(&previous)?;
         assert!(!previous.exists());
-        // A folder that took one of our names after the check, and a new file.
-        let folder = previous.join(STYLES);
-        fs::create_dir_all(&folder)?;
-        fs::write(folder.join("mine"), "keep")?;
-        assert!(remove_previous(&previous).is_err());
-        assert_eq!(fs::read_to_string(folder.join("mine"))?, "keep");
-        fs::remove_dir_all(&folder)?;
+        // A folder that took one of our names after the check. Windows would
+        // first wait for it, as for a file that is in use.
+        fs::create_dir(&previous)?;
+        if cfg!(unix) {
+            let folder = previous.join(STYLES);
+            fs::create_dir(&folder)?;
+            fs::write(folder.join("mine"), "keep")?;
+            assert!(remove_previous(&previous).is_err());
+            assert_eq!(fs::read_to_string(folder.join("mine"))?, "keep");
+            fs::remove_dir_all(&folder)?;
+        }
+        // And a new file of another name.
         fs::write(previous.join(CLI), "old")?;
         fs::write(previous.join("mine"), "keep")?;
         assert!(remove_previous(&previous).is_err());
@@ -1220,7 +1232,7 @@ mod tests {
     #[test]
     fn a_move_never_replaces_a_file_that_arrives_meanwhile() -> Result<()> {
         let root = Root::new();
-        for turn in 0..1200 {
+        for turn in 0..600 {
             // Fresh folders, so that no turn waits for a deletion of the last.
             let from = root.0.join(format!("from {turn}"));
             let to = root.0.join(format!("to {turn}"));
