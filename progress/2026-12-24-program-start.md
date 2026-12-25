@@ -58,6 +58,20 @@ Everything as before, and before anything runs: lengths, counts, UTF-8, instruct
 
 `tests/fast_build.rs` damages three programs (plain outputs, no host calls, host calls) in up to 16 ways. All end with `KS_IMAGE` and without output.
 
+## Review, 25 December
+
+| Attack on the reader | Before | After |
+| --- | --- | --- |
+| Five programs cut at every byte | All refused | All refused |
+| Three small programs, every byte changed to up to 8 values: accepted, panics of the reader | 14,860 and 0 | 13,491 and 0 |
+| 6,000 programs with one changed byte, run: `KS_IMAGE`, panic while running | 2,972 and 920 | 3,385 and 658 |
+| 150 damaged servers with 8 workers: refused before they listen | 130 | 137 |
+
+- 727 programs from the tests print the same with both compilers. The 322 of them with instructions, 42 examples with libraries and both web applications decode to the same program.
+- A wrong index stays unchecked. A check of the range would not find a wrong index inside it, and who can change the executable can change its code too.
+- The tests wrote each damaged program themselves. On Linux another test that starts a program at that moment can keep it from running (`ETXTBSY`): 455 of 3,000 starts in a loop made for it, none with `support::copy_program`, which they use now.
+- With the old catalog/560.1 startup is 659,795 and 663,665 (run 51698517853). It was 903,101 and 872,259 (run 51689974407).
+
 ## Not done
 
 - `memory::workers` still counts a program for each worker, so a small budget starts fewer workers than would fit now.
