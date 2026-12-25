@@ -98,9 +98,16 @@ fn runtime_source(source: &str) -> &str {
 
 // Inverse of `pack` in build.rs: `values`, then the other runtime sources.
 fn packed_sources() -> Vec<String> {
-    let bytes =
-        crate::pack_codec::decode(include_bytes!(concat!(env!("OUT_DIR"), "/runtime.pack")))
-            .expect("compiler-owned runtime source");
+    unpack(include_bytes!(concat!(env!("OUT_DIR"), "/runtime.pack")))
+}
+
+/// Those that only a program with a host needs: `sockets`, then `system`.
+fn packed_host() -> Vec<String> {
+    unpack(include_bytes!(concat!(env!("OUT_DIR"), "/host.pack")))
+}
+
+fn unpack(bytes: &[u8]) -> Vec<String> {
+    let bytes = crate::pack_codec::decode(bytes).expect("compiler-owned runtime source");
     String::from_utf8(bytes)
         .expect("compiler-owned runtime source")
         .split('\0')
@@ -139,6 +146,9 @@ fn standalone_runtime_sources_match_the_stripped_files() {
         assert_eq!(text_over_a_line(file), None);
     }
     assert_eq!(packed.len(), 21);
+    let host = [include_str!("sockets.rs"), include_str!("system.rs")];
+    assert_eq!(packed_host(), host.map(crate::pack_codec::strip));
+    assert_eq!(host.map(text_over_a_line), [None, None]);
 }
 
 /// The line where a text starts that ends on a later one without a backslash.
@@ -531,8 +541,9 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub fn call(_:&str,_:&[crate::values::Val],_:impl Fn(&str)->Option<std::ffi::OsString>)->Result<crate::values::Val,String>{Err("KS_GRANT".into())}"#
         };
         writeln!(source, "mod settings {{\n{settings}\n}}").unwrap();
+        let host = packed_host();
         let sockets = if uses("hostSocket") || uses("hostReceive") {
-            runtime_source(include_str!("sockets.rs"))
+            runtime_source(&host[0])
         } else {
             r#"use std::{collections::BTreeMap, net::{TcpListener, TcpStream}, time::Duration};
             use crate::values::Val;
@@ -563,7 +574,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         writeln!(
             source,
             "pub mod system {{\n{}\n}}",
-            runtime_source(include_str!("system.rs"))
+            runtime_source(&host[1])
         )
         .unwrap();
         setup = r#"if let Err(code) = system::configure(&options) { eprintln!("{code}"); std::process::exit(3); }"#;

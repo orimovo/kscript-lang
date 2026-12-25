@@ -187,6 +187,7 @@ fn main() {
             "src/standalone.in",
         ],
     );
+    pack(&out, "host.pack", &["src/sockets.rs", "src/system.rs"]);
     println!("cargo:rerun-if-changed=src/codes.tsv");
     println!("cargo:rerun-if-changed=src/regex.tsv");
     let mut codes = std::fs::read("src/codes.tsv").unwrap();
