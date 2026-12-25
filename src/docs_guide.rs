@@ -236,6 +236,10 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "Directory that holds the installed tools and selected libraries.",
     ),
     (
+        "KSCRIPT_SECRET",
+        "At least 32 bytes that sign what a live page carries. Set it for several processes, or to keep pages open over a restart.",
+    ),
+    (
         "KSCRIPT_SLOT",
         "Build time: the size class of the standalone image template.",
     ),

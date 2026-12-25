@@ -235,7 +235,13 @@ impl<'a> Compiler<'a, '_> {
             return vec![];
         };
         let owner = self.cx.owner_of(id);
-        let Some(&made) = self.cx.names[owner].get(decl.name.as_str()) else {
+        let named = self.cx.names[owner].get(decl.name.as_str());
+        // Calling a live component draws it. Its fields are in its block.
+        #[cfg(feature = "host")]
+        let block = self.cx.names[owner].get(format!("{}.@block", decl.name).as_str());
+        #[cfg(feature = "host")]
+        let named = block.or(named);
+        let Some(&made) = named else {
             return vec![];
         };
         let f = self.cx.functions[made - 1].1;

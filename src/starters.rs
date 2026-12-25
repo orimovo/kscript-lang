@@ -79,6 +79,14 @@ pub(crate) fn create(kind: &str, root: &Path, dry: bool) -> Result<Value> {
             } else {
                 files.push(template!("README.md", "api/README.md"));
             }
+            // Routes draws live components from its 0.6 line on.
+            let live = |manifest: &str| manifest.contains("\"kscript/component\"");
+            if (catalogue.file("kscript-routes/kscript.json")).is_ok_and(live) {
+                packages.extend(["component", "view"]);
+                if kind != "fullstack" {
+                    packages.push("html");
+                }
+            }
             let main = include_str!("starters/api/main.kscript").replace("{{web}}", web);
             files.push(("main.kscript".into(), main.into()));
             for name in packages {
