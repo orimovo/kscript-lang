@@ -126,7 +126,10 @@ routes {
 | GET or HEAD to the address, not from another site | The handler runs |
 | Any other method, with `Origin` of the site and the proof of a page in the field `csrf` or the header `X-CSRF-Token` | The handler runs |
 | Without that proof, with two different ones, to another host, or with a bearer token beside it | 401. The handler does not run |
-| ⚠️ A link on another site, such as webmail, also for a signed-in person | 401. Such a page takes the request and asks [`auth.fromLink`](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-auth/README.md#a-link-from-webmail) first |
+| A link on another site, such as web mail, that a signed-in person opens as a whole page: `GET`, and the browser says that it is a navigation | The handler runs |
+| Any other request that another site started: a script, an image, a frame, a prefetch, `HEAD`, a form | 401 |
+
+⚠️ A `GET` handler must change nothing, because another site can send a signed-in person to it. Put sign-out, delete and confirm in a `POST`. [What counts behind such a link](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-auth/README.md#a-link-on-another-site), unreleased, `kscript/auth` 0.1.0-rc.21.
 
 ### Sign in on your own computer
 
@@ -158,7 +161,7 @@ Without an address and without localhost, `kscript serve` says at the start that
 
 ### The pages of kscript make auth
 
-Unreleased: this part needs `kscript/auth` 0.1.0-rc.19.
+Unreleased: this part needs `kscript/auth` 0.1.0-rc.21.
 
 | Command | Makes |
 | --- | --- |
@@ -190,9 +193,9 @@ They are your files from then on. Rename a page in both of the first two files, 
 
 ⚠️ No page says that an address has an account, but somebody can still conclude it by trying to sign up. A new address gets in: with `--passkeys` at once, with a password at the next sign-in. Do not promise your users more.
 
-⚠️ An account with only a passkey needs a confirmed address before a mailed link can help its owner. The account page asks for it.
+⚠️ While the address of an account with only a passkey is not confirmed, a mailed link opens the account for whoever reads the mail, and [removes its passkeys](#passkeys). The account page asks people to confirm it.
 
-Left out: a page to change the address, sign-in with a mailed link, names in place of addresses, and backup codes. The [account example](https://github.com/orimovo/kscript-libraries/tree/main/examples/accounts) has the first two.
+Left out: a page to change the address, a page that asks for a sign-in link, names in place of addresses, and backup codes. The [account example](https://github.com/orimovo/kscript-libraries/tree/main/examples/accounts) has the first two.
 
 ### Write the pages yourself
 
@@ -277,7 +280,12 @@ A person can sign up and sign in with a fingerprint, a face or a PIN on their ow
 | 3. Serve the script | A copy of `client/passkey.js` of `kscript/auth`. It works under `script-src 'self'` |
 | 4. Write the forms | [Options, helpers and a page to copy](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-auth/README.md#passkeys), or start from the [example](https://github.com/orimovo/kscript-libraries/tree/main/examples/passkeys) |
 
-⚠️ No mailed link opens an account that has only passkeys. A person who lost the device gets a link that waits for 24 hours, and the address gets a second link to stop it. The lost passkey works until the person removes it from the list.
+| An account with only passkeys | A mailed sign-in link or a reset |
+| --- | --- |
+| Its address is confirmed | Opens nothing. A person who lost the device gets a link that waits for 24 hours, and the address gets a second link to stop it. The lost passkey works until the person removes it from the list |
+| ⚠️ Its address is not confirmed | Opens it for whoever reads the mail, because somebody else may have signed up with that address. It removes every passkey, session, token and waiting code, and confirms the address |
+
+No answer of the server says which of these it is, or whether there is an account.
 
 ## Protect routes and records
 
