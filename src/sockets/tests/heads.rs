@@ -1400,3 +1400,19 @@ fn a_busy_worker_wakes_the_host_for_a_request_in_pieces() {
     assert!(ready(&sockets, Duration::ZERO).is_some());
     assert!(host.join().unwrap());
 }
+
+/// A flood of clients that only connect does not cost a wait for each of them.
+#[test]
+fn a_silent_client_is_not_waited_for_right_after_another() {
+    let sockets = Sockets::default();
+    let (mut client, stream) = by_hand(&sockets);
+    let (start, mut silent) = (Instant::now(), None);
+    assert!(follows(&stream, start, &mut silent));
+    assert!(!follows(&stream, start + HASTY / 2, &mut silent));
+    assert!(follows(&stream, start + HASTY, &mut silent));
+    // One that speaks ends it at once.
+    client.write_all(b"GET /").unwrap();
+    arrived(&stream);
+    assert!(follows(&stream, start + 2 * HASTY, &mut silent));
+    assert!(follows(&stream, start + 2 * HASTY, &mut silent));
+}

@@ -120,8 +120,10 @@ const POLL_FRESH_FOR: Duration = Duration::from_millis(3);
 /// How many new connections a worker looks at before it waits.
 const FRESH: usize = 8;
 /// A request follows right after its connection. This is less work than to wake
-/// the reactor for it, and a silent client costs no more than this.
+/// the reactor for it. After a silent client nobody is waited for during `HASTY`:
+/// else one that only connects would hold up all who come after it.
 const FOLLOWS: Duration = Duration::from_micros(50);
+const HASTY: Duration = Duration::from_millis(1);
 const POLL_EMPTY: Duration = Duration::from_millis(50);
 // Else a host at rest would not let its clients' time pass.
 const _: () = assert!(PASS.as_millis() >= 2 * POLL_EMPTY.as_millis());
@@ -3004,20 +3006,28 @@ fn read_files(due: &Receiver<()>, inner: &std::sync::Weak<Inner>) {
     }
 }
 
-/// Waits a moment for the first bytes, without the table.
-fn follows(stream: &TcpStream) {
-    if stream.set_nonblocking(true).is_err() {
-        return;
-    }
-    let until = Instant::now() + FOLLOWS;
-    while matches!(stream.peek(&mut [0]), Err(e) if e.kind() == io::ErrorKind::WouldBlock)
-        && Instant::now() < until
+/// Waits a moment for the first bytes, without the table. `silent` is when the
+/// last one came that sent none. Returns whether it looked at all.
+fn follows(stream: &TcpStream, now: Instant, silent: &mut Option<Instant>) -> bool {
+    if silent.is_some_and(|at| now.saturating_duration_since(at) < HASTY)
+        || stream.set_nonblocking(true).is_err()
     {
+        return false;
+    }
+    *silent = None;
+    let until = Instant::now() + FOLLOWS;
+    while matches!(stream.peek(&mut [0]), Err(e) if e.kind() == io::ErrorKind::WouldBlock) {
+        if Instant::now() >= until {
+            *silent = Some(now);
+            break;
+        }
         thread::yield_now();
     }
+    true
 }
 
 fn accept(listener: TcpListener, inner: std::sync::Weak<Inner>) {
+    let mut silent = None;
     loop {
         let accepted = listener.accept();
         let Some(inner) = inner.upgrade() else {
@@ -3028,7 +3038,7 @@ fn accept(listener: TcpListener, inner: std::sync::Weak<Inner>) {
                 let mut table = inner.lock();
                 if table.resting > 0 {
                     drop(table);
-                    follows(&stream);
+                    follows(&stream, Instant::now(), &mut silent);
                     table = inner.lock();
                 }
                 let ready = table.ready.len();
