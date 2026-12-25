@@ -110,6 +110,82 @@ component Search {
 
 A control that cannot send its type is a build error that names the one to use. `{error(title)}` shows what is wrong with an input. The [package guide](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-component/README.md) has a whole form and files with progress.
 
+## Act on what happens
+
+`on:EVENT={action}` on any element runs an action by itself. The build checks the call, the event and its words.
+
+````kscript more
+component Note {
+    text: string = ""
+    help: bool = false
+
+    action save(text: string) => {text: text}
+    action show() => {help: true}
+    action hide() => {help: false}
+
+    ```html
+    <form on:submit={save} on:input.1s={save}>
+    <label>Note <textarea bind={text}></textarea></label> <button>Save</button>
+    </form>
+    <p on:keydown.ctrl.k.page={show} on:keydown.escape.page={hide}>{help ? "Escape closes this" : ""}</p>
+    ```
+}
+````
+
+| Write | When it runs |
+| --- | --- |
+| `on:keydown.enter`, `on:keydown.ctrl.k.page` | That key, in the element or anywhere on the page |
+| `on:input.500ms`, `on:change` | Something in it was typed or chosen. On a form with the same action as `on:submit`, the form saves itself |
+| `on:focus`, `on:blur`, `on:press`, `on:release`, `on:dblclick`, `on:close`, `on:cancel` | As in the browser |
+| `on:load`, `on:visible`, `on:every.5s` | At first, when it comes into view, and every 5 seconds while it is drawn |
+| `.once`, `.limit.2s`, `.self` | Once, not again for 2 seconds, and not for something inside it |
+
+An event fills the inputs that it knows by name: `key`, `value`, `x` and `y`, `item` and `at`.
+
+## Put components in components
+
+Each keeps its own values. `on:done.Row.add={heard}` runs `heard` when a `Row` inside this component has finished `add`. It takes the inputs of the same name.
+
+````kscript more
+component Row {
+    id: int
+    count: int = 0
+
+    action add(times: int) => {count: count + times}
+
+    ```html
+    <button on:click={add(1)}>Row {id} is {count}</button>
+    ```
+}
+
+component Rows {
+    total: int = 0
+
+    action heard(times: int) => {total: total + times}
+
+    ```html
+    <ul on:done.Row.add={heard}><k:for id in [1, 2]><li>{Row(id: id)}</li></k:for></ul>
+    <p role="status">{total} in all</p>
+    ```
+}
+````
+
+A row is known by its `id`, so it keeps its count when the list is sorted. `on:done.Row.add.page` hears every row on the page.
+
+## Drag, wait and go on
+
+| Write | Effect |
+| --- | --- |
+| `<li drag.card={card.id}>` | A person can drag it, or move it with Alt and an arrow key |
+| `<ol on:sort.card={place}>` | `action place(item: int, at: int)` gets what was dropped, and where |
+| `<p on:drop.card={erase}>` | `action erase(item: int)` |
+| `{Sales(year: 2026, later: "Loading sales")}` | The part and its arguments run when the text comes into view |
+| `component.go(routes.url(show, id: 7))` in an action | The browser goes to that page of this site |
+| `component.download("sales.csv", data)` in an action | Gives a file |
+| `{component.links()}` in the layout | Links of the site without a full load |
+
+The [package guide](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-component/README.md) has an example of each, and the signs for loading, unsent text and no connection.
+
 ## Give it a window or terminal look
 
 `html` is the page. `look NAME` draws the same component for the library you imported as `NAME`.
@@ -156,7 +232,8 @@ A press posts to the page itself. The page function runs again with its guards, 
 | What the page passed in and an action reads must still be the same | Else 409, and the page is drawn again. So `Row(id: 1)` never removes the row that took its place |
 | ⚠️ Signed is not secret | A visitor can read a changed field in the source of the page |
 | A `hidden` or `private` field, and a model that is not exposed, never travel | An action that changes one does not build. Keep the id instead |
-| ⚠️ The page function runs twice for each press | Change data in actions only |
+| Only an item that the page shows now can be dropped, and only where the page takes it | Else 403 |
+| ⚠️ The page function runs twice for each press, and up to four times | Change data in actions only |
 
 Set `KSCRIPT_SECRET` to at least 32 random characters when you run more than one process, or want open pages to outlive a restart. See [security](security.md#live-components).
 
@@ -197,5 +274,6 @@ Save it as `counter.test.kscript` and run `kscript test`.
 | Grant | None for the component itself. Routes need `"listen": true` |
 | Build | `component` blocks need a developer build. The production `kscript` does not lower them |
 | State | At most 16 KiB for each component. Keep an id and read the rest when the page is drawn |
-| Not available yet | Timers, keys, dragging, and one component inside another |
+| Not available yet | Text that arrives bit by bit in one action |
+| One inside another | Not in a form with `on:submit`, and not right inside `table` or `tr` |
 | Markup | No `formaction`, `formmethod` or `<base>` in a component view (`KS_VIEW`) |

@@ -69,12 +69,29 @@ Until the tag is raised, the pinned `kscript/component` is the old one. `on:` an
 | Production command, macOS arm64, against `ce99e992` | 2,411,216 bytes both times. The code in it is 6,268 bytes smaller, as it no longer holds the markup of components |
 | Broken on purpose: any press accepted, no signature check, any choice, posts from other sites, focus not restored | Each is caught by `tests/live.py` |
 
+## Second half, 25 December
+
+Components in components, one that hears another, events, dragging, files and links after an action, parts that load later, and the signs for them. The page policy is not in it.
+
+| Change | Why a library cannot do it |
+| --- | --- |
+| `on:EVENT`, `drag`, `on:done`, `later:` in the markup | Only the compiler knows the actions, their inputs and the other component |
+| The IDs of the records that a component got go to the library | It names the component by them, so a moved row stays the same one |
+| `hostSeal(text, null, -1)`: a keyed name without a time | A page must not show the ID. A visitor cannot reach this form of the call |
+
+| Command | Result |
+| --- | --- |
+| `cargo test --locked --features host,ide --test it -- live_components::` | 18 passed, on the VM and as built programs |
+| `python3 -B tests/live.py CLI --browser` in kscript-libraries | Passes in Chromium on macOS, with the mouse, the keyboard and without scripts |
+
+Browser client: 23,995 bytes, 7.6 kB compressed. The part for dragging and links is 7,069 more, and only where a page has them.
+
 ## Open
 
 | What | Who |
 | --- | --- |
 | Independent security review of the seal, the notes and the exported hooks | A reviewer |
-| Components in components, timers, keys, dragging, going to another page | The next builder |
-| Saving by itself while typing (06-122) | The next builder. `bind.live` keeps the value in the page, it does not run an action |
+| Text that arrives bit by bit in one action (07-061, 06-119) | Needs a step in the host: an answer that stays open. Not started |
+| Dragging by touch | Phones start no drag. Items need buttons there |
 | `component.policy` has to be copied into `kscript.json` | A decision |
 | Firefox and WebKit | Run only in the CI of kscript-libraries. [Run 51689502763](https://github.com/orimovo/kscript-libraries/actions/runs/51689502763) passed in Firefox. In WebKit one case failed, as the text page in the test has a style sheet that the browser adds. The test no longer opens that page, and the next run has to confirm it |

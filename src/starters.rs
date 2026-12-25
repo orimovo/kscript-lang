@@ -80,7 +80,8 @@ pub(crate) fn create(kind: &str, root: &Path, dry: bool) -> Result<Value> {
                 files.push(template!("README.md", "api/README.md"));
             }
             // Routes draws live components from its 0.6 line on.
-            if (catalogue.file("kscript-routes/kscript.json")?).contains("\"kscript/component\"") {
+            let live = |manifest: &str| manifest.contains("\"kscript/component\"");
+            if (catalogue.file("kscript-routes/kscript.json")).is_ok_and(live) {
                 packages.extend(["component", "view"]);
                 if kind != "fullstack" {
                     packages.push("html");
