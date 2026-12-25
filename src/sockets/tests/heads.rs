@@ -1278,10 +1278,7 @@ impl Threads {
     /// Lets `by` pass, with a look of the host at each step.
     fn pass(&self, by: Duration) {
         for _ in 0..by.as_millis().div_ceil(20) {
-            self.sockets
-                .lock()
-                .clock
-                .advance(Duration::from_millis(20));
+            self.sockets.lock().clock.advance(Duration::from_millis(20));
             self.until(|table| table.passed == table.clock.now());
         }
     }
