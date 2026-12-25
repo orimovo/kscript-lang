@@ -372,10 +372,10 @@ fn a_program_gets_only_the_variables_that_the_script_gives() {
         "--read-env",
         "PATH",
         "--read-env",
-        "NOT_SET_ANYWHERE",
+        "NOT_SET_HERE",
     ])
     .unwrap();
-    assert!(asked(&[], &[keep(&["PATH", "NOT_SET_ANYWHERE"])]).is_ok());
+    assert!(asked(&[], &[keep(&["PATH", "NOT_SET_HERE"])]).is_ok());
     assert_eq!(asked(&[], &[keep(&["PATH", "HOME"])]), Err(DENIED.into()));
     let both = [keep(&["PATH"]), env(&[("PATH", "/")])];
     assert_eq!(asked(&[], &both), Err("KS_ARGUMENT".into()));
