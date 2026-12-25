@@ -410,3 +410,95 @@ fn ordered_sorts_keys_and_keeps_the_last_duplicate() {
     assert_eq!(ordered(pairs), pairs.into_iter().collect());
     assert_eq!(ordered(pairs)["b"], 3);
 }
+
+#[test]
+fn packed_methods_equal_their_plain_tables() {
+    use crate::{codec, domain};
+    let plain = || [METHODS, domain::METHODS, codec::METHODS];
+    let packed = domain::methods().take(plain().iter().map(|table| table.len()).sum());
+    assert!(packed.eq(plain().concat()));
+    assert!(domain::CODEC.iter().eq(codec::METHODS.iter().copied()));
+    assert!(fields().eq(FIELDS.iter().copied()));
+}
+
+#[test]
+fn a_method_is_found_by_type_name_and_count_together() {
+    let kinds = || METHODS.iter().map(|m| m.0).chain(["", "é", "lis"]);
+    let names = || METHODS.iter().map(|m| m.1).chain(["", "é", "#own", "tri"]);
+    for kind in kinds() {
+        for name in names() {
+            for count in [0, 1, 2, 3, 256, usize::MAX] {
+                let known = METHODS.iter().any(|&(ty, n, takes, _)| {
+                    let same = ty == kind || (ty == "money[]" && kind == "list");
+                    same && n == name && takes == count
+                });
+                assert_eq!(accepts_method(kind, name, count), known);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_table_keeps_every_text_and_number() {
+    // Longer than one letter each, empty, equal and at the limit of a length.
+    const LONG: &str = match std::str::from_utf8(&[b'x'; 255]) {
+        Ok(text) => text,
+        Err(_) => panic!(),
+    };
+    const ODD: &[Method] = &[
+        ("", "", 0, ""),
+        ("é", "日本", 255, "😀"),
+        (LONG, LONG, 1, LONG),
+        ("a", "", 2, "b"),
+        ("", "", 0, ""),
+    ];
+    table!(PACKED = ODD);
+    assert!(PACKED.iter().eq(ODD.iter().copied()));
+}
+
+/// Each of these makes a value for each item.
+#[test]
+fn lists_of_new_values_hold_every_item() {
+    let list = |items: Vec<Val>| List(Shared::new(items));
+    for size in [0, 1, 2, 7, 5000] {
+        let ints = || (0..size as i64).map(Int);
+        let names = || (0..size).map(|at| format!("{at:06}"));
+        let all = list(ints().collect());
+        let map = Map(Shared::new(names().zip(ints()).collect()));
+        let ones = || ints().map(|n| list(vec![n]));
+        let pair = |a, b| list(vec![a, b]);
+        let entry = |(k, v): (String, Val)| {
+            let parts = [("key".into(), Str(k.into())), ("value".into(), v)];
+            Map(Shared::new(ordered(parts)))
+        };
+        let texts = || names().map(|name| Str(name.into()));
+        let cases: Vec<(ValueResult, Vec<Val>)> = vec![
+            (all.clone().method("chunk", &[Int(1)]), ones().collect()),
+            (all.clone().method("window", &[Int(1)]), ones().collect()),
+            (
+                all.clone().method("zip", std::slice::from_ref(&all)),
+                ints().zip(ints()).map(|(a, b)| pair(a, b)).collect(),
+            ),
+            (map.clone().method("keys", &[]), texts().collect()),
+            (
+                map.clone().method("entries", &[]),
+                names().zip(ints()).map(entry).collect(),
+            ),
+            (map.clone().internal("#items", &[]), texts().collect()),
+            (
+                map.internal("#pairs", &[]),
+                texts().zip(ints()).map(|(a, b)| pair(a, b)).collect(),
+            ),
+            (
+                Str("é".repeat(size).into()).internal("#items", &[]),
+                (0..size).map(|_| Str("é".into())).collect(),
+            ),
+        ];
+        for (at, (found, expected)) in cases.into_iter().enumerate() {
+            assert!(found == Ok(list(expected)), "{at}");
+        }
+        // One more part than there are places to split at.
+        let split = list(vec![Null; size]).method("split", &[Null]);
+        assert!(split == Ok(list(vec![list(vec![]); size + 1])));
+    }
+}
