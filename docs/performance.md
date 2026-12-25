@@ -64,16 +64,16 @@ Both KScript modes led on throughput and p95 in the two EPYC runs. Go had lower 
 | One worker, eight clients, AMD | −6% to +14% | −12% to +9% |
 | One worker, eight clients, Intel and ARM | −10% to −4% | −13% to −8% |
 
-**One load is slower.** A request is sent in two pieces 6 ms apart, beside eight busy `/health` clients. Its slowest 5% takes longer than on [9d2ec0e](https://github.com/orimovo/kscript-lang/commit/9d2ec0e45252852f3abe9424772dc236e9feaef6), the main before this change:
+**A request in pieces.** It is sent in two pieces 6 ms apart, beside eight busy `/health` clients. The change above had made its slowest 5% wait longer than on [9d2ec0e](https://github.com/orimovo/kscript-lang/commit/9d2ec0e45252852f3abe9424772dc236e9feaef6), the main before it. Since 25 December a worker reads such a request between two whole ones, at most once in 100 µs, and the wait is back:
 
-| Workers, built app | Before | Now |
-| --- | ---: | ---: |
-| One | 0.2–0.9 ms | 1.0–1.5 ms |
-| Four | 0.3–0.9 ms | 0.7–1.2 ms |
+| p95, built app | 9d2ec0e | Before the repair | With it |
+| --- | ---: | ---: | ---: |
+| One worker | 0.35–0.81 ms | 1.11–1.30 ms | 0.32–0.80 ms |
+| Four workers | 0.41–0.62 ms | 0.81–1.05 ms | 0.38–0.58 ms |
 
-These are the lowest and highest p95 of the trials in GitHub runs 51758966210 and 51764905886, on Linux x64 and ARM64. The time runs from the second piece to the end of the reply. `kscript run` was not measured with this load.
+These are the lowest and highest p95 of eight trials in GitHub run 51793828511, on Linux x64 and ARM64. The time runs from the second piece to the end of the reply. `kscript run` was not measured with this load. Small requests beside 32 slow clients pay for it: their time is −1% to +7% of [bb9d4dc](https://github.com/orimovo/kscript-lang/commit/bb9d4dcce611b9d2e333adb21ceed02aa6c0ae2d).
 
-The measuring step is on the branch `perf/health-vs-go` ([d56225f](https://github.com/orimovo/kscript-lang/commit/d56225f78d17f5886c7f0cddacadd2a572fe6b9c), [7efbe19](https://github.com/orimovo/kscript-lang/commit/7efbe19aec821303cd5baa0b5dca63f85df306bc)), which is never merged. To repeat it, name the commits to compare in `REFS` in `.github/workflows/vs-go.yml` there and push that branch. Its step "Attacks on a running server" runs the case `gsplit` of `attacks/attack.py`: 300 such requests. Read the lines `split head 6 ms, 8 on /health`.
+The measuring step is on the branch `perf/health-vs-go` ([6323470](https://github.com/orimovo/kscript-lang/commit/6323470cefc18289602fde1444b7714ffd00cedd)), which is never merged. To repeat it, name the commits to compare in `REFS` in `.github/workflows/vs-go.yml` there and push that branch. Its step "Attacks on a running server" runs the case `gsplit` of `attacks/attack.py`: 300 such requests. Read the lines `split head 6 ms, 8 on /health`.
 
 The [stream host](../src/system.rs) can coalesce single-frame writes on Linux and flush on write shutdown. The optional socket dependency is used in the developer VM and Linux host templates. The source-emitted Rust path remains independent. The HTTP library parses a content length once and defers constructing error results. Five pure templates remained byte-identical. The GNU web executable grew by 20,600 bytes to 1,230,512 bytes. Its median sampled RSS was 3,534 and 3,530 KiB on EPYC, against 14,408 and 14,144 KiB for Go.
 
