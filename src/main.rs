@@ -639,8 +639,12 @@ fn command(
                     "Check the listener and permissions with 'kscript help serve'.",
                 )
             })?;
+            // The page shows lines of the project. `--locked` is how a site in
+            // use starts, so it never has one.
             #[cfg(feature = "ide")]
-            details::show(path);
+            if !locked {
+                details::show(path);
+            }
             // Avoid starting an unrelated entry. Even when a receive exists
             // in the graph, the application can exit before calling it.
             let program = &compiled.program;

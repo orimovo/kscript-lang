@@ -1,6 +1,7 @@
 //! The page that `kscript serve` answers a failed request with while a person
 //! develops: what failed and the lines of the project around it. Only the
-//! developer's own browser gets one: see `Host::meet`.
+//! developer's own browser gets one: see `Host::meet`. `--locked`, production
+//! and a built program never do.
 use crate::{codes, failures, runtime::Failed};
 use std::{
     fmt::Write,

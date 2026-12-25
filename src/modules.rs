@@ -3036,6 +3036,9 @@ pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
     }
     // Last, so that generated types can be listed and lowered code binds.
     named::bind(graph)?;
+    // After it, so that a member of a bundle reads as one name.
+    #[cfg(feature = "host")]
+    index::auto_files(graph);
     crate::compiler::link_marks(graph);
     Ok(())
 }

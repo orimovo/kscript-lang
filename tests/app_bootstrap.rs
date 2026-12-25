@@ -398,3 +398,62 @@ fn a_policies_file_cannot_borrow_a_routes_files_rights_or_take_guards() {
     let (_, data) = p.run(&["check", "main.kscript"]);
     assert_eq!(data["diagnostics"][0]["code"], "KS_BOOTSTRAP", "{data}");
 }
+
+// kscript/routes answers a path without a route with a file of the public
+// folder only while `autoFiles()` is true. The pass goes by names alone.
+#[test]
+fn a_program_that_names_a_files_route_gets_no_automatic_files() {
+    let p = Project::new("auto-files");
+    p.put("http.kscript", "export fn serveFile(): bool => true\n");
+    p.put(
+        "lib.kscript",
+        &format!(
+            "{LIB}import \"./http.kscript\" as web\n\
+             export interface Files {{ prefix: string }}\n\
+             export fn files(rest: string): Files => {{prefix: rest}}\n\
+             export fn sent(): bool => web.serveFile()\n\
+             export fn autoFiles(): bool => false\n"
+        ),
+    );
+    let import = "import \"./lib.kscript\" as routes\n";
+    let shown = |source: &str| {
+        let asked = "echo routes.autoFiles()\n";
+        p.put("main.kscript", &format!("{source}{asked}"));
+        p.output(&["run", "main.kscript"])
+    };
+    // The library's own mentions do not count.
+    assert_eq!(shown(import), "true");
+    for named in [
+        "fn shelf(): routes.Files => routes.files(\"a\")\n",
+        "fn shelf(): routes.Files => {prefix: \"a\"}\n",
+        "fn shelf(all: list<routes.Files>): int => all.length\n",
+        "interface Shelf { held: routes.Files? }\n",
+        "import \"./http.kscript\" as web\nfn send(): bool => web.serveFile()\n",
+    ] {
+        assert_eq!(shown(&format!("{import}{named}")), "false", "{named}");
+    }
+    // A listed name counts, used or not.
+    let listed = "import \"./lib.kscript\" as routes { files }\n";
+    assert_eq!(shown(listed), "false");
+    // A listed route file keeps its own name for the library, while its routes
+    // move into the entry.
+    p.put(
+        "routes/api.kscript",
+        "import \"../lib.kscript\" as assets\n\
+         fn books(ctx: string): string => \"books \" + ctx\n\
+         assets { get(\"/books\", books)->name(apiBooks)\n get(\"/other\", books)->name(apiOther) }\n",
+    );
+    let both = format!("{APP}echo routes.autoFiles()\n");
+    p.put("main.kscript", &both);
+    let last = |p: &Project| {
+        let output = p.output(&["run", "main.kscript"]);
+        output.as_str().unwrap().lines().last().unwrap().to_owned()
+    };
+    assert_eq!(last(&p), "true");
+    let route = fs::read_to_string(p.0.join("routes/api.kscript")).unwrap();
+    p.put(
+        "routes/api.kscript",
+        &format!("{route}fn shelf(): assets.Files => assets.files(\"a\")\n"),
+    );
+    assert_eq!(last(&p), "false");
+}

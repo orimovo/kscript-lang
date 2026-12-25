@@ -190,6 +190,8 @@ kscript serve --public public
 
 `public/css/site.css` is now `/css/site.css`, with no route. Write `/css/site.css` in the page.
 
+⚠️ This stops when your program has a files route of its own. If any of its files names `routes.files`, the type `routes.Files` or `http.serveFile`, then only your routes send files. A file behind a guard has no second address.
+
 | | |
 | --- | --- |
 | Names | As they are on the disk, such as `Über uns.pdf` or `Logo@2x.png`. One that starts with a dot is never sent |
@@ -300,7 +302,9 @@ routes {
 
 ### See what failed
 
-While you develop, the page of an unexpected error shows the error, its message, the lines around it and each call. Nobody else gets that page.
+While you develop, the page of an unexpected error shows the error, its message, the lines around it and each call. There is no such page in production, with `--locked` or in a built program.
+
+⚠️ Never run a development server behind a proxy. To the server a proxy on the same computer can look like you, and then its visitors would see your source. Put a built program there, or start with `--locked`.
 
 A site in use writes one line for each request that fails with 500 or more:
 
