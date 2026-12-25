@@ -1,0 +1,64 @@
+name: Trial linux-x64
+# Throwaway branch only. Builds the archives of the commit in trial/commit as a release
+# would name them, installs and tries them. Publishes nothing and tags nothing. To try a
+# later commit, write its full SHA to trial/commit and push.
+on:
+  push:
+    branches: [test/trial-linux-x64]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trial-linux-x64
+  cancel-in-progress: false
+
+jobs:
+  trial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0 # the commit to try must be one of main
+          persist-credentials: false
+      - name: Read the commit to try
+        run: |
+          commit=$(tr -d '[:space:]' < trial/commit)
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "trial/commit must hold a full commit SHA" >&2; exit 1; }
+          echo "COMMIT=$commit" >> "$GITHUB_ENV"
+      - name: Build, then try on Debian 12
+        env:
+          ONLY: linux-x64
+          TRY_WORK: ${{ runner.temp }}/trial
+        run: bash trial/before-tag.sh "$COMMIT"
+      # A second look when the first is red: it tells a service program that needs a
+      # newer C library apart from a fault in the archives.
+      - name: Try the same setups on Ubuntu 24.04
+        if: ${{ !cancelled() }}
+        env:
+          ONLY: linux-x64
+          SYSTEM: ubuntu:24.04
+          TRY_WORK: ${{ runner.temp }}/trial-ubuntu
+          USE_DIST: ${{ runner.temp }}/trial/src-linux-x64/dist
+        run: |
+          test -f "$USE_DIST/kscript-setup-linux-x64-dev" || { echo "no setups were built" >&2; exit 1; }
+          bash trial/before-tag.sh "$COMMIT"
+      - name: Print the results
+        if: always()
+        run: |
+          shopt -s nullglob
+          for file in trial/results/*.txt; do
+            echo "=================== ${file##*/}"
+            cat "$file"
+          done
+          { echo '```'; cat trial/results/*.txt /dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: trial-linux-x64
+          path: |
+            trial/results/
+            ${{ runner.temp }}/trial/build-linux-x64.log
+          if-no-files-found: warn
+          retention-days: 14
