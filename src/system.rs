@@ -188,7 +188,7 @@ impl Drop for Start {
 #[derive(Default)]
 struct Host {
     connect: Option<std::net::SocketAddr>,
-    exec: Option<PathBuf>,
+    exec: crate::process::Programs,
     provider: Option<PathBuf>,
     service: crate::service::Service,
     read: Option<PathBuf>,
@@ -739,7 +739,13 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
             "--service" if host.provider.is_none() => {
                 host.provider = Some(crate::process::grant(value)?)
             }
-            "--exec" if host.exec.is_none() => host.exec = Some(crate::process::grant(value)?),
+            "--exec" if host.exec.len() < crate::process::MAX_PROGRAMS => {
+                let (name, path) = crate::process::named(value)?;
+                if host.exec.iter().any(|(taken, _)| *taken == name) {
+                    return Err(DENIED.into());
+                }
+                host.exec.push((name, path));
+            }
             "--read-env"
                 if host.env.len() < MAX_ENV && env_name(value) && !host.env.contains(value) =>
             {
@@ -781,7 +787,8 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
             return Err(DENIED.into());
         }
         // Replacing a granted program would grant every other one.
-        let mut programs = host.exec.iter().chain(&host.provider);
+        let programs = host.exec.iter().map(|(_, path)| path);
+        let mut programs = programs.chain(&host.provider);
         if programs.any(|program| program.starts_with(edit)) {
             return Err(DENIED.into());
         }
@@ -876,6 +883,18 @@ fn process_deadline(limit: i64, outer: Option<Instant>) -> Checked<(Instant, boo
 }
 
 impl Host {
+    /// A variable of this process that was granted with `--read-env`.
+    fn variable(&self, name: &str) -> Checked<Option<std::ffi::OsString>> {
+        if !self.env.iter().any(|granted| granted == name) {
+            return Err(DENIED);
+        }
+        #[cfg(feature = "debug")]
+        if let Some(value) = self.given.get(name) {
+            return Ok(value.as_ref().map(Into::into));
+        }
+        Ok(std::env::var_os(name))
+    }
+
     /// Lets the provider fetch an answer of any size and writes it to a file,
     /// which has its name only once all of it is there. The provider never
     /// learns the name. An answer without a file, such as a 404, is no error.
@@ -961,12 +980,12 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     let count = match name {
         "hostService" | "hostServiceRead" | "hostRedisRead" | "hostRead" | "hostReceive"
         | "hostReceiveBytes" | "hostByteLength" | "hostFileInfo" | "hostSocket" => 1,
-        "hostSendFile" | "hostReadBytes" | "hostBodyBytes" | "hostServiceSave"
+        "hostProcess" | "hostSendFile" | "hostReadBytes" | "hostBodyBytes" | "hostServiceSave"
         | "hostServiceReplace" => 3,
         "hostSendRange" => 6,
         "hostReceiveRaw" | "hostBodyParts" => 1,
-        "hostExchange" | "hostWrite" | "hostProcess" | "hostSend" | "hostBodyAccept"
-        | "hostBodySave" | "hostServiceBytes" => 2,
+        "hostExchange" | "hostWrite" | "hostSend" | "hostBodyAccept" | "hostBodySave"
+        | "hostServiceBytes" => 2,
         "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
         | "hostPrintError" => 1,
         "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => 2,
@@ -1063,14 +1082,17 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             "hostServiceSave" | "hostServiceReplace",
             [args, Val::Str(file), Val::Duration(limit)],
         ) => host.fetch(args, file, *limit, name == "hostServiceReplace"),
-        ("hostProcess", [args, Val::Duration(limit)]) => {
-            let path = host.exec.as_deref().ok_or(DENIED)?;
+        ("hostProcess", [args, Val::Duration(limit), how]) => {
             // The program's own limit, inside any request or run deadline.
             let outer = host.deadline.into_iter().chain(host.until).min();
             let (deadline, own) = process_deadline(*limit, outer)?;
-            crate::process::run(path, args, deadline).map_err(|code| match code {
-                "KS_TIMEOUT" if own => "KS_PROCESS_TIMEOUT",
-                code => code,
+            let root = host.read.as_ref().or(host.write.as_ref()).cloned();
+            let kept = |name: &str| host.variable(name);
+            crate::process::run(&host.exec, &root, kept, args, how, deadline).map_err(|code| {
+                match code {
+                    "KS_TIMEOUT" if own => "KS_PROCESS_TIMEOUT",
+                    code => code,
+                }
             })
         }
         ("hostProcess", _) => Err("KS_TYPE"),
@@ -1082,25 +1104,14 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             .map(Val::Int)
             .ok_or("KS_IO"),
         // Read at the call, never at build time. Errors carry codes only.
-        ("hostEnv", [Val::Str(name)]) => {
-            if !host.env.iter().any(|n| n.as_str() == &**name) {
-                return Err(DENIED);
-            }
-            #[cfg(feature = "debug")]
-            if let Some(value) = host.given.get(&**name) {
-                return Ok(value
-                    .as_deref()
-                    .map_or(Val::Null, |value| Val::Str(value.into())));
-            }
-            match std::env::var_os(&**name) {
-                None => Ok(Val::Null),
-                Some(value) if value.len() > MAX_ENV_BYTES => Err(LIMIT),
-                Some(value) => value
-                    .into_string()
-                    .map(|v| Val::Str(v.into()))
-                    .map_err(|_| "KS_UTF8"),
-            }
-        }
+        ("hostEnv", [Val::Str(name)]) => match host.variable(name)? {
+            None => Ok(Val::Null),
+            Some(value) if value.len() > MAX_ENV_BYTES => Err(LIMIT),
+            Some(value) => value
+                .into_string()
+                .map(|v| Val::Str(v.into()))
+                .map_err(|_| "KS_UTF8"),
+        },
         ("hostWrite", [Val::Str(file), data]) => {
             let path = resolve(&host.write, file, deadline)?;
             let bytes = contents(data)?;

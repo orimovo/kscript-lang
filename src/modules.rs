@@ -517,6 +517,8 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
                 digest(source).as_str(),
                 "f6cf0508d14f329db0e210b42fe89fae6123ce05565a0d08450ca1586fccb62a"
                     | "df80f6b458eb16cee1dae7370df23c15d037e4f7cd8f0c07aca186e754028f66"
+                    // 0.2.0 names the program and says how it runs.
+                    | "952f05875ed3e0da3cd54ee7649c388dd0d06f2ab43ec4e1d1887368a6d4935e"
             );
         }
         _ => return false,

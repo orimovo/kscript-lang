@@ -15,7 +15,17 @@ Rows 05-002, 05-021, 05-065, 10-083, 10-086 and 15-195 of the [parity plan](../p
 - `hostReadLines` in `src/lines.rs`, under `--read`. `io.lines(name)` in `kscript/io` 0.4.0.
 - Beyond the plan: the call also compares the 64 bytes before the next line, so a log that is emptied and filled again in place is noticed too. On Windows this also covers a time of making that the disk gives to a new file.
 - Open: a run still ends after 50,000,000 steps, so the longest files need the change of `feat/scripts`.
+- A new version of `kscript/io` also needs its digests in `libraries/_starter/kscript.lock` of kscript-libraries, or `make app --web` ends with `KS_LOCK_DRIFT`.
 - Tests: `tests/part_loops.rs`, `src/lines/tests.rs`, `tests/io_files.py` in kscript-libraries.
+
+## Several programs, with a folder, variables and input (05-065, 15-195)
+
+- `--exec NAME=/absolute/file`, up to eight times. A flag without a name takes the file name, so one program works as before.
+- `hostProcess` has a third operand: `program`, `folder`, `env`, `keep`, `input` and `show`. The compiler fills in `null` for older adapters. A package cannot give it, because `keep` hands on variables of the application.
+- `process.run` of `kscript/process` 0.2.0 has these as parameters.
+- `show`: the host lends its own streams (`lend` in `src/runtime.rs`). Where it cannot, it gives the texts and the library prints them.
+- Changed for every program that gets input, `kscript deploy` too: a program that stops reading early is no `KS_IO` any more. Its exit code decides.
+- Tests: `src/process/tests.rs`, `tests/process_timeout.rs`, `tests/process_run.py` in kscript-libraries.
 
 ## A file that is not there (10-086, 10-088)
 

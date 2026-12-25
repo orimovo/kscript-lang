@@ -336,7 +336,7 @@ For a new non-`kscript/` package, the application can [delegate specific operati
 | `ask` | `hostAsk`, `hostAskHidden`, and the questions of `kscript/terminal` | [Who may ask](#asking-a-person) |
 | `listen` | `hostReceive`, `hostReceiveBytes`, `hostSend`, `hostSocket` | Explicit listener or the local default from `serve` |
 | `connect` | `hostExchange`, `hostRedisRead` | One approved network endpoint. `hostRedisRead` sends listed commands only |
-| `exec` | `hostProcess` | One absolute executable |
+| `exec` | `hostProcess` with arguments and a time limit | The programs of `--exec` |
 | `service` | `hostService`, `hostServiceRead`, `hostServiceBytes`, and `hostServiceSave` and `hostServiceReplace` with `write` and `edit` | Every operation enabled on the chosen provider. `hostServiceRead` sends listed reads only |
 | `clock` | `hostClock` | None. The delegation is the whole grant |
 | `env:NAME` | `hostEnv("NAME")` | `--read-env NAME` for each variable |
@@ -773,9 +773,9 @@ flowchart TD
     F --> G["Spawn trusted program with separate arguments and bounded streams"]
 ```
 
-`--exec` grants one absolute executable. The program can act with the operating system rights of the caller, including access to any Docker daemon available to it. Command arguments and standard input may themselves describe powerful actions. Run only trusted projects and review all dependencies, the editable entry file, and the chosen program. Keep paths stationary. Use a separate account or isolated worker with limited credentials. Do not grant a shell to untrusted scripts.
+`--exec` grants one absolute executable, and a script can have up to eight, [each with a name](#programs-of-a-script). The program can act with the operating system rights of the caller, including access to any Docker daemon available to it. Command arguments and standard input may themselves describe powerful actions. Run only trusted projects and review all dependencies, the editable entry file, and the chosen program. Keep paths stationary. Use a separate account or isolated worker with limited credentials. Do not grant a shell to untrusted scripts.
 
-The [process adapter](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-process/src/index.kscript) accepts separate strings, clears the child environment, closes stdin and caps each UTF-8 stream at 1 MiB. Its [time limit](#process-time-limit) is five seconds unless the call sets another. Project command execution uses a five-minute deadline, passes the planned input over stdin and grants only explicitly named required variables. A plan may hold [several steps](packages.md#plans-with-several-steps), each at most fifteen minutes. `--exec` is then given once for each program, and a missing or unused grant stops the plan before any step. A granted program may run in several steps, with any arguments the locked plan gives it. The only output that a later step sees is one `sha256:` digest. Child streams are withheld from CLI results. The child and any tools it calls may still log or persist secrets. A timeout attempts to stop the direct child. Descendants and external changes may survive. On Windows, inherited handles can keep a caller’s capture pipe open after the CLI exits. Use process exit to measure the deadline and redirect output to files when testing that case.
+The [process adapter](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-process/src/index.kscript) accepts separate strings, gives the child only the variables and the input that the script writes down, and caps each UTF-8 stream at 1 MiB. Its [time limit](#process-time-limit) is five seconds unless the call sets another. Project command execution uses a five-minute deadline, passes the planned input over stdin and grants only explicitly named required variables. A plan may hold [several steps](packages.md#plans-with-several-steps), each at most fifteen minutes. `--exec` is then given once for each program, and a missing or unused grant stops the plan before any step. A granted program may run in several steps, with any arguments the locked plan gives it. The only output that a later step sees is one `sha256:` digest. Child streams are withheld from CLI results. The child and any tools it calls may still log or persist secrets. A timeout attempts to stop the direct child. Descendants and external changes may survive. On Windows, inherited handles can keep a caller’s capture pipe open after the CLI exits. Use process exit to measure the deadline and redirect output to files when testing that case.
 
 ### The assistant server
 
@@ -796,6 +796,32 @@ Other programs of the same user can read the token from the terminal, as they ca
 
 The token is 256 bits. On Linux and macOS it comes from `/dev/urandom`. On Windows it is the SHA-256 of eight SipHash results under four keys of 128 bits, one for each new thread, which the Rust standard library takes from `ProcessPrng` of the system. Rust documents those keys as random, not as fit for secrets. They are, in the pinned toolchain. Read `hashmap_random_keys` again when the toolchain changes, or take the `getrandom` crate.
 
+### Programs of a script
+
+⚠️ Needs a KScript newer than 0.16.0 and `kscript/process` 0.2.0.
+
+`kscript changes.kscript --read . --exec git=/usr/bin/git --exec /opt/tools/report` grants two programs, `git` and `report`. [How a script calls them](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-process/README.md#several-programs).
+
+| Rule | Detail |
+| --- | --- |
+| Names | `NAME=` takes lower-case letters, digits, `-`, `_` and `.`. Without it the name is that of the file, without `.exe`. The same name twice, or a ninth program, is `KS_GRANT` at the start |
+| Which one | `program:` can be left out when there is one. Otherwise a missing or unknown name is `KS_PROGRAM`. Nothing is looked up in `PATH`, and no shell is involved |
+| `folder:` | Below `--read`, or below `--write` or `--edit` when there is no `--read`, with the [checks of every name](#changing-files). Without it the program starts beside its own file |
+| `env:` | The child gets these variables and no others: at most 64, and 16 KiB together |
+| `keep:` | Names of variables that go on from this process to the child. Each needs `--read-env NAME`, and the script never gets the value |
+| Never set | Names that begin with `LD_`, `DYLD_`, `__XPC_` or `KSCRIPT_`, and `GCONV_PATH`, in any case: `KS_ARGUMENT` |
+| `input:` | Text up to 1 MiB. A child that stops reading early is no failure |
+| `show: true` | The child writes to the streams of this process, and the result holds no text. Where they are not the script's own (a debugger, a service, a result as JSON) the text is kept and printed at the end |
+| Packages | Only the application calls `kscript/process`. A package with the right `exec` calls `hostProcess(args)` or `hostProcess(args, timeout)`, so it needs that there is one program, and gets no folder, variable or input |
+
+⚠️ What a grant does not hold:
+
+- The child has the rights of your user. `--read`, `--edit` and the other flags do not hold it back, and its arguments, variables and folder can make a harmless program run another one. `git` in a folder that somebody else filled is such a case.
+- Arguments can be read by other programs of the computer. A password belongs in `env:`, `keep:` or `input:`. No error or log names one.
+- With `show` the child can write control characters to the terminal.
+
+Tests: [host rules](../src/process/tests.rs), [process_run.py](https://github.com/orimovo/kscript-libraries/blob/main/tests/process_run.py).
+
 ### Process time limit
 
 A program started by `p.run` is stopped after five seconds. Set `timeout:` to change that, from `1ms` to `15m`.
@@ -812,7 +838,7 @@ let built = p.run(args: ["build"], timeout: 2m)
 | A request deadline or `--deadline` passes first | `KS_TIMEOUT`. A longer `timeout:` does not help |
 | `timeout:` under `1ms` or over `15m` | `KS_VALUE_LIMIT` |
 
-No grant changes: `--exec` still decides what runs, and `timeout:` only how long. The parameter needs the `kscript/process` release that has it, and a compiler newer than 0.13.0. A delegated package calls `hostProcess(args)` or `hostProcess(args, timeout)`.
+No grant changes: `--exec` still decides what runs, and `timeout:` only how long. The parameter needs the `kscript/process` release that has it, and a compiler newer than 0.13.0.
 
 ### Programs started at the same moment
 

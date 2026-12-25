@@ -172,3 +172,236 @@ fn a_ninth_program_at_once_is_refused() {
     }
     assert_eq!(after.as_deref(), Ok("quick"));
 }
+
+fn map(fields: &[(&str, Val)]) -> Val {
+    let fields = fields
+        .iter()
+        .map(|(name, value)| ((*name).into(), value.clone()));
+    Val::Map(Shared::new(fields.collect()))
+}
+
+fn list(items: &[&str]) -> Val {
+    Val::List(Shared::new(items.iter().map(|item| text(item)).collect()))
+}
+
+fn text(value: &str) -> Val {
+    Val::Str(value.into())
+}
+
+/// A program run as a script asks for it: `code output`.
+fn asked(args: &[&str], how: &[(&str, Val)]) -> Result<String, String> {
+    let mut stack = vec![list(args), Val::Duration(30_000), map(how)];
+    let ended = crate::system::call("hostProcess", &mut stack)?;
+    let field = |name| ended.field(name).unwrap();
+    match (field("code"), field("output")) {
+        (Val::Int(code), Val::Str(output)) => Ok(format!("{code} {}", output.trim())),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn configured(flags: &[&str]) -> Result<(), String> {
+    let flags: Vec<_> = flags.iter().map(|flag| flag.to_string()).collect();
+    crate::system::configure(&flags)
+}
+
+/// Shows its folder, its variables by name and what it reads.
+const LOOK: &str = "echo \"${PWD##*/}|$A|$PRIVATE|$(cat)|$1\"\n";
+
+#[test]
+fn a_script_names_one_of_the_granted_programs() {
+    let _alone = alone();
+    let folder = Folder::new("named");
+    let one = folder.program("one", "echo first");
+    let two = folder.program("Two Words", "echo second");
+    let [one, two] = [&one, &two].map(|path| path.to_str().unwrap());
+    let named = |name| [("program", text(name))];
+    let given = format!("own-1.x_y={two}");
+    configured(&["--exec", one, "--exec", two, "--exec", &given]).unwrap();
+    assert_eq!(asked(&[], &named("one")).as_deref(), Ok("0 first"));
+    assert_eq!(asked(&[], &named("Two Words")).as_deref(), Ok("0 second"));
+    assert_eq!(asked(&[], &named("own-1.x_y")).as_deref(), Ok("0 second"));
+    for how in [&named("sh")[..], &named("")[..], &named(one)[..], &[]] {
+        assert_eq!(asked(&[], how), Err("KS_PROGRAM".into()), "{how:?}");
+    }
+    // The only one needs no name, and one that is given has to fit.
+    configured(&["--exec", &given]).unwrap();
+    assert_eq!(asked(&[], &[]).as_deref(), Ok("0 second"));
+    assert_eq!(asked(&[], &named("Two Words")), Err("KS_PROGRAM".into()));
+    configured(&[]).unwrap();
+    for how in [&named("one")[..], &[]] {
+        assert_eq!(asked(&[], how), Err(DENIED.into()));
+    }
+    let twice = format!("one={two}");
+    let [capital, none, relative, space] =
+        ["Two", "", "x=relative/two", "a b"].map(|name| format!("{name}={two}"));
+    for flags in [
+        &["--exec", one, "--exec", one][..],
+        &["--exec", one, "--exec", &twice],
+        &["--exec", &capital],
+        &["--exec", &none],
+        &["--exec", &relative],
+        &["--exec", &space],
+        &["--exec", "one=one"],
+        &["--exec", "one="],
+        &["--exec", "one"],
+        &["--exec", &given, "--edit", folder.0.to_str().unwrap()],
+    ] {
+        assert_eq!(configured(flags), Err(DENIED.into()), "{flags:?}");
+    }
+    let many: Vec<_> = (0..9).map(|n| format!("n{n}={one}")).collect();
+    let flags = |count| {
+        let names = many.iter().take(count);
+        names.flat_map(|name| ["--exec", name]).collect::<Vec<_>>()
+    };
+    assert_eq!(configured(&flags(8)), Ok(()));
+    assert_eq!(configured(&flags(9)), Err(DENIED.into()));
+    configured(&[]).unwrap();
+}
+
+#[test]
+fn a_program_starts_in_a_granted_folder() {
+    let _alone = alone();
+    let folder = Folder::new("folder");
+    for name in ["bin", "data", "data/site", "new"] {
+        fs::create_dir(folder.0.join(name)).unwrap();
+    }
+    fs::write(folder.0.join("data/file"), "").unwrap();
+    std::os::unix::fs::symlink(folder.0.join("bin"), folder.0.join("data/link")).unwrap();
+    let look = folder.program("bin/look", LOOK);
+    let look = look.to_str().unwrap();
+    let path = |name: &str| folder.0.join(name).to_str().unwrap().to_owned();
+    let ask = |name: &str| asked(&[], &[("folder", text(name))]);
+    configured(&["--exec", look]).unwrap();
+    assert_eq!(asked(&[], &[]).as_deref(), Ok("0 bin||||"));
+    for name in ["", "site"] {
+        assert_eq!(ask(name), Err(DENIED.into()));
+    }
+    // Below --read, also when there is a folder to write to.
+    configured(&[
+        "--exec",
+        look,
+        "--read",
+        &path("data"),
+        "--write",
+        &path("new"),
+    ])
+    .unwrap();
+    assert_eq!(ask("").as_deref(), Ok("0 data||||"));
+    assert_eq!(ask("site").as_deref(), Ok("0 site||||"));
+    for name in ["..", "../bin", "site/../..", "link", &path("data")] {
+        assert_eq!(ask(name), Err(DENIED.into()), "{name}");
+    }
+    for name in ["none", "file", "none/deep"] {
+        assert_eq!(ask(name), Err("KS_FILE_MISSING".into()), "{name}");
+    }
+    for flag in ["--write", "--edit"] {
+        configured(&["--exec", look, flag, &path("new")]).unwrap();
+        assert_eq!(ask("").as_deref(), Ok("0 new||||"));
+    }
+    configured(&[]).unwrap();
+}
+
+#[test]
+fn a_program_gets_only_the_variables_that_the_script_gives() {
+    let _alone = alone();
+    let folder = Folder::new("variables");
+    let look = folder.program("look", LOOK);
+    let look = look.to_str().unwrap();
+    let env = |fields: &[(&str, &str)]| {
+        let fields: Vec<_> = fields.iter().map(|(n, v)| (*n, text(v))).collect();
+        ("env", map(&fields))
+    };
+    configured(&["--exec", look]).unwrap();
+    let own = folder.0.file_name().unwrap().to_str().unwrap();
+    let seen = |rest: &str| Ok(format!("0 {own}|{rest}"));
+    assert_eq!(asked(&["x"], &[env(&[("A", "b c")])]), seen("b c|||x"));
+    for name in [
+        "",
+        "A=B",
+        "A\0",
+        "LD_PRELOAD",
+        "ld_library_path",
+        "DYLD_INSERT_LIBRARIES",
+        "__XPC_DYLD_X",
+        "KSCRIPT_HOME",
+        "Kscript_x",
+        "GCONV_PATH",
+        "gconv_path",
+    ] {
+        let given = asked(&[], &[env(&[(name, "x")])]);
+        assert_eq!(given, Err("KS_ARGUMENT".into()), "{name:?}");
+    }
+    assert_eq!(
+        asked(&[], &[env(&[("A", "x\0")])]),
+        Err("KS_ARGUMENT".into())
+    );
+    let number = ("env", map(&[("A", Val::Int(1))]));
+    assert_eq!(asked(&[], &[number]), Err("KS_TYPE".into()));
+    let names: Vec<_> = (0..65).map(|n| format!("N{n}")).collect();
+    let many = |count| {
+        let fields: Vec<_> = names[..count].iter().map(|n| (n.as_str(), "")).collect();
+        asked(&[], &[env(&fields)]).map(drop)
+    };
+    assert_eq!((many(64), many(65)), (Ok(()), Err(LIMIT.into())));
+    let long = |size| asked(&[], &[env(&[("L", &"x".repeat(size))])]).map(drop);
+    let most = MAX_VARIABLE_BYTES - 1;
+    assert_eq!((long(most), long(most + 1)), (Ok(()), Err(LIMIT.into())));
+
+    // One of this process is passed on by name and never seen by the script.
+    let keep = |names: &[&str]| ("keep", list(names));
+    assert_eq!(asked(&[], &[keep(&["PATH"])]), Err(DENIED.into()));
+    configured(&[
+        "--exec",
+        look,
+        "--read-env",
+        "PATH",
+        "--read-env",
+        "KS_NOT_SET",
+    ])
+    .unwrap();
+    assert!(asked(&[], &[keep(&["PATH", "KS_NOT_SET"])]).is_ok());
+    assert_eq!(asked(&[], &[keep(&["PATH", "HOME"])]), Err(DENIED.into()));
+    let both = [keep(&["PATH"]), env(&[("PATH", "/")])];
+    assert_eq!(asked(&[], &both), Err("KS_ARGUMENT".into()));
+    configured(&[
+        "--exec",
+        look,
+        "--read-env",
+        "KSCRIPT_ENV",
+        "--read-env",
+        "LD_X",
+    ])
+    .unwrap();
+    for name in ["KSCRIPT_ENV", "LD_X"] {
+        assert_eq!(asked(&[], &[keep(&[name])]), Err("KS_ARGUMENT".into()));
+    }
+    configured(&[]).unwrap();
+}
+
+#[test]
+fn a_program_reads_its_input_or_leaves_it() {
+    let _alone = alone();
+    let folder = Folder::new("input");
+    let count = folder.program("count", "/usr/bin/wc -c | /usr/bin/tr -d ' '");
+    let leaves = folder.program("leaves", "exit 3");
+    let flags = [&count, &leaves].map(|path| path.to_str().unwrap());
+    configured(&["--exec", flags[0], "--exec", flags[1]]).unwrap();
+    let most = "x".repeat(MAX_BYTES);
+    let input = |name, value| [("program", text(name)), ("input", value)];
+    assert_eq!(
+        asked(&[], &input("count", text(&most))),
+        Ok(format!("0 {MAX_BYTES}"))
+    );
+    assert_eq!(asked(&[], &input("count", Val::Null)).as_deref(), Ok("0 0"));
+    assert_eq!(
+        asked(&[], &input("leaves", text(&most))).as_deref(),
+        Ok("3 ")
+    );
+    assert_eq!(
+        asked(&[], &input("count", Val::Int(1))),
+        Err("KS_TYPE".into())
+    );
+    let hidden = Val::Hidden(std::rc::Rc::new(text("x")));
+    assert_eq!(asked(&[], &input("count", hidden)), Err("KS_HIDDEN".into()));
+    configured(&[]).unwrap();
+}

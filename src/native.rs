@@ -354,8 +354,12 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         let process = if holds("hostProcess") || SERVICE.map(holds).contains(&true) {
             include_str!("process.rs")
         } else {
-            r#"pub fn grant(_: &str) -> Result<std::path::PathBuf,&'static str> {Err("KS_GRANT")}
-            pub fn run(_: &std::path::Path, _: &crate::values::Val, _:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
+            r#"use std::path::PathBuf;
+            pub type Programs = Vec<(String, PathBuf)>;
+            pub const MAX_PROGRAMS: usize = 0;
+            pub fn grant(_: &str) -> Result<PathBuf,&'static str> {Err("KS_GRANT")}
+            pub fn named(_: &str) -> Result<(String, PathBuf),&'static str> {Err("KS_GRANT")}
+            pub fn run(_: &Programs, _: &Option<PathBuf>, _: impl Fn(&str)->Result<Option<std::ffi::OsString>,&'static str>, _: &crate::values::Val, _: &crate::values::Val, _:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
         };
         writeln!(source, "mod process {{\n{process}\n}}").unwrap();
         let files = if ["hostFileInfo", "hostSendFile", "hostSendRange"]
