@@ -207,8 +207,11 @@ fn vm_and_standalone_serve_each_connection_with_a_fresh_handler() {
         }
     }
     impl Service {
-        fn log_line(&self) -> String {
-            self.log.recv_timeout(Duration::from_secs(10)).unwrap()
+        fn log_line(&self, waiting_for: &str) -> String {
+            // A slow runner can take more than ten seconds. The word says which line never came.
+            self.log
+                .recv_timeout(Duration::from_secs(30))
+                .unwrap_or_else(|error| panic!("no log line for {waiting_for}: {error}"))
         }
 
         fn connect(&self) -> TcpStream {
@@ -316,7 +319,7 @@ if not http.respond(request, request.status, request.body) => throw Response "Se
             address: "127.0.0.1:0".parse().unwrap(),
             log,
         };
-        let ready = server.log_line();
+        let ready = server.log_line("ready");
         server.address = ready
             .trim()
             .strip_prefix("LISTENING ")
@@ -351,7 +354,7 @@ if not http.respond(request, request.status, request.body) => throw Response "Se
         }
         // The person who runs a script sees its message. A visitor does not, and
         // the log has only its type.
-        let failure = server.log_line();
+        let failure = server.log_line("failure");
         assert_eq!(support::program::logged(&failure), "Request");
         assert!(!failure.contains("Deliberate"), "{failure}");
         server.assert_response("bad\r\n\r\n", 400, "400 Bad Request");
@@ -376,7 +379,7 @@ if not http.respond(request, request.status, request.body) => throw Response "Se
             .unwrap();
     }
     for server in &services {
-        let failure = server.log_line();
+        let failure = server.log_line("endless loop");
         assert!(
             matches!(
                 support::program::logged(&failure).as_str(),
