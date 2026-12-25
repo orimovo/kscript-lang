@@ -1946,6 +1946,23 @@ fn main(count: int = 2) {
         assert_eq!(words(&["print caught()"]), plain);
     }
 
+    /// Nor what a refused value has wrong, which is told when the program ends.
+    #[test]
+    fn a_question_leaves_the_problems_of_the_program_alone() {
+        let source = "fn bad(path: string): int => throw {type: \"Validation\", message: \"no\", errors: [{path: path, code: \"unique\"}]}\nbad(\"email\")\n";
+        let folder = Folder::new(&[("main.kscript", source)]);
+        let words = |asked: &[&str]| {
+            let words = [&["continue"][..], asked, &["continue"]].concat();
+            let output = folder.debug(&["main.kscript"], &words);
+            assert_eq!(output.status.code(), Some(3), "{output:?}");
+            text(&output.stderr)
+        };
+        let plain = words(&[]);
+        let listed = |line: &String| line.starts_with("  = ") && line.contains("email");
+        assert!(plain.iter().any(listed), "{plain:?}");
+        assert_eq!(words(&["print bad(\"other\")"]), plain);
+    }
+
     #[test]
     fn a_value_cannot_turn_the_line_around() {
         let source = "let name = \"a\u{202e}b\u{2066}c\"\necho 1\n";
