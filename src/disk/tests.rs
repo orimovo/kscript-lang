@@ -794,9 +794,16 @@ fn a_folder_that_is_busy_for_a_moment_is_listed_and_deleted() {
     assert!(dir.names().is_empty());
 }
 
+#[cfg(windows)]
+thread_local! {
+    /// The hold on the target of the junction above, which a hook lets go.
+    static ABOVE: std::cell::RefCell<Option<fs::File>> = const { std::cell::RefCell::new(None) };
+}
+
 /// Windows follows a junction. One that takes the place of a folder, or of the
 /// one above, while the folder is busy must not be read. The targets are kept,
-/// so nothing here depends on time.
+/// so nothing here depends on time. The one reached through the folder above is
+/// let go when the folder is looked at again: a call that does so reads it.
 #[cfg(windows)]
 #[test]
 fn a_junction_that_comes_while_a_folder_is_read_is_not_followed() {
@@ -804,11 +811,10 @@ fn a_junction_that_comes_while_a_folder_is_read_is_not_followed() {
     for folder in ["in/sub", "in/a/sub", "direct", "above/sub"] {
         fs::create_dir_all(dir.0.join(folder)).unwrap();
     }
+    fs::write(dir.0.join("above/sub/secret"), "s").unwrap();
     dir.grant(&["--read"], "in");
-    let _kept = [
-        keep(&dir.0.join("direct"), false),
-        keep(&dir.0.join("above/sub"), false),
-    ];
+    let _direct = keep(&dir.0.join("direct"), false);
+    ABOVE.set(Some(keep(&dir.0.join("above/sub"), false)));
     crate::system::CHECKED.set(|path| {
         if !path.ends_with("sub") {
             return;
@@ -828,11 +834,14 @@ fn a_junction_that_comes_while_a_folder_is_read_is_not_followed() {
             let mut make = std::process::Command::new("cmd");
             make.args(["/d", "/c", "mklink", "/J", &plain(folder), &plain(&target)]);
             assert!(make.output().unwrap().status.success());
+        } else if target == "above" {
+            ABOVE.set(None);
         }
     });
     let list = |folder: &str| run("hostList", &[text(folder), Val::Bool(true)]);
     let (direct, above) = (list("sub"), list("a/sub"));
     crate::system::CHECKED.set(|_| {});
+    ABOVE.set(None);
     assert_eq!(direct, Err(DENIED.into()));
     assert_eq!(above, Err(IO.into()));
 }
