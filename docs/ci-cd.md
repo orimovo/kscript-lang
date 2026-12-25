@@ -111,6 +111,21 @@ In [release.yml](../.github/workflows/release.yml), `package` runs alongside the
 
 Mark a test that runs real library code with `support::needs_released_catalogue!()`. Never pin a kscript-libraries commit or action. `tools/check.py` refuses one.
 
+#### catalog/750.1 was raised by hand
+
+One approved exception (25 December) to raising the tag through the compatibility job's pull request. The job stayed red, so it opened none.
+
+| | |
+| --- | --- |
+| Evidence | The [attack application](../tests/attacks/app/data.kscript) passed its address to `kscript/auth`. 724.2 requires that argument and 750.1 refuses it (`KS_TYPE`). The application without it is refused by 724.2 (`KS_MANIFEST`, `KS_MISSING`) |
+| Rule | Raise the tag through the compatibility job's pull request |
+| Tried | No single application fits both catalogues. Skipping the sign-in attacks was not an option |
+| Smallest change | One branch with the pin and the new application, each in its own commit |
+| Compatibility | A tree from before this change cannot run its attacks against 750.1 |
+| Regression test | `tests/attacks/attacks.py` with `--service`: the address comes from `http.origin`, and reading a session, signing in and changing something refuse other addresses |
+
+Planned, not built: the job opens its pull request also when it is red, held from merging, so the repair goes on that branch.
+
 ## Translate the docs
 
 `python3 -B tools/docs_translate.py --pieces FILE --locales site/locales` fills in the docs translations that are missing, in the release job after the docs are generated and before `docs/<version>` is published. It reads the pieces the docs build found, keys each by the SHA-256 of its language, kind and English text (the key the existing `locales/<lang>/<group>.json` files use), and sends only the pieces with no translation, each English text once.

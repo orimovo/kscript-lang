@@ -173,7 +173,7 @@ fn testMorning() {
 
 `clock.freeze` of `kscript/clock` holds the clock until the case ends, also for the libraries that read it. `at` is Unix time in milliseconds, and `null` goes back to the real time.
 
-```kscript
+```kscript test
 import "kscript/clock" as clock
 
 fn testNewYearsEve() {
