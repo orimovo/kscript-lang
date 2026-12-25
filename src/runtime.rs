@@ -597,7 +597,7 @@ pub fn parse_op(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Resu
 #[inline(never)]
 pub fn parse(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
     if let Some(inner) = ty.strip_prefix("hidden ") {
-        return parse(value, inner, rules).hide();
+        return parse(value.reveal(), inner, rules).hide();
     }
     let Val::Str(text) = value else {
         return Val::Null;

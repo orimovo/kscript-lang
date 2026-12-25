@@ -251,6 +251,11 @@ impl Compiler<'_, '_> {
     // Resolve a function value: an `fn` expression, a shorthand such as
     // `.name`, a local function or a declared function's name.
     pub(super) fn function_value(&mut self, e: &Expr) -> Result<Option<Rc<Lambda>>> {
+        // `App` stands for its values, although a factory holds its name.
+        #[cfg(feature = "host")]
+        if self.settings_block(e).is_some() {
+            return Ok(None);
+        }
         let found = match &e.kind {
             E::Fn(f) => Some(Rc::new(self.local_function(f, e.end - e.start)?)),
             E::Name(name) => match self.scopes.iter().rev().find_map(|s| s.get(name)) {

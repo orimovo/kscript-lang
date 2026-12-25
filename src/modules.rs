@@ -19,9 +19,14 @@ mod blocks;
 #[cfg(feature = "lsp")]
 pub(crate) mod buffers;
 #[cfg(feature = "host")]
+pub(crate) mod environment;
+#[cfg(feature = "host")]
 mod grants;
 pub(crate) mod index;
 mod locks;
+mod manifest;
+#[cfg(feature = "host")]
+pub(crate) use manifest::{escaped, nearest};
 mod members;
 pub(crate) mod mistakes;
 mod named;
@@ -165,6 +170,53 @@ impl Module {
         digest(&format!("{source} {}", manifest.unwrap_or_default()))
     }
 
+    /// What a lock records of the manifest. Its digest covers the settings, so
+    /// no lock repeats a value.
+    fn pinned_manifest(&self) -> Option<Value> {
+        let mut manifest = self.manifest.as_deref()?.clone();
+        if let Some(fields) = manifest.as_object_mut() {
+            for key in ["settings", "environments", "port"] {
+                fields.remove(key);
+            }
+        }
+        Some(manifest)
+    }
+
+    /// Choose the environment this program runs in, when the project has any.
+    #[cfg(feature = "host")]
+    pub(crate) fn start_environment(&self) -> Result<()> {
+        let manifest = self.manifest.as_deref();
+        if manifest.is_some_and(|m| m.get("environments").is_some()) {
+            environment::start(&self.project.root, manifest)?;
+        }
+        Ok(())
+    }
+
+    /// Say where in kscript.json, or in the launch setup, a setting is wrong.
+    #[cfg(feature = "host")]
+    pub(crate) fn in_manifest(&self, mut found: Value, layer: Option<&str>) -> Value {
+        let path = self.project.root.join(MANIFEST);
+        let Some(layer) = layer else {
+            return at(found, &path.with_file_name("environments.kscript"), None);
+        };
+        let key = found["key"].as_str().unwrap_or_default();
+        let pointer = format!("{layer}{key}");
+        if let Ok(text) = read(&path, &mut (64 * 1024)) {
+            let value = found["reason"] != "unknownKey";
+            found = manifest::locate(found, &text, &pointer, value);
+        }
+        found["file"] = json!(path.to_string_lossy());
+        found
+    }
+
+    /// The port kscript.json gives the chosen environment, or the project.
+    #[cfg(feature = "host")]
+    pub(crate) fn port(&self, environment: Option<&str>) -> Option<u64> {
+        let manifest = self.manifest.as_ref()?;
+        let own = environment.and_then(|name| manifest["environments"][name]["port"].as_u64());
+        own.or_else(|| manifest["port"].as_u64())
+    }
+
     /// The application's own file, not a package's.
     pub(crate) fn is_local(&self) -> bool {
         self.local
@@ -283,6 +335,18 @@ impl Module {
                 .manifest
                 .as_ref()
                 .is_some_and(|m| m["name"] == "kscript/http")
+    }
+
+    /// The one library that reads the application's settings, or a package the
+    /// application delegates `settings` to.
+    pub(crate) fn settings_library(&self) -> bool {
+        self.grants.settings() || self.names_settings() && self.host_adapter()
+    }
+
+    /// The package has the name of that library, whatever it holds.
+    pub(crate) fn names_settings(&self) -> bool {
+        let manifest = self.manifest.as_ref();
+        manifest.is_some_and(|m| m["name"] == "kscript/settings")
     }
 
     /// A file of the one package that may ask the program of a project. A name
@@ -484,6 +548,7 @@ pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool 
         }
         // 0.1.0-rc.1 has no host operation, so it needs no review.
         "kscript/terminal" => "09f40e10a387d7dd463f01cb376605c37e03087900b8c36ce104eded51baf8dd",
+        "kscript/settings" => "7f29634129d5e2abe2e5de7cad678dc7b3d1f8d5150f5b976a2b382bdaa1cde9",
         "kscript/net" => "0432916e55530f2d2fcbc4442c4181127078f38b9290ee9f2e4805757afed7af",
         "kscript/redis" => {
             return matches!(
@@ -975,7 +1040,7 @@ fn catalogue_visit(
     }
     let dependencies = manifest["dependencies"]
         .as_object()
-        .map(|o| o.keys().cloned().collect::<BTreeSet<_>>())
+        .map(|o| distinct(o.keys().cloned()))
         .unwrap_or_default();
     let shared = |id: &str| dependencies.contains(id);
     let entry = part_starts.first().map_or(stmts.len(), |p| p.0);
@@ -1495,8 +1560,8 @@ fn package_digest(entry: &str, parts: &[String]) -> String {
 }
 
 impl Package {
-    fn load(root: PathBuf, expected: Option<&str>, entry: PathBuf) -> Result<Self> {
-        let mut package = Self {
+    fn empty(root: PathBuf, entry: PathBuf) -> Self {
+        Self {
             manifest: None,
             name: None,
             root,
@@ -1508,7 +1573,11 @@ impl Package {
             paths: BTreeMap::new(),
             folders: Vec::new(),
             parts: Vec::new(),
-        };
+        }
+    }
+
+    fn load(root: PathBuf, expected: Option<&str>, entry: PathBuf) -> Result<Self> {
+        let mut package = Self::empty(root, entry);
         if expected.is_none() {
             // The user-wide installation can be absent. Never follow a link
             // in place of the project directory to read or publish a selection.
@@ -1525,6 +1594,14 @@ impl Package {
         let text = read(&path, &mut (64 * 1024)).map_err(|e| at(e, &path, None))?;
         package
             .validate(&text, expected)
+            .map_err(|e| match e.get("start") {
+                None if e["code"] == "KS_MANIFEST" && e.get("reason").is_none() => {
+                    let again = || Self::empty(package.root.clone(), package.entry.clone());
+                    let check = |text: &str| again().validate(text, expected);
+                    manifest::explain(&text, expected.is_some(), &check)
+                }
+                _ => e,
+            })
             .map_err(|e| at(e, &path, None))?;
         Ok(package)
     }
@@ -1540,28 +1617,11 @@ impl Package {
             ));
         }
         if data["schemaVersion"] != 1
-            || fields.keys().any(|k| {
-                !matches!(
-                    k.as_str(),
-                    "schemaVersion"
-                        | "name"
-                        | "version"
-                        | "kind"
-                        | "main"
-                        | "paths"
-                        | "folders"
-                        | "exports"
-                        | "parts"
-                        | "dependencies"
-                        | "devDependencies"
-                        | "capabilities"
-                        | "commands"
-                        | "http"
-                        | "kscript"
-                )
-            })
+            || !fields.keys().all(|key| manifest::known(key))
             || member_count(text) != member_count(&data.to_string())
-            || (!cfg!(feature = "host") && fields.contains_key("http"))
+            || ["http", "settings", "environments"]
+                .iter()
+                .any(|k| fields.contains_key(*k) && (!cfg!(feature = "host") || expected.is_some()))
             || (expected.is_some() && fields.contains_key("devDependencies"))
             || fields.get("capabilities").is_some_and(|v| v != &json!([]))
         {
@@ -1650,16 +1710,37 @@ impl Package {
         }
         self.name = name.map(str::to_owned);
         #[cfg_attr(not(feature = "host"), allow(unused_mut))]
-        let mut info = json!({"name":name,"version":data["version"],"sha256":digest(text)});
+        let mut info = json!({"name":name,"version":data["version"],"sha256":digest(&manifest::pinned(text, &data))});
         // A build without `host` refuses `http` above as an unknown field.
         #[cfg(feature = "host")]
         if let Some(policy) = fields.get("http") {
             // Only the root application may loosen HTTP policy. A dependency
-            // manifest that declares it is refused, never ignored.
-            if expected.is_some() || !http_policy(policy) {
+            // manifest that declares it is refused above, never ignored.
+            let mut policy = policy.clone();
+            if let Some(port) = policy.as_object_mut().and_then(|p| p.remove("port")) {
+                if !environment::port(&port) {
+                    return Err(manifest_error());
+                }
+                info["port"] = port;
+            }
+            if !http_policy(&policy) {
                 return Err(manifest_error());
             }
-            info["httpPolicy"] = policy.clone();
+            if policy.as_object().is_some_and(|p| !p.is_empty()) || info.get("port").is_none() {
+                info["httpPolicy"] = policy;
+            }
+        }
+        #[cfg(feature = "host")]
+        for (key, valid) in [
+            ("settings", Value::is_object as fn(&Value) -> bool),
+            ("environments", environment::declared),
+        ] {
+            if let Some(value) = fields.get(key) {
+                if !valid(value) {
+                    return Err(manifest_error());
+                }
+                info[key] = value.clone();
+            }
         }
         self.manifest = Some(Rc::new(info));
         if expected.is_some() || fields.contains_key("version") {
@@ -2884,7 +2965,7 @@ fn library_environment(owner: &Path, manifest: &Value, entry: &Path) -> Result<O
             .map(|d| d.keys().cloned().collect())
             .unwrap_or_default()
     };
-    let mut allowed: BTreeSet<String> = declared(manifest).into_iter().collect();
+    let mut allowed = distinct(declared(manifest));
     if allowed.len() >= LIMIT {
         return Err(error("KS_MODULE_LIMIT", "Too many example dependencies"));
     }

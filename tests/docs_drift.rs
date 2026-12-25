@@ -136,15 +136,13 @@ fn every_environment_variable_in_the_source_is_documented_and_the_reverse() {
 
 #[test]
 fn manifest_settings_match_the_validator() {
-    let text = fs::read_to_string(root().join("src/modules.rs")).unwrap();
-    let start = text.find("fn validate(&mut self, text: &str").unwrap();
-    let block = &text[start..start + text[start..].find("member_count(text)").unwrap()];
-    let accepted: BTreeSet<String> = block
-        .split('"')
-        .skip(1)
-        .step_by(2)
-        .filter(|s| s.bytes().all(|b| b.is_ascii_alphabetic()))
-        .map(str::to_owned)
+    let text = fs::read_to_string(root().join("src/modules/manifest.rs")).unwrap();
+    let table = text.split("const KEYS: &str = \"").nth(1).unwrap();
+    let table = table.split('"').next().unwrap().replace('\\', " ");
+    // An entry is a type, who may set the key, and the key.
+    let accepted: BTreeSet<String> = table
+        .split_ascii_whitespace()
+        .map(|entry| entry[2..].to_owned())
         .collect();
     assert!(accepted.len() > 8, "{accepted:?}");
     assert_eq!(names(&reference()["settings"], "name"), accepted);
@@ -302,6 +300,10 @@ const SERVICES: &[&str] = &[
     "sql", "worker",
 ];
 
+/// Libraries the pinned catalogue does not hold yet. Their examples are
+/// checked from the first catalogue that does. Then take the name out.
+const NEXT: &[&str] = &["settings"];
+
 struct Block {
     chapter: String,
     index: usize,
@@ -407,6 +409,16 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
         }
         // Blocks that use a library need the released catalogue.
         if !imports.is_empty() && !support::released() {
+            continue;
+        }
+        let waits = |name: &str| {
+            let files = catalogue.as_ref().map(|(_, data)| &data["files"]);
+            files.is_none_or(|files| files[format!("kscript-{name}/kscript.json")].is_null())
+        };
+        if NEXT
+            .iter()
+            .any(|name| imports.contains(*name) && waits(name))
+        {
             continue;
         }
         let dir = std::env::temp_dir().join(format!(

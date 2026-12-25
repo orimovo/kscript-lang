@@ -1,6 +1,6 @@
 # Language: old KScript against native
 
-[All areas](README.md). 72 of 129 work.
+[All areas](README.md). 77 of 129 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -74,11 +74,11 @@
 | 01-068 | Is this text an email, a uuid ... | ✅ Works |  | let address: email? = text catch => null, then address != null, which also gives the typed value. For a filter, a two-line function. An `is` test is in progress (docs/roadmap.md:51) Test: tests/boundary.rs |  |  |
 | 01-069 | Fallback for an empty value | ✅ Works |  | ?? for null, or name->isEmpty() ? other : name Test: tests/nullability.rs |  |  |
 | 01-070 | Change a value's format | 🔨 Partly | medium | `convert` writes YAML, CSV and indented JSON | No Markdown or LaTeX |  |
-| 01-071 | Settings: $config | 🔨 Partly | high | A module of defaults (kscript make config) plus a JSON file read with kscript/io, merged in the script | No built-in settings: no layers from kscript.json and an environment file, no path lookup, no require with a message, no sources or reload. Every app builds it again and needs --read | A settings library with typed settings per environment? docs/compiler.md:140 plans config as a library |
-| 01-072 | Environment variables: env and $env | 🔨 Partly | high | hostEnv("NAME") in an own local package with "host": ["env:NAME"], run with --read-env NAME (docs/security.md:183) | An application file cannot read a variable itself. It needs a package folder, a manifest entry for each name and a run flag. No shipped library | A kscript/env library, with names declared in kscript.json? |
-| 01-073 | .env files | 🔨 Partly | medium | Text methods split the lines; kscript run reads .env files for KSCRIPT_ENV, steps and containers only (docs/packages.md:346) | No parser for quotes, export and ${NAME}. Values from .env, or from env(set:) in environments.kscript, never reach the program |  |
-| 01-074 | Named environments | 🔨 Partly | high | environments.kscript with kscript/run, chosen with --env or KSCRIPT_ENV (docs/packages.md:317) | No built-in way for the program to ask which environment it runs in, and values set there do not reach it | Should env(set:) reach the program it starts? |
-| 01-075 | Values set for an environment reach the program | 🔨 Partly | high | pass them in the shell | env(set: {APP_NAME: ..}, file: ".env.local") in environments.kscript: hostEnv still gives null for both | Same as 01-074. docs/packages.md:362 says a script has no automatic access to these values. May --read-env NAME read them? |
+| 01-071 | Settings: $config | ✅ Works, written differently |  | settings App { port: int = 8080 } from kscript/settings, read as App.port. echo App shows all of them, and kscript env shows where each comes from ([settings](../../docs/settings.md)) Test: tests/settings.rs |  |  |
+| 01-072 | Environment variables: env and $env | ✅ Works, written differently |  | A field of a settings block: port: int = 8080 takes PORT from the shell with --read-env PORT, else from a .env file, else the default. No package of your own Test: tests/settings.rs |  |  |
+| 01-073 | .env files | ✅ Works, written differently |  | .env and .env.NAME give a declared setting its value, with quotes, export, comments and ${NAME}. No flag. A default stands in the source, not in ${NAME:-default}, and a line break is \n in quotes. Both old forms are errors with their line Test: tests/settings.rs |  |  |
+| 01-074 | Named environments | ✅ Works |  | settings.environment(). Names are declared in kscript.json or environments.kscript Test: tests/settings.rs |  |  |
+| 01-075 | Values set for an environment reach the program | ✅ Works |  | env(set:) and env(file:) give a declared setting its value, in a run, a built program and kscript serve Test: tests/settings.rs |  |  |
 | 01-076 | Logger: $log and log | ❌ Missing | high | echo prints to standard output; kscript make logger writes a function that formats one line | No log levels, no fields, no time, no standard error, no JSON lines. Everything goes through echo | What does a kscript/log library offer first: levels, fields, JSON lines to standard error? docs/compiler.md:140 plans structured logs |
 | 01-077 | Logger: categories, fixed fields, level check | ❌ Missing | medium | see Logger | Nothing in the catalogue |  |
 | 01-078 | Where logs go: file, HTTP, Sentry, mail, memory | ❌ Missing | medium | redirect the output of the process | No providers, no daily files, no error reporting service, no memory log for tests | Which targets first: standard error as JSON, file, Sentry? |

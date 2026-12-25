@@ -138,6 +138,12 @@ fn generate(root: &Path, kind: &str, args: &[String]) -> Result<BTreeMap<String,
             source.to_owned()
         };
         let named = kind == "env" && !custom && modules::selected_pin(root, "kscript/run")?;
+        let typed = kind == "config" && !custom && modules::selected_pin(root, "kscript/settings")?;
+        // Names only: a value of someone's own machine goes into .env.
+        if typed && !exists(&root.join(".env.example"))? {
+            let names = "PORT=\nMAIL_FROM=\nDATABASE_URL=\n";
+            files.insert(".env.example".to_owned(), names.to_owned());
+        }
         for input in input.split(',') {
             if files.len() >= 32 {
                 return Err(invalid());
@@ -153,6 +159,8 @@ fn generate(root: &Path, kind: &str, args: &[String]) -> Result<BTreeMap<String,
                 && crate::syntax::parse(&format!("let {file} = 0")).is_ok()
             {
                 include_str!("make/stubs/named-env.kscript")
+            } else if typed {
+                include_str!("make/stubs/settings-config.kscript")
             } else {
                 &body
             };

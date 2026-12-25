@@ -306,7 +306,7 @@ Use `ordered` for a new map from an iterator of pairs. Both keep the last value 
 | One copy of a sort for each item type | −24,608 | Every type, comparison and kind of sort (stable or not) adds about 5 KB. `collect` into a `BTreeSet` sorts too. The decoder of packed sources counts lengths and needs no sort | Same order: text, numbers and places have no equal items that differ |
 | Pack `standalone.in` and `vm/cycle.rs` with the other runtime sources | −7,840 | They were added as plain text | `standalone_runtime_sources_match_the_stripped_files` |
 
-[Script arguments, exit codes and uncaught messages](language.md#script-arguments) use about 52,000 of these bytes. On main at `2d5735e5` the CLI goes from 2,992,152 to 2,985,784. Sort `serde_json` values with `crate::sort`, and use `sort` rather than `sort_unstable` for text and `usize`.
+[Script arguments, exit codes and uncaught messages](language.md#script-arguments) use about 52,000 of these bytes. On main at `2d5735e5` the CLI goes from 2,992,152 to 2,985,784. Sort with [`maps::sort`](#one-copy-of-the-same-code).
 
 | Not adopted | Bytes | Reason |
 | --- | ---: | --- |

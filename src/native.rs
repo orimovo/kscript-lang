@@ -524,6 +524,13 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub fn screen(_:bool)->crate::values::Val{crate::values::Val::Null}"#
         };
         writeln!(source, "mod asking {{\n{asking}\n}}").unwrap();
+        let settings = if uses("hostSetting") || uses("hostSettingKeep") {
+            include_str!("settings.rs")
+        } else {
+            r#"pub fn line(_:&str)->Option<(String,String)>{None}
+            pub fn call(_:&str,_:&[crate::values::Val],_:impl Fn(&str)->Option<std::ffi::OsString>)->Result<crate::values::Val,String>{Err("KS_GRANT".into())}"#
+        };
+        writeln!(source, "mod settings {{\n{settings}\n}}").unwrap();
         let sockets = if uses("hostSocket") || uses("hostReceive") {
             runtime_source(include_str!("sockets.rs"))
         } else {

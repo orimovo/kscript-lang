@@ -201,9 +201,16 @@ pub fn render(error: &Value) -> String {
         let file = super::terminal::clean(&shorten(raw));
         let at = match (v["span"]["line"].as_u64(), v["span"]["column"].as_u64()) {
             (Some(l), Some(c)) => format!("{file}:{l}:{c}"),
-            _ => v["start"]
-                .as_u64()
-                .map_or(file.clone(), |n| format!("{file} (byte {n})")),
+            // A line that may hold a value nobody should repeat has no span.
+            _ => match (
+                v["line"].as_u64(),
+                v["column"].as_u64(),
+                v["start"].as_u64(),
+            ) {
+                (Some(l), Some(c), None) => format!("{file}:{l}:{c}"),
+                (.., Some(n)) => format!("{file} (byte {n})"),
+                _ => file.clone(),
+            },
         };
         Some((raw.to_owned(), at))
     };
@@ -251,9 +258,13 @@ pub fn render(error: &Value) -> String {
         }
     }
     for (label, key) in [("note", "message"), ("why", "why"), ("help", "help")] {
-        let text = clean(key);
-        if !text.is_empty() && !(key == "message" && (text == head || text == "Execution failed")) {
-            out.push_str(&format!("  = {label}: {text}\n"));
+        // A start names every wrong setting, one on each line.
+        for text in error[key].as_str().unwrap_or_default().lines() {
+            let text = super::terminal::clean(text);
+            let said = key == "message" && (text == head || text == "Execution failed");
+            if !text.is_empty() && !said {
+                out.push_str(&format!("  = {label}: {text}\n"));
+            }
         }
     }
     if let Some(more) = error["explain"].as_str() {

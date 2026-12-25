@@ -291,6 +291,10 @@ FILE             This program only
             "kscript migrate FILE --dry-run\n\nList the edits that rename legacy `interface` records to `struct`, with each file's SHA-256, and the declarations that need manual review. Nothing is written."
         }
         "tree" => "kscript tree FILE [--why PACKAGE] [--locked]",
+        #[cfg(feature = "host")]
+        "env" => {
+            "kscript env [FILE] [--env NAME] [--read-env NAME]\n\nList the environments of the project, the one that runs and why, and where each\nsetting has its value from. A value from a .env file or the shell is never shown."
+        }
         "css" => {
             "kscript css [FILE|DIR]... [--out DIR] [--var name=value]\n\nFill the {$name} slots of .ks.css and .ks.scss files and write the CSS."
         }
@@ -430,7 +434,7 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
         text = text
             .replace(
                 "  run         Run a file with explicit permissions\n",
-                "  run         Run a file with explicit permissions\n  serve       Serve an HTTP application on loopback by default\n",
+                "  run         Run a file with explicit permissions\n  serve       Serve an HTTP application on loopback by default\n  env         Show the environments and where each setting comes from\n",
             )
             .replace(
                 "  mcp         Start the Model Context Protocol server\n",
