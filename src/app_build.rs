@@ -151,7 +151,7 @@ pub fn run(file: &str, options: &[String], dev: bool, human: bool) -> Result<()>
             "program":file,"window":parts.part("desktop", target)?,"service":service
         });
         let mut notes = pack(&packer, &request)?;
-        let path = notes.remove(0);
+        let path = usual(&notes.remove(0)).to_owned();
         for line in &missing {
             notes.push(line.clone());
         }
@@ -169,13 +169,22 @@ pub fn run(file: &str, options: &[String], dev: bool, human: bool) -> Result<()>
     Ok(())
 }
 
+/// The usual form of a path on a drive. Windows gives the long form for a real
+/// path, and other programs refuse that: PowerShell reads no icon through it.
+fn usual(path: &str) -> &str {
+    path.strip_prefix(r"\\?\")
+        .filter(|rest| rest.as_bytes().get(1) == Some(&b':'))
+        .unwrap_or(path)
+}
+
 /// From here, when it is below here.
 fn shown(path: &str) -> String {
-    let below = std::env::current_dir()
-        .and_then(fs::canonicalize)
-        .ok()
-        .and_then(|here| Path::new(path).strip_prefix(here).ok().map(Path::to_owned));
-    below.map_or_else(|| path.to_owned(), |below| below.display().to_string())
+    let here = std::env::current_dir().and_then(fs::canonicalize).ok();
+    let below = here.as_deref().and_then(Path::to_str).and_then(|here| {
+        let below = Path::new(path).strip_prefix(usual(here)).ok()?;
+        Some(below.display().to_string())
+    });
+    below.unwrap_or_else(|| path.to_owned())
 }
 
 /// The window program makes the app. What is wrong with it is said there.
@@ -346,6 +355,22 @@ mod tests {
 
     fn words(text: &str) -> Vec<String> {
         text.split(' ').map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn a_path_is_told_in_its_usual_form() {
+        for (long, short) in [
+            (r"\\?\D:\a b\Notes", r"D:\a b\Notes"),
+            (r"\\?\UNC\server\share", r"\\?\UNC\server\share"),
+            (r"D:\a", r"D:\a"),
+            ("/tmp/Notes.app", "/tmp/Notes.app"),
+        ] {
+            assert_eq!(usual(long), short);
+        }
+        let here = fs::canonicalize(std::env::current_dir().unwrap()).unwrap();
+        let below = here.join("dist").join("Notes");
+        let below = shown(usual(below.to_str().unwrap()));
+        assert_eq!(Path::new(&below), Path::new("dist").join("Notes"));
     }
 
     #[test]
