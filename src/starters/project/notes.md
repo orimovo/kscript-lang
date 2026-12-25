@@ -6,7 +6,7 @@ curl {{site}}/api/{{path}}
 curl -H 'Content-Type: application/json' -d '{"text":"Buy milk"}' {{site}}/api/{{path}}
 ```
 
-Nobody signs in yet, so guests read and the last command answers 403. To let them add notes, write `=> true` behind `create` in `policies/note.kscript`, run `kscript lock` and start again. The test of the notes then expects 201.
+Nobody signs in yet, so guests read and the last command answers 403. To let them add notes, write `=> true` behind `create` in `policies/note.kscript` and start again. The test of the notes then expects 201.
 
 | File | What is in it |
 | --- | --- |

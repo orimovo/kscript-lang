@@ -365,9 +365,16 @@ fn text(root: &Path, file: &str) -> Result<String> {
     };
     let here = env::current_dir().map_err(|_| outside())?;
     let mut inside = PathBuf::new();
-    // Windows programs also write a whole path in this way.
-    let path = here.join(file.strip_prefix(r"\\?\").unwrap_or(file));
-    for part in path.strip_prefix(root).map_err(|_| outside())?.components() {
+    // Windows has a longer way to write a whole path, and a short name for a folder.
+    let plain = |path: &Path| {
+        let text = path.to_string_lossy();
+        PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text))
+    };
+    let path = plain(&here.join(file));
+    let real = root.canonicalize().map_err(|_| outside())?;
+    let rest = path.strip_prefix(plain(root));
+    let rest = rest.or_else(|_| path.strip_prefix(plain(&real)));
+    for part in rest.map_err(|_| outside())?.components() {
         match part {
             Component::Normal(name) => inside.push(name),
             Component::CurDir => {}

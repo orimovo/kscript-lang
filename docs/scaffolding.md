@@ -26,7 +26,7 @@ kscript test --service local
 kscript serve --service local
 ```
 
-Open <http://127.0.0.1:8000/>. Guests read the notes, and nobody can add one yet. To let them, write `=> true` behind `create` in `policies/note.kscript`, run `kscript lock`, start again and write a note. It is still there after a restart.
+Open <http://127.0.0.1:8000/>. Guests read the notes, and nobody can add one yet. To let them, write `=> true` behind `create` in `policies/note.kscript`, start again and write a note. It is still there after a restart.
 
 | Part | Detail |
 | --- | --- |
