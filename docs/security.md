@@ -1039,7 +1039,7 @@ A handler of a job is the application's code. It runs with the application's rig
 | A link, a hard link or a folder of somebody else at one of these paths | Refused, also for `.kscript` itself |
 | Another user of the machine | The folder has mode 0700 and its files 0600. On Windows it has the rights of the project folder |
 | A program that changes the service it uses | Refused when a folder of `--edit` contains it |
-| Use on a server | Refused with `KSCRIPT_ENV=prod` and in `kscript build` |
+| Use on a server | Refused in `prod` and `production`, before a file is made or a migration runs, whether `KSCRIPT_ENV`, `--env`, `.env` or a launch setup chooses it. A launch setup that extends one of them counts too. Refused in `kscript build` |
 
 Tests: [worker.rs](../tests/worker.rs), [local_service.rs](../tests/local_service.rs) and, in kscript-libraries, `worker_command.py` and `new_projects.py`.
 

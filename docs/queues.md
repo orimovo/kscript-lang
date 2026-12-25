@@ -142,7 +142,7 @@ On a server the queue has a place that you choose. Put `kscript-services` in a p
 | Data | Files in `.kscript/services` of the project folder. Only you can read it, and Git ignores it. Delete the folder to start again |
 | Has | A queue. A database when the project has `kscript/database`, a file or the [PostgreSQL that `.env` names](scaffolding.md#postgresql-on-your-machine). A cache when it has `kscript/shared`. For mail and the rest write [your own configuration](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md) |
 | Migrations | `serve` runs the new ones first. No other service and no other command does that by itself |
-| Refused | With `KSCRIPT_ENV=prod`, in `build`, and with an `--edit` folder that contains it |
+| Refused | In `prod` and `production`, whether `KSCRIPT_ENV`, `--env`, `.env` or a launch setup chooses it. In `build`. With an `--edit` folder that contains it |
 
 It gives a right only because you write it. Leave out `--service`, and a program has no queue.
 

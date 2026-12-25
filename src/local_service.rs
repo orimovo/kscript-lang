@@ -1,7 +1,7 @@
 //! `--service local`: the `kscript-services` beside `kscript`, with a store of
 //! its own for the project in `.kscript/services`. The program runs from a
 //! private copy, because it reads its settings from the file beside it.
-use crate::{Result, catalogue, diagnostic, environment, modules};
+use crate::{Result, catalogue, diagnostic, modules};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -70,9 +70,7 @@ pub(crate) fn expand(args: &mut Vec<String>) -> Result<()> {
         ));
     }
     // Only a chosen production environment, as for the other tools.
-    if (env::var_os("KSCRIPT_ENV").is_some() || args.iter().any(|arg| arg == "--env"))
-        && environment(&mut args.clone())? == "prod"
-    {
+    if modules::environment::heads_for_production(args)? {
         return Err(refused(
             "The local service is for development",
             r#"Put kscript-services in a private folder with a kscript-services.json beside it, such as {"jobs":"/srv/app/data/jobs.sqlite"}. Then use --service /srv/app/bin/kscript-services."#.into(),
@@ -130,6 +128,9 @@ fn migrate(root: &Path, program: &str) -> Result<()> {
                 .args(["db", "migrate", "--service", program, "--json"])
                 .stdin(std::process::Stdio::null())
                 .stderr(std::process::Stdio::inherit())
+                // Its tables are the same in each environment, and it knows
+                // no name that only the project has.
+                .env_remove("KSCRIPT_ENV")
                 .output()
         })
         .map_err(|_| failed("Run kscript db migrate --service local".into()))?;
