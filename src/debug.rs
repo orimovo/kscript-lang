@@ -382,7 +382,7 @@ fn load(
         sources.push(Source {
             path: path.into(),
             lines: lsp::starts(&module.source).collect(),
-            text: module.source.clone(),
+            text: module.source.to_string(),
             starts: BTreeMap::new(),
             places: HashMap::new(),
         });
