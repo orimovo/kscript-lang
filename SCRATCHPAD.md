@@ -33,6 +33,17 @@ Evidence, remaining checks and next owner
 | A model is bound through the file that declares it | Only for files of the application, whose rights are one set |
 | Defaults for a struct in `create` | No `private` field from data, a hidden default stays hidden |
 
+New projects and deployment files, also `feat/starters`: `src/make/app.rs`, `src/make/deploy.rs`, `src/local_service.rs`, one line of `load_call` in `src/modules/blocks.rs`; in kscript-libraries `kscript/server` 0.5.0 and `kscript/docker` 0.5.0.
+
+| Try | Rule it must keep |
+| --- | --- |
+| `DATABASE_URL` in `.env`: other hosts, `@` twice, user info, a link, mode 0644, another owner | Only a database on a loopback address, only from a private file of this user |
+| The password with quotes, `%`, `@` and `/` | In the settings with mode 0600, and in no error, log, argument or lock |
+| `serve` with `--service FILE` and a waiting migration | Nothing is migrated |
+| A target directory that is a link, has a file, or gets one during the command | Nothing of it is changed, and nothing half made stays |
+| `server.Services`: a tag, sum, folder or store with other characters | Refused before a Dockerfile is written. No address can be a store |
+| `docker(build:)` with `$` in the recipe | Compose fills in nothing |
+
 Reproduce with the two commands in [the progress note](progress/2026-12-24-starters.md#checks). Executed on macOS with SQLite and PostgreSQL 17. Windows and Linux run in CI only.
 ### OLD-1 · Code for earlier native versions · Reviewed
 

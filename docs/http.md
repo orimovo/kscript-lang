@@ -7,7 +7,7 @@ The block comes from [kscript/routes](https://kscript.orimovo.co.uk/docs/lib/rou
 ## Smallest API
 
 ```sh
-kscript make app shop --api
+kscript make app shop --api --database none
 cd shop
 kscript serve --locked
 ```
@@ -292,7 +292,7 @@ A refusal answers 403 unless you give `failure:`. `->can(policy)` reads as a per
 List route files in a `bootstrap` block in the entry file. Each file holds one `routes` block. `prefix:` and `use:` apply to that file only, so guard every file that serves a protected path.
 
 ```sh
-kscript make app shop --api   # creates routes/site.kscript and routes/api.kscript
+kscript make app shop --api   # creates routes/api.kscript and a model that is saved
 ```
 
 See [bootstrap](language.md#bootstrap-and-project-folders).

@@ -37,7 +37,7 @@ An input of `Jo & <friends>` renders as `Jo &amp; &lt;friends&gt;`. Use trusted 
 
 ## Text routes
 
-With the development CLI and matching catalogue, create a disposable project with `kscript make app ping --api`. In `ping/main.kscript`, replace the generated entry with this example.
+With the development CLI and matching catalogue, create a disposable project with `kscript make app ping --api --database none`. In `ping/main.kscript`, replace the generated entry with this example.
 
 ```kscript service
 import "kscript/routes" as routes
@@ -474,7 +474,7 @@ A script has no automatic access to the values of an environment. It gets one va
 
 ### Steps, reloads and local services
 
-Create a site with `kscript make app demo --api`. In its directory run `kscript lib add kscript/run` and copy [the managed example](../examples/run/managed/environments.kscript) to `environments.kscript`. Supply a trusted executable named `record` that takes one message argument. Review the example and both plans before locking.
+Create a site with `kscript make app demo --api --database none`. In its directory run `kscript lib add kscript/run` and copy [the managed example](../examples/run/managed/environments.kscript) to `environments.kscript`. Supply a trusted executable named `record` that takes one message argument. Review the example and both plans before locking.
 
 ```sh
 kscript run --plan
@@ -484,7 +484,7 @@ kscript lock main.kscript
 kscript run --step-exec /opt/tools/record --locked
 ```
 
-The local site runs `record` once before launch and once on shutdown. Edit the response to `/ping` and request it again. With `reload: true` a single worker checks the source graph on incoming requests, at most once every 100 ms. A failed compile or lock check keeps the previous program serving. Refresh the application lock after reviewing changes to locked imports. Restart for setup changes. Stop with Ctrl+C or SIGTERM.
+The local site runs `record` once before launch and once on shutdown. Edit the response to `/api/health` and request it again. With `reload: true` a single worker checks the source graph on incoming requests, at most once every 100 ms. A failed compile or lock check keeps the previous program serving. Refresh the application lock after reviewing changes to locked imports. Restart for setup changes. Stop with Ctrl+C or SIGTERM.
 
 Use a separate `--step-exec` for each executable basename. Steps run in the project directory with a cleared environment. String commands split on whitespace. Use argument lists for spaces. Steps receive declared setup variables and required names only with a matching `--pass-env KEY` for each. Values come from the setup, process, selected file and base `.env`, in that order.
 

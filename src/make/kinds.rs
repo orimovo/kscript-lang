@@ -351,6 +351,10 @@ impl Build<'_> {
                     paragraphs(&rest, "    ")
                 )
             }
+            "config" if modules::selected_pin(self.view.root, "kscript/settings")? => {
+                imports = imports.package(&["settings"]);
+                format!("export settings {title} {{\n{inside}}}\n")
+            }
             "config" => {
                 let free = |f: &Field| f.default.is_some() || f.optional;
                 let own = if fields.iter().all(free) {

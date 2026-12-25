@@ -42,6 +42,7 @@ pub(crate) fn create(kind: &str, root: &Path, dry: bool) -> Result<Value> {
         serde_json::from_str(include_str!("../examples/starter/kscript.json")).unwrap();
     let entry = "main.kscript";
     let mut files = Files::from([
+        ignored(),
         template!("main.kscript", "app/main.kscript"),
         template!("models/user.kscript", "app/user.kscript"),
         template!("user.test.kscript", "app/checks.test.kscript"),

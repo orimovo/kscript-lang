@@ -270,3 +270,122 @@ fn it_is_for_development_and_out_of_reach_of_an_edit() {
     );
     assert!(output.status.success(), "{output:?}");
 }
+
+/// Two more packages, which only the manifest names.
+fn with_stores(place: &Place) {
+    for name in ["sql", "shared"] {
+        let folder = format!("app/{name}");
+        fs::create_dir_all(place.at(&folder)).unwrap();
+        let manifest = json!({"schemaVersion":1,"name":format!("kscript/{name}"),"kind":"library",
+            "version":"1.0.0","exports":{".":"index.kscript"}});
+        place.put(&format!("{folder}/kscript.json"), &manifest.to_string());
+        place.put(
+            &format!("{folder}/index.kscript"),
+            "export fn one(): int => 1\n",
+        );
+    }
+    place.put(
+        "app/kscript.json",
+        r#"{"schemaVersion":1,"dependencies":{"acme/clock":{"path":"clock","host":["clock"]},
+            "kscript/sql":{"path":"sql"},"kscript/shared":{"path":"shared"}}}"#,
+    );
+}
+
+fn values(place: &Place, text: &str, mode: u32) {
+    let path = place.at("app/.env");
+    fs::write(&path, text).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+fn settings(place: &Place) -> Value {
+    serde_json::from_slice(&fs::read(place.made().join("kscript-services.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn a_project_gets_the_stores_that_its_packages_need() {
+    let place = Place::new("stores");
+    with_stores(&place);
+    place.ok();
+    let made = place.made();
+    let expected = json!({"jobs":made.join("jobs.sqlite"),"database":made.join("database.sqlite"),
+        "shared":{"path":made.join("shared.sqlite")}});
+    assert_eq!(settings(&place), expected);
+    for name in ["jobs", "database", "shared"] {
+        assert_eq!(mode(&made.join(format!("{name}.sqlite"))), 0o600);
+    }
+    // A variable of the shell never names a database.
+    let output = Command::new(place.at("bin/kscript"))
+        .current_dir(place.at("app"))
+        .env("DATABASE_URL", "postgresql://app@127.0.0.1:1/shell")
+        .args(["run", "main.kscript", "--service", "local"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(settings(&place), expected);
+}
+
+#[test]
+fn only_a_private_file_names_a_database_and_only_on_this_machine() {
+    let place = Place::new("env");
+    with_stores(&place);
+    let secret = "a\"b%c@d/e:f";
+    let good = "DATABASE_URL=postgresql://app@127.0.0.1:5432/shop?sslmode=disable\n";
+    let password = format!("DATABASE_PASSWORD='{secret}'\n");
+    values(&place, &format!("{good}{password}"), 0o600);
+    let output = place.ok();
+    let written = "postgresql://app:a%22b%25c%40d%2Fe%3Af@127.0.0.1:5432/shop?sslmode=disable";
+    assert_eq!(settings(&place)["database"], written);
+    let shown = |output: &Output| {
+        let text = [&output.stdout[..], &output.stderr[..]].concat();
+        let text = String::from_utf8(text).unwrap();
+        text.contains("%22b") || text.contains("a\"b") || text.contains("a\\\"b")
+    };
+    assert!(!shown(&output) && !output.stderr.is_empty());
+    assert_eq!(mode(&place.made().join("kscript-services.json")), 0o600);
+    assert!(!place.made().join("database.sqlite").exists());
+    assert!(place.ok().stderr.is_empty());
+    let refused = |text: &str, mode: u32| {
+        values(&place, text, mode);
+        let output = place.run("app", &RUN);
+        let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(data["diagnostics"][0]["code"], "KS_LOCAL_SERVICE", "{text}");
+        assert!(!shown(&output), "{text}");
+    };
+    for mode in [0o644, 0o640, 0o604] {
+        refused(&format!("{good}{password}"), mode);
+    }
+    for address in [
+        "postgresql://app@db.example.org:5432/shop",
+        "postgresql://app@10.0.0.1:5432/shop",
+        "postgresql://app@0.0.0.0:5432/shop",
+        "postgresql://app@localhost:5432/shop",
+        "postgresql://app@127.0.0.1/shop",
+        "postgresql://app@127.0.0.1:5432@db.example.org/shop",
+        "postgresql://app:own@127.0.0.1:5432/shop",
+        "postgresql://127.0.0.1:5432/shop",
+        "postgresql:///shop?host=db.example.org",
+        "mysql://app@127.0.0.1:3306/shop",
+        "\"postgresql://app@127.0.0.1:5432/shop",
+    ] {
+        refused(&format!("DATABASE_URL={address}\n{password}"), 0o600);
+    }
+    // A second name of the file, and a link to it.
+    values(&place, &format!("{good}{password}"), 0o600);
+    fs::hard_link(place.at("app/.env"), place.at("aside")).unwrap();
+    place.refused(&RUN);
+    fs::remove_file(place.at("app/.env")).unwrap();
+    symlink(place.at("aside"), place.at("app/.env")).unwrap();
+    let output = place.run("app", &RUN);
+    assert!(!shown(&output));
+    if output.status.success() {
+        assert_ne!(settings(&place)["database"], written);
+    }
+    // Without a name the project has its own file again.
+    fs::remove_file(place.at("app/.env")).unwrap();
+    values(&place, "DATABASE_URL=\n", 0o644);
+    place.ok();
+    assert_eq!(
+        settings(&place)["database"],
+        json!(place.made().join("database.sqlite"))
+    );
+}

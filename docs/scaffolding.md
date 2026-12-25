@@ -8,24 +8,70 @@ Choose a new directory. The CLI uses the local library catalogue and needs no ne
 
 | Command | What you get |
 | --- | --- |
+| `kscript make app shop --api` | An API that saves notes in a database, with a migration, a policy and tests |
+| `kscript make app shop --fullstack` | The same, and a page with a form |
 | `kscript make app invoice` | A command-line application with a typed user, a greeting and a test |
 | `kscript make app site --web` | An HTTP listener with a page, reusable components and a data file |
-| `kscript make app billing --api` | An invoice API with a health endpoint and request validation |
-| `kscript make app accounts --fullstack` | An invoice service with server-rendered HTML and JSON routes |
 | `kscript make app tracker --issues` | An issue tracker with sign-in, SQL, a job and a component that also updates in place |
 | `kscript make lib acme/pricing pricing` | A library with its own manifest and exported function |
 
-For example, try the full-stack project in a terminal.
+### A site that saves
+
+Unreleased. It needs the next library catalogue.
 
 ```sh
-kscript make app accounts --fullstack
-cd accounts
-kscript check --locked
-kscript test
-kscript serve --port 8080 --locked
+kscript make app shop --fullstack
+cd shop
+kscript test --service local
+kscript serve --service local
 ```
 
-Open [the page](http://127.0.0.1:8080/) or [the invoice API](http://127.0.0.1:8080/api/invoices/1?seats=3). The CLI listens only on the address you granted. Review the generated README for routes and permissions before exposing a service.
+Open <http://127.0.0.1:8000/>, write a note and restart the command. The note is still there.
+
+| Part | Detail |
+| --- | --- |
+| `--service local` | A [local database](queues.md#the-local-queue) in `.kscript/services`, with the `kscript-services` program beside `kscript` |
+| `kscript serve --service local` | Runs new migrations first and prints their names. If one fails, nothing starts and the message names it. Any other service is never migrated by `serve`: use `kscript db migrate` |
+| `README.md` of the project | The commands and what each file is for |
+| ⚠️ `policies/note.kscript` | Anyone may add, change and delete notes until you write there who may |
+
+### Choose the parts
+
+```sh
+kscript make app shop --api --database postgres --cache --port 8123
+kscript make app shop --fullstack --docker --deploy server
+```
+
+With only a directory, a terminal asks for each part. Enter takes the first answer, which is the command-line application. A script, CI and `--defaults` never ask.
+
+| Flag | Without it | What it adds |
+| --- | --- | --- |
+| `--database sqlite` | This one | A model, its migration, a policy and a controller |
+| `--database postgres` | | The same, and `.env` with a new password that only you can read |
+| `--database none` | | One route that needs no database |
+| `--cache` | No cache | `lib/cache.kscript`, a [cache](cache.md) that every process shares |
+| `--port 8123` | 8000 | [`http.port`](settings.md#the-port-of-a-site) in `kscript.json` |
+| `--docker`, `--deploy server` | Neither | The files of [Docker and deployment](#docker-and-deployment) |
+| `--dry-run` | | Shows every file and writes nothing |
+
+- These flags need `--api` or `--fullstack`. A value that does not exist is an error with the list.
+- The directory must be new or empty. If one file cannot be written, none is left.
+- MySQL and MariaDB have no driver yet. `--auth` waits for `kscript make auth`.
+
+### PostgreSQL on your machine
+
+```text
+DATABASE_URL=postgresql://app@127.0.0.1:5432/shop?sslmode=disable
+DATABASE_PASSWORD=...
+```
+
+`--service local` uses the database that `DATABASE_URL` of `.env` names, and says so when that changes. The README of the project has the command that starts PostgreSQL.
+
+| Refused | Why |
+| --- | --- |
+| A host that is not `127.0.0.1` or `::1` | `serve` changes tables, so it stays on this machine |
+| A `.env` that others can read | Run `chmod 600 .env` |
+| `.env` on Windows | Give a `kscript-services` of your own with `--service FILE` |
 
 ### The issue tracker
 
@@ -38,7 +84,7 @@ kscript make app tracker --issues
 
 | Step | Behaviour |
 | --- | --- |
-| `--dry-run` | Lists every file and writes nothing. Put it last. Only this starter has it |
+| `--dry-run` | Lists every file and writes nothing. Put it last |
 | Create | Refuses an existing directory. Contacts no database and enables no deployment |
 | Grants | Names `--service` and `--public`, which the project needs to run. It gives none. It also lists what the generated `kscript.json` allows: packages with `service` or `listen`, and the `http` entries |
 | Next | `kscript check --locked` and `kscript test` work offline. The generated README lists the setup for accounts and the database |
@@ -129,7 +175,7 @@ export struct Address {
 
 `--dry-run` shows the files and lines and writes nothing. A word that does not fit is named in the error, and then nothing is written either. No command writes over a file.
 
-⚠️ `kscript make error CardRefused --status 402` needs errors with a status, which this release does not have yet. The command says so.
+`kscript make error CardRefused --status 402` gives the [status of the request](errors.md#tell-a-visitor-of-a-site) that ends with this error.
 
 ## A model with everything around it
 
@@ -141,7 +187,7 @@ kscript make model Book title:string "pages:int = 100" "price:float?" author:Aut
 kscript lock
 kscript lock --env dev
 kscript lock --tests
-kscript test --service "$PWD/kscript-services" --temp-data
+kscript test --service local
 ```
 
 `kscript-services` is the [program that holds the database](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md). The test makes its own data and throws it away. To see the pages of your own database, run `kscript db migrate`, the seeder and `kscript serve`, each with the same `--service`. The command prints these lines too.
@@ -204,7 +250,7 @@ The line goes to the end of the `routes` block. Every other byte of the file sta
 
 ## Generate routes and environments
 
-Use a development build and matching catalogue. New API and full-stack projects include a public [text route](packages.md#text-routes) at `/ping`. The entry receives each request once. It passes the request into the block for `/ping` and uses the existing dispatcher for HTML and JSON.
+Use a development build and matching catalogue. New API and full-stack projects answer `/api/health` with a public [text route](packages.md#text-routes).
 
 In one of these projects, generate a **separate entry** for a public status endpoint.
 
@@ -227,6 +273,44 @@ kscript deploy --env staging --plan
 For a [named environment](packages.md#named-run-environments), add `kscript/run` with `kscript lib add kscript/run` before generating the file. With both packages pinned, the built-in template creates `environment staging` with a typed `build` function. Inspect its runtime with `kscript run --env staging --plan` and the Compose command with `kscript deploy --env staging --plan`. Installing Docker alone keeps the direct registration. Names containing hyphens also use a direct registration because they cannot be identifiers.
 
 Review `environments/staging.kscript` and replace its placeholder image digest before deployment. The generated block registers the name `staging`. Run `kscript deploy --lock` after reviewing the inputs. Refresh any application locks affected by the manifest change.
+
+## Docker and deployment
+
+Unreleased. It needs the next library catalogue.
+
+```sh
+kscript make docker
+kscript make deploy --to server
+```
+
+Each command writes one file in `environments/`, asks before it adds a library, and prints what to fill in and the next commands. A project made with `--docker` or `--deploy` has the same files.
+
+```text
+Created  database/migrate.kscript
+Created  environments/production.kscript
+Next:
+  kscript lock database/migrate.kscript
+  kscript deploy --lock
+  kscript deploy --env production --plan
+```
+
+| Target | What runs | The database |
+| --- | --- | --- |
+| `kscript make docker` | [Compose](https://github.com/orimovo/kscript-libraries/blob/main/providers/kscript-docker/README.md) builds the image on this machine and starts it | SQLite in a volume |
+| `--to server` | Builds and pushes the image, then your [server](https://github.com/orimovo/kscript-libraries/blob/main/providers/kscript-server/README.md) starts it over SSH | SQLite in a volume, or PostgreSQL of your own |
+| `--to fly` | An image that you pushed, on Fly | Not a part of it |
+| `--to kubernetes` | An image that you pushed, in a cluster | Not a part of it |
+| `--to systemd` | A release that lies on your server | Not a part of it |
+
+- Without `--to` a terminal asks, and a script gets `server`.
+- The image holds the program, its migrations and `kscript-services`. The migrations run before the program at each start, and a failed one keeps it from starting.
+- The health check asks `/health` or `/api/health`, when the project has that route.
+- The files hold names of variables, never a value. `make` connects to nothing and deploys nothing.
+- An environments file that exists is never changed.
+- ⚠️ Fill in the two SHA-256 sums that the command names. A build stops at a sum that does not fit.
+- ⚠️ The command names each policy that still lets anyone change the data.
+- PostgreSQL on a server: write its address in `kscript-services.json` in the folder of the deployment, for user 65532 with mode 0600. It is no part of the image.
+- Not written yet: PostgreSQL beside the application in Docker, backups, and Caddy as a container. The server file shows the lines for a Caddy of your own.
 
 ## Generate settings
 

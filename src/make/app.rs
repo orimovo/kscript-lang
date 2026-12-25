@@ -1,6 +1,7 @@
 //! `kscript make app`: what the project needs, and the files for it. They are
 //! made in a private copy with the commands that a person would type, so a new
 //! project holds what `kscript make` writes. Then they move to their place.
+use super::deploy::TARGETS;
 use super::plan::{Plan, Stage};
 use super::words::{Words, answer, attended, bad_word, refused};
 use super::*;
@@ -13,7 +14,6 @@ const KINDS: [(&str, &str); 4] = [
     ("web", "one page and a data file"),
 ];
 const DATABASES: [&str; 3] = ["sqlite", "postgres", "none"];
-pub(super) const TARGETS: [&str; 4] = ["server", "fly", "kubernetes", "systemd"];
 /// The choices of a project that serves an API.
 const CHOICES: [&str; 6] = [
     "--database",
@@ -43,7 +43,7 @@ struct Choices {
 }
 
 /// One of the words, or an error that lists them.
-fn one(flag: &str, value: &str, list: &[&str]) -> Result<String> {
+pub(super) fn one(flag: &str, value: &str, list: &[&str]) -> Result<String> {
     if list.contains(&value) {
         return Ok(value.to_owned());
     }
@@ -77,7 +77,7 @@ fn no_sign_in() -> Value {
 }
 
 /// Asks until the answer is one of the list. Enter takes the first one.
-fn pick(question: &str, list: &[&str]) -> Result<String> {
+pub(super) fn pick(question: &str, list: &[&str]) -> Result<String> {
     loop {
         let typed = answer(&format!("{question} ({}) [{}]: ", list.join(", "), list[0]))?;
         let Some(typed) = typed else {
@@ -128,6 +128,9 @@ impl Choices {
         if words.has("--auth") {
             return Err(no_sign_in());
         }
+        if choices.docker && choices.database == "postgres" {
+            return Err(super::deploy::no_postgres());
+        }
         Ok(choices)
     }
 
@@ -161,7 +164,9 @@ impl Choices {
                 Err(e) => println!("{}", terminal::clean(e["help"].as_str().unwrap_or(""))),
             }
         }
-        choices.docker = yes("Run it in Docker?")?;
+        if choices.database != "postgres" {
+            choices.docker = yes("Run it in Docker?")?;
+        }
         let mut targets = vec!["no"];
         targets.extend(TARGETS);
         let target = pick("Deploy it to", &targets)?;
@@ -353,12 +358,25 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
         let main = pages.then(|| bootstrap(true));
         add(&dir, &files, main.as_deref())?;
     }
-    let mut notes = vec![];
-    if choices.stores() {
+    let docker = choices.docker.then_some("docker").into_iter();
+    let targets: Vec<_> = docker.chain(choices.deploy.as_deref()).collect();
+    let (mut notes, mut later) = (vec![], vec![]);
+    if choices.stores() && targets.is_empty() {
         notes.push(
             "Anyone may add, change and delete notes. Write who may in policies/note.kscript"
                 .to_owned(),
         );
+    }
+    if choices.database == "postgres" {
+        stage.put(".env.example", &values(root, ""))?;
+    }
+    for target in &targets {
+        let mut plan = super::deploy::plan(&dir, slug(root), target)?;
+        plan.notes.retain(|note| !notes.contains(note));
+        notes.append(&mut plan.notes);
+        later.extend(plan.next.pop());
+        let words = Words::parse("deploy", &["--add".to_owned()])?;
+        plan.finish(&dir, &words, false)?;
     }
     let manifest: Value =
         serde_json::from_str(&stage.read("kscript.json")?).map_err(|_| conflict())?;
@@ -375,6 +393,12 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
     ] {
         called(args)?;
     }
+    if !targets.is_empty() {
+        if dir.join(super::deploy::MIGRATE).is_file() {
+            called(&["lock", super::deploy::MIGRATE])?;
+        }
+        called(&["deploy", "--lock"])?;
+    }
     let mut files = BTreeMap::new();
     plan::gather(&dir, &dir, &mut files)?;
     drop(stage);
@@ -385,8 +409,6 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
         .collect();
     let postgres = choices.database == "postgres";
     if postgres {
-        shown.push(".env.example".to_owned());
-        files.insert(".env.example".to_owned(), values(root, ""));
         if let Some(password) = password() {
             shown.push(".env".to_owned());
             files.insert(".env".to_owned(), values(root, &password));
@@ -397,11 +419,12 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
         shown.sort();
         notes.push("README.md says how to start PostgreSQL".to_owned());
     }
-    let next = [
+    let mut next = vec![
         format!("cd {}", root.display()),
         format!("kscript test{}", choices.service()),
         choices.serve(),
     ];
+    next.extend(later);
     let mut result = json!({
         "directory":root,"entry":"main.kscript","files":shown,"changed":[],
         "notes":notes,"next":next,"dryRun":dry

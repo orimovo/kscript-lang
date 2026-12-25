@@ -1,6 +1,7 @@
 // Developer-only, offline generators. A project may override source text,
 // never the destination pattern or the set of operations.
 mod app;
+mod deploy;
 mod edit;
 mod fields;
 mod kinds;
@@ -212,6 +213,11 @@ pub(crate) fn write(root: &Path, files: &BTreeMap<String, String>) -> Result<()>
     Ok(())
 }
 
+/// One file for a target, and no template with a name.
+fn deploys(kind: &str) -> bool {
+    matches!(kind, "docker" | "deploy")
+}
+
 pub(crate) fn run(args: &[String], human: bool) -> Result<Value> {
     if args.is_empty() || args == ["--list"] {
         let templates:Vec<_>=TEMPLATES.iter().map(|(key,path,description,_)|json!({"type":key,"path":path,"description":description})).collect();
@@ -233,10 +239,13 @@ pub(crate) fn run(args: &[String], human: bool) -> Result<Value> {
         };
         return crate::starters::create(profile, Path::new(dir), false);
     }
-    if kind != "templates" && !TEMPLATES.iter().any(|t| t.0 == kind) {
+    if kind != "templates" && !deploys(kind) && !TEMPLATES.iter().any(|t| t.0 == kind) {
         return Err(invalid());
     }
     let root = project()?;
+    if deploys(kind) {
+        return deploy::run(&root, kind, rest, human);
+    }
     if kind == "templates" {
         let dry = rest.iter().any(|s| s == "--dry-run");
         let names: Vec<_> = rest.iter().filter(|s| *s != "--dry-run").cloned().collect();
@@ -282,7 +291,7 @@ fn samples(root: &Path, kind: &str, names: &[String], dry: bool) -> Result<Value
 pub(crate) fn display(result: &Value) {
     if result["templates"].is_array() {
         println!(
-            "KScript Make\n\n  kscript make TYPE NAME [name:type ...] [--dry-run]\n  kscript make model Book title:string pages:int --all\n  kscript make route /about --view About\n  kscript make app DIR [--web|--api|--fullstack|--issues]\n  kscript make lib NAME DIR\n"
+            "KScript Make\n\n  kscript make TYPE NAME [name:type ...] [--dry-run]\n  kscript make model Book title:string pages:int --all\n  kscript make route /about --view About\n  kscript make app DIR [--web|--api|--fullstack|--issues]\n  kscript make docker\n  kscript make deploy --to server\n  kscript make lib NAME DIR\n"
         );
         for &(key, path, description, _) in TEMPLATES {
             println!(

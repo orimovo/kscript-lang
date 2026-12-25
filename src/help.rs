@@ -255,11 +255,16 @@ Example
   kscript make route PATH --to FILE.FUNCTION|--view VIEW|--resource FILE
               [--method get] [--name NAME] [--api]
   kscript make templates [TYPE...] [--dry-run]
-  kscript make app DIR [--web|--api|--fullstack]
-  kscript make app DIR --issues [--dry-run]
+  kscript make app DIR [--web|--issues|--defaults]
+  kscript make app DIR --api|--fullstack [--database sqlite|postgres|none]
+              [--cache] [--port N] [--docker] [--deploy TARGET] [--dry-run]
+  kscript make docker [--dry-run] [--add]
+  kscript make deploy [--to server|fly|kubernetes|systemd] [--dry-run] [--add]
   kscript make lib NAME DIR
 
 Examples
+  kscript make app shop --api
+  kscript make app shop --fullstack --cache --deploy server
   kscript make component InvoiceCard --dry-run
   kscript make model Invoice,Customer
   kscript make model Book title:string pages:int --all
@@ -272,6 +277,7 @@ Examples
   kscript make env Staging --dry-run
   kscript make schedule
 
+A new API saves in SQLite. With only a directory, a terminal asks what to make.
 Route files use kscript/routes with explicit listener delegation and a lock.
 Use the generated .routes.kscript file as an entry or copy the GET into a routes block.
 Environment files register a Docker plan with kscript/docker 0.2+.

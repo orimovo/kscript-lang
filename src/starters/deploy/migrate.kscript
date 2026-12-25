@@ -1,0 +1,4 @@
+import "kscript/database" as database
+
+// Runs before the application at each start. Built with the migrations inside.
+echo database.migrate()

@@ -5,14 +5,17 @@ use super::*;
 use std::process::{Command, Stdio};
 
 /// What the generated code imports. No other package gets a right from here.
-const PACKAGES: [&str; 21] = [
+const PACKAGES: [&str; 27] = [
     "kscript/auth",
     "kscript/component",
     "kscript/convert",
     "kscript/database",
+    "kscript/docker",
+    "kscript/fly",
     "kscript/html",
     "kscript/http",
     "kscript/json",
+    "kscript/kubernetes",
     "kscript/middleware",
     "kscript/migration",
     "kscript/orm",
@@ -20,9 +23,12 @@ const PACKAGES: [&str; 21] = [
     "kscript/query",
     "kscript/router",
     "kscript/routes",
+    "kscript/run",
+    "kscript/server",
     "kscript/service",
     "kscript/shared",
     "kscript/sql",
+    "kscript/systemd",
     "kscript/test",
     "kscript/test-app",
     "kscript/view",

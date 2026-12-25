@@ -6,7 +6,7 @@ Views live in [kscript/view](https://kscript.orimovo.co.uk/docs/lib/view/). Rout
 
 ## Smallest page
 
-Create a project with `kscript make app site --api`, then add the view packages.
+Create a project with `kscript make app site --api --database none`, then add the view packages.
 
 ```sh
 cd site

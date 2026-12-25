@@ -284,17 +284,22 @@ fn exercise_server(root: &Path, kind: &str, cmd: &mut Command, vm: bool) {
 
 #[test]
 fn invalid_catalogue_paths_fail_before_creating_a_project() {
+    support::needs_released_catalogue!();
     let temp = Directory::new("catalogue");
     let root = temp.0.join("unsafe");
     let catalogue = temp.0.join("catalogue.json");
-    let package = json!({"name":"kscript/http","kind":"library","exports":{".":"src/index.kscript"},"parts":["src/../../../outside.kscript"]});
-    let data = json!({"schemaVersion":1,"files":{"kscript-http/kscript.json":package.to_string(),"kscript-http/src/index.kscript":"echo 1"}});
+    let (_, mut data) = support::catalogue().unwrap();
+    let file = &mut data["files"]["kscript-routes/kscript.json"];
+    let mut package: Value = serde_json::from_str(file.as_str().unwrap()).unwrap();
+    package["parts"] = json!(["src/../../../outside.kscript"]);
+    *file = json!(package.to_string());
     fs::write(&catalogue, data.to_string()).unwrap();
     let mut cmd = Command::new(CLI);
     cmd.env("KSCRIPT_CATALOG", &catalogue)
         .args(["make", "app", "--api", "--database", "none"])
         .arg(&root);
-    invoke(&mut cmd, Some("KS_MANIFEST"));
+    // The package counts as one that this release does not have.
+    invoke(&mut cmd, Some("KS_PACKAGE_VERSION"));
     assert!(!root.exists());
     assert!(!temp.0.join("outside.kscript").exists());
 }

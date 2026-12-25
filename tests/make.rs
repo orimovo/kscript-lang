@@ -36,7 +36,11 @@ impl Work {
             .unwrap();
         let data: Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(out.status.success(), success, "{args:?} {data}");
-        data["result"].clone()
+        if success {
+            data["result"].clone()
+        } else {
+            data["diagnostics"][0].clone()
+        }
     }
     fn make(&self, args: &[&str], success: bool) -> Value {
         self.call(&self.0, &[&["make"][..], args].concat(), success)
@@ -154,7 +158,7 @@ fn settings_of_a_project_come_with_their_names() {
     project.make(&["app", "demo"], true);
     let ignored = read("demo/.gitignore");
     let rules: Vec<_> = ignored.lines().filter(|l| !l.starts_with('#')).collect();
-    assert_eq!(rules, [".env*", "!.env.example"]);
+    assert_eq!(rules, [".env*", "!.env.example", ".kscript/"]);
 }
 #[test]
 #[cfg(unix)]
@@ -254,4 +258,87 @@ fn project_commands_are_discoverable_and_reject_invalid_options() {
     work.make(&["lib", "acme/pricing", "pricing"], true);
     assert!(work.0.join("pricing/src/index.kscript").is_file());
     work.make(&["lib", "acme/pricing", "pricing"], false);
+}
+
+#[test]
+fn a_choice_that_does_not_exist_writes_nothing() {
+    let work = Work::new();
+    for args in [
+        &["--api", "--database", "mysql"][..],
+        &["--api", "--database", "mariadb"],
+        &["--api", "--database"],
+        &["--api", "--deploy", "heroku"],
+        &["--api", "--port", "0"],
+        &["--api", "--port", "65536"],
+        &["--api", "--port", "-1"],
+        &["--api", "--auth"],
+        &["--api", "--docker", "--database", "postgres"],
+        &["--cache"],
+        &["--web", "--port", "8123"],
+        &["--api", "--fullstack"],
+        &["--api", "--api"],
+        &["other", "--api"],
+    ] {
+        let found = work.make(&[&["app", "shop"], args].concat(), false);
+        assert_eq!(found["code"], "KS_MAKE", "{args:?}");
+        assert!(!work.0.join("shop").exists(), "{args:?}");
+    }
+    let found = work.make(&["app", "shop", "--api", "--deploy", "heroku"], false);
+    let targets = serde_json::json!(["server", "fly", "kubernetes", "systemd"]);
+    assert_eq!(found["values"], targets);
+}
+
+#[cfg(feature = "ide")]
+#[test]
+fn a_deployment_is_one_new_file_with_names_only() {
+    crate::support::needs_released_catalogue!();
+    let work = Work::new();
+    let args = [
+        "app",
+        "shop",
+        "--api",
+        "--database",
+        "none",
+        "--port",
+        "8123",
+    ];
+    work.make(&args, true);
+    let root = work.0.join("shop");
+    let read = |file: &str| fs::read_to_string(root.join(file)).unwrap();
+    let make = |args: &[&str], ok: bool| work.call(&root, &[&["make"], args].concat(), ok);
+    // A library is a question, and there is nobody to answer it.
+    assert_eq!(make(&["deploy"], false)["code"], "KS_MAKE");
+    assert!(!root.join("environments").exists());
+    let file = "environments/production.kscript";
+    for (target, word) in [
+        ("server", "ssh"),
+        ("fly", "FLY_API_TOKEN"),
+        ("kubernetes", "KUBECONFIG"),
+        ("systemd", "ssh"),
+    ] {
+        let shown = make(&["deploy", "--to", target, "--add", "--dry-run"], true);
+        assert!(!root.join(file).exists());
+        let made = make(&["deploy", "--to", target, "--add"], true);
+        assert_eq!(made["files"], shown["files"]);
+        let source = read(file);
+        assert!(
+            source.contains("8123") && !source.contains("{{"),
+            "{source}"
+        );
+        work.call(&root, &["deploy", "--lock"], true);
+        let plan = work.call(&root, &["deploy", "--env", "production", "--plan"], true);
+        assert!(plan.to_string().contains(word), "{plan}");
+        // The second one finds a file and leaves it.
+        make(&["deploy", "--to", "server", "--add"], false);
+        assert_eq!(read(file), source);
+        fs::remove_file(root.join(file)).unwrap();
+    }
+    assert!(read(".dockerignore").lines().any(|line| line == ".env*"));
+    for args in [
+        &["deploy", "--to", "heroku"][..],
+        &["deploy", "shop"],
+        &["docker", "--to", "fly"],
+    ] {
+        assert_eq!(make(args, false)["code"], "KS_MAKE", "{args:?}");
+    }
 }
