@@ -172,7 +172,7 @@ export struct Address {
 | `title:string` | A field that must be there |
 | `"pages:int = 1"` | A default |
 | `"city?:string"` | May be left out. A model has no such fields: write `"city:string?"` |
-| `"name:string(unique)"`, `"secret:hidden string"` | As in a [model](language.md#models) |
+| `"name:string(unique)"`, `"secret:hidden string"` | As in a [model](database.md#models) |
 | `size:Size` | A type of the project. The command writes its import |
 
 `model`, `type`, `request`, `component`, `view`, `event`, `error` and `config` take fields, at most 64.

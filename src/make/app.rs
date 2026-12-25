@@ -368,7 +368,7 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
         );
     }
     if choices.database == "postgres" {
-        stage.put(".env.example", &values(root, ""))?;
+        stage.put(".env.example", &values(root, None))?;
         let base = slug(root).replace('-', "_");
         let text = super::deploy::local("main.kscript", choices.port.into(), Some(&base));
         add(&dir, &[(super::deploy::LOCAL, &text)], None)?;
@@ -414,7 +414,7 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
     if postgres {
         if let Some(password) = password() {
             shown.push(".env".to_owned());
-            files.insert(".env".to_owned(), values(root, &password));
+            files.insert(".env".to_owned(), values(root, Some(&password)));
             notes.push("Wrote a new database password to .env, which Git ignores".to_owned());
         } else {
             notes.push("Copy .env.example to .env and write a password in it".to_owned());
@@ -472,11 +472,11 @@ fn typed(path: &Path) -> String {
 }
 
 /// The settings of the database, with a password or with none to share.
-fn values(root: &Path, password: &str) -> String {
+fn values(root: &Path, password: Option<&str>) -> String {
     let base = slug(root).replace('-', "_");
     project!("env")
         .replace("{{base}}", &base)
-        .replace("{{password}}", password)
+        .replace("{{password}}", password.unwrap_or_default())
 }
 
 /// A new secret from the system, where it can be read as a file.

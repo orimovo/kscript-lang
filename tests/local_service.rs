@@ -388,12 +388,18 @@ fn only_a_private_file_names_a_database_and_only_on_this_machine() {
     assert_eq!(mode(&place.made().join("kscript-services.json")), 0o600);
     assert!(!place.made().join("database.sqlite").exists());
     assert!(place.ok().stderr.is_empty());
-    let refused = |text: &str, mode: u32| {
+    // A failure names the case by its number: the text of the file holds a password.
+    let mut case = 0;
+    let mut refused = |text: &str, mode: u32| {
+        case += 1;
         values(&place, text, mode);
         let output = place.run("app", &RUN);
         let data: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(data["diagnostics"][0]["code"], "KS_LOCAL_SERVICE", "{text}");
-        assert!(!shown(&output), "{text}");
+        assert_eq!(
+            data["diagnostics"][0]["code"], "KS_LOCAL_SERVICE",
+            "case {case}"
+        );
+        assert!(!shown(&output), "case {case}");
     };
     for mode in [0o644, 0o640, 0o604] {
         refused(&format!("{good}{password}"), mode);

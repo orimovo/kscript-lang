@@ -614,13 +614,13 @@ const ROUTE: [&str; 4] = ["route", "/pens", "--to", "pens.index"];
 fn a_copy_of_the_project_holds_no_other_files() {
     let work = Work::site();
     let temp = Work::empty();
-    let secrets = [
+    let others = [
         "secrets.json",
         "notes/prod.env",
         "id_rsa",
         "kscript-services.json",
     ];
-    for file in secrets {
+    for file in others {
         work.put(file, "hush");
     }
     let mut child = making(&work, &temp.0, &ROUTE).spawn().unwrap();
@@ -638,7 +638,7 @@ fn a_copy_of_the_project_holds_no_other_files() {
     };
     assert!(done.success());
     assert!(seen.contains(OsStr::new("web.kscript")), "{seen:?}");
-    for file in secrets {
+    for file in others {
         let name = Path::new(file).file_name().unwrap();
         assert!(!seen.contains(name), "{file}");
     }
