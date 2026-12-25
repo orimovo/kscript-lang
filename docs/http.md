@@ -67,7 +67,7 @@ A final `:name*` segment takes the rest of the path. You can also type a path: `
 
 A webhook has its own names, often in nested objects. Say once where each field comes from, and the handler keeps a struct of your own.
 
-```kscript fragment
+```kscript service
 import "kscript/routes" as routes
 
 struct Repo { name: string, stars: int, login: string }
@@ -222,7 +222,7 @@ routes {
 
 `->asks(budget)` lets the declared type of the body ask a model: is this email free, does this team exist. The client gets those problems together with all others.
 
-```kscript fragment
+```kscript service
 import "kscript/http" as http
 import "kscript/orm" as orm
 import "kscript/routes" as routes
