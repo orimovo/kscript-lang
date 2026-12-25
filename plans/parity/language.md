@@ -1,6 +1,6 @@
 # Language: old KScript against native
 
-[All areas](README.md). 83 of 129 work.
+[All areas](README.md). 84 of 129 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -52,7 +52,7 @@
 | 01-046 | Where an error came from: line, column, file and calls | ❌ Missing | medium | only in the report of an uncaught error | A caught error has no file, line or call trail, so a handler cannot log where it happened | Add err.file and err.line, or an opaque err->where()? |
 | 01-047 | Check the type of an error in code | ✅ Works |  | err.type == "NotFound", or catch NotFound Test: tests/typed_errors.rs |  |  |
 | 01-048 | HTTP status of an error | ✅ Works | high | `error Name(status: 409)`, or a name such as `status: http.conflict`. Test: tests/error_status.rs::the_status_travels_with_the_failure |  |  |
-| 01-049 | A failed request is written to the server log | 🔨 Partly | high | A fatal failure or an uncaught throw logs `Request failed:` and the code. Test: tests/io.rs | No type, file, line or path in the log | What may the log show: type, file and line, message? |
+| 01-049 | A failed request is written to the server log | ✅ Works | high | `Request failed method=GET route=.. status=500 error=.. at=FILE:LINE calls=..`. The message and the address are never in the log of a service. The route pattern needs the next `kscript/http` Test: tests/request_log.rs |  |  |
 | 01-050 | Built-in error types | 🔨 Partly | medium | Any capitalised name can be thrown and caught; built-in methods throw Type | About 40 types existed (IO, Timeout, Conflict ...). Now most host failures are fatal codes or result maps, not errors with a type | Which host failures become catchable types? |
 | 01-051 | Catch a bad index, missing key or division by zero | ❌ Missing | high | check first: xs.length, map->get(key), ?? and first() | KS_INDEX, KS_KEY, KS_DIV_ZERO and KS_OVERFLOW end the program through every catch and finally | Open question in docs/language.md:1041: which fatal failures become catchable? docs/language.md:607 already says a bad index or key in an assignment is catchable, but it is not |
 | 01-052 | An uncaught error says what went wrong | ✅ Works |  | The person who runs the script sees the message, the file, the line and the calls (docs/errors.md#uncaught-errors). The type is not shown Test: tests/script_arguments.rs::an_uncaught_throw_tells_its_message_place_and_callers |  |  |

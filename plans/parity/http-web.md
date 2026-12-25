@@ -1,6 +1,6 @@
 # Web server and pages: old KScript against native
 
-[All areas](README.md). 63 of 134 work.
+[All areas](README.md). 65 of 134 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -74,7 +74,7 @@
 | 06-068 | Say what runs the site (Server header) | ❌ Missing | low | Server is not an allowed header | Cannot be turned on for a test environment. |  |
 | 06-069 | Time limit per request, and changing it | 🔨 Partly | medium | Fixed at five seconds and a step budget (docs/security.md, Requests). A runaway handler gets a 500 and the next request is fine | A route that needs longer cannot say so: serve refuses --deadline and --steps, and there is no per-route timeout. |  |
 | 06-070 | One failing request leaves the others alone (errors, endless loops, deep recursion) | ✅ Works |  | Each request has its own VM and budgets (docs/security.md, Memory budget and Requests) Test: tests/budgets.rs |  |  |
-| 06-071 | See why a request failed: message, file and line while developing, and in the server log | 🔨 Partly | high | An uncaught throw answers 500 and logs `Request failed: KS_THROW`. Test: tests/io.rs | No type, message, file or line in the log or for `--env dev` | Show details in the browser for --env dev, and always in the log? |
+| 06-071 | See why a request failed: message, file and line while developing, and in the server log | ✅ Works | high | While developing, the page of an unexpected error shows the message, the source lines and each call. A service logs one line with the error type, file, line and calls (pull request 380) Test: tests/request_log.rs |  |  |
 | 06-072 | Your own page for addresses that do not exist | ✅ Works |  | any("/:rest\*", notFound) as the last route. It then also answers a wrong method with 404 instead of 405 |  |  |
 | 06-073 | Your own page when something fails | ❌ Missing | medium | kscript-http/README.md: 500 and 503 are fixed text. An add-on can show a page for a thrown error, but only with another status such as 422 | Visitors see the bare line 500 Internal Server Error, or an empty page when a guard fails. | The fixed text is deliberate, so that no detail leaks. Allow one literal page from the project for a 500? |
 | 06-074 | Send each failure to Sentry, a webhook, mail or a file | 🔨 Partly | medium | An add-on that catches, posts with kscript/client and throws again | Named on every handler, and the visitor waits for the report. Division by zero, a wrong index, a time-out and a guard that fails are never reported. No file, line or address. |  |
@@ -84,7 +84,7 @@
 | 06-078 | Several requests at once | ✅ Works |  | --workers 1..32. The default is 1, so one slow request holds up the others until you set it Test: tests/service_workers.rs |  |  |
 | 06-079 | Keep a connection open for more requests | 🔨 Partly | low | Connection: close on each answer. A proxy in front hides it from browsers | A new connection for every file and request when no proxy is in front. |  |
 | 06-080 | HTTPS from kscript serve, also for development | ❌ Missing | medium | docs/security.md (Serving a site) and kscript-http/README.md settle public HTTPS: a TLS proxy such as Caddy in front of a plain listener | No HTTPS for development. Sign-in can be tried at http://localhost on the same computer (08-074), not from another device | Public HTTPS is settled: the proxy. Open: a development --https, or http://localhost allowed for sign-in in dev and local |
-| 06-081 | See a saved change without restarting, and reload the browser | 🔨 Partly | high | run(as: site, reload: true) in a kscript/run environment recompiles on the next request (docs/packages.md, managed site; 15-040) | kscript serve itself compiles once at the start. The environment needs a file, a lock and a port first. In both, the browser is refreshed by hand. |  |
+| 06-081 | See a saved change without restarting, and reload the browser | ✅ Works, written differently | high | `kscript serve` takes over a saved change and the page in the browser reloads. `--no-reload` keeps the version that started (pull request 380) Test: src/reload/page.rs |  |  |
 | 06-082 | The docs next to the site while you work, with a page about the project | 🔨 Partly | low | kscript docs runs in a second terminal. kscript agents writes a page index of the project for tools and people | No --with-docs, and no project page with its routes and functions among the docs. | Settled: docs/docs-parity.md lists --with-docs and --project as follow-ups (17 December) |
 | 06-083 | Files the app may read or write while serving | ✅ Works, written differently |  | Nothing until serve or run gets --read DIR or --write DIR, instead of write_files (docs/security.md) Test: tests/boundary.rs |  |  |
 | 06-084 | OpenAPI document made from the routes | 🔨 Partly | medium | kscript/openapi writes OpenAPI 3.0.3 from a list of operations | The list is typed a second time by hand. Parameters are always strings and bodies plain text, so request and answer types, required fields and errors are absent. | Derive it from the routes block, which already knows every handler type? |

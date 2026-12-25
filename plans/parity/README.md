@@ -16,25 +16,25 @@ A way round does not close a row (decided 24 December). When a library cannot do
 
 | Area | Features | Works | Partly | Missing | Dropped | High priority left |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [Language](language.md) | 129 | 83 | 33 | 11 | 2 | 7 |
+| [Language](language.md) | 129 | 84 | 32 | 11 | 2 | 6 |
 | [Types and values](types-values.md) | 122 | 78 | 34 | 9 | 1 | 7 |
 | [Text and lists](text-collections.md) | 109 | 84 | 21 | 4 | 0 | 1 |
 | [Graphs and maths](graphs-math.md) | 70 | 54 | 10 | 6 | 0 | 2 |
-| [Terminal, files and network](terminal-io-net.md) | 76 | 45 | 25 | 6 | 0 | 1 |
-| [Web server and pages](http-web.md) | 134 | 63 | 59 | 12 | 0 | 17 |
+| [Terminal, files and network](terminal-io-net.md) | 76 | 46 | 24 | 6 | 0 | 1 |
+| [Web server and pages](http-web.md) | 134 | 65 | 57 | 12 | 0 | 15 |
 | [Components and styles](components-style.md) | 86 | 38 | 27 | 20 | 1 | 5 |
 | [Sign-in](auth.md) | 85 | 62 | 18 | 5 | 0 | 1 |
 | [Databases and search](data-search.md) | 131 | 75 | 50 | 6 | 0 | 2 |
-| [Cache, queues and storage](cache-queue-storage.md) | 103 | 68 | 33 | 2 | 0 | 6 |
+| [Cache, queues and storage](cache-queue-storage.md) | 103 | 69 | 32 | 2 | 0 | 5 |
 | [Mail, AI and MCP](mail-ai-mcp.md) | 56 | 49 | 6 | 0 | 1 | 0 |
 | [Documents](documents.md) | 81 | 64 | 14 | 2 | 1 | 0 |
-| [Desktop](desktop.md) | 74 | 0 | 43 | 31 | 0 | 25 |
+| [Desktop](desktop.md) | 74 | 67 | 6 | 1 | 0 | 2 |
 | [Tests, debugging and errors](devtools.md) | 150 | 79 | 47 | 23 | 1 | 3 |
-| [Commands and projects](cli-projects.md) | 198 | 103 | 70 | 24 | 1 | 15 |
+| [Commands and projects](cli-projects.md) | 198 | 106 | 68 | 23 | 1 | 13 |
 | [Found at the end](critic.md) | 23 | 10 | 6 | 7 | 0 | 2 |
-| **Total** | **1627** | **955** | **496** | **168** | **8** | **94** |
+| **Total** | **1627** | **1030** | **452** | **137** | **8** | **65** |
 
-The rows count what is on `main` of kscript-lang (up to pull request 366) and of kscript-libraries (up to 173). What merged after 0.16.0 needs the next release of the compiler and of the libraries.
+Done marks count what is on `main` of kscript-lang (up to pull request 387) and of kscript-libraries (up to 190). The text of an open row can be older. What merged after 0.16.0 needs the next release of the compiler and of the libraries.
 
 ## Keep it true
 
