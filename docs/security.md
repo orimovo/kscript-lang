@@ -1024,7 +1024,7 @@ A handler of a job is the application's code. It runs with the application's rig
 | A stored payload with other fields | It passes the checks of the job's record first. A refused one fails without running |
 | A job that never ends | Each job has a step budget of its own. The worker shows the error and goes on |
 | Secrets in a log | The worker shows the name, number and attempt of a job and the type of an error, never a field or a message. Only `kscript queue show` shows fields |
-| A command that reads or deletes other people's jobs | `kscript queue` needs `--service` like every program, knows only the queues of this project, asks before it deletes many, and is refused with `KSCRIPT_ENV=prod` |
+| A command that reads or deletes other people's jobs | `kscript queue` needs `--service` like every program, knows only the queues of this project, asks before it deletes many, and is refused in [production](settings.md#choose-an-environment) |
 
 ## The local service
 
@@ -1038,7 +1038,7 @@ A handler of a job is the application's code. It runs with the application's rig
 | A link, a hard link or a folder of somebody else at one of these paths | Refused, also for `.kscript` itself |
 | Another user of the machine | The folder has mode 0700 and its files 0600. On Windows it has the rights of the project folder |
 | A program that changes the service it uses | Refused when a folder of `--edit` contains it |
-| Use on a server | Refused with `KSCRIPT_ENV=prod` and in `kscript build` |
+| Use on a server | Refused in the environment `prod` or `production` and in `kscript build` |
 
 Tests: [worker.rs](../tests/worker.rs), [local_service.rs](../tests/local_service.rs) and, in kscript-libraries, `worker_command.py`.
 
@@ -1054,7 +1054,7 @@ Tests: [worker.rs](../tests/worker.rs), [local_service.rs](../tests/local_servic
 | Private fields and sealed types | A line is a file of its own. It cannot read a `private` field of an imported type or make a sealed one |
 | A checked value | Keeps its proof for the lines after it, and loses it when its type is declared again. `any` data that only looks like a struct gets none |
 | What is kept | Variables in memory, inside `--memory`. Nothing is written to disk |
-| Production | Not in the production `kscript`. The developer command refuses with `KSCRIPT_ENV=prod` |
+| Production | Not in the production `kscript`. The developer command refuses in [production](settings.md#choose-an-environment), also when `.env` names it |
 
 ## Plain runs of a web entry
 

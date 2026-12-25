@@ -1096,6 +1096,13 @@ environment test(extends: local) { fn build(setup: Setup) => setup->without([myS
         p.invoke(&["run", "--env", "test", "--env", "dev"], false),
         "KS_USAGE"
     );
+    // The worker knows the same names. This project only has no jobs.
+    for args in [
+        &["worker", "--env", "test"][..],
+        &["build", "worker", "--env", "test", "--out", "w"],
+    ] {
+        assert_eq!(p.invoke(args, false), "KS_WORKER");
+    }
     fs::write(p.0.join(".env.test"), "").unwrap();
     assert_eq!(p.invoke(&[], true)["output"], "child");
     fs::remove_file(p.0.join(".env.test")).unwrap();
@@ -1120,6 +1127,61 @@ environment test(extends: local) { fn build(setup: Setup) => setup->without([myS
     }
     fs::write(&file, source.replace("8080", "8081")).unwrap();
     assert_eq!(p.invoke(&["run", "--env", "test"], false), "KS_LOCK_DRIFT");
+}
+
+/// One rule says what production is, however a person chose it, and each
+/// command that is only for development follows it. `--service local` has its
+/// cases in `local_service.rs`.
+#[cfg(all(feature = "host", feature = "ide"))]
+#[test]
+fn nothing_for_development_runs_in_production() {
+    let p = Project::new("production-ways");
+    support::needs_released_catalogue!();
+    p.invoke(&["lib", "add", "kscript/run"], true);
+    fs::write(p.0.join("main.kscript"), "echo 'main'").unwrap();
+    let source = r#"import "kscript/run" as environment
+environment local(default) { fn build(setup: Setup) => setup->run(as: script) }
+environment production { fn build(setup: Setup) => setup->run(as: script) }"#;
+    fs::write(p.0.join("environments.kscript"), source).unwrap();
+    p.invoke(&["deploy", "--lock"], true);
+    let code = |words: &[&str], variable: Option<&str>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kscript"));
+        command.current_dir(&p.0).env_remove("KSCRIPT_ENV");
+        let output = command
+            .envs(variable.map(|name| ("KSCRIPT_ENV", name)))
+            .args(words)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let data: Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
+        data["diagnostics"][0]["code"].as_str().map(str::to_owned)
+    };
+    let commands = [
+        (&["run", "main.kscript", "--jobs", "now"][..], "KS_JOBS_NOW"),
+        (&["worker", "once"], "KS_TOOL_ENVIRONMENT"),
+        (&["shell"], "KS_TOOL_ENVIRONMENT"),
+    ];
+    let env = p.0.join(".env");
+    for (words, refused) in commands {
+        let refused = Some(refused);
+        for name in ["prod", "production"] {
+            let named = [words, &["--env", name]].concat();
+            assert_eq!(code(&named, None).as_deref(), refused, "{named:?}");
+            let output = code(words, Some(name));
+            assert_eq!(output.as_deref(), refused, "{words:?} {name}");
+            fs::write(&env, format!("KSCRIPT_ENV={name}\n")).unwrap();
+            assert_eq!(
+                code(words, None).as_deref(),
+                refused,
+                "{words:?} .env {name}"
+            );
+            // What a person names goes before the file.
+            let none = [words, &["--env", "none"]].concat();
+            assert_ne!(code(&none, None).as_deref(), refused, "{none:?}");
+            fs::remove_file(&env).unwrap();
+        }
+        assert_ne!(code(words, None).as_deref(), refused, "{words:?}");
+    }
 }
 
 #[cfg(feature = "host")]

@@ -91,6 +91,7 @@ The compiler checks each dispatch. A wrong type is `KS_TYPE`, an unknown field i
 | About | Rule |
 | --- | --- |
 | Rights | A handler has the rights that you give the command, such as `--read covers`. It never has more than the program itself would have |
+| Settings | A handler has the [environment and settings](settings.md#choose-an-environment) of `kscript run main.kscript`, also with `--env staging`. No launch step or service starts. An environment `production` is refused: build the worker, with `kscript build worker --env production --out FILE` |
 | A missing right | The worker ends with code 3 and names the flag. The job comes back when its `lease` is over, which uses one attempt |
 | Each job | Has a [step budget](security.md) of its own. One that never ends fails, and the worker goes on |
 | What it shows | The job, its number, the attempt and the type of an error. Never a field, and never the message of an error |

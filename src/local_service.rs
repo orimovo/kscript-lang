@@ -79,7 +79,7 @@ pub(crate) fn expand(args: &mut Vec<String>) -> Result<()> {
         ));
     }
     // Only a chosen production environment, as for the other tools.
-    if modules::environment::asks_production(args) {
+    if modules::environment::heads_for_production(args)? {
         return Err(production());
     }
     USED.store(true, Ordering::Relaxed);

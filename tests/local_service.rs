@@ -258,6 +258,13 @@ fn it_is_for_development_and_out_of_reach_of_an_edit() {
     let data: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(data["diagnostics"][0]["code"], "KS_LOCAL_SERVICE", "{data}");
     place.refused(&["run", "main.kscript", "--env", "production"]);
+    // Before anything is prepared, and also for a program that another one starts.
+    for name in ["prod", "production"] {
+        fs::write(place.at("app/.env"), format!("KSCRIPT_ENV={name}\n")).unwrap();
+        place.refused(&RUN);
+        place.refused(&["schedule"]);
+    }
+    fs::remove_file(place.at("app/.env")).unwrap();
     place.refused(&["build", "main.kscript", "--out", "x"]);
     for folder in ["app", "."] {
         let folder = place.at(folder);

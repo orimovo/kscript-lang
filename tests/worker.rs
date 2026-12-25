@@ -333,6 +333,11 @@ fn a_worker_takes_an_environment_and_lists_on_standard_output() {
 #[test]
 fn a_file_that_names_production_ends_what_is_for_development() {
     let jobs = Jobs::new("dotenv");
+    // Also in a project that declares no environments.
+    jobs.0.write(".env", "KSCRIPT_ENV=production\n");
+    assert_eq!(jobs.code(&["worker", "once"]), "KS_TOOL_ENVIRONMENT");
+    assert_eq!(jobs.code(&["queue"]), "KS_TOOL_ENVIRONMENT");
+    fs::remove_file(jobs.0.0.join(".env")).unwrap();
     let manifest = fs::read_to_string(jobs.0.0.join("kscript.json")).unwrap();
     let mut manifest: Value = serde_json::from_str(&manifest).unwrap();
     manifest["environments"] = json!({"production":{},"staging":{}});
@@ -351,6 +356,56 @@ fn a_file_that_names_production_ends_what_is_for_development() {
     assert_eq!(jobs.code(&now), "KS_JOBS_NOW");
     let named = [&now[..], &["--env", "production"]].concat();
     assert_eq!(jobs.code(&named), "KS_JOBS_NOW");
+}
+
+/// A handler reads the settings of the environment that a run of the main
+/// program has. One with the name of production never takes the shortcuts.
+#[test]
+fn a_worker_has_the_settings_of_its_environment() {
+    let jobs = Jobs::new("settings");
+    fs::create_dir(jobs.0.0.join("settings")).unwrap();
+    let library = include_str!("support/stand_ins/settings.kscript");
+    jobs.0.write("settings/index.kscript", library);
+    let manifest = json!({"schemaVersion":1,"name":"acme/settings","kind":"library","version":"1.0.0",
+        "exports":{".":"index.kscript"},"capabilities":[],"dependencies":{}});
+    jobs.0.write("settings/kscript.json", &manifest.to_string());
+    let path = jobs.0.0.join("kscript.json");
+    let mut manifest: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    manifest["dependencies"]["acme/settings"] = json!({"path":"settings","host":["settings"]});
+    manifest["environments"] = json!({"staging":{},"production":{}});
+    fs::write(&path, manifest.to_string()).unwrap();
+    let main = MAIN.replace("resized {item.n}", "resized {App.port}");
+    jobs.0.write(
+        "main.kscript",
+        &format!("import \"acme/settings\" as settings\nsettings App {{ port: int }}\n{main}"),
+    );
+    jobs.0.write(".env", "PORT=1\n");
+    jobs.0.write(".env.staging", "PORT=2\n");
+    jobs.0.ok(&["lock", "main.kscript"]);
+    for (words, port) in [
+        (&["--env", "none"][..], "1"),
+        (&["--env", "staging"], "2"),
+        (&["--env", "staging", "--workers", "2"], "2"),
+        // Its file is the only one here.
+        (&[], "2"),
+    ] {
+        let work = [words, &["--queue", "Resize:3"]].concat();
+        let (status, text) = jobs.work(None, 1, &work);
+        assert_eq!(status, Some(0), "{words:?} {text}");
+        assert!(text.contains(&format!("resized {port}\n")), "{text}");
+    }
+    let now = ["run", "main.kscript", "both", "--jobs", "now"];
+    let refused = |words: &[&str]| jobs.code(words);
+    // A run at once has the environment too, and then stops at the file.
+    let staging = [&now[..], &["--env", "staging"]].concat();
+    assert_eq!(refused(&staging), "KS_EDIT");
+    let production = |words: &[&str]| refused(&[words, &["--env", "production"]].concat());
+    assert_eq!(production(&["worker", "once"]), "KS_TOOL_ENVIRONMENT");
+    assert_eq!(production(&now), "KS_JOBS_NOW");
+    jobs.0.write(".env", "KSCRIPT_ENV=production\n");
+    assert_eq!(refused(&["worker", "once"]), "KS_TOOL_ENVIRONMENT");
+    assert_eq!(refused(&now), "KS_JOBS_NOW");
+    assert_eq!(refused(&["worker", "--env", "nobody"]), "KS_ENVIRONMENT");
 }
 
 /// Names of the program that the made worker uses itself.

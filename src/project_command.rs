@@ -195,7 +195,7 @@ pub(crate) fn program(command: &str) -> Result<Option<Program>> {
     let Some((library, function)) = program else {
         return Ok(None);
     };
-    if environment::asks_production(&[]) {
+    if environment::heads_for_production(&[])? {
         return Err(error(
             "KS_TOOL_ENVIRONMENT",
             "Developer commands are disabled in production",
@@ -675,6 +675,8 @@ fn prepare(
         args.get(1)
             .map(String::as_str)
             .filter(|s| !s.starts_with('-') && first != "--env")
+            // `kscript build worker` is the main program too.
+            .filter(|s| (first, *s) != ("build", "worker"))
     };
     let root = env::current_dir().map_err(|_| denied())?;
     if let Some(file) = explicit {

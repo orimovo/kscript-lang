@@ -246,6 +246,25 @@ pub(crate) fn guarded(name: &str) -> bool {
     GUARDED.contains(&name)
 }
 
+/// Whether the program of these words runs in production, asked before it is
+/// compiled: another process may do that, and what is for development should
+/// not even be prepared. A `.env` file counts when nothing goes before it.
+#[cfg(feature = "ide")]
+pub(crate) fn heads_for_production(args: &[String]) -> Result<bool> {
+    if asks_production(args) || production() {
+        return Ok(true);
+    }
+    let settled = STATE.with_borrow(|s| s.chosen.is_some() || s.asked.is_some());
+    let words = args.iter().any(|s| s == "--env") || env::var_os("KSCRIPT_ENV").is_some();
+    if settled || words || args.first().is_some_and(|s| s == "test") {
+        return Ok(false);
+    }
+    let file = args.iter().take(2).find(|s| s.ends_with(".kscript"));
+    let root = project(file.map(String::as_str))?;
+    let (mut base, broken) = lines(&root, ".env", &Lines::new())?;
+    Ok(noted(&mut base, &broken)?.is_some_and(|name| guarded(&name)))
+}
+
 /// Take `--env NAME`, or a `KSCRIPT_ENV` that is not one of the CLI's own
 /// profiles, when the project knows that name. A profile's name also names the
 /// environment, and `main` goes on to apply the profile.

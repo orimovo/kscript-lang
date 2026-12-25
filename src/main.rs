@@ -1650,7 +1650,7 @@ fn runs_jobs(args: &[String]) -> Result<()> {
             "KS_JOBS_NOW",
             "Only kscript run and kscript test take --jobs now",
         )
-    } else if modules::environment::asks_production(args) {
+    } else if modules::environment::heads_for_production(args)? {
         jobs_in_production()
     } else {
         return Ok(());
@@ -1658,22 +1658,26 @@ fn runs_jobs(args: &[String]) -> Result<()> {
     Err(error)
 }
 
+/// Refuses a developer command in production, with what to do there.
+#[cfg(all(feature = "host", feature = "ide"))]
+fn while_developing(args: &[String], elsewhere: &str) -> Result<()> {
+    if !modules::environment::heads_for_production(args)? {
+        return Ok(());
+    }
+    let mut error = diagnostic(
+        "KS_TOOL_ENVIRONMENT",
+        "Developer commands are disabled in production",
+    );
+    error["help"] = json!(elsewhere);
+    Err(error)
+}
+
 /// Takes the environment out of the words of a developer command, as
 /// `kscript run` does, and says whether packages for development are part of
-/// it. Production is refused, with what to do there.
+/// it.
 #[cfg(all(feature = "host", feature = "ide"))]
 fn chosen(args: &mut Vec<String>, elsewhere: &str) -> Result<bool> {
-    let refused = || {
-        let mut error = diagnostic(
-            "KS_TOOL_ENVIRONMENT",
-            "Developer commands are disabled in production",
-        );
-        error["help"] = json!(elsewhere);
-        error
-    };
-    if modules::environment::asks_production(args) {
-        return Err(refused());
-    }
+    while_developing(args, elsewhere)?;
     let mut named = false;
     modules::environment::ask(args, &mut named)?;
     Ok(!named && environment(args)? != "prod")
