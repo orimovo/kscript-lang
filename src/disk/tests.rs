@@ -742,6 +742,84 @@ fn a_name_that_is_held_after_the_look_is_not_read_as_empty() {
     }
 }
 
+/// Windows: opens a folder so that nobody else can read its names, which is
+/// refused as for one that is being deleted. With `delete`, it goes on close.
+#[cfg(windows)]
+fn keep(path: &Path, delete: bool) -> fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut options = fs::OpenOptions::new();
+    // Lists the folder, and may delete it. Shares with nobody.
+    options.read(true).access_mode(0x0001_0001).share_mode(0);
+    options.custom_flags(0x0200_0000 | if delete { 0x0400_0000 } else { 0 });
+    options.open(path).unwrap()
+}
+
+/// Runs a listing while the folder "name" is kept, then lets it go.
+#[cfg(windows)]
+fn list_while_kept(dir: &Temp, folder: &str, delete: bool) -> Result<Val, String> {
+    let kept = keep(&dir.0.join("name"), delete);
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        drop(kept);
+    });
+    let listed = run("hostList", &[text(folder), Val::Bool(true)]);
+    release.join().unwrap();
+    listed
+}
+
+#[cfg(windows)]
+#[test]
+fn a_folder_that_is_deleted_while_it_is_listed_is_missing() {
+    let dir = Temp::new(&["--read"]);
+    fs::create_dir(dir.0.join("name")).unwrap();
+    let inside = list_while_kept(&dir, "name", true);
+    assert_eq!(inside, Err(MISSING.into()));
+    fs::create_dir(dir.0.join("name")).unwrap();
+    let above = list_while_kept(&dir, "", true);
+    assert!(above.is_ok(), "{above:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_folder_that_is_busy_for_a_moment_is_listed() {
+    let dir = Temp::new(&["--read"]);
+    fs::create_dir(dir.0.join("name")).unwrap();
+    fs::write(dir.0.join("name/a"), "a").unwrap();
+    let inside = list_while_kept(&dir, "name", false).unwrap();
+    assert_eq!(listed(&inside), ["name/a"]);
+    let above = list_while_kept(&dir, "", false).unwrap();
+    assert_eq!(listed(&above), ["name", "name/a"]);
+}
+
+/// A refusal that stays is no missing folder: access that is denied, or a
+/// folder that another program keeps.
+#[cfg(windows)]
+#[test]
+fn a_folder_that_stays_refused_is_not_called_missing() {
+    let dir = Temp::new(&["--read"]);
+    let name = dir.0.join("name");
+    fs::create_dir(&name).unwrap();
+    let refused = |folder: &str| {
+        let listed = run("hostList", &[text(folder), Val::Bool(true)]);
+        assert_eq!(listed, Err(IO.into()), "{folder:?}");
+    };
+    let kept = keep(&name, false);
+    refused("name");
+    refused("");
+    drop(kept);
+    // Everyone may not list it.
+    let rights = |args: [&str; 2]| {
+        let mut command = std::process::Command::new("icacls");
+        let done = command.arg(&name).args(args).output().unwrap();
+        assert!(done.status.success(), "{done:?}");
+    };
+    rights(["/deny", "*S-1-1-0:(RD)"]);
+    assert!(fs::read_dir(&name).is_err());
+    refused("name");
+    refused("");
+    rights(["/remove:d", "*S-1-1-0"]);
+}
+
 /// Both programs found no file. The first line must not go where the second is.
 #[test]
 fn two_that_create_a_file_to_add_to_it_keep_both_lines() {
