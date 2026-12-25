@@ -116,7 +116,10 @@ fn program() -> Result<Vec<u8>> {
     if !there.is_ok_and(|meta| meta.is_file() && meta.len() <= MOST) {
         let catalogue = catalogue::Catalogue::load().ok();
         let tag = catalogue.as_ref().and_then(|c| c.signed());
-        return Err(refused("There is no kscript-services beside kscript", get(tag)));
+        return Err(refused(
+            "There is no kscript-services beside kscript",
+            get(tag),
+        ));
     }
     let (tag, wanted) = catalogue::listed(&asset())?;
     let bytes = fs::read(&path).map_err(|_| diagnostic("KS_IO", "Cannot read kscript-services"))?;
@@ -212,7 +215,11 @@ fn directory(path: &Path) -> Result<()> {
         _ => {}
     }
     let meta = fs::symlink_metadata(path).map_err(io(path))?;
-    if meta.is_dir() { Ok(()) } else { Err(foreign(path)) }
+    if meta.is_dir() {
+        Ok(())
+    } else {
+        Err(foreign(path))
+    }
 }
 
 /// A new file with these bytes, which nobody else can open.
@@ -294,7 +301,12 @@ fn prepare(root: &Path, program: &[u8]) -> Result<PathBuf> {
             _ => {}
         }
     }
-    for name in [STORE, "jobs.sqlite-wal", "jobs.sqlite-shm", "jobs.sqlite-journal"] {
+    for name in [
+        STORE,
+        "jobs.sqlite-wal",
+        "jobs.sqlite-shm",
+        "jobs.sqlite-journal",
+    ] {
         if folder.has(name)? {
             // SQLite may remove one of the others at any time.
             let done = private(&folder.path.join(name), 0o600);
@@ -311,7 +323,10 @@ fn prepare(root: &Path, program: &[u8]) -> Result<PathBuf> {
     let name = format!("kscript-services{}", env::consts::EXE_SUFFIX);
     folder.put(&name, program, 0o700)?;
     if new {
-        eprintln!("Made a queue for this project in {}/{}", FOLDER[0], FOLDER[1]);
+        eprintln!(
+            "Made a queue for this project in {}/{}",
+            FOLDER[0], FOLDER[1]
+        );
     }
     Ok(folder.path.join(name))
 }

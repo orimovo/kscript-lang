@@ -154,6 +154,102 @@ fn a_dependency_cannot_borrow_rights_through_a_contract() {
     );
 }
 
+/// A library with a method that the application writes in a block, as a job
+/// has its handler. `work` calls it, `send` does not.
+const TASKS: &str = r#"export struct Task { name: string }
+export struct FieldType { name: string, nullable: bool, refinement: string?, default: any }
+export fn block(name: string): Task => Task(name: name)
+export fn field(self: Task, name: string, type: FieldType): Task => self
+export fn requiredHandle(self: Task, item: Self): string => ""
+export fn send(self: Task, item: Self): string => self.name
+export fn work(self: Task, data: map): string => self->handle(data)
+fn again(self: Task, data: map, left: int): string => left == 0 ? self->handle(data) : again(self, data, left - 1)
+export fn deep(self: Task, data: map): string => again(self, data, 2)
+export fn later(): any => fn(task: Task) => task->handle({n: 1})
+"#;
+const HANDLER: &str = "import \"acme/wrap\" as task\nimport \"./lib/a.kscript\" as a\ntask Ping { n: int\n fn handle(item: Ping): string => \"{a.name()} {item.n}\" }\n";
+
+#[test]
+fn a_program_that_only_sends_needs_no_right_for_the_handler() {
+    let p = Project::new("handler");
+    p.put("app/lib/a.kscript", PING);
+    p.library("app/wrap", "acme/wrap", TASKS);
+    assert_eq!(
+        p.output(&format!("{HANDLER}echo Ping->send(n: 1)\n")),
+        "Ping"
+    );
+    // The application calls its own handler in its own name.
+    let own = format!("{HANDLER}echo Ping->handle({{n: 1}})\n");
+    assert_eq!(p.output(&own), "net 1");
+    // Also one of another file, but only when that file exports it.
+    p.put(
+        "app/lib/tasks.kscript",
+        &HANDLER
+            .replace("./lib/", "./")
+            .replace("task Ping", "export task Ping"),
+    );
+    let other = "import \"./lib/tasks.kscript\" as tasks\necho tasks.Ping->handle({n: 2})\n";
+    // As for every other method of the library, whose name the refusal has.
+    p.reject(other, "KS_METHOD", "main.kscript");
+    let other = format!("import \"acme/wrap\" as task\n{other}");
+    assert_eq!(p.output(&other), "net 2");
+}
+
+/// Every way to the handler that goes through the library stays refused.
+#[test]
+fn a_library_never_calls_a_handler_with_rights_it_lacks() {
+    let p = Project::new("handled");
+    p.put("app/lib/a.kscript", PING);
+    let library = |more: &str| p.library("app/wrap", "acme/wrap", &format!("{TASKS}{more}"));
+    library("");
+    for call in [
+        "Ping->work({n: 1})",
+        "Ping->deep({n: 1})",
+        // A function value can be called from anywhere.
+        "task.later()(Ping)",
+        "[Ping]->map(fn(each: task.Task) => each->work({n: 1}))",
+        "([1]->map(fn(n) => Ping->work({n: n})))->join(\"\")",
+    ] {
+        let main = format!("{HANDLER}echo {call}\n");
+        p.reject(&main, "KS_GRANT", "wrap/src/index.kscript");
+    }
+    // Through a function of the application that nothing but a callback uses.
+    let through =
+        format!("{HANDLER}fn run(): string => Ping->work({{n: 1}})\nlet kept = run\necho kept()\n");
+    p.reject(&through, "KS_GRANT", "wrap/src/index.kscript");
+    // Through an add-on of the library, which may wrap the application's own call.
+    library(
+        "export modifier around<T> on fn(..): T => next()\nexport modifier before<T>(name: string) on fn(..): T { echo again(Task(name: name), {n: 1}, 0)\n return next() }\n",
+    );
+    let handler = HANDLER.replacen("as task", "as task { around, before }", 1);
+    let around = |call: &str| format!("{handler}fn run(): string->{call}\necho run()\n");
+    assert_eq!(
+        p.output(&around("around() => Ping->handle({n: 1})")),
+        "net 1"
+    );
+    for call in [
+        "around() => Ping->work({n: 1})",
+        "before(\"Ping\") => \"x\"",
+    ] {
+        p.reject(&around(call), "KS_GRANT", "wrap/src/index.kscript");
+    }
+    // Through a contract.
+    library(
+        "export interface Runs { fn run(): string }\nexport fn each(runs: Runs): string => runs->run()\n",
+    );
+    for call in ["handle", "work"] {
+        let main = format!(
+            "{HANDLER}struct Mine {{ fn run(): string => Ping->{call}({{n: 1}}) }}\necho task.each(Mine())\n"
+        );
+        p.reject(&main, "KS_GRANT", "wrap/src/index.kscript");
+    }
+    // The part that calls it is there, and nothing reaches it.
+    assert_eq!(
+        p.output(&format!("{HANDLER}echo Ping->send(n: 1)\n")),
+        "Ping"
+    );
+}
+
 #[test]
 fn relative_imports_cannot_enter_a_package_or_leave_the_application() {
     let p = Project::new("escape");

@@ -56,6 +56,8 @@ mod ir;
 #[cfg(feature = "host")]
 mod issues_starter;
 mod json;
+#[cfg(all(feature = "host", feature = "ide"))]
+mod local_service;
 #[cfg(feature = "lsp")]
 mod lsp;
 #[cfg(feature = "host")]
@@ -73,10 +75,6 @@ mod packed;
 mod process;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod program_command;
-#[cfg(all(feature = "host", feature = "ide"))]
-mod local_service;
-#[cfg(all(feature = "host", feature = "ide"))]
-mod worker;
 mod prune;
 mod refinement;
 mod runtime;
@@ -111,6 +109,8 @@ mod vm;
 #[cfg(feature = "host")]
 mod web_starter;
 mod words;
+#[cfg(all(feature = "host", feature = "ide"))]
+mod worker;
 
 use crate::json::json;
 use frontend::catalog;
@@ -1430,9 +1430,15 @@ fn runs_jobs(args: &[String]) -> Result<()> {
     let first = args.first().map_or("", String::as_str);
     let chosen = env::var_os("KSCRIPT_ENV").is_some() || args.iter().any(|arg| arg == "--env");
     let error = if !(matches!(first, "run" | "test") || first.ends_with(".kscript")) {
-        diagnostic("KS_JOBS_NOW", "Only kscript run and kscript test take --jobs now")
+        diagnostic(
+            "KS_JOBS_NOW",
+            "Only kscript run and kscript test take --jobs now",
+        )
     } else if chosen && environment(&mut args.to_vec())? == "prod" {
-        diagnostic("KS_JOBS_NOW", "A production program does not run jobs at once")
+        diagnostic(
+            "KS_JOBS_NOW",
+            "A production program does not run jobs at once",
+        )
     } else {
         return Ok(());
     };

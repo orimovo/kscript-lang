@@ -67,8 +67,8 @@ fn processes(options: &mut Vec<String>) -> Result<usize> {
     };
     let count = options.get(at + 1).and_then(|n| n.parse().ok());
     let count = count.filter(|n| (1..=MOST).contains(n));
-    let count = count
-        .ok_or_else(|| diagnostic("KS_USAGE", &format!("Use --workers with 1 to {MOST}")))?;
+    let count =
+        count.ok_or_else(|| diagnostic("KS_USAGE", &format!("Use --workers with 1 to {MOST}")))?;
     options.drain(at..at + 2);
     Ok(count)
 }
@@ -86,7 +86,10 @@ impl Helpers {
         let mut helpers = Self(vec![]);
         for _ in 1..count {
             let mut command = Command::new(&program);
-            command.arg("worker").args(&args).args(json.then_some("--json"));
+            command
+                .arg("worker")
+                .args(&args)
+                .args(json.then_some("--json"));
             command.env(HELPER, "1").stdin(Stdio::piped());
             helpers.0.push(command.spawn().map_err(failed)?);
         }
@@ -98,7 +101,12 @@ impl Helpers {
         let codes = self.0.iter_mut().filter_map(|child| child.try_wait().ok()?);
         codes
             .filter(|status| !status.success())
-            .map(|status| status.code().and_then(|code| code.try_into().ok()).unwrap_or(3))
+            .map(|status| {
+                status
+                    .code()
+                    .and_then(|code| code.try_into().ok())
+                    .unwrap_or(3)
+            })
             .find(|code| *code != 1)
     }
 
@@ -181,7 +189,8 @@ fn say(mut error: Value, human: bool) {
 }
 
 pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> {
-    if env::var_os("KSCRIPT_ENV").is_some() && crate::environment(&mut vec![])? == "prod" {
+    let environment = crate::environment(&mut vec![])?;
+    if env::var_os("KSCRIPT_ENV").is_some() && environment == "prod" {
         let mut error = diagnostic(
             "KS_TOOL_ENVIRONMENT",
             "Developer commands are disabled in production",
@@ -190,12 +199,14 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
             "Build the worker with kscript build worker --out FILE, and run that file.".into();
         return Err(error);
     }
-    let modules::Worker { graph, jobs } = load(true, false)?;
+    let modules::Worker { graph, jobs } = load(environment != "prod", false)?;
     let mut compiled = compiler::compile(&graph)?;
     words::repeat(&mut compiled.program.rules);
     compiled.program.arm_reads();
     compiled.program.lend();
     let (mut options, mut given) = words::split(args.to_vec()).map_err(misfit)?;
+    // Wherever it stands, unlike in a command that ends with one document.
+    let json = json || options.iter().any(|flag| flag == "--json");
     options.retain(|flag| flag != "--json");
     let count = processes(&mut options)?;
     let listing = given.first().is_some_and(|word| word == "list");
@@ -245,9 +256,11 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
             Err(fault) => {
                 let mut error = compiled.report(fault);
                 let job = in_job(&mut error);
-                // A missing right never comes back, and no first turn that had
-                // no job says that nothing works yet.
-                if error["code"] == "KS_GRANT" || first && !job {
+                // A missing right never comes back, and would use up the attempts
+                // of every job. A first turn that ends so without a job says
+                // that nothing works yet.
+                let refused = matches!(error["code"].as_str(), Some("KS_GRANT" | "KS_EDIT"));
+                if refused || first && !job {
                     return Err(error);
                 }
                 say(error, human);

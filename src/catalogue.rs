@@ -117,7 +117,9 @@ pub(crate) fn listed(asset: &str) -> Result<(Option<String>, Option<String>)> {
     if files[FILE] != format!("{:x}", Sha256::digest(&bytes)) {
         return Err(invalid());
     }
-    let tag = index["tag"].as_str().filter(|tag| tag_number(tag).is_some());
+    let tag = index["tag"]
+        .as_str()
+        .filter(|tag| tag_number(tag).is_some());
     let digest = files[asset].as_str().map(str::to_owned);
     Ok((tag.map(str::to_owned), digest))
 }

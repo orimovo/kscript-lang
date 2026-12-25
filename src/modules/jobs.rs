@@ -17,7 +17,10 @@ pub(crate) struct Worker {
 }
 
 /// The library and the block, if a statement declares one.
-pub(super) fn block<'a>(imports: &BTreeMap<String, usize>, stmt: &'a Stmt) -> Option<(usize, &'a String)> {
+pub(super) fn block<'a>(
+    imports: &BTreeMap<String, usize>,
+    stmt: &'a Stmt,
+) -> Option<(usize, &'a String)> {
     let (_, name, value) = named_block(stmt)?;
     let E::Scope(target, args, _) = &value.kind else {
         return None;
@@ -113,7 +116,11 @@ impl Graph<'_> {
                 "Import the file with your jobs from the main program, such as import \"./jobs.kscript\" as jobs.",
             ));
         }
-        let libraries = [("w", self.library_module(WORKER)), ("q", queues), ("j", owner)];
+        let libraries = [
+            ("w", self.library_module(WORKER)),
+            ("q", queues),
+            ("j", owner),
+        ];
         aliases.extend(libraries.map(|(name, id)| (name.to_owned(), id.unwrap_or_default())));
         let source = format!(
             "{calls}export fn run(command: string?, queue: string?, log: string): int {{\n\

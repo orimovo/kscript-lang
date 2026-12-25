@@ -14,26 +14,26 @@ use std::{
     rc::Rc,
 };
 
-#[cfg(feature = "host")]
-mod blocks;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod at_once;
-#[cfg(all(feature = "host", feature = "ide"))]
-mod jobs;
+#[cfg(feature = "host")]
+mod blocks;
 #[cfg(feature = "host")]
 mod grants;
 pub(crate) mod index;
+#[cfg(all(feature = "host", feature = "ide"))]
+mod jobs;
 mod locks;
 mod members;
 mod named;
-#[cfg(feature = "ide")]
-pub(crate) use blocks::load_call;
 #[cfg(all(feature = "host", feature = "ide"))]
 pub(crate) use at_once::{at_once, take_at_once};
-#[cfg(all(feature = "host", feature = "ide"))]
-pub(crate) use jobs::{WORK, Worker, load_worker};
+#[cfg(feature = "ide")]
+pub(crate) use blocks::load_call;
 #[cfg(feature = "host")]
 pub(crate) use grants::Grants;
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) use jobs::{WORK, Worker, load_worker};
 #[cfg(feature = "lsp")]
 pub(crate) use locks::recorded;
 pub(crate) use locks::{Demand, Mode, lock_auto, lock_program, verify, why};

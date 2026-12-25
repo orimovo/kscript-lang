@@ -17,7 +17,10 @@ pub(crate) fn at_once() -> bool {
 
 /// Takes `--jobs now` out of the words of a command.
 pub(crate) fn take_at_once(args: &mut Vec<String>) {
-    let end = args.iter().position(|arg| arg == "--").unwrap_or(args.len());
+    let end = args
+        .iter()
+        .position(|arg| arg == "--")
+        .unwrap_or(args.len());
     let at = args[..end].windows(2).position(|w| w == ["--jobs", "now"]);
     if let Some(at) = at {
         args.drain(at..at + 2);
@@ -77,7 +80,10 @@ pub(super) fn call(e: &mut Expr, jobs: &Jobs) {
     let place = *place;
     *method = "prepare".into();
     let ready = std::mem::replace(e, name("", at));
-    let payload = expr(E::Property(Box::new(ready), "payload".into(), false, place), at);
+    let payload = expr(
+        E::Property(Box::new(ready), "payload".into(), false, place),
+        at,
+    );
     e.kind = E::Call(Box::new(expr(runs.clone(), at)), args([payload]));
 }
 
@@ -163,7 +169,10 @@ pub(super) fn link(graph: &mut [Module]) {
                 found[id].push(job.clone());
             }
         }
-        let end = module.part_starts.first().map_or(module.stmts.len(), |p| p.0);
+        let end = module
+            .part_starts
+            .first()
+            .map_or(module.stmts.len(), |p| p.0);
         for (first, _) in &mut module.part_starts {
             *first += made.len();
         }

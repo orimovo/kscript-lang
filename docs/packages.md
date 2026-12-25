@@ -395,6 +395,7 @@ export fn command(words: list<string>): map {
 | --- | --- |
 | `projectBlocks("migrations")` | The files of a folder that the library declares, by name. Each exports exactly one block, or `KS_FOLDER` |
 | `projectBlocks("kscript/orm")` | Every block at the top of a module of the project that this library makes |
+| `projectBlocks("kscript/queue")` in `kscript/queue` itself | The same for the library's own blocks, also those of the main program. Only its own command sees them. In every other program the list is empty |
 | Its result | A list of `{file, name, block}`. The compiler fills it in, so a built program has it too. It reads nothing when it runs |
 | Where it may stand | As the whole body of a library function without parameters |
 | `command(words)` | Gets every word after the name. Returns `text`, and if it likes `exitCode` and `files` |

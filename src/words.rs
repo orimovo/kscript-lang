@@ -35,7 +35,11 @@ pub const FAILED: u8 = 76;
 pub fn repeat(rules: &mut [Rule]) {
     for rule in rules.iter_mut().filter(|rule| rule.base == MAIN) {
         rule.name = TURNS.to_owned();
-        rule.fields = rule.fields.values().map(|v| ("log".to_owned(), v.clone())).collect();
+        rule.fields = rule
+            .fields
+            .values()
+            .map(|v| ("log".to_owned(), v.clone()))
+            .collect();
         rule.text = ["command", "queue", "log"].map(str::to_owned).to_vec();
     }
 }

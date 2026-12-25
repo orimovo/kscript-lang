@@ -77,7 +77,9 @@ Permissions for host programs
   --edit DIR           Also allow replacing, moving and deleting there
   --exec ABSOLUTE_FILE Allow a specific executable
   --read-env NAME      Allow reading one environment variable (repeatable)
-  --service FILE       Grant a trusted service by absolute path
+  --service FILE       Grant a trusted service by absolute path, or 'local'
+                       for a queue of this project while you develop
+  --jobs now           Run each job where it is dispatched, without a service
   --connect IP:PORT    Allow an outbound connection
   --listen 127.0.0.1:PORT
   --listen-public IPV4:PORT
@@ -214,7 +216,8 @@ Run the scheduled tasks of schedule.kscript, beside kscript.json.
   list         Show each task and when it is next
   run NAME     Do one task now
 
-The options are those of 'kscript help run'. A queue needs --service FILE.
+The options are those of 'kscript help run'. A queue needs --service FILE,
+or --service local while you develop.
 
 Example
   kscript schedule --service /srv/app/kscript-services"#
@@ -238,7 +241,7 @@ The other options are those of 'kscript help run'. A handler has the rights
 that you give here. Build the worker to run it in production.
 
 Example
-  kscript worker --service /srv/app/kscript-services --read covers"#
+  kscript worker --service local --read covers"#
         }
         #[cfg(feature = "host")]
         "make" => {
@@ -280,7 +283,8 @@ Rights, for every test of this run
   --write DIR       Create files in DIR
   --edit DIR        Create and change files in DIR
   --read-env NAME   Read one variable. Repeat it for more
-  --service FILE    Use the service program FILE
+  --service FILE    Use the service program FILE, or 'local' for a fresh queue
+  --jobs now        Run each job where it is dispatched, without a service
   --temp-data       With fresh data for each test file, deleted afterwards
 
 Nothing in a project gives a test a right. Examples in the code get none.
