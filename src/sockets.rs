@@ -1346,8 +1346,7 @@ impl Table {
         let mut active = false;
         let from = self.heads.len().saturating_sub(FRESH);
         for head in self.heads.split_off(if worker { from } else { 0 }) {
-            let slow =
-                head.head.is_some() || self.now.saturating_sub(head.since) >= POLL_FRESH_FOR;
+            let slow = head.head.is_some() || self.now.saturating_sub(head.since) >= POLL_FRESH_FOR;
             // The rest of a large body comes in while the worker does other
             // things.
             let left = if slow {
