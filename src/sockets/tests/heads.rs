@@ -1245,3 +1245,120 @@ fn a_large_body_that_stops_is_answered_and_one_too_many_goes_back() {
     assert!(reply.starts_with("HTTP/1.1 408"));
     assert!(ready(&sockets, Duration::from_millis(50)).is_none());
 }
+
+/// A host with its own threads whose clock the test moves.
+struct Threads {
+    sockets: Sockets,
+    address: std::net::SocketAddr,
+}
+
+impl Threads {
+    fn new(per_ip: u64) -> Self {
+        let sockets = Sockets::default();
+        sockets.lock().clock = Clock::manual();
+        sockets.configure(None, Some(5), Some(per_ip));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        sockets.attach(&listener, true, "\r\n\r\n").unwrap();
+        // With such a clock `attach` starts none.
+        let inner = Arc::clone(&sockets.0);
+        std::thread::spawn(move || reactor(inner));
+        Threads { sockets, address }
+    }
+
+    /// Waits for the threads. Only a host that stands still takes this long.
+    fn until(&self, done: impl Fn(&Table) -> bool) {
+        let started = Instant::now();
+        while !done(&self.sockets.lock()) {
+            assert!(started.elapsed() < Duration::from_secs(60));
+            std::thread::sleep(Duration::from_micros(200));
+        }
+    }
+
+    /// Lets `by` pass, with a look of the host at each step.
+    fn pass(&self, by: Duration) {
+        for _ in 0..by.as_millis().div_ceil(20) {
+            self.sockets
+                .lock()
+                .clock
+                .advance(Duration::from_millis(20));
+            self.until(|table| table.passed == table.clock.now());
+        }
+    }
+
+    /// A request that is whole at once and ends with its reply.
+    fn small(&self) {
+        let mut client = connect(self.address);
+        client.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+        let got = ready(&self.sockets, Duration::from_secs(60)).unwrap();
+        crate::system::end(&got.stream).unwrap();
+        drop(got);
+        assert_eq!(client.read(&mut [0]).unwrap(), 0);
+    }
+}
+
+/// Whatever the host has seen before: it can be asleep, and small requests
+/// come and go beside the slow ones.
+#[test]
+fn a_slow_client_ends_at_the_same_moment_when_the_host_sleeps() {
+    let step = Duration::from_millis(20);
+    for before in [0, 3] {
+        let host = Threads::new(16);
+        let small = |count: usize| (0..count).for_each(|_| host.small());
+        small(before);
+        // At rest: nothing is left to look after.
+        host.pass(Duration::from_secs(3));
+        small(before);
+        let mut silent = connect(host.address);
+        let mut body = connect(host.address);
+        body.write_all(b"POST / HTTP/1.1\r\nContent-Length: 6\r\n\r\nabc")
+            .unwrap();
+        host.until(|table| {
+            table.heads.len() == 2 && table.heads.iter().any(|head| head.bytes == b"abc")
+        });
+        for _ in 0..5 {
+            small(before);
+            host.pass(Duration::from_secs(1) - step);
+        }
+        assert_eq!(host.sockets.lock().heads.len(), 2);
+        host.pass(step * 6);
+        assert!(host.sockets.lock().heads.is_empty());
+        for client in [&mut silent, &mut body] {
+            let mut reply = String::new();
+            client.read_to_string(&mut reply).unwrap();
+            assert!(reply.starts_with("HTTP/1.1 408"));
+        }
+        // Their places are free again.
+        assert!(host.sockets.lock().ips.is_empty());
+    }
+}
+
+/// The last connection of an address ends, and the next one is let in at once.
+#[test]
+fn a_connection_that_waits_for_its_address_is_let_in_when_the_host_sleeps() {
+    let host = Threads::new(1);
+    host.small();
+    let mut first = connect(host.address);
+    first.write_all(b"GET /a HTTP/1.1\r\n\r\n").unwrap();
+    let got = ready(&host.sockets, Duration::from_secs(60)).unwrap();
+    let mut second = connect(host.address);
+    second.write_all(b"GET /b HTTP/1.1\r\n\r\n").unwrap();
+    host.until(|table| table.parked.len() == 1);
+    host.pass(Duration::from_secs(4));
+    assert_eq!(host.sockets.lock().parked.len(), 1);
+    drop(got);
+    // The clock stands still, so it did not wait any longer.
+    let got = ready(&host.sockets, Duration::from_secs(60)).unwrap();
+    assert!(got.head.contains("/b"));
+    drop(got);
+    let mut third = connect(host.address);
+    third.write_all(b"GET /c HTTP/1.1\r\n").unwrap();
+    let mut late = connect(host.address);
+    late.write_all(b"GET /d HTTP/1.1\r\n\r\n").unwrap();
+    host.until(|table| table.parked.len() == 1);
+    // The third keeps the place for as long as the fourth may wait.
+    host.pass(Duration::from_millis(4980));
+    assert_eq!(host.sockets.lock().parked.len(), 1);
+    host.pass(Duration::from_millis(60));
+    host.until(|table| table.parked.is_empty());
+}
