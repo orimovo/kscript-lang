@@ -413,6 +413,72 @@ impl Program {
         }
     }
 
+    /// `hostGuard`: runs the function on the stack with steps of its own. A
+    /// failure is its answer and not the end of the program, unless nothing
+    /// can go on after it. That one keeps its place, below `f`.
+    #[cfg(feature = "host")]
+    #[inline(never)]
+    fn guard(
+        &self,
+        f: &mut Frame,
+        frames: &mut Vec<Frame>,
+        stack: &mut Vec<Val>,
+        output: &mut Output,
+        methods: &runtime::MethodScope,
+    ) -> Result<Val, String> {
+        let _level = crate::own::enter()?;
+        let callee = methods.function(stack, 0)?;
+        stack.pop();
+        let slots = self.bodies.get(callee.body).ok_or("KS_INSTRUCTION")?.slots;
+        let mut locals = vec![Val::Null; slots];
+        callee.restore(&mut locals)?;
+        let mut here = Frame {
+            body: callee.body,
+            ..Frame::default()
+        };
+        let mut calls = Vec::new();
+        let result = self.execute_in(
+            methods,
+            &mut here,
+            locals,
+            output,
+            &mut calls,
+            Vec::with_capacity(32),
+            #[cfg(feature = "parallel-exec")]
+            &mut Default::default(),
+            #[cfg(feature = "debug")]
+            None,
+        );
+        let code = match result.map_err(crate::memory::cause) {
+            Ok(value) => return Ok(crate::own::worked(value.ok_or("KS_RETURN")?)),
+            Err(code) => code,
+        };
+        // It can leave a block before its end, and work on a pattern unpaid.
+        crate::ahead::finish();
+        crate::regex::spent();
+        if crate::own::fatal(&code) {
+            frames.push(std::mem::replace(f, here));
+            frames.extend(calls);
+            return Err(code);
+        }
+        let place = |f: &Frame| (f.body, f.pc.saturating_sub(1));
+        let (message, places) = match runtime::uncaught(&code) {
+            Some((message, places)) => (Some(message), places),
+            None => {
+                let callers = calls.iter().rev().map(place);
+                (None, std::iter::once(place(&here)).chain(callers).collect())
+            }
+        };
+        let problems = runtime::problems(&code);
+        Ok(crate::own::failed(
+            &code,
+            message,
+            &places,
+            problems,
+            &self.rules,
+        ))
+    }
+
     /// Runs one entry of a block on a helper thread, for its reads. It stops
     /// where the entry ends, and nothing it computed is kept.
     #[cfg(feature = "host")]
@@ -505,6 +571,41 @@ impl Program {
     fn execute_with(
         &self,
         f: &mut Frame,
+        locals: Vec<Val>,
+        output: &mut Output,
+        frames: &mut Vec<Frame>,
+        stack: Vec<Val>,
+        #[cfg(feature = "parallel-exec")] state: &mut parallel::State,
+        #[cfg(feature = "debug")] observer: Option<&mut Observer<'_>>,
+    ) -> Result<Option<Val>, String> {
+        // Dropped after everything this run made.
+        let _memory = crate::memory::enter(false);
+        crate::regex::spent();
+        let methods = runtime::MethodScope::default();
+        // A joined entry counts its caller's captures against the same limit.
+        #[cfg(feature = "parallel-exec")]
+        methods.set_live(state.live);
+        self.execute_in(
+            &methods,
+            f,
+            locals,
+            output,
+            frames,
+            stack,
+            #[cfg(feature = "parallel-exec")]
+            state,
+            #[cfg(feature = "debug")]
+            observer,
+        )
+    }
+
+    // Function values belong to the execution whose `methods` they were made
+    // with, and a guarded call runs in that of its caller.
+    #[allow(clippy::too_many_arguments)]
+    fn execute_in(
+        &self,
+        methods: &runtime::MethodScope,
+        f: &mut Frame,
         #[cfg_attr(feature = "debug", allow(unused_mut))] mut locals: Vec<Val>,
         output: &mut Output,
         frames: &mut Vec<Frame>,
@@ -513,13 +614,6 @@ impl Program {
         #[cfg(feature = "debug")] mut observer: Option<&mut Observer<'_>>,
     ) -> Result<Option<Val>, String> {
         use Op::*;
-        // Dropped after everything this run made.
-        let _memory = crate::memory::enter(false);
-        crate::regex::spent();
-        let methods = runtime::MethodScope::default();
-        // A joined entry counts its caller's captures against the same limit.
-        #[cfg(feature = "parallel-exec")]
-        methods.set_live(state.live);
         let mut guards: Vec<(usize, usize, usize)> = Vec::new();
         #[cfg(feature = "debug")]
         let mut locals = Kept {
@@ -796,9 +890,20 @@ impl Program {
                     )?
                 }
                 #[cfg(feature = "host")]
+                Host(k) if crate::own::HERE && &*strings[k] == "hostGuard" => {
+                    output.send()?;
+                    self.guard(f, frames, &mut stack, output, methods)?
+                }
+                #[cfg(feature = "host")]
                 Host(k) => {
                     output.send()?;
-                    crate::system::call(&strings[k], &mut stack)?
+                    let value = crate::system::call(&strings[k], &mut stack)?;
+                    // What came before the wait is over: a window may stay open.
+                    if crate::own::HERE && &*strings[k] == "hostOwnWait" {
+                        remaining = crate::system::steps();
+                        next_check = remaining.saturating_sub(1) / 1024 * 1024;
+                    }
+                    value
                 }
                 Guard(dest) => {
                     guards.push((frames.len(), stack.len(), dest));
@@ -1016,8 +1121,12 @@ impl Program {
                     continue;
                 }
                 Return => {
+                    let Some(caller) = frames.pop() else {
+                        // The end of a guarded call.
+                        return stack.pop().map(Some).ok_or_else(|| "KS_RETURN".into());
+                    };
                     locals.truncate(f.base);
-                    *f = frames.pop().ok_or("KS_RETURN")?;
+                    *f = caller;
                     ops = &self.bodies[f.body].ops;
                     continue;
                 }

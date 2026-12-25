@@ -12,6 +12,7 @@ doctest = false
 
 [features]
 host = ["dep:socket2"]
+own = ["host"]
 
 [dependencies]
 kscript-meter = { path = "../meter" }

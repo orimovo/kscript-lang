@@ -902,7 +902,7 @@ On the first run of a newly built program, Windows can take longer than usual to
 
 ## Optional service processes
 
-The host feature adds `--service ABSOLUTE_FILE` for a trusted, separately installed provider. Ordinary KScript packages cannot invoke the primitive. The compiler checks the reviewed `kscript/service` adapter. In the root application manifest, mark each trusted wrapper and each intermediate library that needs to call it with `"service": true` on its dependency record. Check the full graph and lock it before running. The application's own files are trusted. Neither installation nor a manifest alone starts a process.
+The host feature adds `--service ABSOLUTE_FILE` for a trusted, separately installed provider. Ordinary KScript packages cannot invoke the primitive. The compiler checks the reviewed `kscript/service` adapter. In the root application manifest, mark each trusted wrapper and each intermediate library that needs to call it with `"service": true` on its dependency record. Check the full graph and lock it before running. The application's own files are trusted. Neither installation nor a manifest alone starts a process, with one exception: the [window program](#a-librarys-own-program) of `kscript/desktop`.
 
 ```mermaid
 flowchart LR
@@ -921,6 +921,72 @@ A service grant covers **every enabled operation** in the provider. Enable only 
 A protocol failure or timeout discards the channel without replaying a request. A write may already have committed. Check its outcome before retrying. Use a supervisor or container to bound OS resources and to clean up descendants. Service permissions are independent of file, network and process grants. The provider has its own policy for external resources.
 
 **Shared state.** A connection has a fresh VM, so a cache, a lock or a rate limit needs state outside it. The `kscript/shared` package in kscript-libraries keeps it in the provider's `shared` store, under the same `--service` and `"service": true` grants. It adds no runtime primitive. The provider owns the clock. Lock leases expire, because a fatal limit skips `finally`, and a write fenced by a lease is refused once another holder could have it. Waits and database timeouts stay inside the request deadline. Full lock and limit tables refuse new keys. Keys and lease tokens are stored as digests, values as plain text. Every service-enabled library shares the key space. The [provider documentation](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md) owns the limits.
+
+### A library's own program
+
+`kscript/desktop` shows its windows with a program of its own. It runs beside `--service`, so a window and a database work in one application.
+
+| Rule | How it is kept |
+| --- | --- |
+| Only `kscript/desktop` starts it, and only this program | The compiler has the list of packages and writes the program's name. `hostOwn` anywhere else is refused |
+| It has to be the package that the application names | A copy that a library brings is a package like any other: no window, and no function of the application with its rights |
+| It starts without a flag | The person ran a script that opens a window. Opening one gives the script no right |
+| It is the program of the library release | The catalogue has its digest. The host checks the file at every start: `KS_CATALOG` |
+| Production never downloads it | A missing program is `KS_WINDOW` when `--env`, `KSCRIPT_ENV` or the project's `.env` names `prod` or `production`. `--env` and `KSCRIPT_ENV` download it only with `dev`, `local` or `ci` |
+| It learns little about the person | No arguments. On Linux what finds the screen (`DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, `XDG_RUNTIME_DIR`, the session bus), `HOME` and the language. On Windows the folders of the system and of the user. On macOS nothing. An ordinary provider still gets none of these |
+| A web worker opens no window and guards no function | `KS_GRANT` for `hostOwn` and `hostGuard`, also in a built program with `--serve`. Each guard has its own steps, so a service could otherwise work without an end |
+
+| Where the program comes from | Checked against |
+| --- | --- |
+| `--service desktop=/absolute/path` | Nothing: the person named it, as with any `--service` |
+| `~/.kscript/programs/SHA256/` | The digest in the catalogue, at every start |
+| The library release | The same, before it is kept |
+
+⚠️ Not covered: somebody who can write to your home folder can change the file between the check and the start. They could change `kscript` itself as well.
+
+⚠️ A project can point `kscript/desktop` at its own copy of the package. That copy gets a window and the functions the application gave it, and no other right.
+
+**Handlers.** A button calls a function of the application, from inside the package. Such a function keeps the rights of the application.
+
+| Function that `kscript/desktop` calls | Rights |
+| --- | --- |
+| Written in the application's own files | Those of the application: the flags of the run and the services it was given |
+| Written in another package, without a host call | Needs none |
+| Written in another package, with a host call | `KS_GRANT` until `kscript/desktop` has the same right in `kscript.json` |
+
+A library of yours can get the same with `"handlers": true` in the application's manifest. The lock records it and `kscript lib why` shows it. Without it the [older rule](language.md#function-values-and-callbacks) holds: a library that calls functions needs every right that any function value of the application uses.
+
+**A packaged app.** `kscript build --app` puts the script's program and the window program together. The person opens the window program, and that starts the script. Nobody types a flag, so the rights come from the app.
+
+| Question | Answer |
+| --- | --- |
+| Who grants | The maker, under `app.rights` in `kscript.json`. The person accepts it by opening the app |
+| Where it is seen | The build prints each right. The app shows them under About, and with `--about` in a terminal |
+| Does `app.rights` count for `kscript FILE`, `serve` or a plain build | Never. The host reads the key only as an object of at most the size of a manifest, and only in an application |
+| What is granted without a word there | A window, and nothing else |
+| What a file right can name | One folder: the app's own, or one of five of the person. Never a path. On Linux a named folder that is the home folder itself, as a disabled one is, counts as missing |
+| Can words after the app's name add a right | No. They come after `--` and reach the script as words |
+| What is checked at each opening | The SHA-256 of the script's program, of kscript-services and of its settings. Another one never starts |
+| Can the script change its own rights | Not through `edit` or `write`: the app refuses to open from inside that folder. An app that may edit the whole home folder may start no program and no service |
+| Where kscript-services stands | In the cache folder of the person, outside of `data`, with settings only they can read |
+| `--service desktop=-` | The program that started this one is the window program. Only the runtime of a packaged app knows it, and only when its input carries frames. It gives no right |
+| The parts for another system | The window program and the services by the signed catalogue. The runtime by the checksums of the KScript release with the version of the command, over HTTPS |
+
+⚠️ The digests find a broken or half-changed app. They do not stop somebody who can write to the app: they can change `app.json` as well. Only a signature of the maker would, and there is none. On macOS the ad-hoc signature shows a change to `codesign`, and says nothing about who made the app.
+
+⚠️ About and `--about` show what the app says of itself. An app is a program of its maker, so a dishonest maker can make it say less. `app.rights` limits the script, not the maker.
+
+⚠️ The settings of a service are a file in the app. The build warns when they hold a password or the address of a database.
+
+⚠️ The runtime of another system is not covered by a signature yet, as the [installers](install.md) are not either. Files from `--parts DIR` are not checked: the person who builds named them.
+
+Checks: `an_app_speaks_to_the_program_that_opened_it` in the same tests, and `tests/app_program.py` in kscript-libraries, which builds an app, looks into it with the tools of the system, opens it and breaks it.
+
+**Time.** A wait for a person has no limit, and each one gives the 50,000,000 steps of the run back. `--deadline` still ends the run. After each wait, every call first makes sure that the program still runs, else `KS_SERVICE`, so a script whose window is gone does not go on working. This holds in a packaged app too, where the window program is the parent. A script that calls nothing is stopped by the window program when the person closes the window.
+
+**Failures.** `hostGuard` gives the package the failure of a handler instead of ending the run. A step limit is such a failure. These still end the run: no memory left, `KS_TIMEOUT` and the loss of the window program.
+
+Checks: `cargo test --locked --features host,fast-build --test it -- own_program`, for the command and both kinds of built program. An independent review was done on 25 December. The [scratch pad](../SCRATCHPAD.md) has what is left.
 
 ### A transaction that stays open
 

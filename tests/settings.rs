@@ -700,6 +700,16 @@ fn a_wrong_manifest_says_where_and_what_was_meant() {
         "value",
         None,
     );
+    // Only the key that is unknown is called so.
+    wrong(
+        &package(
+            "\"path\": \"math\", \"write\": true, \"edit\": true, \"handlers\": true, \"hots\": []",
+        ),
+        "/dependencies/acme~1math/hots",
+        "unknown",
+        Some("host"),
+    );
+    wrong(&at("  \"app\": \"Notes\""), "/app", "type", None);
     wrong(&at("  \"kind\": \"thing\""), "/kind", "value", None);
     wrong("{\"schemaVersion\": 2}", "/schemaVersion", "value", None);
     // With several wrong values it is the first.

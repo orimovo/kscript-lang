@@ -33,6 +33,11 @@ mod lines;
 mod mapped;
 mod memory;
 mod name;
+#[cfg(feature = "own")]
+mod own;
+#[cfg(all(feature = "host", not(feature = "own")))]
+#[path = "own/none.rs"]
+mod own;
 #[cfg(feature = "host")]
 mod packed;
 mod problems;

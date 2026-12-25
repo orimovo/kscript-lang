@@ -246,7 +246,11 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                 Op::Host(k)
                     if matches!(
                         &*program.strings[*k],
-                        "hostByteLength" | "hostTerminal" | "hostPrintError" | "hostTestRequest"
+                        "hostByteLength"
+                            | "hostTerminal"
+                            | "hostPrintError"
+                            | "hostGuard"
+                            | "hostTestRequest"
                     ) => {}
                 #[cfg(feature = "host")]
                 Op::Host(k) if &*program.strings[*k] == "hostCopy" => {
@@ -267,7 +271,7 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                         | "hostList" => "read",
                         "hostWrite" | "hostCreateFolder" => "write",
                         "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => "edit",
-                        "hostAsk" | "hostAskHidden" => "ask",
+                        "hostAsk" | "hostAskHidden" | "hostOwn" | "hostOwnWait" => "ask",
                         "hostExchange" | "hostRedisRead" => "connect",
                         "hostService" | "hostServiceRead" | "hostServiceBytes" => "service",
                         "hostProcess" => "exec",
@@ -1006,6 +1010,9 @@ mod tests {
             ("hostDelete", &["edit"]),
             ("hostAsk", &["ask"]),
             ("hostAskHidden", &["ask"]),
+            ("hostOwn", &["ask"]),
+            ("hostOwnWait", &["ask"]),
+            ("hostGuard", &[]),
             ("hostTerminal", &[]),
             ("hostPrintError", &[]),
             ("hostTestRequest", &[]),
@@ -1021,6 +1028,19 @@ mod tests {
                 ..Default::default()
             };
             assert_eq!(super::requires(&program, 0), grant, "{name}");
+            #[cfg(feature = "debug")]
+            if !grant.is_empty() && !name.starts_with("hostAsk") {
+                assert!(crate::debug::right(name).is_some(), "{name}");
+            }
+            // A window whose handler lacks one says so, and so does `build --app`.
+            let options = crate::programs::options(name);
+            for right in grant.iter().filter(|g| !["ask", "listen"].contains(g)) {
+                let flag = format!("--{right} ");
+                assert!(
+                    options.iter().any(|o| o.starts_with(&flag)),
+                    "{name} {right}"
+                );
+            }
         }
     }
 

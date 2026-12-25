@@ -560,7 +560,11 @@ fn grants(dep: &Dependency) -> Vec<String> {
     let mut grants = vec![];
     #[cfg(feature = "host")]
     grants.extend(dep.grants.names());
-    for (name, given) in [("listen", dep.listen), ("service", dep.service)] {
+    for (name, given) in [
+        ("listen", dep.listen),
+        ("service", dep.service),
+        ("handlers", dep.handlers),
+    ] {
         if given {
             grants.push(name.to_owned());
         }

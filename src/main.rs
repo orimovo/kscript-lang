@@ -2,6 +2,8 @@
 mod agents;
 #[cfg(feature = "host")]
 mod ahead;
+#[cfg(all(feature = "host", feature = "fast-build"))]
+mod app_build;
 #[cfg(any(feature = "host", feature = "parallel-exec"))]
 mod arm;
 #[cfg(feature = "host")]
@@ -77,6 +79,8 @@ mod mend;
 mod modules;
 mod naming;
 mod native;
+#[cfg(feature = "host")]
+mod own;
 mod pack_codec;
 #[cfg(any(feature = "host", feature = "parallel-exec"))]
 mod packed;
@@ -85,9 +89,13 @@ mod problems;
 mod process;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod program_command;
+#[cfg(feature = "host")]
+mod programs;
 mod prune;
 mod refinement;
 mod regex;
+#[cfg(feature = "host")]
+mod releases;
 mod runtime;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod schedule;
@@ -318,7 +326,12 @@ fn command(
         return modules::lib_get(&root, &omit);
     }
     if action == "make" && file == "app" {
-        let known = |f: &str| matches!(f, "--web" | "--api" | "--fullstack" | "--issues");
+        let known = |f: &str| {
+            matches!(
+                f,
+                "--web" | "--api" | "--fullstack" | "--desktop" | "--issues"
+            )
+        };
         let dry = extra.len() == 3 && extra[2] == "--dry-run";
         let (directory, profile) = match &extra[..extra.len() - usize::from(dry)] {
             [dir] => (dir, "app"),
@@ -516,6 +529,19 @@ fn command(
             "A web program does not take --jobs now",
         ));
     }
+    #[cfg(feature = "host")]
+    let compiled = std::rc::Rc::new(compiled);
+    // A program with a window needs the window program, and no flag for it.
+    #[cfg(feature = "host")]
+    let with_program;
+    #[cfg(feature = "host")]
+    let extra = if action == "run" && compiled.program.owns() {
+        programs::explain(&compiled);
+        with_program = programs::with_program(&compiled, extra)?;
+        &with_program[..]
+    } else {
+        extra
+    };
     #[cfg(feature = "host")]
     let extra = if action == "run"
         && extra != ["--gc-stats"]
@@ -835,14 +861,8 @@ fn build_session(
 }
 
 #[cfg(feature = "fast-build")]
-fn fast_build(
-    modules: &[modules::Module],
-    target: &Path,
-    musl: bool,
-    runtime: &mut backend::Fast,
-    all: &dyn Fn(Value) -> Value,
-) -> Result<bool> {
-    let source = if host_call(&modules[0]) {
+fn image(modules: &[modules::Module], all: &dyn Fn(Value) -> Value) -> Result<image::Image> {
+    Ok(if host_call(&modules[0]) {
         let copy = frontend::parse(&modules[0].source)?.lower()?;
         image::Image {
             kind: image::Kind::Copy,
@@ -860,7 +880,18 @@ fn fast_build(
         #[cfg(feature = "host")]
         program.arm_reads();
         image::emit(&program)?
-    };
+    })
+}
+
+#[cfg(feature = "fast-build")]
+fn fast_build(
+    modules: &[modules::Module],
+    target: &Path,
+    musl: bool,
+    runtime: &mut backend::Fast,
+    all: &dyn Fn(Value) -> Value,
+) -> Result<bool> {
+    let source = image(modules, all)?;
     runtime
         .link(&source, target, musl)
         .map_err(|message| diagnostic("KS_BUILD", &message))
@@ -1178,6 +1209,10 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         environment(&mut args)?
     };
     #[cfg(feature = "host")]
+    if environment == "prod" && !implicit {
+        programs::offline();
+    }
+    #[cfg(feature = "host")]
     if let [name, rest @ ..] = args.as_slice()
         && matches!(name.as_str(), "make" | "agents")
         && !(name == "make"
@@ -1201,6 +1236,11 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     {
         #[cfg(feature = "host")]
         modules::environment::mode(modules::environment::Mode::Build);
+        #[cfg(all(feature = "host", feature = "fast-build"))]
+        if options.iter().any(|option| option == "--app") {
+            app_build::run(file, options, environment != "prod", human)?;
+            return Ok(ExitCode::SUCCESS);
+        }
         let locked = options.last().is_some_and(|s| s == "--locked");
         let (flags, musl) = build_target(&options[..options.len() - usize::from(locked)]);
         // Only the final executable of a one-shot native build.

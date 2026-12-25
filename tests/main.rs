@@ -116,6 +116,7 @@ mod native_types;
 mod native_unreachable;
 mod nullability;
 mod optional_fields;
+mod own_program;
 mod package_authority;
 mod package_refusals;
 mod packages;

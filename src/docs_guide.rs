@@ -311,6 +311,10 @@ pub(crate) const SETTINGS: &[(&str, &str)] = &[
         "Commands the package provides to `kscript run`.",
     ),
     ("kscript", "The compiler range the package needs."),
+    (
+        "app",
+        "The name, version, id, icon, files and rights of a packaged desktop app.",
+    ),
 ];
 
 fn commands() -> Vec<Value> {

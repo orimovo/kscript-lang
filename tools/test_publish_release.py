@@ -180,6 +180,7 @@ class PublishReleaseTests(unittest.TestCase):
                             archive.writestr("kscript-ide.vsix", "extension")
                     ext = ".exe" if os_name == "windows" else ""
                     (self.root / f"dist/kscript-setup-{suffix}{ext}").write_text("setup")
+                (self.root / f"dist/kscript-runtime-{os_name}-{arch}").write_text("runtime")
 
     def git(self, *args):
         return subprocess.check_output(["git", "-c", "user.name=test", "-c", "user.email=t@example.org",
@@ -265,6 +266,18 @@ class PublishReleaseTests(unittest.TestCase):
     def test_publishes_the_editor_extension_with_its_checksum(self):
         self.assertIn("kscript-ide.vsix", self.publish().split("release create")[1].split("\n")[0])
         self.assertIn("  kscript-ide.vsix\n", (self.root / "dist/SHA256SUMS").read_text())
+
+    def test_publishes_the_runtime_of_every_system_with_its_checksum(self):
+        release = self.publish().split("release create")[1].split("\n")[0]
+        sums = (self.root / "dist/SHA256SUMS").read_text()
+        for system in ("linux", "macos", "windows"):
+            for arch in ("x64", "arm64"):
+                self.assertIn(f"kscript-runtime-{system}-{arch}", release)
+                self.assertIn(f"  kscript-runtime-{system}-{arch}\n", sums)
+
+    def test_rejects_a_release_without_a_runtime(self):
+        (self.root / "dist/kscript-runtime-windows-arm64").rename(self.root / "dist/other")
+        self.assertNotIn("refs/tags", self.publish("extension"))
 
     def test_rejects_archives_with_different_extensions(self):
         with zipfile.ZipFile(self.root / "dist/kscript-macos-arm64-dev.zip", "w") as archive:

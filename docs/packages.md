@@ -139,15 +139,11 @@ A `kscript/` package never takes that list. What it may do through a reviewed ad
 | `"listen": true` | Take requests and answer them |
 | `"write": true` | [Keep files](security.md#files-from-outside) that a visitor or another server sent, below `--write` |
 | `"edit": true` | The same over a file that is there, below `--edit` |
+| `"handlers": true` | Call functions of the application [with the rights of the application](security.md#a-librarys-own-program). `kscript/desktop` may without it |
 
 The same list delegates the [clock and named environment variables](security.md#clock-and-environment), as in `"host":["clock","env:API_KEY"]`. Adding a name needs `kscript lock` again. Put the value in `.env`, or allow the one of your shell with `--read-env API_KEY`.
 
-Import it in `main.kscript`.
-
-```kscript fragment
-import "acme/config" as config
-echo config.greeting()
-```
+In `main.kscript`, write `import "acme/config" as config` and then `echo config.greeting()`.
 
 Place a UTF-8 `welcome.txt` inside a private directory named `messages`. Review the dependency source before generating the lock.
 
@@ -158,6 +154,10 @@ kscript run main.kscript --read messages --locked
 ```
 
 Removing the runtime grant produces `KS_GRANT`. Editing the library invalidates the lock. The adapter could read **any permitted file** under the granted root, so keep unrelated files elsewhere. See [operation scope](security.md#third-party-host-operations) and [the regression suite](../tests/package_authority.rs).
+
+## Settings of a desktop app
+
+`app` in the `kscript.json` of an application holds the name, version, id, icon, files and rights of a [packaged app](desktop.md#make-an-app-to-open-with-a-double-click). A library cannot have it. The command checks only that it is an object: the window program knows its settings and says which one is wrong.
 
 ## Choose libraries by label
 
