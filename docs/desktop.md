@@ -137,6 +137,8 @@ The other computer needs no KScript. The window program and the script are insid
 | A hidden file or folder in a listed folder, such as `.git` or `.npmrc` | Leaves it out, says how many and names up to ten. `.DS_Store` is not named |
 | A hidden name in the list | Stops. Writing its name does not put it in |
 | A link, or a file with a second name (hard link) | Stops |
+| A name spelt in another case, or one that ends in a dot or a space | Stops |
+| A file that changes during the build | Stops. Build again |
 
 ⚠️ An app that needs a hidden file stops getting it: give the file a name without a dot in front. ⚠️ A secret under another name, such as `keys.json`, goes in when it is listed or in a listed folder.
 

@@ -20,4 +20,6 @@ Seen with a test that was not kept, for `linux-x64` on macOS. Closed the same da
 
 ⚠️ Behaviour change: an app that listed a hidden name, or needed a hidden file of a listed folder, no longer gets it.
 
-Still different: `build.files` also refuses a name spelt in another case, and names that end in a dot or a space. It holds 16 MB and prints each file that goes in.
+`app.files` also reaches and checks each file as `build.files` does since lang 378, and takes a name only as spelt on the disk.
+
+Still different: `build.files` holds 16 MB, 4,096 files and folders and 32 deep, and prints each file that goes in.
