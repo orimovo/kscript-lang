@@ -185,7 +185,7 @@ impl Listing {
                     match inside {
                         // Another one has the name since the look.
                         Err(MISSING | MOVED) => {}
-                        // A folder whose names this user may not look up.
+                        // A folder whose names this user may not see or look up.
                         Err(DENIED) => self.skipped += 1,
                         done => done?,
                     }
@@ -201,8 +201,10 @@ impl Listing {
 
 /// The code for a folder that is read: it can be gone since it was found.
 fn gone(error: io::Error) -> &'static str {
+    let refused = cfg!(unix) && error.kind() == io::ErrorKind::PermissionDenied;
     match since(error) {
         MOVED => MISSING,
+        _ if refused => DENIED,
         _ => IO,
     }
 }
@@ -437,7 +439,11 @@ fn remove(path: &Path) -> io::Result<()> {
     let own = path.with_file_name(temporary());
     fs::rename(path, &own)?;
     fs::remove_file(&own).inspect_err(|_| {
-        let _ = place(&own, path);
+        // A folder that took the file's place since the look.
+        let _ = match own.is_dir() {
+            true => fs::rename(&own, path),
+            false => place(&own, path),
+        };
     })
 }
 

@@ -363,6 +363,129 @@ fn a_second_name_that_moves_is_not_one_of_the_host() {
     assert!(settled(|| look(&file)).unwrap().regular());
 }
 
+/// A file outside gets a second name here after the check, and that name is gone
+/// or is one of the host as soon as the file is open. The open file alone does
+/// not tell that it was found under another name.
+#[cfg(unix)]
+#[test]
+fn a_second_name_that_goes_once_the_file_is_open_is_noticed() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = Temp::new(&[]);
+    let outside = dir.0.join("outside");
+    fs::create_dir(dir.0.join("in")).unwrap();
+    dir.grant(&["--read", "--write", "--edit"], "in");
+    let moments: [fn(&Path); 2] = [
+        |path| fs::remove_file(path).unwrap(),
+        |path| {
+            let number = fs::metadata(path).unwrap().ino();
+            let _ = fs::rename(path, path.with_file_name(format!(".kscript-{number}.tmp")));
+            // The time of that change is over when the host goes on.
+            std::thread::sleep(Duration::from_millis(100));
+        },
+    ];
+    for moment in moments {
+        for (name, args) in reaching("name") {
+            let _ = fs::remove_dir_all(dir.0.join("in"));
+            fs::create_dir(dir.0.join("in")).unwrap();
+            fs::write(&outside, "outside").unwrap();
+            fs::write(dir.0.join("in/name"), "inside").unwrap();
+            crate::system::CHECKED.set(|path| {
+                if path.ends_with("name") {
+                    let put = path.with_file_name("put");
+                    fs::hard_link(path.with_file_name("../outside"), &put).unwrap();
+                    fs::rename(put, path).unwrap();
+                    crate::system::CHECKED.set(|_| {});
+                }
+            });
+            crate::system::OPENED.set(moment);
+            let result = run(name, &args);
+            crate::system::CHECKED.set(|_| {});
+            crate::system::OPENED.set(|_| {});
+            match name {
+                "hostRead" | "hostReadBytes" | "hostReadLines" | "hostCopy" => {
+                    assert_eq!(result, Err(MISSING.into()), "{name}");
+                }
+                "hostReadOrNull" => assert_eq!(result, Ok(Val::Null)),
+                _ => {}
+            }
+            assert_eq!(fs::read(&outside).unwrap(), b"outside", "{name}");
+            let copied = fs::read(dir.0.join("in/new")).unwrap_or_default();
+            // A move gives the second name another name, and reads nothing.
+            assert!(name == "hostMove" || copied.is_empty(), "{name}");
+        }
+    }
+}
+
+/// The host stood still after its look, and the time of the last change is over
+/// when it asks for the name of its own. By then the first one is gone.
+#[cfg(unix)]
+#[test]
+fn a_look_that_took_long_does_not_count_a_name_that_moved() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = Temp::new(&["--read"]);
+    let outside = dir.0.join("outside");
+    fs::write(&outside, "outside").unwrap();
+    let number = fs::metadata(&outside).unwrap().ino();
+    let own = dir.0.join(format!(".kscript-{number}.tmp"));
+    fs::hard_link(&outside, &own).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    // As found under a name that had the same time.
+    let seen = fs::symlink_metadata(&own).unwrap();
+    crate::system::SEEN.set(vec![seen]);
+    assert_eq!(look(&dir.0.join("name")).map(drop), Err(MOVED));
+}
+
+/// A folder takes the place of a file that is being deleted. It keeps its name.
+#[test]
+fn a_folder_that_takes_the_place_of_a_deleted_file_keeps_its_name() {
+    let dir = Temp::new(&["--edit"]);
+    fs::write(dir.0.join("name"), "text").unwrap();
+    fs::create_dir(dir.0.join("next")).unwrap();
+    fs::write(dir.0.join("next/file"), "text").unwrap();
+    crate::system::CHECKED.set(|path| {
+        // Windows looks once more when it has its turn.
+        let turn = fs::read_dir(path.parent().unwrap()).unwrap().any(|name| {
+            let name = name.unwrap().file_name();
+            name.to_string_lossy().starts_with(".kscript-turn-")
+        });
+        if path.with_file_name("next").exists() && (turn || !cfg!(windows)) {
+            fs::remove_file(path).unwrap();
+            fs::rename(path.with_file_name("next"), path).unwrap();
+        }
+    });
+    let result = run("hostDelete", &[text("name"), Val::Bool(false)]);
+    crate::system::CHECKED.set(|_| {});
+    assert_eq!(result, Err("KS_NOT_EMPTY".into()));
+    assert_eq!(dir.names(), ["name"]);
+    assert_eq!(fs::read(dir.0.join("name/file")).unwrap(), b"text");
+}
+
+/// Disks that do not tell capitals apart take some other characters for the same
+/// letters too, and an old one of macOS leaves some out.
+#[test]
+fn no_other_spelling_reaches_a_file_of_the_host() {
+    let dir = Temp::new(&["--read", "--write", "--edit"]);
+    for own in [".kscript-app", ".kscript-1.tmp"] {
+        fs::write(dir.0.join(own), "own").unwrap();
+        for name in [
+            own.to_uppercase(),
+            own.replace('k', "\u{212a}"),
+            own.replace('s', "\u{17f}"),
+            own.replace('-', "\u{200c}-"),
+            format!("\u{feff}{own}"),
+        ] {
+            for (call, args) in reaching(&name) {
+                assert_eq!(run(call, &args), Err(DENIED.into()), "{call} {name:?}");
+            }
+            assert_eq!(
+                run("hostWrite", &[text(&name), text("x")]),
+                Err(DENIED.into())
+            );
+        }
+    }
+    assert_eq!(dir.names(), [".kscript-1.tmp", ".kscript-app"]);
+}
+
 /// A program that was killed left the host's own name for a file. It goes with
 /// the first change, and does not keep the contents after the file is gone.
 #[cfg(unix)]
@@ -941,7 +1064,7 @@ fn a_replacement_keeps_permissions_and_leaves_nothing_behind() {
     assert_eq!(fs::read(dir.0.join("tool")).unwrap(), b"new");
 }
 
-/// A folder without the right to look up what is in it is listed, and counted as
+/// A folder without the right to see or look up what is in it is listed, and counted as
 /// one that no call can use.
 #[cfg(unix)]
 #[test]
@@ -954,15 +1077,19 @@ fn a_folder_that_may_not_be_entered_does_not_stop_a_listing() {
     let set = |mode| {
         fs::set_permissions(dir.0.join("closed"), fs::Permissions::from_mode(mode)).unwrap();
     };
-    set(0o600);
-    let refused = fs::metadata(dir.0.join("closed/file")).is_err();
-    let found = run("hostList", &[text(""), Val::Bool(true)]);
-    set(0o700);
-    // The system administrator may enter all of them.
-    if refused {
-        let found = found.unwrap();
-        assert_eq!(listed(&found), ["closed", "open"]);
-        assert_eq!(field(&found, "skipped"), Val::Int(1));
+    // Without the right to look up a name, to see the names, or both.
+    for mode in [0o600, 0o300, 0o000] {
+        set(mode);
+        let closed = dir.0.join("closed");
+        let refused = fs::read_dir(&closed).is_err() || closed.join("file").metadata().is_err();
+        let found = run("hostList", &[text(""), Val::Bool(true)]);
+        set(0o700);
+        // The system administrator may enter all of them.
+        if refused {
+            let found = found.unwrap_or_else(|code| panic!("{mode:o}: {code}"));
+            assert_eq!(listed(&found), ["closed", "open"]);
+            assert_eq!(field(&found, "skipped"), Val::Int(1));
+        }
     }
 }
 

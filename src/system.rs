@@ -1582,7 +1582,8 @@ fn busy(error: &io::Error) -> bool {
 }
 
 /// Opens what has the name now, never a link. When it is no file any more it is
-/// `MOVED`, and `settled` looks at the new one.
+/// `MOVED`, and `settled` looks at the new one. So it is when the open file does
+/// not have this name now: it could be one from outside, whose name here is gone.
 pub(crate) fn open(
     path: &Path,
     options: &fs::OpenOptions,
@@ -1601,12 +1602,21 @@ pub(crate) fn open(
         BUSY if checked.permissions().readonly() => "KS_IO",
         code => code,
     })?;
+    #[cfg(test)]
+    OPENED.get()(path);
     let meta = file.metadata().map_err(|_| "KS_IO")?;
     #[cfg(windows)]
     if linked(&meta) || held(path, &meta) {
         return Err(MOVED);
     }
-    let found = Found::at(path, meta)?;
+    #[cfg(unix)]
+    let alone = {
+        let now = path.symlink_metadata().map_err(since)?;
+        same(&now, &meta) && Found::at(path, now)?.alone
+    };
+    #[cfg(not(unix))]
+    let alone = true;
+    let found = Found { meta, alone };
     found.regular().then_some((file, found)).ok_or(MOVED)
 }
 
@@ -1632,7 +1642,9 @@ impl Found {
     /// Without a name it was replaced or deleted during the look. With two,
     /// the other can be the one of the host in the same folder: see `place`.
     /// Whoever renames a file changes its time, so two names that are found with
-    /// one time that is over were there together, and none is anywhere else.
+    /// one time were there together, and none is anywhere else. Only when that
+    /// time is over: both are looked at after `fresh`. `meta` is what has the
+    /// name, not what is open: a name can go without a trace in what is left.
     #[cfg(unix)]
     fn at(path: &Path, meta: fs::Metadata) -> Checked<Self> {
         use std::os::unix::fs::MetadataExt;
@@ -1646,8 +1658,8 @@ impl Found {
             0 => return Err(MOVED),
             1 => true,
             2 if fresh(&meta) => return Err(MOVED),
-            2 if still(&path.with_file_name(numbered(&meta))) => true,
             2 if !still(path) => return Err(MOVED),
+            2 => still(&path.with_file_name(numbered(&meta))),
             _ => false,
         };
         Ok(Self { meta, alone })
@@ -1717,6 +1729,8 @@ pub(crate) fn look(path: &Path) -> Checked<Found> {
 thread_local! {
     /// What a test does to a path between its check and its use.
     pub(crate) static CHECKED: std::cell::Cell<fn(&Path)> = const { std::cell::Cell::new(|_| {}) };
+    /// What a test does to a path that was just opened, before the look at the file.
+    pub(crate) static OPENED: std::cell::Cell<fn(&Path)> = const { std::cell::Cell::new(|_| {}) };
     /// What a test does to a folder that is just being opened.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(crate) static ENTERED: std::cell::Cell<fn(&Path)> = const { std::cell::Cell::new(|_| {}) };
@@ -2054,12 +2068,17 @@ fn held(path: &Path, meta: &fs::Metadata) -> bool {
 pub(crate) const MARKER: &str = ".kscript-app";
 
 /// The name of a file that the host has not finished, or its marker. No program
-/// reaches one, whatever disk tells capitals apart.
+/// reaches one, whatever disk tells capitals apart. For APFS two more characters
+/// are a K and an S, and HFS+ passes over some that nobody sees.
 pub(crate) fn unfinished(part: &str) -> bool {
-    let is =
-        |found: Option<&str>, name| found.is_some_and(|found| found.eq_ignore_ascii_case(name));
-    is(part.get(..9), ".kscript-") && is(part.get(part.len().saturating_sub(4)..), ".tmp")
-        || is(Some(part), MARKER)
+    let unseen = |c: &char| matches!(c, '\u{200c}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{206a}'..='\u{206f}' | '\u{feff}');
+    let plain = |c| match c {
+        '\u{212a}' => 'k',
+        '\u{17f}' => 's',
+        _ => c.to_ascii_lowercase(),
+    };
+    let part: String = part.chars().filter(|c| !unseen(c)).map(plain).collect();
+    part.starts_with(".kscript-") && part.ends_with(".tmp") || part == MARKER
 }
 
 /// Use one relative path grammar across platforms. Exclude Windows drive
