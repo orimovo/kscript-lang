@@ -576,7 +576,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             runtime_source(include_str!("system.rs"))
         )
         .unwrap();
-        setup = r#"if let Err(code) = system::configure(&options) { eprintln!("{code}"); std::process::exit(3); }"#;
+        setup = r#"if let Err(code) = system::configure(&options) { runtime::refuse(3, format_args!("{code}")) }"#;
     }
     if setup.is_empty() {
         writeln!(source, "mod cycle {{\n{cycle}\n}}").unwrap();
