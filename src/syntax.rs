@@ -5946,6 +5946,22 @@ mod tests {
     }
 
     #[test]
+    fn a_result_with_a_fallback_formats_and_keeps_its_meaning() {
+        let source =
+            "fn read<T>( text: string,  or: T ) : T   catch  or{ return text->parseJson() }";
+        let formatted = format(source).unwrap();
+        assert_eq!(format(&formatted).unwrap(), formatted);
+        assert!(formatted.starts_with("fn read<T>(text: string, or: T): T catch or {"));
+        for text in [source, &formatted] {
+            let S::Fn(f) = &parse(text).unwrap()[0].kind else {
+                panic!()
+            };
+            let fallback = f.generic.as_ref().and_then(|g| g.fallback.as_deref());
+            assert_eq!(fallback, Some("or"), "{text}");
+        }
+    }
+
+    #[test]
     fn relation_options_format_to_a_stable_layout() {
         let source = "orm Post {\n    a: string(unique),\n    b: orm.HasMany<Post>(by: .author),\n    c: orm.ManyToMany<Tag>(through: Link, by: .post)\n}";
         let loose = source

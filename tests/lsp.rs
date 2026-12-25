@@ -1118,6 +1118,21 @@ mod protocol {
     }
 
     #[test]
+    fn a_result_with_a_fallback_shows_it_on_hover() {
+        let Some(mut c) = Client::editor() else {
+            return;
+        };
+        let uri = "untitled:fallback";
+        let text = "fn read<T>(text: string, fallback: T): T catch fallback => text->parseJson()\nlet count: int? = read('5', null)\necho count ?? 0";
+        assert_eq!(c.open(uri, text), json!([]));
+        assert_eq!(
+            c.request("textDocument/hover", point(uri, 1, 19))["contents"]["value"],
+            "fn read<T>(text: string, fallback: T): T catch fallback"
+        );
+        c.finish();
+    }
+
+    #[test]
     fn block_declared_types_hover_and_navigate_to_the_block() {
         let Some(mut c) = Client::editor() else {
             return;

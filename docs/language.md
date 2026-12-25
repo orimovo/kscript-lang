@@ -1188,7 +1188,16 @@ echo read('{"items": "x"}', empty).items.length
 echo read("5", 0) + 1
 ```
 
-This prints `2`, `0` and `6`. Without `catch fallback` the second line ends the program with `KS_TYPE`. The result is one type variable without a bound, and the parameter has no default. A type that data cannot become is `KS_TYPE` at the call. Tests: `a_result_that_does_not_fit` in `tests/generics.rs`.
+This prints `2`, `0` and `6`. Without `catch fallback` the second line ends the program with `KS_TYPE`. The result is one type variable without a bound, and the parameter has no default. A type that data cannot become is `KS_TYPE` at the call.
+
+A declared type decides what is read: `let count: int? = read("[1]", null)` is `null`, and `let ids: list<int> = read('["x"]', [])` is `[]`. The argument must fit that type. Null without a declared type is `KS_TYPE`, because it does not say what to read.
+
+| | `T catch fallback` after the parameters | `catch Name` after a call |
+| --- | --- | --- |
+| Acts on | A result that does not fit the caller's type | An error of that name |
+| An error thrown in the body | Reaches the caller | Is handled |
+
+Tests: `a_result_that_does_not_fit_is_the_fallback`, `a_declared_result_is_what_a_fallback_reads` and `an_error_in_the_body_is_not_a_fallback` in `tests/generics.rs`.
 
 ### Generic records
 
