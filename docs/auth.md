@@ -127,7 +127,8 @@ routes {
 | Any other method, with `Origin` of the site and the proof of a page in the field `csrf` or the header `X-CSRF-Token` | The handler runs |
 | Without that proof, with two different ones, to another host, or with a bearer token beside it | 401. The handler does not run |
 | A link on another site, such as web mail, that a signed-in person opens as a whole page: `GET`, and the browser says that it is a navigation | The handler runs |
-| Any other request that another site started: a script, an image, a frame, a prefetch, `HEAD`, a form | 401 |
+| Any other request that another site started: a script, an image, a frame, a prefetch, `HEAD` | 401 |
+| A `POST`, `PUT`, `PATCH` or `DELETE` that another site started | 403, before the guards of `kscript/routes` |
 
 ⚠️ A `GET` handler must change nothing, because another site can send a signed-in person to it. Put sign-out, delete and confirm in a `POST`. [What counts behind such a link](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-auth/README.md#a-link-on-another-site), unreleased, `kscript/auth` 0.1.0-rc.21.
 
