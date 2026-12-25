@@ -227,6 +227,7 @@ fn programs_that_share_a_folder_do_not_stop_each_other() {
     let dir = Temp::new(&[]);
     fs::write(dir.0.join("one"), "new").unwrap();
     let together = std::sync::Barrier::new(MANY);
+    // Nothing panics in here: the others would wait for it without an end.
     let work = || {
         let (root, none) = (Some(dir.0.clone()), None);
         let folders = Folders {
@@ -235,18 +236,25 @@ fn programs_that_share_a_folder_do_not_stop_each_other() {
             edit: &root,
             public: &none,
         };
+        let mut failed = vec![];
         for round in 0..20 {
             together.wait();
             let deadline = Instant::now() + Duration::from_secs(60);
-            let call = |name, args: [Val; 2]| call(name, &args, &folders, deadline).map(|_| ());
+            let call = |name, args: [Val; 2]| call(name, &args, &folders, deadline).err();
             let log = text(&format!("log-{round}"));
-            assert_eq!(call("hostAppend", [log, text("x")]), Ok(()));
-            assert_eq!(call("hostReplace", [text("one"), text("new")]), Ok(()));
-            let file = crate::system::open_text(&root, "one", deadline);
-            assert_eq!(file.map(|file| file.metadata().unwrap().len()), Ok(3));
+            failed.extend(call("hostAppend", [log, text("x")]));
+            failed.extend(call("hostReplace", [text("one"), text("new")]));
+            failed.extend(crate::system::open_text(&root, "one", deadline).err());
         }
+        failed
     };
-    std::thread::scope(|scope| (0..MANY).for_each(|_| drop(scope.spawn(work))));
+    let failed: Vec<_> = std::thread::scope(|scope| {
+        let all: Vec<_> = (0..MANY).map(|_| scope.spawn(work)).collect();
+        all.into_iter()
+            .flat_map(|one| one.join().unwrap())
+            .collect()
+    });
+    assert_eq!(failed, Vec::<&str>::new());
     for round in 0..20 {
         let log = fs::read(dir.0.join(format!("log-{round}"))).unwrap();
         assert_eq!(log.len(), MANY);

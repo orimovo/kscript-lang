@@ -858,4 +858,4 @@ Not run: Windows, Linux, a real VS Code window, the library tests with this bran
 | A `for` calls the `part()` of the file that declares the struct with the checks of a written call | `part_method`, `each_part` in `src/compiler/iteration.rs` |
 | Only the result of a `fn` with a written type can be caught. Any other check stays fatal | `typed` of `Lambda`, `late` of `Handler` in `src/compiler/scoped.rs` |
 
-Reviewed on 25 December by somebody who built none of it: [what was attacked and repaired](progress/2026-12-25-script-files-review.md). ⚠️ Not `--app-data`: it came later and has no review yet. Open: `askAs` cannot ask again when `toInt()` meets a number that is too large, until such a failure has a name on `feat/scripts`.
+Reviewed on 25 December by somebody who built none of it: [what was attacked and repaired](progress/2026-12-25-script-files-review.md). `--app-data` had [a reading of its own](progress/2026-12-25-app-folders-review.md) on the same day. Open: `askAs` cannot ask again when `toInt()` meets a number that is too large, until such a failure has a name on `feat/scripts`.
