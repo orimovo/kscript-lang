@@ -52,6 +52,7 @@ fn refused(reason: &str, path: &str) -> Value {
         "missing" => "is not there, spelt exactly like this",
         "link" => "is a link, has a second name or cannot be looked at",
         "special" => "is neither a file nor a folder",
+        "file" => "is not a file",
         "many" => "goes past 256 names in the list, 4096 files and folders, or 32 deep",
         "changed" => "changed during the build: build again",
         "size" => "goes past 16 MB, the most a built program holds",
@@ -417,7 +418,7 @@ mod carried {
         let done = reached(root, &[given.to_owned()]).and_then(|found| {
             // A folder is walked, and its files have longer names.
             let file = found.files.contains_key(given);
-            file.then_some(()).ok_or_else(|| refused("special", given))
+            file.then_some(()).ok_or_else(|| refused("file", given))
         });
         done.map_err(|refused| {
             let why = refused["message"].as_str().unwrap_or_default();

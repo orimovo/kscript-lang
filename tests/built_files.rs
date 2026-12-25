@@ -142,7 +142,7 @@ mod carried {
             ("prod.envbak", "env"),
             ("Service.json", "missing"),
             ("none.json", "missing"),
-            ("in", "special"),
+            ("in", "file"),
             ("twice.json", "link"),
             ("../project/service.json", "path"),
         ] {
