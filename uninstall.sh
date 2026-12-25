@@ -59,7 +59,7 @@ uninstall_kscript() (
     if [ "$root" -ef / ] || [ "$root" -ef "${HOME:-/}" ]; then fail "Unsafe root $root"; fi
     bin=$root/bin
     lock=$root/.kscript-setup
-    mkdir "$lock" || fail "Cannot acquire setup lock $lock"
+    mkdir "$lock" || fail "Cannot acquire setup lock $lock. After an interrupted setup it can hold your own files: look inside and move them out before you delete it."
     temp=
     trap 'if [ -n "$temp" ]; then rm -f "$temp"; fi; rmdir "$lock"' EXIT
     trap 'exit 1' HUP INT TERM
@@ -130,5 +130,9 @@ uninstall_kscript() (
     rm "$marker"
     rmdir "$bin" 2>/dev/null || :
     printf 'Removed KScript %s from %s. Open a new terminal to refresh PATH.\n' "$version" "$bin"
+    if [ -d "$bin" ]; then
+        printf 'Left in %s, not installed by KScript. Move these out before you install here again:\n' "$bin"
+        ls -Aq "$bin"
+    fi
 )
 uninstall_kscript "$@"
