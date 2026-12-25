@@ -1,0 +1,21 @@
+import "acme/lib" { receive, socket, reply, head, body }
+
+let event = receive()
+let kind = event["kind"]
+if kind == "message" {
+    let _ = socket({"op": "send", "socket": event["socket"], "text": event["data"]})
+}
+if kind == "http" {
+    let text = head()
+    if text->contains("Upgrade: websocket") {
+        let _ = socket({"op": "upgrade", "maxMessage": 1000000})
+    } else if text->startsWith("POST") {
+        let got = body(900000) ?? ""
+        reply("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {"{got.length}".length}\r\n\r\n{got.length}")
+    } else if text->contains("/page") {
+        let page = 'a'->repeat(900000)
+        reply("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 900000\r\n\r\n{page}")
+    } else {
+        reply("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok")
+    }
+}

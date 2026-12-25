@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 45
     env:
       # NAME=COMMIT each. All of them and Go run in the same job.
-      REFS: ${{ matrix.refs || 'main=7805aa904e8e059afb81c5236d2d7ec61d03bd8d all=d397a102195d8ac2c5eca908f49ea51a2f6614fb plain=dd965d56ddd77021661218fc51bdcf8468d24cae' }}
+      REFS: ${{ matrix.refs || 'main=7805aa904e8e059afb81c5236d2d7ec61d03bd8d all=d397a102195d8ac2c5eca908f49ea51a2f6614fb' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -43,6 +43,10 @@ jobs:
           cp benchmarks/http/* measure.py "$RUNNER_TEMP/work"; cd "$RUNNER_TEMP/work"
           sudo sysctl -w net.netfilter.nf_conntrack_max=1048576 net.netfilter.nf_conntrack_tcp_timeout_time_wait=5 || true
           python3 -B measure.py ${{ matrix.memory }} $REFS
+      - name: Bodies, long replies, WebSockets and slow clients
+        run: |
+          cp -R loads "$RUNNER_TEMP/loads"; cd "$RUNNER_TEMP/work"
+          TRIALS=20 python3 -B "$RUNNER_TEMP/loads/loads.py" $(for e in $REFS; do echo "${e%%=*}/kscript"; done)
       - name: System calls of a request, counted in the kernel
         if: ${{ matrix.on == 'ubuntu-24.04' && matrix.copy == 1 }}
         run: |

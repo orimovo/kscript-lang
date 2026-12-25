@@ -1,0 +1,5 @@
+export fn receive(): map => hostSocket({"op": "next"})
+export fn socket(o: map): map => hostSocket(o)
+export fn reply(text: string): bool => hostSend(text)
+export fn head(): string => hostReceive("\r\n\r\n")
+export fn body(size: int): string? => hostReceiveBytes(size)
