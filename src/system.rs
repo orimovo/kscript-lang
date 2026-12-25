@@ -1363,11 +1363,13 @@ pub(crate) fn open_text(
     name: &str,
     deadline: Instant,
 ) -> Checked<fs::File> {
-    let (path, meta) = existing(root, name, deadline)?;
-    if meta.len() > MAX_BYTES as u64 {
-        return Err(LIMIT);
-    }
-    open(&path, fs::OpenOptions::new().read(true), &meta)
+    settled(|| {
+        let (path, meta) = existing(root, name, deadline)?;
+        if meta.len() > MAX_BYTES as u64 {
+            return Err(LIMIT);
+        }
+        open(&path, fs::OpenOptions::new().read(true), &meta)
+    })
 }
 
 /// When a file last changed, in milliseconds since 1970 as `hostClock` counts.
@@ -1417,12 +1419,15 @@ fn read_part(
 ) -> Checked<Vec<u8>> {
     let from = u64::try_from(from).map_err(|_| LIMIT)?;
     let length = length.map(u64::try_from).transpose().map_err(|_| LIMIT)?;
-    let (path, meta) = existing(root, name, deadline)?;
-    let left = meta.len().saturating_sub(from);
-    if length.unwrap_or(left) > MAX_BYTES as u64 {
-        return Err(LIMIT);
-    }
-    let mut file = open(&path, fs::OpenOptions::new().read(true), &meta)?;
+    let (mut file, left) = settled(|| {
+        let (path, meta) = existing(root, name, deadline)?;
+        let left = meta.len().saturating_sub(from);
+        if length.unwrap_or(left) > MAX_BYTES as u64 {
+            return Err(LIMIT);
+        }
+        let file = open(&path, fs::OpenOptions::new().read(true), &meta)?;
+        Ok((file, left))
+    })?;
     let size = length.map_or(left, |length| length.min(left)) as usize;
     if size == 0 {
         return Ok(Vec::new());
@@ -1447,13 +1452,32 @@ pub(crate) fn fill(mut input: impl Read, size: usize, deadline: Instant) -> Chec
     Ok(bytes)
 }
 
-/// Opens the file that was checked, not one that took its place since.
+/// What was checked is not what has the name now.
+pub(crate) const MOVED: &str = "KS_FILE_CHANGED";
+
+/// Checks and opens again while another program gives the name to another
+/// file, as each replacement in one step does. One that never ends is told.
+pub(crate) fn settled<T>(mut act: impl FnMut() -> Checked<T>) -> Checked<T> {
+    for _ in 0..1000 {
+        match act() {
+            Err(MOVED) => std::thread::yield_now(),
+            done => return done,
+        }
+    }
+    Err(MOVED)
+}
+
+/// Opens the file that was checked, not one that took its place since: then
+/// it is `MOVED`, and `settled` looks at the new one.
 pub(crate) fn open(
     path: &Path,
     options: &fs::OpenOptions,
     checked: &fs::Metadata,
 ) -> Checked<fs::File> {
-    let file = options.open(path).map_err(|_| "KS_IO")?;
+    let file = options.open(path).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => MOVED,
+        _ => "KS_IO",
+    })?;
     let meta = file.metadata().map_err(|_| "KS_IO")?;
     #[cfg(unix)]
     let same = {
@@ -1462,7 +1486,7 @@ pub(crate) fn open(
     };
     #[cfg(not(unix))]
     let same = meta.is_file() == checked.is_file();
-    (same && regular(&meta)).then_some(file).ok_or(DENIED)
+    (same && regular(&meta)).then_some(file).ok_or(MOVED)
 }
 
 /// A file under one name. Another name could be outside the granted folder.

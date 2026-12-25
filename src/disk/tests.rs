@@ -177,6 +177,82 @@ fn a_link_that_takes_the_place_of_a_checked_file_is_not_followed() {
     }
 }
 
+/// Another program replaces the file in one step between the check and the use,
+/// as two that run the same script do. Once is no reason to stop.
+#[test]
+fn a_file_that_is_replaced_at_that_moment_is_looked_at_again() {
+    let dir = Temp::new(&["--read", "--write", "--edit"]);
+    let calls = [
+        "hostRead",
+        "hostReadBytes",
+        "hostReadLines",
+        "hostCopy",
+        "hostReplace",
+        "hostAppend",
+    ];
+    for (name, args) in reaching("name") {
+        if !calls.contains(&name) {
+            continue;
+        }
+        let _ = fs::remove_file(dir.0.join("new"));
+        fs::write(dir.0.join("name"), "old").unwrap();
+        fs::write(dir.0.join("next"), "the newer text").unwrap();
+        crate::system::CHECKED.set(|path| {
+            if path.ends_with("name") {
+                let _ = fs::rename(path.with_file_name("next"), path);
+            }
+        });
+        let result = run(name, &args);
+        crate::system::CHECKED.set(|_| {});
+        let read = |name: &str| fs::read_to_string(dir.0.join(name)).unwrap();
+        match name {
+            "hostRead" => assert_eq!(result, Ok(text("the newer text"))),
+            "hostReadBytes" => assert_eq!(result, Ok(Val::Bytes(b"the newer text"[..].into()))),
+            "hostReadLines" => {
+                let items = field(&result.unwrap(), "items");
+                assert_eq!(items, Val::List(Shared::new(vec![text("the newer text")])));
+            }
+            "hostCopy" => assert_eq!((result.is_ok(), &*read("new")), (true, "the newer text")),
+            "hostReplace" => assert_eq!((result.is_ok(), &*read("name")), (true, "x")),
+            _ => assert_eq!((result.is_ok(), &*read("name")), (true, "the newer textx")),
+        }
+    }
+}
+
+/// Several starts of one script find no file and create it, and read and
+/// replace another. Each does what it does alone.
+#[test]
+fn programs_that_share_a_folder_do_not_stop_each_other() {
+    const MANY: usize = 8;
+    let dir = Temp::new(&[]);
+    fs::write(dir.0.join("one"), "new").unwrap();
+    let together = std::sync::Barrier::new(MANY);
+    let work = || {
+        let (root, none) = (Some(dir.0.clone()), None);
+        let folders = Folders {
+            read: &root,
+            write: &root,
+            edit: &root,
+            public: &none,
+        };
+        for round in 0..20 {
+            together.wait();
+            let deadline = Instant::now() + Duration::from_secs(60);
+            let call = |name, args: [Val; 2]| call(name, &args, &folders, deadline).map(|_| ());
+            let log = text(&format!("log-{round}"));
+            assert_eq!(call("hostAppend", [log, text("x")]), Ok(()));
+            assert_eq!(call("hostReplace", [text("one"), text("new")]), Ok(()));
+            let file = crate::system::open_text(&root, "one", deadline);
+            assert_eq!(file.map(|file| file.metadata().unwrap().len()), Ok(3));
+        }
+    };
+    std::thread::scope(|scope| (0..MANY).for_each(|_| drop(scope.spawn(work))));
+    for round in 0..20 {
+        let log = fs::read(dir.0.join(format!("log-{round}"))).unwrap();
+        assert_eq!(log.len(), MANY);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_folder_with_a_link_in_it_stays_whole() {

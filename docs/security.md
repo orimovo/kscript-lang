@@ -165,6 +165,7 @@ Decided 24 December (user): `--write` never touches a file that is there, and `-
 | Replacing | The text goes to a new file beside the old one, to the disk, and then takes the name in one step. A crash can leave a `.kscript-*.tmp` file behind, never half a file. The new file keeps the permissions, not the owner or extended attributes. A file you may not write is refused |
 | Creating | Also in one step: the name appears when all of the file is there, and never takes the place of another. Reading a name while it is written gives `KS_FILE_MISSING`, not half a file. ⚠️ A disk that gives a file one name only, such as exFAT, shows it empty for a moment |
 | Appending | Not one step: a full disk can keep the first part |
+| Two programs at once | A call that meets a file which another one replaces or creates at that moment looks at it again. A file that never holds still is `KS_FILE_CHANGED` |
 | Moving | Never over something that is there |
 | Deleting | A folder that holds something needs `all`, else `KS_NOT_EMPTY`. All of it is looked at first (at most 100,000 names, 64 folders deep), so a link inside refuses the call before anything is gone |
 | Listing | In byte order of the names, up to 768 KiB and 64 folders deep. Each item counts as its name and 96 bytes, so about 6,000 items fit. `more` is true when it ends early. A folder with more than 100,000 names is `KS_VALUE_LIMIT`. A name can hold control characters. Print one that somebody else chose with `terminal.text` |
@@ -203,11 +204,11 @@ Tests: [host rules](../src/lines/tests.rs).
 | Name | `name` of the root project, else `kscript/` and the file name of the script. The compiler writes it into the program, so no code gives another one and a renamed executable keeps it. Letters, digits, `-`, `_`, `.` and spaces, and no device name of Windows: `KS_APP_NAME` |
 | Who | Files of the application. A package gets `KS_GRANT` when it is locked, also for a folder that it was given, and no manifest can allow it. Only the reviewed library may write the host call |
 | New folder | Mode 0700 on Unix, with an empty file `.kscript-app`. No program can see, change or create that file |
-| A folder that is there | Used with that file in it, or when it is empty. Anything else is `KS_APP_FOLDER`, and stays as it is |
+| A folder that is there | Used with that file in it, or when it is empty. Anything else is `KS_APP_FOLDER`, and stays as it is. So is a folder whose marker got lost: only a person can put it back. It keeps the rights and the owner that it has |
 | Links | Followed up to the folder of the system, such as `~/.config` on another disk. From the first part of the name on a link is `KS_APP_FOLDER` |
 | Names of files | As [above](#changing-files). The folders of `--read`, `--write` and `--edit` take no part in the call |
 | `--public`, `--exec`, `--service` | A public folder that overlaps, or a program inside, is `KS_GRANT` at the call |
-| Another place | `KSCRIPT_APP_DATA`, an absolute folder. Set by who starts the program, never by a script |
+| Another place | `KSCRIPT_APP_DATA`, an absolute folder. Set by who starts the program, never by a script. Choose one that nobody else can write to: in `/tmp` another user can make the folder first |
 | No home folder | `KS_APP_FOLDER` |
 
 ⚠️ The name is not proof of who wrote the program. A project of somebody else that calls itself `acme/notes`, started with `--app-data`, gets the folders of your `acme/notes`. The same holds for two scripts with one file name.

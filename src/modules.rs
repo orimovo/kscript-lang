@@ -555,7 +555,7 @@ const REVIEWED: [Adapter; 18] = [
     // 0.4.0 reads the lines of a file in parts.
     ("kscript/io", "362b510477b2aac8af86d6901f950da7160c54477b5539fddccaf8a214c61506", &[]),
     // 0.5.0 has the folders of the application.
-    ("kscript/io", "694a6f7abce1196773f0098d9c05bd1bbcc5cfee7777fcaf064da25f50714c2d", &[]),
+    ("kscript/io", "b0ec73ecfc7b6646fb5ff895e70b8395a9ef83102a5b06c49f95413fd28a2283", &[]),
     // 0.1.0-rc.1 has no host operation, so it needs no review.
     ("kscript/terminal", "09f40e10a387d7dd463f01cb376605c37e03087900b8c36ce104eded51baf8dd", &[]),
     // 0.1.0-rc.3 asks for a type of the script's own.

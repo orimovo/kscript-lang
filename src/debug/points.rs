@@ -69,7 +69,7 @@ pub(super) struct Points {
     counts: HashMap<Rule, usize>,
     ids: HashMap<Rule, usize>,
     /// The flag that allows each host operation of the program.
-    rights: HashMap<(usize, usize), [&'static str; 2]>,
+    rights: HashMap<(usize, usize), &'static [&'static str]>,
 }
 
 impl Points {
@@ -155,7 +155,11 @@ impl Points {
         Some(Value::Array(result))
     }
 
-    pub fn rights(&mut self, program: &Program, right: fn(&str) -> Option<[&'static str; 2]>) {
+    pub fn rights(
+        &mut self,
+        program: &Program,
+        right: fn(&str) -> Option<&'static [&'static str]>,
+    ) {
         #[cfg(feature = "host")]
         for (id, body) in program.bodies.iter().enumerate() {
             for (pc, op) in body.ops.iter().enumerate() {
@@ -171,7 +175,7 @@ impl Points {
     }
 
     /// The right that the operation which just failed needs.
-    pub fn right(&self, live: &Live<'_>) -> Option<[&'static str; 2]> {
+    pub fn right(&self, live: &Live<'_>) -> Option<&'static [&'static str]> {
         let at = (live.frame.body, live.frame.pc.checked_sub(1)?);
         self.rights.get(&at).copied()
     }

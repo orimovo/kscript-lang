@@ -100,7 +100,8 @@ kscript notes.kscript --app-data
 | Question | Answer |
 | --- | --- |
 | Where is it? | `~/.config/acme/notes` on Linux, `~/Library/Application Support/acme/notes` on macOS, `%APPDATA%\acme\notes` on Windows. `.path` has it |
-| Which name? | `name` in `kscript.json`. A script without a project has `kscript/` and its file name |
+| Which name? | `name` in `kscript.json`. Without one there it is `kscript/` and the file name of the script |
+| Another kind, such as `io.app("temp")`? | An error when you build |
 | What does the flag allow? | These five folders and [nothing else](security.md#folders-of-an-application) |
 | In a test? | `kscript test --app-data` gives each test file empty ones |
 

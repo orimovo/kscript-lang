@@ -6,8 +6,8 @@
 use crate::{
     gc::Shared,
     system::{
-        Checked, Folders, changed, check, contents, metadata, open, plain, regular, resolve, send,
-        temporary, unfinished,
+        Checked, Folders, MOVED, changed, check, contents, existing, metadata, open, plain,
+        regular, resolve, send, settled, temporary, unfinished,
     },
     values::{MAX_BYTES, MAX_ITEMS, Val},
 };
@@ -211,16 +211,15 @@ fn new(private: bool) -> fs::OpenOptions {
 
 /// Copies one file of any content to a name that is free.
 fn copy(read: &Root, from: &str, write: &Root, to: &str, deadline: Instant) -> Checked<Val> {
-    let source = resolve(read, from, deadline)?;
-    let meta = metadata(&source)?;
-    if !regular(&meta) {
-        return Err(DENIED);
-    }
-    let path = resolve(write, to, deadline)?;
-    if meta.len() > COPY {
-        return Err(LIMIT);
-    }
-    let mut input = open(&source, fs::OpenOptions::new().read(true), &meta)?;
+    let (path, meta, mut input) = settled(|| {
+        let (source, meta) = existing(read, from, deadline)?;
+        let path = resolve(write, to, deadline)?;
+        if meta.len() > COPY {
+            return Err(LIMIT);
+        }
+        let input = open(&source, fs::OpenOptions::new().read(true), &meta)?;
+        Ok((path, meta, input))
+    })?;
     let output = new(true).open(&path).map_err(exists)?;
     let mut fill = || {
         let mut chunk = vec![0; 64 * 1024];
@@ -284,12 +283,15 @@ pub(crate) fn replace_by(
     deadline: Instant,
     write: impl FnOnce(&fs::File) -> Checked<()>,
 ) -> Checked<Val> {
-    let path = resolve(root, name, deadline)?;
-    let old = current(&path)?;
-    // A new name would get round a file this user may not write.
-    if let Some(old) = &old {
-        open(&path, fs::OpenOptions::new().write(true), old)?;
-    }
+    let (path, old) = settled(|| {
+        let path = resolve(root, name, deadline)?;
+        let old = current(&path)?;
+        // A new name would get round a file this user may not write.
+        if let Some(old) = &old {
+            open(&path, fs::OpenOptions::new().write(true), old)?;
+        }
+        Ok((path, old))
+    })?;
     let beside = path.with_file_name(temporary());
     let file = new(old.is_some()).open(&beside).map_err(|_| IO)?;
     let fill = || {
@@ -308,11 +310,17 @@ pub(crate) fn replace_by(
 /// Adds to the end of a file, or creates it. Not one step: a full disk can
 /// keep the first part.
 fn append(root: &Root, name: &str, data: &[u8], deadline: Instant) -> Checked<Val> {
-    let path = resolve(root, name, deadline)?;
-    let file = match current(&path)? {
-        Some(old) => open(&path, fs::OpenOptions::new().append(true), &old)?,
-        None => new(false).open(&path).map_err(exists)?,
-    };
+    let file = settled(|| {
+        let path = resolve(root, name, deadline)?;
+        match current(&path)? {
+            Some(old) => open(&path, fs::OpenOptions::new().append(true), &old),
+            // Another program can be the one that creates it.
+            None => new(false).open(&path).map_err(|e| match exists(e) {
+                EXISTS => MOVED,
+                code => code,
+            }),
+        }
+    })?;
     send(file, data, deadline)?;
     Ok(Val::Bool(true))
 }

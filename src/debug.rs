@@ -320,22 +320,24 @@ pub(crate) fn rights(flags: &[String]) -> Result<(), String> {
     }
 }
 
-/// The flag that allows a host operation, with a value to start from.
-fn right(operation: &str) -> Option<[&'static str; 2]> {
+/// The flag that allows a host operation, with a value to start from when it
+/// takes one.
+fn right(operation: &str) -> Option<&'static [&'static str]> {
     Some(match operation {
         "hostRead" | "hostReadBytes" | "hostReadLines" | "hostStat" | "hostList" => {
-            ["--read", "data"]
+            &["--read", "data"]
         }
-        "hostWrite" | "hostCreateFolder" | "hostCopy" => ["--write", "data"],
-        "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => ["--edit", "data"],
-        "hostEnv" => ["--read-env", "NAME"],
-        "hostExchange" | "hostRedisRead" => ["--connect", "127.0.0.1:5432"],
-        "hostService" | "hostServiceRead" => ["--service", "/path/to/program"],
-        "hostProcess" => ["--exec", "/path/to/program"],
+        "hostWrite" | "hostCreateFolder" | "hostCopy" => &["--write", "data"],
+        "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => &["--edit", "data"],
+        "hostEnv" => &["--read-env", "NAME"],
+        "hostExchange" | "hostRedisRead" => &["--connect", "127.0.0.1:5432"],
+        "hostService" | "hostServiceRead" => &["--service", "/path/to/program"],
+        "hostProcess" => &["--exec", "/path/to/program"],
         "hostReceive" | "hostReceiveBytes" | "hostSend" | "hostSocket" => {
-            ["--listen", "127.0.0.1:8000"]
+            &["--listen", "127.0.0.1:8000"]
         }
-        "hostFileInfo" | "hostSendFile" => ["--public", "public"],
+        "hostFileInfo" | "hostSendFile" => &["--public", "public"],
+        "hostApp" => &["--app-data"],
         _ => return None,
     })
 }
@@ -669,9 +671,11 @@ impl Session {
             return None;
         }
         let mut text = codes::lookup(code).map_or_else(String::new, |entry| entry.title.into());
-        if let Some([flag, value]) = self.points.right(live).filter(|_| code == "KS_GRANT") {
+        if let Some(right) = self.points.right(live).filter(|_| code == "KS_GRANT") {
             text += &format!(
-                ". To allow it, add \"grants\": [\"{flag}\", \"{value}\"] to the launch configuration, or start kscript debug with {flag} {value}"
+                ". To allow it, add \"grants\": [\"{}\"] to the launch configuration, or start kscript debug with {}",
+                right.join("\", \""),
+                right.join(" ")
             );
         }
         Some(failed(code.into(), text, false))
@@ -1014,4 +1018,14 @@ fn explained(error: &Value) -> String {
         text += &format!("\n{help}");
     }
     text
+}
+
+#[cfg(all(test, feature = "host"))]
+mod tests {
+    /// Each host operation of a file, a folder or a program names its flag.
+    #[test]
+    fn a_right_without_a_value_has_a_flag_too() {
+        assert_eq!(super::right("hostApp"), Some(&["--app-data"][..]));
+        assert_eq!(super::right("hostRead").map(<[_]>::len), Some(2));
+    }
 }
