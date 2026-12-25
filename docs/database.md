@@ -199,7 +199,7 @@ Every file of the run is undone. The message names the file, the statement and a
 
 A seeder fills the database. `kscript make seeder books` writes `database/seeders/books.kscript`.
 
-```kscript fragment
+```text
 import "kscript/database" as seeder
 import "kscript/orm" as orm
 import "../../models.kscript" { Book }
