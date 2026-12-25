@@ -47,7 +47,7 @@ Paths in your code are relative to these folders. A built program takes the same
 | `KS_GRANT` | No flag for this, a name outside the folder, or a link |
 | `KS_EXISTS` | `writeText` never writes over a file |
 | `KS_EDIT` | The call changes something and there is only `--write` |
-| `KS_FILE_MISSING` | Nothing has the name. Use `readTextOrNull` or `exists` first |
+| `KS_FILE_MISSING` | Nothing has the name. Use `readTextOrNull` when that can happen |
 
 ## Change files
 
@@ -79,6 +79,17 @@ kscript tidy.kscript --read data --edit data
 | `delete(name, all)` | A folder with something in it needs `all` |
 
 All calls are in the [reference](https://kscript.orimovo.co.uk/docs/lib/io/).
+
+### Several programs, one file
+
+| At the same time | What you can rely on |
+| --- | --- |
+| One replaces, others read | Each reads all of the old text or all of the new |
+| Several append | Every text is kept, in one piece. Which comes first is open |
+| Several create, copy or move a file to one name | One gets the name, the others `KS_EXISTS` |
+| Two read a number, add one and replace it | ⚠️ One of the two is lost: these are two steps. Append a line for each, or use a [database](database.md) |
+
+This holds on Linux and macOS, on a disk of the computer itself. On Windows it holds between KScript programs. ⚠️ Another program there, such as an editor, can hold a file so that nobody replaces, moves or deletes it: the call tries for a second and then stops with `KS_IO`.
 
 ## Folders of your own program
 

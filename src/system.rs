@@ -11,7 +11,7 @@ use std::{
     io::{self, Read, Seek, SeekFrom, Write},
     net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, mpsc},
+    sync::{Arc, Condvar, Mutex, OnceLock, mpsc},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -923,7 +923,7 @@ impl Host {
         let mut hash = crate::sha256::Parts::new();
         let mut reply = None;
         let service = &mut self.service;
-        let write = |file: &fs::File| {
+        let mut write = |file: &fs::File| {
             let mut keep = |part: &[u8]| {
                 hash.add(part);
                 send(file, part, deadline)
@@ -936,7 +936,9 @@ impl Host {
             let root = Some(&self.edit).filter(|root| root.is_some());
             crate::disk::replace_by(root.ok_or("KS_EDIT")?, file, deadline, write).map(drop)
         } else {
-            whole(&self.write, file, deadline, write)
+            whole(&self.write, file, deadline, false, |file| {
+                write(file).and_then(|()| kept(file))
+            })
         };
         let (code, mut values) = match (done, reply) {
             (Ok(()) | Err(NO_FILE), Some(Reply::Provider(code, values, _))) => (code, values),
@@ -1003,6 +1005,9 @@ impl Host {
             ("hostReadBytes", [Val::Str(file), Val::Int(from), length]) => {
                 part(&root, file, *from, length, deadline).map(|bytes| Val::Bytes(bytes.into()))
             }
+            ("hostReadOrNull", [Val::Str(file), Val::Bool(bytes)]) => {
+                read_or_null(&root, file, *bytes, deadline)
+            }
             ("hostReadLines", args) => crate::lines::call(&root, args, deadline),
             ("hostWrite", [Val::Str(file), data]) => create(&root, file, data, deadline),
             (name, args) => crate::disk::call(name, args, &folders, deadline),
@@ -1048,7 +1053,8 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         | "hostServiceBytes" => 2,
         "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
         | "hostPrintError" => 1,
-        "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => 2,
+        "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete"
+        | "hostReadOrNull" => 2,
         "hostReadLines" | "hostApp" => 4,
         "hostClock" | "hostTerminal" => 0,
         #[cfg(feature = "testing")]
@@ -1169,6 +1175,9 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             })
         }
         ("hostProcess", _) => Err("KS_TYPE"),
+        ("hostReadOrNull", [Val::Str(file), Val::Bool(bytes)]) => {
+            read_or_null(&host.read, file, *bytes, deadline)
+        }
         ("hostReadLines", args) => crate::lines::call(&host.read, args, deadline),
         (
             "hostApp",
@@ -1240,8 +1249,9 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         ("hostBodySave", [Val::Int(part), Val::Str(file)]) => {
             BODY.with_borrow_mut(|body| {
                 let body = body.as_mut().ok_or("KS_STREAM")?;
-                let saved = whole(&host.write, file, deadline, |file| {
-                    body.copy(*part, file, deadline)
+                let saved = whole(&host.write, file, deadline, false, |file| {
+                    body.copy(*part, file, deadline)?;
+                    kept(file)
                 });
                 // Which names are taken is up to other visitors.
                 match saved {
@@ -1344,16 +1354,10 @@ fn ask(question: &str, hidden: bool) -> Checked<Val> {
 }
 
 fn create(root: &Option<PathBuf>, file: &str, data: &Val, deadline: Instant) -> Checked<Val> {
-    let path = resolve(root, file, deadline)?;
     let bytes = contents(data)?;
-    let file = fs::File::create_new(&path).map_err(|e| match e.kind() {
-        io::ErrorKind::AlreadyExists => "KS_EXISTS",
-        _ => "KS_IO",
+    whole(root, file, deadline, false, |file| {
+        send(file, bytes, deadline)
     })?;
-    if let Err(code) = send(file, bytes, deadline) {
-        fs::remove_file(path).map_err(|_| "KS_CLEANUP")?;
-        return Err(code);
-    }
     Ok(Val::Bool(true))
 }
 
@@ -1363,13 +1367,10 @@ pub(crate) fn open_text(
     name: &str,
     deadline: Instant,
 ) -> Checked<fs::File> {
-    settled(|| {
-        let (path, meta) = existing(root, name, deadline)?;
-        if meta.len() > MAX_BYTES as u64 {
-            return Err(LIMIT);
-        }
-        open(&path, fs::OpenOptions::new().read(true), &meta)
-    })
+    let (file, found) = opened(root, name, deadline)?;
+    (found.len() <= MAX_BYTES as u64)
+        .then_some(file)
+        .ok_or(LIMIT)
 }
 
 /// When a file last changed, in milliseconds since 1970 as `hostClock` counts.
@@ -1383,14 +1384,18 @@ pub(crate) fn changed(meta: &fs::Metadata) -> i64 {
         })
 }
 
-pub(crate) fn existing(
+/// A file to read, and what is known of the file that was opened. Its size, its
+/// age and its rights come from here: a look at the name can be one at another
+/// file, which had the name before.
+pub(crate) fn opened(
     root: &Option<PathBuf>,
     name: &str,
     deadline: Instant,
-) -> Checked<(PathBuf, fs::Metadata)> {
-    let path = resolve(root, name, deadline)?;
-    let meta = metadata(&path)?;
-    regular(&meta).then_some((path, meta)).ok_or(DENIED)
+) -> Checked<(fs::File, Found)> {
+    settled(|| {
+        let path = resolve(root, name, deadline)?;
+        open(&path, fs::OpenOptions::new().read(true), &metadata(&path)?)
+    })
 }
 
 fn part(
@@ -1408,6 +1413,27 @@ fn part(
     read_part(root, name, from, length, deadline)
 }
 
+/// All of a file as text or bytes, or null when nothing has the name. One look:
+/// a file that was there a moment ago can be gone.
+fn read_or_null(
+    root: &Option<PathBuf>,
+    name: &str,
+    bytes: bool,
+    deadline: Instant,
+) -> Checked<Val> {
+    let found = if bytes {
+        read_part(root, name, 0, None, deadline).map(|bytes| Val::Bytes(bytes.into()))
+    } else {
+        open_text(root, name, deadline)
+            .and_then(|file| read_string(file, None, deadline))
+            .map(|(text, _)| Val::Str(text.into()))
+    };
+    match found {
+        Err(MISSING) => Ok(Val::Null),
+        found => found,
+    }
+}
+
 /// Part of a file as it is, up to its end. Without a length all that is left,
 /// which must fit one value.
 fn read_part(
@@ -1419,15 +1445,11 @@ fn read_part(
 ) -> Checked<Vec<u8>> {
     let from = u64::try_from(from).map_err(|_| LIMIT)?;
     let length = length.map(u64::try_from).transpose().map_err(|_| LIMIT)?;
-    let (mut file, left) = settled(|| {
-        let (path, meta) = existing(root, name, deadline)?;
-        let left = meta.len().saturating_sub(from);
-        if length.unwrap_or(left) > MAX_BYTES as u64 {
-            return Err(LIMIT);
-        }
-        let file = open(&path, fs::OpenOptions::new().read(true), &meta)?;
-        Ok((file, left))
-    })?;
+    let (mut file, found) = opened(root, name, deadline)?;
+    let left = found.len().saturating_sub(from);
+    if length.unwrap_or(left) > MAX_BYTES as u64 {
+        return Err(LIMIT);
+    }
     let size = length.map_or(left, |length| length.min(left)) as usize;
     if size == 0 {
         return Ok(Vec::new());
@@ -1454,17 +1476,52 @@ pub(crate) fn fill(mut input: impl Read, size: usize, deadline: Instant) -> Chec
 
 /// What was checked is not what has the name now.
 pub(crate) const MOVED: &str = "KS_FILE_CHANGED";
+/// Another program holds it, on Windows. Only `settled` sees this.
+const BUSY: &str = "busy";
+/// How long a call looks again while others change the same name. A computer
+/// with much to do can stop one of them in the middle for a while.
+const PATIENCE: Duration = Duration::from_secs(1);
 
-/// Checks and opens again while another program gives the name to another
-/// file, as each replacement in one step does. One that never ends is told.
+/// Checks and acts again while another program changes what has the name, as
+/// each replacement in one step does. One that never ends is told.
 pub(crate) fn settled<T>(mut act: impl FnMut() -> Checked<T>) -> Checked<T> {
-    for _ in 0..1000 {
-        match act() {
-            Err(MOVED) => std::thread::yield_now(),
+    let mut tries = 0;
+    let mut until = None;
+    loop {
+        let code = match act() {
+            Err(code) if code == MOVED || code == BUSY => code,
             done => return done,
+        };
+        if Instant::now() >= *until.get_or_insert_with(|| Instant::now() + PATIENCE) {
+            return Err(if code == BUSY { "KS_IO" } else { code });
+        }
+        tries += 1;
+        if tries < 100 {
+            std::thread::yield_now();
+        } else {
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
-    Err(MOVED)
+}
+
+/// The code for a failure after a check, inside `settled`. What the check saw
+/// is gone or something else by now, so the next look says what is wrong.
+pub(crate) fn since(error: io::Error) -> &'static str {
+    match error.kind() {
+        io::ErrorKind::NotFound
+        | io::ErrorKind::AlreadyExists
+        | io::ErrorKind::NotADirectory
+        | io::ErrorKind::IsADirectory
+        | io::ErrorKind::DirectoryNotEmpty => MOVED,
+        _ if busy(&error) => BUSY,
+        _ => "KS_IO",
+    }
+}
+
+/// Whether Windows refuses because of what another program does right now: no
+/// access, as for a file that is being deleted, shared, or locked.
+fn busy(error: &io::Error) -> bool {
+    cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33 | 303))
 }
 
 /// Opens the file that was checked, not one that took its place since: then
@@ -1472,66 +1529,125 @@ pub(crate) fn settled<T>(mut act: impl FnMut() -> Checked<T>) -> Checked<T> {
 pub(crate) fn open(
     path: &Path,
     options: &fs::OpenOptions,
-    checked: &fs::Metadata,
-) -> Checked<fs::File> {
-    let file = options.open(path).map_err(|e| match e.kind() {
-        io::ErrorKind::NotFound => MOVED,
-        _ => "KS_IO",
+    checked: &Found,
+) -> Checked<(fs::File, Found)> {
+    if !checked.regular() {
+        return Err(DENIED);
+    }
+    // A link that came since is opened itself, and found out below.
+    #[cfg(windows)]
+    let options = &{
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut own = options.clone();
+        own.custom_flags(0x20_0000);
+        own
+    };
+    let file = options.open(path).map_err(|e| match since(e) {
+        BUSY if checked.permissions().readonly() => "KS_IO",
+        code => code,
     })?;
     let meta = file.metadata().map_err(|_| "KS_IO")?;
     #[cfg(unix)]
-    let same = {
-        use std::os::unix::fs::MetadataExt;
-        (meta.dev(), meta.ino()) == (checked.dev(), checked.ino())
-    };
-    #[cfg(not(unix))]
-    let same = meta.is_file() == checked.is_file();
-    (same && regular(&meta)).then_some(file).ok_or(MOVED)
+    let same = same(&meta, checked);
+    #[cfg(windows)]
+    let same = !linked(&meta);
+    let found = Found::at(path, meta)?;
+    (same && found.regular())
+        .then_some((file, found))
+        .ok_or(MOVED)
 }
 
-/// A file under one name. Another name could be outside the granted folder.
-pub(crate) fn regular(meta: &fs::Metadata) -> bool {
+/// What has a name, seen at one moment.
+pub(crate) struct Found {
+    meta: fs::Metadata,
+    alone: bool,
+}
+
+impl std::ops::Deref for Found {
+    type Target = fs::Metadata;
+    fn deref(&self) -> &fs::Metadata {
+        &self.meta
+    }
+}
+
+impl Found {
+    /// A file under one name. Another name could be outside the granted folder.
+    pub(crate) fn regular(&self) -> bool {
+        self.is_file() && self.alone
+    }
+
+    /// Without a name it was replaced or deleted during the look. With two,
+    /// the other can be the one of the host in the same folder: see `place`.
     #[cfg(unix)]
-    let one = std::os::unix::fs::MetadataExt::nlink(meta) == 1;
+    fn at(path: &Path, meta: fs::Metadata) -> Checked<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let both = |path: &Path| {
+            let now = path.symlink_metadata();
+            now.is_ok_and(|now| now.nlink() == 2 && same(&now, &meta))
+        };
+        let alone = match meta.nlink() {
+            _ if !meta.is_file() => true,
+            0 => return Err(MOVED),
+            1 => true,
+            2 if both(&path.with_file_name(numbered(&meta))) => true,
+            // The host's name can be gone since the look, and then it has one.
+            2 if !both(path) => return Err(MOVED),
+            _ => false,
+        };
+        Ok(Self { meta, alone })
+    }
+
     #[cfg(not(unix))]
-    let one = true;
-    meta.is_file() && one
+    fn at(_: &Path, meta: fs::Metadata) -> Checked<Self> {
+        Ok(Self { meta, alone: true })
+    }
+}
+
+#[cfg(unix)]
+fn same(one: &fs::Metadata, other: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    (one.dev(), one.ino()) == (other.dev(), other.ino())
+}
+
+#[cfg(windows)]
+fn linked(meta: &fs::Metadata) -> bool {
+    std::os::windows::fs::MetadataExt::file_attributes(meta) & 0x400 != 0
 }
 
 /// What is at a path itself, never where a link leads. `KS_FILE_MISSING` when
 /// the name is free.
-pub(crate) fn metadata(path: &Path) -> Checked<fs::Metadata> {
-    let look = || {
-        path.symlink_metadata().map_err(|e| match e.kind() {
-            io::ErrorKind::NotFound => MISSING,
+pub(crate) fn metadata(path: &Path) -> Checked<Found> {
+    settled(|| {
+        let meta = path.symlink_metadata().map_err(|e| match e.kind() {
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => MISSING,
+            _ if busy(&e) => BUSY,
             _ => DENIED,
-        })
-    };
-    let mut meta = look()?;
-    // It can have two because it gets its name right now.
-    if meta.is_file() && !regular(&meta) {
-        drop(naming());
-        meta = look()?;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if meta.file_attributes() & 0x400 != 0 {
+        });
+        #[cfg(test)]
+        let meta = SEEN.with_borrow_mut(Vec::pop).map_or(meta, Ok);
+        #[cfg(test)]
+        CHECKED.get()(path);
+        let meta = meta?;
+        if held(path, &meta) {
+            return Err(MOVED);
+        }
+        #[cfg(windows)]
+        if linked(&meta) {
             return Err(DENIED);
         }
-    }
-    if meta.is_symlink() {
-        return Err(DENIED);
-    }
-    #[cfg(test)]
-    CHECKED.get()(path);
-    Ok(meta)
+        if meta.is_symlink() {
+            return Err(DENIED);
+        }
+        Found::at(path, meta)
+    })
 }
 
 #[cfg(test)]
 thread_local! {
     /// What a test does to a path between its check and its use.
     pub(crate) static CHECKED: std::cell::Cell<fn(&Path)> = const { std::cell::Cell::new(|_| {}) };
+    /// What the next looks find, in place of what is there.
+    pub(crate) static SEEN: std::cell::RefCell<Vec<fs::Metadata>> = const { std::cell::RefCell::new(vec![]) };
 }
 
 pub(crate) fn root(value: &str) -> Checked<PathBuf> {
@@ -1584,12 +1700,6 @@ pub(crate) fn resolve(root: &Option<PathBuf>, name: &str, deadline: Instant) -> 
     Ok(path)
 }
 
-/// Held while a finished file has the host's name for it and its own.
-fn naming() -> MutexGuard<'static, ()> {
-    static NAMING: Mutex<()> = Mutex::new(());
-    NAMING.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 /// A name of the host's own for a file that is not finished.
 pub(crate) fn temporary() -> String {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1600,52 +1710,136 @@ pub(crate) fn temporary() -> String {
     format!(".kscript-{}-{now}-{unique}.tmp", std::process::id())
 }
 
+/// The name of the host's own that says which file has it. Whoever finds a file
+/// with two names can so tell whether the other one is this.
+#[cfg(unix)]
+fn numbered(meta: &fs::Metadata) -> String {
+    format!(".kscript-{}.tmp", std::os::unix::fs::MetadataExt::ino(meta))
+}
+
+/// A new file in the folder of `path`, under a name of the host's own. A private
+/// one will take the rights of another, and is for its owner alone until then.
+pub(crate) fn beside(path: &Path, private: bool) -> io::Result<(fs::File, PathBuf)> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if private {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    let at = path.with_file_name(temporary());
+    let file = options.open(&at)?;
+    #[cfg(unix)]
+    if let Ok(meta) = file.metadata() {
+        let named = path.with_file_name(numbered(&meta));
+        if fs::rename(&at, &named).is_ok() {
+            return Ok((file, named));
+        }
+    }
+    Ok((file, at))
+}
+
+/// Takes away what is left of a file that did not get its name.
+pub(crate) fn clear<T>(done: Checked<T>, beside: &Path) -> Checked<T> {
+    match fs::remove_file(beside) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err("KS_CLEANUP"),
+        _ => done,
+    }
+}
+
+/// Without this a power cut can keep the name of a file and lose the contents.
+pub(crate) fn kept(file: &fs::File) -> Checked<()> {
+    file.sync_all().map_err(|_| "KS_IO")
+}
+
 /// Creates a file that has its name only once all of it is there, and never
 /// takes the name of another.
 pub(crate) fn whole<T>(
     root: &Option<PathBuf>,
     name: &str,
     deadline: Instant,
+    private: bool,
     write: impl FnOnce(&fs::File) -> Checked<T>,
 ) -> Checked<T> {
-    let path = resolve(root, name, deadline)?;
-    match fs::symlink_metadata(&path) {
-        Ok(_) => return Err("KS_EXISTS"),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(_) => return Err("KS_IO"),
-    }
-    let beside = path.with_file_name(temporary());
-    let file = fs::File::create_new(&beside).map_err(|_| "KS_IO")?;
-    let mut _named = None;
+    let free = || {
+        let path = resolve(root, name, deadline)?;
+        match metadata(&path) {
+            Err(MISSING) => Ok(path),
+            Ok(_) | Err(DENIED) => Err("KS_EXISTS"),
+            Err(code) => Err(code),
+        }
+    };
+    let (file, beside) = settled(|| beside(&free()?, private).map_err(since))?;
     let done = write(&file).and_then(|value| {
-        // Without this a power cut can keep the name and lose the contents.
-        file.sync_all().map_err(|_| "KS_IO")?;
         check(deadline)?;
         drop(file);
-        _named = Some(naming());
-        place(&beside, &path).map(|()| value)
+        settled(|| place(&beside, &free()?).map_err(since)).map(|()| value)
     });
-    match fs::remove_file(&beside) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err("KS_CLEANUP"),
-        _ => done,
-    }
+    clear(done, &beside)
 }
 
 /// Gives a finished file its name, unless something has that name. `from` may
 /// stay behind.
-fn place(from: &Path, to: &Path) -> Checked<()> {
-    let taken = |e: &io::Error| e.kind() == io::ErrorKind::AlreadyExists;
+pub(crate) fn place(from: &Path, to: &Path) -> io::Result<()> {
     match fs::hard_link(from, to) {
-        Ok(()) => return Ok(()),
-        Err(e) if taken(&e) => return Err("KS_EXISTS"),
-        // Some disks give a file one name only. Hold the name first there.
-        Err(_) => {}
+        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => {}
+        done => return done,
     }
-    fs::File::create_new(to).map_err(|e| if taken(&e) { "KS_EXISTS" } else { "KS_IO" })?;
-    fs::rename(from, to).map_err(|_| {
+    // Some disks give a file one name only.
+    take(from, to)
+}
+
+/// Gives a file another name, unless something has that name.
+pub(crate) fn take(from: &Path, to: &Path) -> io::Result<()> {
+    // The system would replace what is there, so hold the name first.
+    hold(to)?;
+    fs::rename(from, to).inspect_err(|_| {
         let _ = fs::remove_file(to);
-        "KS_IO"
     })
+}
+
+/// Takes a free name with something that `held` knows, so that nobody reads or
+/// extends it before the file is there.
+fn hold(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    let done = std::os::unix::fs::symlink(temporary(), path);
+    #[cfg(windows)]
+    let done = {
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true).attributes(HELD);
+        options.open(path).map(drop)
+    };
+    match done {
+        // Some disks have no links.
+        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => fs::File::create_new(path).map(drop),
+        done => done,
+    }
+}
+
+/// Hidden and temporary: no program makes an empty file like this one.
+#[cfg(windows)]
+const HELD: u32 = 0x102;
+
+/// Whether a program holds this name for a file that comes in the next moment.
+fn held(path: &Path, meta: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    return meta.is_symlink()
+        && match fs::read_link(path) {
+            Ok(to) => to.to_str().is_some_and(unfinished),
+            // The file came since the look, or the name is free again.
+            Err(e) => matches!(
+                e.kind(),
+                io::ErrorKind::InvalidInput | io::ErrorKind::NotFound
+            ),
+        };
+    #[cfg(windows)]
+    {
+        let _ = path;
+        let attributes = std::os::windows::fs::MetadataExt::file_attributes(meta);
+        meta.is_file() && meta.len() == 0 && attributes & HELD == HELD
+    }
 }
 
 /// The file that says that a folder belongs to an application.
@@ -2223,7 +2417,7 @@ impl Write for TimedSocket<'_> {
 
 // Keep one deadline across partial transfers. File calls are synchronous
 // and can only be checked between OS operations.
-fn retry<T>(deadline: Instant, mut op: impl FnMut() -> io::Result<T>) -> Checked<T> {
+pub(crate) fn retry<T>(deadline: Instant, mut op: impl FnMut() -> io::Result<T>) -> Checked<T> {
     loop {
         check(deadline)?;
         match op() {

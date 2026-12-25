@@ -263,8 +263,8 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                 #[cfg(feature = "host")]
                 Op::Host(k) => {
                     found.insert(match &*program.strings[*k] {
-                        "hostRead" | "hostReadBytes" | "hostReadLines" | "hostStat"
-                        | "hostList" => "read",
+                        "hostRead" | "hostReadBytes" | "hostReadLines" | "hostReadOrNull"
+                        | "hostStat" | "hostList" => "read",
                         "hostWrite" | "hostCreateFolder" => "write",
                         "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => "edit",
                         "hostAsk" | "hostAskHidden" => "ask",
@@ -999,6 +999,7 @@ mod tests {
             ("hostStat", &["read"]),
             ("hostList", &["read"]),
             ("hostReadLines", &["read"]),
+            ("hostReadOrNull", &["read"]),
             ("hostApp", &["app-data"]),
             ("hostCreateFolder", &["write"]),
             ("hostCopy", &["read", "write"]),

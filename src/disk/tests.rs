@@ -59,6 +59,7 @@ fn reaching(name: &str) -> Vec<(&'static str, Vec<Val>)> {
         ("hostRead", vec![text(name)]),
         ("hostReadBytes", vec![text(name), Val::Int(0), Val::Null]),
         ("hostStat", vec![text(name)]),
+        ("hostReadOrNull", vec![text(name), Val::Bool(false)]),
         (
             "hostReadLines",
             vec![text(name), Val::Int(0), Val::Null, Val::Null],
@@ -185,6 +186,7 @@ fn a_file_that_is_replaced_at_that_moment_is_looked_at_again() {
     let calls = [
         "hostRead",
         "hostReadBytes",
+        "hostReadOrNull",
         "hostReadLines",
         "hostCopy",
         "hostReplace",
@@ -206,7 +208,7 @@ fn a_file_that_is_replaced_at_that_moment_is_looked_at_again() {
         crate::system::CHECKED.set(|_| {});
         let read = |name: &str| fs::read_to_string(dir.0.join(name)).unwrap();
         match name {
-            "hostRead" => assert_eq!(result, Ok(text("the newer text"))),
+            "hostRead" | "hostReadOrNull" => assert_eq!(result, Ok(text("the newer text"))),
             "hostReadBytes" => assert_eq!(result, Ok(Val::Bytes(b"the newer text"[..].into()))),
             "hostReadLines" => {
                 let items = field(&result.unwrap(), "items");
@@ -216,6 +218,28 @@ fn a_file_that_is_replaced_at_that_moment_is_looked_at_again() {
             "hostReplace" => assert_eq!((result.is_ok(), &*read("name")), (true, "x")),
             _ => assert_eq!((result.is_ok(), &*read("name")), (true, "the newer textx")),
         }
+    }
+}
+
+/// Two texts that several programs add at once never mix, also long ones.
+#[test]
+fn long_texts_that_are_added_at_once_stay_whole() {
+    let dir = Temp::new(&[]);
+    let root = Some(dir.0.clone());
+    let add = |letter: &str| {
+        let line = letter.repeat(300_000) + "\n";
+        let deadline = Instant::now() + Duration::from_secs(60);
+        (0..10).all(|_| append(&root, "log", line.as_bytes(), deadline).is_ok())
+    };
+    let done = std::thread::scope(|scope| {
+        let all = ["a", "b", "c", "d"].map(|letter| scope.spawn(move || add(letter)));
+        all.map(|one| one.join().unwrap())
+    });
+    assert_eq!(done, [true; 4]);
+    let log = fs::read_to_string(dir.0.join("log")).unwrap();
+    assert_eq!(log.lines().count(), 40);
+    for line in log.lines() {
+        assert!(line.len() == 300_000 && line.bytes().all(|byte| byte == line.as_bytes()[0]));
     }
 }
 
@@ -259,6 +283,314 @@ fn programs_that_share_a_folder_do_not_stop_each_other() {
         let log = fs::read(dir.0.join(format!("log-{round}"))).unwrap();
         assert_eq!(log.len(), MANY);
     }
+}
+
+/// What each call of `reaching` gives when all is well with the name.
+#[cfg(unix)]
+fn each_call_works(dir: &Temp, prepare: impl Fn(&Path)) {
+    let path = dir.0.join("name");
+    for (name, args) in reaching("name") {
+        // It lists folders only.
+        if name == "hostList" {
+            continue;
+        }
+        for left in ["name", "new"] {
+            let _ = fs::remove_file(dir.0.join(left));
+        }
+        fs::write(&path, "text").unwrap();
+        prepare(&path);
+        assert!(run(name, &args).is_ok(), "{name}: {:?}", run(name, &args));
+    }
+}
+
+/// Another program just gave the file its name, and the host's own for it is
+/// still there. A second name in any other place is one for good.
+#[cfg(unix)]
+#[test]
+fn a_file_that_gets_its_name_right_now_is_not_refused() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = Temp::new(&["--read", "--write", "--edit"]);
+    let other = |path: &Path| {
+        let number = fs::metadata(path).unwrap().ino();
+        dir.0.join(format!(".kscript-{number}.tmp"))
+    };
+    each_call_works(&dir, |path| fs::hard_link(path, other(path)).unwrap());
+    // The number of another file, or a third name, says nothing.
+    let path = dir.0.join("name");
+    let _ = fs::remove_file(&path);
+    fs::write(&path, "text").unwrap();
+    fs::hard_link(&path, dir.0.join(".kscript-1.tmp")).unwrap();
+    let began = Instant::now();
+    assert_eq!(run("hostRead", &[text("name")]), Err(DENIED.into()));
+    fs::hard_link(&path, other(&path)).unwrap();
+    assert_eq!(run("hostRead", &[text("name")]), Err(DENIED.into()));
+    assert!(began.elapsed() < Duration::from_millis(500));
+}
+
+/// On Linux a look can find a file that another one is just replacing. It has
+/// no name any more.
+#[cfg(unix)]
+#[test]
+fn a_file_without_a_name_is_looked_at_again() {
+    let dir = Temp::new(&["--read", "--write", "--edit"]);
+    each_call_works(&dir, |path| {
+        let old = path.with_file_name("old");
+        fs::write(&old, "old").unwrap();
+        let file = fs::File::open(&old).unwrap();
+        fs::remove_file(&old).unwrap();
+        // More than one look, as when the other program has to wait just then.
+        crate::system::SEEN.set(vec![file.metadata().unwrap(); 3]);
+    });
+}
+
+/// Another program holds the name for a file that it moves there, which comes
+/// at the next moment. A link for good is refused by the tests above.
+#[cfg(unix)]
+#[test]
+fn a_name_that_is_held_for_a_file_is_looked_at_again() {
+    let dir = Temp::new(&["--read", "--write", "--edit"]);
+    each_call_works(&dir, |path| {
+        fs::rename(path, path.with_file_name("next")).unwrap();
+        std::os::unix::fs::symlink(crate::system::temporary(), path).unwrap();
+        crate::system::CHECKED.set(|path| {
+            if path.ends_with("name") {
+                let _ = fs::rename(path.with_file_name("next"), path);
+            }
+        });
+    });
+    crate::system::CHECKED.set(|_| {});
+}
+
+/// Both programs found no file. The first line must not go where the second is.
+#[test]
+fn two_that_create_a_file_to_add_to_it_keep_both_lines() {
+    let dir = Temp::new(&[]);
+    let root = Some(dir.0.clone());
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut one = end(&root, "log", deadline).unwrap();
+    let mut other = end(&root, "log", deadline).unwrap();
+    other.write_all(b"other\n").unwrap();
+    one.write_all(b"one\n").unwrap();
+    assert_eq!(fs::read(dir.0.join("log")).unwrap(), b"other\none\n");
+}
+
+/// Something takes the free name after the look at it.
+#[test]
+fn a_name_that_is_taken_at_that_moment_is_never_replaced() {
+    let dir = Temp::new(&["--read", "--write", "--edit"]);
+    for (name, first) in [
+        ("hostWrite", None),
+        ("hostCopy", Some("from")),
+        ("hostMove", Some("from")),
+    ] {
+        fs::write(dir.0.join("from"), "ours").unwrap();
+        let _ = fs::remove_file(dir.0.join("to"));
+        crate::system::CHECKED.set(|path| {
+            if path.ends_with("to") && !path.exists() {
+                fs::write(path, "theirs").unwrap();
+            }
+        });
+        let args = match first {
+            Some(from) => [text(from), text("to")],
+            None => [text("to"), text("ours")],
+        };
+        let result = run(name, &args);
+        crate::system::CHECKED.set(|_| {});
+        assert_eq!(result, Err(EXISTS.into()), "{name}");
+        assert_eq!(fs::read(dir.0.join("to")).unwrap(), b"theirs", "{name}");
+        assert_eq!(fs::read(dir.0.join("from")).unwrap(), b"ours", "{name}");
+    }
+    assert_eq!(dir.names(), ["from", "to"]);
+}
+
+/// Another program deletes what the look has found.
+#[test]
+fn what_is_gone_at_that_moment_is_missing() {
+    let dir = Temp::new(&["--read", "--write", "--edit"]);
+    for (name, args) in reaching("name")
+        .into_iter()
+        .chain([("hostList", vec![text(""), Val::Bool(true)])])
+    {
+        let _ = fs::remove_file(dir.0.join("new"));
+        fs::write(dir.0.join("name"), "x").unwrap();
+        crate::system::CHECKED.set(|path| {
+            if path.ends_with("name") {
+                let _ = fs::remove_file(path);
+            }
+        });
+        let result = run(name, &args);
+        crate::system::CHECKED.set(|_| {});
+        match name {
+            // One step: it was there when it was looked at.
+            "hostStat" => assert!(result.is_ok()),
+            "hostReadOrNull" => assert_eq!(result, Ok(Val::Null)),
+            "hostDelete" => assert_eq!(result, Ok(Val::Bool(false))),
+            "hostReplace" | "hostAppend" => {
+                assert_eq!(result, Ok(Val::Bool(true)), "{name}");
+                assert_eq!(fs::read(dir.0.join("name")).unwrap(), b"x");
+            }
+            "hostList" => assert!(result.is_ok() || result == Err(MISSING.into())),
+            _ => assert_eq!(result, Err(MISSING.into()), "{name}"),
+        }
+    }
+    // A listing leaves out what is gone, and does not count it.
+    fs::write(dir.0.join("a"), "").unwrap();
+    fs::write(dir.0.join("b"), "").unwrap();
+    let _ = fs::remove_file(dir.0.join("name"));
+    crate::system::CHECKED.set(|path| {
+        if path.ends_with("a") {
+            let _ = fs::remove_file(path.with_file_name("b"));
+        }
+    });
+    let found = run("hostList", &[text(""), Val::Bool(true)]).unwrap();
+    crate::system::CHECKED.set(|_| {});
+    assert_eq!(listed(&found), ["a"]);
+    assert_eq!(field(&found, "skipped"), Val::Int(0));
+}
+
+/// Two calls at once on one name end as one after the other would, in one order
+/// or the other: what each is told, and what is there afterwards. No reader sees
+/// half a file, and a code says why.
+#[test]
+fn two_calls_at_once_end_like_one_after_the_other() {
+    // More than one frame.
+    const SIZE: usize = 70_000;
+    let dir = Temp::new(&[]);
+    let (root, none) = (Some(dir.0.clone()), None);
+    let calls = [
+        ("hostStat", ["name", ""]),
+        ("hostList", ["", ""]),
+        ("hostRead", ["name", ""]),
+        ("hostCreateFolder", ["name", ""]),
+        ("hostCopy", ["name", "other"]),
+        ("hostCopy", ["from", "name"]),
+        ("hostWrite", ["name", "w"]),
+        ("hostWrite", ["name/new", "w"]),
+        ("hostReplace", ["name", "r"]),
+        ("hostAppend", ["name", "a"]),
+        ("hostMove", ["name", "other"]),
+        ("hostMove", ["from", "name"]),
+        ("hostDelete", ["name", "all"]),
+    ];
+    // The letters of a file, each for one whole text, and `?` for a part of one.
+    let brief = |text: &[u8]| -> String {
+        let whole = |part: &[u8]| part == vec![part[0]; SIZE];
+        let letter = |part: &[u8]| if whole(part) { part[0].into() } else { '?' };
+        text.chunks(SIZE).map(letter).collect()
+    };
+    let once = |(name, [first, second]): (&str, [&str; 2])| -> Checked<String> {
+        let folders = Folders {
+            read: &root,
+            write: &root,
+            edit: &root,
+            public: &none,
+        };
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let data = second.repeat(SIZE);
+        let args = match name {
+            "hostWrite" => {
+                let write = |file: &fs::File| send(file, data.as_bytes(), deadline);
+                return whole(&root, first, deadline, false, write).map(|()| "true".into());
+            }
+            "hostRead" => {
+                let mut found = vec![];
+                crate::system::open_text(&root, first, deadline)?
+                    .read_to_end(&mut found)
+                    .map_err(|_| IO)?;
+                return Ok(brief(&found));
+            }
+            "hostStat" | "hostCreateFolder" => vec![text(first)],
+            "hostList" | "hostDelete" => vec![text(first), Val::Bool(true)],
+            "hostReplace" | "hostAppend" => vec![text(first), text(&data)],
+            _ => vec![text(first), text(second)],
+        };
+        Ok(match call(name, &args, &folders, deadline)? {
+            Val::Map(found) if name == "hostStat" => format!("{:?}", found["size"]),
+            found @ Val::Map(_) => format!("{:?} {:?}", listed(&found), field(&found, "skipped")),
+            found => format!("{found:?}"),
+        })
+    };
+    let clear = || {
+        for name in dir.names() {
+            let path = dir.0.join(name);
+            let _ = fs::remove_file(&path);
+            let _ = fs::remove_dir_all(&path);
+        }
+    };
+    let begin = |state: &str| {
+        clear();
+        fs::write(dir.0.join("from"), "f".repeat(SIZE)).unwrap();
+        match state {
+            "file" => fs::write(dir.0.join("name"), "n".repeat(SIZE)).unwrap(),
+            "folder" => fs::create_dir(dir.0.join("name")).unwrap(),
+            _ => {}
+        }
+    };
+    let left = || {
+        let mut found = vec![];
+        for name in dir.names() {
+            match fs::read_dir(dir.0.join(&name)) {
+                Ok(inside) => {
+                    let inside = inside.map(|entry| entry.unwrap().file_name());
+                    // A folder that was moved takes an unfinished file along.
+                    let inside = inside.map(|name| name.into_string().unwrap());
+                    let inside: Vec<_> = inside.filter(|name| !unfinished(name)).collect();
+                    found.push(format!("{name}: {inside:?}"));
+                }
+                Err(_) => {
+                    let text = fs::read(dir.0.join(&name)).unwrap();
+                    found.push(format!("{name}: {}", brief(&text)));
+                }
+            }
+        }
+        found
+    };
+    // These look or work in two steps, so a third order is no fault: a copy
+    // reads one name and then takes another, and a listing goes name by name.
+    let steps = |(name, _): (&str, [&str; 2])| ["hostCopy", "hostList"].contains(&name);
+    let mut wrong = vec![];
+    for (at, one) in calls.iter().enumerate() {
+        for other in &calls[at..] {
+            let (one, other) = (*one, *other);
+            for state in ["file", "folder", "nothing"] {
+                begin(state);
+                let first = (once(one), once(other), left());
+                begin(state);
+                let second = once(other);
+                let orders = [first, (once(one), second, left())];
+                for _ in 0..3 {
+                    begin(state);
+                    let together = std::sync::Barrier::new(2);
+                    let start = |call| {
+                        together.wait();
+                        once(call)
+                    };
+                    let (first, second) = std::thread::scope(|scope| {
+                        let first = scope.spawn(|| start(one));
+                        let second = start(other);
+                        (first.join().unwrap(), second)
+                    });
+                    let found = (first, second, left());
+                    let codes = [&found.0, &found.1].map(|done| done.as_ref().err().copied());
+                    let known = codes.iter().flatten().all(|code| {
+                        [EXISTS, MISSING].contains(code)
+                            // The name is a folder, in one of the two orders.
+                            || orders.iter().any(|(first, second, _)| {
+                                [first, second].contains(&&Err(*code))
+                            })
+                    });
+                    // Deleting a full folder is not one step either.
+                    let folder = state == "folder" && other.0 == "hostDelete";
+                    let free = steps(one) || steps(other) || folder;
+                    if !known || !free && !orders.contains(&found) {
+                        wrong.push((state, one, other, found));
+                    }
+                }
+            }
+        }
+    }
+    clear();
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[cfg(unix)]
@@ -329,7 +661,7 @@ fn a_call_past_its_deadline_changes_nothing() {
     };
     let past = Instant::now();
     std::thread::sleep(Duration::from_millis(1));
-    // The first two and the one that reads lines are not in this file.
+    // The first two and these are not in this file.
     for (name, args) in reaching("a/file")
         .into_iter()
         .skip(2)
@@ -338,7 +670,7 @@ fn a_call_past_its_deadline_changes_nothing() {
             ("hostList", vec![text(""), Val::Bool(true)]),
             ("hostCreateFolder", vec![text("new")]),
         ])
-        .filter(|(name, _)| *name != "hostReadLines")
+        .filter(|(name, _)| !["hostReadLines", "hostReadOrNull"].contains(name))
     {
         let result = call(name, &args, &folders, past);
         assert_eq!(result, Err("KS_TIMEOUT"), "{name}");

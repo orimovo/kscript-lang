@@ -3,7 +3,7 @@
 //! compiler writes the name of the application into the program, so no script
 //! reaches the folder of another name. Rules: docs/security.md, "Folders of an
 //! application".
-use crate::system::{Checked, MARKER, metadata, plain, regular};
+use crate::system::{Checked, MARKER, metadata, plain};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -99,7 +99,7 @@ fn make(path: &Path) -> Checked<()> {
 /// that another program filled under this name stays as it is.
 fn claim(path: &Path) -> Checked<()> {
     let marker = path.join(MARKER);
-    let marked = || metadata(&marker).is_ok_and(|meta| regular(&meta));
+    let marked = || metadata(&marker).is_ok_and(|found| found.regular());
     if marked() {
         return Ok(());
     }

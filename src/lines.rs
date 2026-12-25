@@ -3,7 +3,7 @@
 //! whether the name still belongs to the file that the first call saw.
 use crate::{
     gc::Shared,
-    system::{Checked, existing, fill, open, settled},
+    system::{Checked, fill, opened},
     values::{MAX_BYTES, MAX_ITEMS, Val},
 };
 use std::{
@@ -38,20 +38,12 @@ pub fn call(root: &Option<PathBuf>, args: &[Val], deadline: Instant) -> Checked<
     if seen.is_some_and(|(until, _)| from >= until) {
         return Ok(Val::Null);
     }
-    let look = || {
-        let (path, meta) = existing(root, name, deadline)?;
-        let input = open(&path, fs::OpenOptions::new().read(true), &meta)?;
-        Ok((meta, input))
-    };
+    let found = opened(root, name, deadline);
     // Whatever has the name at the first call is the file. Later no other is.
-    let found = match seen {
-        None => settled(look),
-        Some(_) => look().map_err(|code| match code {
-            "KS_FILE_MISSING" => CHANGED,
-            code => code,
-        }),
-    };
-    let (meta, mut input) = found?;
+    let (mut input, meta) = found.map_err(|code| match code {
+        "KS_FILE_MISSING" if seen.is_some() => CHANGED,
+        code => code,
+    })?;
     let until = seen.map_or(meta.len(), |(until, _)| until);
     if until == 0 {
         return Ok(Val::Null);

@@ -1,7 +1,7 @@
 // Shared by the VM and standalone programs using the reviewed process adapter.
 use crate::{
     gc::Shared,
-    system::{metadata, regular, resolve, root},
+    system::{metadata, resolve, root},
     values::{MAX_BYTES, Val},
 };
 use std::{
@@ -127,7 +127,7 @@ pub fn run(
             };
             let meta = metadata(&folder)?;
             if !meta.is_dir() {
-                return Err(if regular(&meta) {
+                return Err(if meta.regular() {
                     "KS_FILE_MISSING"
                 } else {
                     DENIED
