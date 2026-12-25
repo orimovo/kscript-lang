@@ -50,3 +50,15 @@ Each repair was broken on purpose, and its test failed.
 `component.policy` adds `script-src 'self'` and `connect-src 'self'` to the strict one. So a page may run every script file of the same site and ask every address of it. Inline script, `eval`, other sites, styles, images and frames stay closed.
 
 `kscript/routes` could send it by itself. It already does so only for a page that drew a component, and `/none` in the same site kept the strict policy. `kscript/http` would have to accept exactly this text without an entry in `kscript.json`. ⚠️ On a site that also serves files of its visitors as scripts, it is wider than the strict one. Not built.
+
+## Checks
+
+On macOS, with main (348) merged in.
+
+| Command | Result |
+| --- | --- |
+| `cargo test --locked --features host,lsp,mcp,fmt,debug,ide,fast-build --test it -- docs_drift component live_ typed_forms view_ asks codes library_bundles` | Passes, with the released catalogue |
+| `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`, `cargo fmt --all --check`, `python3 -B tools/check.py` | Clean |
+| In kscript-libraries: `tests/live.py CLI --browser` with Chromium, `tests/issues_web.py`, `tests/webstack.py`, `tests/readme_examples.py`, `tests/delivery.py` | Pass |
+| Firefox and WebKit | Only on GitHub. [Run 51692117810](https://github.com/orimovo/kscript-libraries/actions/runs/51692117810) passed in all three before these repairs |
+| A component that holds a real `kscript/orm` model | Not run. The test uses a small model library |
