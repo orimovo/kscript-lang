@@ -466,7 +466,8 @@ impl Walk<'_, '_> {
             | E::Route(..)
             | E::Handle(_)
             | E::Duration(_)
-            | E::Money(_) => {}
+            | E::Money(_)
+            | E::Regex(_) => {}
         }
     }
 }

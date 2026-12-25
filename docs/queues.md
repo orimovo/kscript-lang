@@ -91,6 +91,7 @@ The compiler checks each dispatch. A wrong type is `KS_TYPE`, an unknown field i
 | About | Rule |
 | --- | --- |
 | Rights | A handler has the rights that you give the command, such as `--read covers`. It never has more than the program itself would have |
+| Settings | A handler has the [environment and settings](settings.md#choose-an-environment) of `kscript run main.kscript`, also with `--env staging`. No launch step or service starts. An environment `production` is refused: build the worker, with `kscript build worker --env production --out FILE` |
 | A missing right | The worker ends with code 3 and names the flag. The job comes back when its `lease` is over, which uses one attempt |
 | Each job | Has a [step budget](security.md) of its own. One that never ends fails, and the worker goes on |
 | What it shows | The job, its number, the attempt and the type of an error. Never a field, and never the message of an error |
@@ -141,7 +142,7 @@ On a server the queue has a place that you choose. Put `kscript-services` in a p
 | Program | Only the `kscript-services` beside `kscript`, and only when it is the one of the installed library release. Nothing is downloaded, and nothing in the project can replace it |
 | Data | `.kscript/services/jobs.sqlite` in the project folder. Only you can read it, and Git ignores it. Delete the folder to start again |
 | Has only | A queue. For a database, mail and the rest write [your own configuration](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md) |
-| Refused | With `KSCRIPT_ENV=prod`, in `build`, and with an `--edit` folder that contains it |
+| Refused | In the environment `prod` or `production`, in `build`, and with an `--edit` folder that contains it |
 
 It gives a right only because you write it. Leave out `--service`, and a program has no queue.
 
@@ -198,7 +199,7 @@ kscript run main.kscript --jobs now
 | `dispatch` returns 0 | It returns the number of the job |
 | `->schedule`, `job.batch` and `queue.enqueue` stop with an error that says what to do | They need a store |
 
-It works with `run` and `test`, never with `serve`, `build` or `KSCRIPT_ENV=prod` (`KS_JOBS_NOW`). Only a `->dispatch(..)` in your own files runs a job. A library cannot start one, because it would do so with your rights.
+It works with `run` and `test`, never with `serve`, `build` or the environment `prod` or `production` (`KS_JOBS_NOW`). Only a `->dispatch(..)` in your own files runs a job. A library cannot start one, because it would do so with your rights.
 
 ### Run one job from your program
 

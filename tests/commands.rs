@@ -19,6 +19,14 @@ impl Project {
         self
     }
     fn invoke(&self, args: &[&str], ok: bool) -> Value {
+        let mut reply = self.reply(args, ok);
+        if ok {
+            reply["result"].take()
+        } else {
+            reply["diagnostics"][0]["code"].take()
+        }
+    }
+    fn reply(&self, args: &[&str], ok: bool) -> Value {
         let mut command = Command::new(env!("CARGO_BIN_EXE_kscript"));
         if let Some(catalogue) = &self.1 {
             command.env("KSCRIPT_CATALOG", catalogue);
@@ -32,12 +40,7 @@ impl Project {
             .output()
             .unwrap();
         assert_eq!(output.status.success(), ok, "{args:?} {output:?}");
-        let mut reply: Value = serde_json::from_slice(&output.stdout).unwrap();
-        if ok {
-            reply["result"].take()
-        } else {
-            reply["diagnostics"][0]["code"].take()
-        }
+        serde_json::from_slice(&output.stdout).unwrap()
     }
 }
 impl Drop for Project {
@@ -278,10 +281,7 @@ fn developer_tool_declarations_use_the_installed_host_and_respect_labels() {
             .add(support::stand_in::mcp()),
     );
     let lsp = p.invoke(&["lib", "add", "kscript/lsp"], true);
-    assert!(matches!(
-        lsp["version"].as_str(),
-        Some("0.1.0" | "0.2.0" | "0.3.0" | "0.3.1" | "0.3.2")
-    ));
+    assert_eq!(lsp["version"], "0.3.2");
     for id in ["fmt", "debug", "mcp"] {
         let spec = format!("kscript/{id}@^0.1.0");
         assert_eq!(p.invoke(&["lib", "add", &spec], true)["version"], "0.1.0");
@@ -334,7 +334,7 @@ fn documented_deploy_blocks_register_and_plan_without_execution() {
     }
 }
 
-const TARGETS: &str = include_str!("../examples/deploy/legacy.kscript");
+const TARGETS: &str = include_str!("../examples/deploy/selector.kscript");
 
 fn deployment(name: &str) -> Project {
     let p = Project::new(name);
@@ -907,6 +907,10 @@ fn command_blocks_route_across_project_files_without_running_siblings() {
         "machine"
     );
     assert_eq!(p.invoke(&["deploy", "live"], false), "KS_THROW");
+    // Whoever refused the plan says why, on one line.
+    let refused = &p.reply(&["deploy", "live"], false)["diagnostics"][0];
+    assert_eq!(refused["error"], "EnvironmentError");
+    assert_eq!(refused["message"], "Invalid target");
     assert_eq!(
         p.invoke(&["deploy", "staging", "--exec", "machine"], false),
         "KS_LOCK_MISSING"
@@ -1069,7 +1073,7 @@ environment test(extends: local) { fn build(setup: Setup) => setup->without([myS
     p.invoke(&["deploy", "--lock"], true);
     assert_eq!(p.invoke(&["run", "--env", "test"], true)["output"], "child");
     assert_eq!(
-        p.invoke(&["main.kscript", "--env", "test"], true)["output"],
+        p.invoke(&["main.kscript", "--env", "test", "--json"], true)["output"],
         "main"
     );
     // The file can also come after the environment, then with its own words.
@@ -1092,6 +1096,13 @@ environment test(extends: local) { fn build(setup: Setup) => setup->without([myS
         p.invoke(&["run", "--env", "test", "--env", "dev"], false),
         "KS_USAGE"
     );
+    // The worker knows the same names. This project only has no jobs.
+    for args in [
+        &["worker", "--env", "test"][..],
+        &["build", "worker", "--env", "test", "--out", "w"],
+    ] {
+        assert_eq!(p.invoke(args, false), "KS_WORKER");
+    }
     fs::write(p.0.join(".env.test"), "").unwrap();
     assert_eq!(p.invoke(&[], true)["output"], "child");
     fs::remove_file(p.0.join(".env.test")).unwrap();
@@ -1232,7 +1243,7 @@ environment { name: "staging", image: worker(), port: 8081, restart: "unless-sto
             [
                 p.invoke(&["deploy", "--list"], true),
                 lock["registry"].clone(),
-                p.invoke(&["run", "--plan"], true),
+                p.invoke(&["run", "--env", "production", "--plan"], true),
                 p.invoke(&["run", "--env", "staging", "--plan"], true),
             ],
             plans(&p),
@@ -1279,7 +1290,8 @@ environment { name: "staging", image: worker(), port: 8081, restart: "unless-sto
             "{source}"
         );
     }
-    assert_eq!(p.invoke(&["run", "--plan"], false), "KS_THROW");
+    let plan = ["run", "--env", "production", "--plan"];
+    assert_eq!(p.invoke(&plan, false), "KS_THROW");
 
     // A destination hook from a library without the deploy command is refused at
     // discovery. From a deploy provider, the run handler still checks the program.
@@ -1410,6 +1422,12 @@ fn global_and_project_subcommands_are_scoped_and_qualified() {
         "kscript/fmt"
     );
     install("alice", "greet", true);
+    // The file name holds the package. Only the editor library's does not.
+    let tools = p.0.join("home/tools");
+    let named = tools.join("greet+alice+tool.json");
+    fs::rename(&named, tools.join("greet.json")).unwrap();
+    assert_eq!(p.invoke(&["greet", "user", "one"], false), "KS_LOCK_DRIFT");
+    fs::rename(tools.join("greet.json"), &named).unwrap();
     install("bob", "greet", false);
     let visible = p.invoke(&["context"], true);
     let list = visible["libraryCommands"].as_array().unwrap();

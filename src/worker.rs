@@ -49,6 +49,20 @@ fn load(dev: bool, locked: bool) -> Result<modules::Worker> {
     modules::load_worker(&entry, dev)
 }
 
+/// Gives the handlers the environment that `kscript run` of the main program
+/// has, without its steps and services. Says whether packages for development
+/// may be there.
+fn choose(named: &[String]) -> Result<bool> {
+    let entry = entry()?;
+    let entry = entry.to_str().ok_or_else(|| failed(""))?;
+    let mut run = [&["run".to_owned(), entry.to_owned()], named].concat();
+    let mut taken = false;
+    modules::commands::launch(&mut run, &mut taken, &mut None)?;
+    modules::environment::ask(&mut run, &mut taken)?;
+    modules::environment::mode(modules::environment::Mode::Run);
+    Ok(!taken && crate::environment(&mut run)? != "prod")
+}
+
 /// The graph for `kscript build worker`.
 pub(crate) fn graph(dev: bool, locked: bool) -> Result<Vec<modules::Module>> {
     Ok(load(dev, locked)?.graph)
@@ -78,7 +92,7 @@ fn processes(options: &mut Vec<String>) -> Result<usize> {
 struct Helpers(Vec<Child>);
 
 impl Helpers {
-    fn start(count: usize, args: &[String], environment: &str, json: bool) -> Result<Self> {
+    fn start(count: usize, args: &[String], named: &[String], json: bool) -> Result<Self> {
         let mut args = args.to_vec();
         if let Some(at) = args.iter().position(|arg| arg == "--workers") {
             args.drain(at..at + 2);
@@ -91,12 +105,7 @@ impl Helpers {
                 .arg("worker")
                 .args(&args)
                 .args(json.then_some("--json"))
-                .args(
-                    (environment != "prod")
-                        .then_some(["--env", environment])
-                        .into_iter()
-                        .flatten(),
-                );
+                .args(named);
             command.env(HELPER, "1").stdin(Stdio::piped());
             helpers.0.push(command.spawn().map_err(failed)?);
         }
@@ -196,18 +205,16 @@ fn say(error: Value, human: bool) {
 }
 
 pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> {
-    let mut args = [&["worker".to_owned()], args].concat();
-    let mut chosen = env::var_os("KSCRIPT_ENV").is_some();
+    let mut args = args.to_vec();
+    let mut named = vec![];
+    // Wherever it stands among the rights.
     if let Some(at) = args.iter().position(|arg| arg == "--env") {
-        chosen = true;
-        // Wherever it stands among the rights.
-        if at + 2 < args.len() {
-            args[at..].rotate_left(2);
+        if at + 1 == args.len() {
+            return Err(crate::usage());
         }
+        named = args.drain(at..at + 2).collect();
     }
-    let environment = crate::environment(&mut args)?;
-    args.remove(0);
-    if chosen && environment == "prod" {
+    if modules::environment::production(&named)? {
         let mut error = diagnostic(
             "KS_TOOL_ENVIRONMENT",
             "Developer commands are disabled in production",
@@ -216,7 +223,9 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
             "Build the worker with kscript build worker --out FILE, and run that file.".into();
         return Err(error);
     }
-    let modules::Worker { graph, jobs } = load(environment != "prod", false)?;
+    let dev = choose(&named)?;
+    let modules::Worker { graph, jobs } = load(dev, false)?;
+    graph[0].start_environment()?;
     let mut compiled = compiler::compile(&graph)?;
     words::repeat(&mut compiled.program.rules);
     compiled.program.arm_reads();
@@ -243,8 +252,9 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
     });
     let mut helpers = Helpers(vec![]);
     if !listing && !helper {
-        helpers = Helpers::start(count, &args, environment, json)?;
+        helpers = Helpers::start(count, &args, &named, json)?;
         if human {
+            modules::environment::announce();
             println!("Working on {}. Stop with Ctrl-C.", jobs.join(", "));
         }
     }
