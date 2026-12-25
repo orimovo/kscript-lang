@@ -176,6 +176,56 @@ fn headers(value: &Value) -> Result<Vec<String>, Wrong> {
     Ok(lines)
 }
 
+/// What this `Content-Security-Policy` does to the client of live components,
+/// a script of the site that sends requests to the site. Each of the two gets 0
+/// when the policy allows it, 1 when it may not and 2 when it does not.
+pub(super) fn blocks_live(policies: &str) -> u8 {
+    const MAY: u8 = 1;
+    const STOPS: u8 = 2;
+    let (mut script, mut connect) = (0, 0);
+    // Each policy of a list holds.
+    for policy in policies.split(',') {
+        let words = |rule: &str| -> Vec<String> {
+            let words = rule.split_ascii_whitespace();
+            words.map(str::to_ascii_lowercase).collect()
+        };
+        let rules: Vec<_> = policy.split(';').map(words).collect();
+        // The first rule of a name counts.
+        let of = |name: &str| {
+            let rule = rules
+                .iter()
+                .find(|r| r.first().is_some_and(|f| f == name))?;
+            Some(&rule[1..])
+        };
+        let has = |all: &[String], word: &str| all.iter().any(|one| one == word);
+        let level = |sources: Option<&[String]>| match sources {
+            None => 0,
+            Some(all) if has(all, "'self'") || has(all, "*") => 0,
+            // A quoted word names no address, so it lets nothing of a site in.
+            Some(all) if all.iter().all(|one| one.starts_with('\'')) => STOPS,
+            // An address can be the site's own.
+            Some(_) => MAY,
+        };
+        let scripts = of("script-src-elem")
+            .or_else(|| of("script-src"))
+            .or_else(|| of("default-src"));
+        // It takes `'self'` away, and the client has no nonce and no hash.
+        let dynamic = scripts.is_some_and(|all| has(all, "'strict-dynamic'"));
+        script = script.max(if dynamic { STOPS } else { level(scripts) });
+        connect = connect.max(level(of("connect-src").or_else(|| of("default-src"))));
+        if of("sandbox")
+            .is_some_and(|all| !(has(all, "allow-scripts") && has(all, "allow-same-origin")))
+        {
+            (script, connect) = (STOPS, STOPS);
+        }
+        // The client reads an answer as HTML, which some browsers then refuse.
+        if of("require-trusted-types-for").is_some() {
+            script = script.max(MAY);
+        }
+    }
+    (script * crate::system::SCRIPT) | (connect * crate::system::CONNECT)
+}
+
 fn advice(key: &str, value: &str) -> String {
     let fixed = value.trim().to_ascii_lowercase();
     let near = match key {
@@ -307,6 +357,48 @@ mod tests {
 
     fn refused(text: &str) -> Wrong {
         policy(&serde_json::from_str(text).unwrap()).expect_err(text)
+    }
+
+    #[test]
+    fn a_policy_stops_live_components_may_or_does_not() {
+        use crate::system::{CONNECT, SCRIPT};
+        let own = "script-src 'self'; connect-src 'self'";
+        for (policy, script, connect) in [
+            ("default-src 'self'", 0, 0),
+            ("frame-ancestors 'none'", 0, 0),
+            ("default-src *", 0, 0),
+            (
+                "DEFAULT-SRC 'none'; Script-Src 'SELF'; connect-src 'self'",
+                0,
+                0,
+            ),
+            (
+                "default-src 'none'; script-src-elem 'self'; connect-src 'self'",
+                0,
+                0,
+            ),
+            ("default-src 'none'", 2, 2),
+            ("default-src 'none'; script-src 'self'", 0, 2),
+            ("default-src 'self'; script-src 'unsafe-inline'", 2, 0),
+            ("default-src 'self'; script-src-elem 'none'", 2, 0),
+            ("default-src 'self'; script-src 'nonce-abc'", 2, 0),
+            ("script-src 'self' 'strict-dynamic'", 2, 0),
+            ("connect-src", 0, 2),
+            // The first rule of a name counts.
+            ("script-src 'none'; script-src 'self'", 2, 0),
+            ("script-src self", 1, 0),
+            ("default-src https:", 1, 1),
+            ("connect-src https://api.example.com", 0, 1),
+            ("require-trusted-types-for 'script'", 1, 0),
+            ("sandbox allow-scripts", 2, 2),
+            ("sandbox allow-scripts allow-same-origin", 0, 0),
+            // Each policy of a list holds.
+            (own, 0, 0),
+            ("default-src 'self', default-src 'none'", 2, 2),
+        ] {
+            let expected = (script * SCRIPT) | (connect * CONNECT);
+            assert_eq!(blocks_live(policy), expected, "{policy}");
+        }
     }
 
     #[test]

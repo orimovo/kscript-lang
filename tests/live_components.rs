@@ -6,7 +6,7 @@
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf, process::Command};
 
-const VIEW: &str = r#"
+pub(crate) const VIEW: &str = r#"
 export sealed type Html with [string] {}
 export fn escapeValue(value: any): string => "{value}"->replace("&", "&amp;")->replace("<", "&lt;")->replace("\"", "&quot;")
 export fn escapeUrl(value: any, attribute: string, next: string): string => "{value}"

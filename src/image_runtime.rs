@@ -246,6 +246,9 @@ impl Input {
         })?;
         let strings = self.list(Self::name)?;
         let slots = self.layouts()?;
+        let seen = u8::try_from(self.usize()?).ok()?;
+        #[cfg(not(feature = "host"))]
+        let _ = seen;
         let rules = self.list(|r| {
             Some(Rule {
                 base: r.text()?,
@@ -281,7 +284,7 @@ impl Input {
             slots,
             rules,
             #[cfg(feature = "host")]
-            ahead: Default::default(),
+            ahead: crate::vm::Ahead(None, seen),
         })
     }
 }
@@ -309,6 +312,7 @@ pub fn start(bytes: &'static [u8]) {
             runtime::refuse(true, 3, format_args!("{code}"))
         }
         failures::watch(&program.rules);
+        system::at_start(program.ahead.1);
         launch(&options, &program.rules, || {
             words::turns(&program.rules, || {
                 system::renew();
