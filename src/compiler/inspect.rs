@@ -49,7 +49,7 @@ impl Context<'_> {
             .chain(shared)
             .map(|(name, i)| (name.to_string(), self.constant_values[i].value.clone()))
             .collect();
-        all.sort_by(|a, b| a.0.cmp(&b.0));
+        maps::arrange(&mut all, &|a, b| a.0.cmp(&b.0));
         all.dedup_by(|a, b| a.0 == b.0);
         all
     }
@@ -360,6 +360,6 @@ fn pure(cx: &Context<'_>, first: usize) -> Result<Vec<usize>> {
             }
         }
     }
-    known.sort_unstable();
+    maps::sort(&mut known);
     Ok(known)
 }

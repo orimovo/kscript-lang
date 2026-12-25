@@ -1442,7 +1442,7 @@ impl<'a> Context<'a> {
             // them all, and none is covered.
             let set = |id: usize| {
                 let mut names: Vec<_> = self.declarations[id].private.iter().collect();
-                names.sort_unstable();
+                maps::sort(&mut names);
                 names.dedup();
                 names.iter().all(|(_, set)| *set) && names.len() == rule.text.len()
             };

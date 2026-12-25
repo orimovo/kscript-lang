@@ -1048,13 +1048,13 @@ fn test_only(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-/// One copy of the sort, about 6 KB, for every list of JSON values.
+/// One copy of the sort for every list of JSON values.
 #[inline(never)]
 pub(crate) fn sort_values(
     items: &mut [Value],
-    compare: &mut dyn FnMut(&Value, &Value) -> std::cmp::Ordering,
+    compare: &dyn Fn(&Value, &Value) -> std::cmp::Ordering,
 ) {
-    items.sort_by(compare);
+    crate::maps::arrange(items, compare);
 }
 
 fn denied() -> Value {
@@ -2371,7 +2371,7 @@ impl<'a> Graph<'a> {
             .filter(|(n, _)| package.dependencies.contains_key(*n))
             .flat_map(|(_, p)| p.folders.iter().cloned())
             .collect();
-        folders.sort();
+        crate::maps::sort(&mut folders);
         folders.dedup();
         let mut names: BTreeMap<&str, &str> = BTreeMap::new();
         for folder in &folders {
@@ -2440,7 +2440,7 @@ impl<'a> Graph<'a> {
                     files.push(file);
                 }
             }
-            files.sort();
+            crate::maps::sort(&mut files);
             if files.len() > 256 {
                 return Err(bad("A folder holds at most 256 files"));
             }

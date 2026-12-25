@@ -586,7 +586,7 @@ pub fn sort<T: Ord>(items: &mut [T]) {
 }
 
 /// Puts the items in order. Equal ones keep theirs.
-fn arrange<T>(items: &mut [T], order: &dyn Fn(&T, &T) -> Ordering) {
+pub fn arrange<T>(items: &mut [T], order: &dyn Fn(&T, &T) -> Ordering) {
     let mut places = places(items.len(), &|a, b| order(&items[a], &items[b]));
     for at in 0..places.len() {
         // Every swap puts one item in its last place.
@@ -605,7 +605,7 @@ fn places(len: usize, order: &dyn Fn(usize, usize) -> Ordering) -> Vec<usize> {
         return vec![];
     }
     let mut sorted: Vec<usize> = (0..len).collect();
-    sorted.sort_by(|&a, &b| order(a, b));
+    crate::values::arrange(&mut sorted, &mut |a, b| order(a, b));
     let mut places = vec![0; len];
     for (place, &at) in sorted.iter().enumerate() {
         places[at] = place;

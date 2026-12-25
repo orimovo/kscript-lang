@@ -1503,7 +1503,7 @@ impl Val {
             (List(xs), "#sortBy", [List(keys), Bool(descending)]) if keys.len() == xs.len() => {
                 let mut order: Vec<usize> = (0..xs.len()).collect();
                 let mut failed = false;
-                order.sort_by(|&a, &b| {
+                arrange(&mut order, &mut |a, b| {
                     let ordering = keys[a].compare(&keys[b]).unwrap_or_else(|| {
                         failed = true;
                         Ordering::Equal
@@ -1842,6 +1842,13 @@ fn text_items<'a>(items: impl Iterator<Item = &'a str>) -> ValueResult {
 
 fn characters(s: &str) -> ValueResult {
     list(s.chars().map(|c| Str(c.to_string().into())))
+}
+
+/// Sorts the numbers of items. Equal ones stay as they stand. The one stable sort
+/// of the program: another costs 5 KB for each kind of item.
+#[inline(never)]
+pub(crate) fn arrange(places: &mut [usize], order: &mut dyn FnMut(usize, usize) -> Ordering) {
+    places.sort_by(|&a, &b| order(a, b));
 }
 
 fn number(s: &str, whole: bool, fallback: Option<&Val>) -> ValueResult {
@@ -2299,7 +2306,11 @@ fn grouped(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
         }
     }
     match name {
-        "common" => groups.sort_by_key(|(_, n)| std::cmp::Reverse(*n)),
+        "common" => {
+            let mut order: Vec<usize> = (0..groups.len()).collect();
+            arrange(&mut order, &mut |a, b| groups[b].1.cmp(&groups[a].1));
+            groups = order.into_iter().map(|at| groups[at]).collect();
+        }
         "difference" | "intersect" => {
             // A group that `other` holds too has its count set to 0, so no
             // second set is built.

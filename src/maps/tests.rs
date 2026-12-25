@@ -138,3 +138,23 @@ fn a_list_sorts_as_with_the_standard_sort() {
         assert!(pairs.is_sorted());
     }
 }
+
+#[test]
+fn a_long_list_sorts_as_with_the_standard_sort_in_any_order() {
+    let mut dice = Dice(5);
+    let many = 60_000u64;
+    let shapes: [&mut dyn FnMut(u64) -> u64; 5] = [
+        &mut |at| at,
+        &mut |at| many - at,
+        &mut |_| dice.roll(many),
+        &mut |at| at % 7,
+        &mut |_| 1,
+    ];
+    for key in shapes {
+        let mut ours: Vec<_> = (0..many).map(|at| (key(at), at)).collect();
+        let mut std = ours.clone();
+        arrange(&mut ours, &|a, b| a.0.cmp(&b.0));
+        std.sort_by_key(|pair| pair.0);
+        assert!(ours == std);
+    }
+}
