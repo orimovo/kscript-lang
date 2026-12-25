@@ -794,32 +794,47 @@ fn a_folder_that_is_busy_for_a_moment_is_listed_and_deleted() {
     assert!(dir.names().is_empty());
 }
 
-/// Windows follows a junction. One that takes a folder's place while the folder
-/// is busy must not be read. Its target is kept, so nothing here depends on time.
+/// Windows follows a junction. One that takes the place of a folder, or of the
+/// one above, while the folder is busy must not be read. The targets are kept,
+/// so nothing here depends on time.
 #[cfg(windows)]
 #[test]
 fn a_junction_that_comes_while_a_folder_is_read_is_not_followed() {
     let dir = Temp::new(&[]);
-    fs::create_dir_all(dir.0.join("in/sub")).unwrap();
-    fs::create_dir(dir.0.join("outside")).unwrap();
-    fs::write(dir.0.join("outside/secret"), "s").unwrap();
+    for folder in ["in/sub", "in/a/sub", "direct", "above/sub"] {
+        fs::create_dir_all(dir.0.join(folder)).unwrap();
+    }
     dir.grant(&["--read"], "in");
-    let _kept = keep(&dir.0.join("outside"), false);
+    let _kept = [
+        keep(&dir.0.join("direct"), false),
+        keep(&dir.0.join("above/sub"), false),
+    ];
     crate::system::CHECKED.set(|path| {
-        let was = path.with_file_name("was");
-        if path.ends_with("sub") && !was.exists() {
-            fs::rename(path, was).unwrap();
+        if !path.ends_with("sub") {
+            return;
+        }
+        // The folder itself, or the one above it.
+        let parent = path.parent().unwrap();
+        let (folder, grant, target) = match parent.ends_with("a") {
+            true => (parent, parent.parent().unwrap(), "above"),
+            false => (path, parent, "direct"),
+        };
+        let was = grant.join(format!("was-{target}"));
+        if !was.exists() {
+            fs::rename(folder, was).unwrap();
             // `mklink` knows no `\\?\` before a path.
             let plain = |path: &Path| path.to_str().unwrap().replace(r"\\?\", "");
-            let target = path.parent().unwrap().with_file_name("outside");
+            let target = grant.with_file_name(target);
             let mut make = std::process::Command::new("cmd");
-            make.args(["/d", "/c", "mklink", "/J", &plain(path), &plain(&target)]);
+            make.args(["/d", "/c", "mklink", "/J", &plain(folder), &plain(&target)]);
             assert!(make.output().unwrap().status.success());
         }
     });
-    let listed = run("hostList", &[text("sub"), Val::Bool(true)]);
+    let list = |folder: &str| run("hostList", &[text(folder), Val::Bool(true)]);
+    let (direct, above) = (list("sub"), list("a/sub"));
     crate::system::CHECKED.set(|_| {});
-    assert_eq!(listed, Err(DENIED.into()));
+    assert_eq!(direct, Err(DENIED.into()));
+    assert_eq!(above, Err(IO.into()));
 }
 
 /// Runs `icacls` on a folder, and says whether it did it.

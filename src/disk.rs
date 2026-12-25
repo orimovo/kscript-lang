@@ -193,6 +193,25 @@ impl Listing {
     }
 }
 
+/// Whether a folder and those above it are folders still, none of them a link.
+/// A link above ends the call: what comes next would be read through it too.
+fn unmoved(path: &Path) -> Checked<()> {
+    // From the top, so that nothing is looked at through a link.
+    let above: Vec<_> = path.ancestors().skip(1).collect();
+    for part in above.into_iter().rev() {
+        match look(part) {
+            Ok(found) if found.is_dir() => {}
+            Err(DENIED) => return Err(IO),
+            Ok(_) => return Err(MISSING),
+            Err(code) => return Err(code),
+        }
+    }
+    match look(path)?.is_dir() {
+        true => Ok(()),
+        false => Err(MISSING),
+    }
+}
+
 /// The names in a folder, and `KS_VALUE_LIMIT` when it holds more than `most`.
 /// Windows refuses one that is being deleted as it refuses one that may not be
 /// read, so this looks again: the first is missing then, the second stays.
@@ -200,14 +219,9 @@ fn names(path: &Path, most: usize, deadline: Instant) -> Checked<Vec<OsString>> 
     let mut again = false;
     settled(|| {
         check(deadline)?;
-        // Windows follows a link that came while this waited: look again, at
-        // the folders above too, which no handle keeps in place.
+        // Windows follows a link that came while this waited, so look again.
         if again && cfg!(windows) {
-            for part in path.ancestors() {
-                if !look(part)?.is_dir() {
-                    return Err(MISSING);
-                }
-            }
+            unmoved(path)?;
         }
         again = true;
         let mut names = Vec::new();

@@ -13,6 +13,6 @@
 
 `delete(name, all)` reads folders the same way, so it has the same fix.
 
-A security review found what looking again opens on Windows, which follows junctions: one that takes the folder's place during the wait would be read. Each new try now looks at the folder and those above it first. A failure part way through the names counts as missing only when the system says not found, so a failing disk stays `KS_IO`.
+A security review found what looking again opens on Windows, which follows junctions: one that takes the folder's place during the wait would be read. Each new try now looks at the folders above and then at the folder. A link above ends the call with `KS_IO`, so that nothing after it is read through the link. A failure part way through the names counts as missing only when the system says not found, so a failing disk stays `KS_IO`.
 
 Four tests in [tests.rs](../src/disk/tests.rs), Windows only: deleted while listed, busy for a moment, refused for good, and a junction that comes during the wait. No other system can refuse a folder this way, so they cannot run on macOS or Linux. Before the fix, the first two [failed on Windows](https://github.com/orimovo/kscript-lang/actions/runs/51782935512) with `KS_IO`. The test of two calls stays as strict as it was.
