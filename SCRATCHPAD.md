@@ -678,3 +678,20 @@ Not run: Windows and Linux.
 | The digest of `kscript/random` in `reviewed` | Only that source gets `hostEntropy` and `hostRandom` |
 
 Executed: `tests/moments.rs`, `tests/web_addresses.rs`, `tests/clock_and_random.rs`, `tests/type_messages.rs` on the VM and as built programs on macOS. Read only: the Windows source in `meter/src/system.rs`.
+
+### ERRORS-1 · Caught mistakes, large values, the log, security review · Open
+
+25 December · Scripts, errors part · `feat/scripts`. Files: `src/faults.rs`, `src/room.rs`, `src/log.rs`, `src/memory.rs` (`ask`, `said`), `src/system.rs` (`steps`, `answering`, `call`), `src/words.rs` (`stopped`, `written`), `src/compiler/exceptions.rs`, `src/compiler/entry.rs`, `src/modules/grants.rs`.
+
+| Change to review | Rule it must keep |
+| --- | --- |
+| A request that builds a very large text, list or map | It ends alone with `KS_MEMORY`, `KS_TIMEOUT` or `KS_STEP_LIMIT`, and the next one is answered. Work on a large value counts as steps, so it cannot run past the deadline |
+| Limits on what enters | Unchanged: bodies, one read or write of a file, frames, answers of a provider, JSON in a request, depth, values that the compiler works out |
+| No step limit | Only where a person waits. Not for a request, a test, a plan of a command, the editor or work at compile time |
+| `catch Index` and the other names | Limits, rights, hidden values and wrong types of a program stay fatal, also inside such a `catch` |
+| `path` of `FileNotFound` | The name that the program gave, never the folder on the machine |
+| Names in a built program | Only paths from the folder of the main file. `--no-places` has none. A visitor sees none |
+| A line of the log | No hidden value, no line end or control character of a value, no field of the logger's own, 16 KiB. A failed request has no address, header, body or text of its error |
+| `hostLog` without a right | A package learns nothing from it and writes nowhere else. `hostLogged` is `KS_TEST_ONLY` |
+
+Executed on macOS, in the VM and as built programs: the tests named in [the progress file](progress/2026-12-24-scripts.md#errors-limits-and-the-log). Not run: Windows, a real collector of log lines.
