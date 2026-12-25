@@ -323,7 +323,7 @@ pub fn start(bytes: &'static [u8]) {
         if let Err(code) = system::configure(&options) {
             runtime::refuse(true, 3, format_args!("{code}"))
         }
-        failures::watch(&program.places, &program.rules);
+        failures::watch(&*program.places, &program.rules);
         launch(&options, &program.places, || {
             words::turns(&program.rules, || {
                 system::renew();

@@ -463,7 +463,7 @@ impl Watch {
     fn swap(&self, turn: u64, side: Option<Side>) {
         self.sockets.between(|| {
             if let (Some(mut side), Some(state)) = (side, state().as_mut()) {
-                failures::watch(&side.places, &side.rules);
+                failures::watch(side.places.clone(), &side.rules);
                 // It may hold values of types that changed.
                 slots::clear();
                 let settings = settings::restore(std::mem::take(&mut side.settings));

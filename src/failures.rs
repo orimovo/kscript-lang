@@ -7,6 +7,7 @@ use crate::{
     words::LOGGED,
 };
 use std::{
+    borrow::Cow,
     sync::{Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -16,15 +17,16 @@ const METHODS: [&str; 7] = ["GET", "POST", "HEAD", "PUT", "PATCH", "DELETE", "OP
 
 /// Where the instructions of the program that answers now were written, and
 /// whether it has a line for every request.
-static LINES: Mutex<(String, bool)> = Mutex::new((String::new(), false));
+static LINES: Mutex<(Cow<'static, str>, bool)> = Mutex::new((Cow::Borrowed(""), false));
 
-fn lines() -> MutexGuard<'static, (String, bool)> {
+fn lines() -> MutexGuard<'static, (Cow<'static, str>, bool)> {
     LINES.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub fn watch(places: &str, rules: &[Rule]) {
+/// A built program lends its table, which would else be in memory twice.
+pub fn watch(places: impl Into<Cow<'static, str>>, rules: &[Rule]) {
     let every = rules.iter().any(|rule| rule.base == LOGGED);
-    *lines() = (places.to_owned(), every);
+    *lines() = (places.into(), every);
 }
 
 /// `file:line` where it failed, and then of each caller.

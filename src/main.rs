@@ -527,7 +527,7 @@ fn command(
         compiled.trace(&modules[0].path, false);
     }
     #[cfg(feature = "host")]
-    failures::watch(&compiled.program.places, &compiled.program.rules);
+    failures::watch(compiled.program.places.clone(), &compiled.program.rules);
     if matches!(action, "check" | "explain" | "describe")
         && let Some(error) = modules::mistakes::joined(doc::errors(&modules[0], &modules))
     {
