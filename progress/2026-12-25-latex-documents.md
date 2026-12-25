@@ -25,7 +25,7 @@ The row asked for a value that opens Word, PDF and slide files. The old `documen
 
 ## Review
 
-An independent review found that a few thousand letters of LaTeX could stop the program past any catch, in five ways: a long list, a `$` in a comment or address that hid formulas from the count, `\\[` in many groups, many openers that nothing closes, and a long link over many pieces. All are fixed in kscript-libraries#186, with tests/documents-latex-limits.test.kscript. A writer can still meet the step limit on formulas close to 40,000 letters, as it can for `->formula` and `->markdown` (seen with `->toHtml`, not changed).
+An independent review found that a few thousand letters of LaTeX could stop the program past any catch, in five ways: a long list, a `$` in a comment or address that hid formulas from the count, `\\[` in many groups, many openers that nothing closes, and a long link over many pieces. `->words()` stopped it too, on a long run of spaces. All are fixed in kscript-libraries#186, with tests/documents-latex-limits.test.kscript; link addresses now have a limit of 200,000 bytes. A writer can still meet the step limit on formulas close to 40,000 letters, as it can for `->formula` and `->markdown` (seen with `->toHtml`, not changed).
 
 ## Checks
 
