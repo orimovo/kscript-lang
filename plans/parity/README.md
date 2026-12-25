@@ -30,9 +30,9 @@ A way round does not close a row (decided 24 December). When a library cannot do
 | [Documents](documents.md) | 81 | 31 | 42 | 7 | 1 | 6 |
 | [Desktop](desktop.md) | 74 | 0 | 43 | 31 | 0 | 25 |
 | [Tests, debugging and errors](devtools.md) | 150 | 72 | 54 | 23 | 1 | 6 |
-| [Commands and projects](cli-projects.md) | 198 | 82 | 81 | 34 | 1 | 30 |
+| [Commands and projects](cli-projects.md) | 198 | 84 | 81 | 32 | 1 | 26 |
 | [Found at the end](critic.md) | 23 | 9 | 6 | 8 | 0 | 3 |
-| **Total** | **1627** | **817** | **598** | **204** | **8** | **155** |
+| **Total** | **1627** | **819** | **598** | **202** | **8** | **151** |
 
 Rows for saving, filtering and joining records, dates, numbers and money, desktop windows, component looks, defaults in typed literals, files, questions in a terminal, CSV and YAML, sorting and counting records, transactions, migrations, queues, Markdown, tests and second programs of a project, and settings and environments already include what merged on 24 December, after 0.16.0. They need the next release of the compiler and of the libraries.
 

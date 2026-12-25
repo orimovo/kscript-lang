@@ -1,12 +1,13 @@
 import "kscript/database" as database
+import "kscript/orm" as orm
 import "kscript/test" as test
 import "kscript/test-app" as app
+import "../models/note.kscript" { Note }
 
 fn testPage() {
     database.migrate()
-    test.equal(app.get("/").status, 200)
-    let form = { "Content-Type": "application/x-www-form-urlencoded", "Accept": "text/html" }
-    test.equal(app.post("/", "text=Milk", headers: form).status, 303)
+    Note->create(text: "Milk")
     test.contains(app.get("/").body, "<li>Milk</li>")
-    test.equal(app.post("/", "other=1", headers: form).status, 422)
+    let form = { "Content-Type": "application/x-www-form-urlencoded", "Accept": "text/html" }
+    test.equal(app.post("/", "text=Tea", headers: form).status, 403)
 }

@@ -19,7 +19,7 @@ Observation and reproduction command
 Evidence, remaining checks and next owner
 ```
 
-### MAKE-1 · Files and routes written by kscript make · Review owed
+### MAKE-1 · Files and routes written by kscript make · Reviewed, services beside the project still owed
 
 25 December · Starters · `feat/starters`. Files: `src/make/*`, `src/make.rs`, `src/compiler/scoped.rs` (`model_binder`, `block_child`), `src/compiler/records.rs` (`fill_new`, `leave_out_nulls`).
 
@@ -27,10 +27,11 @@ Evidence, remaining checks and next owner
 | --- | --- |
 | Words of the command become source text | Each is one name, field or path to the parser first. No word ends a declaration or starts another |
 | A file of the user is replaced | Never through a link or outside the project, and only if it still holds the text that was read. All old statements stay |
-| A copy of the project in the temporary folder | 0700, without hidden files, links, databases, keys and the configuration of the service. Gone at the end. ⚠️ A command that is killed leaves it there |
+| A copy of the project in the temporary folder | 0700, only `.kscript` files, `kscript.json` and `kscript.libs.lock`. Gone at the end and after Ctrl-C. The next command removes what a killed one left |
 | `--add` | Only packages of a fixed list, only `listen` and `service`, and only after a yes or the flag |
-| Locks are refreshed | Never with a new package or right |
-| A model is bound through the file that declares it | Only for files of the application, whose rights are one set |
+| Locks are refreshed | Never with a new package, a new right or a package that differs from the lock |
+| A model is bound through the file of its handler, or the one that declares it | The declaring file only in the application, whose rights are one set. A package reads its own model with the rights it was given, never without them |
+| Routes for a model with a policy | Each asks it. A policy that lacks the function stops the command |
 | Defaults for a struct in `create` | No `private` field from data, a hidden default stays hidden |
 
 New projects and deployment files, also `feat/starters`: `src/make/app.rs`, `src/make/deploy.rs`, `src/local_service.rs`, one line of `load_call` in `src/modules/blocks.rs`; in kscript-libraries `kscript/server` 0.5.0 and `kscript/docker` 0.5.0.
@@ -44,8 +45,9 @@ New projects and deployment files, also `feat/starters`: `src/make/app.rs`, `src
 | `server.Services`: a tag, sum, folder or store with other characters | Refused before a Dockerfile is written. No address can be a store |
 | `docker(build:)` with `$` in the recipe | Compose fills in nothing |
 
-<<<<<<< HEAD
-Services beside the project and mapped JSON, also `feat/starters`: `src/lifecycle.rs`, `src/command_env.rs` (`Files::mounted`), `src/make/deploy.rs` (`secret`), `src/make/sample.rs`; in kscript-libraries `remote/receiver.py`, `services/src/private.rs` (`password`), `services/src/storage/pg.rs` (`near`), `kscript/run` 0.9.0.
+New projects reviewed on 25 December, with programs of its own: [what changed](progress/2026-12-24-starters.md#second-review-of-new-projects-25-december). Next owner: Starters.
+
+⚠️ Review owed for the rest. Services beside the project and mapped JSON, also `feat/starters`: `src/lifecycle.rs`, `src/command_env.rs` (`Files::mounted`), `src/make/deploy.rs` (`secret`), `src/make/sample.rs`; in kscript-libraries `remote/receiver.py`, `services/src/private.rs` (`password`), `services/src/storage/pg.rs` (`near`), `kscript/run` 0.9.0.
 
 | Try | Rule it must keep |
 | --- | --- |
@@ -57,11 +59,11 @@ Services beside the project and mapped JSON, also `feat/starters`: `src/lifecycl
 | `kscript run` with a secret that is not allowed, a killed process, two runs at once | No secret without `--pass-env`. The private folder is swept later |
 | `make docker` where `.secrets` is a link or `.gitignore` does not name it | Nothing is written, and the note says what to do |
 | `make type --sample` with keys that end a string or a comment | The key is data. The file parses as one struct |
-=======
-New projects reviewed on 25 December, with programs of its own: [what changed](progress/2026-12-24-starters.md#second-review-of-new-projects-25-december). Next owner: Starters.
->>>>>>> origin/feat/new-projects-review
 
 Reproduce with the two commands in [the progress note](progress/2026-12-24-starters.md#checks). Executed on macOS with SQLite and PostgreSQL 17. Windows and Linux run in CI only.
+
+Independent review, 25 December, on macOS. [Its progress file](progress/2026-12-25-make-review.md) lists each rule with its test, and what was only read.
+
 ### OLD-1 · Code for earlier native versions · Reviewed
 
 24 December · Compiler maintainers · `perf/drop-old-version-code`. Files: `src/modules.rs` (`REVIEWED`, `session_policy`, `view_plan`), `src/views.rs`, `src/view_html.rs`.

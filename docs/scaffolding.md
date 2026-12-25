@@ -26,14 +26,14 @@ kscript test --service local
 kscript serve --service local
 ```
 
-Open <http://127.0.0.1:8000/>, write a note and restart the command. The note is still there.
+Open <http://127.0.0.1:8000/>. Guests read the notes, and nobody can add one yet. To let them, write `=> true` behind `create` in `policies/note.kscript`, run `kscript lock`, start again and write a note. It is still there after a restart.
 
 | Part | Detail |
 | --- | --- |
 | `--service local` | A [local database](queues.md#the-local-queue) in `.kscript/services`, with the `kscript-services` program beside `kscript` |
 | `kscript serve --service local` | Runs new migrations first and prints their names. If one fails, nothing starts and the message names it. Any other service is never migrated by `serve`: use `kscript db migrate` |
 | `README.md` of the project | The commands and what each file is for |
-| ⚠️ `policies/note.kscript` | Anyone may add, change and delete notes until you write there who may |
+| ⚠️ `policies/note.kscript` | Nobody can add, change or delete notes until you write there who may. The tests of the project expect that too |
 
 ### Choose the parts
 
@@ -180,9 +180,11 @@ export struct Address {
 | Fields, in a script, in CI or with `--json` | Nothing is asked. You get the sample file |
 | A name, in a script | An error with an example |
 
+The fields of a model become columns, so their names have small letters, digits and `_`, such as `per_page`.
+
 `--dry-run` shows the files and lines and writes nothing. A word that does not fit is named in the error, and then nothing is written either. No command writes over a file.
 
-`kscript make error CardRefused --status 402` gives the [status of the request](errors.md#tell-a-visitor-of-a-site) that ends with this error.
+`kscript make error CardRefused --status 402` writes the [status of the request](errors.md#tell-a-visitor-of-a-site) that ends with this error.
 
 ## Make a type from JSON
 
@@ -278,8 +280,10 @@ kscript test --service local
 
 | Safety | Rule |
 | --- | --- |
-| Who may change rows | ⚠️ Anyone, until you write it into the policy. The command and the file say so. When a file of the project imports `kscript/auth`, adding, changing and deleting need a signed-in user. Ownership is never checked |
-| `hidden` and `private` fields | Not taken from a request and not in an answer. One without a default stops the command |
+| Who may change rows | ⚠️ Nobody, until you write `=> true` or a rule of your own into the policy. The command and the file say so. When a file of the project imports `kscript/auth`, adding, changing and deleting need a signed-in user. Ownership is never checked |
+| What a request may set | ⚠️ Every field of the model that is not `hidden`, also one such as `admin`. They are listed in `BookInput`, in the controller. Take out what only you decide |
+| `hidden` fields | Not taken from a request and not in an answer. One without a default stops the command |
+| The list, `GET /books` | It asks no policy and shows every row |
 | Seeder | Adds one example book, and nothing when the table has rows |
 | Together or not at all | Every file is compiled in a copy of the project first. If one cannot be written, the others are taken back |
 
@@ -287,7 +291,7 @@ kscript test --service local
 
 A project without `kscript/orm` gets nothing written. The command lists the libraries and the rights they need, such as `kscript/orm needs service`. At a terminal it asks, and Enter means no. In a script add `--add`. It then does what [`kscript lib add`](packages.md) does and allows the listed rights in `kscript.json`, no others.
 
-A [lock](packages.md#one-lock-for-a-project) is refreshed when the new files bring no library and no right. Otherwise the command prints the `kscript lock` line for you to run.
+A [lock](packages.md#one-lock-for-a-project) is refreshed when the new files bring no library and no right, and every library is still the one in the lock. Otherwise the command prints the `kscript lock` line for you to run.
 
 ## Add a route
 
@@ -308,7 +312,8 @@ kscript make route /health --to health.show --api
 | `--method post` | `get` when left out |
 | `--api` | `routes/api.kscript`, below `/api`. Else `routes/web.kscript`. A program that lists one route file uses that one |
 | New route file | Also listed in the `bootstrap` block of the program |
-| Policy | A model with a policy gets `->can(…)` for its route |
+| Policy | A model with a policy gets `->can(…)` for its route. A policy without that function stops the command, and `--resource` is refused, because it asks no policy |
+| No policy | The command says that anyone can send the request, when it is not a `get` |
 
 The line goes to the end of the `routes` block. Every other byte of the file stays as it was. The command refuses a route that an earlier one would answer, and says which line that is. If the file has no `routes` block or two of them, the error says which line goes where.
 

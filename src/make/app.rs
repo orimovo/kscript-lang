@@ -360,9 +360,9 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
     let docker = choices.docker.then_some("docker").into_iter();
     let targets: Vec<_> = docker.chain(choices.deploy.as_deref()).collect();
     let (mut notes, mut later) = (vec![], vec![]);
-    if choices.stores() && targets.is_empty() {
+    if choices.stores() {
         notes.push(
-            "Anyone may add, change and delete notes. Write who may in policies/note.kscript"
+            "Nobody can add, change and delete notes yet. Decide who may in policies/note.kscript"
                 .to_owned(),
         );
     }
