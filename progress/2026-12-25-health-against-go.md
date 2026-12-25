@@ -10,14 +10,15 @@ GitHub runners, Go in the same job, a new connection for each request, 24 trials
 
 | Processor | Run | Go, requests/s | Built app, main → now | To Go | `kscript run`, main → now | To Go |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| EPYC 9V45 | 51736789271, without step 8 | 26,308 | 24,498 → 28,974 | −6.0% → +10.5% (24 of 24) | 23,059 → 27,481 | −11.6% → +3.7% (20 of 24) |
-| EPYC 9V74 | 51736789271, without step 8 | 18,288 | 16,020 → 18,665 | −11.0% → +2.3% (17 of 24) | 15,263 → 17,718 | −16.5% → −3.6% (7 of 24) |
-| EPYC 7763 | 51742233286 | 12,206 | 10,400 → 11,934 | −14.9% → −2.1% (5 of 24) | 9,886 → 11,117 | −18.9% → −8.3% |
-| Xeon 6973P-C | 51738872561 | 30,910 | 24,634 → 29,378 | −22.2% → −4.9% | 23,268 → 27,804 | −23.9% → −11.2% |
-| Xeon 8573C | 51742233286 | 25,394 | 19,335 → 23,225 | −23.1% → −9.5% | 19,207 → 22,119 | −24.8% → −13.1% |
-| ARM64 | 51742233286 | 17,778 | 13,301 → 16,586 | −24.5% → −7.0% (3 of 24) | 13,111 → 15,837 | −25.8% → −11.7% |
+| EPYC 9V45 | 51746133121 | 24,374 | 23,483 → 27,326 | −2.8% → +12.9% (24 of 24) | 22,395 → 25,456 | −8.9% → +4.9% (22 of 24) |
+| EPYC 9V74 | 51748144347 | 18,142 | 15,797 → 18,832 | −13.0% → +4.5% (22 of 24) | 15,048 → 18,033 | −16.3% → −0.1% (10 of 24) |
+| EPYC 9V74, another machine | 51748144347 | 17,975 | 15,964 → 18,884 | −11.6% → +4.7% (21 of 24) | 15,039 → 17,434 | −16.2% → −2.6% (3 of 24) |
+| EPYC 7763 | 51742233286 | 12,206 | 10,400 → 11,934 | −14.9% → −2.1% (5 of 24) | 9,886 → 11,117 | −18.9% → −8.3% (0 of 24) |
+| Xeon 6973P-C | 51738872561 | 30,910 | 24,634 → 29,378 | −22.2% → −4.9% (0 of 24) | 23,268 → 27,804 | −23.9% → −11.2% (0 of 24) |
+| Xeon 8573C | 51748144347 | 24,849 | 19,292 → 22,950 | −22.5% → −7.2% (0 of 24) | 18,790 → 22,047 | −24.0% → −11.4% (0 of 24) |
+| ARM64 | 51748144347 | 16,461 | 12,882 → 15,626 | −22.2% → −4.9% (8 of 24) | 12,040 → 15,138 | −26.4% → −8.3% (1 of 24) |
 
-The middle half of the trials lies within about 5% of the median. All of the gain from main to now is outside of it: 12% to 25%.
+The middle half of the trials lies within about 5% of the median. All of the gain from main to now is outside of it: 10% to 26%.
 
 ## Steps
 
@@ -33,9 +34,11 @@ The gain over the step before it, built app and `kscript run`, in all jobs that 
 | 6 | The reactor sends small replies while another request waits | −1.1% to −5.0% | | taken back |
 | 7 | A worker reads the requests that came while it worked, and wakes nobody | −0.9% to +6.7% | 6 of 8 | kept |
 | 8 | A small reply with two calls of the system fewer | +0.6% to +3.2% | 1 of 8 | kept with step 5 |
+| 9 | The reactor is woken for a body on its way, and looks soon after each wake | a repair | | kept |
+| 10 | It does not rest beside a client that sends 32 KB or takes 64 KB at a time | a repair | | kept |
 | 5 and 8 | Measured together, run 51742233286 | 0% to +4.7% | 3 of 8 | 3% to 5% less processor time for a request in all four jobs |
 
-Steps 1 to 5 are runs 51722467452 and 51724652952, step 6 is 51733582808, step 7 is 51736789271 and step 8 is 51738872561.
+Steps 1 to 5 are runs 51722467452 and 51724652952, step 6 is 51733582808, step 7 is 51736789271, step 8 is 51738872561, step 9 is 51746133121 and step 10 is 51748144347. Step 9 changed `/health` by less than the spread. Step 10 was not beside step 9 in one job. Against main it gains 16% to 26% there.
 
 Not tried: a worker that takes connections itself. It has to wait for a connection and for the events of sockets at once. That needs `poll`, so unsafe code or a new dependency.
 
@@ -47,28 +50,42 @@ A request costs KScript less processor time than Go: 47 against 59 µs on the Xe
 
 | Load | Result |
 | --- | --- |
-| One client, one worker | Built app −35.0% to 0% → **+8.1% to +29.5%** to Go. `kscript run` −36.3% to −3.0% → **+7.2% to +25.1%**. Each of the 8 trials in 12 jobs beats Go |
-| Four workers, eight clients | Built app −9.7% to +3.0% → −6.6% to +9.1% to Go. `kscript run` −13.4% to −1.7% → −11.3% to +3.5% |
-| Bodies, long replies, WebSockets, slow clients | LOADS |
+| One client, one worker, to Go | Built app −35.6% to −0.0% → **+8.1% to +33.9%**. `kscript run` −36.6% to −2.3% → **+7.2% to +27.9%**. Each trial of the 20 jobs since step 7 beats Go |
+| Four workers, eight clients, to Go | Built app −9.8% to +4.7% → **−6.6% to +11.8%**. `kscript run` −13.4% to +0.1% → **−11.3% to +8.0%** |
+
+Time for one, built app, now against main, in the four jobs of run 51748144347. Less is better:
+
+| Load | One worker | Four workers |
+| --- | ---: | ---: |
+| One 900 KB body | −46% to −44% | −45% to −44% |
+| One 900 KB reply | −46% to −32% | −51% to −42% |
+| 8 clients, 900 KB bodies | −33% to −26% | −46% to −38% |
+| 8 clients, 900 KB replies | −18% to +33% | −16% to −10% |
+| 100 messages on a WebSocket | −0% to +0% | +0% to +0% |
+| 8 WebSockets, 100 messages | −17% to −2% | −6% to +3% |
+| Small, beside 32 slow clients | −23% to −12% | −40% to −18% |
+
+The one figure above main, eight long replies with one worker, is from one job of four. There the times fall into two groups, for main too: 533 to 1,189 µs against 627 to 1,333. The other three jobs are 13% to 18% faster.
+
+Steps 1 to 8 had made bodies and long replies 5% to 28% slower with one worker (run 51743782803). Nobody woke the reactor by chance any more, and it slept up to 5 ms beside a body that was on its way. Steps 9 and 10 repair the cause.
 
 ## Limits
 
-All time limits, limits for an address and the memory budget are as before. `slow` and `waiting` clients still end at the same moment while the reactor sleeps: two tests for it were written before the first change. A silent client costs the accept thread 50 µs at most, and only while a worker rests.
+All time limits, limits for an address and the memory budget are as before. Slow clients, and those that wait for their address, still end at the same moment while the reactor sleeps: two tests for it were written before the first change. A silent client costs the accept thread 50 µs at most, and only while a worker rests.
 
 ## Size
 
-| Linux x64 command, musl | Bytes |
-| --- | ---: |
-| Main `7805aa90` | 4,096,472 |
-| With all steps | 4,102,456 |
-| With the sources of the host packed | 3,937,656 |
+| Linux x64 command, musl, on main `3662a792` | Main | Now |
+| --- | ---: | ---: |
+| Production (`--no-default-features`) | 2,614,272 | 2,614,400 |
+| With `--features host` | 3,800,240 | 3,641,040 |
 
-4,032 of the 5,984 bytes were the text of `sockets.rs` and `system.rs`, which the command carried unpacked for `kscript build`. They are now packed as the other sources are, which takes 158,816 bytes out of it altogether.
+The command with a host carried the text of `sockets.rs` and `system.rs` unpacked for `kscript build`: 4,032 of the 5,984 bytes that steps 1 to 8 added were such text. Both are now packed as the other sources are, which saves 158,816 bytes.
 
 ## Checks
 
 | Check | Result |
 | --- | --- |
-| Unit tests `sockets:: system:: memory::`, macOS arm64 | 156 passed, REPEAT |
-| Integration tests `io:: sockets:: echo:: service_workers:: mcp_http:: memory:: budgets:: host_guards:: connect:: native_` | 85 passed with the features of CI, 36 without |
+| Unit tests `sockets:: system:: memory::`, macOS arm64 | 156 passed, and 50 of 50 repeats |
+| All tests with `sockets`, `io::`, `echo`, `service_workers`, `mcp_http`, `memory`, `budgets`, `host_guards`, `connect::`, `native`, `fast_build`, `docs_drift`, `types_in_documentation` or `script_arguments` in the name | 285 passed with the features of CI, 86 without, 141 without a catalogue |
 | Windows | Not run by hand |

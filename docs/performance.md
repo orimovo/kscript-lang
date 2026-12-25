@@ -56,13 +56,13 @@ The [follow-up data](https://github.com/orimovo/kscript-lang/tree/624c124/eviden
 
 Both KScript modes led on throughput and p95 in the two EPYC runs. Go had lower median latency there, 321 and 332 µs against standalone's 346 and 349 µs. The one-worker comparison reversed on the i9. The EPYC host had substantial variability. During development some closely spaced probes timed out. We spaced the final pairs to allow older connections to drain. These short HTTP/1.1 probes cover a health check. They do not measure HTTPS, keep-alive, database workloads or sustained capacity.
 
-**Since 25 December** threads of the host wake each other only when one waits. The [measurements](../progress/2026-12-25-health-against-go.md) have Go in the same job, on six kinds of processor:
+**Since 25 December** threads of the host wake each other only when one waits. The [measurements](../progress/2026-12-25-health-against-go.md) have Go in the same job, on six kinds of processor. A body or a reply of 900 KB takes 32% to 51% less time:
 
 | Requests/s against Go | Built app | `kscript run` |
 | --- | ---: | ---: |
-| One worker, one client | +8% to +30% | +7% to +25% |
-| One worker, eight clients, AMD | −6% to +11% | −12% to +4% |
-| One worker, eight clients, Intel and ARM | −10% to −4% | −13% to −10% |
+| One worker, one client | +8% to +34% | +7% to +28% |
+| One worker, eight clients, AMD | −6% to +14% | −12% to +6% |
+| One worker, eight clients, Intel and ARM | −10% to −4% | −13% to −8% |
 
 The [stream host](../src/system.rs) can coalesce single-frame writes on Linux and flush on write shutdown. The optional socket dependency is used in the developer VM and Linux host templates. The source-emitted Rust path remains independent. The HTTP library parses a content length once and defers constructing error results. Five pure templates remained byte-identical. The GNU web executable grew by 20,600 bytes to 1,230,512 bytes. Its median sampled RSS was 3,534 and 3,530 KiB on EPYC, against 14,408 and 14,144 KiB for Go.
 
