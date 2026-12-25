@@ -212,7 +212,7 @@ A copy that your project keeps can be too old for a new library. Then `lib add` 
 ```
 $ kscript lib update --dry-run
   kscript/orm                  0.1.0-rc.18 -> 0.1.0-rc.20
-  kscript/html                 kept: you changed this folder
+  kscript/html                 kept: you changed this folder, and nothing newer goes there
 
 Nothing was changed.
 
@@ -227,7 +227,10 @@ $ kscript lock
 | Shared packages that are new | Come along, and are listed |
 | One library that needs a newer other one | `KS_PACKAGE_CONFLICT` with the whole command, such as `kscript lib update kscript/orm kscript/sql`. Nothing changes |
 | Labels and rights | Stay. A right that a new version asks for is listed and not given |
-| A folder you changed, a package of your own | Stays. Name it, and the command is refused and changes nothing |
+| A folder you changed, with nothing newer | Stays. Name it, and the command is refused and changes nothing |
+| A folder you changed, with a newer release | The whole update stops and names it. Move it elsewhere and update again, or name only other libraries |
+| Where a new library goes, something of yours is there | The whole update stops and names it. `lib add` and `make` do the same |
+| A package of your own | Stays |
 | Your program | The main program is compiled with the new versions first. If that fails, nothing changes and you see the errors. `--anyway` takes the versions, so that you can change your code after it |
 | `kscript.lock` | Is not written. Review the change, then run `kscript lock` |
 | All or nothing | A failure puts everything back. If the command is killed, the next `kscript lib get`, `add`, `why` or `update` repairs the folders |
