@@ -39,6 +39,8 @@ The HTML, the client and the answers are in the libraries.
 
 Until the tag is raised, the pinned `kscript/component` is the old one. `on:` and `bind` are then `KS_VIEW`. `docs_drift::` and `tools/test_site_samples.py` skip the component examples until the pinned package has them.
 
+⚠️ The library tests of CI use kscript-libraries `main`, whose own component examples no longer build with this compiler. So `ci-ok` stays red here until the libraries land. Every other job of [run 51687750203](https://github.com/orimovo/kscript-lang/actions/runs/51687750203) passed, on Linux, Windows and macOS.
+
 ## Behaviour changes
 
 | Change |
@@ -61,7 +63,7 @@ Until the tag is raised, the pinned `kscript/component` is the old one. `on:` an
 | --- | --- |
 | `cargo test --locked --features host,ide --test it -- live_components:: component_ literal typed_forms::` | Passes on the VM and as built programs |
 | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings` | Clean |
-| `python3 -B tests/live.py CLI --browser` in kscript-libraries | Chromium here. CI also has Firefox and WebKit |
+| `python3 -B tests/live.py CLI --browser` in kscript-libraries | Passes in Chromium on macOS |
 | `python3 -B tools/test_site_samples.py` with the new and with the pinned libraries | Passes. The old ones skip one test |
 | `docs_drift::` and `issues_starter::` with a catalogue of these libraries | Passes |
 | Production command, macOS arm64, against `ce99e992` | 2,411,216 bytes both times. The code in it is 6,268 bytes smaller, as it no longer holds the markup of components |
@@ -75,4 +77,4 @@ Until the tag is raised, the pinned `kscript/component` is the old one. `on:` an
 | Components in components, timers, keys, dragging, going to another page | The next builder |
 | Saving by itself while typing (06-122) | The next builder. `bind.live` keeps the value in the page, it does not run an action |
 | `component.policy` has to be copied into `kscript.json` | A decision |
-| Firefox, WebKit, Windows | CI only |
+| Firefox and WebKit | Run only in the CI of kscript-libraries. [Run 51689502763](https://github.com/orimovo/kscript-libraries/actions/runs/51689502763) passed in Firefox. In WebKit one case failed, as the text page in the test has a style sheet that the browser adds. The test no longer opens that page, and the next run has to confirm it |
