@@ -145,6 +145,7 @@ echo lines.length // 2253750
 | Limit | Rule |
 | --- | --- |
 | A list, map or text that a program makes | As large as the [memory budget](security.md#memory-budget) allows, then `KS_MEMORY`. A single value over 2 GB is `KS_VALUE_LIMIT` |
+| What a [pattern](native-types.md#regular-expressions) makes | `replace` gives at most 1 MiB, `split` and `findAll` at most 10,000 items, then `KS_VALUE_LIMIT` |
 | Nesting | 64 levels |
 | What comes in or goes out at once | 1 MiB for a file, a request body or a reply. [Read a larger file in parts](storage.md) |
 | JSON in a request | 10,000 items in a list or map, 100,000 values in all |
