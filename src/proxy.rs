@@ -353,7 +353,7 @@ mod tests {
         alone.expect(secret.into()).unwrap();
         let mut both = trust(&["10.0.0.1"]);
         both.expect(secret.into()).unwrap();
-        for (trust, peer, sent, proxied) in [
+        let cases = [
             (&alone, "192.0.2.1", &[&*key, asks][..], true),
             (
                 &alone,
@@ -372,9 +372,11 @@ mod tests {
             (&both, "10.0.0.1", &[&key, asks], true),
             (&both, "10.0.0.2", &[&key, asks], false),
             (&both, "10.0.0.1", &[asks], false),
-        ] {
+        ];
+        for (case, (trust, peer, sent, proxied)) in cases.into_iter().enumerate() {
             let mut text = head(sent);
-            assert_eq!(trust.read(ip(peer), &mut text).proxied, proxied, "{sent:?}");
+            let read = trust.read(ip(peer), &mut text);
+            assert_eq!(read.proxied, proxied, "case {case}");
             assert_eq!(text, head(&[asks]));
         }
         assert!(both.expect(secret.into()).is_err());
