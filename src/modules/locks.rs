@@ -649,6 +649,11 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
             return Err(e);
         }
     }
+    // It is no program of the project, so it has no list and writes none.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if modules[0].path.ends_with(super::shell::FILE) {
+        return Ok(data);
+    }
     // Less authority waits for the main program or its own command. A test
     // file never gets a list of its own.
     let kept = !main(&lock) && (!policy || stale.iter().any(|name| lock.shared(name, list)));

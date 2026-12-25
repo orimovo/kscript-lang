@@ -1,0 +1,516 @@
+//! `kscript lib update`, `lib add --allow` and the version that `lib add`
+//! takes, against catalogues of stand-ins. No command here uses a network.
+#![cfg(feature = "ide")]
+use crate::support::{Catalogue, Package};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+const PAGE: &str = "kscript/page";
+const WIRE: &str = "kscript/wire";
+const TINT: &str = "kscript/tint";
+
+fn library(name: &str, version: &str, source: &str, shared: &[&str]) -> Package {
+    let package = Package::new(name, version).shared(shared);
+    package.file("src/index.kscript", source)
+}
+
+const OLD: &str = "export fn one(): int => 1";
+
+fn old_wire() -> Package {
+    library(WIRE, "0.1.0-rc.1", OLD, &[])
+}
+
+/// A second function, and a package it needs now.
+fn new_wire() -> Package {
+    let source = "import \"kscript/tint\" as tint\nexport fn one(): int => 11\nexport fn two(): int => tint.shade()";
+    library(WIRE, "0.1.0-rc.2", source, &[TINT])
+}
+
+fn tint() -> Package {
+    library(TINT, "1.0.0", "export fn shade(): int => 2", &[])
+}
+
+fn new_page() -> Package {
+    let source = "import \"kscript/wire\" as wire\nexport fn send(): int => wire.two()";
+    library(PAGE, "1.0.0", source, &[WIRE])
+}
+
+fn before() -> Catalogue {
+    Catalogue::new().add(old_wire())
+}
+
+fn after() -> Catalogue {
+    Catalogue::new().add(new_wire()).add(tint()).add(new_page())
+}
+
+const USES: &str = "import \"kscript/wire\" as wire\necho wire.one()";
+
+struct App {
+    root: PathBuf,
+    catalogue: PathBuf,
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+impl App {
+    fn new(catalogue: Catalogue) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let next = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("ks-lib-update-{}-{next}", std::process::id());
+        let root = std::env::temp_dir().canonicalize().unwrap().join(name);
+        fs::create_dir(&root).unwrap();
+        let catalogue = catalogue.build();
+        Self { root, catalogue }
+    }
+    /// With the old wire, and the release that has the new one.
+    fn behind() -> Self {
+        let mut app = Self::new(before());
+        app.ok(&["lib", "add", WIRE]);
+        app.put("main.kscript", USES);
+        app.catalogue = after().build();
+        app
+    }
+    fn output(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&self.root)
+            .env("KSCRIPT_CATALOG", &self.catalogue)
+            .env("KSCRIPT_HOME", self.root.join("home"))
+            .env_remove("KSCRIPT_ENV")
+            .args(args)
+            .output()
+            .unwrap()
+    }
+    fn ok(&self, args: &[&str]) -> Value {
+        let output = self.output(args);
+        assert!(output.status.success(), "{args:?} {output:?}");
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["result"].take()
+    }
+    fn fails(&self, args: &[&str], code: &str) -> Value {
+        let output = self.output(args);
+        assert!(!output.status.success(), "{args:?} {output:?}");
+        let mut reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(reply["diagnostics"][0]["code"], code, "{reply}");
+        reply["diagnostics"].take()
+    }
+    fn put(&self, path: &str, text: &str) {
+        fs::write(self.root.join(path), text).unwrap();
+    }
+    fn text(&self, path: &str) -> String {
+        fs::read_to_string(self.root.join(path)).unwrap()
+    }
+    fn dependency(&self, id: &str) -> Value {
+        let manifest: Value = serde_json::from_str(&self.text("kscript.json")).unwrap();
+        manifest["dependencies"][id].clone()
+    }
+    fn declare(&self, id: &str, field: &str, value: Value) {
+        let mut manifest: Value = serde_json::from_str(&self.text("kscript.json")).unwrap();
+        manifest["dependencies"][id][field] = value;
+        self.put("kscript.json", &manifest.to_string());
+        self.ok(&["lib", "get"]);
+    }
+    /// Every file of the project but the home folder, with its text.
+    fn state(&self) -> Vec<(PathBuf, String)> {
+        fn walk(dir: &Path, found: &mut Vec<(PathBuf, String)>) {
+            for item in fs::read_dir(dir).unwrap() {
+                let path = item.unwrap().path();
+                match path.is_dir() {
+                    true => walk(&path, found),
+                    false => found.push((path.clone(), fs::read_to_string(&path).unwrap())),
+                }
+            }
+        }
+        let mut found = vec![];
+        walk(&self.root, &mut found);
+        found.retain(|(path, _)| !path.starts_with(self.root.join("home")));
+        found.sort();
+        found
+    }
+    /// The program prints this on the VM and as a built program.
+    fn prints(&self, expected: &str) {
+        self.ok(&["lock", "main.kscript"]);
+        assert_eq!(self.ok(&["run", "main.kscript"])["output"], expected);
+        let exe = format!("app{}", std::env::consts::EXE_SUFFIX);
+        let mode = match cfg!(feature = "fast-build") {
+            true => "--fast",
+            false => "--native",
+        };
+        let _ = fs::remove_file(self.root.join(&exe));
+        self.ok(&["build", "main.kscript", "--out", &exe, mode]);
+        let output = Command::new(self.root.join(&exe)).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim_end(), expected);
+        fs::remove_file(self.root.join(exe)).unwrap();
+    }
+}
+
+fn reason<'a>(reply: &'a Value, id: &str) -> &'a Value {
+    let kept = reply["kept"].as_array().unwrap();
+    &kept.iter().find(|item| item["package"] == id).unwrap()["reason"]
+}
+
+#[test]
+fn without_a_selector_the_only_version_is_taken_and_named_a_candidate() {
+    let app = App::new(before().add(tint()));
+    for selector in ["@stable", "@latest", "@beta", "@0.2.0"] {
+        let error = app.fails(
+            &["lib", "add", &format!("{WIRE}{selector}")],
+            "KS_PACKAGE_VERSION",
+        );
+        assert_eq!(error[0]["available"], "0.1.0-rc.1");
+        assert_eq!(error[0]["package"], WIRE);
+        assert!(!app.root.join("libraries").exists());
+    }
+    assert_eq!(app.ok(&["lib", "add", WIRE])["prerelease"], true);
+    assert!(app.ok(&["lib", "add", TINT]).get("prerelease").is_none());
+    // Somebody who asks for one knows.
+    let asked = app.ok(&["lib", "add", "kscript/wire@rc"]);
+    assert!(asked.get("prerelease").is_none());
+    app.put("main.kscript", USES);
+    app.prints("1");
+}
+
+#[test]
+fn an_older_copy_that_does_not_fit_stops_the_add_and_an_update_repairs_it() {
+    let app = App::behind();
+    let state = app.state();
+    let error = app.fails(&["lib", "add", PAGE], "KS_PACKAGE_CONFLICT");
+    assert_eq!(error[0]["outdated"], json!([WIRE]));
+    // The cause is told too, at the place the file would have.
+    assert!(error.as_array().unwrap().len() > 1, "{error}");
+    assert_eq!(app.state(), state);
+    app.ok(&["lib", "update", WIRE]);
+    app.ok(&["lib", "add", PAGE]);
+    app.put(
+        "main.kscript",
+        "import \"kscript/page\" as page\necho page.send()",
+    );
+    app.prints("2");
+}
+
+#[test]
+fn an_update_replaces_the_folder_brings_new_packages_and_leaves_the_lock() {
+    let app = App::behind();
+    app.prints("1");
+    let lock = app.text("kscript.lock");
+    app.declare(WIRE, "listen", json!(true));
+    app.declare(WIRE, "labels", json!(["dev"]));
+    let reply = app.ok(&["lib", "update"]);
+    let moved = json!([{"package": WIRE, "from": "0.1.0-rc.1", "to": "0.1.0-rc.2"}]);
+    assert_eq!(reply["updated"], moved);
+    assert_eq!(
+        reply["added"],
+        json!([{"package": TINT, "version": "1.0.0"}])
+    );
+    assert_eq!(reply["changed"], true);
+    let wire = app.dependency(WIRE);
+    assert_eq!(wire["pin"]["version"], "0.1.0-rc.2");
+    assert_eq!(
+        (&wire["listen"], &wire["labels"]),
+        (&json!(true), &json!(["dev"]))
+    );
+    assert!(app.dependency(TINT).get("listen").is_none());
+    assert_eq!(app.text("kscript.lock"), lock);
+    let folders = fs::read_dir(app.root.join("libraries")).unwrap().count();
+    assert_eq!(folders, 2);
+    // Twice changes nothing.
+    let state = app.state();
+    let again = app.ok(&["lib", "update"]);
+    assert_eq!(again["changed"], false);
+    assert_eq!(reason(&again, WIRE), "current");
+    assert_eq!(app.state(), state);
+    app.declare(WIRE, "labels", json!([]));
+    app.fails(&["run", "main.kscript", "--locked"], "KS_LOCK_DRIFT");
+    app.prints("11");
+}
+
+#[test]
+fn a_dry_run_says_the_same_and_writes_nothing() {
+    let app = App::behind();
+    let state = app.state();
+    let dry = app.ok(&["lib", "update", "--dry-run"]);
+    assert_eq!(app.state(), state);
+    assert_eq!(dry["changed"], false);
+    let real = app.ok(&["lib", "update"]);
+    for key in ["updated", "added", "kept", "needs", "compiles"] {
+        assert_eq!(dry[key], real[key]);
+    }
+}
+
+#[test]
+fn a_program_that_would_not_compile_stops_the_update_unless_it_is_taken_anyway() {
+    let mut app = App::new(before());
+    app.ok(&["lib", "add", WIRE]);
+    app.put("main.kscript", USES);
+    let gone = library(WIRE, "0.2.0", "export fn three(): int => 3", &[]);
+    app.catalogue = Catalogue::new().add(gone).build();
+    let state = app.state();
+    for more in [&[][..], &["--dry-run"]] {
+        let error = app.fails(&[&["lib", "update"], more].concat(), "KS_PACKAGE_CONFLICT");
+        let cause = &error[1];
+        assert!(cause["file"].as_str().unwrap().ends_with("main.kscript"));
+        assert_eq!(app.state(), state);
+    }
+    let reply = app.ok(&["lib", "update", "--anyway"]);
+    assert_eq!(reply["compiles"], false);
+    assert_eq!(app.dependency(WIRE)["pin"]["version"], "0.2.0");
+    app.put(
+        "main.kscript",
+        "import \"kscript/wire\" as wire\necho wire.three()",
+    );
+    app.prints("3");
+}
+
+#[test]
+fn a_changed_folder_and_a_package_of_your_own_stay_as_they_are() {
+    let app = App::behind();
+    Package::new("acme/own", "1.0.0")
+        .file("src/index.kscript", OLD)
+        .write_to(&app.root.join("own"));
+    app.declare("acme/own", "path", json!("own"));
+    let file = "libraries/kscript-wire/notes.txt";
+    app.put(file, "mine");
+    let state = app.state();
+    let reply = app.ok(&["lib", "update"]);
+    assert_eq!(reply["changed"], false);
+    assert_eq!(reason(&reply, WIRE), "changed");
+    assert_eq!(reason(&reply, "acme/own"), "elsewhere");
+    for id in [WIRE, "acme/own"] {
+        let error = app.fails(&["lib", "update", id], "KS_PACKAGE_CONFLICT");
+        assert_eq!(error[0]["package"], id);
+    }
+    // A name that is refused stops the others too.
+    fs::remove_file(app.root.join(file)).unwrap();
+    app.fails(&["lib", "update", WIRE, "acme/own"], "KS_PACKAGE_CONFLICT");
+    app.fails(&["lib", "update", "kscript/nope"], "KS_PACKAGE_NOT_FOUND");
+    app.fails(&["lib", "update", "--force"], "KS_USAGE");
+    app.put(file, "mine");
+    assert_eq!(app.state(), state);
+}
+
+#[test]
+fn a_version_never_goes_down() {
+    let mut app = App::new(after());
+    app.ok(&["lib", "add", WIRE]);
+    app.catalogue = before().build();
+    let state = app.state();
+    let reply = app.ok(&["lib", "update"]);
+    assert_eq!(reason(&reply, WIRE), "newer");
+    assert_eq!(reason(&reply, TINT), "absent");
+    app.fails(&["lib", "update", WIRE], "KS_PACKAGE_CONFLICT");
+    assert_eq!(app.state(), state);
+}
+
+#[test]
+fn an_update_needs_a_project_and_a_development_command() {
+    let app = App::new(before());
+    app.fails(&["lib", "update"], "KS_MANIFEST");
+    assert!(!app.root.join("libraries").exists());
+    let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .current_dir(&app.root)
+        .env("KSCRIPT_CATALOG", &app.catalogue)
+        .env("KSCRIPT_ENV", "prod")
+        .args(["lib", "update"])
+        .output()
+        .unwrap();
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["diagnostics"][0]["code"], "KS_TOOL_ENVIRONMENT");
+}
+
+/// One name moves alone, and what it needs then does not come along silently.
+#[test]
+fn an_update_of_one_library_that_needs_a_newer_other_says_so() {
+    let page = library(PAGE, "0.9.0", OLD, &[WIRE]);
+    let mut app = App::new(before().add(page));
+    app.ok(&["lib", "add", PAGE]);
+    app.catalogue = after().build();
+    let state = app.state();
+    // There is no main program that could show it.
+    let error = app.fails(&["lib", "update", PAGE], "KS_PACKAGE_CONFLICT");
+    assert_eq!(error[0]["package"], WIRE);
+    assert_eq!(error[0]["outdated"], json!([WIRE]));
+    assert_eq!(app.state(), state);
+    let reply = app.ok(&["lib", "update", PAGE, "--anyway"]);
+    assert_eq!(reply["compiles"], false);
+    app.ok(&["lib", "update", WIRE]);
+    app.put(
+        "main.kscript",
+        "import \"kscript/page\" as page\necho page.send()",
+    );
+    app.prints("2");
+}
+
+/// A second command waits for nobody, and a change that was cut short is
+/// repaired by the next one.
+#[test]
+fn a_change_that_was_cut_short_is_taken_back_or_finished() {
+    let app = App::behind();
+    let work = app.root.join("libraries/.change");
+    let place = app.root.join("libraries/kscript-wire");
+    let before = app.state();
+    let old_manifest = app.text("kscript.json");
+    // What the update makes of the folders, to rebuild every state between.
+    let done = App::behind();
+    done.ok(&["lib", "update"]);
+    let plan = json!([
+        {"id": WIRE, "pin": done.dependency(WIRE)["pin"]},
+        {"id": TINT, "pin": done.dependency(TINT)["pin"]},
+    ]);
+    let begin = || {
+        for name in ["old", "new"] {
+            fs::create_dir_all(work.join(name)).unwrap();
+        }
+        fs::write(work.join("lock"), "").unwrap();
+        fs::write(work.join("plan.json"), plan.to_string()).unwrap();
+        fs::rename(&place, work.join("old/kscript-wire")).unwrap();
+    };
+    let new = |package: Package, name: &str| {
+        package.write_to(&app.root.join("libraries").join(name));
+    };
+    // Killed with the old folder moved, then with new ones in place too.
+    begin();
+    app.ok(&["lib", "get"]);
+    assert_eq!(app.state(), before);
+    begin();
+    new(new_wire(), "kscript-wire");
+    new(tint(), "kscript-tint");
+    app.ok(&["lib", "why", WIRE]);
+    assert_eq!(app.state(), before);
+    // Killed after the manifest was written: the new state is the true one.
+    begin();
+    new(new_wire(), "kscript-wire");
+    new(tint(), "kscript-tint");
+    app.put("kscript.json", &done.text("kscript.json"));
+    app.ok(&["lib", "get"]);
+    let names = |app: &App| -> Vec<(PathBuf, String)> {
+        let state = app.state().into_iter();
+        state
+            .map(|(path, text)| (path.strip_prefix(&app.root).unwrap().to_owned(), text))
+            .collect()
+    };
+    assert_eq!(names(&app), names(&done));
+    // A folder that somebody changed since is not thrown away.
+    fs::rename(
+        app.root.join("libraries/kscript-tint"),
+        app.root.join("tint"),
+    )
+    .unwrap();
+    app.put("kscript.json", &old_manifest);
+    begin();
+    new(new_wire(), "kscript-wire");
+    app.put("libraries/kscript-wire/notes.txt", "mine");
+    app.fails(&["lib", "get"], "KS_PACKAGE_CONFLICT");
+    assert_eq!(app.text("libraries/kscript-wire/notes.txt"), "mine");
+    // Another command holds the lock.
+    let held = fs::File::open(work.join("lock")).unwrap();
+    held.lock().unwrap();
+    app.fails(&["lib", "update"], "KS_PACKAGE_CONFLICT");
+    assert!(work.join("old/kscript-wire").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_the_libraries_is_never_followed() {
+    use std::os::unix::fs::symlink;
+    let app = App::behind();
+    let place = app.root.join("libraries/kscript-wire");
+    let away = app.root.join("away");
+    fs::rename(&place, &away).unwrap();
+    symlink(&away, &place).unwrap();
+    app.fails(&["lib", "update", WIRE], "KS_PACKAGE_CONFLICT");
+    assert!(away.join("src/index.kscript").exists());
+    fs::remove_file(&place).unwrap();
+    fs::rename(&away, &place).unwrap();
+    // The place where the new folders wait, too.
+    let other = app.root.join("other");
+    fs::create_dir(&other).unwrap();
+    symlink(&other, app.root.join("libraries/.change")).unwrap();
+    app.fails(&["lib", "update"], "KS_IMPORT_PATH");
+    assert_eq!(fs::read_dir(&other).unwrap().count(), 0);
+}
+
+#[cfg(feature = "host")]
+mod rights {
+    use super::*;
+
+    /// Page needs `listen`, because it calls a package that has it.
+    fn app() -> App {
+        let app = App::new(before().add(library(
+            PAGE,
+            "1.0.0",
+            "import \"kscript/wire\" as wire\nexport fn send(): int => wire.one()",
+            &[WIRE],
+        )));
+        app.ok(&["lib", "add", WIRE]);
+        app.declare(WIRE, "listen", json!(true));
+        app
+    }
+
+    #[test]
+    fn a_typed_right_goes_to_the_packages_that_ask_for_it_and_no_other() {
+        let app = app();
+        let state = app.state();
+        // Nobody asks for this one, or it is no right.
+        app.fails(&["lib", "add", PAGE, "--allow", "service"], "KS_USAGE");
+        app.fails(&["lib", "add", PAGE, "--allow", "listen,write"], "KS_USAGE");
+        app.fails(&["lib", "add", PAGE, "--allow", "everything"], "KS_USAGE");
+        app.fails(&["lib", "add", PAGE, "--allow"], "KS_USAGE");
+        app.fails(&["lib", "add", PAGE, PAGE], "KS_USAGE");
+        assert_eq!(app.state(), state);
+        // Not typed: asked for, and not given.
+        let reply = app.ok(&["lib", "add", PAGE]);
+        assert_eq!(reply["needs"][0]["package"], PAGE);
+        assert!(app.dependency(PAGE).get("listen").is_none());
+        let reply = app.ok(&["lib", "add", PAGE, "--allow", "listen"]);
+        assert_eq!(
+            reply["allowed"],
+            json!([{"package": PAGE, "right": "listen"}])
+        );
+        assert_eq!(reply["needs"], json!([]));
+        assert_eq!(app.dependency(PAGE)["listen"], true);
+        // Again it changes nothing.
+        let state = app.state();
+        app.ok(&["lib", "add", PAGE, "--allow", "listen"]);
+        assert_eq!(app.state(), state);
+        app.put(
+            "main.kscript",
+            "import \"kscript/page\" as page\necho page.send()",
+        );
+        app.prints("1");
+    }
+
+    #[test]
+    fn a_right_that_a_new_version_asks_for_is_told_and_not_given() {
+        let mut app = App::new(Catalogue::new().add(old_wire()).add(library(
+            PAGE,
+            "1.0.0",
+            OLD,
+            &[],
+        )));
+        app.ok(&["lib", "add", WIRE]);
+        app.ok(&["lib", "add", PAGE]);
+        app.declare(WIRE, "listen", json!(true));
+        app.put(
+            "main.kscript",
+            "import \"kscript/page\" as page\necho page.one()",
+        );
+        let source = "import \"kscript/wire\" as wire\nexport fn one(): int => wire.one()";
+        app.catalogue = Catalogue::new()
+            .add(old_wire())
+            .add(library(PAGE, "1.1.0", source, &[WIRE]))
+            .build();
+        let reply = app.ok(&["lib", "update"]);
+        let needs = json!([{"package": PAGE, "needs": ["listen"], "allow": {"listen": true}}]);
+        assert_eq!(reply["needs"], needs);
+        assert!(app.dependency(PAGE).get("listen").is_none());
+        app.fails(&["lock", "main.kscript"], "KS_GRANT");
+    }
+}
