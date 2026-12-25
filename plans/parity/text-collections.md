@@ -87,7 +87,7 @@
 | 03-081 | Replace by pattern, with groups or a function | ✅ Works | high | Replace by pattern, with groups or a function. Test: tests/regex.rs::a_pattern_replaces |  |  |
 | 03-082 | Split by pattern | ✅ Works | medium | Split by pattern. Test: tests/regex.rs::a_pattern_splits |  |  |
 | 03-083 | Escape text for use in a pattern | ✅ Works | low | Text becomes a pattern that matches itself. Test: tests/regex.rs::text_becomes_a_pattern |  |  |
-| 03-084 | Jobs that run one after another, each only when the one before succeeds | 🔨 Partly | medium | library:queue and library:job have no chain. A handler can queue the next job as its last step (area 10) | No list of jobs to pass around, count, delay or run in a test. Each handler has to know the next one | Owned by area 10 |
+| 03-084 | Jobs that run one after another, each only when the one before succeeds | ✅ Works, written differently |  | `job.chain([..])->send()` of `kscript/job`: a list of prepared jobs, each queued when the one before succeeded. `job.fake()` records each. Test: tests/job-chain.test.kscript in kscript-libraries |  |  |
 | 03-085 | Read JSON text, and write a value as JSON | ✅ Works |  | `text->parseJson()`, `value->toJson()` in core (docs/language.md:15), or library:convert `convert(from: json)` Test: tests/codec.rs::json_round_trips_values |  |  |
 | 03-086 | Check what was read against a type | ✅ Works |  | A typed `let` checks JSON and YAML maps field by field Test: tests/boundary.rs |  |  |
 | 03-087 | JSON laid out over several lines | ✅ Works | medium | `encode(value, to: json, indented: true)` of `kscript/convert`. Test: tests/fixtures/convert/convert.test.kscript in kscript-libraries |  |  |
