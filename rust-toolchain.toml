@@ -1,5 +1,5 @@
 [toolchain]
-channel = "1.91.1"
+channel = "1.95.0"
 profile = "minimal"
 components = ["rustfmt", "clippy"]
 # Linux CI builds musl and Apple Silicon binaries. Listed here so runner-warden installs it once
