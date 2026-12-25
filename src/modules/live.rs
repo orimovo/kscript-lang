@@ -703,5 +703,6 @@ pub(super) fn interface(
         rules: vec![],
         asked: None,
         error: false,
+        defaults: Vec::new(),
     }
 }

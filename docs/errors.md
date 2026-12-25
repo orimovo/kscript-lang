@@ -74,6 +74,13 @@ try {
 
 Use `export error Name { ... }` to share it, and `catch lib.Name` in the importing file. The full rules are in [typed payloads](language.md#typed-payloads).
 
+A declaration can hold the message and the values a `throw` leaves out (unreleased).
+
+```text
+error OutOfStock(message: "Out of stock") { left: int = 0 }
+throw OutOfStock
+```
+
 ## Tell a visitor of a site
 
 Name the HTTP status in the declaration. Without it an error of your own answers 500 with no detail.

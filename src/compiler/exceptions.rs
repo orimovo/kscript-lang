@@ -179,7 +179,15 @@ impl Compiler<'_, '_> {
         else {
             return Ok(false);
         };
+        let said = fields.iter().any(|(key, _)| key == "message");
         let Some(ty) = self.declared_error(name) else {
+            if !said {
+                return Err(err(
+                    "KS_SYNTAX",
+                    (*start, *end),
+                    "Expected type and message",
+                ));
+            }
             // `alias.Name` must name an exported error, as a type would.
             if name.contains('.') {
                 return Err(err("KS_TYPE", (*start, *end), &super::unknown_type(name)));
@@ -198,7 +206,16 @@ impl Compiler<'_, '_> {
             }
         }
         let mut checked = value.clone();
-        if let E::Map(fields, _) = &mut checked.kind {
+        if let E::Map(fields, keys) = &mut checked.kind {
+            let decl = crate::compiler::declaration(self.cx.modules, self.module, name);
+            for (key, default) in decl.iter().flat_map(|decl| &decl.defaults) {
+                if !fields.iter().any(|(written, _)| written == key) {
+                    let mut default = default.clone();
+                    (default.start, default.end) = (value.start, value.end);
+                    fields.push((key.clone(), default));
+                    keys.push((value.start, value.end));
+                }
+            }
             for (key, field) in fields.iter_mut() {
                 if key == "type"
                     && let E::Str(text) = &mut field.kind

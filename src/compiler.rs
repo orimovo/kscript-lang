@@ -643,6 +643,7 @@ static SIGNATURE: Refinement = Refinement {
     requires: Vec::new(),
     params: Vec::new(),
     contract: Vec::new(),
+    defaults: Vec::new(),
 };
 
 /// A match arm's variant, its payload record and the names it binds.

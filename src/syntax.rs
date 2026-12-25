@@ -196,6 +196,8 @@ pub struct Refinement {
     pub rules: Vec<StructRule>,
     /// See `asks()`. Boxed, because few declarations have any.
     pub asked: Option<Box<Asks>>,
+    /// What a `throw` of an `error` may leave out: `message` and fields.
+    pub defaults: Vec<(String, Expr)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2557,6 +2559,7 @@ impl<'a> Parser<'a> {
                 rules,
                 asked: (!asks.is_empty()).then(|| Box::new(Asks(asks))),
                 spans: vec![],
+                defaults: Vec::new(),
             }),
         });
         output.append(&mut inline);
@@ -2865,9 +2868,17 @@ impl<'a> Parser<'a> {
                     ));
                 }
             } else {
-                let message = self.expr(1)?;
-                keys.push((message.start, message.end));
-                fields.push(("message".into(), message));
+                // A declared error may have its message: the compiler asks.
+                let bare = self.peek().newline
+                    || matches!(
+                        self.text(),
+                        "" | "{" | "}" | ";" | ")" | "," | "else" | "finally" | "catch"
+                    );
+                if !bare {
+                    let message = self.expr(1)?;
+                    keys.push((message.start, message.end));
+                    fields.push(("message".into(), message));
+                }
                 // `throw Name "message" { field: value }` adds the payload.
                 if self.text() == "{" && !self.peek().newline {
                     let (more, spans) = self.error_fields()?;
@@ -2879,7 +2890,8 @@ impl<'a> Parser<'a> {
             return Ok(E::Throw(Some(Box::new(self.expr(1)?))));
         }
         for key in ["type", "message"] {
-            if !fields.iter().any(|(name, _)| name == key) {
+            let named = key == "message" && fields.iter().any(|(name, _)| name == "type");
+            if !named && !fields.iter().any(|(name, _)| name == key) {
                 return Err(self.peek().error("Expected type and message"));
             }
         }
@@ -3269,9 +3281,9 @@ impl<'a> Parser<'a> {
                 word.end,
             ));
         }
-        let (choices, one_of) = errors::answer(self)?;
+        let (choices, one_of, mut defaults) = errors::answer(self)?;
         // The braces may be left out when the brackets already make it one.
-        let fields = choices.is_empty() || self.text() == "{";
+        let fields = choices.is_empty() && defaults.is_empty() || self.text() == "{";
         if fields {
             self.tokens[self.at].block = true;
             self.need("{")?;
@@ -3298,8 +3310,11 @@ impl<'a> Parser<'a> {
             }
             self.need(":")?;
             let kind = self.peek();
-            members.push((label, self.ty()?));
+            members.push((label.clone(), self.ty()?));
             spans.push((kind.start, self.end()));
+            if self.take("=") {
+                defaults.push((label, errors::default(self)?));
+            }
             if !self.take(",") && !self.take(";") && !self.peek().newline && self.text() != "}" {
                 return Err(self.peek().error("Expected a separator between fields"));
             }
@@ -3318,6 +3333,7 @@ impl<'a> Parser<'a> {
             one_of,
             error: true,
             spans,
+            defaults,
             ..Refinement::default()
         })
     }
@@ -3446,6 +3462,7 @@ impl<'a> Parser<'a> {
                             rules: vec![],
                             asked: None,
                             spans: vec![],
+                            defaults: Vec::new(),
                         }),
                     });
                     (key, record)
@@ -3475,6 +3492,7 @@ impl<'a> Parser<'a> {
                 rules: vec![],
                 asked: None,
                 spans: vec![],
+                defaults: Vec::new(),
             });
         }
         let sealed = self.take("sealed");
@@ -3621,6 +3639,7 @@ impl<'a> Parser<'a> {
             rules: vec![],
             asked: None,
             spans: vec![],
+            defaults: Vec::new(),
         })
     }
     fn integer_bound(&mut self) -> Result<i64> {

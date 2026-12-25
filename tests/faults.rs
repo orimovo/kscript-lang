@@ -176,3 +176,54 @@ fn the_names_of_faults_are_taken() {
         assert_eq!(script.invoke("check", &[], 3)["code"], "KS_DUPLICATE");
     }
 }
+
+#[test]
+fn an_error_has_its_own_message_and_field_values() {
+    Script::new(
+        r#"error OutOfStock(status: 409, message: "Out of stock") { left: int = 0, sku: string }
+error Gone(message: "Gone")
+error Late { minutes: int = 5 }
+fn take(sku: string) {
+    throw OutOfStock { sku: sku }
+}
+fn gone() {
+    throw Gone
+}
+try { take("a1") } catch OutOfStock as e { echo "{e.message} {e.left} {e.sku}" }
+try { take("b2") } catch OutOfStock as e { echo e.sku }
+try { throw OutOfStock "Only 2" { left: 2, sku: "c3" } } catch OutOfStock as e { echo "{e.message} {e.left}" }
+try { gone() } catch Gone as e { echo e.message }
+try { throw Late(message: "now") } catch Late as e { echo "{e.minutes} {e.message}" }
+"#,
+    )
+    .parity(Ok(&["Out of stock 0 a1", "b2", "Only 2 2", "Gone", "5 now"]));
+    for (source, code) in [
+        // A message is needed where the declaration has none, or there is none.
+        ("error Late { minutes: int = 5 }\nthrow Late\n", "KS_FIELD"),
+        ("throw Unknown\n", "KS_SYNTAX"),
+        // Also a field without a value of its own.
+        (
+            "error Gone(message: \"x\") { id: int }\nthrow Gone\n",
+            "KS_FIELD",
+        ),
+        (
+            "error Late { minutes: int = \"five\" }\nthrow Late \"x\"\n",
+            "KS_TYPE",
+        ),
+        (
+            "fn n(): int => 1\nerror Late { minutes: int = n() }\n",
+            "KS_CONST",
+        ),
+        (
+            "error Late(message: \"a\", message: \"b\")\n",
+            "KS_DUPLICATE",
+        ),
+        ("error Late(exposed, message: \"a\")\n", "KS_MISSING"),
+    ] {
+        assert_eq!(
+            Script::new(source).invoke("check", &[], 3)["code"],
+            code,
+            "{source}"
+        );
+    }
+}
