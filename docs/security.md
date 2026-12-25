@@ -468,7 +468,7 @@ flowchart LR
 | Refused at the start | Every address (`0.0.0.0/0`), a name, a network that does not start with its first address |
 | Limits | The [limits for each address](#server-sockets) then count visitors, also on loopback |
 
-**Other sites.** A browser says with `Sec-Fetch-Site` and `Origin` where a request comes from. A change from another site is 403 before a guard runs, unless `corsOrigins` lists it or its group says `anySite: true`. This is beside the proof in a form, not instead of it: an old browser sends neither header.
+**Other sites.** A browser says with `Sec-Fetch-Site` and `Origin` where a request comes from. A change from another site is 403 before a guard runs, unless `corsOrigins` lists it or its group says `anySite: true`. A listed site that sends a cookie also needs `corsCredentials`. Pages have `Referrer-Policy: same-origin`, because under `no-referrer` a browser writes `Origin: null` on the forms of the site itself. This is beside the proof in a form, not instead of it: an old browser sends neither header.
 
 **Developing.** The reason of a failed answer goes to your terminal only, and only when all of these hold: `kscript serve`, no production environment, a listener and a visitor of this computer, a `Host` of this computer, no proxy, and a terminal or `--dev`. A built program never does it. ⚠️ `kscript serve` in a terminal of a server, behind a proxy that sends no `X-Forwarded-For` and a `Host` of this computer, looks the same. Use a built program or `--env production` there.
 

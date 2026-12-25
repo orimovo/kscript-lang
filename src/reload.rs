@@ -412,6 +412,12 @@ impl Watch {
         if source == self.source {
             return Ok(None);
         }
+        let mut next = compiler::compile(&graph)?;
+        if !crate::receives(&next.program) {
+            return Err(diagnostic("KS_SERVE", "The entry does not listen"));
+        }
+        // An emptied or half-written file must not take packages out of the
+        // lock: they would need a review once the file is whole again.
         let _ = modules::lock_auto(&graph, self.locked)?;
         let (outside, packages) = Module::fixed(&graph);
         let held = &self.fixed.1;
@@ -424,10 +430,6 @@ impl Watch {
                 "KS_RESTART",
                 "The port, the packages or their rights changed",
             ));
-        }
-        let mut next = compiler::compile(&graph)?;
-        if !crate::receives(&next.program) {
-            return Err(diagnostic("KS_SERVE", "The entry does not listen"));
         }
         next.program.arm_reads();
         next.program.lend();

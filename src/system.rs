@@ -1143,9 +1143,10 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         ("hostInRequest", []) => Ok(Val::Bool(host.deadline.is_some())),
         ("hostByteLength", [Val::Str(text)]) => Ok(Val::Int(text.len() as i64)),
         ("hostFileInfo", [Val::Str(file)]) => {
-            // The start of a path that no route answers. Without a folder of
-            // files there is just no such file.
-            let (raw, public) = match file.strip_prefix('/') {
+            // `?` asks for a path that no route answers. Without a folder of
+            // files there is just no such file. No visitor can write it here,
+            // because a path ends at a question mark.
+            let (raw, public) = match file.strip_prefix('?') {
                 Some(rest) if host.assets.is_none() => (rest, None),
                 Some(rest) => (rest, host.assets.as_deref()),
                 None => (&**file, Some(host.assets.as_deref().ok_or(DENIED)?)),

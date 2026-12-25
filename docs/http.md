@@ -489,7 +489,7 @@ routes(after: stamped) {
 }
 ```
 
-They come with pages, files, 404 and errors. `Content-Security-Policy` comes with pages only. A header that a handler sets itself wins. ⚠️ Without a `Content-Security-Policy` a page blocks its own stylesheets, pictures and scripts. `default-src 'self'` allows those of your site.
+They come with pages, files, 404 and errors. `Content-Security-Policy` comes with pages only. A header that a handler sets itself wins. Keep `Cache-Control` out of this list when a page is for one visitor: a shared cache would hand it to others. ⚠️ Without a `Content-Security-Policy` a page blocks its own stylesheets, pictures and scripts. `default-src 'self'` allows those of your site.
 
 ## Answer a page of another site
 
@@ -510,14 +510,14 @@ Browsers keep other sites away from your answers. Name the sites that may read t
 | `corsOrigins` | Sites that may read your answers. `["*"]` is every site, without cookies | None |
 | `corsPaths` | Only below these paths | Every path |
 | `corsHeaders` | More headers that a page may send | `Authorization` and `Content-Type` |
-| `corsCredentials` | `true` lets those sites send cookies | No cookies |
+| `corsCredentials` | `true` lets those sites send cookies | No cookies. A change that arrives with one is 403 |
 
 - An origin of this computer counts only while you develop.
 - ⚠️ `corsCredentials` is for a subdomain of your own site. A browser never sends a `SameSite=Lax` or `Strict` cookie from another site. Such a site sends `Authorization: Bearer ..` instead.
 
 ### Forms of other sites
 
-A page of another site cannot change anything here. A `POST`, `PUT`, `PATCH` or `DELETE` that a browser sends from there answers 403 before your guards run. The sites of `corsOrigins` may, and so may programs that are no browser. For an address that other sites must post to, such as a sign-in answer, write `group("/hook", anySite: true) { .. }` and check the message yourself.
+A page of another site cannot change anything here. A `POST`, `PUT`, `PATCH` or `DELETE` that a browser sends from there answers 403 before your guards run. The sites of `corsOrigins` may, with a cookie only under `corsCredentials`, and so may programs that are no browser. For an address that other sites must post to, such as a sign-in answer, write `group("/hook", anySite: true) { .. }` and check the message yourself.
 
 ## Behind a proxy
 
