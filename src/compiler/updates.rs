@@ -594,6 +594,7 @@ impl Compiler<'_, '_> {
                 self.scopes.last_mut().unwrap().insert(
                     name,
                     Binding {
+                        written: false,
                         slot,
                         kind,
                         mutable: false,

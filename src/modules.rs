@@ -117,6 +117,9 @@ pub struct Module {
     // The file is a package's. A library's own test reads its files without
     // the application's rights, so those are neither local nor a package's.
     package: bool,
+    /// Whether the file may give the database SQL that it built itself: see
+    /// `builds_sql`.
+    pub(crate) builds_sql: bool,
     dev: bool,
     pub source: String,
     pub imports: BTreeMap<String, usize>,
@@ -336,6 +339,23 @@ impl Module {
         *manifest.get_mut("parts")?.get_mut(name)? = json!(digest(text));
         Some(())
     }
+}
+
+/// The packages of KScript that write SQL of their own, under any path.
+const SQL_PACKAGES: [&str; 4] = [
+    "kscript/database",
+    "kscript/migration",
+    "kscript/orm",
+    "kscript/sql",
+];
+
+/// Whether a package may give the database SQL that it built: one of
+/// `SQL_PACKAGES`, or one that the application pins to the bytes of a release.
+/// The files of the application and a folder it wrote may not.
+/// `compiler/written.rs` holds every other file to SQL that is written in it.
+fn builds_sql(name: Option<&str>, taken: Option<&Dependency>) -> bool {
+    name.is_some_and(|name| SQL_PACKAGES.contains(&name))
+        || taken.is_some_and(|dep| dep.pin.is_some() || dep.published.is_some())
 }
 
 // An application may pass data to these reviewed adapters. A dependency
@@ -926,6 +946,7 @@ fn isolated(path: PathBuf, source: &str, stmts: Vec<Stmt>) -> Module {
         project: Rc::default(),
         local: true,
         package: false,
+        builds_sql: false,
         #[cfg(feature = "lsp")]
         pinned: false,
         dev: false,
@@ -1119,6 +1140,8 @@ fn catalogue_visit(
         project: Rc::default(),
         local: false,
         package: true,
+        // It came from the catalogue.
+        builds_sql: true,
         #[cfg(feature = "lsp")]
         pinned: false,
         dev: false,
@@ -2469,6 +2492,13 @@ impl<'a> Graph<'a> {
             project: Rc::clone(&self.project),
             local: std::ptr::eq(package, self.app) && (depth == 0 || self.library.is_none()),
             package: !std::ptr::eq(package, self.app),
+            builds_sql: builds_sql(
+                package.name.as_deref(),
+                (!std::ptr::eq(package, self.app))
+                    .then(|| package.name.as_ref())
+                    .flatten()
+                    .and_then(|id| self.app.dependencies.get(id)),
+            ),
             #[cfg(feature = "lsp")]
             pinned: self.app.dependencies.values().any(|dep| {
                 (dep.pin.is_some() || dep.published.is_some())
@@ -4379,6 +4409,7 @@ fn lower_view_declaration(
             optional: false,
             default: None,
             group: None,
+            written: false,
             start: arg.start,
             end: arg.end,
         });
@@ -4955,6 +4986,7 @@ fn lower_component(
             optional: false,
             default: None,
             group: None,
+            written: false,
             start: child.start,
             end: child.end,
         };
@@ -5197,6 +5229,7 @@ fn component_param(name: &str, ty: &str, start: usize, end: usize) -> syntax::Pa
         optional: false,
         default: None,
         group: None,
+        written: false,
         start,
         end,
     }
@@ -5881,6 +5914,7 @@ fn listed_builder(
             optional: false,
             default: None,
             group: None,
+            written: false,
             start: target.start,
             end: target.end,
         }],
