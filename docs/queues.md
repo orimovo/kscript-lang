@@ -191,7 +191,7 @@ kscript run main.kscript --jobs now
 
 | With `--jobs now` | With a queue |
 | --- | --- |
-| `delay`, `on` and `key` are checked and then ignored | The job waits, and a second one with the same key is not added |
+| `delay` and `on` are checked and then ignored, and `key` is ignored | The job waits, and a second one with the same key is not added |
 | One attempt | `retries` and `backoff` of the queue |
 | An error of the handler, or `false`, stops the line that dispatched it | The worker shows it, the program goes on |
 | The handler has the rights of this command | It has those of the worker |
