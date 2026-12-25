@@ -587,7 +587,6 @@ export fn page(site: map, path: string, text: string): string => site.highlight-
     }
 
     /// Only a test may ask the app, and its library still has a page.
-    #[cfg(feature = "testing")]
     #[test]
     fn describe_reads_a_library_that_only_tests_may_use() {
         let manifest = json!({"schemaVersion":1,"name":"kscript/test-app","kind":"library",
