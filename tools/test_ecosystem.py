@@ -1,5 +1,8 @@
 """The ecosystem runner on made-up lists and results. Nothing here runs a compiler."""
+import contextlib
+import io
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -7,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ecosystem as e  # noqa: E402
@@ -195,6 +199,67 @@ class Lists(unittest.TestCase):
         self.assertEqual(row["detail"], e.TIMEOUT)
         time.sleep(4)
         self.assertFalse(late.exists(), "the test went on after the check was stopped")
+
+    def without(self, changed, unchanged):
+        """Run a list with the changed command, and on a failure with the unchanged one."""
+        cli, base = self.root / "libraries/cli", self.root / "base/cli"
+        base.parent.mkdir(exist_ok=True)
+        base.write_text(CLI, encoding="utf-8")
+        base.chmod(0o755)
+        # Fails with each command that the two sets name.
+        self.put("tests/web.py", f"import sys\nfound = 'new' if '/libraries/cli' in sys.argv[1] else 'old'\n"
+                                 f"print('KS_TYPE')\nsys.exit(3 if found in {sorted(changed | unchanged)!r} else 0)")
+        self.put(e.SERVICES, 'python3 -B tests/web.py "$1"\n')
+        output, built = self.root / "output", []
+        argv = ["run", "--libraries", str(self.root / "libraries"), "--kscript", str(cli), "--catalog", str(cli),
+                "--output", str(output), "--service", str(self.root / "service"), "--base", str(base.parent)]
+        with mock.patch.object(e, "build", lambda folder: built.append(folder) or folder / "cli"), \
+                mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin:/usr/local/bin"}, clear=True), \
+                contextlib.redirect_stdout(io.StringIO()):
+            code = e.main(argv)
+        rows = json.loads((output / "ecosystem.json").read_text(encoding="utf-8"))["results"]
+        web = next(row for row in rows if row["check"] == "tests/web.py")
+        return code, web["status"], web.get("excused", False), built
+
+    def test_a_check_that_also_fails_without_the_change_does_not_stop_it(self):
+        code, status, excused, built = self.without({"new"}, {"old"})
+        self.assertEqual((code, status, excused, len(built)), (0, e.FAIL, True, 1))
+
+    def test_a_check_that_only_the_change_fails_stops_it(self):
+        code, status, excused, _ = self.without({"new"}, set())
+        self.assertEqual((code, status, excused), (1, e.FAIL, False))
+
+    def test_nothing_is_built_while_every_check_passes(self):
+        code, status, _, built = self.without(set(), set())
+        self.assertEqual((code, status, built), (0, e.PASS, []))
+
+
+class Excuses(unittest.TestCase):
+    def row(self, code="KS_TYPE", detail="exit 1", cases=None, check="tests/web.py"):
+        row = e.result("tests/web", "test", check, e.FAIL, code, detail)
+        return row if cases is None else {**row, "cases": cases}
+
+    def excused(self, now, before):
+        e.excuse([now], [before])
+        return now.get("excused", False)
+
+    def test_only_the_same_failure_is_excused(self):
+        self.assertTrue(self.excused(self.row(), self.row()))
+        for other in (self.row(code="KS_FIELD"), self.row(detail=e.TIMEOUT), self.row(check="tests/io.py"),
+                      {**self.row(), "status": e.PASS}):
+            self.assertFalse(self.excused(self.row(), other), other)
+
+    def test_a_case_that_the_change_adds_is_not_excused(self):
+        before = self.row(detail="one", cases=["one", "two"])
+        self.assertTrue(self.excused(self.row(detail="two", cases=["two"]), before))
+        self.assertFalse(self.excused(self.row(detail="one", cases=["one", "three"]), before))
+
+    def test_the_report_keeps_the_two_apart(self):
+        rows = [{**self.row(), "excused": True}]
+        self.assertEqual(e.blocking(rows), [])
+        self.assertEqual([line.split()[0] for line in e.annotations(rows)], ["::warning"])
+        self.assertNotIn("|---|", e.markdown(rows, {}))
+
 
 class Reports(unittest.TestCase):
     ROWS = [e.result("kscript-a", "package", "x", e.FAIL, "KS_TYPE", "boom"),

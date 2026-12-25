@@ -12,7 +12,12 @@ run ends with the ten slowest. CI runs the parts side by side with `--part`:
 `packages` is the packages list, and the others are parts of the services list, which
 the libraries choose themselves (tools/test_list.sh there).
 
-    python3 -B tools/ecosystem.py run --libraries DIR --kscript BIN --output DIR [--part NAME]
+With `--base`, a failure makes the run build that checkout of the compiler and
+run the part again with it. What fails there the same way is not the change's doing
+and does not stop it, so a library that the compiler's main breaks stops no other
+compiler change.
+
+    python3 -B tools/ecosystem.py run --libraries DIR --kscript BIN --output DIR [--part NAME] [--base DIR]
 """
 import argparse
 import json
@@ -44,6 +49,8 @@ PACKAGE = re.compile(r"(?:libraries|providers)/kscript-([a-z0-9-]+)/")
 EXAMPLE = re.compile(r"examples/([^/]+)/")
 
 PACKAGES, SERVICES = "tools/test_packages.sh", "tools/test_services.sh"
+# What the package job of CI builds the tested command with.
+FEATURES = "host,mcp,fmt,lsp,debug,ide,fast-build"
 # Bash reads the file that BASH_ENV names before a script. The shells that the
 # checks start must not read it.
 SHELL = """unset BASH_ENV
@@ -90,10 +97,11 @@ def library_results(stdout, exit_code, check="kscript test libraries"):
         failed = [c for c in members if not c.get("passed")]
         first = failed[0] if failed else None
         diagnostic = (first or {}).get("diagnostic") or {}
-        found.append(result(
+        row = result(
             subject, "package", f"{check}: {label}", FAIL if failed else PASS,
             diagnostic.get("code") or first_code(json.dumps(first)) if first else None,
-            first["name"] if first else None))
+            first["name"] if first else None)
+        found.append({**row, "cases": sorted(str(c.get("name")) for c in failed)} if failed else row)
     if exit_code != 0 and not any(r["status"] == FAIL for r in found):
         found.append(result("libraries", "package", check, FAIL, None, f"exit {exit_code}"))
     return found
@@ -217,6 +225,37 @@ def broken(results):
     return [r for r in results if r["status"] == FAIL]
 
 
+def blocking(results):
+    """The failures that stop the change."""
+    return [r for r in broken(results) if not r.get("excused")]
+
+
+def same(row, other):
+    """Whether two failures are the same one. A group of tests may fail no new case."""
+    if any(row[key] != other[key] for key in ("subject", "check", "code")):
+        return False
+    if "cases" in row:
+        return set(row["cases"]) <= set(other.get("cases", []))
+    return row["detail"] == other["detail"]
+
+
+def excuse(results, before):
+    """Mark each failure that the compiler without the change has too."""
+    for row in broken(results):
+        if any(same(row, other) for other in broken(before)):
+            row["excused"] = True
+
+
+def build(folder):
+    """The command of the compiler without the change, built as the tested one is."""
+    env = {**os.environ, "CARGO_PROFILE_RELEASE_LTO": "thin", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"}
+    if platform.system() == "Linux":
+        env["KSCRIPT_FAST_TARGET"] = "x86_64-unknown-linux-musl"
+    subprocess.run(["cargo", "build", "--locked", "--release", "--features", FEATURES, "--bins"],
+                   cwd=folder, env=env, check=True)
+    return folder / "target" / "release" / ("kscript.exe" if os.name == "nt" else "kscript")
+
+
 def unstable(results):
     return [r for r in results if r["detail"] == UNSTABLE]
 
@@ -228,17 +267,22 @@ def counts(results):
 def markdown(results, meta):
     """A Markdown report: the broken items first, then a one-line tally."""
     tally = counts(results)
+    rows = blocking(results)
+    excused = [r for r in broken(results) if r.get("excused")]
     lines = ["## Ecosystem check", "",
              f"kscript-lang `{meta.get('compiler', '?')}` against kscript-libraries "
              f"`{meta.get('libraries', '?')}` on {meta.get('platform', '?')}.", "",
-             f"**{tally[FAIL]} broken**, {tally[PASS]} passed, {tally[SKIP]} skipped.", ""]
-    rows = broken(results)
+             f"**{len(rows)} broken**, {tally[PASS]} passed, {tally[SKIP]} skipped.", ""]
     if rows:
         lines += ["| Package or example | Check | Result | First code | Failure |", "|---|---|---|---|---|"]
         for r in rows:
             lines.append("| {} | `{}` | {} | {} | {} |".format(
                 cell(r["subject"]), cell(r["check"]), r["status"],
                 f"`{cell(r['code'])}`" if r["code"] else "none", cell(r["detail"] or "")))
+        lines.append("")
+    if excused:
+        lines += ["Broken without this change too, so it is not stopped. This goes to the compiler's owner:", ""]
+        lines += [f"- {cell(r['subject'])} (`{cell(r['check'])}`)" for r in excused]
         lines.append("")
     for r in unstable(results):
         lines += [f"Unstable: {cell(r['subject'])} (`{cell(r['check'])}`) failed once and {UNSTABLE}.", ""]
@@ -261,8 +305,11 @@ def slowest(results):
 
 def annotations(results):
     """One GitHub error per broken package or example, a warning per unstable one and per slow check."""
-    return [f"::{level} title=Library tests::{name}"
-            for level, rows in (("error", broken(results)), ("warning", unstable(results)))
+    excused = [r for r in broken(results) if r.get("excused")]
+    return [f"::{level} title={title}::{name}"
+            for level, title, rows in (("error", "Library tests", blocking(results)),
+                                       ("warning", "Library tests, broken without this change too", excused),
+                                       ("warning", "Library tests", unstable(results)))
             for name in sorted({r["subject"] for r in rows})] + [
         f"::warning title=Slow test::{r['check']} took {r['seconds']:.0f} s" for r in results if r["seconds"] > SLOW]
 
@@ -288,6 +335,7 @@ def main(argv=None):
     run.add_argument("--catalog", type=Path, default=os.environ.get("KSCRIPT_CATALOG"))
     run.add_argument("--service", type=Path, help="The native service. Without it the service checks are left out")
     run.add_argument("--part", help=f"`{LISTED}`, or a part of the services list. Without it, all")
+    run.add_argument("--base", type=Path, help="A checkout of the compiler without the change. Built only after a failure")
     args = parser.parse_args(argv)
 
     if args.part not in (None, LISTED) and not args.service:
@@ -298,7 +346,12 @@ def main(argv=None):
     libraries, output = args.libraries.resolve(), args.output.resolve()
     shutil.rmtree(output, ignore_errors=True)
     (output / "logs").mkdir(parents=True)
-    results = run_all(libraries, args.kscript.resolve(), output, args.service and args.service.resolve(), args.part)
+    service = args.service and args.service.resolve()
+    results = run_all(libraries, args.kscript.resolve(), output, service, args.part)
+    if args.base and broken(results):
+        print("Trying the same checks without this change", flush=True)
+        (output / "base" / "logs").mkdir(parents=True)
+        excuse(results, run_all(libraries, build(args.base.resolve()), output / "base", service, args.part))
     meta = {"compiler": git_revision(Path(__file__).resolve().parents[1]), "libraries": git_revision(libraries),
             "platform": platform.system()}
     (output / "ecosystem.json").write_text(
@@ -319,7 +372,7 @@ def main(argv=None):
     print("The slowest checks:", *(f"{r['seconds']:.0f} s  {r['check']}" for r in slowest(results)), sep="\n")
     if os.environ.get("GITHUB_ACTIONS"):
         print(*annotations(results), sep="\n")
-    return 1 if broken(results) else 0
+    return 1 if blocking(results) else 0
 
 
 if __name__ == "__main__":

@@ -188,6 +188,7 @@ jobs:
     with:
       ref: ${{ github.sha }}
       cli: package-ubuntu-24.04-dev
+      base: ${{ needs.platforms.outputs.base }}
 
   # Packaging and installs, from the binaries package built.
   package-install:
