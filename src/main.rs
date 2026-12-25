@@ -2006,6 +2006,13 @@ fn main() -> ExitCode {
                 Some("KS_STEP_LIMIT") if env::var_os(schedule::ROUND).is_some() => {
                     schedule::RAN_OUT
                 }
+                // The same for a task that had no time left.
+                #[cfg(all(feature = "host", feature = "ide"))]
+                Some("KS_TIMEOUT")
+                    if env::var_os(schedule::ROUND).is_some() && runtime::tasked(false) =>
+                {
+                    schedule::RAN_OUT
+                }
                 _ => 3,
             };
             let report = report(error);

@@ -189,6 +189,9 @@ impl Drop for Start {
 struct Host {
     /// What `hostRunning` last said.
     running: String,
+    /// While that task runs: the run's deadlines before it, and when its time
+    /// is over.
+    limited: Option<(Option<Instant>, Option<Instant>, Instant)>,
     connect: Option<std::net::SocketAddr>,
     exec: crate::process::Programs,
     provider: Option<PathBuf>,
@@ -328,9 +331,18 @@ pub(crate) fn told(
     places: &[crate::runtime::Place],
 ) -> Option<String> {
     // Taken, so that a later failure on this thread names no earlier task.
-    let task = HOST.with_borrow_mut(|host| std::mem::take(&mut host.running));
-    if code == "KS_STEP_LIMIT" && !task.is_empty() {
-        crate::log::ran_out(&task);
+    let (task, late) = HOST.with_borrow_mut(|host| {
+        let late = host.limited.is_some_and(|(.., end)| Instant::now() >= end);
+        let task = std::mem::take(&mut host.running);
+        host.run_task("", 0);
+        (task, late)
+    });
+    match code {
+        "KS_STEP_LIMIT" if !task.is_empty() => {
+            crate::log::ran_out("task ran out of steps", &task, "--steps");
+        }
+        "KS_TIMEOUT" if late => crate::log::ran_out("task ran out of time", &task, "lease"),
+        _ => {}
     }
     if crate::runtime::logged() {
         crate::runtime::fatal(code, places);
@@ -1033,6 +1045,25 @@ fn process_deadline(limit: i64, outer: Option<Instant>) -> Checked<(Instant, boo
 }
 
 impl Host {
+    /// Holds the run to a task's time, so that whatever honours `--deadline`
+    /// honours it too, and gives the run its own time back after the task.
+    fn run_task(&mut self, task: &str, limit: i64) {
+        if let Some((until, deadline, _)) = self.limited.take() {
+            (self.until, self.deadline) = (until, deadline);
+        }
+        self.running = task.into();
+        let limit = Duration::from_millis(limit.try_into().unwrap_or(0));
+        let Some(end) = Instant::now()
+            .checked_add(limit)
+            .filter(|_| !task.is_empty())
+        else {
+            return;
+        };
+        self.limited = Some((self.until, self.deadline, end));
+        self.until = Some(self.until.map_or(end, |until| until.min(end)));
+        self.deadline = self.deadline.map(|deadline| deadline.min(end));
+    }
+
     /// A variable of the shell, or what a debugger gives in its place, for a
     /// name that is allowed.
     fn shell(&self, name: &str) -> Option<std::ffi::OsString> {
@@ -1224,9 +1255,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostSettingKept" | "hostSettingFailed" => 1,
         "hostSetting" | "hostSettingKeep" | "hostSettingOverride" => 2,
         "hostService" | "hostServiceRead" | "hostRedisRead" | "hostRead" | "hostReceive"
-        | "hostReceiveBytes" | "hostByteLength" | "hostFileInfo" | "hostSocket" | "hostRunning" => {
-            1
-        }
+        | "hostReceiveBytes" | "hostByteLength" | "hostFileInfo" | "hostSocket" => 1,
         "hostProcess" | "hostSendFile" | "hostReadBytes" | "hostBodyBytes" | "hostServiceSave"
         | "hostServiceReplace" => 3,
         "hostSendRange" | "hostSendPublic" => 6,
@@ -1242,7 +1271,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostClock" | "hostTerminal" | "hostNow" | "hostUuid" | "hostUuidSorted"
         | "hostInRequest" | "hostCookies" => 0,
         "hostEntropy" | "hostLogs" | "hostPeer" => 1,
-        "hostRandom" => 2,
+        "hostRandom" | "hostRunning" => 2,
         "hostLog" => 4,
         "hostOwn" | "hostOwnWait" if crate::own::HERE => 2,
         #[cfg(feature = "testing")]
@@ -1528,13 +1557,14 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         }
         // Whether the few seconds of a request are all there is.
         ("hostInRequest", []) => Ok(Val::Bool(host.deadline.is_some())),
-        // The task of a scheduler that runs now, or nothing: see `told`.
-        ("hostRunning", [Val::Str(task)]) => {
+        // The task of a scheduler that runs from here on, or none, and the time
+        // that it has: see `told`. Says whether this round follows another.
+        ("hostRunning", [Val::Str(task), Val::Duration(limit)]) => {
             if !task.is_empty() {
                 crate::runtime::tasked(true);
             }
-            host.running = task.to_string();
-            Ok(Val::Null)
+            host.run_task(task, *limit);
+            Ok(Val::Bool(crate::runtime::follows()))
         }
         ("hostByteLength", [Val::Str(text)]) => Ok(Val::Int(text.len() as i64)),
         ("hostFileInfo", [Val::Str(file)]) => {
@@ -1676,10 +1706,14 @@ fn ask(question: &str, hidden: bool) -> Checked<Val> {
         return Err("KS_ASK");
     }
     check_run()?;
+    // A scheduler's task has its lease, which goes on while a person thinks.
+    let stop = HOST.with_borrow(|host| host.limited.map(|(.., end)| end));
     let asked = Instant::now();
-    let answer = crate::asking::ask(question, hidden);
+    let answer = crate::asking::ask(question, hidden, stop);
     HOST.with_borrow_mut(|host| {
-        if let Some(until) = &mut host.until {
+        if let Some(until) = &mut host.until
+            && stop.is_none()
+        {
             *until += asked.elapsed();
         }
     });

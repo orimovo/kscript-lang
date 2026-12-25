@@ -110,6 +110,22 @@ impl Drop for Bounded {
 }
 
 static TASKED: AtomicBool = AtomicBool::new(false);
+static FOLLOWS: AtomicBool = AtomicBool::new(false);
+/// What `kscript schedule` sets for each round that it starts: `again` for one
+/// that follows another of the same `once`.
+pub const ROUND: &str = "KSCRIPT_SCHEDULE_ROUND";
+
+/// Notes that the rounds from here on follow one in this process.
+#[allow(dead_code)]
+pub fn follow() {
+    FOLLOWS.store(true, Ordering::Relaxed);
+}
+
+/// Whether this round follows another of the same `once`.
+#[allow(dead_code)]
+pub fn follows() -> bool {
+    FOLLOWS.load(Ordering::Relaxed) || std::env::var_os(ROUND).is_some_and(|round| round == "again")
+}
 
 /// Notes that a scheduler's library ran a task, or forgets it, and says whether
 /// one had run.

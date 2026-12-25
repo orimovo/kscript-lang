@@ -8,9 +8,9 @@
 | Leaving a `finally` no longer drops a mistake | `src/compiler/exceptions.rs` | `tests/caught_mistakes.rs` |
 | A round ends after a function has run, so each starts with all the steps. The next look starts with the functions that had no turn | `kscript/schedule` | `tests/schedule.py` in kscript-libraries |
 | A built `schedule.kscript` begins the next round after 75 or 76 once its library has named a task, and `once` remembers a failure. An older library is started again from outside, as before | `src/words.rs`, `src/schedule.rs` | `tests/schedule.rs` |
-| `hostRunning(name)` names a scheduler's task, and a run with no steps left logs it | `src/system.rs`, `src/log.rs` | `tests/budgets.rs` |
+| A task's `lease` is also its time, also while it waits. `hostRunning(name, limit)` holds the run to it, and a run that ends for lack of time or steps logs the task and the setting | `src/system.rs`, `src/asking.rs`, `src/log.rs` | `tests/budgets.rs`, `tests/schedule.py` |
 
-A task that only waits uses no steps, and the others wait for it. It needs a time limit, which is not decided. A task whose `lease` is shorter than its time to run out of steps can run again in the same `once`, at most 65 times.
+A stopped task has one turn in a `once`, though its hold ends with its time. A read of standard input is stopped too.
 
 The step budget is for a round, not for each task. A number for one task needs a new step primitive, which is not decided.
 

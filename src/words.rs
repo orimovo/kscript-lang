@@ -57,6 +57,9 @@ pub fn turns<T, E>(rules: &[Rule], run: impl Fn() -> Result<T, E>) -> Result<T, 
             return Ok(result);
         }
         failed |= code == FAILED;
+        if tasked {
+            crate::runtime::follow();
+        }
     }
 }
 

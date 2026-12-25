@@ -773,7 +773,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         let asking = if asks {
             include_str!("asking.rs")
         } else {
-            r#"pub fn ask(_:&str,_:bool)->Result<crate::values::Val,&'static str>{Err("KS_ASK")}
+            r#"pub fn ask(_:&str,_:bool,_:Option<std::time::Instant>)->Result<crate::values::Val,&'static str>{Err("KS_ASK")}
             pub fn screen(_:bool)->crate::values::Val{crate::values::Val::Null}"#
         };
         writeln!(source, "mod asking {{\n{asking}\n}}").unwrap();
@@ -790,7 +790,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             #[derive(Default)]
             pub struct Request<'a>{pub failed:bool,pub error:&'a str,pub places:&'a [String],pub ms:Option<u64>}
             pub fn ready(){}
-            pub fn ran_out(_:&str){}
+            pub fn ran_out(_:&str,_:&str,_:&str){}
             pub fn request(_:&Request){}
             pub fn places(_:&[crate::runtime::Place],_:&str)->Vec<String>{Vec::new()}"#
         };

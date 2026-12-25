@@ -20,7 +20,7 @@ const FAILED: i32 = 76;
 /// Set for a round: its steps are bounded without `--steps`, and it ends with
 /// `RAN_OUT` when it has none left.
 pub(crate) const RAN_OUT: u8 = 77;
-pub(crate) const ROUND: &str = "KSCRIPT_SCHEDULE_ROUND";
+pub(crate) use crate::runtime::ROUND;
 /// Rounds in a row that may run out of steps with no pause: one for each task
 /// that a scheduler may have.
 const RERUNS: usize = 64;
@@ -101,7 +101,7 @@ pub(crate) fn run(words: &[String], json: bool) -> Result<ExitCode> {
             .arg(&file)
             .args(words)
             .args(json.then_some("--json"))
-            .env(ROUND, "1")
+            .env(ROUND, if once && !first { "again" } else { "1" })
             .spawn()
             .map_err(failed)?;
         let Some(status) = follow(round)? else {

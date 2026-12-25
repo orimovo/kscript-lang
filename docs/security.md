@@ -375,7 +375,7 @@ For a new non-`kscript/` package, the application can [delegate specific operati
 | `env:NAME` | `hostEnv("NAME")` | `--read-env NAME` for each variable of the shell |
 | `settings` | `hostSettings` and the calls of [`kscript/settings`](#settings-of-the-application) | None for the project's own files. `--read-env NAME` for each variable of the shell |
 
-Each entry with delegated operations can also measure UTF-8 length through `hostByteLength`, look at the terminal through `hostTerminal` and print a line on standard error through `hostPrintError`. [Every package may log](#what-a-log-line-holds). A delegated entry and a reviewed adapter can also call `hostRunning(name)`, which says which task of a scheduler runs now: a run that has no steps left then writes a log line `task ran out of steps` with that `task`. It reads and writes nothing else. Treat delegated packages as trusted with their entire runtime resource. Different packages granted the same operation share the same resource. Avoid granting an interpreter or general command runner. Isolate providers with different privileges. The separate `"service": true` wrapper grant continues to authorise calls through the reviewed service library only. `"write": true` and `"edit": true` are the same for [keeping files](#files-from-outside): they open what a reviewed adapter does and no raw operation.
+Each entry with delegated operations can also measure UTF-8 length through `hostByteLength`, look at the terminal through `hostTerminal` and print a line on standard error through `hostPrintError`. [Every package may log](#what-a-log-line-holds). A delegated entry and a reviewed adapter can also call `hostRunning(name, limit)`, which says which task of a scheduler runs from here on and how long it has. The run is held to that time, never past its own, and a run that ends for lack of time or steps writes a log line with that `task` and the `setting` that gives it more. An empty name ends the task. It reads and writes nothing else. Treat delegated packages as trusted with their entire runtime resource. Different packages granted the same operation share the same resource. Avoid granting an interpreter or general command runner. Isolate providers with different privileges. The separate `"service": true` wrapper grant continues to authorise calls through the reviewed service library only. `"write": true` and `"edit": true` are the same for [keeping files](#files-from-outside): they open what a reviewed adapter does and no raw operation.
 
 #### What a log line holds
 
@@ -454,11 +454,13 @@ kscript run worker.kscript --steps 200000000 --deadline 900
 | --- | --- | --- |
 | Your own run, a built program with host calls, a worker script | No limit, or `--steps N` | No limit, or `--deadline SECONDS` |
 | Each job of `kscript worker` or a built worker, each round of `kscript schedule` or of a built `schedule.kscript`, each line of `kscript shell`, each click, tick or drawing of a window | 50,000,000, or `--steps N` | No limit, or `--deadline SECONDS` |
+| A function that a schedule calls | Those of its round | Its task's `lease`, 60 seconds unless the task gives more, or `--deadline` if that is sooner |
 | A request | 50,000,000 | 5 seconds, whichever comes first |
 | A test, a benchmark, a command plan | 50,000,000 | None, or `--deadline SECONDS` for a test |
 | A function that a type runs | 100,000 for each call, the calls inside it included. They count for the run too | That of the run |
 
 - The run fails with `KS_STEP_LIMIT` or `KS_TIMEOUT`. A run that finishes late still fails.
+- A long task needs a longer `lease`. One that is not done by then is stopped with `KS_TIMEOUT`, also while it waits or asks a question, and a log line `task ran out of time` names it.
 - `--serve`, `--workers` and listeners refuse both flags with `KS_USAGE`, so each request keeps its own limits.
 - Only the command line sets a limit or leaves it out. Source, packages, libraries, `kscript.json` and the build cannot. A deployment command that you review is your command line: check it for these flags.
 - Each host call still gets at most five seconds, except a [process with a longer `timeout:`](#process-time-limit), which the deadline still ends, and a call of a [command that a person started](packages.md#a-command-that-works-in-the-project), such as `kscript db migrate`.

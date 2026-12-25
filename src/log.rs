@@ -123,12 +123,14 @@ pub struct Request<'a> {
     pub said: &'a str,
 }
 
-/// What a scheduler's run was doing when it had no steps left.
-pub fn ran_out(task: &str) {
+/// The task that a scheduler's run stopped at, and the setting that gives a
+/// task more.
+pub fn ran_out(message: &str, task: &str, setting: &str) {
     if written(3) {
-        let task = Str(task.into());
-        let fields = std::iter::once((Cow::Borrowed("task"), &task));
-        write(3, "schedule", "task ran out of steps", fields);
+        let (task, setting) = (Str(task.into()), Str(setting.into()));
+        let fields = [("task", &task), ("setting", &setting)];
+        let fields = fields.map(|(name, value)| (Cow::Borrowed(name), value));
+        write(3, "schedule", message, fields.into_iter());
     }
 }
 

@@ -2,8 +2,10 @@
 //! Operator budgets for trusted workers: `--deadline` and `--steps`, and nothing by default.
 use std::{
     fs,
+    io::Write as _,
     path::PathBuf,
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
+    thread,
     time::{Duration, Instant},
 };
 
@@ -370,18 +372,16 @@ fn the_steps_of_a_check_inside_a_check_count_for_the_run() {
     assert!(reports(&output, "KS_STEP_LIMIT"), "{output:?}");
 }
 
-// A scheduler's library says which task runs, so the log can name it.
+// A scheduler's library says which task runs and how long it has, so the run is
+// held to that and the log names the task and the setting that gives it more.
 #[test]
-fn a_run_out_of_steps_names_the_task_that_ran() {
-    let project = Project::new(
-        "named",
-        "import \"acme/tasks\" as tasks\ntasks.running(\"nightly\")\nvar n = 0\nwhile true { n = (n + 1) % 1000 }\n",
-    );
+fn a_task_of_a_scheduler_has_its_own_time_and_is_named() {
+    let project = Project::new("named", "");
     fs::create_dir(project.0.join("tasks")).unwrap();
     let write = |file: &str, contents: &str| fs::write(project.0.join(file), contents).unwrap();
     write(
         "kscript.json",
-        r#"{"schemaVersion":1,"dependencies":{"acme/tasks":{"path":"tasks"}}}"#,
+        r#"{"schemaVersion":1,"dependencies":{"acme/tasks":{"path":"tasks","host":["ask"]}}}"#,
     );
     write(
         "tasks/kscript.json",
@@ -390,41 +390,111 @@ fn a_run_out_of_steps_names_the_task_that_ran() {
     );
     write(
         "tasks/index.kscript",
-        "export fn running(task: string) { hostRunning(task) }",
+        "export fn running(task: string, limit: duration) { hostRunning(task, limit) }\n\
+         export fn over() { hostRunning(\"\", 0s) }\n\
+         export fn question(): string? => hostAsk(\"Name?\")\n",
     );
-    let named = |output: &Output| {
-        String::from_utf8_lossy(&output.stderr)
-            .lines()
-            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-            .any(|line| line["task"] == "nightly")
-    };
-    let cli = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_kscript"))
-            .current_dir(&project.0)
-            .env_remove("KSCRIPT_ENV")
-            .args(args)
-            .output()
-            .unwrap()
-    };
-    assert!(cli(&["lock", "main.kscript"]).status.success());
-    let output = cli(&["run", "main.kscript", "--steps", "10000"]);
-    assert!(named(&output), "{output:?}");
-    for backend in ["--native", "--fast"] {
-        let app = project
-            .0
-            .join(format!("app{backend}{}", std::env::consts::EXE_SUFFIX));
-        let built = cli(&[
-            "build",
+    // The body, the steps, and when the question is answered, if it ever is.
+    let endless = "var n = 0\nwhile true { n = (n + 1) % 1000 }";
+    let question = "echo tasks.question()";
+    let cases = [
+        (
+            "steps",
+            ("1h", endless),
+            Some("10000"),
+            None,
+            Some("--steps"),
+        ),
+        ("time", ("1s", endless), None, None, Some("lease")),
+        ("question", ("1s", question), None, None, Some("lease")),
+        ("longer", ("30s", question), None, Some(2), None),
+        (
+            "after",
+            ("1s", "tasks.over()\necho tasks.question()"),
+            None,
+            Some(2),
+            None,
+        ),
+    ];
+    for (name, (limit, body), steps, answered, setting) in cases {
+        write(
             "main.kscript",
-            "--out",
-            app.to_str().unwrap(),
-            backend,
-        ]);
-        assert!(built.status.success(), "{backend} {built:?}");
-        let output = Command::new(&app)
-            .args(["--steps", "10000"])
-            .output()
-            .unwrap();
-        assert!(named(&output), "{backend} {output:?}");
+            &format!(
+                "import \"acme/tasks\" as tasks\ntasks.running(\"nightly\", {limit})\n{body}\n"
+            ),
+        );
+        let cli = |args: &[&str]| {
+            Command::new(env!("CARGO_BIN_EXE_kscript"))
+                .current_dir(&project.0)
+                .env_remove("KSCRIPT_ENV")
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        assert!(cli(&["lock", "main.kscript"]).status.success());
+        let mut programs = vec![vec![
+            env!("CARGO_BIN_EXE_kscript").to_owned(),
+            "run".to_owned(),
+            "main.kscript".to_owned(),
+        ]];
+        for backend in ["--native", "--fast"] {
+            let app = project
+                .0
+                .join(format!("{name}{backend}{}", std::env::consts::EXE_SUFFIX));
+            let app = app.to_str().unwrap();
+            let built = cli(&["build", "main.kscript", "--out", app, backend]);
+            assert!(built.status.success(), "{name} {backend} {built:?}");
+            programs.push(vec![app.to_owned()]);
+        }
+        for program in programs {
+            let mut command = Command::new(&program[0]);
+            command.current_dir(&project.0).env_remove("KSCRIPT_ENV");
+            command.args(&program[1..]);
+            if let Some(steps) = steps {
+                command.args(["--steps", steps]);
+            }
+            let mut child = command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            // Kept open, so a question has no end of input to read.
+            let mut input = child.stdin.take().unwrap();
+            if let Some(seconds) = answered {
+                thread::sleep(Duration::from_secs(seconds));
+                input.write_all(b"Ada\n").unwrap();
+            }
+            let started = Instant::now();
+            while child.try_wait().unwrap().is_none() {
+                if started.elapsed() > Duration::from_secs(60) {
+                    child.kill().unwrap();
+                    break;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+            let output = child.wait_with_output().unwrap();
+            drop(input);
+            let said = String::from_utf8_lossy(&output.stderr);
+            let named: Vec<(String, String)> = said
+                .lines()
+                .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                .filter(|line| line["logger"] == "schedule")
+                .map(|line| {
+                    let field = |name: &str| line[name].as_str().unwrap_or_default().to_owned();
+                    (field("task"), field("setting"))
+                })
+                .collect();
+            let expected: Vec<(String, String)> = setting
+                .map(|setting| ("nightly".to_owned(), setting.to_owned()))
+                .into_iter()
+                .collect();
+            assert_eq!(named, expected, "{name} {program:?} {output:?}");
+            assert_eq!(
+                output.status.success(),
+                setting.is_none(),
+                "{name} {program:?} {output:?}"
+            );
+        }
     }
 }
