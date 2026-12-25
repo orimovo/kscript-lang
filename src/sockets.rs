@@ -629,6 +629,8 @@ struct Table {
     dozes: Option<Time>,
     /// Whether a client sends or takes much at the moment.
     flows: bool,
+    /// When a worker last looked at the requests that are slow to come.
+    peeked: Time,
     /// When a worker was last asked for, from those that wait for memory.
     asked: Option<Time>,
     /// Of replies, and of what sockets have to send.
@@ -1326,15 +1328,34 @@ impl Table {
 
     /// Reads requests a little at a time. One that is too slow, too big, not
     /// text or cut off is dropped, and no worker ever waits for one. A worker
-    /// that is done with a request looks only at the last few that began just
-    /// now, and so finds the next ones without the reactor.
+    /// that is done with a request looks only at the last few: at those that
+    /// began just now while no whole request waits, and so finds the next
+    /// ones without the reactor. A slower one it looks at once in a while, as
+    /// often as a busy reactor does, so a request in pieces waits for no
+    /// thread to wake.
     fn read_heads(&mut self, worker: bool) -> bool {
+        let busy = !self.ready.is_empty();
+        let again = worker && self.now.saturating_sub(self.peeked) >= POLL_FRESH;
+        if again {
+            self.peeked = self.now;
+            // A worker can be the first to look after a pause.
+            self.excuse();
+        } else if worker && busy {
+            return false;
+        }
         let mut active = false;
         let from = self.heads.len().saturating_sub(FRESH);
         for head in self.heads.split_off(if worker { from } else { 0 }) {
-            let old = self.now.saturating_sub(head.since) >= POLL_FRESH_FOR;
-            // The rest of a body comes in while the worker does other things.
-            let (read, rest) = if worker && (old || head.head.is_some()) {
+            let slow =
+                head.head.is_some() || self.now.saturating_sub(head.since) >= POLL_FRESH_FOR;
+            // The rest of a large body comes in while the worker does other
+            // things.
+            let left = if slow {
+                !again || head.head.is_some() && head.body > PIECE
+            } else {
+                busy
+            };
+            let (read, rest) = if worker && left {
                 (false, Some(head))
             } else {
                 self.read_head(head)
@@ -2361,9 +2382,7 @@ impl Sockets {
             table.turn = !table.turn;
             if !table.heads.is_empty() {
                 table.refresh();
-                if table.ready.is_empty() {
-                    table.read_heads(true);
-                }
+                table.read_heads(true);
                 if table.unseen(true) || table.overdue() {
                     self.0.wake.notify_all();
                 }
