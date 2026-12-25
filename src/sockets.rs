@@ -117,6 +117,8 @@ const POLL_MIN: Duration = Duration::from_millis(1);
 const POLL_MAX: Duration = Duration::from_millis(5);
 const POLL_FRESH: Duration = Duration::from_micros(100);
 const POLL_FRESH_FOR: Duration = Duration::from_millis(3);
+/// How many new connections a worker looks at before it waits.
+const FRESH: usize = 8;
 /// A request follows right after its connection. This is less work than to wake
 /// the reactor for it, and a silent client costs no more than this.
 const FOLLOWS: Duration = Duration::from_micros(50);
@@ -596,6 +598,9 @@ struct Table {
     /// Workers that wait on `ready`. A wake costs a call of the system also
     /// when nobody hears it.
     resting: usize,
+    /// Whether the reactor waits with nothing to look after. It looks again by
+    /// itself after `POLL_EMPTY`.
+    dozes: bool,
     /// When a worker was last asked for, from those that wait for memory.
     asked: Option<Time>,
     /// Of replies, and of what sockets have to send.
@@ -1292,6 +1297,20 @@ impl Table {
             self.heads.extend(rest);
         }
         active
+    }
+
+    /// The same for the latest few that began just now. A worker that is done
+    /// with a request finds the next ones this way, without the reactor.
+    fn read_fresh(&mut self) {
+        let from = self.heads.len().saturating_sub(FRESH);
+        for head in self.heads.split_off(from) {
+            let rest = if self.now.saturating_sub(head.since) < POLL_FRESH_FOR {
+                self.read_head(head).1
+            } else {
+                Some(head)
+            };
+            self.heads.extend(rest);
+        }
     }
 
     /// Whether anything came, and the request if it is not all here yet.
@@ -2255,6 +2274,10 @@ impl Sockets {
         }
         loop {
             table.turn = !table.turn;
+            if table.ready.is_empty() && !table.heads.is_empty() {
+                table.refresh();
+                table.read_fresh();
+            }
             // Short of memory it waits for others to end, but not longer than
             // `time`: sockets free memory only when somebody takes their
             // messages. With no other it goes on at once.
@@ -2285,6 +2308,10 @@ impl Sockets {
             let mut left = until.checked_duration_since(Instant::now())?;
             if short {
                 left = left.min(Duration::from_millis(20));
+            }
+            // Whoever is not here yet needs somebody who looks.
+            if table.dozes && !table.heads.is_empty() {
+                self.0.wake.notify_all();
             }
             table = self.rest(table, left);
         }
@@ -2970,8 +2997,13 @@ fn accept(listener: TcpListener, inner: std::sync::Weak<Inner>) {
         };
         match accepted {
             Ok((stream, peer)) => {
-                follows(&stream);
-                let mut table = inner.table.lock().unwrap_or_else(|e| e.into_inner());
+                let lock = || inner.table.lock().unwrap_or_else(|e| e.into_inner());
+                let mut table = lock();
+                if table.resting > 0 {
+                    drop(table);
+                    follows(&stream);
+                    table = lock();
+                }
                 table.refresh();
                 let ready = table.ready.len();
                 table.admit(stream, peer.ip());
@@ -2979,12 +3011,11 @@ fn accept(listener: TcpListener, inner: std::sync::Weak<Inner>) {
                 let resting = table.resting > 0;
                 let mut full = table.closed();
                 drop(table);
-                if done {
-                    // One that is awake looks again before it rests.
-                    if resting {
-                        inner.ready.notify_one();
-                    }
-                } else {
+                // One that is awake looks again before it rests, also for a
+                // request that is not here yet.
+                if resting && done {
+                    inner.ready.notify_one();
+                } else if resting {
                     inner.wake.notify_all();
                 }
                 // The next one stays in the system's queue.
@@ -3069,11 +3100,13 @@ fn reactor(inner: Arc<Inner>) {
             looked = Instant::now();
             table = inner.table.lock().unwrap_or_else(|e| e.into_inner());
         }
+        table.dozes = pause == POLL_EMPTY;
         let (guard, result) = inner
             .wake
             .wait_timeout(table, pause)
             .unwrap_or_else(|e| e.into_inner());
         table = guard;
+        table.dozes = false;
         woken = !result.timed_out();
     }
     table.reactor = false;
