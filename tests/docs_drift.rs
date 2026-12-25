@@ -295,7 +295,7 @@ const KNOWN_PROSE: &[&str] = &[
 
 /// Examples that illustrate a design or a planned form are tagged
 /// `kscript fragment` and are not checked. The count may only fall.
-const FRAGMENT_CEILING: usize = 43;
+const FRAGMENT_CEILING: usize = 38;
 /// Libraries that reach a service program, which a project grants by name.
 const SERVICES: &[&str] = &[
     "ai", "auth", "cache", "client", "desktop", "job", "mail", "oidc", "orm", "queue", "shared",
@@ -438,6 +438,10 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
                 record["listen"] = true.into();
             } else if granted && SERVICES.contains(&name.as_str()) {
                 record["service"] = true.into();
+                // A download also needs the right to write files.
+                if name == "client" && source.contains("client.download(") {
+                    record["write"] = true.into();
+                }
             }
             dependencies.insert(format!("kscript/{name}"), record);
         }
@@ -460,7 +464,7 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
                 .output()
                 .unwrap()
         };
-        if granted && imports.contains("routes") {
+        if granted {
             run(&["lock", entry]);
         }
         let output = run(&["check", entry, "--json"]);

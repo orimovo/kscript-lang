@@ -52,7 +52,7 @@ Paths in your code are relative to these folders. A built program takes the same
 
 ⚠️ Needs a KScript newer than 0.16.0.
 
-```kscript fragment
+```kscript
 import "kscript/io" as io
 
 let runs = (io.readTextOrNull("runs.txt") ?? "0")->trim()->toInt()
@@ -83,7 +83,7 @@ All calls are in the [reference](https://kscript.orimovo.co.uk/docs/lib/io/).
 
 ⚠️ Needs a KScript newer than 0.16.0.
 
-```kscript fragment
+```kscript
 import "kscript/io" as io
 
 let picture = io.readBytes("cat.png")
