@@ -146,32 +146,20 @@ class Lists(unittest.TestCase):
         self.assertEqual((row["status"], row["code"], row["detail"]), (e.FAIL, "KS_TYPE", e.TIMEOUT))
 
 
-    def test_the_parts_together_run_every_check_once(self):
-        ran = self.root / "ran"
-        note = f"import sys\nwith open({str(ran)!r}, 'a') as file: print(sys.argv[0], file=file)"
-        # As the queue tests start: through a program that starts the test itself.
-        self.put("tests/wrap.py", "import subprocess, sys\nsys.exit(subprocess.run([sys.executable, *sys.argv[2:]]).returncode)")
-        names = sorted({script for scripts in e.PARTS.values() for script in scripts} | {"tests/other.py"})
-        for name in names:
-            self.put(name, note)
-        self.put(e.SERVICES, "set -e\n" + "".join(f"python3 -B tests/wrap.py python3 -B {name}\n" for name in names))
-        seen = {}
-        for part in [*e.PARTS, e.REST]:
-            ran.write_text("")
-            found = self.run_it("--service", self.root / "service", "--part", part)
-            self.assertEqual({status for status, _ in found.values()}, {e.PASS})
-            seen[part] = ran.read_text().split()
-            # The packages list runs in one part only.
-            self.assertEqual("tests/good.py" in found, part == e.REST)
-        self.assertEqual(sorted(sum(seen.values(), [])), names)
-        self.assertEqual(seen[e.REST], ["tests/other.py"])
+    def test_the_services_list_is_asked_for_a_part(self):
+        # The libraries say which check is in which part.
+        self.put("tests/long.py", "")
+        self.put(e.SERVICES, 'if [[ "$KSCRIPT_TEST_PART" == deaths ]]; then python3 -B tests/long.py\n'
+                             'else python3 -B tests/good.py --entry "$KSCRIPT_TEST_PART"; fi\n')
+        service = ["--service", self.root / "service"]
+        self.assertEqual(set(self.run_it(*service, "--part", "deaths")), {"tests/long.py"})
+        self.assertEqual(set(self.run_it(*service, "--part", "rest")), {"tests/good.py --entry rest"})
+        # The packages list is a part of its own, and runs without the native service.
+        self.assertEqual(set(self.run_it("--part", e.LISTED)), {"tests/good.py", "kscript test libraries: unit tests"})
 
     def test_a_part_that_runs_nothing_is_a_failure(self):
-        self.put("tests/other.py", "")
-        self.put(e.SERVICES, "python3 -B tests/other.py\n")
-        for part in e.PARTS:
-            with self.subTest(part):
-                self.assertEqual(self.run_it("--service", self.root / "service", "--part", part)[e.SERVICES][0], e.FAIL)
+        self.put(e.SERVICES, 'if [[ "$KSCRIPT_TEST_PART" == "" ]]; then python3 -B tests/good.py; fi\n')
+        self.assertEqual(self.run_it("--service", self.root / "service", "--part", "queues")[e.SERVICES][0], e.FAIL)
 
     def test_a_check_is_named_while_it_runs(self):
         go = self.root / "go"
@@ -224,6 +212,12 @@ class Reports(unittest.TestCase):
         self.assertEqual(len(table), 2 + 2)  # header, rule, two broken rows
         self.assertIn("KS_TYPE", report)
         self.assertNotIn("| tests/web ", report)
+
+    def test_a_slow_check_is_a_warning_and_the_slowest_come_first(self):
+        rows = [e.result("tests/a", "test", f"check {n}", e.PASS, seconds=n * 20) for n in range(12)]
+        self.assertEqual([r["check"] for r in e.slowest(rows)], [f"check {n}" for n in range(11, 1, -1)])
+        warned = e.annotations(rows)
+        self.assertEqual([line.split()[0] for line in warned], ["::warning"] * sum(r["seconds"] > e.SLOW for r in rows))
 
     def test_cells_cannot_break_the_table(self):
         self.assertNotIn("\n", e.cell("a|b\nc"))
