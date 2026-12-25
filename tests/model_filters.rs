@@ -283,9 +283,15 @@ echo Book->create({{title: title(true), author_id: 1, price: null}}) catch Confl
 fn save(input: Input): string => Book->create(input) catch Type => \"refused\"
 echo save(short)
 echo save({{title: \"T\", pages: 1, author_id: 0}})
+echo save({{title: \"T\", pages: null, author_id: 3}})
+struct Change {{ title: string, pages?: int, price?: float? }}
+fn change(input: Change): string => Book->plain(input)
+echo change({{title: \"T\", pages: null, price: null}})
+echo change({{title: \"T\", pages: 2}})
+echo change({{title: \"T\"}})
 ",
         ),
-        &["author_id:3 genre:novel pages:9 price:null sold:false title:T","author_id:3 genre:novel pages:1 price:null sold:false title:T","author_id:3 genre:novel pages:9 price:null sold:false title:T","author_id:1 genre:story pages:2 price:1.5 sold:true title:F","caught","author_id:3 genre:novel pages:1 price:null sold:false title:T","refused",],
+        &["author_id:3 genre:novel pages:9 price:null sold:false title:T","author_id:3 genre:novel pages:1 price:null sold:false title:T","author_id:3 genre:novel pages:9 price:null sold:false title:T","author_id:1 genre:story pages:2 price:1.5 sold:true title:F","caught","author_id:3 genre:novel pages:1 price:null sold:false title:T","refused","author_id:3 genre:novel pages:1 price:null sold:false title:T","{price: null, title: T}","{pages: 2, title: T}","{title: T}",],
     );
     for (source, text) in [
         (

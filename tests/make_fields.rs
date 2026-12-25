@@ -1,0 +1,536 @@
+//! `kscript make` with fields, and `kscript make route`. The files that import
+//! real libraries are tried in kscript-libraries, by `tests/make_files.py`.
+#![cfg(feature = "host")]
+use serde_json::Value;
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+// Enough of a routes library to compile a program that lists route files.
+const LIBRARY: &str = r#"export interface State { path: string }
+export fn block(): State => {path: ""}
+export fn group(self: State, prefix: string): State => self
+export fn leaveGroup(self: State): State => self
+export fn get(self: State, path: string): State => self
+export fn post(self: State, path: string): State => self
+export fn matches(self: State): bool => false
+export fn param(self: State, name: string): string? => null
+export fn reject(self: State, name: string): string => name
+export fn pathParam(self: State, name: string): string? => null
+export fn handle(self: State, value: string): string => value
+export fn finish(self: State): string => "none"
+"#;
+const MAIN: &str = r#"import "kscript/routes" as routes
+
+bootstrap {
+    routes("routes/web.kscript")
+}
+"#;
+const WEB: &str = r#"import "kscript/routes" as routes
+
+fn home(): string => "home"
+
+// The pages.
+routes {
+    get("/", home) // first
+}
+"#;
+
+struct Work(PathBuf);
+
+impl Work {
+    fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("ks-fields-{}-{id}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let work = Self(root);
+        work.put("kscript.json", r#"{"schemaVersion":1,"dependencies":{}}"#);
+        work
+    }
+
+    /// A program with one route file.
+    fn site() -> Self {
+        let work = Self::new();
+        work.put(
+            "kscript.json",
+            r#"{"schemaVersion":1,"main":"main.kscript","dependencies":{"kscript/routes":{"path":"library"}}}"#,
+        );
+        work.put(
+            "library/kscript.json",
+            r#"{"schemaVersion":1,"name":"kscript/routes","kind":"library","version":"0.0.1","exports":{".":"index.kscript"}}"#,
+        );
+        work.put("library/index.kscript", LIBRARY);
+        work.put("main.kscript", MAIN);
+        work.put("routes/web.kscript", WEB);
+        work
+    }
+
+    fn put(&self, file: &str, text: &str) {
+        let path = self.0.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    fn read(&self, file: &str) -> String {
+        fs::read_to_string(self.0.join(file)).unwrap()
+    }
+
+    fn call(&self, args: &[&str]) -> (bool, Value) {
+        let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&self.0)
+            .env_remove("KSCRIPT_ENV")
+            .args(args)
+            .arg("--json")
+            .output()
+            .unwrap();
+        let data: Value = serde_json::from_slice(&out.stdout).unwrap();
+        (out.status.success(), data)
+    }
+
+    fn make(&self, args: &[&str]) -> Value {
+        let (done, data) = self.call(&[&["make"][..], args].concat());
+        assert!(done, "{args:?} {data}");
+        data["result"].clone()
+    }
+
+    /// Refuses the command, and leaves every file as it was.
+    fn refuse(&self, args: &[&str]) -> Value {
+        let before = self.files();
+        let (done, data) = self.call(&[&["make"][..], args].concat());
+        assert!(!done, "{args:?} {data}");
+        assert_eq!(before, self.files(), "{args:?}");
+        data["diagnostics"][0].clone()
+    }
+
+    fn files(&self) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+        fn walk(dir: &Path, found: &mut BTreeMap<PathBuf, Option<Vec<u8>>>) {
+            for entry in fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                let link = fs::symlink_metadata(&path).unwrap().is_symlink();
+                if path.is_dir() && !link {
+                    found.insert(path.clone(), None);
+                    walk(&path, found);
+                } else {
+                    found.insert(path.clone(), fs::read(&path).ok());
+                }
+            }
+        }
+        let mut found = BTreeMap::new();
+        walk(&self.0, &mut found);
+        found
+    }
+
+    /// The new files compile, and the formatter would not change them.
+    fn check(&self, result: &Value) {
+        for file in result["files"].as_array().unwrap() {
+            let file = file.as_str().unwrap();
+            let (done, data) = self.call(&["check", file]);
+            assert!(done, "{file} {data}");
+            if cfg!(feature = "fmt") {
+                let (done, data) = self.call(&["fmt", file, "--env", "dev"]);
+                assert!(done, "{file} {data}");
+                assert_eq!(data["result"]["formatted"], self.read(file), "{file}");
+            }
+        }
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let routes = self.0.join("routes");
+            if routes.is_dir() {
+                let _ = fs::set_permissions(routes, fs::Permissions::from_mode(0o755));
+            }
+        }
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+#[test]
+fn each_word_becomes_a_field() {
+    let work = Work::new();
+    let mut tried = 0;
+    for (args, lines) in [
+        (
+            &[
+                "type",
+                "Address",
+                "street:string",
+                "city?:string",
+                "floors:int = 3",
+            ][..],
+            &["street: string", "city?: string", "floors: int = 3"][..],
+        ),
+        (
+            &["request", "NewBook", "title:string", "pages:int?"],
+            &["title: string", "pages: int?"],
+        ),
+        (&["event", "BookLent", "book_id:int"], &["book_id: int"]),
+        (
+            &["error", "CardRefused", "reason:string"],
+            &["reason: string"],
+        ),
+        (
+            &["config", "Shop", "perPage:int = 20", "names:list<string>"],
+            &["perPage: int = 20", "names: list<string>"],
+        ),
+        (
+            &["enum", "Size", "--values", "small,big_one"],
+            &["small,", "big_one"],
+        ),
+        (
+            &["module", "Prices", "--functions", "subtotal,total"],
+            &["export fn subtotal(", "export fn total("],
+        ),
+        (
+            &["extension", "Shouts", "--functions", "shout"],
+            &["export fn shout(self: string"],
+        ),
+        (
+            &["controller", "Pens", "--functions", "index,ink"],
+            &["export fn index(", "export fn ink("],
+        ),
+        // A type of the project gets its import.
+        (
+            &[
+                "type",
+                "Parcel",
+                "size:Size",
+                "to:Address?",
+                "all:list<Address>",
+            ],
+            &["{ Size }", "{ Address }", "size: Size", "to: Address?"],
+        ),
+        (
+            &["type", "Secret", "key:hidden string"],
+            &["key: hidden string"],
+        ),
+    ] {
+        let result = work.make(args);
+        let source = work.read(result["files"][0].as_str().unwrap());
+        for line in lines {
+            assert!(source.contains(line), "{args:?} {line}\n{source}");
+        }
+        work.check(&result);
+        tried += 1;
+    }
+    assert_eq!(tried, 11);
+}
+
+#[test]
+fn a_wrong_word_is_named_and_nothing_is_written() {
+    let work = Work::new();
+    work.make(&["enum", "Size", "--values", "small,big"]);
+    work.put("types/twin.kscript", "export enum Twin { a }\n");
+    work.put("enums/twin.kscript", "export enum Twin { a }\n");
+    for (args, word) in [
+        (&["type", "Card", "title"][..], "title"),
+        (&["type", "Card", "title:"], "title:"),
+        (&["type", "Card", ":string"], ":string"),
+        (&["type", "Card", "a:int", "a:string"], "a:string"),
+        (&["type", "Card", "a:int b:int"], "a:int b:int"),
+        (&["type", "Card", "a:int\nb:int"], "a:int\nb:int"),
+        (&["type", "Card", "a:int } fn x() {"], "a:int } fn x() {"),
+        (&["type", "Card", "a:int = "], "a:int = "),
+        (&["type", "Card", "a:Nothing"], "Nothing"),
+        (&["type", "Card", "a:text"], "a:text"),
+        (&["type", "Card", "--unknown"], "--unknown"),
+        (&["type", "Card", "a:int", "--al"], "--al"),
+        (&["enum", "Kind", "--values", "a,a"], "a"),
+        (&["enum", "Kind", "--values", "a,B"], "B"),
+        (&["enum", "Kind", "--values", ""], "--values"),
+        (&["enum", "Kind", "--values"], "--values"),
+        (&["enum", "Kind", "small"], "small"),
+        (&["error", "Lost", "--status", "200"], "200"),
+        (&["error", "Lost", "--status", "405"], "405"),
+        (&["error", "Lost", "--status", "99999"], "99999"),
+        (&["controller", "Books", "--model", "Book"], "Book"),
+        (&["route", "books", "--to", "books.index"], "books"),
+    ] {
+        let e = work.refuse(args);
+        assert_eq!(e["code"], "KS_MAKE", "{args:?}");
+        assert_eq!(e["word"], word, "{args:?} {e}");
+    }
+    let e = work.refuse(&["type", "Card", "a:Twin"]);
+    assert_eq!(e["files"].as_array().unwrap().len(), 2, "{e}");
+    // Without a terminal nothing asks, and nothing waits.
+    let e = work.refuse(&["model"]);
+    assert_eq!(e["code"], "KS_MAKE");
+    let e = work.refuse(&["type", "Size2", "a:int", "--unknown"]);
+    assert_eq!(e["flags"], serde_json::json!(["--dry-run"]));
+}
+
+#[test]
+fn the_number_of_fields_has_a_limit() {
+    let work = Work::new();
+    let fields: Vec<_> = (0..65).map(|i| format!("f{i}:int")).collect();
+    let mut args = vec!["type", "Wide"];
+    args.extend(fields.iter().map(String::as_str));
+    assert_eq!(work.refuse(&args)["code"], "KS_MAKE");
+    args.pop();
+    let result = work.make(&args);
+    work.check(&result);
+}
+
+#[test]
+fn a_dry_run_shows_the_files_and_writes_none() {
+    let work = Work::site();
+    let before = work.files();
+    for args in [
+        &["type", "--dry-run", "Card", "a:int"][..],
+        &["type", "Card", "a:int", "--dry-run"],
+        &["route", "/pens", "--dry-run", "--to", "pens.index"],
+    ] {
+        let result = work.make(args);
+        assert_eq!(result["dryRun"], true);
+        let file = result["files"][0].as_str().unwrap();
+        assert!(result["preview"][file].is_string(), "{result}");
+        assert_eq!(before, work.files());
+    }
+}
+
+#[test]
+fn an_existing_file_or_a_link_is_never_written() {
+    let work = Work::new();
+    work.put("types/card.kscript", "mine");
+    assert_eq!(work.refuse(&["type", "Card", "a:int"])["code"], "KS_CREATE");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let other = Work::new();
+        other.put("there.kscript", "theirs");
+        symlink(
+            other.0.join("there.kscript"),
+            work.0.join("types/a.kscript"),
+        )
+        .unwrap();
+        symlink(other.0.join("gone"), work.0.join("types/b.kscript")).unwrap();
+        symlink(&other.0, work.0.join("events")).unwrap();
+        for args in [
+            ["type", "A", "a:int"],
+            ["type", "B", "a:int"],
+            ["event", "C", "a:int"],
+        ] {
+            work.refuse(&args);
+        }
+        assert_eq!(other.read("there.kscript"), "theirs");
+        assert!(!other.0.join("c.kscript").exists());
+    }
+}
+
+#[test]
+fn the_template_of_a_project_takes_the_fields() {
+    let work = Work::new();
+    work.put(
+        "_templates/type.kscript",
+        "// ours\nexport struct {{Name}} {\n    kept: bool\n    {{fields}}\n}\n",
+    );
+    let result = work.make(&["type", "Card", "a:int", "b:string"]);
+    assert_eq!(
+        work.read(result["files"][0].as_str().unwrap()),
+        "// ours\nexport struct Card {\n    kept: bool\n    a: int\n    b: string\n}\n"
+    );
+    work.put(
+        "_templates/type.kscript",
+        "export struct {{Name}} { a: int }\n",
+    );
+    assert_eq!(work.refuse(&["type", "Other", "a:int"])["code"], "KS_MAKE");
+    work.make(&["type", "Other"]);
+}
+
+#[test]
+fn a_route_is_added_and_every_other_byte_stays() {
+    for text in [WEB.to_owned(), WEB.replace('\n', "\r\n")] {
+        let work = Work::site();
+        work.put("routes/web.kscript", &text);
+        let end = if text.contains('\r') { "\r\n" } else { "\n" };
+        let result = work.make(&["route", "/pens", "--to", "pens.index"]);
+        assert_eq!(result["changed"][0]["routes"], 1);
+        let first = format!("import \"kscript/routes\" as routes{end}");
+        let expected = text
+            .replacen(
+                &first,
+                &format!("{first}import \"../controllers/pens.kscript\" as pens{end}"),
+                1,
+            )
+            .replace(
+                &format!("// first{end}"),
+                &format!("// first{end}    get(\"/pens\", pens.index){end}"),
+            );
+        assert_eq!(work.read("routes/web.kscript"), expected);
+        // The second one uses the import that is there.
+        work.make(&[
+            "route",
+            "/pens/:pen",
+            "--to",
+            "pens.show",
+            "--method",
+            "post",
+        ]);
+        let expected = expected.replace(
+            &format!("pens.index){end}"),
+            &format!("pens.index){end}    post(\"/pens/:pen\", pens.show){end}"),
+        );
+        assert_eq!(work.read("routes/web.kscript"), expected);
+        assert!(
+            work.read("controllers/pens.kscript")
+                .contains("fn show(pen: string)")
+        );
+        let (done, data) = work.call(&["check", "main.kscript"]);
+        assert!(done, "{data}");
+    }
+}
+
+#[test]
+fn an_api_route_gets_its_file_and_its_line_in_the_program() {
+    let work = Work::site();
+    let result = work.make(&["route", "/pens", "--to", "pens.index", "--api"]);
+    let file = "routes/api.kscript";
+    assert!(result["files"].as_array().unwrap().contains(&file.into()));
+    assert_eq!(result["changed"][0]["file"], "main.kscript");
+    let line = &result["changed"][0]["lines"][0];
+    assert_eq!(line["line"], 5);
+    assert_eq!(
+        work.read("main.kscript"),
+        MAIN.replace(
+            "web.kscript\")\n",
+            "web.kscript\")\n    routes(\"routes/api.kscript\", prefix: \"/api\")\n"
+        )
+    );
+    // The prefix counts where routes are compared.
+    let e = work.refuse(&["route", "/api/pens", "--to", "pens.other"]);
+    assert_eq!(
+        (e["path"].as_str(), e["line"].as_u64()),
+        (Some("/api/pens"), Some(5))
+    );
+}
+
+#[test]
+fn a_route_that_could_never_answer_is_refused() {
+    let work = Work::site();
+    work.make(&["route", "/pens/:pen", "--to", "pens.show"]);
+    for path in ["/", "/pens/:other", "/pens/new"] {
+        let e = work.refuse(&["route", path, "--to", "pens.other"]);
+        assert_eq!(e["code"], "KS_MAKE", "{path}");
+        assert!(e["line"].is_u64(), "{path} {e}");
+    }
+    work.make(&[
+        "route",
+        "/pens/new",
+        "--to",
+        "pens.other",
+        "--method",
+        "post",
+    ]);
+    work.make(&["route", "/pens/:pen/ink", "--to", "pens.ink"]);
+    for path in [
+        "/a b",
+        "//a",
+        "/a//b",
+        "/..",
+        "/a?b",
+        "/a#b",
+        "/:",
+        "/:1",
+        "/:a/:a",
+        "/:a<",
+        "/:a<int",
+        "/:a*/b",
+        "/\"",
+        "/a\\b",
+        "/é",
+        "/a\n",
+        "/:a<int>/:b",
+        "/{a}",
+    ] {
+        let e = work.refuse(&["route", path, "--to", "pens.other"]);
+        assert_eq!(e["word"], path);
+    }
+    for args in [
+        &["route", "/x"][..],
+        &["route", "/x", "--to", "pens"],
+        &["route", "/x", "--to", "../pens.show"],
+        &["route", "/x", "--to", "pens.show()"],
+        &["route", "/x", "--to", "pens.a", "--view", "About"],
+        &["route", "/x", "--to", "pens.a", "--method", "trace"],
+        &["route", "/x", "--view", "About"],
+        &["route", "/x", "--resource", "gone"],
+        &["route", "/x", "--to", "pens.a", "--name", "a)"],
+    ] {
+        assert_eq!(work.refuse(args)["code"], "KS_MAKE", "{args:?}");
+    }
+}
+
+#[test]
+fn a_file_that_cannot_be_changed_says_which_lines_go_where() {
+    let work = Work::site();
+    let two = format!("{WEB}\nroutes {{\n    get(\"/b\", home)\n}}\n");
+    for (text, code) in [
+        (two.as_str(), "KS_MAKE"),
+        ("import \"kscript/routes\" as routes\n", "KS_MAKE"),
+        ("import \"kscript/routes\" as routes\nroutes {", "KS_SYNTAX"),
+    ] {
+        work.put("routes/web.kscript", text);
+        let e = work.refuse(&["route", "/pens", "--to", "pens.index"]);
+        assert_eq!(e["code"], code, "{e}");
+    }
+    // The import shares its line with a statement.
+    work.put(
+        "routes/web.kscript",
+        &WEB.replace("as routes\n\nfn home", "as routes; fn home"),
+    );
+    let e = work.refuse(&["route", "/pens", "--to", "pens.index"]);
+    if e["code"] == "KS_MAKE" {
+        assert_eq!(e["lines"][0]["after"], 1, "{e}");
+        assert_eq!(e["lines"][1]["block"], 4, "{e}");
+    }
+    #[cfg(unix)]
+    {
+        let real = work.0.join("real.kscript");
+        fs::write(&real, WEB).unwrap();
+        let link = work.0.join("routes/web.kscript");
+        fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        work.refuse(&["route", "/pens", "--to", "pens.index"]);
+    }
+}
+
+#[test]
+fn a_program_that_is_broken_already_shows_its_own_error() {
+    let work = Work::site();
+    work.put("main.kscript", &format!("{MAIN}\nlet a: int = \"x\"\n"));
+    let e = work.refuse(&["route", "/pens", "--to", "pens.index"]);
+    assert_ne!(e["code"], "KS_MAKE");
+    assert_eq!(
+        Path::new(e["file"].as_str().unwrap())
+            .canonicalize()
+            .unwrap(),
+        work.0.join("main.kscript").canonicalize().unwrap()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_write_that_fails_takes_back_the_others() {
+    use std::os::unix::fs::PermissionsExt;
+    let work = Work::site();
+    let folder = work.0.join("routes");
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+    if fs::write(folder.join("probe"), "").is_ok() {
+        // Root may write everywhere.
+        fs::remove_file(folder.join("probe")).unwrap();
+        return;
+    }
+    let (done, data) = work.call(&["make", "route", "/pens", "--to", "pens.index"]);
+    assert!(!done, "{data}");
+    assert!(!work.0.join("controllers/pens.kscript").exists());
+    assert_eq!(work.read("routes/web.kscript"), WEB);
+}

@@ -84,6 +84,7 @@ mod library_bundles;
 mod literal_defaults;
 mod lsp;
 mod make;
+mod make_fields;
 mod managed_run;
 mod match_coverage;
 mod mathlib;

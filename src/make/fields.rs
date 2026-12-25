@@ -5,6 +5,8 @@ use super::*;
 use crate::syntax::{self, Child, E, S, Stmt};
 
 const LIMIT: usize = 64;
+/// What kscript/orm stores, beside the types of the project.
+const COLUMNS: [&str; 7] = ["string", "int", "float", "bool", "email", "uuid", "slug"];
 
 /// A field of a struct, a model or a block, as it was written.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -181,6 +183,17 @@ pub(super) fn parse_all(kind: &str, words: &[String]) -> Result<Vec<Field>> {
         }
         if type_names(&field).is_empty() && !field.ty.contains("orm.") {
             known(kind, word, &field)?;
+            let base: String = field
+                .plain()
+                .chars()
+                .take_while(char::is_ascii_alphanumeric)
+                .collect();
+            if kind == "model"
+                && (!COLUMNS.contains(&base.as_str()) || field.ty.contains(['|', '<']))
+            {
+                let help = format!("Use {} or an enum of the project", COLUMNS.join(", "));
+                return Err(bad_word(word, "A table does not store this type", &help));
+            }
         }
         fields.push(field);
     }

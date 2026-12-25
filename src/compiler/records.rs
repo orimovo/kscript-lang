@@ -472,6 +472,9 @@ impl Compiler<'_, '_> {
         }
         let slot = self.slot()?;
         self.emit(Op::Store(slot));
+        let filled_in = |(_, kind): &&(String, String)| !kind.ends_with('?');
+        let names: Vec<_> = lacking.iter().filter(filled_in).map(|l| &l.0).collect();
+        self.leave_out_nulls(slot, &names);
         for (name, kind) in &lacking {
             let key = self.key(name);
             self.emit(Op::String(key));
@@ -489,6 +492,27 @@ impl Compiler<'_, '_> {
         self.clear_from(slot);
         self.live = slot;
         Ok(true)
+    }
+
+    /// `name?: T` may be given as `null`, which means the same as leaving it
+    /// out. Takes such fields out of the record in `slot`.
+    fn leave_out_nulls(&mut self, slot: usize, names: &[&String]) {
+        let [get, remove] = ["get", "remove"].map(|name| self.key(name));
+        for name in names {
+            let key = self.key(name);
+            self.emit(Op::Load(slot));
+            self.emit(Op::String(key));
+            self.emit(Op::Null);
+            self.emit(Op::Method(get, 2));
+            let given = self.emit(Op::KeepValue(0));
+            self.emit(Op::Load(slot));
+            self.emit(Op::String(key));
+            self.emit(Op::Method(remove, 1));
+            self.emit(Op::Store(slot));
+            self.emit(Op::Null);
+            self.patch(given);
+            self.emit(Op::Pop);
+        }
     }
 
     /// Whether a value of this type is the model's own record, or a view of it.
@@ -574,6 +598,7 @@ impl Compiler<'_, '_> {
         };
         let fields = self.cx.program.rules[given].fields.clone();
         let mut empty = optional;
+        let mut open = vec![];
         let saved = std::mem::replace(&mut self.at, at);
         for (name, kind) in &fields {
             let wanted = self.cx.program.rules[record].fields.get(name).cloned();
@@ -596,7 +621,11 @@ impl Compiler<'_, '_> {
             {
                 return Err(private_error(at));
             }
-            empty &= self.cx.program.rules[given].optional.contains(name);
+            let left_out = self.cx.program.rules[given].optional.contains(name);
+            empty &= left_out;
+            if left_out && !wanted.ends_with('?') {
+                open.push(name);
+            }
             // Only the types are compared here. The value is checked as one.
             let before = self.body.ops.len();
             self.cast(kind.trim_end_matches('?'), &plain(&wanted), None)?;
@@ -604,6 +633,14 @@ impl Compiler<'_, '_> {
             self.spans.truncate(before);
         }
         self.at = saved;
+        if !open.is_empty() {
+            let slot = self.slot()?;
+            self.emit(Op::Store(slot));
+            self.leave_out_nulls(slot, &open);
+            self.emit(Op::Load(slot));
+            self.clear_from(slot);
+            self.live = slot;
+        }
         let view = self.cx.view(record, View::Some);
         self.check(Check { view, empty, at }, place)
     }

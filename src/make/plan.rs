@@ -27,6 +27,7 @@ const PACKAGES: [&str; 20] = [
     "kscript/view",
     "kscript/web",
 ];
+const LIBRARIES: &str = "kscript.libs.lock";
 const LOCKS: [(&str, &[&str]); 2] = [
     ("kscript.lock", &["lock"]),
     ("kscript.dev.lock", &["lock", "--env", "dev"]),
@@ -140,7 +141,7 @@ fn copy(from: &Path, to: &Path, files: &mut usize, bytes: &mut u64) -> Result<()
         if name.starts_with('.')
             || name.starts_with("kscript-services")
             || matches!(name, "target" | "node_modules")
-            || name.ends_with(".lock")
+            || LOCKS.iter().any(|(lock, _)| *lock == name)
         {
             continue;
         }
@@ -221,9 +222,35 @@ impl Plan {
         }
         let mut before = BTreeMap::new();
         gather(&stage.0, &stage.0, &mut before)?;
+        let left_out = before.get(LIBRARIES).is_some_and(|text| {
+            let lock: Value = serde_json::from_str(text).unwrap_or_default();
+            lock["omit"].as_array().is_some_and(|list| !list.is_empty())
+        });
+        if left_out {
+            let help =
+                "kscript.libs.lock leaves some libraries out. Add these with kscript lib add";
+            let mut e = refused(
+                "The project lacks libraries that the new files import",
+                help,
+            );
+            e["libraries"] = json!(missing);
+            return Err(e);
+        }
         let mut rights: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut specs = vec![];
         for name in &missing {
-            let result = stage.call(root, &["lib", "add", name])?;
+            // Most packages have no release without a suffix yet.
+            let mut spec = name.clone();
+            let mut result = stage.call(root, &["lib", "add", &spec]);
+            if result
+                .as_ref()
+                .is_err_and(|e| e["code"] == "KS_PACKAGE_VERSION")
+            {
+                spec.push_str("@rc");
+                result = stage.call(root, &["lib", "add", &spec]);
+            }
+            let result = result?;
+            specs.push(spec);
             for need in result["needs"].as_array().into_iter().flatten() {
                 let package = need["package"].as_str().unwrap_or_default();
                 let list = need["needs"].as_array().into_iter().flatten();
@@ -261,7 +288,7 @@ impl Plan {
                 typed.is_some_and(|t| t.eq_ignore_ascii_case("y") || t.eq_ignore_ascii_case("yes"));
         }
         if !yes {
-            let mut help = missing
+            let mut help = specs
                 .iter()
                 .map(|name| format!("kscript lib add {name}"))
                 .collect::<Vec<_>>()
@@ -289,13 +316,23 @@ impl Plan {
         }
         let text = serde_json::to_string_pretty(&manifest).map_err(|_| conflict())? + "\n";
         stage.put("kscript.json", &text)?;
+        stage.call(root, &["lib", "get"])?;
         self.changed.insert("kscript.json".into(), (old, text));
         let mut after = BTreeMap::new();
         gather(&stage.0, &stage.0, &mut after)?;
         for (file, text) in after {
-            if !before.contains_key(&file) && file.starts_with("libraries/") {
-                self.written.push(file.clone());
-                self.new.insert(file, text);
+            if !file.starts_with("libraries/") && file != LIBRARIES {
+                continue;
+            }
+            match before.remove(&file) {
+                None => {
+                    self.written.push(file.clone());
+                    self.new.insert(file, text);
+                }
+                Some(old) if old != text => {
+                    self.changed.insert(file, (old, text));
+                }
+                Some(_) => {}
             }
         }
         self.notes.push(format!("Added {}", missing.join(", ")));
@@ -469,7 +506,7 @@ impl Plan {
     }
 
     fn report(self, root: &Path, dry: bool) -> Value {
-        let shown = |file: &&String| !file.starts_with("libraries/");
+        let shown = |file: &&String| !file.starts_with("libraries/") && *file != LIBRARIES;
         let files: Vec<_> = self.new.keys().filter(shown).collect();
         let mut changed = vec![];
         for (file, (old, new)) in &self.changed {

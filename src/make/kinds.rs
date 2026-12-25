@@ -686,7 +686,7 @@ impl Build<'_> {
                 };
                 rows.models.push((name.clone(), other.file.clone()));
                 rows.lines.push(format!(
-                    "let {variable} = {name}->rows(1)[0] ?? {name}->create({values})"
+                    "let {variable} = {name}->rows(1)->first() ?? {name}->create({values})"
                 ));
             }
             return both(&format!("{variable}.id"));
@@ -697,8 +697,8 @@ impl Build<'_> {
             "float" => return both("1.5"),
             "bool" => return both("true"),
             "email" => return both("\"ada@example.com\""),
-            "url" => return both("\"https://example.com\""),
-            "date" => return both("\"2026-01-31\""),
+            "slug" => return both("\"example\""),
+            "uuid" => return both("\"0f8fad5b-d9cb-469f-a165-70867728950e\""),
             _ => {}
         }
         let name = field.plain();
@@ -852,7 +852,8 @@ impl Build<'_> {
         if self.plan.migration || self.migrated(&tables) {
             body.push("database.migrate()".to_owned());
         } else {
-            let names: Vec<_> = tables.iter().map(|(n, _)| n.as_str()).collect();
+            // An imported model is a function that gives the model.
+            let names: Vec<_> = tables.iter().map(|(n, _)| format!("{n}()")).collect();
             body.push(format!(
                 "database.migrate([database.tables([{}])])",
                 names.join(", ")
@@ -1052,6 +1053,7 @@ impl Build<'_> {
         }
         for (method, path) in routes {
             let full = format!("{}{path}", target.prefix);
+            let full = full.trim_end_matches('/');
             for (file, route, before) in &there {
                 if route.method != *method {
                     continue;
@@ -1065,13 +1067,17 @@ impl Build<'_> {
                         continue;
                     }
                 }
-                let first = *before && covers(&route.path, &full);
-                if first || covers(&full, &route.path) && covers(&route.path, &full) {
+                let first = *before && covers(&route.path, full);
+                if first || covers(full, &route.path) && covers(&route.path, full) {
                     let help = format!(
                         "Line {} of {file} answers {} {}. Remove it or choose another path",
                         route.line,
                         method.to_uppercase(),
-                        route.path
+                        if route.path.is_empty() {
+                            "/"
+                        } else {
+                            &route.path
+                        }
                     );
                     let mut e = refused("Another route answers this already", &help);
                     e["file"] = json!(file);
