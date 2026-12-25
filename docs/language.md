@@ -160,6 +160,7 @@ This prints `no: ten`, `no: 12` and `21`.
 | A declared function that is passed on, such as `first(answers, readAge)` | Its result check stays fatal. Write `fn(answer: string): Age => readAge(answer)` and let `readAge` return the base type |
 | A `fn` without a written result type, a direct call of `let f = fn…`, a callback of a list method | Fatal, as before |
 | A record written in the `return` with a mistake that can be seen | An error while compiling |
+| A record written with a call, such as `Guest(name: answer)`, or one with a field that is private, hidden, a function or the bare word of an enum | Its fields are checked one by one, and a wrong one stays fatal |
 
 Tests: [typed_readers.rs](../tests/typed_readers.rs), on the VM and as a program.
 

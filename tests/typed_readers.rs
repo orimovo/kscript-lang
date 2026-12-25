@@ -197,3 +197,43 @@ fn a_record_written_in_the_function_is_still_checked_while_compiling() {
         assert_eq!(failure["code"], code, "{record}: {failure}");
     }
 }
+
+// Such a record is built field by field, as a direct `return` of it is: the
+// type of the field gives its value a meaning. A wrong field stays fatal there.
+#[test]
+fn a_record_may_need_the_types_of_its_fields() {
+    let types = r#"enum Size { small, big }
+struct Account { name: string, code: private set string, used: private int = 0 }
+struct Login { name: string, pin: hidden string }
+struct Cup { size: Size }
+struct Tray { cups: list<Cup>, cup: Cup }
+struct Step { name: string, run: fn(int): int }
+fn call<T>(read: fn(string): T): T => read("x")
+let pin: hidden string = "1234"
+"#;
+    Script::with(
+        &[],
+        &format!(
+            r#"{types}echo call(fn(text): Account => {{name: text, code: "c{{text}}"}}).code
+echo call(fn(text): Account? {{
+    try {{ return {{name: text, code: text}} }} finally {{ echo "after" }}
+}})?.name
+let login = call(fn(text): Login => {{name: text, pin: pin}})
+echo login
+echo login.pin->reveal()
+echo call(fn(text): Cup => {{size: small}}).size
+echo call(fn(text): Tray => {{cups: [], cup: {{size: big}}}}).cup.size
+echo call(fn(text): Step => {{name: text, run: fn(n) => n + 1}}).run(3)"#
+        ),
+    )
+    .both(Ok(&[
+        "cx",
+        "after",
+        "x",
+        "{name: x, pin: <hidden>}",
+        "1234",
+        "small",
+        "big",
+        "4",
+    ]));
+}

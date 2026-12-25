@@ -207,6 +207,22 @@ fn configured(flags: &[&str]) -> Result<(), String> {
 /// Shows its folder, its variables by name and what it reads.
 const LOOK: &str = "echo \"${PWD##*/}|$A|$PRIVATE|$(cat)|$1\"\n";
 
+// Windows is content with any case, and so must the name of a flag be.
+#[test]
+fn a_file_gives_its_name_without_the_ending_of_the_system() {
+    for (file, ending, name) in [
+        ("git.exe", ".exe", "git"),
+        ("GIT.EXE", ".exe", "GIT"),
+        ("git", "", "git"),
+        ("git.exe", "", "git.exe"),
+        (".exe", ".exe", ".exe"),
+        ("é", ".exe", "é"),
+        ("aé.ex", ".exe", "aé.ex"),
+    ] {
+        assert_eq!(named_by(file, ending), name, "{file}");
+    }
+}
+
 #[test]
 fn a_script_names_one_of_the_granted_programs() {
     let _alone = alone();
@@ -356,10 +372,10 @@ fn a_program_gets_only_the_variables_that_the_script_gives() {
         "--read-env",
         "PATH",
         "--read-env",
-        "KS_NOT_SET",
+        "NOT_SET_ANYWHERE",
     ])
     .unwrap();
-    assert!(asked(&[], &[keep(&["PATH", "KS_NOT_SET"])]).is_ok());
+    assert!(asked(&[], &[keep(&["PATH", "NOT_SET_ANYWHERE"])]).is_ok());
     assert_eq!(asked(&[], &[keep(&["PATH", "HOME"])]), Err(DENIED.into()));
     let both = [keep(&["PATH"]), env(&[("PATH", "/")])];
     assert_eq!(asked(&[], &both), Err("KS_ARGUMENT".into()));

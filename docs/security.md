@@ -186,7 +186,7 @@ Tests: [files](../tests/edit_files.rs), [host rules](../src/disk/tests.rs).
 | Rule | Detail |
 | --- | --- |
 | Checks | Each call checks the name and opens the file again, as every read does |
-| One call | Reads 64 KiB and ends at a line end, `\n` or `\r\n`. A longer line needs a longer read. A line over 1 MiB is `KS_VALUE_LIMIT`, text that is not UTF-8 `KS_UTF8` |
+| One call | Reads 64 KiB and ends at a line end, `\n` or `\r\n`. A longer line needs a longer read. A line over 1 MiB is `KS_VALUE_LIMIT`, text that is not UTF-8 `KS_UTF8`. `io.lines` keeps the name and place of the file beside the lines, so its longest line is about 200 bytes shorter |
 | A file that grows | Ends where it ended at the first call |
 | Another file under the name | `KS_FILE_CHANGED`: another file number or time of making, a file shorter than at the first call, no file, or other bytes in the 64 before the next line |
 
@@ -854,7 +854,7 @@ The token is 256 bits. On Linux and macOS it comes from `/dev/urandom`. On Windo
 | `env:` | The child gets these variables and no others: at most 64, and 16 KiB together |
 | `keep:` | Names of variables that go on from this process to the child. Each needs `--read-env NAME`, and the script never gets the value |
 | Never set | Names that begin with `LD_`, `DYLD_`, `__XPC_` or `KSCRIPT_`, and `GCONV_PATH`, in any case: `KS_ARGUMENT` |
-| `input:` | Text up to 1 MiB. A child that stops reading early is no failure |
+| `input:` | Text. With the variables and the other options it holds a little less than 1 MiB, the most of one value. A child that stops reading early is no failure |
 | `show: true` | The child writes to the streams of this process, and the result holds no text. Where they are not the script's own (a debugger, a service, a result as JSON) the text is kept and printed at the end |
 | Packages | Only the application calls `kscript/process`. A package with the right `exec` calls `hostProcess(args)` or `hostProcess(args, timeout)`, so it needs that there is one program, and gets no folder, variable or input |
 

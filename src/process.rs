@@ -38,9 +38,8 @@ pub type Programs = Vec<(String, PathBuf)>;
 pub fn named(value: &str) -> Checked<(String, PathBuf)> {
     let own = |path: PathBuf| {
         let name = path.file_name().and_then(|name| name.to_str());
-        let name = name.ok_or(DENIED)?;
-        let name = name.strip_suffix(std::env::consts::EXE_SUFFIX);
-        Ok((name.ok_or(DENIED)?.to_owned(), path))
+        let name = named_by(name.ok_or(DENIED)?, std::env::consts::EXE_SUFFIX);
+        Ok((name.to_owned(), path))
     };
     if Path::new(value).is_absolute() {
         return own(grant(value)?);
@@ -51,6 +50,16 @@ pub fn named(value: &str) -> Checked<(String, PathBuf)> {
         return Err(DENIED);
     }
     Ok((name.to_owned(), grant(path)?))
+}
+
+/// The name of a program's file without the ending of the system, in any case:
+/// Windows starts `GIT.EXE` too.
+fn named_by<'a>(file: &'a str, ending: &str) -> &'a str {
+    let split = file.len().checked_sub(ending.len());
+    match split.and_then(|at| file.split_at_checked(at)) {
+        Some((name, end)) if !name.is_empty() && end.eq_ignore_ascii_case(ending) => name,
+        _ => file,
+    }
 }
 
 /// The one that a script names, or the only one there is.
