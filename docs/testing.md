@@ -101,7 +101,7 @@ A failed helper throws `TestFailure`. The report shows your line that called it 
 
 `kscript lib add kscript/test-app` lets a test open pages, follow links and stay the same visitor. Nothing listens.
 
-```kscript next
+```kscript test
 import "kscript/test-app" as app
 
 fn testOrder() {

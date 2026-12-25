@@ -311,7 +311,6 @@ const NEWER: &[(&str, &str)] = &[
     ("client", "0.1.0-rc.8"),
     ("http", "0.3.0-rc.10"),
     ("routes", "0.6.0-rc.18"),
-    ("test-app", "0.1.4"),
 ];
 
 /// `0.6.0-rc.10` in the order of versions. The catalogue has no other form.
