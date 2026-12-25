@@ -126,7 +126,7 @@ A `fn` written with a result type checks that type. A caller can catch a result 
 ```kscript
 type Age with [int] { min: 18 }
 
-fn first(answers: list<string>, read: fn(string): any): any {
+fn first<T>(answers: list<string>, read: fn(string): T): T? {
     for answer in answers {
         try { return read(answer) } catch Type as wrong => echo "no: {answer}"
     }
