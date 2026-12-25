@@ -1239,9 +1239,30 @@ fn first<T>(items: list<T>): T? => items[0]
 fn title<T: Named>(item: T): string => item.name
 ```
 
-The call site infers the variables from its arguments and receiver, then checks the returned value against the inferred type, so a refinement or record is never trusted unchecked. Type variables are erased: inside the body a variable is its bound, or `any`. A variable no argument fixes is `any`, and two different types for one variable are `KS_TYPE`. A list literal has no element type, so infer from typed variables.
+The call site infers the variables from its arguments and receiver, then checks the returned value against the inferred type, so a refinement or record is never trusted unchecked. Type variables are erased: inside the body a variable is its bound, or `any`. A variable no argument fixes is `any`, except in a result `T?` ([below](#a-result-of-the-type-you-ask-for)), and two different types for one variable are `KS_TYPE`. A list literal has no element type, so infer from typed variables.
 
 A callback parameter may name a type variable: `fn find<T>(self: list<T>, test: fn(T): bool): T?`. Each variable the arguments before it fixed becomes that type, so `fn(i) => i.closed` reads `Issue` fields and a callback for another type is `KS_TYPE` at the callback. A variable no earlier argument fixed is `any`, so a callback result variable is not inferred yet. Put the list first. A list method over any element type is written `self: list<T>` and applies to a typed list. A callback result variable is still not inferred. Tests: `callback` in `tests/generics.rs`.
+
+### A result of the type you ask for
+
+A function that reads untyped data can give it the type that its caller asks for.
+
+```kscript
+struct Cart { items: list<int> }
+fn read<T>(text: string): T? => text->parseJson()
+
+let cart: Cart = read('{"items": [7]}') ?? {items: []}
+let old: Cart? = read('{"items": "seven"}')
+echo "{cart.items.length} {old == null}"        // 1 true
+```
+
+| Rule | Detail |
+| --- | --- |
+| When | The result is `T?` and no argument says what `T` is. `T` is then the type of the place: a typed `let` or `var`, an argument, a field or a result, also with `?? other` behind the call |
+| A value of another type | `null`, never an error |
+| No typed place | `any`, as it is |
+
+Check: `cargo test --locked --all-features --test it -- generics::a_result_no_argument`.
 
 ### Generic records
 
