@@ -41,6 +41,7 @@ mod copy;
 mod cross_field;
 mod debug;
 mod declared_fields;
+mod deep_input;
 mod default_tables;
 mod deploy_steps;
 mod derived_types;
