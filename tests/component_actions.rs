@@ -331,6 +331,7 @@ fn live() -> String {
         .replace("hostNote(name, null)", "false")
         .replace("hostNote(name, value)", "")
         .replace("hostSeal(text, stamp, 60)", "null")
+        .replace("hostSeal(text, null, -1) ?? \"\"", "text")
 }
 
 fn forms(name: &str) -> Project {

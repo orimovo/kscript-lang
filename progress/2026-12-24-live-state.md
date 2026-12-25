@@ -87,6 +87,8 @@ Components in components, one that hears another, events, dragging, files and li
 | `python3 -B tests/live.py CLI --browser` in kscript-libraries | Passes in Chromium on macOS, with the mouse, the keyboard and without scripts |
 | `python3 -B tests/board.py CLI SERVICES --browser`, the task board in `examples/board` | The same |
 
+Production command, Linux x86-64: 2,861,952 bytes at `77196a9a`, 5,984 less than main. The whole library side is in kscript-libraries `847ed71`.
+
 Browser client: 23,995 bytes, 7.6 kB compressed. The part for dragging and links is 7,069 more, and only where a page has them.
 
 ## Open

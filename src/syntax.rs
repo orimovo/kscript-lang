@@ -3449,7 +3449,16 @@ impl<'a> Parser<'a> {
         }
         self.need("with")?;
         self.need("[")?;
+        let written = self.peek();
         let base = self.name()?;
+        if base == "interface" {
+            return Err(diagnostic_at(
+                "KS_TYPE",
+                "Rules need int, handle or string. Write struct for a record",
+                written.start,
+                written.end,
+            ));
+        }
         self.need("]")?;
         let rules = self.type_rules(name, base, false)?;
         Ok(Refinement {
