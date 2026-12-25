@@ -82,6 +82,13 @@ impl Release {
         dep.pin.is_none() || dep.pin.as_ref() == self.declaration().get("pin")
     }
 
+    /// Whether a command of it is a developer tool. One that runs in the
+    /// project is not: programs import that library as well.
+    fn tool(&self) -> bool {
+        let commands = self.info["commands"].as_object();
+        commands.is_some_and(|all| all.values().any(|spec| !spec["program"].is_string()))
+    }
+
     fn declaration(&self) -> Value {
         let mut dep = json!({
             "path": folder(&self.id),
@@ -93,7 +100,7 @@ impl Release {
         });
         if self.id == "kscript/providers" {
             dep["labels"] = json!(["dev", "ci", "providers"]);
-        } else if self.id == "kscript/test" || self.info["commands"].is_object() {
+        } else if self.id == "kscript/test" || self.tool() {
             dep["labels"] = json!(["dev", "local", "ci"]);
         }
         dep

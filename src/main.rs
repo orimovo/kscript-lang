@@ -56,6 +56,8 @@ mod ir;
 #[cfg(feature = "host")]
 mod issues_starter;
 mod json;
+#[cfg(all(feature = "host", feature = "ide"))]
+mod local_service;
 #[cfg(feature = "lsp")]
 mod lsp;
 #[cfg(feature = "host")]
@@ -71,9 +73,13 @@ mod pack_codec;
 mod packed;
 #[cfg(feature = "host")]
 mod process;
+#[cfg(all(feature = "host", feature = "ide"))]
+mod program_command;
 mod prune;
 mod refinement;
 mod runtime;
+#[cfg(all(feature = "host", feature = "ide"))]
+mod schedule;
 #[cfg(feature = "host")]
 mod service;
 #[cfg(feature = "host")]
@@ -105,6 +111,8 @@ mod vm;
 #[cfg(feature = "host")]
 mod web_starter;
 mod words;
+#[cfg(all(feature = "host", feature = "ide"))]
+mod worker;
 
 use crate::json::json;
 use frontend::catalog;
@@ -142,6 +150,10 @@ const COMMANDS: &[&str] = &[
     "serve",
     #[cfg(feature = "host")]
     "env",
+    #[cfg(all(feature = "host", feature = "ide"))]
+    "schedule",
+    #[cfg(all(feature = "host", feature = "ide"))]
+    "worker",
     "emit-rust",
     "build",
     "bench",
@@ -466,6 +478,13 @@ fn command(
             .any(|s| s == "--serve" || s.starts_with("--listen") || s == "--gc-stats")
         && receives(&compiled.program)
         && web_entry(&modules);
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if serves && modules::at_once() {
+        return Err(diagnostic(
+            "KS_JOBS_NOW",
+            "A web program does not take --jobs now",
+        ));
+    }
     #[cfg(feature = "host")]
     let extra = if action == "run"
         && extra != ["--gc-stats"]
@@ -806,6 +825,10 @@ fn fast_build(
         }
     } else {
         let mut compiled = compiler::compile(modules)?;
+        #[cfg(all(feature = "host", feature = "ide"))]
+        if worker::made(modules) {
+            words::repeat(&mut compiled.program.rules);
+        }
         compiled.trace(&modules[0].path, true);
         let mut program = compiled.program;
         program.prune();
@@ -1029,8 +1052,38 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     }
     #[cfg(feature = "host")]
     entry::expand(&mut args)?;
+    // The library knows what its command takes.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if let [help, name] = args.as_slice()
+        && help == "help"
+        && modules::commands::valid(name)
+        && modules::commands::programs()
+            .iter()
+            .any(|(command, _)| command == name)
+    {
+        args = vec![name.clone(), "--help".to_owned()];
+    }
     if help::show(&args, json_mode)? {
         return Ok(ExitCode::SUCCESS);
+    }
+    #[cfg(all(feature = "host", feature = "ide"))]
+    {
+        if modules::at_once() {
+            runs_jobs(&args)?;
+        }
+        local_service::expand(&mut args)?;
+    }
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if let [name, rest @ ..] = args.as_slice()
+        && name == "schedule"
+    {
+        return schedule::run(rest, json_mode);
+    }
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if let [name, rest @ ..] = args.as_slice()
+        && name == "worker"
+    {
+        return worker::run(rest, json_mode, human);
     }
     if let [name, rest @ ..] = args.as_slice()
         && name == "update"
@@ -1046,6 +1099,13 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         .is_some_and(|s| s.ends_with(".kscript") && !s.starts_with('-'));
     if script {
         args.insert(0, "run".to_owned());
+    }
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if let [name, rest @ ..] = args.as_slice()
+        && modules::commands::candidate(name)
+        && let Some(status) = program_command::run(name, rest, human)?
+    {
+        return Ok(status);
     }
     // A project's command can own --env as a target selector. Check the
     // ambient runtime policy separately and never promote a production CLI.
@@ -1125,8 +1185,21 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         if flags == ["--session"] {
             return build_session(file, environment, locked, musl, fast);
         }
-        let loaded = modules::load(Path::new(file), environment != "prod")?;
-        modules::lock_auto(&loaded, locked)?;
+        #[cfg(all(feature = "host", feature = "ide"))]
+        let made = file == "worker";
+        #[cfg(not(all(feature = "host", feature = "ide")))]
+        let made = false;
+        let loaded = if made {
+            #[cfg(all(feature = "host", feature = "ide"))]
+            let graph = worker::graph(environment != "prod", locked)?;
+            #[cfg(not(all(feature = "host", feature = "ide")))]
+            let graph = vec![];
+            graph
+        } else {
+            let loaded = modules::load(Path::new(file), environment != "prod")?;
+            modules::lock_auto(&loaded, locked)?;
+            loaded
+        };
         if let [flag, out] = flags
             && flag == "--out"
         {
@@ -1141,6 +1214,9 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             } else {
                 {
                     let mut compiled = compiler::compile(&loaded)?;
+                    if made {
+                        words::repeat(&mut compiled.program.rules);
+                    }
                     #[cfg(feature = "host")]
                     compiled.program.arm_reads();
                     compiled.trace(&loaded[0].path, false);
@@ -1410,6 +1486,28 @@ fn misfit(problem: words::Problem) -> Value {
     error
 }
 
+/// `--jobs now` runs jobs in the program that dispatches them, which only a
+/// run in development is meant to do.
+#[cfg(all(feature = "host", feature = "ide"))]
+fn runs_jobs(args: &[String]) -> Result<()> {
+    let first = args.first().map_or("", String::as_str);
+    let chosen = env::var_os("KSCRIPT_ENV").is_some() || args.iter().any(|arg| arg == "--env");
+    let error = if !(matches!(first, "run" | "test") || first.ends_with(".kscript")) {
+        diagnostic(
+            "KS_JOBS_NOW",
+            "Only kscript run and kscript test take --jobs now",
+        )
+    } else if chosen && environment(&mut args.to_vec())? == "prod" {
+        diagnostic(
+            "KS_JOBS_NOW",
+            "A production program does not run jobs at once",
+        )
+    } else {
+        return Ok(());
+    };
+    Err(error)
+}
+
 /// Puts the words of a script aside, so that all that follows sees only
 /// options of KScript: `kscript FILE` and `kscript run FILE` take them.
 fn script_words(mut args: Vec<String>) -> std::result::Result<Vec<String>, words::Problem> {
@@ -1443,7 +1541,16 @@ fn main() -> ExitCode {
         .next_back()
         .is_none_or(|last| last != "--json")
         && terminal::interactive(&[]);
-    let args = words::typed().and_then(script_words).map_err(misfit);
+    let args = words::typed().map(|args| {
+        #[cfg(all(feature = "host", feature = "ide"))]
+        let args = {
+            let mut args = args;
+            modules::take_at_once(&mut args);
+            args
+        };
+        args
+    });
+    let args = args.and_then(script_words).map_err(misfit);
     let result = args.and_then(|args| {
         human = terminal::interactive(&args);
         dispatch(args)

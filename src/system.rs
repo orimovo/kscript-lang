@@ -229,6 +229,8 @@ struct Host {
     deadline: Option<Instant>,
     // Operator budget for a whole run. Unlike `deadline` it never marks a request.
     until: Option<Instant>,
+    /// What `--deadline` said, for each job of a worker.
+    budget: Option<Duration>,
     steps: Option<usize>,
 }
 
@@ -309,6 +311,22 @@ pub fn check_deadline() -> Checked<()> {
         return Err(STOPPED);
     }
     Ok(())
+}
+
+/// Gives the next job of a worker the whole time of `--deadline`.
+pub fn renew() {
+    HOST.with_borrow_mut(|host| {
+        host.until = host.budget.map(|budget| Instant::now() + budget);
+    });
+}
+
+/// A person started this command and can stop it, so one call may take as long
+/// as the whole run.
+pub(crate) fn attended() {
+    HOST.with_borrow_mut(|host| {
+        let longest = Instant::now() + Duration::from_secs(MAX_RUN_SECONDS);
+        host.deadline = Some(host.until.unwrap_or(longest));
+    });
 }
 
 /// The earliest deadline of this thread, for the threads it joins.
@@ -470,6 +488,7 @@ fn worker<T, E>(
         crate::ahead::finish();
         let failed = result.is_err();
         let handled = HOST.with_borrow_mut(|host| {
+            host.service.done();
             if !host.serve || host.deadline.take().is_none() {
                 return false;
             }
@@ -584,7 +603,8 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
         match flag.as_str() {
             "--deadline" if host.until.is_none() => {
                 let seconds = budget(value, MAX_RUN_SECONDS)?;
-                host.until = Some(Instant::now() + Duration::from_secs(seconds));
+                host.budget = Some(Duration::from_secs(seconds));
+                host.until = host.budget.map(|budget| Instant::now() + budget);
             }
             "--steps" if host.steps.is_none() => {
                 let steps = budget(value, MAX_RUN_STEPS)?;
@@ -2138,6 +2158,7 @@ fn serve_managed(
         // As in `worker`: nothing of a failed block reaches the next request.
         crate::ahead::finish();
         let handled = HOST.with_borrow_mut(|h| {
+            h.service.done();
             h.stream = None;
             h.pending = None;
             h.deadline.take().is_some()

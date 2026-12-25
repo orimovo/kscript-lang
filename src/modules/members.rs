@@ -187,6 +187,8 @@ fn walk<'a>(stmts: &mut [Stmt], members: &mut Members<'a>) -> Option<Clash> {
         members: Some(members),
         clash: None,
         views: None,
+        #[cfg(all(feature = "host", feature = "ide"))]
+        jobs: None,
     };
     stmts.iter_mut().enumerate().find_map(|(index, stmt)| {
         walk.stmt(stmt);

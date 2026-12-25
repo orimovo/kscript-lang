@@ -20,6 +20,50 @@ pub const GROUP: i64 = 4;
 /// The rule whose name lists where each `throw` and call was written.
 pub const TRACE: &str = "trace";
 
+/// The name of the main rule in a program that does one job in each run.
+pub const TURNS: &str = "turns";
+/// What such a program answers after a job, or after none came: run it again.
+#[allow(dead_code)]
+pub const AGAIN: u8 = 75;
+/// The same after a job that failed.
+#[allow(dead_code)]
+pub const FAILED: u8 = 76;
+
+/// Makes a program one that is run again. Its parameters get the names that a
+/// person types, which in the source could be those of an import.
+#[allow(dead_code)]
+pub fn repeat(rules: &mut [Rule]) {
+    for rule in rules.iter_mut().filter(|rule| rule.base == MAIN) {
+        rule.name = TURNS.to_owned();
+        rule.fields = rule
+            .fields
+            .values()
+            .map(|v| ("log".to_owned(), v.clone()))
+            .collect();
+        rule.text = ["command", "queue", "log"].map(str::to_owned).to_vec();
+    }
+}
+
+/// Runs a program once, or a worker until it has another answer. Every run has
+/// a step budget of its own.
+#[allow(dead_code)]
+pub fn turns<T, E>(rules: &[Rule], run: impl Fn() -> Result<T, E>) -> Result<T, E> {
+    let mut failed = false;
+    loop {
+        let result = run()?;
+        let code = crate::runtime::exit_code();
+        if !matches!(code, AGAIN | FAILED)
+            || !rules.iter().any(|r| r.base == MAIN && r.name == TURNS)
+        {
+            if failed && code == 0 {
+                let _ = crate::runtime::exit(Some(Val::Int(1)));
+            }
+            return Ok(result);
+        }
+        failed |= code == FAILED;
+    }
+}
+
 /// Options of KScript itself, the first with a value. They mean the same in
 /// every profile and wherever they stand, so no parameter can have their name.
 const TAKES: &str = "read write edit exec read-env service connect listen listen-public workers deadline steps memory env port public socket-idle socket-head socket-per-ip pass-env step-exec docker timeout-ms";

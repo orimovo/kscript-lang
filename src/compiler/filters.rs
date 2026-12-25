@@ -1,0 +1,367 @@
+//! A condition for a `Self.Filter` parameter, `Book->where(.pages > 300)`.
+//! The compiler checks each field, operator and value against the model and
+//! gives the library a closed tree of plain data. No text of the condition
+//! reaches it: `{all: [..]}`, `{any: [..]}`, `{not: node}` and the leaf
+//! `{field, op, value}`, with `fold: true` for `ignoreCase`.
+use super::*;
+
+/// A written condition. Only a parameter takes it.
+pub(super) const FILTER: &str = "Self.Filter";
+
+/// How deep a written condition nests, and how many tests it holds.
+const MAX_DEPTH: usize = 8;
+const MAX_TESTS: usize = 64;
+
+/// Any other test would tell what the field holds, bit by bit.
+const HIDDEN: &str = "A hidden field is only compared with == and !=";
+
+/// The word a comparison has in the library, and the one with its sides
+/// swapped, for the fix of `300 < .pages`.
+const TESTS: &[(&str, &str, &str)] = &[
+    ("==", "eq", "=="),
+    ("!=", "ne", "!="),
+    ("<", "lt", ">"),
+    ("<=", "le", ">="),
+    (">", "gt", "<"),
+    (">=", "ge", "<="),
+    ("in", "in", "in"),
+];
+
+/// Whether a parameter of this type takes a condition.
+pub(super) fn takes(ty: &str) -> bool {
+    ty.trim_end_matches('?') == FILTER
+}
+
+/// Whether an argument is a condition and not a record: it starts from a
+/// `.field`, a `not` or two sides, which no record does. `own` is the
+/// parameter in its place, which may take the name of a field.
+pub(super) fn condition(value: &Expr, own: Option<&crate::syntax::Param>) -> bool {
+    match &value.kind {
+        E::Fn(f) => {
+            let word = |p: &crate::syntax::Param| {
+                p.ty.starts_with("Self.Field") || p.ty.starts_with(queries::PATH)
+            };
+            f.params
+                .first()
+                .is_some_and(|p| p.name == crate::syntax::IMPLICIT)
+                && !own.is_some_and(word)
+        }
+        E::Unary(op, _) => op == "not",
+        E::Binary(_, op, _) => {
+            matches!(op.as_str(), "and" | "or") || TESTS.iter().any(|test| test.0 == op)
+        }
+        _ => false,
+    }
+}
+
+/// A verb that takes fields or a condition gets one of them.
+pub(super) fn one_condition(fields: bool, test: bool, at: Span) -> Result<()> {
+    match (fields, test) {
+        (true, true) => {
+            let text = "Name fields or write one condition, not both. Join them with and";
+            Err(err("KS_ARGUMENT", at, text))
+        }
+        (false, false) => {
+            let text = "Name a field or write a condition, as in .pages > 300";
+            Err(err("KS_MISSING", at, text))
+        }
+        _ => Ok(()),
+    }
+}
+
+fn unwritten(at: Span) -> Value {
+    err(
+        "KS_ARGUMENT",
+        at,
+        "Write a condition on the model's fields, as in .pages > 300 and .title->startsWith(\"The\")",
+    )
+}
+
+/// `.title->startsWith("The")`: the field, the method and its arguments.
+fn text_test(value: &Expr) -> Option<(&str, usize, &str, usize, &[Arg])> {
+    let E::Fn(f) = &value.kind else {
+        return None;
+    };
+    let [stmt] = f.body.as_slice() else {
+        return None;
+    };
+    let S::Return(Some(body)) = &stmt.kind else {
+        return None;
+    };
+    let E::Method(target, method, args, at) = &body.kind else {
+        return None;
+    };
+    let E::Property(base, field, false, start) = &target.kind else {
+        return None;
+    };
+    matches!(&base.kind, E::Name(n) if n == crate::syntax::IMPLICIT)
+        .then_some((field, *start, method, *at, args))
+}
+
+impl Compiler<'_, '_> {
+    /// Emit the tree of a written condition. `Ok(None)` leaves a null, or the
+    /// library's own call, to the type check.
+    #[inline(never)]
+    pub(super) fn filter(
+        &mut self,
+        value: &Expr,
+        model: Option<queries::Model>,
+    ) -> Result<Option<String>> {
+        let Some((record, _)) = model.filter(|_| !matches!(value.kind, E::Null)) else {
+            return Ok(None);
+        };
+        self.filter_node(value, record, 0, &mut 0)?;
+        Ok(Some("map".into()))
+    }
+
+    fn filter_node(
+        &mut self,
+        value: &Expr,
+        record: usize,
+        depth: usize,
+        tests: &mut usize,
+    ) -> Result<()> {
+        let at = span(value);
+        if depth > MAX_DEPTH {
+            let text = format!("A condition nests at most {MAX_DEPTH} deep");
+            return Err(err("KS_LIMIT", at, &text));
+        }
+        let word = |c: &mut Self, text: &str| {
+            let key = c.key(text);
+            c.emit(Op::String(key));
+        };
+        match &value.kind {
+            E::Unary(op, inner) if op == "not" => {
+                word(self, "not");
+                self.filter_node(inner, record, depth + 1, tests)?;
+                self.emit(Op::Map(1));
+                return Ok(());
+            }
+            E::Binary(_, op, _) if matches!(op.as_str(), "and" | "or") => {
+                // `a and b and c` is one level.
+                let (mut parts, mut rest) = (vec![], value);
+                while let E::Binary(left, same, right) = &rest.kind
+                    && same == op
+                {
+                    parts.push(&**right);
+                    rest = left;
+                }
+                parts.push(rest);
+                word(self, if op == "and" { "all" } else { "any" });
+                for part in parts.iter().rev() {
+                    self.filter_node(part, record, depth + 1, tests)?;
+                }
+                self.emit(Op::List(parts.len()));
+                self.emit(Op::Map(1));
+                return Ok(());
+            }
+            _ => {}
+        }
+        *tests += 1;
+        if *tests > MAX_TESTS {
+            let text = format!("A condition holds at most {MAX_TESTS} tests");
+            return Err(err("KS_LIMIT", at, &text));
+        }
+        if let E::Binary(left, op, right) = &value.kind {
+            let Some(&(_, name, swapped)) = TESTS.iter().find(|test| test.0 == op) else {
+                return Err(unwritten(at));
+            };
+            let Some((field, start)) = queries::dotted(left) else {
+                if queries::dotted(right).is_some() && op != "in" {
+                    let text = format!("Write the field on the left, as in .field {swapped} value");
+                    return Err(err("KS_ARGUMENT", at, &text));
+                }
+                return Err(unwritten(span(left)));
+            };
+            let kind = self.filter_field(record, field, start)?;
+            if let Some((word, _)) = queries::dotted(right) {
+                let kind = kind.strip_prefix("hidden ").unwrap_or(&kind);
+                let id = rule_id(kind.trim_end_matches('?'));
+                let member = id
+                    .is_some_and(|id| self.cx.program.rules[id].variants.iter().any(|v| v == word));
+                let text = match member {
+                    true => format!("Write {word} without the dot"),
+                    false => "A field is compared with a value, not with another field".into(),
+                };
+                return Err(err("KS_ARGUMENT", span(right), &text));
+            }
+            word(self, "op");
+            word(self, name);
+            word(self, "value");
+            self.filter_value(&kind, name, right, (start, start + field.len()))?;
+            self.emit(Op::Map(3));
+            return Ok(());
+        }
+        // A bare bool field is its own test.
+        if let Some((field, start)) = queries::dotted(value) {
+            let kind = self.filter_field(record, field, start)?;
+            if self.filter_base(&kind) != "bool" {
+                let text = "Only a bool field is a condition by itself. Compare it with a value";
+                return Err(err("KS_TYPE", (start, start + field.len()), text));
+            }
+            word(self, "op");
+            word(self, "eq");
+            word(self, "value");
+            self.emit(Op::Bool(true));
+            self.emit(Op::Map(3));
+            return Ok(());
+        }
+        let Some((field, start, method, place, args)) = text_test(value) else {
+            return Err(unwritten(at));
+        };
+        let kind = self.filter_field(record, field, start)?;
+        let place = (place, place + method.len());
+        if !matches!(method, "startsWith" | "endsWith" | "contains") {
+            let text = "A condition takes startsWith, endsWith and contains";
+            return Err(err("KS_METHOD", place, text));
+        }
+        if is_hidden(&kind) {
+            return Err(err("KS_TYPE", place, HIDDEN));
+        }
+        if !matches!(self.filter_base(&kind), "string" | "email" | "slug") {
+            let text = format!("{field} is no text, so it has no {method}");
+            return Err(err("KS_TYPE", place, &text));
+        }
+        word(self, "op");
+        word(self, method);
+        word(self, "value");
+        let folds = self.filter_text(args, place)?;
+        self.emit(Op::Map(3 + usize::from(folds)));
+        Ok(())
+    }
+
+    /// The text to look for, then `fold` when the call says `ignoreCase`.
+    fn filter_text(&mut self, args: &[Arg], at: Span) -> Result<bool> {
+        let (text, flag) = match args {
+            [text] if text.label.is_none() => (text, None),
+            [text, flag] if text.label.is_none() => (text, Some(flag)),
+            _ => return Err(err("KS_ARGUMENT", at, "Give the text to look for")),
+        };
+        let actual = self.expr_for(&text.value, "string")?;
+        self.cast(&actual, "string", Some(&text.value))?;
+        let Some(flag) = flag else {
+            return Ok(false);
+        };
+        let place = (flag.start, flag.end);
+        let key = self.key("fold");
+        self.emit(Op::String(key));
+        match (&flag.label, &flag.value.kind) {
+            (None, E::Name(name)) if name == "ignoreCase" && !self.bound_word(name) => {
+                self.emit(Op::Bool(true));
+            }
+            (Some(label), _) if label == "ignoreCase" => {
+                let actual = self.expr_for(&flag.value, "bool")?;
+                self.cast(&actual, "bool", Some(&flag.value))?;
+            }
+            _ => {
+                let text = "The only option is ignoreCase";
+                return Err(err("KS_ARGUMENT", place, text));
+            }
+        }
+        Ok(true)
+    }
+
+    /// Emit `field` and its name, and return the field's type.
+    fn filter_field(&mut self, record: usize, field: &str, start: usize) -> Result<String> {
+        let at = (start, start + field.len());
+        let Some(kind) = self.cx.program.rules[record].fields.get(field).cloned() else {
+            return Err(err("KS_ENUM", at, "Unknown field of this model"));
+        };
+        if self.cx.is_relation(record, &kind) {
+            let text = "A relation has no value to compare. Compare the field that holds the ID";
+            return Err(err("KS_RELATION", at, text));
+        }
+        // Asking which rows match would tell what the field holds.
+        let private = self.cx.private_field(record, field);
+        if private.is_some_and(|(module, set)| !set && module != self.module) {
+            return Err(private_error(at));
+        }
+        #[cfg(feature = "lsp")]
+        if let Some(types) = &mut self.expression_types {
+            let owner = self.cx.declarations[record].name.clone();
+            let owner = (self.cx.owner_of(record) == 0).then_some(owner);
+            let text = format!("{field}: {}", self.cx.written_kind(&kind));
+            types.paths.insert(at, (owner, text));
+        }
+        for text in ["field", field] {
+            let key = self.key(text);
+            self.emit(Op::String(key));
+        }
+        Ok(kind)
+    }
+
+    fn filter_base(&self, kind: &str) -> &'static str {
+        let kind = kind.strip_prefix("hidden ").unwrap_or(kind);
+        let base = self.cx.underlying(kind.trim_end_matches('?')).into_owned();
+        // Any other base has no operator here.
+        let known = [
+            "int", "float", "bool", "string", "email", "uuid", "slug", "handle", "ip", "money",
+            "duration",
+        ];
+        known
+            .iter()
+            .find(|name| **name == base)
+            .copied()
+            .unwrap_or("")
+    }
+
+    /// Emit the value on the right, checked against what the field holds.
+    fn filter_value(&mut self, kind: &str, op: &str, value: &Expr, at: Span) -> Result<()> {
+        let plain = kind.strip_prefix("hidden ").unwrap_or(kind);
+        let plain = plain.trim_end_matches('?').to_owned();
+        let id = rule_id(&plain);
+        let base = self.filter_base(kind);
+        let equal = matches!(op, "eq" | "ne");
+        if is_hidden(kind) && !equal {
+            return Err(err("KS_TYPE", at, HIDDEN));
+        }
+        // The ID of one of several models is compared whole.
+        if base.is_empty() && !(equal && id.is_some_and(|id| self.cx.id_union(id))) {
+            let text = "A field of this type has no such comparison";
+            return Err(err("KS_TYPE", at, text));
+        }
+        if equal {
+            return self.filter_operand(value, &format!("{plain}?"));
+        }
+        if op == "in" {
+            let E::List(items) = &value.kind else {
+                return self.filter_operand(value, &format!("{plain}[]"));
+            };
+            if items.len() > 10000 {
+                return Err(err("KS_LIMIT", span(value), "Too many values"));
+            }
+            for item in items {
+                self.filter_operand(item, &plain)?;
+            }
+            self.emit(Op::List(items.len()));
+            return Ok(());
+        }
+        let listed = id.is_some_and(|id| !self.cx.program.rules[id].variants.is_empty());
+        if !matches!(base, "int" | "float" | "string") || listed {
+            let text = "Only a number or a text has an order. Use == or in";
+            return Err(err("KS_TYPE", at, text));
+        }
+        // A bound may lie outside what the field's own type allows, as in
+        // `.id > 0`, so only the base type counts. An ID keeps its model.
+        let actual = self.expr_for(value, base)?;
+        if let Some(id) = id {
+            self.same_model_id(id, rule_id(&actual), span(value))?;
+        }
+        self.filter_cast(&actual, base, value)
+    }
+
+    fn filter_operand(&mut self, value: &Expr, expected: &str) -> Result<()> {
+        let actual = self.expr_for(value, expected)?;
+        self.filter_cast(&actual, expected, value)
+    }
+
+    /// The check of one value. A `catch` after the call takes its failure.
+    fn filter_cast(&mut self, actual: &str, expected: &str, value: &Expr) -> Result<()> {
+        let before = self.body.ops.len();
+        self.cast(actual, expected, Some(value))?;
+        if self.catching && self.body.ops.len() == before + 1 {
+            self.catchable(before, expected);
+        }
+        Ok(())
+    }
+}

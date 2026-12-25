@@ -343,6 +343,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             r#"#[derive(Default)] pub struct Service;
                 impl Service {
                     pub fn help(&mut self,_:usize){}
+                    pub fn done(&mut self){}
                     pub fn ready(&mut self,_:&std::path::Path,_:&[crate::values::Val],_:std::time::Instant)->bool{true}
                     pub fn call(&mut self,_:&std::path::Path,_:&crate::values::Val,_:bool,_:std::time::Instant)->Result<crate::system::Reply,&'static str>{Err("KS_GRANT")}
                     pub fn call_bytes(&mut self,_:&std::path::Path,_:&crate::values::Val,_:&[u8],_:std::time::Instant)->Result<crate::system::Reply,&'static str>{Err("KS_GRANT")}
@@ -470,9 +471,19 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         writeln!(source, "mod cycle {{\n{cycle}\n}}").unwrap();
         source.push_str("fn dispatch(slots: usize, options: &[String]) -> Execution { memory::arguments(options).map_err(|code| (code.into(), (0, 0), None))?; execute(slots) }\nfn check_deadline() -> Result<(), &'static str> { Ok(()) }\nfn check_run() -> Result<(), &'static str> { Ok(()) }\nfn step_budget() -> usize { runtime::STEPS }\n");
     } else {
-        source.push_str(
-            "use system::{check_deadline, check_run, steps as step_budget};\nfn dispatch(slots: usize, _: &[String]) -> Execution { system::run(|| execute(slots), || || execute(slots), |error| &error.0) }\n"
-        );
+        source.push_str("use system::{check_deadline, check_run, steps as step_budget};\n");
+        let run = "system::run(|| execute(slots), || || execute(slots), |error| &error.0)";
+        let turns = program.rules.iter().any(|r| r.name == crate::words::TURNS);
+        let run = if turns {
+            format!("words::turns(RULES.get_or_init(rules), || {{ system::renew(); {run} }})")
+        } else {
+            run.to_owned()
+        };
+        writeln!(
+            source,
+            "fn dispatch(slots: usize, _: &[String]) -> Execution {{ {run} }}"
+        )
+        .unwrap();
     }
     let throws = reached().any(|(_, b)| b.ops.iter().any(|op| matches!(op, Op::Raise)));
     // What the program does not use is then not in its executable.

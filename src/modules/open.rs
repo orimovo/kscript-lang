@@ -103,6 +103,8 @@ pub(crate) fn load_open(
     let mut graph = Graph::new(&app, app.selection(false)?, dev, partial);
     graph.within(library);
     graph.visit(&app, app.entry.clone(), 0)?;
+    #[cfg(feature = "host")]
+    graph.find_blocks()?;
     graph.open();
     let mut modules = graph.modules;
     locked(&modules)?;

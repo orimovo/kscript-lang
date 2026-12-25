@@ -14,21 +14,33 @@ use std::{
     rc::Rc,
 };
 
+#[cfg(all(feature = "host", feature = "ide"))]
+mod at_once;
+#[cfg(feature = "host")]
+mod blocks;
 #[cfg(feature = "host")]
 pub(crate) mod environment;
 #[cfg(feature = "host")]
 mod grants;
 pub(crate) mod index;
+#[cfg(all(feature = "host", feature = "ide"))]
+mod jobs;
 mod locks;
 mod manifest;
 #[cfg(feature = "host")]
 pub(crate) use manifest::{escaped, nearest};
 mod members;
 mod named;
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) use at_once::{at_once, take_at_once};
+#[cfg(feature = "ide")]
+pub(crate) use blocks::load_call;
 #[cfg(feature = "host")]
 pub(crate) mod site;
 #[cfg(feature = "host")]
 pub(crate) use grants::Grants;
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) use jobs::{WORK, Worker, load_worker};
 #[cfg(feature = "lsp")]
 pub(crate) use locks::recorded;
 pub(crate) use locks::{Demand, Mode, lock_auto, lock_program, verify, why};
@@ -415,11 +427,20 @@ fn grant_place(modules: &[Module], e: &Value) -> Option<Value> {
     for (field, value) in e["allow"].as_object()? {
         add = format!("{add}, \"{field}\": {value}");
     }
-    let help = format!(
-        "{package} needs {}. To allow it, add {} to \"{package}\" in kscript.json, then run kscript lib get and kscript lock.",
-        words.join(", "),
-        add.trim_start_matches(", ")
-    );
+    let help = if words.is_empty() {
+        // The function is one of the application, which a library calls.
+        let own = match package {
+            "kscript/job" => "run your jobs with kscript worker, which needs no worker(..) block",
+            _ => "do this in your own code",
+        };
+        format!("No right in kscript.json lets {package} do this. Instead, {own}.")
+    } else {
+        format!(
+            "{package} needs {}. To allow it, add {} to \"{package}\" in kscript.json, then run kscript lib get and kscript lock.",
+            words.join(", "),
+            add.trim_start_matches(", ")
+        )
+    };
     let mut e = e.clone();
     e["related"] = json!([{"file": e["file"], "start": e["start"], "end": e["end"]}]);
     e["file"] = json!(module.path.to_string_lossy());
@@ -1198,7 +1219,7 @@ fn read(path: &Path, budget: &mut u64) -> Result<String> {
 /// The manifest key that `main` and `paths` replaced.
 const RENAMED_ENTRY_KEY: &str = "app";
 
-fn local_path(path: &str) -> bool {
+pub(crate) fn local_path(path: &str) -> bool {
     path.len() <= 1024
         && path.split('/').all(|part| {
             !part.is_empty()
@@ -1449,6 +1470,11 @@ fn member_count(text: &str) -> usize {
     count
 }
 
+/// The last part of a folder's path is the name a project uses for it.
+fn folder_name(folder: &str) -> &str {
+    folder.rsplit('/').next().unwrap_or(folder)
+}
+
 // A script selected by a manifest must share its directory, package and lock.
 fn script_name(value: &Value) -> Option<&str> {
     value
@@ -1463,6 +1489,10 @@ fn command_spec(value: &Value) -> bool {
         })
     };
     function(value)
+        // A program in the project, `{"program": "command"}`.
+        || (cfg!(feature = "host")
+            && value.as_object().is_some_and(|m| m.len() == 1)
+            && function(&value["program"]))
         || (value.as_object().is_some_and(|m| m.len() == 4)
             && function(&value["handler"])
             && function(&value["export"])
@@ -1638,12 +1668,13 @@ impl Package {
             for f in list.ok_or_else(manifest_error)? {
                 let f = f
                     .as_str()
-                    .filter(|f| identifier_part(f) && f.len() <= 64)
+                    .filter(|f| f.split('/').all(identifier_part) && f.len() <= 64)
                     .ok_or_else(manifest_error)?;
+                let name = folder_name(f);
                 // These names already mean something to the project.
-                if self.folders.iter().any(|g| g == f)
+                if self.folders.iter().any(|g| folder_name(g) == name)
                     || matches!(
-                        f,
+                        name,
                         "routes" | "policies" | "bootstrap" | "tests" | "src" | "libraries"
                     )
                 {
@@ -1997,6 +2028,9 @@ struct Graph<'a> {
     seen: BTreeMap<PathBuf, Option<usize>>,
     packages: BTreeMap<String, Rc<Package>>,
     budget: u64,
+    /// The library whose command this program is.
+    #[cfg(feature = "host")]
+    command: Option<String>,
     // The next module visited is a route file an `app` block lists, which
     // may hold one top-level block.
     #[cfg(feature = "host")]
@@ -2027,6 +2061,8 @@ impl<'a> Graph<'a> {
             seen: BTreeMap::new(),
             packages,
             budget: MAX_BYTES,
+            #[cfg(feature = "host")]
+            command: None,
             #[cfg(feature = "host")]
             part: false,
             #[cfg(feature = "host")]
@@ -2406,18 +2442,31 @@ impl<'a> Graph<'a> {
         targets: &mut BTreeSet<usize>,
     ) -> Result<()> {
         let bad = |m: &str| error("KS_FOLDER", m);
-        let mut names: Vec<String> = self
+        let mut folders: Vec<String> = self
             .packages
             .iter()
             .filter(|(n, _)| package.dependencies.contains_key(*n))
             .flat_map(|(_, p)| p.folders.iter().cloned())
             .collect();
-        names.sort();
-        names.dedup();
+        folders.sort();
+        folders.dedup();
+        let mut names: BTreeMap<&str, &str> = BTreeMap::new();
+        for folder in &folders {
+            let name = folder_name(folder);
+            if names.insert(name, folder).is_some() {
+                return Err(bad(&format!(
+                    "Two libraries look for {name} in different folders"
+                )));
+            }
+        }
         // Another program of the project need not use every folder.
         let main = self.project.main();
         let other = main.is_some_and(|main| package.root.join(main) != path);
-        if let Some(extra) = package.paths.keys().find(|k| !other && !names.contains(k)) {
+        if let Some(extra) = package
+            .paths
+            .keys()
+            .find(|k| !other && !names.contains_key(k.as_str()))
+        {
             return Err(bad(&format!(
                 "paths names a folder that no imported library declares: {extra}"
             )));
@@ -2426,9 +2475,9 @@ impl<'a> Graph<'a> {
             .root
             .canonicalize()
             .map_err(|_| bad("Unreadable project root"))?;
-        for name in names {
-            let configured = package.paths.get(&name);
-            let dir = configured.map_or(name.as_str(), String::as_str);
+        for (name, folder) in names {
+            let configured = package.paths.get(name);
+            let dir = configured.map_or(folder, String::as_str);
             let full = package.root.join(dir);
             let found = full
                 .symlink_metadata()
@@ -2573,7 +2622,8 @@ impl<'a> Graph<'a> {
                 "policies" => false,
                 name if child.args.len() == 1
                     && self.packages.iter().any(|(n, p)| {
-                        package.dependencies.contains_key(n) && p.folders.iter().any(|f| f == name)
+                        package.dependencies.contains_key(n)
+                            && p.folders.iter().any(|f| folder_name(f) == name)
                     }) =>
                 {
                     let relative = if spec.starts_with("./") {
@@ -2721,6 +2771,8 @@ pub fn load_with(path: &Path, partial: Option<Vec<Stmt>>, dev: bool) -> Result<V
     let mut graph = Graph::new(&app, app.selection(false)?, dev, partial);
     graph.within(library);
     graph.visit(&app, app.entry.clone(), 0)?;
+    #[cfg(feature = "host")]
+    graph.find_blocks()?;
     link_factories(&mut graph.modules)?;
     #[cfg(feature = "host")]
     session_policy(&graph.modules)?;
@@ -2780,6 +2832,8 @@ pub(crate) fn load_beside(sibling: &Path, source: &str) -> Result<Vec<Module>> {
     graph.within(library);
     graph.text = Some(source.to_owned());
     graph.visit(&app, app.entry.clone(), 0)?;
+    #[cfg(feature = "host")]
+    graph.find_blocks()?;
     link_factories(&mut graph.modules)?;
     Ok(graph.modules)
 }
@@ -2955,6 +3009,8 @@ pub(crate) fn example_import(file: &Path) -> Option<String> {
 /// An exported named block is a zero-argument factory. Use the same qualified
 /// result as an explicit function returning the imported builder's interface.
 pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
+    #[cfg(feature = "host")]
+    blocks::none(graph);
     link_builders(graph)?;
     index::link(graph)?;
     link_block_types(graph);
@@ -3002,6 +3058,8 @@ pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
     }
     // Last, so that generated types can be listed and lowered code binds.
     named::bind(graph)?;
+    #[cfg(all(feature = "host", feature = "ide"))]
+    at_once::link(graph);
     crate::compiler::link_marks(graph);
     Ok(())
 }
@@ -3327,26 +3385,31 @@ impl BlockRefs<'_> {
             return;
         };
         let typed = typed(alias);
+        let alias = alias.clone();
         for arg in header(args) {
             if let E::List(items) = &mut arg.value.kind {
                 for item in items {
-                    self.inline(item, typed, depth);
+                    self.inline(item, &alias, typed, depth);
                 }
             } else {
-                self.inline(&mut arg.value, typed, depth);
+                self.inline(&mut arg.value, &alias, typed, depth);
             }
         }
     }
 
-    fn inline(&self, slot: &mut syntax::Expr, typed: bool, depth: usize) {
+    /// Any library's block can name another of its own, such as the queue of
+    /// `deadLetter: Lost`.
+    fn inline(&self, slot: &mut syntax::Expr, alias: &str, typed: bool, depth: usize) {
         use syntax::E;
         let (start, end) = (slot.start, slot.end);
         if self.imported(slot).is_some() {
             slot.kind = E::Call(Box::new(slot.clone()), vec![]);
         } else if let E::Name(name) = &slot.kind
-            && typed
             && depth < 4
             && let Some((_, block)) = self.blocks.iter().find(|(n, _)| n == name)
+            && (typed
+                || matches!(&block.kind, E::Scope(target, ..)
+                    if matches!(&target.kind, E::Name(own) if own == alias)))
         {
             let mut block = block.clone();
             self.function(&mut block, &|_| true, depth + 1);
@@ -3892,6 +3955,8 @@ fn link_views(graph: &mut [Module]) -> Result<()> {
                 layout: None,
                 refused: None,
             }),
+            #[cfg(all(feature = "host", feature = "ide"))]
+            jobs: None,
         };
         for (at, stmt) in module.stmts.iter_mut().enumerate() {
             walk.stmt(stmt);
@@ -5473,6 +5538,8 @@ pub(crate) fn block_type(
     if record.members.is_empty() && record.with.is_empty() {
         return None;
     }
+    let rules = children.iter().filter_map(|c| c.rule.as_deref().cloned());
+    record.rules.extend(rules);
     // `id: orm.Id` gives the model its own ID type. The first such field is
     // the model's; the library's rules carry over.
     let own = id(alias).and_then(|(decl, listed)| {
@@ -5496,6 +5563,7 @@ pub(crate) fn block_type(
     field.name += ".Field";
     field.base = "enum".into();
     field.spans.clear();
+    field.rules.clear();
     let stmt = |kind| Stmt {
         start: value.start,
         end: value.end,
@@ -5824,6 +5892,7 @@ fn builder_steps(
             && child.method.is_none()
             && child.children.is_none()
             && child.body.is_none()
+            && child.rule.is_none()
             && child.modifiers.is_empty();
         if !plain {
             return Err(syntax::diagnostic_at(

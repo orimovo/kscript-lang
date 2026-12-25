@@ -77,7 +77,9 @@ Permissions for host programs
   --edit DIR           Also allow replacing, moving and deleting there
   --exec ABSOLUTE_FILE Allow a specific executable
   --read-env NAME      Allow reading one environment variable (repeatable)
-  --service FILE       Grant a trusted service by absolute path
+  --service FILE       Grant a trusted service by absolute path, or 'local'
+                       for a queue of this project while you develop
+  --jobs now           Run each job where it is dispatched, without a service
   --connect IP:PORT    Allow an outbound connection
   --listen 127.0.0.1:PORT
   --listen-public IPV4:PORT
@@ -202,6 +204,45 @@ references in .kscript/agents from the application entry and its imports.
   --print    Print the generated section without writing files
   --check    Report missing or stale files without writing (exit 1 on drift)"#
         }
+        #[cfg(all(feature = "host", feature = "ide"))]
+        "schedule" => {
+            r#"kscript schedule [WORDS] [OPTIONS]
+
+Run the scheduled tasks of schedule.kscript, beside kscript.json.
+'kscript make schedule' writes a first one. Ctrl-C ends it.
+
+  (no words)   Keep running and do what is due
+  once         Do what is due and end, for cron or a systemd timer
+  list         Show each task and when it is next
+  run NAME     Do one task now
+
+The options are those of 'kscript help run'. A queue needs --service FILE,
+or --service local while you develop.
+
+Example
+  kscript schedule --service /srv/app/kscript-services"#
+        }
+        #[cfg(all(feature = "host", feature = "ide"))]
+        "worker" => {
+            r#"kscript worker [WORDS] [OPTIONS]
+  kscript build worker --out FILE [--locked]
+
+Run the jobs of the project's queues: every job of a file that the main
+program imports. Ctrl-C lets the running job finish. Press it again to stop now.
+
+  (no words)     Keep running and wait for jobs
+  once           Do the jobs that are ready and end
+  list           Show the queues and their jobs
+  --queue A,B    Only these queues, the first one first
+  --workers N    Work on up to N jobs at once (1..16, default 1)
+  --json         One JSON line for each job
+
+The other options are those of 'kscript help run'. A handler has the rights
+that you give here. Build the worker to run it in production.
+
+Example
+  kscript worker --service local --read covers"#
+        }
         #[cfg(feature = "host")]
         "make" => {
             r#"kscript make [--list]
@@ -217,6 +258,7 @@ Examples
   kscript make test Invoice
   kscript make route Ping --dry-run
   kscript make env Staging --dry-run
+  kscript make schedule
 
 Route files use kscript/routes with explicit listener delegation and a lock.
 Use the generated .routes.kscript file as an entry or copy the GET into a routes block.
@@ -241,7 +283,8 @@ Rights, for every test of this run
   --write DIR       Create files in DIR
   --edit DIR        Create and change files in DIR
   --read-env NAME   Read one variable. Repeat it for more
-  --service FILE    Use the service program FILE
+  --service FILE    Use the service program FILE, or 'local' for a fresh queue
+  --jobs now        Run each job where it is dispatched, without a service
   --temp-data       With fresh data for each test file, deleted afterwards
 
 Nothing in a project gives a test a right. Examples in the code get none.
@@ -378,6 +421,12 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
     #[cfg(feature = "ide")]
     if name.is_none() {
         text = text.replace("  fmt         Format a source file\n", "");
+        #[cfg(feature = "host")]
+        {
+            let serve = "  serve       Serve an HTTP application on loopback by default\n";
+            let schedule = "  schedule    Run the scheduled tasks of schedule.kscript\n";
+            text = text.replace(serve, &format!("{serve}{schedule}"));
+        }
         let commands = crate::modules::commands::discovery();
         // A library command owns its name, so the core line would list it twice.
         if commands.iter().any(|c| c["command"] == "ide") {
@@ -393,6 +442,16 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
                     item["scope"].as_str().unwrap()
                 ));
             }
+        }
+    }
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if name.is_none() {
+        let programs = crate::modules::commands::programs();
+        if !programs.is_empty() {
+            text.push_str("\nThis project\n");
+        }
+        for (command, library) in programs {
+            text.push_str(&format!("  {command:<12} {library}\n"));
         }
     }
     if name.is_none() && !cfg!(feature = "ide") {

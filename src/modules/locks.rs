@@ -101,6 +101,11 @@ impl Reached {
             let path = lock_path(root, &m.path)?;
             let mut edges = BTreeMap::new();
             for (alias, id) in &m.imports {
+                // What `projectBlocks` found is the program's, not the library's.
+                #[cfg(feature = "host")]
+                if alias.starts_with(super::blocks::ALIAS) {
+                    continue;
+                }
                 if m.package || modules[*id].package {
                     edges.insert(alias, lock_path(root, &modules[*id].path)?);
                 }

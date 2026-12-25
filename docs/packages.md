@@ -374,6 +374,40 @@ When `acme/welcome` and `example/hello` both provide `greet`, use `kscript acme/
 
 Each simple command uses one self-contained export. Imports, executable hooks and implicit grants are unavailable. Command results are data. The developer formatter belongs to `kscript/fmt`, so `kscript kscript/fmt main.kscript --env dev` always selects the installed formatter. The global IDE and [Chrome](install.md#chrome-syntax-highlighting) integrations verify their registrations against the installed catalogue before a native action. Explicit production mode disables developer commands.
 
+### A command that works in the project
+
+`kscript db` of `kscript/database` is one. The library writes it, and it sees the models and files of the project as the main program does.
+
+```json
+{ "folders": ["database/migrations"], "commands": { "db": { "program": "command" } } }
+```
+
+```text
+import "kscript/orm" as orm
+fn files(): list<map> => projectBlocks("migrations")
+fn models(): list<map> => projectBlocks("kscript/orm")
+export fn command(words: list<string>): map {
+    return {text: "{files().length} files, {models().length} models", exitCode: 0}
+}
+```
+
+| Part | Rule |
+| --- | --- |
+| `projectBlocks("migrations")` | The files of a folder that the library declares, by name. Each exports exactly one block, or `KS_FOLDER` |
+| `projectBlocks("kscript/orm")` | Every block at the top of a module of the project that this library makes |
+| `projectBlocks("kscript/queue")` in `kscript/queue` itself | The same for the library's own blocks, also those of the main program. Only its own command sees them. In every other program the list is empty |
+| Its result | A list of `{file, name, block}`. The compiler fills it in, so a built program has it too. It reads nothing when it runs |
+| Where it may stand | As the whole body of a library function without parameters |
+| `command(words)` | Gets every word after the name. Returns `text`, and if it likes `exitCode` and `files` |
+| `files` | New files as `{path: "migrations/0002_x.kscript", text: ".."}`, in a folder of the library. All of them or none, and never over one that is there |
+| The project's own program | Is checked and locked as usual, and does not run |
+| Rights | None without a flag: `--service`, `--connect`, `--read`, `--read-env`, `--exec`. Also `--deadline` and `--memory`. Every word after `--` goes to the library |
+| Time | One call may take as long as the run, 15 minutes or `--deadline` |
+| Labels | None. `kscript lib add` keeps it an ordinary library, because programs import it too |
+| Production | Refused when `KSCRIPT_ENV` is `prod`. The production CLI has no such commands |
+
+`kscript help` lists them. A library in the project's own folder needs no pin for this. Tests: [project_blocks.rs](../tests/project_blocks.rs).
+
 A direct import can offer a method using a required, typed first parameter named `self`. With `export fn doubled(self: int): int => self * 2` in `math.kscript`, the following compiles to a normal call.
 
 ```kscript fragment

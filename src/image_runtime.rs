@@ -195,14 +195,17 @@ pub fn start(bytes: &'static [u8]) {
             std::process::exit(3);
         }
         launch(&options, &program.rules, || {
-            system::run(
-                || program.run(),
-                || {
-                    let local = lent(bytes);
-                    move || local.run()
-                },
-                |fault| &fault.code,
-            )
+            words::turns(&program.rules, || {
+                system::renew();
+                system::run(
+                    || program.run(),
+                    || {
+                        let local = lent(bytes);
+                        move || local.run()
+                    },
+                    |fault| &fault.code,
+                )
+            })
         });
     }
 }

@@ -36,6 +36,7 @@ pub(crate) use settings::settings_plan;
 #[cfg(feature = "host")]
 pub(crate) use settings::{is_settings, settings_lock, settings_report};
 mod exposure;
+mod filters;
 pub(crate) use exposure::library as model_library;
 mod index;
 mod instances;
@@ -1780,7 +1781,8 @@ impl<'a> Context<'a> {
             };
             if let Some(t) = &function.result {
                 if queries::written_form(t) {
-                    let text = "Only a parameter is Self.Partial or Self.Path";
+                    let text = format!("Only a parameter is {}", t.trim_end_matches('?'));
+                    let text = text.as_str();
                     return Err(err("KS_TYPE", at, text));
                 }
                 if !receiver || queries::holding(t, "map").is_none() {
@@ -1795,7 +1797,10 @@ impl<'a> Context<'a> {
                 }
                 // Every field cannot be left out as a whole, and a choice
                 // is one argument.
-                let whole = p.ty.trim_end_matches('?') == "Self";
+                let whole = queries::whole(p.ty.trim_end_matches('?'));
+                if receiver && p.ty.trim_end_matches('?') == queries::NEW {
+                    self.names_filled(owner, at)?;
+                }
                 if receiver
                     && (whole && (p.optional || p.ty.ends_with('?'))
                         || p.group.is_some() && (whole || p.ty == queries::PARTIAL))
@@ -5040,6 +5045,11 @@ impl Compiler<'_, '_> {
                 if let Some(id) = rule_id(&t) {
                     if let Some((owner, signature, required)) = self.deferred_signature(&t, name)? {
                         self.check_access(owner, signature, self.at)?;
+                        // `Resize->handle(item)` by the application that declares it.
+                        #[cfg(feature = "host")]
+                        if self.cx.application(self.module) {
+                            self.receiver_model = model;
+                        }
                         let result = self.bind_call(owner, signature, args, Some((&t, v)))?;
                         let call = self.body.ops.last_mut().unwrap();
                         let Op::Call(_, layout) = *call else {
@@ -5176,6 +5186,9 @@ impl Compiler<'_, '_> {
                     for a in args {
                         self.literal(&a.value, &format!("#{item}"), false)?;
                     }
+                }
+                if foreign.is_none() {
+                    self.unimported_method(&t, &base, name)?;
                 }
                 let arity = self.builtin_args(&base, name, args)?;
                 let kind = if receiver(&base) == "any" {
@@ -5594,7 +5607,8 @@ impl Compiler<'_, '_> {
         let mut seen = HashSet::new();
         // `payload: Self` collects the named arguments that are model fields.
         let collector = model.and_then(|_| f.params.iter().position(|p| queries::collects(&p.ty)));
-        let partial = collector.is_some_and(|c| f.params[c].ty == queries::PARTIAL);
+        let form = collector.map_or(records::View::Some, |c| records::View::of(&f.params[c].ty));
+        let filter = model.and_then(|_| f.params.iter().position(|p| filters::takes(&p.ty)));
         let mut collected = 0..0;
         // A record whose check waits for the arguments after it.
         let mut late: Option<records::Late> = None;
@@ -5627,7 +5641,7 @@ impl Compiler<'_, '_> {
             }
             if let (Some(m), Some(c)) = (model, collector)
                 && let Some((end, view)) =
-                    self.field_run(f, partial, m, args, index, seen.contains(&c))?
+                    self.field_run(f, form, m, args, index, seen.contains(&c))?
             {
                 let place = records::Place {
                     param: c,
@@ -5693,7 +5707,15 @@ impl Compiler<'_, '_> {
             } else {
                 flag
             };
-            let i = if let Some(label) = &arg.label {
+            let i = if let Some(i) = filter
+                && arg.label.is_none()
+                && flag.is_none()
+                && filters::condition(&arg.value, f.params.get(position))
+            {
+                // A condition is told by its shape, so it stands anywhere.
+                named |= i != position;
+                i
+            } else if let Some(label) = &arg.label {
                 named = true;
                 f.params
                     .iter()
@@ -5809,6 +5831,8 @@ impl Compiler<'_, '_> {
                     self.field_word(&arg.value, &expected)?
                 } else if p.ty.starts_with(queries::PATH) {
                     self.relation_paths(&arg.value, &p.ty, model)?
+                } else if filter == Some(i) {
+                    self.filter(&arg.value, model)?
                 } else if queries::header_form(&p.ty) {
                     self.header_word(&arg.value, &expected)?
                 } else {
@@ -5853,6 +5877,9 @@ impl Compiler<'_, '_> {
             }
             layout.push(i);
         }
+        if let (Some(c), Some(t)) = (collector, filter) {
+            filters::one_condition(seen.contains(&c), seen.contains(&t), self.at)?;
+        }
         for (i, p) in f.params.iter().enumerate() {
             if !p.optional && p.group.is_some_and(|g| !groups.contains(&g)) {
                 return Err(err("KS_MISSING", self.at, "Missing required alternative"));
@@ -5863,9 +5890,9 @@ impl Compiler<'_, '_> {
             // No field was named. The record may still be complete.
             if let Some((record, _)) = model
                 && collector == Some(i)
-                && !partial
+                && form != records::View::Some
             {
-                let view = self.written_fields(record, false, &[], self.at)?;
+                let view = self.written_fields(record, form, &[], self.at)?;
                 let place = records::Place {
                     param: i,
                     last: true,

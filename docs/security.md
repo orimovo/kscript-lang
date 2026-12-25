@@ -141,7 +141,7 @@ flowchart LR
 
 The optional [host](../src/system.rs) supplies text file and explicitly granted stream operations. A project cannot acquire them by renaming a library or editing a wrapper. Calls into pinned adapters are restricted to the application's own files, with the explicit service delegation described below for libraries. The [denial tests](../tests/io.rs) include transitive calls. Ordinary libraries remain free to manipulate data supplied by the caller. The lock protects dependency integrity. It grants no rights.
 
-[Deferred block methods](language.md#library-defined-contracts) are checked at declaration and invocation. The compiler checks every implementation of a signature against each library that can invoke it, including calls through application helpers. This conservative check can reject an unprivileged library even when a particular request would never reach the privileged method. Keep request policies pure and pass the data they need. The [authority regression](../tests/typed_blocks.rs) checks denial before execution. Method identities are private to one execution. A map with the same fields cannot supply a missing required method.
+[Deferred block methods](language.md#library-defined-contracts) are checked at declaration and invocation. The compiler checks every implementation of a signature against each library that can invoke it, including calls through application helpers, callbacks, add-ons and contracts. It looks only at library code that this program can reach, so a program that sends a job needs no right for its handler. What it cannot follow counts as reached, so it can still reject an unprivileged library even when a particular request would never reach the privileged method. The [handler tests](../tests/app_file_grants.rs) try each way. Keep request policies pure and pass the data they need. The [authority regression](../tests/typed_blocks.rs) checks denial before execution. Method identities are private to one execution. A map with the same fields cannot supply a missing required method.
 
 `--public DIR` publishes every file below a directory through `http.serveFile` in `kscript/http`. Only that reviewed adapter can call `hostFileInfo` and `hostSendFile`, so no package or application code can use the folder to read files. Application files and a dependency given `listen` can call `serveFile`, which only answers the current request. Names are lowercase with no leading dot or percent escape, so dot files and case aliases are refused. Links are refused, and hard links on Unix only. A case-insensitive file system serves a capitalised file under its lowercase name. `--public` may not overlap `--write`. Files are limited to 16 MiB, stream as bytes under the hash used for their `ETag`, and always carry `nosniff` and `default-src 'none'`. A transfer gets 5 s without progress and, overall, 5 s plus one second per 128 KiB, at most 30 s. The host sends it, so a slow reader holds no worker. A file rewritten in place during a send is cut short; replace files by renaming.
 
@@ -368,7 +368,7 @@ A library that delegates HTTP calls to the reviewed adapter needs `"listen": tru
 
 Run `kscript serve` in a generated full-stack or API project. It serves plain HTTP on `127.0.0.1:8000`. No certificate, directory, process, provider or outbound connection is required. The file-backed web starter needs `kscript serve --read data`. Supply a file explicitly or use the project entry. To require a current lock append `--locked`. Use `--port 0` for an available port, or explicitly choose one listener. The server prints its URL after binding. The developer command warns when you opt in to public HTTP. Network observers can read or change plaintext traffic. Keep credentials off public HTTP and leave secure cookies and outbound certificate checks enabled.
 
-**Budgets for trusted workers.** The operator can bound a whole run with `kscript run worker.kscript --deadline SECONDS`, or with the same flag on a built program that has host calls. The value is 1 to 900. `--steps N` replaces the 50,000,000-step budget with up to 4,000,000,000. It needs `--deadline`, and each worker process has one budget for all the jobs it runs. The run fails with `KS_TIMEOUT` when it expires, and each host call still gets at most five seconds, except a [process with a longer `timeout:`](#process-time-limit), which the deadline still ends. Only the command line can set a budget: source, packages, libraries, `kscript.json` and the build cannot. `--serve`, `--workers` and listeners refuse it, so request handling keeps its five-second deadline. The clock is read between instructions, so one long built-in operation can overrun it. A run that finishes late still fails. A deployment command that you review, such as a container command, is your command line: check it for budget flags. A built program without host calls reads only a leading `--memory SIZE` and ignores its other arguments. See the [budget regressions](../tests/budgets.rs).
+**Budgets for trusted workers.** The operator can bound a whole run with `kscript run worker.kscript --deadline SECONDS`, or with the same flag on a built program that has host calls. The value is 1 to 900. `--steps N` replaces the 50,000,000-step budget with up to 4,000,000,000. It needs `--deadline`, and each worker process has one budget for all the jobs it runs. The run fails with `KS_TIMEOUT` when it expires, and each host call still gets at most five seconds, except a [process with a longer `timeout:`](#process-time-limit), which the deadline still ends, and a call of a [command that a person started](packages.md#a-command-that-works-in-the-project), such as `kscript db migrate`. Only the command line can set a budget: source, packages, libraries, `kscript.json` and the build cannot. `--serve`, `--workers` and listeners refuse it, so request handling keeps its five-second deadline. The clock is read between instructions, so one long built-in operation can overrun it. A run that finishes late still fails. A deployment command that you review, such as a container command, is your command line: check it for budget flags. A built program without host calls reads only a leading `--memory SIZE` and ignores its other arguments. See the [budget regressions](../tests/budgets.rs).
 
 Use `--listen 127.0.0.1:PORT` behind a reverse proxy. The separate `--listen-public IPV4:PORT` grant permits binding one explicit unicast address, or `0.0.0.0` for every IPv4 interface, including any added later. It serves plain HTTP, so use `0.0.0.0` only where the network limits who can connect, such as a container with no published port. It also accepts `NAME:PORT`, such as a Docker network alias: the name is resolved once at startup and must point at exactly one unicast IPv4 address of this machine, otherwise the server does not start. A name that resolves on two local networks is refused, so use an alias that exists on one. A handler receives an HTTP/1.1 request with bounded UTF-8 headers and a length-delimited body. A connection closes after its response. With `--serve`, idle time waiting for clients does not consume the five-second request deadline. Each connection gets fresh VM state and limits. One worker is the default. With `--serve --workers N`, 1 to 32 workers share one listener. Each worker has its own state, the same explicit grants and a separate per-request budget. With multiple workers, file, network and process effects require an accepted connection. All workers share one [memory budget](#memory-budget) and can exercise the same grants at once. Limit worker count, terminate TLS and throttle clients at the proxy. Grant only a directory containing intended public data.
 
@@ -688,10 +688,12 @@ A verb that takes [`Self`](language.md#query-fields) gets a record the compiler 
 | Another struct's value given to `Self.Partial` | A field that is `private` or `private set` in the model is `KS_PRIVATE` while compiling, also in the file that declares it: that struct may hold data |
 | ⚠️ Fields by name, `Note->add(id: 1, balance: 3)` | Not guarded: any file can set the model's `private` and `private set` fields this way, as in 0.16.0. The record forms refuse it. Closing it breaks calls that work today, so it needs a decision |
 | `catch Type` | `err` names declared fields and types, never a value |
+| JSON or a `map` given whole to `create` (`Self.New`) | As `Self`, and the fields the library fills in are taken out: a sender cannot choose an ID |
+| A condition, `where(.pages > n)` (`Self.Filter`) | Written in the source and checked there. The library gets field names of the model and values, never text. Input can only be a value. A `hidden` field takes `==` and `!=` only, and another file's `private` field no test at all, because the matching rows would tell what it holds |
 | A path such as `.books.notes` | Written in the source, so input cannot choose what is loaded |
 | A change that names one side of a rule | ⚠️ Not checked against the stored row |
 
-Regressions: [`tests/model_records.rs`](../tests/model_records.rs) and [`tests/model_paths.rs`](../tests/model_paths.rs).
+Regressions: [`tests/model_records.rs`](../tests/model_records.rs), [`tests/model_paths.rs`](../tests/model_paths.rs) and [`tests/model_filters.rs`](../tests/model_filters.rs).
 
 ## Declared errors: the payload is checked at the handler
 
@@ -836,6 +838,18 @@ A protocol failure or timeout discards the channel without replaying a request. 
 
 **Shared state.** A connection has a fresh VM, so a cache, a lock or a rate limit needs state outside it. The `kscript/shared` package in kscript-libraries keeps it in the provider's `shared` store, under the same `--service` and `"service": true` grants. It adds no runtime primitive. The provider owns the clock. Lock leases expire, because a fatal limit skips `finally`, and a write fenced by a lease is refused once another holder could have it. Waits and database timeouts stay inside the request deadline. Full lock and limit tables refuse new keys. Keys and lease tokens are stored as digests, values as plain text. Every service-enabled library shares the key space. The [provider documentation](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md) owns the limits.
 
+### A transaction that stays open
+
+A library function marked by `atomic` of `kscript/sql` reads, decides and writes as one change. The host makes sure that nothing of it stays by accident.
+
+| | |
+| --- | --- |
+| Who can begin one | A frame with the mark `held`. Only the host writes the mark, after it saw `sql.begin`, so it always knows that something is open |
+| When the run or request ends | The host sends `done` and the provider rolls back what is open, whatever ended it |
+| When the host is gone | The pipe closes, and the provider rolls back |
+| While it is open | The provider refuses a mail, a job and every other service, because those cannot be undone |
+| An older provider or host | `host_version`. Nothing begins |
+
 ### Reads in parallel blocks
 
 A [`parallel` entry](language.md#parallel-blocks) may read through the host and do nothing else there. `hostServiceRead(fields)` takes the fields of `hostService` and needs the same delegation and `--service` grant.
@@ -950,6 +964,41 @@ Sign-in is a library and provider feature. The compiler and the production CLI h
 | Forms | The same origin and a per-session CSRF token |
 | Signed notices | `jti` required and accepted once. A deletion notice ends that account's sessions |
 | Grant | Any library with `"service": true` can call `oidc.*`, including ending an account's sessions. Use a separate provider configuration per trust boundary |
+
+## Jobs and their handlers
+
+A handler of a job is the application's code. It runs with the application's rights only when the application calls it.
+
+| Who calls it | Rights | Guard |
+| --- | --- | --- |
+| `Resize->handle(item)` in a file of the application | Those of the application | A library cannot write this for a job it was given, and a job that its file does not export is private. The fields are checked first |
+| `kscript worker`, also built | Those of the application, so the flags of that command | The compiler writes the calls into a file of the application. `kscript/worker` takes and settles jobs, and never calls a handler |
+| `->dispatch(..)` with `--jobs now` | Those of the application | Only a dispatch in a file of the application is changed. Refused with `serve`, `build` and in production |
+| A `worker` block, or anything else in a library | Those of the library | `KS_GRANT` when the handler needs more |
+
+| Threat | Guard |
+| --- | --- |
+| A stored job names another handler, or no job | Only a job of the main program's files runs, by its exact name. Two jobs with one name are `KS_DUPLICATE` |
+| A stored payload with other fields | It passes the checks of the job's record first. A refused one fails without running |
+| A job that never ends | Each job has a step budget of its own. The worker shows the error and goes on |
+| Secrets in a log | The worker shows the name, number and attempt of a job and the type of an error, never a field or a message. Only `kscript queue show` shows fields |
+| A command that reads or deletes other people's jobs | `kscript queue` needs `--service` like every program, knows only the queues of this project, asks before it deletes many, and is refused with `KSCRIPT_ENV=prod` |
+
+## The local service
+
+`--service local` starts the `kscript-services` beside `kscript`, with settings and a queue in `.kscript/services` of the project.
+
+| Threat | Guard |
+| --- | --- |
+| Another program in its place | Its SHA-256 must be the one that the installed library release lists. A project, `PATH` and the network are never asked |
+| A project that brings a changed copy | The copy and its settings are written again at each start when they differ |
+| Settings that point elsewhere | They name one file, the queue of this project. There is no database, mail or key in them |
+| A link, a hard link or a folder of somebody else at one of these paths | Refused, also for `.kscript` itself |
+| Another user of the machine | The folder has mode 0700 and its files 0600. On Windows it has the rights of the project folder |
+| A program that changes the service it uses | Refused when a folder of `--edit` contains it |
+| Use on a server | Refused with `KSCRIPT_ENV=prod` and in `kscript build` |
+
+Tests: [worker.rs](../tests/worker.rs), [local_service.rs](../tests/local_service.rs) and, in kscript-libraries, `worker_command.py`.
 
 ## Plain runs of a web entry
 

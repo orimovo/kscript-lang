@@ -43,6 +43,42 @@ fn word(name: &str, has: impl Fn(&str) -> bool) -> Option<&'static str> {
 }
 
 impl Compiler<'_, '_> {
+    /// `value->name(..)` that only the library of the type has, called in a
+    /// file that does not import it.
+    #[inline(never)]
+    pub(super) fn unimported_method(&self, t: &str, base: &str, name: &str) -> Result<()> {
+        let library = rule_id(t).map(|id| self.cx.owner_of(id));
+        let hook = |prefix| super::scoped::hook_name(prefix, name, self.at).ok();
+        let Some(owner) = library.filter(|&owner| {
+            owner != self.module
+                && !self.cx.modules[self.module]
+                    .imports
+                    .values()
+                    .any(|&i| i == owner)
+                && !crate::domain::methods().any(|m| accepts_receiver(m.0, base) && m.1 == name)
+                // Also a method that a block of the library writes, as a job its `handle`.
+                && [Some(name.to_owned()), hook("required"), hook("optional")]
+                    .iter()
+                    .flatten()
+                    .filter_map(|name| self.cx.names[owner].get(name.as_str()))
+                    .any(|&id| {
+                        let f = self.cx.functions[id - 1].1;
+                        f.export && f.params.first().is_some_and(|p| p.name == "self")
+                    })
+        }) else {
+            return Ok(());
+        };
+        let library = &self.cx.modules[owner];
+        let file = library.path.file_name().and_then(|name| name.to_str());
+        let from = library.package().or(file).unwrap_or_default();
+        let shown = self.cx.spell_kind(t);
+        let text = format!("{shown} gets {name} from {from}. Import it in this file too");
+        let mut error = err("KS_METHOD", self.at, &text);
+        error["method"] = json!(name);
+        error["import"] = json!(from);
+        Err(error)
+    }
+
     /// `value->name(..)` where the type has no such built-in.
     pub(super) fn unknown_method(&self, call: &Expr, t: &str, base: &str) -> Value {
         let E::Method(target, name, args, at) = &call.kind else {

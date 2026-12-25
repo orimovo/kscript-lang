@@ -161,6 +161,7 @@ const PLANNED: &[&str] = &[
     "pack",
     "publish",
     "restore",
+    "db",
     "greet",
     "inspect",
     "--at",
