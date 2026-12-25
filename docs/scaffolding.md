@@ -57,7 +57,7 @@ With only a directory, a terminal asks for each part. Enter takes the first answ
 
 - These flags need `--api` or `--fullstack`. A value that does not exist is an error with the list.
 - The directory must be new or empty. If one file cannot be written, none is left. A new directory gets its name when all files are in it, so a command that is killed leaves no half project there.
-- MySQL and MariaDB have no driver yet. `--auth` waits for `kscript make auth`.
+- MySQL and MariaDB have no driver yet. `make app` has no `--auth`: make the project, then run [`kscript make auth`](auth.md#the-pages-of-kscript-make-auth) in it.
 
 ### PostgreSQL on your machine
 

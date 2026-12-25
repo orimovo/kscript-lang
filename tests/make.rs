@@ -283,6 +283,14 @@ fn a_choice_that_does_not_exist_writes_nothing() {
         assert_eq!(found["code"], "KS_MAKE", "{args:?}");
         assert!(!work.0.join("shop").exists(), "{args:?}");
     }
+    let found = work.make(&["app", "shop", "--api", "--auth"], false);
+    assert!(
+        found["help"]
+            .as_str()
+            .unwrap()
+            .contains("kscript make auth"),
+        "the way to sign-in pages is that command"
+    );
     let found = work.make(&["app", "shop", "--api", "--deploy", "heroku"], false);
     let targets = serde_json::json!(["server", "fly", "kubernetes", "systemd"]);
     assert_eq!(found["values"], targets);

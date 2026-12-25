@@ -72,8 +72,8 @@ fn port(value: &str) -> Result<u16> {
 
 fn no_sign_in() -> Value {
     refused(
-        "kscript make auth is not in this release, so --auth cannot make the sign-in pages",
-        "Leave out --auth. The policies of the project say who may change data",
+        "make app has no --auth, so it does not make the sign-in pages",
+        "Leave out --auth, then run kscript make auth in the new project",
     )
 }
 
