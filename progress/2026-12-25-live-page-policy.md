@@ -56,3 +56,12 @@ CI run 51756137429 failed in two Windows jobs. `shell::odd_input_is_an_error_and
 | Now | 1,079 KiB | 1,094 KiB |
 
 A release build of main takes 149 KiB for `kscript check`, so only developer builds come near the limit. Main itself has little room left on Windows.
+
+## After the review, 25 December
+
+| Found | Done |
+| --- | --- |
+| Full run 51774951636 red in WebKit: without the client a key sends a form and returns before the new page is there. The pages navigate as they should | One helper in the browser tests of kscript-libraries waits for the new page after every such click or key, also in `board_browser.js` |
+| A record's code `4711` could stand in a seal by chance, so `tests/live.py` could fail on a correct page | The code holds `~` now |
+| A 404 page with a component keeps the wider policy | `policies` also asks a 404 page without one right after one with one, on one worker, and a 404 page that shows the asked address. Each seen failing with the product changed. A server error drops its body, so it draws no component |
+| Main to f2b809f5 joined in | Three files with both sides kept, and the list of reviewed adapters holds both new entries |
