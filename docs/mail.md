@@ -86,7 +86,7 @@ For the EU region, pass `origin: "https://api.eu.sendgrid.com"` and list that or
 
 ⚠️ Needs a KScript newer than 0.16.0.
 
-```kscript fragment
+```kscript service
 import "kscript/io" as io
 import "kscript/mail" as mail
 

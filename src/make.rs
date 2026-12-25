@@ -136,13 +136,24 @@ fn generate(root: &Path, kind: &str, args: &[String]) -> Result<BTreeMap<String,
             return Err(invalid());
         }
     } else {
-        let [input] = args else { return Err(invalid()) };
         let &(_, pattern, _, source) =
             TEMPLATES.iter().find(|t| t.0 == kind).ok_or_else(invalid)?;
+        // One file of its kind needs no name. The editor asks for one anyway.
+        let input = match args {
+            [input] => input.as_str(),
+            [] if !pattern.contains("{{file}}") => "Only",
+            _ => return Err(invalid()),
+        };
         let own = custom(root, kind)?;
         let custom = own.is_some();
         let body = own.unwrap_or_else(|| source.to_owned());
         let named = kind == "env" && !custom && modules::selected_pin(root, "kscript/run")?;
+        let typed = kind == "config" && !custom && modules::selected_pin(root, "kscript/settings")?;
+        // Names only: a value of someone's own machine goes into .env.
+        if typed && !exists(&root.join(".env.example"))? {
+            let names = "PORT=\nMAIL_FROM=\nDATABASE_URL=\n";
+            files.insert(".env.example".to_owned(), names.to_owned());
+        }
         for input in input.split(',') {
             if files.len() >= 32 {
                 return Err(invalid());
@@ -158,6 +169,8 @@ fn generate(root: &Path, kind: &str, args: &[String]) -> Result<BTreeMap<String,
                 && crate::syntax::parse(&format!("let {file} = 0")).is_ok()
             {
                 include_str!("make/stubs/named-env.kscript")
+            } else if typed {
+                include_str!("make/stubs/settings-config.kscript")
             } else {
                 &body
             };
@@ -226,6 +239,12 @@ pub(crate) fn run(args: &[String], human: bool) -> Result<Value> {
         return samples(&root, kind, &names, dry);
     }
     let mut words = words::Words::parse(kind, rest)?;
+    let single = TEMPLATES
+        .iter()
+        .any(|t| t.0 == kind && !t.1.contains("{{file}}"));
+    if single && words.name.is_none() && words.flags.is_empty() {
+        return samples(&root, kind, &[], words.dry);
+    }
     words.ask(human)?;
     let made = kinds::plan(&root, &words).and_then(|plan| match plan {
         Some(plan) => plan.finish(&root, &words, human),

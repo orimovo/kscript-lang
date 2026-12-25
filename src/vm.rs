@@ -102,8 +102,8 @@ pub struct Join {
 #[derive(Debug, Default)]
 pub struct Program {
     pub bodies: Vec<Body>,
-    pub strings: Vec<std::rc::Rc<str>>,
-    pub slots: Vec<Vec<usize>>,
+    pub strings: Vec<crate::Constant>,
+    pub slots: crate::Layouts,
     pub rules: Vec<crate::refinement::Rule>,
     #[cfg(feature = "host")]
     pub ahead: Ahead,
@@ -128,6 +128,8 @@ pub struct Fault {
     /// What an exception nothing caught says. The rest is then where it was
     /// thrown, not where a handler passed it on.
     pub message: Option<String>,
+    /// What a failure of a form or a document found wrong.
+    pub problems: crate::problems::Listed,
 }
 #[derive(Default)]
 pub(crate) struct Frame {
@@ -282,6 +284,7 @@ impl Program {
                 pc: 0,
                 callers: Vec::new(),
                 message: None,
+                problems: Default::default(),
             });
         }
         result.map(|()| output.end())
@@ -325,7 +328,8 @@ impl Program {
         }
         let result = result.and_then(runtime::exit).map_err(crate::memory::cause);
         // Also when it ends well: a caught exception does not outlive its run.
-        let thrown = runtime::uncaught(result.as_ref().err().map_or("", String::as_str));
+        let ended = result.as_ref().err().map_or("", String::as_str);
+        let (thrown, problems) = (runtime::uncaught(ended), runtime::problems(ended));
         result.map_err(|code| {
             let mut fault = Fault {
                 code,
@@ -336,6 +340,7 @@ impl Program {
                     .map(|f| (f.body, f.pc.saturating_sub(1)))
                     .collect(),
                 message: None,
+                problems,
             };
             if let Some((message, places)) = thrown
                 && let [(body, pc), callers @ ..] = places.as_slice()
@@ -450,6 +455,7 @@ impl Program {
         use Op::*;
         // Dropped after everything this run made.
         let _memory = crate::memory::enter(false);
+        crate::regex::spent();
         let methods = runtime::MethodScope::default();
         // A joined entry counts its caller's captures against the same limit.
         #[cfg(feature = "parallel-exec")]
@@ -505,6 +511,8 @@ impl Program {
         macro_rules! raise {
             ($value:expr,$code:expr) => {{
                 let exception = $value;
+                // A pattern that did not match costs as much as one that did.
+                remaining = remaining.saturating_sub(crate::regex::spent());
                 #[cfg(feature = "debug")]
                 if let Some(visit) = &mut observer
                     && !visit(Live {
@@ -521,8 +529,11 @@ impl Program {
                 let Some((depth, height, dest)) = guards.pop() else {
                     #[cfg(feature = "testing")]
                     crate::checked::threw(&exception);
-                    return Err($code.into());
+                    let code: std::string::String = $code.into();
+                    crate::problems::note(&exception, &code);
+                    return Err(code);
                 };
+                crate::problems::forget();
                 // The handler may re-enter a loop this exception interrupted.
                 ranges.cycle = Default::default();
                 while frames.len() > depth {
@@ -550,6 +561,14 @@ impl Program {
                 if cost >= 1024 {
                     crate::system::check_deadline()?;
                 }
+            }};
+        }
+        // Matching a pattern costs steps too. See regex.rs.
+        macro_rules! matched {
+            ($value:expr) => {{
+                let value = $value;
+                charge!(crate::regex::spent());
+                value
             }};
         }
         while remaining > 0 {
@@ -703,7 +722,7 @@ impl Program {
                 Host(k) if strings[k].starts_with('#') => {
                     let marker = &strings[k];
                     let id = marker.split(':').nth(1).and_then(|id| id.parse().ok());
-                    let layout: Option<&Vec<usize>> = id.and_then(|id: usize| self.slots.get(id));
+                    let layout = id.and_then(|id: usize| self.slots.get(id));
                     crate::ahead::mark(
                         marker,
                         layout.ok_or("KS_INSTRUCTION")?,
@@ -728,7 +747,9 @@ impl Program {
                     continue;
                 }
                 Raise => {
-                    let callers = frames.iter().rev().map(|f| (f.body, f.pc - 1));
+                    // The frame that a helper thread starts in has run nothing.
+                    let callers = frames.iter().rev();
+                    let callers = callers.map(|f| (f.body, f.pc.saturating_sub(1)));
                     let here = std::iter::once((f.body, f.pc - 1));
                     raise!(runtime::raise(pop!(), here.chain(callers))?, "KS_THROW")
                 }
@@ -748,7 +769,7 @@ impl Program {
                         Err(code) if code == "KS_TYPE" => {
                             raise!(runtime::type_error(), "KS_TYPE")
                         }
-                        other => other?,
+                        other => matched!(other?),
                     }
                 }
                 Unary(k) => pop!().unary(&strings[k])?,
@@ -782,19 +803,25 @@ impl Program {
                 }
                 Handle(k) => Val::Handle((&strings[k]).into()),
                 Refine(k, nullable, choice) => {
-                    crate::refinement::refine(&self.rules, k, pop!(), nullable, choice)?
+                    matched!(crate::refinement::refine(
+                        &self.rules,
+                        k,
+                        pop!(),
+                        nullable,
+                        choice
+                    )?)
                 }
                 Boundary(k) => match runtime::boundary(pop!(), &strings[k], &self.rules)? {
-                    Ok(value) => value,
+                    Ok(value) => matched!(value),
                     Err(failure) => {
                         let code = runtime::failure_code(&failure);
                         raise!(failure, code)
                     }
                 },
                 CastChoice(k) => runtime::choice(pop!(), &strings[k])?,
-                Parse(k) => runtime::parse_op(pop!(), &strings[k], &self.rules)?,
+                Parse(k) => matched!(runtime::parse_op(pop!(), &strings[k], &self.rules)?),
                 OptionalField(k) => runtime::optional_field(pop!(), &strings[k])?,
-                Cast(k) => runtime::cast(pop!(), &strings[k], &self.rules)?,
+                Cast(k) => matched!(runtime::cast(pop!(), &strings[k], &self.rules)?),
                 Assert => {
                     if !boolean(&pop!())? {
                         return Err("KS_ASSERT".into());

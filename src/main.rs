@@ -65,26 +65,32 @@ mod json;
 mod lsp;
 #[cfg(feature = "host")]
 mod make;
+mod mapped;
 mod maps;
 mod memory;
 #[cfg(feature = "lsp")]
 mod mend;
-mod migrate;
 mod modules;
 mod naming;
 mod native;
 mod pack_codec;
 #[cfg(any(feature = "host", feature = "parallel-exec"))]
 mod packed;
+mod problems;
 #[cfg(feature = "host")]
 mod process;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod program_command;
 mod prune;
 mod refinement;
+mod regex;
 mod runtime;
+#[cfg(all(feature = "host", feature = "ide"))]
+mod schedule;
 #[cfg(feature = "host")]
 mod service;
+#[cfg(feature = "host")]
+mod settings;
 mod sha256;
 mod slots;
 #[cfg(feature = "host")]
@@ -103,6 +109,7 @@ mod test_app;
 mod test_data;
 #[cfg(feature = "testing")]
 mod test_runner;
+mod title;
 mod update;
 mod values;
 mod version;
@@ -127,6 +134,13 @@ static HEAP: meter::Meter = meter::Meter;
 #[global_allocator]
 static HEAP: &stats_alloc::StatsAlloc<std::alloc::System> = &stats_alloc::INSTRUMENTED_SYSTEM;
 
+/// A text constant of a program. The compiler adds them one at a time.
+type Constant = std::rc::Rc<str>;
+/// A text of a rule.
+type Name = String;
+/// The locals that a call fills or a function value keeps, one list for each.
+type Layouts = Vec<Vec<usize>>;
+
 const COMMANDS: &[&str] = &[
     "help",
     "update",
@@ -147,11 +161,14 @@ const COMMANDS: &[&str] = &[
     "run",
     #[cfg(feature = "host")]
     "serve",
+    #[cfg(all(feature = "host", feature = "ide"))]
+    "schedule",
+    #[cfg(feature = "host")]
+    "env",
     "emit-rust",
     "build",
     "bench",
     "tree",
-    "migrate",
     "lock",
     "lib",
     "make",
@@ -196,6 +213,13 @@ fn web_entry(modules: &[modules::Module]) -> bool {
             .imports
             .values()
             .any(|&id| modules.get(id).is_some_and(modules::Module::may_listen))
+}
+
+/// Long work inside one operation asks this, in every backend.
+fn check_deadline() -> std::result::Result<(), &'static str> {
+    #[cfg(feature = "host")]
+    system::check_deadline()?;
+    Ok(())
 }
 
 /// Whether the program waits for an incoming connection.
@@ -335,13 +359,6 @@ fn command(
             dev,
         );
     }
-    if action == "migrate" {
-        // Only the preview exists. Applying a reviewed report comes later.
-        return match extra {
-            [flag] if flag == "--dry-run" => migrate::preview(path, dev),
-            _ => Err(usage()),
-        };
-    }
     let locked = extra.last().is_some_and(|s| s == "--locked");
     let extra = if locked {
         &extra[..extra.len() - 1]
@@ -354,11 +371,17 @@ fn command(
     {
         return modules::why(&modules::load(path, dev)?, package);
     }
-    let runnable = action == "run" || cfg!(feature = "host") && action == "serve";
+    let runnable = action == "run" || cfg!(feature = "host") && matches!(action, "serve" | "env");
     if !runnable && !extra.is_empty() {
         return Err(usage());
     }
     let modules = modules::mistakes::of(modules::load(path, dev), path, dev)?;
+    #[cfg(feature = "host")]
+    if runnable {
+        use modules::environment;
+        environment::mode(environment::Mode::Run);
+        modules[0].start_environment()?;
+    }
     if action == "lock" {
         if locked {
             return Err(usage());
@@ -385,6 +408,10 @@ fn command(
     };
     if action == "tree" {
         return Ok(json!({"modules":module_info()}));
+    }
+    #[cfg(feature = "host")]
+    if action == "env" {
+        return compiler::settings_report(&modules, extra);
     }
     // Isolate the existing host-call experiment. It is never available in imported code.
     if host_call(&modules[0]) {
@@ -418,6 +445,19 @@ fn command(
     {
         return Err(error);
     }
+    // The port kscript.json gives, where no flag says another.
+    #[cfg(feature = "host")]
+    let placed: Vec<String> = {
+        let chosen = modules::environment::chosen();
+        let chosen = chosen.as_ref().map(|(name, _)| name.as_str());
+        let flags = ["--port", "--listen", "--listen-public"];
+        let own = extra.iter().any(|flag| flags.contains(&flag.as_str()));
+        let port = modules[0].port(chosen).filter(|_| !own);
+        let port = port.into_iter();
+        port.flat_map(|port| ["--port".to_owned(), port.to_string()])
+            .chain(extra.iter().cloned())
+            .collect()
+    };
     if action == "run" && extra.iter().any(|flag| flag == "--help" || flag == "-h") {
         let text =
             words::help::<{ words::ANYTHING }>(&compiled.program.rules, &format!("kscript {file}"));
@@ -458,7 +498,7 @@ fn command(
                 .any(|body| body.ops.iter().any(|op| matches!(op, vm::Op::Host(_)))))
     {
         if serves {
-            system::configure_serve(extra)
+            system::configure_serve(&placed)
         } else {
             system::configure(extra)
         }
@@ -469,6 +509,11 @@ fn command(
     };
     // A person or a script reads it as it comes. JSON is one document.
     let live = action == "run" && plain && extra.is_empty();
+    #[cfg(feature = "host")]
+    if (live || plain && action == "serve") && std::io::IsTerminal::is_terminal(&std::io::stderr())
+    {
+        modules::environment::announce();
+    }
     if live {
         runtime::printing(runtime::Printing::Live);
     } else if action == "run" {
@@ -518,13 +563,21 @@ fn command(
     };
     #[cfg(all(feature = "host", feature = "ide"))]
     let run = || match lifecycle.as_ref() {
-        Some(plan) => plan.execute(run),
+        Some(plan) => {
+            compiled.check_settings()?;
+            plan.execute(run)
+        }
         None => run(),
     };
     let printed = |text: String| {
         let mut result = json!({"output":text.strip_suffix('\n').unwrap_or_default()});
         if omitted.get() > 0 {
             result["omittedBytes"] = json!(omitted.get());
+        }
+        #[cfg(feature = "host")]
+        if let Some((name, reason)) = modules::environment::chosen() {
+            result["environment"] = json!(name);
+            result["reason"] = json!(reason);
         }
         if runtime::exit_code() != 0 {
             result["exitCode"] = json!(runtime::exit_code());
@@ -535,7 +588,7 @@ fn command(
         "bytecode" => Ok(compiled.disassemble()),
         #[cfg(feature = "host")]
         "serve" => {
-            system::configure_serve(extra).map_err(|code| {
+            system::configure_serve(&placed).map_err(|code| {
                 if code == memory::SETTING {
                     return failure(&code);
                 }
@@ -558,6 +611,7 @@ fn command(
                             "Managed sites require one worker",
                         ));
                     }
+                    compiled.check_settings()?;
                     return plan
                         .execute(|| {
                             managed_site(
@@ -661,12 +715,12 @@ fn command(
             for _ in 0..9 {
                 let t = std::time::Instant::now();
                 let output = run()?;
-                samples.push(t.elapsed().as_nanos() as usize);
+                samples.push(t.elapsed().as_nanos() as i64);
                 if output != expected {
                     return Err(failure("KS_NONDETERMINISTIC"));
                 }
             }
-            samples.sort();
+            samples.sort_unstable();
             // The program's own code is not what became of the benchmark.
             runtime::exit(None).map_err(|code| failure(&code))?;
             Ok(
@@ -935,10 +989,7 @@ fn stylesheets(args: &[String], json_mode: bool) -> Result<ExitCode> {
 fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     #[cfg(feature = "ide")]
     if args == ["--install-default-tools"] && env::var("KSCRIPT_ENV").as_deref() == Ok("dev") {
-        let libraries = catalogue::Catalogue::load()?;
-        if libraries.file("kscript-chrome/kscript.json").is_ok() {
-            modules::commands::add("kscript/chrome", true)?;
-        }
+        modules::commands::add("kscript/chrome", true)?;
         return Ok(ExitCode::SUCCESS);
     }
     #[cfg(feature = "ide")]
@@ -950,6 +1001,14 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             println!("{tag}");
         }
         return Ok(ExitCode::SUCCESS);
+    }
+    // `--json` and `--env NAME` may end a command in either order.
+    if let [.., json, flag, _] = args.as_slice()
+        && json == "--json"
+        && flag == "--env"
+    {
+        let at = args.len() - 3;
+        args[at..].rotate_left(1);
     }
     let human = terminal::interactive(&args);
     let json_mode = args.last().is_some_and(|s| s == "--json");
@@ -1014,6 +1073,12 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     if help::show(&args, json_mode)? {
         return Ok(ExitCode::SUCCESS);
     }
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if let [name, rest @ ..] = args.as_slice()
+        && name == "schedule"
+    {
+        return schedule::run(rest, json_mode);
+    }
     if let [name, rest @ ..] = args.as_slice()
         && name == "update"
     {
@@ -1051,6 +1116,10 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     let implicit = env::var_os("KSCRIPT_ENV").is_none() && !args.iter().any(|s| s == "--env");
+    #[cfg(all(feature = "host", not(feature = "ide")))]
+    let mut named = named;
+    #[cfg(feature = "host")]
+    modules::environment::ask(&mut args, &mut named)?;
     let environment = if named {
         "prod"
     } else {
@@ -1078,6 +1147,8 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     if let [action, file, options @ ..] = args.as_slice()
         && action == "build"
     {
+        #[cfg(feature = "host")]
+        modules::environment::mode(modules::environment::Mode::Build);
         let locked = options.last().is_some_and(|s| s == "--locked");
         let (flags, musl) = build_target(&options[..options.len() - usize::from(locked)]);
         // Only the final executable of a one-shot native build.
@@ -1154,6 +1225,8 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             return Err(failure("KS_TEST_ENVIRONMENT"));
         }
         modules::check_tool(&tool_root()?, "kscript/test", "KS_TEST_OMITTED")?;
+        #[cfg(feature = "host")]
+        modules::environment::mode(modules::environment::Mode::Test);
         return test_runner::Run::parse(&args[1..])?.start(human);
     }
     if args
@@ -1548,7 +1621,10 @@ fn main() -> ExitCode {
 /// Every source in the graph, so an edit to any app file reloads.
 #[cfg(all(feature = "host", feature = "ide"))]
 fn fingerprint(graph: &[modules::Module]) -> String {
-    graph.iter().map(|m| modules::digest(&m.source)).collect()
+    let sources = graph.iter().map(|m| modules::digest(&m.source));
+    sources
+        .chain([modules::environment::stamp(&graph[0])])
+        .collect()
 }
 
 #[cfg(all(feature = "host", feature = "ide"))]
@@ -1585,6 +1661,7 @@ fn managed_site(
                     return Ok(None);
                 }
                 let mut candidate = compiler::compile(&next)?;
+                candidate.check_settings()?;
                 candidate.program.arm_reads();
                 candidate.program.lend();
                 let p = &candidate.program;
@@ -1595,6 +1672,7 @@ fn managed_site(
                     }
                 Ok(Some((candidate, fingerprint(&next), lock)))
             };
+            let held = settings::hold();
             match update() {
                 Ok(Some((candidate, source, lock))) => {
                     replacement = Some(candidate);
@@ -1604,7 +1682,14 @@ fn managed_site(
                     runtime::report(format_args!("Reloaded application"));
                 }
                 Ok(None) => {}
-                Err(e) => runtime::report(format_args!("Reload rejected: {}", e["code"])),
+                Err(e) => {
+                    settings::restore(held);
+                    let text = e["message"].as_str().filter(|_| e["code"] == "KS_SETTING");
+                    for line in text.unwrap_or_default().lines() {
+                        runtime::report(format_args!("{line}"));
+                    }
+                    runtime::report(format_args!("Reload rejected: {}", e["code"]))
+                }
             }
         }
         let app = replacement.as_ref().unwrap_or(initial);

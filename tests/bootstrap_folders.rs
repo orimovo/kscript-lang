@@ -197,16 +197,10 @@ fn symlinks_are_ignored_and_a_linked_configured_folder_is_refused() {
 }
 
 #[test]
-fn the_older_app_spellings_are_renamed() {
-    let p = Project::new("renamed", "");
-    p.put(
-        "main.kscript",
-        &format!("{ENTRY}app {{\n    commands(\"x.kscript\")\n}}\n"),
-    );
+fn the_app_section_of_a_c_sharp_manifest_is_renamed() {
+    let p = Project::new("manifest", r#","app":{"main":"main.kscript"}"#);
+    p.put("main.kscript", ENTRY);
     assert_eq!(p.code(), "KS_RENAMED");
-    let q = Project::new("manifest", r#","app":{"main":"main.kscript"}"#);
-    q.put("main.kscript", ENTRY);
-    assert_eq!(q.code(), "KS_RENAMED");
 }
 
 #[test]

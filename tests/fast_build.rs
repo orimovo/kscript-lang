@@ -1,14 +1,12 @@
 #![cfg(feature = "fast-build")]
 
-#[cfg(feature = "host")]
 use crate::support;
-
 use serde_json::{Value, json};
 use std::{
     env::consts::EXE_SUFFIX,
     fs,
     io::{BufRead, BufReader, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
@@ -388,4 +386,148 @@ export interface Box {
     let out = format!("app{EXE_SUFFIX}");
     project.invoke("build", &["--out", &out, "--fast", "--locked"], 0);
     project.verify(&out, Ok("4\n6\n10\n7"));
+}
+
+/// The program inside a built executable: where it starts and its bytes. In
+/// front of it is its length, at its own start the length of its text.
+fn embedded(file: &[u8], needle: &str) -> (usize, Vec<u8>) {
+    let number = |at: usize| {
+        let bytes = file.get(at..at + 4)?;
+        Some(u32::from_le_bytes(bytes.try_into().unwrap()) as usize)
+    };
+    let found = file
+        .windows(needle.len())
+        .enumerate()
+        .filter(|(_, bytes)| *bytes == needle.as_bytes())
+        .flat_map(|(at, _)| (4..4096).filter_map(move |back| at.checked_sub(back)))
+        .find_map(|start| {
+            let (size, text) = (number(start.checked_sub(4)?)?, number(start)?);
+            let words = size.checked_sub(4)?.checked_sub(text)?;
+            let image = file.get(start..start + size)?;
+            let after = file.get(start + size..start + size + 32)?;
+            let text = std::str::from_utf8(&image[4..4 + text]).ok()?;
+            (words > 0 && words % 4 == 0 && text.contains(needle) && after == [0; 32])
+                .then(|| (start, image.to_vec()))
+        });
+    found.expect("The executable holds its program")
+}
+
+/// Writes the executable again with another program of the length it says.
+fn replant(source: &Path, dest: &Path, start: usize, length: u32, image: &[u8]) {
+    let mut file = fs::read(source).unwrap();
+    file[start - 4..start].copy_from_slice(&length.to_le_bytes());
+    file[start..start + image.len()].copy_from_slice(image);
+    let patched = dest.with_extension("patched");
+    fs::copy(source, &patched).unwrap();
+    fs::write(&patched, file).unwrap();
+    let _ = fs::remove_file(dest);
+    support::copy_program(&patched, dest);
+    #[cfg(target_os = "macos")]
+    {
+        let signed = Command::new("/usr/bin/codesign")
+            .args(["--force", "--sign", "-"])
+            .arg(dest)
+            .output()
+            .unwrap();
+        assert!(signed.status.success(), "{signed:?}");
+    }
+}
+
+/// Damages the program of an executable in every way its reader looks for. It
+/// has to be refused before it prints, and never with a panic.
+fn refuses_damage(project: &Project, name: &str, needle: &str, program: bool) {
+    let path = project.0.join(name);
+    let (start, image) = embedded(&fs::read(&path).unwrap(), needle);
+    let text = u32::from_le_bytes(image[..4].try_into().unwrap()) as usize;
+    let words = 4 + text;
+    let with = |at: usize, word: u32| {
+        let mut image = image.clone();
+        image[at..at + 4].copy_from_slice(&word.to_le_bytes());
+        image
+    };
+    let mut damaged = vec![
+        ("nothing", vec![]),
+        ("half", image[..image.len() / 2].to_vec()),
+        ("one byte less", image[..image.len() - 1].to_vec()),
+        ("one word less", image[..image.len() - 4].to_vec()),
+        ("one word more", [&image[..], &[9, 0, 0, 0]].concat()),
+        ("more text than it has", with(0, u32::MAX)),
+        ("words read as text", with(0, text as u32 + 4)),
+        ("text read as words", with(0, text as u32 - 4)),
+        ("text that is not UTF-8", {
+            let mut image = image.clone();
+            image[4] = 0xff;
+            image
+        }),
+        ("an unknown first word", with(words, u32::MAX)),
+    ];
+    if program {
+        // Bodies, the locals of the first, its instructions and the first one.
+        // `Halt` is number 39 and has no index.
+        let halt = (words + 12..image.len())
+            .step_by(4)
+            .find(|&at| image[at..at + 4] == 39u32.to_le_bytes())
+            .unwrap();
+        damaged.extend([
+            ("no body", with(words, 0)),
+            ("more instructions than words", with(words + 8, u32::MAX)),
+            ("one instruction less", with(words + 8, 1)),
+            ("an unknown instruction", with(words + 12, 0xff)),
+            ("an index where none belongs", with(halt, 39 | 1 << 8)),
+        ]);
+    }
+    let copy = project.0.join(format!("damaged{EXE_SUFFIX}"));
+    let run = |length: u32, image: &[u8]| {
+        replant(&path, &copy, start, length, image);
+        Command::new(&copy).output().unwrap()
+    };
+    for (what, image) in &damaged {
+        let run = run(image.len() as u32, image);
+        assert_eq!(run.status.code(), Some(3), "{what}: {run:?}");
+        assert_eq!(run.stdout, b"", "{what}");
+        assert_eq!(run.stderr, b"KS_IMAGE\n", "{what}");
+    }
+    let beyond = run(u32::MAX, &image);
+    assert_eq!(beyond.status.code(), Some(3), "{beyond:?}");
+    assert_eq!(beyond.stderr, b"KS_IMAGE\n");
+}
+
+#[test]
+fn a_damaged_program_is_refused_before_it_runs() {
+    const NEEDLE: &str = "read me whole";
+    let project = Project::new(&format!("echo \"{NEEDLE}\""));
+    project.invoke("lock", &[], 0);
+    let out = format!("app{EXE_SUFFIX}");
+    project.invoke("build", &["--out", &out, "--fast"], 0);
+    project.verify(&out, Ok(NEEDLE));
+    refuses_damage(&project, &out, NEEDLE, false);
+
+    project.write(
+        "main.test.kscript",
+        &format!("fn next(n: int): int => n + 1\necho \"{NEEDLE}\"\necho next(1)"),
+    );
+    project.invoke("lock", &[], 0);
+    let out = format!("program{EXE_SUFFIX}");
+    project.invoke("build", &["--out", &out, "--fast"], 0);
+    project.verify(&out, Ok(&format!("{NEEDLE}\n2")));
+    refuses_damage(&project, &out, NEEDLE, true);
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn a_damaged_program_with_host_calls_is_refused_before_it_runs() {
+    const NEEDLE: &str = "read me whole";
+    let project = Project::new(&format!(
+        "import 'kscript/io' as io\necho \"{NEEDLE}\"\necho io.readText('name')"
+    ));
+    support::needs_released_catalogue!();
+    support::adapter("io", &project.0.join("io"));
+    project.write(
+        "kscript.json",
+        r#"{"schemaVersion":1,"dependencies":{"kscript/io":{"path":"io"}}}"#,
+    );
+    project.invoke("check", &[], 0);
+    let out = format!("app{EXE_SUFFIX}");
+    project.invoke("build", &["--out", &out, "--fast"], 0);
+    refuses_damage(&project, &out, NEEDLE, true);
 }

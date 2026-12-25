@@ -26,7 +26,6 @@ Development
 Libraries
   lib         Add, list or select libraries
   tree        Show imports and explain a dependency
-  migrate     Preview edits that move interface records to struct
   lock        Record the checked dependency graph
 
 Developer tools
@@ -202,6 +201,23 @@ references in .kscript/agents from the application entry and its imports.
   --print    Print the generated section without writing files
   --check    Report missing or stale files without writing (exit 1 on drift)"#
         }
+        #[cfg(all(feature = "host", feature = "ide"))]
+        "schedule" => {
+            r#"kscript schedule [WORDS] [OPTIONS]
+
+Run the scheduled tasks of schedule.kscript, beside kscript.json.
+'kscript make schedule' writes a first one. Ctrl-C ends it.
+
+  (no words)   Keep running and do what is due
+  once         Do what is due and end, for cron or a systemd timer
+  list         Show each task and when it is next
+  run NAME     Do one task now
+
+The options are those of 'kscript help run'. A queue needs --service FILE.
+
+Example
+  kscript schedule --service /srv/app/kscript-services"#
+        }
         #[cfg(feature = "host")]
         "make" => {
             r#"kscript make [--list]
@@ -230,6 +246,7 @@ Examples
   kscript make test Invoice
   kscript make route Ping --dry-run
   kscript make env Staging --dry-run
+  kscript make schedule
 
 Route files use kscript/routes with explicit listener delegation and a lock.
 Use the generated .routes.kscript file as an entry or copy the GET into a routes block.
@@ -282,10 +299,11 @@ Without FILE     Every program of the project
 FILE             This program only
 --tests          The tests, in the development lock only"#
         }
-        "migrate" => {
-            "kscript migrate FILE --dry-run\n\nList the edits that rename legacy `interface` records to `struct`, with each file's SHA-256, and the declarations that need manual review. Nothing is written."
-        }
         "tree" => "kscript tree FILE [--why PACKAGE] [--locked]",
+        #[cfg(feature = "host")]
+        "env" => {
+            "kscript env [FILE] [--env NAME] [--read-env NAME]\n\nList the environments of the project, the one that runs and why, and where each\nsetting has its value from. A value from a .env file or the shell is never shown."
+        }
         "css" => {
             "kscript css [FILE|DIR]... [--out DIR] [--var name=value]\n\nFill the {$name} slots of .ks.css and .ks.scss files and write the CSS."
         }
@@ -425,7 +443,7 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
         text = text
             .replace(
                 "  run         Run a file with explicit permissions\n",
-                "  run         Run a file with explicit permissions\n  serve       Serve an HTTP application on loopback by default\n",
+                "  run         Run a file with explicit permissions\n  serve       Serve an HTTP application on loopback by default\n  env         Show the environments and where each setting comes from\n",
             )
             .replace(
                 "  mcp         Start the Model Context Protocol server\n",
@@ -435,6 +453,12 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
     #[cfg(feature = "ide")]
     if name.is_none() {
         text = text.replace("  fmt         Format files in place\n", "");
+        #[cfg(feature = "host")]
+        {
+            let serve = "  serve       Serve an HTTP application on loopback by default\n";
+            let schedule = "  schedule    Run the scheduled tasks of schedule.kscript\n";
+            text = text.replace(serve, &format!("{serve}{schedule}"));
+        }
         let commands = crate::modules::commands::discovery();
         // A library command owns its name, so the core line would list it twice.
         if commands.iter().any(|c| c["command"] == "ide") {

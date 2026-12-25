@@ -24,7 +24,7 @@ routes {
 }
 ```
 
-Open `http://127.0.0.1:8000/ping`. Use `--port 0` for any free port. `GET` also answers `HEAD`.
+Open `http://127.0.0.1:8000/ping`. Use `--port 0` for any free port, or write [`"http": {"port": 8080}`](settings.md#the-port-of-a-site) in `kscript.json`. `GET` also answers `HEAD`.
 
 ## Methods, paths and inputs
 
@@ -63,6 +63,28 @@ The verbs are `get`, `head`, `post`, `put`, `patch`, `delete`, `options`, `any` 
 
 A final `:name*` segment takes the rest of the path. You can also type a path: `get(/notes/:id<int>, show)`. See [typed route literals](language.md#typed-route-literals).
 
+### JSON with other names
+
+A webhook has its own names, often in nested objects. Say once where each field comes from, and the handler keeps a struct of your own.
+
+```kscript fragment
+import "kscript/routes" as routes
+
+struct Repo { name: string, stars: int, login: string }
+json RepoApi for Repo {
+    stars: "stargazers_count"
+    login: "owner.login"
+}
+
+fn store(repo: Repo): string => "{repo.login} has {repo.stars} stars"
+
+routes {
+    post("/repos", store)->reads(RepoApi)
+}
+```
+
+A wrong body answers 422 under the names that were sent, such as `owner.login`. See [JSON mappings](language.md#json-mappings).
+
 ## Responses
 
 | Handler returns | Reply |
@@ -99,7 +121,7 @@ routes {
 
 A form with a picture reaches a handler as a checked value, and a handler answers with a file.
 
-```kscript fragment
+```kscript service
 import "kscript/http" as http
 import "kscript/routes" as routes
 import "kscript/web" as web
@@ -140,7 +162,7 @@ A form over 1 MiB waits below `--write` and not in memory. The guards of the rou
 
 ### Files of other servers
 
-```kscript fragment
+```kscript service
 import "kscript/client" as client
 
 let picture = client.getBytes("https://images.example.org/cat.png")
@@ -160,7 +182,39 @@ For a redirect to another site, use `routes.external("https://...")`. List that 
 
 ## Errors
 
-`throw NotFound "..."` answers 404, `Forbidden` 403 and `Validation` 422. Any other error answers 500 with an empty body. The message is never sent to the client.
+Throw anywhere in a handler or a guard. The type of the error decides the status.
+
+| Thrown | Status |
+| --- | --- |
+| `BadRequest` | 400 |
+| `Unauthorized` | 401 |
+| `Forbidden` | 403 |
+| `NotFound` | 404 |
+| `Conflict` | 409 |
+| `Validation` | 422 |
+| `TooManyRequests` | 429 |
+| `Unavailable`, also when a database does not answer | 503 |
+| `error Name(status: 409)` of your own | [What it says](errors.md#tell-a-visitor-of-a-site) |
+| Anything else | 500 |
+
+```kscript service
+import "kscript/routes" as routes
+
+error SeatTaken(status: 409, exposed)
+
+fn slow(): bool => throw TooManyRequests "One a minute" { retryAfter: 1m }
+fn book(seat: int): string {
+    if seat == 7 => throw SeatTaken "That seat is taken"
+    return "Booked"
+}
+
+routes {
+    post("/seats/:seat", book)
+    post("/late/:seat", book)->use(slow)
+}
+```
+
+`/seats/7` answers 409 with `That seat is taken`, because its declaration says `exposed`. `/late/7` answers 429 with `Retry-After: 60`, and nobody sees `One a minute`: the message of an error that is not `exposed` never leaves the server.
 
 `web.refuse("title", "That title is taken")` ends a handler with 422 and names the field. The client gets your words in the JSON, or the person gets [the form back](web.md#show-a-refused-form-again).
 
@@ -204,7 +258,7 @@ routes {
 | --- | --- |
 | The email is taken and the team is missing | 422 with both, or the page of [`->refused(page)`](web.md#show-a-refused-form-again) |
 | The budget is spent | 429, and the handler does not run |
-| The database does not answer | 500 without a body |
+| The database does not answer | 503 without a body |
 
 ⚠️ Count each address and everyone together, as here. A guest can have many addresses. While the second limit is spent, nobody can send the form, so set it well above a busy minute.
 

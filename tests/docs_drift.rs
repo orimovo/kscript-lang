@@ -136,15 +136,13 @@ fn every_environment_variable_in_the_source_is_documented_and_the_reverse() {
 
 #[test]
 fn manifest_settings_match_the_validator() {
-    let text = fs::read_to_string(root().join("src/modules.rs")).unwrap();
-    let start = text.find("fn validate(&mut self, text: &str").unwrap();
-    let block = &text[start..start + text[start..].find("member_count(text)").unwrap()];
-    let accepted: BTreeSet<String> = block
-        .split('"')
-        .skip(1)
-        .step_by(2)
-        .filter(|s| s.bytes().all(|b| b.is_ascii_alphabetic()))
-        .map(str::to_owned)
+    let text = fs::read_to_string(root().join("src/modules/manifest.rs")).unwrap();
+    let table = text.split("const KEYS: &str = \"").nth(1).unwrap();
+    let table = table.split('"').next().unwrap().replace('\\', " ");
+    // An entry is a type, who may set the key, and the key.
+    let accepted: BTreeSet<String> = table
+        .split_ascii_whitespace()
+        .map(|entry| entry[2..].to_owned())
         .collect();
     assert!(accepted.len() > 8, "{accepted:?}");
     assert_eq!(names(&reference()["settings"], "name"), accepted);
@@ -295,12 +293,16 @@ const KNOWN_PROSE: &[&str] = &[
 
 /// Examples that illustrate a design or a planned form are tagged
 /// `kscript fragment` and are not checked. The count may only fall.
-const FRAGMENT_CEILING: usize = 43;
+const FRAGMENT_CEILING: usize = 38;
 /// Libraries that reach a service program, which a project grants by name.
 const SERVICES: &[&str] = &[
     "ai", "auth", "cache", "client", "desktop", "job", "mail", "oidc", "orm", "queue", "shared",
     "sql", "worker",
 ];
+
+/// Libraries the pinned catalogue does not hold yet. Their examples are
+/// checked from the first catalogue that does. Then take the name out.
+const NEXT: &[&str] = &["settings"];
 
 struct Block {
     chapter: String,
@@ -409,6 +411,16 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
         if !imports.is_empty() && !support::released() {
             continue;
         }
+        let waits = |name: &str| {
+            let files = catalogue.as_ref().map(|(_, data)| &data["files"]);
+            files.is_none_or(|files| files[format!("kscript-{name}/kscript.json")].is_null())
+        };
+        if NEXT
+            .iter()
+            .any(|name| imports.contains(*name) && waits(name))
+        {
+            continue;
+        }
         let dir = std::env::temp_dir().join(format!(
             "kscript-drift-{}-{}-{}",
             std::process::id(),
@@ -438,6 +450,10 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
                 record["listen"] = true.into();
             } else if granted && SERVICES.contains(&name.as_str()) {
                 record["service"] = true.into();
+                // A download also needs the right to write files.
+                if name == "client" && source.contains("client.download(") {
+                    record["write"] = true.into();
+                }
             }
             dependencies.insert(format!("kscript/{name}"), record);
         }
@@ -460,7 +476,7 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
                 .output()
                 .unwrap()
         };
-        if granted && imports.contains("routes") {
+        if granted {
             run(&["lock", entry]);
         }
         let output = run(&["check", entry, "--json"]);
@@ -494,16 +510,9 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
 /// coloured token means the grammar was not applied.
 #[test]
 fn kscript_blocks_are_coloured_from_the_editor_grammar() {
-    let Some((path, data)) = support::catalogue() else {
+    let Some((path, _)) = support::catalogue() else {
         return;
     };
-    let library = data["files"]["kscript-docs/src/index.kscript"]
-        .as_str()
-        .unwrap_or("");
-    if !library.contains("export fn grammar") {
-        eprintln!("skipped: the catalogue predates the docs grammar");
-        return;
-    }
     let dir = std::env::temp_dir().join(format!("kscript-drift-colour-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     let output = cli()
