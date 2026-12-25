@@ -48,6 +48,16 @@ fn durations_normalize_and_check_precision() {
 }
 
 #[test]
+fn a_size_counts_the_bytes_that_text_renders_to() {
+    for text in ["", "a", "é猫🎸", &"é".repeat(40), &"x".repeat(MAX_BYTES)] {
+        assert_eq!(Str(text.into()).measure(3), Ok((text.len(), 0)));
+        assert_eq!(Str(text.into()).hide().measure(0).unwrap().0, text.len());
+    }
+    let over = "x".repeat(MAX_BYTES + 1);
+    assert_eq!(Str(over.as_str().into()).measure(0), Err(LIMIT.into()));
+}
+
+#[test]
 fn contains_only_checks_unicode_scalars_without_case_folding() {
     for (input, alphabet, ok) in [
         ("", "", true),

@@ -36,9 +36,9 @@ pub(super) struct Question {
 impl Context<'_> {
     /// Check every `ask` line once, where it is written, and what a struct
     /// asks together with the ones it composes.
-    pub(super) fn finish_asks(&self, first: usize) -> Result<()> {
-        for owner in first..self.modules.len() {
-            let module = &self.modules[owner];
+    pub(super) fn finish_asks(&mut self, first: usize) -> Result<()> {
+        let modules = self.modules;
+        for (owner, module) in modules.iter().enumerate().skip(first) {
             for (index, stmt) in module.stmts.iter().enumerate() {
                 let S::Type(decl) = &stmt.kind else { continue };
                 if decl.asks().is_empty() && decl.with.is_empty() || decl.base != "interface" {
@@ -47,9 +47,11 @@ impl Context<'_> {
                 let located = |e| in_declaration(module, index, e);
                 let id = self.type_ids[owner][decl.name.as_str()];
                 for ask in decl.asks() {
-                    self.question(id, ask).map_err(located)?;
+                    let asked = self.question(id, ask).map(drop).map_err(located);
+                    self.keep(asked)?;
                 }
                 let all = self.ask_lines(id);
+                let mut twice = Ok(());
                 for (at, (source, ask)) in all.iter().enumerate() {
                     let again = all[..at]
                         .iter()
@@ -66,11 +68,13 @@ impl Context<'_> {
                     } else {
                         continue;
                     };
-                    return Err(located(refused));
+                    twice = Err(located(refused));
+                    break;
                 }
+                self.keep(twice)?;
             }
         }
-        Ok(())
+        self.kept()
     }
 
     /// The ask lines of a struct with the struct that wrote each one: the

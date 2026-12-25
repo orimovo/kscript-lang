@@ -239,7 +239,7 @@ pub(crate) struct Fits<'a>(Context<'a>);
 
 impl<'a> Fits<'a> {
     pub(crate) fn new(modules: &'a [Module]) -> Result<Self> {
-        Context::new(modules, 0).map(Self)
+        Context::new(modules, 0, false).map(Self)
     }
 
     /// The names `module` can write after the header of its function `f`.
@@ -1077,7 +1077,7 @@ impl Compiler<'_, '_> {
 
     /// Whether this is an add-on's own code. A local function expanded into
     /// it cannot call `next()`.
-    fn wraps(&self) -> bool {
+    pub(super) fn wraps(&self) -> bool {
         self.next.is_some() && self.handler.is_none()
     }
 
@@ -1131,6 +1131,8 @@ impl Compiler<'_, '_> {
         self.emit(Op::Unguard);
         let done = self.emit(Op::Jump(0));
         self.patch(guard);
+        #[cfg(feature = "debug")]
+        self.note_handler([]);
         self.emit(Op::Store(failure));
         self.emit(Op::Load(mode));
         self.emit(Op::Int(-1));

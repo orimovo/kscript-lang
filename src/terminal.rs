@@ -10,12 +10,89 @@ pub fn interactive(args: &[String]) -> bool {
 
 pub fn clean(s: &str) -> String {
     s.chars()
-        .map(|c| if c.is_control() { '�' } else { c })
+        .map(|c| match c.is_control() || crate::runtime::turns(c) {
+            true => '�',
+            false => c,
+        })
         .collect()
 }
 
-pub fn diagnostic(error: &Value) {
-    eprint!("{}", crate::codes::render(error));
+/// One mistake in full, or several as a list.
+pub fn diagnostics(report: &Value) {
+    eprint!("{}", fixed(report));
+    match report["diagnostics"].as_array().map(Vec::as_slice) {
+        Some([error]) if report["more"].is_null() => eprint!("{}", crate::codes::render(error)),
+        _ => eprint!("{}", mistakes(report)),
+    }
+}
+
+/// What `kscript check --fix` changed, a line each.
+fn fixed(report: &Value) -> String {
+    let text = |fix: &Value, key: &str| clean(fix[key].as_str().unwrap_or_default());
+    let mut out = String::new();
+    for fix in report["fixed"].as_array().into_iter().flatten() {
+        let file = clean(&crate::codes::shorten(&text(fix, "file")));
+        let at = |key: &str| fix["span"][key].as_u64().unwrap_or_default();
+        out += &format!(
+            "Fixed  {file}:{}:{}  {} -> {}\n",
+            at("line"),
+            at("column"),
+            text(fix, "from"),
+            text(fix, "to")
+        );
+    }
+    out
+}
+
+/// Mistakes by file and line, a line each, with a count. One without a place,
+/// such as a lock to review, comes first and in full.
+#[cold]
+pub fn mistakes(report: &Value) -> String {
+    let text = |error: &Value, key: &str| clean(error[key].as_str().unwrap_or_default());
+    let file = |e: &Value| {
+        clean(&crate::codes::shorten(
+            e["file"].as_str().unwrap_or_default(),
+        ))
+    };
+    let at = |e: &Value, key: &str| e["span"][key].as_u64().unwrap_or_default();
+    let place = |e: &Value| format!("{}:{}:{}", file(e), at(e, "line"), at(e, "column"));
+    let (mut out, mut files, mut last) = (String::new(), 0, None);
+    let mut all = report["diagnostics"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    all.retain(|e| {
+        let placed = e["span"].is_object();
+        if !placed {
+            out += &format!("{}\n", crate::codes::render(e));
+        }
+        placed
+    });
+    crate::modules::sort_values(&mut all, &mut |a, b| {
+        let place = file(a).cmp(&file(b));
+        place.then_with(|| (at(a, "line"), at(a, "column")).cmp(&(at(b, "line"), at(b, "column"))))
+    });
+    let wide = all.iter().map(|e| place(e).len()).max().unwrap_or_default();
+    let codes = all
+        .iter()
+        .map(|e| text(e, "code").len())
+        .max()
+        .unwrap_or_default();
+    for e in &all {
+        files += usize::from(last.replace(file(e)) != Some(file(e)));
+        out += &format!(
+            "{:<wide$}  {:<codes$}  {}\n",
+            place(e),
+            text(e, "code"),
+            text(e, "message")
+        );
+    }
+    let more = report["more"]
+        .as_u64()
+        .map_or(String::new(), |n| format!(", and {n} more"));
+    let s = |n: usize| if n == 1 { "" } else { "s" };
+    let n = all.len();
+    out + &format!("{n} mistake{} in {files} file{}{more}\n", s(n), s(files))
 }
 
 pub fn result(args: &[String], value: &Value, human: bool) {
@@ -34,6 +111,7 @@ pub fn result(args: &[String], value: &Value, human: bool) {
             crate::make::display(value)
         }
         "check" => {
+            print!("{}", fixed(value));
             for warning in value["diagnostics"].as_array().into_iter().flatten() {
                 let text = |key: &str| warning[key].as_str().map(clean).unwrap_or_default();
                 let at = warning["start"].as_u64().unwrap_or_default();

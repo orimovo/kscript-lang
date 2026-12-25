@@ -3,8 +3,11 @@
 use super::*;
 use crate::syntax::{Child, FIELD_TYPE};
 
-/// The `FieldType` member that says whether a field has a default.
+/// The `FieldType` members the compiler answers: whether a field has a
+/// default, where the ID it holds is stored and whether the library fills it.
 const HAS_DEFAULT: &str = "hasDefault";
+const REFERENCES: &str = "references";
+const FILLED: &str = "filled";
 #[cfg(feature = "host")]
 mod asks;
 #[cfg(feature = "host")]
@@ -109,6 +112,7 @@ pub(crate) fn scope_fields(args: &[Arg], brace: usize) -> Result<Vec<Child>> {
             action: false,
             computed: false,
             look: false,
+            rule: None,
             modifiers: vec![],
             args: vec![],
             children: None,
@@ -418,7 +422,17 @@ impl Compiler<'_, '_> {
                     "Only a component such as Card has a look",
                 ));
             }
-            if child.name == "#with" {
+            if child.rule.is_some() {
+                // The declared record checks it, so the library never sees it.
+                let typed = |id: &usize| self.cx.functions[id - 1].1.typed_field();
+                if record.is_none() || !self.cx.names[owner].get("field").is_some_and(typed) {
+                    return Err(err(
+                        "KS_SYNTAX",
+                        (child.start, child.end),
+                        "Only a block that declares a record, such as a model, takes a rule",
+                    ));
+                }
+            } else if child.name == "#with" {
                 let own = children.iter().filter(|c| c.property.is_some());
                 let own: Vec<_> = own.map(|c| c.name.as_str()).collect();
                 self.trait_fields(&contract, args, child, &own)?;
@@ -525,6 +539,7 @@ impl Compiler<'_, '_> {
             }
         }
         self.at = at;
+        self.told_rules(&contract)?;
         for (&name, &id) in &self.cx.names[owner] {
             let f = self.cx.functions[id - 1].1;
             if let Some(member) = scope_member(name, "required")
@@ -564,6 +579,38 @@ impl Compiler<'_, '_> {
             self.emit(callback);
         }
         Ok(contract.state)
+    }
+
+    /// A library that changes some fields of a stored record cannot check the
+    /// rules between fields through the record type. One that exports `rules`
+    /// gets them as the postfix terms `refinement` evaluates.
+    #[inline(never)]
+    fn told_rules(&mut self, contract: &Contract) -> Result<()> {
+        let record = contract.record.as_deref();
+        let Some(record) = record.and_then(|name| self.cx.lookup(self.module, name)) else {
+            return Ok(());
+        };
+        let terms = &self.cx.program.rules[record].checks;
+        if terms.is_empty() || !self.exported(contract.owner, "rules") {
+            return Ok(());
+        }
+        let (start, end) = self.at;
+        let expr = |kind| Expr { start, end, kind };
+        let terms = terms.iter().map(|term| expr(E::Str(term.clone())));
+        let terms = Arg {
+            label: None,
+            start,
+            end,
+            value: expr(E::List(terms.collect())),
+        };
+        let id = self.fixed_hook(contract, "rules", 2)?;
+        if !scope_hook(contract.block, self.cx.functions[id - 1].1) {
+            let text = "rules must return the block type";
+            return Err(err("KS_SIGNATURE", self.at, text));
+        }
+        let state = Some((contract.state.as_str(), contract.alias));
+        self.bind_call(contract.owner, id, &[terms], state)?;
+        Ok(())
     }
 
     /// The fields of the interfaces a model names with `with [..]` are
@@ -762,8 +809,20 @@ impl Compiler<'_, '_> {
             .cx
             .lookup(owner, FIELD_TYPE)
             .map(|id| self.cx.declarations[id]);
+        let asks = |name: &str| declared.is_some_and(|d| d.optional.iter().any(|n| n == name));
+        if asks(REFERENCES)
+            && let Some(references) = self.references(owner, &resolved)
+        {
+            fields.push((REFERENCES.into(), expr(references)));
+        }
+        if asks(FILLED)
+            && let Some(record) = record.and_then(|name| self.cx.lookup(self.module, name))
+            && self.cx.filled(record).contains(&child.name)
+        {
+            fields.push((FILLED.into(), expr(E::Bool(true))));
+        }
         // `hidden` belongs to the language. A library sees it only if it asks.
-        if covered && declared.is_some_and(|d| d.optional.iter().any(|n| n == "hidden")) {
+        if covered && asks("hidden") {
             fields.push(("hidden".into(), expr(E::Bool(true))));
         }
         // `= null` is a default too, which `default` alone cannot say.
@@ -778,10 +837,7 @@ impl Compiler<'_, '_> {
             return Err(err("KS_ARGUMENT", at, "Only a relation takes this option"));
         }
         // Value rules as data, for a library that can enforce them in storage.
-        if let (Some(id), true) = (
-            rule_id(&resolved).filter(|_| union.is_none()),
-            declared.is_some_and(|d| d.optional.iter().any(|n| n == "rule")),
-        ) {
+        if let (Some(id), true) = (rule_id(&resolved).filter(|_| union.is_none()), asks("rule")) {
             let r = &self.cx.program.rules[id];
             let int = |n: Option<i64>| expr(n.map_or(E::Null, E::Int));
             // [min, max, oneOf, fold, pattern, ...values]
@@ -804,7 +860,7 @@ impl Compiler<'_, '_> {
         for flag in child.modifiers.iter().filter(|m| !m.option()) {
             let at = (flag.start, flag.end);
             let known = flag.name != "hidden"
-                && flag.name != HAS_DEFAULT
+                && !matches!(flag.name.as_str(), HAS_DEFAULT | REFERENCES | FILLED)
                 && declared.is_some_and(|d| {
                     d.optional.contains(&flag.name)
                         && d.members
@@ -969,6 +1025,7 @@ impl Compiler<'_, '_> {
             dropped: Default::default(),
             updating: None,
             returned: (usize::MAX, updates::Back::Other),
+            kept: None,
         };
         child.declare("self", c.state.clone(), false)?;
         let mut checked = vec![];

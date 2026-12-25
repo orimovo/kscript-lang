@@ -81,9 +81,9 @@ def unpack(data, stage, production):
 
 
 def verify_profile(stage, production):
-    def run(command, argument, environment="prod"):
+    def run(command, *arguments, environment="prod"):
         return subprocess.check_output(
-            [stage / command, argument], cwd=stage, timeout=15,
+            [stage / command, *arguments], cwd=stage, timeout=15,
             env=dict(os.environ, KSCRIPT_ENV=environment),
         )
 
@@ -104,7 +104,7 @@ def verify_profile(stage, production):
         run(CLI, "--verify-libraries")
         sample = stage / "smoke.kscript"
         sample.write_text("echo 21+21", encoding="ascii")
-        result = json.loads(run(FORMATTER, sample.name, "dev"))
+        result = json.loads(run(FORMATTER, "--stdout", sample.name, "--json", environment="dev"))
         sample.unlink()
         if result != {"schemaVersion": 1, "result": {"formatted": "echo 21 + 21"}}:
             raise ValueError("Unexpected KScript formatter result")

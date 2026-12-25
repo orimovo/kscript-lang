@@ -1,7 +1,8 @@
-//! One record for a `Self` or `Self.Partial` parameter: `Note->add({..})` or
-//! `Note->add(note)`. The parameter takes named fields or one argument in its
-//! own place, never both, and where the argument stands decides. The library
-//! gets a plain map either way, checked against a copy of the model's rule.
+//! One record for a `Self`, `Self.New` or `Self.Partial` parameter:
+//! `Note->add({..})` or `Note->add(note)`. The parameter takes named fields or
+//! one argument in its own place, never both, and where the argument stands
+//! decides. The library gets a plain map either way, checked against a copy of
+//! the model's rule.
 use super::*;
 
 /// What a copy of a model's rule checks.
@@ -12,12 +13,30 @@ pub(super) enum View {
     Value,
     /// Fields written at the call, which the compiler has seen: every one.
     Written,
+    /// A `Value` for `Self.New`, without the fields the library fills in.
+    Fresh,
+    /// The same for fields written at the call.
+    New,
     /// Some of the fields, each as the plain value a query compares.
     Some,
     /// The same with a relation among them, which the library answers for.
     Named,
     /// A generic record that holds this model's, which may lack relations.
     Returned(usize),
+}
+
+/// The enum in which a library names the types it fills in.
+const FILLED: &str = "Filled";
+
+impl View {
+    /// What a parameter of the type `ty` takes, written at the call.
+    pub(super) fn of(ty: &str) -> Self {
+        match ty.trim_end_matches('?') {
+            queries::PARTIAL => Self::Some,
+            queries::NEW => Self::New,
+            _ => Self::Written,
+        }
+    }
 }
 
 /// A written field of a record.
@@ -54,6 +73,11 @@ pub(super) fn relation_error(at: Span) -> Value {
     )
 }
 
+fn filled_error(name: &str, at: Span) -> Value {
+    let text = format!("The library fills in {name}. Leave it out");
+    err("KS_ARGUMENT", at, &text)
+}
+
 pub(super) fn unknown_label(at: Span) -> Value {
     err("KS_LABEL", at, "Unknown field of this model")
 }
@@ -75,17 +99,33 @@ impl Context<'_> {
         if let Some(&(.., copy)) = self.views.iter().find(made) {
             return copy;
         }
-        let relations = match view {
+        let mut without = match view {
             View::Named => vec![],
             _ => self.relations(record),
         };
         let mut rule = self.program.rules[record].clone();
-        let mut changed = !relations.is_empty();
-        for name in &relations {
+        if matches!(view, View::Fresh | View::New) {
+            // The database has not made these yet, so no rule reads them.
+            let filled = self.filled(record);
+            let mut checks = vec![];
+            for terms in rule.checks.split_inclusive(|term| term == ";") {
+                let reads = |term: &String| {
+                    let name = term.strip_prefix(['.', '*']);
+                    name.is_some_and(|name| filled.iter().any(|field| field == name))
+                };
+                if !terms.iter().any(reads) {
+                    checks.extend_from_slice(terms);
+                }
+            }
+            rule.checks = checks;
+            without.extend(filled);
+        }
+        let mut changed = !without.is_empty();
+        for name in &without {
             rule.fields.remove(name);
             rule.optional.remove(name);
         }
-        if view != View::Value {
+        if !matches!(view, View::Value | View::Fresh) {
             changed |= !rule.numbers.is_empty() || !rule.optional.is_empty();
             rule.numbers.clear();
             rule.text.clear();
@@ -107,6 +147,43 @@ impl Context<'_> {
         }
         self.views.push((record, view, copy));
         copy
+    }
+
+    /// The fields of the model `record` that its library fills in: those with
+    /// a type its `Filled` enum names, such as an ID the database numbers.
+    pub(super) fn filled(&self, record: usize) -> Vec<String> {
+        let decl = self.declarations[record];
+        let module = &self.modules[self.owner_of(record)];
+        let Some(library) = exposure::library(module, &decl.name) else {
+            return vec![];
+        };
+        let Some(types) = self.lookup(library, FILLED) else {
+            return vec![];
+        };
+        let names = &self.program.rules[types].variants;
+        let key = exposure::key_field(module, decl).filter(|_| names.iter().any(|n| n == "Id"));
+        let filled = |(name, kind): &(&String, &String)| {
+            let id = rule_id(kind.trim_end_matches('?'));
+            key == Some(name)
+                || id
+                    .and_then(|id| Some((id, self.declarations.get(id)?)))
+                    .is_some_and(|(id, d)| names.contains(&d.name) && self.owner_of(id) == library)
+        };
+        let fields = self.program.rules[record].fields.iter().filter(filled);
+        fields.map(|(name, _)| name.clone()).collect()
+    }
+
+    /// `Self.New` needs the library to say which types it fills in.
+    pub(super) fn names_filled(&self, owner: usize, at: Span) -> Result<()> {
+        let types = self.lookup(owner, FILLED);
+        let names = types.map(|id| &self.program.rules[id].variants);
+        if names.is_some_and(|names| {
+            !names.is_empty() && names.iter().all(|name| self.lookup(owner, name).is_some())
+        }) {
+            return Ok(());
+        }
+        let text = "Self.New needs the library's own types it fills in, as in enum Filled { Id }";
+        Err(err("KS_TYPE", at, text))
     }
 
     /// Whether data of this kind can hold a struct with private fields, which
@@ -160,11 +237,15 @@ impl Compiler<'_, '_> {
     pub(super) fn written_fields(
         &mut self,
         record: usize,
-        partial: bool,
+        mut view: View,
         fields: &[Written],
         whole: Span,
     ) -> Result<View> {
-        let mut view = if partial { View::Some } else { View::Written };
+        let partial = view == View::Some;
+        let filled = match view {
+            View::New => self.cx.filled(record),
+            _ => vec![],
+        };
         if fields.len() > 10000 {
             return Err(err("KS_LIMIT", self.at, "Too many keys"));
         }
@@ -182,12 +263,18 @@ impl Compiler<'_, '_> {
                 }
                 view = View::Named;
             }
+            if filled.contains(name) {
+                return Err(filled_error(name, at));
+            }
             let key = self.key(name);
             self.emit(Op::String(key));
             self.field_value(value, &if partial { plain(&kind) } else { kind })?;
         }
         if !partial {
             for (name, from, default) in self.left_out(record, &written, true) {
+                if filled.contains(name) {
+                    continue;
+                }
                 let key = self.key(name);
                 self.emit(Op::String(key));
                 let kind = self.cx.program.rules[record].fields[name].clone();
@@ -195,7 +282,7 @@ impl Compiler<'_, '_> {
                 written.insert(name);
             }
             // A field without a default is written even when it may be null.
-            let view = self.cx.view(record, View::Written);
+            let view = self.cx.view(record, view);
             let mut needed = self.cx.program.rules[view].fields.keys();
             if let Some(missing) = needed.find(|name| !written.contains(name)) {
                 let text = format!("Missing required field {missing}");
@@ -301,8 +388,8 @@ impl Compiler<'_, '_> {
         Ok(())
     }
 
-    /// One argument that is the whole record of a `Self` or `Self.Partial`
-    /// parameter.
+    /// One argument that is the whole record of a `Self`, `Self.New` or
+    /// `Self.Partial` parameter.
     pub(super) fn whole_record(
         &mut self,
         record: usize,
@@ -310,21 +397,24 @@ impl Compiler<'_, '_> {
         value: &Expr,
         place: Place,
     ) -> Result<Option<Late>> {
-        let partial = parameter.ty.starts_with(queries::PARTIAL);
+        let form = View::of(&parameter.ty);
         let optional = parameter.optional || parameter.ty.ends_with('?');
         if let E::Map(items, keys) = &value.kind
             && items.len() == keys.len()
         {
-            return self.record_literal(record, partial, optional, value, place);
+            return self.record_literal(record, form, optional, value, place);
         }
-        if partial {
+        if form == View::Some {
             return self.partial_value(record, optional, value, place);
         }
         // A literal in a branch is written here too, so it names every field.
         // Its values are checked with the record it gives.
-        let written = self.cx.view(record, View::Written);
+        let written = self.cx.view(record, form);
         self.literal(value, &format!("#{written}"), false)?;
-        let view = self.cx.view(record, View::Value);
+        let whole = form == View::Written;
+        let view = self
+            .cx
+            .view(record, if whole { View::Value } else { View::Fresh });
         let expected = format!("#{view}");
         let actual = self.expr_for(value, &expected)?;
         let base = self.cx.underlying(&actual);
@@ -348,7 +438,7 @@ impl Compiler<'_, '_> {
     fn record_literal(
         &mut self,
         record: usize,
-        partial: bool,
+        form: View,
         optional: bool,
         value: &Expr,
         place: Place,
@@ -357,7 +447,7 @@ impl Compiler<'_, '_> {
             return Ok(None);
         };
         let at = span(value);
-        if partial && items.is_empty() {
+        if form == View::Some && items.is_empty() {
             if !optional {
                 return Err(err("KS_MISSING", at, "Name at least one field"));
             }
@@ -366,13 +456,15 @@ impl Compiler<'_, '_> {
         }
         // The fields are named in source, so a key the model lacks, a missing
         // one or a relation is refused as in any typed literal.
-        let view = self.cx.view(
-            record,
-            match partial {
-                true => View::Some,
-                false => View::Written,
-            },
-        );
+        let filled = match form {
+            View::New => self.cx.filled(record),
+            _ => vec![],
+        };
+        let mut names = items.iter().zip(keys);
+        if let Some(((name, _), &at)) = names.find(|((name, _), _)| filled.contains(name)) {
+            return Err(filled_error(name, at));
+        }
+        let view = self.cx.view(record, form);
         self.literal(value, &format!("#{view}"), true)?;
         for ((name, _), &at) in items.iter().zip(keys) {
             if let Some((module, _)) = self.cx.private_field(record, name)
@@ -386,7 +478,7 @@ impl Compiler<'_, '_> {
             .zip(keys)
             .map(|((name, value), &at)| (name, at, value))
             .collect();
-        let view = self.written_fields(record, partial, &fields, at)?;
+        let view = self.written_fields(record, form, &fields, at)?;
         self.checked_fields(record, view, place, at)
     }
 

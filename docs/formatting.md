@@ -1,32 +1,58 @@
 # Format and lint your code
 
-`kscript fmt` prints a file in the standard KScript style. `kscript check` reports errors and also warns about naming and deprecated calls.
+`kscript fmt` puts your files in the standard KScript style. `kscript check` lists every mistake and also warns about naming and deprecated calls.
 
-## Format a file
+## Format your files
 
 ```sh
-kscript fmt main.kscript --env dev
+kscript fmt                       # the whole project
+kscript fmt main.kscript src      # these files and folders
+kscript fmt --stdout main.kscript # print one file, change nothing
 ```
 
-The command prints the result and leaves your file alone. It needs `--env dev`, `local` or `ci`, because the default is production.
+A file is only written when its text changes, in one step and with its permissions kept. A file with a syntax mistake is named and left as it is, and the others are still formatted.
 
 In VS Code use **Format Document**, or **Format Project** for the whole workspace. Review and save the changes.
-
-## Write the result back
-
-Piped output is JSON, so take the text out with `jq`. The file is only replaced if formatting works.
-
-```sh
-kscript fmt main.kscript --env dev --json | jq -ej .result.formatted > main.tmp && mv main.tmp main.kscript
-```
 
 ## Check formatting in CI
 
 ```sh
-kscript fmt main.kscript --env ci --json | jq -ej .result.formatted | diff - main.kscript
+kscript fmt --check
 ```
 
-`diff` fails when the file is not formatted.
+```text
+src/price.kscript
+src/tax.kscript
+2 of 41 files are not formatted. Run kscript fmt.
+```
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Every file is tidy, or was made tidy |
+| 1 | `--check` found an untidy file |
+| 2 | The words of the command are wrong, or the one file it names cannot be read |
+| 3 | A file could not be read, formatted or written |
+
+With `--json` the result holds `checked` and a list: `changed`, or `unformatted` with `--check`. With `--stdout` it is `formatted`.
+
+## Which files it takes
+
+`kscript fmt` formats the files of every project below the folder you name. It never touches a library that you installed.
+
+| `kscript.json` says | Then `kscript fmt` |
+| --- | --- |
+| `"acme/pricing": {"path": "libs/pricing"}` | Formats it. The folder is yours |
+| `"kscript/csv": {"path": "libraries/kscript-csv", "pin": {...}}` | Leaves it alone. `kscript lib add` installed it, and the pin holds every byte |
+
+| Taken | Left alone |
+| --- | --- |
+| Without a path, the project of the nearest `kscript.json` above you | Links, and what they lead to. One that you name is refused |
+| Every `.kscript` file in a folder, also in a project inside it | Folders that start with a dot, `target` and `node_modules` |
+| A `.kscript` file you name | Installed libraries. One that you name is refused, and `--stdout` still prints its files |
+
+A `kscript.json` that cannot be read stops the command (`KS_MANIFEST`), because it says which libraries are installed.
+
+A walk stops at 10,000 files, at 4,096 names in one folder and at 64 folders deep. A file that changes while it is formatted is left alone and reported. `kscript fmt` works in dev, local and CI, and refuses only `--env prod`.
 
 ## What the formatter does
 
@@ -35,22 +61,78 @@ kscript fmt main.kscript --env ci --json | jq -ej .result.formatted | diff - mai
 | Indents with four spaces and fixes spacing | Comments |
 | Puts each statement on its own line and drops `;` | Literals as you wrote them |
 | Rewrites `&&`, `\|\|` and `!` to `and`, `or`, `not` | Indentation inside view markup |
-| Uses `\n` line endings | Line breaks inside brackets, before `->` and around operators |
+| Uses `\n` line endings, or `\r\n` when the whole file does | Line breaks inside brackets, before `->` and around operators |
 | Keeps one blank line where you had several | The line break at the end of the file |
+| Drops blank lines at the start and the end of a file and of a `{ }` block | One blank line between any two things |
 
 It never adds a line break to a long line. `=>` and the `{` of a body stay on the line they belong to.
 
-There are no style options. It formats one file at a time and does not load imports. A syntax error stops it, and files over 4 MiB are refused (`KS_LIMIT`).
+It never adds a blank line. There are no style options. It does not load imports, and files over 4 MiB are refused (`KS_LIMIT`).
 
-## Lint
-
-There is no separate lint command. Run:
+## Find mistakes
 
 ```sh
 kscript check main.kscript
 ```
 
-Errors fail the command. Warnings do not: they appear in `diagnostics` and the exit code is 0.
+```text
+lib/tax.kscript:1:34  KS_CALL  Unknown function rond
+main.kscript:3:18     KS_TYPE  Value does not satisfy the declared type
+main.kscript:7:6      KS_NAME  Unknown name totl. Did you mean total?
+3 mistakes in 2 files
+```
+
+Every command that compiles shows this list: `check`, `run`, `serve`, `build` and `test`. The editor shows the same one.
+
+| Rule | Example |
+| --- | --- |
+| What follows from a mistake is not listed | After `let total = totl`, `echo total + 1` is silent |
+| A name with a written type keeps it | After `let price: int = "a"`, `price` is an `int` |
+| A lock to review comes first and in full, and hides nothing | `kscript run main.kscript --locked` without a lock lists the mistakes too |
+| A file with syntax mistakes lists those first, and no others | Correct them to see the rest |
+| At most 50 for a file and 200 for a run | The last line counts the rest. With thousands of mistakes the search stops early, and there are more than it says |
+
+The small production command shows the same list as the developer command.
+
+With `--json` the list is `diagnostics`. Its first entry is the mistake that stopped the compiler, and `more` counts what was cut.
+
+## Correct mistakes
+
+```sh
+kscript check main.kscript --fix
+```
+
+```text
+Fixed  main.kscript:3:14  toUpperCase -> upper
+Fixed  main.kscript:4:12  ->size() -> .length
+main.kscript:7:6  KS_NAME  Unknown name totl. Did you mean total?
+1 mistake in 1 file
+```
+
+It writes what is certain, checks again, and lists what is left. The exit code is 0 when nothing is.
+
+| Written by `--fix` | Only suggested |
+| --- | --- |
+| Another word for the same thing: `len(x)`, `->size()`, `->toUpperCase()`, `->str()` | A name that looks alike: `totl` for `total`, `->tirm()` for `->trim()` |
+| Brackets after a property: `user.tags->length()` | A method that works differently: `->sort()` for `->sortBy(..)`, or takes other arguments: `->strip("/")` |
+| `int[]`, which is `list<int>` | The arms that a `match` leaves out, and anything with a comment inside its brackets |
+| `html.page(..)` where the import `web` offers `html`, as `web.html.page(..)` | The replacement of a deprecated function |
+
+| It changes | It never changes |
+| --- | --- |
+| Files of the project of the program, also in a folder that `kscript.json` names with `path` | An installed library, a link (one that you name is refused), a dot folder, `target`, `node_modules`, and files outside the project |
+
+With `--json`, a mistake with a known correction has `edits` and `certain`, with or without `--fix`. Offsets are bytes of the file. `fixed` lists what `--fix` wrote.
+
+```json
+{"code":"KS_METHOD","start":64,"end":75,"edits":[{"start":64,"end":75,"text":"upper"}],"certain":true}
+```
+
+`--fix` needs the developer command. The editor offers every edit as a quick fix.
+
+## Lint
+
+There is no separate lint command: `kscript check` warns too. Errors fail the command. Warnings do not: they appear in `diagnostics` and the exit code is 0.
 
 | Warning | Meaning |
 | --- | --- |
@@ -70,7 +152,7 @@ echo My_total
 
 The naming rules are under [naming and bindings](language.md#naming-and-bindings): lower camelCase for values and functions, PascalCase for types.
 
-Only the file you name is linted, not its imports. Rules cannot be configured or silenced.
+Only the file you name gets warnings, not its imports. Rules cannot be configured or silenced.
 
 ## Fail CI on warnings
 

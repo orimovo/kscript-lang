@@ -140,6 +140,7 @@ pub(crate) fn create(kind: &str, root: &Path, dry: bool) -> Result<Value> {
         _ => return Err(crate::usage()),
     }
     manifest["main"] = json!(entry);
+    files.extend(assistant(&manifest));
     let manifest = serde_json::to_string_pretty(&manifest).unwrap() + "\n";
     files.push(("kscript.json".into(), manifest.into()));
     write(root, files, entry)
@@ -191,6 +192,12 @@ pub(crate) fn library<'a>(
         files.push((format!("{destination}/{part}"), text.into()));
     }
     Ok(())
+}
+
+/// `.mcp.json` and its line in `AGENTS.md`, when the project selects kscript/mcp.
+pub(crate) fn assistant<'a>(manifest: &Value) -> Files<'a> {
+    let files = crate::agents::starter(manifest).into_iter();
+    files.map(|(name, text)| (name, text.into())).collect()
 }
 
 pub(crate) fn occupied() -> Value {

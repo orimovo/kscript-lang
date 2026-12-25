@@ -61,15 +61,15 @@ The [language example](../examples/language.kscript) exercises functions, recurs
 | --- | --- |
 | `run FILE [WORDS]` | Resolve and compile, then execute the in-memory instruction stream. The words go to the script's [`main`](language.md#script-arguments) |
 | `run FILE --gc-stats` | Report list and map lifetimes on success and checked runtime failures. [Collection guide](compiler.md#automatic-memory-reclamation) |
-| `check FILE` | Parse and check every reachable module without executing it. Dynamically resolved operations still require runtime checks. |
+| `check FILE` | Parse and check every reachable module without executing it, and [list every mistake](formatting.md#find-mistakes). Dynamically resolved operations still require runtime checks. |
 | `build FILE --out PATH` | Generate direct Rust functions, then invoke rustc on this host. Choose a fresh output path. |
 | `bytecode FILE` | Show the instructions, source ranges, call layouts and string pool. Treat this output as source code for privacy. |
 | `emit-rust FILE` | Inspect generated Rust without invoking the toolchain |
 | `describe FILE`, `explain FILE`, `tree FILE` | Inspect symbols or the module graph. `describe` without a file returns the catalogue. |
 | `complete FILE OFFSET` | Suggest fields, methods, exports and arguments. Simple receivers follow parameters, prior locals, branches and shadowing. General expression inference remains open. |
-| `fmt FILE --env ci` | Dispatch the separately installed `kscript-fmt` executable. Also available in dev and local environments. |
+| `fmt [--check] [PATH]` | [Format files in place](formatting.md) with the separately installed `kscript-fmt` executable. Not in prod. |
 | `css [PATH] --out DIR --var name=value` | Dispatch the separately installed `kscript-css` executable to compile [`.ks.css` and `.ks.scss`](language.md#stylesheets-kscript-css). Not in prod. |
-| `mcp --env dev` | Serve the offline catalogue with the optional [MCP library](llm.md#use-the-offline-catalogue). |
+| `mcp --env dev` | Serve the docs, checks and runs to assistants with the optional [MCP library](mcp.md). |
 | `make app DIR`, `lib get --omit=local` | Generate an app with labelled tools or select libraries for this directory. See [package profiles](packages.md#choose-libraries-by-label). |
 | `make route Status`, `make env Staging` | Generate a [standalone route or a deployment target](scaffolding.md#generate-routes-and-environments). |
 | `deploy --list`, `deploy --env staging --plan`, `deploy --lock` | Inspect [registered environments](packages.md#environment-and-deployment-commands), preview one target or lock the command inputs. |
