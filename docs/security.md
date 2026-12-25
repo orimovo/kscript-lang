@@ -383,15 +383,16 @@ Each entry with delegated operations can also measure UTF-8 length through `host
 | --- | --- | --- |
 | `hostClock()` | Unix time in milliseconds as an `int`, UTC. It reads the system clock, which can jump | Every package |
 | `hostRandom(count)` | 1 to 65,536 bytes from the system's secure source, as twice as many hex digits | Every package |
-| `hostSetClock(at)` | Holds what `hostClock` gives, until the case ends. `null` lets it go | `kscript/clock`, inside `kscript test`. Elsewhere `KS_TEST_ONLY` |
+| `hostSetClock(at)` | Holds what `hostClock` gives, until the case ends. `null` lets it go | Inside `kscript test` only, else `KS_TEST_ONLY`. Any package, through `clock.freeze` or a bundled folder named `kscript/clock` |
 | `hostEnv("NAME")` | `string?`, `null` when the variable is unset | A package that the application allows the name |
 
 The files of the application call no host operation. They import `kscript/clock` and `kscript/random`.
 
 | Rule | Detail |
 | --- | --- |
-| Random source | `/dev/urandom` on Linux and macOS, `ProcessPrng` through the `getrandom` crate on Windows. There is no other: a failure stops the program with `KS_ENTROPY`. A `--native` build on Windows has no crates, so it always stops |
-| What a package gains | It knows when it runs, can measure how long a call takes and can differ from run to run. It can tell none of this to anyone: sending, writing and starting need their rights as before |
+| Random source | `/dev/urandom` on Linux and macOS, `ProcessPrng` through the `getrandom` crate on Windows. There is no other: a failure stops the program with `KS_ENTROPY`. A program from `build` carries the crate. A `--native` build on Windows has no crates, so `hostRandom` always stops it |
+| Random cost | A step for each byte asked, so the step budget ends a loop that only draws bytes |
+| What a package gains | It knows when it runs, can measure how long a call takes and can differ from run to run. What it returns, throws or echoes reaches its caller and the program's output, as before. Sending, writing and starting need their rights |
 | ⚠️ Review | Running a package once no longer shows all it does: it can wait for a date. Read the source |
 | ⚠️ Timing | A package can time a function that the application gives it |
 | Nothing else | Files, the environment, the network, processes, services and questions stay as they were. A package without an entry gets `KS_CALL` for them |

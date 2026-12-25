@@ -1711,6 +1711,18 @@ fn clock() -> Result<Val, &'static str> {
 
 /// Bytes from the system's secure source as hexadecimal digits. There is no
 /// other source: without it the program stops.
+/// The steps that `hostRandom` costs beyond its own: one for each byte asked.
+/// A count that it refuses draws nothing.
+pub(crate) fn random_steps(stack: &[Val]) -> usize {
+    match stack.last() {
+        Some(&Val::Int(count)) => usize::try_from(count)
+            .ok()
+            .filter(|count| *count <= MAX_RANDOM_BYTES)
+            .unwrap_or(0),
+        _ => 0,
+    }
+}
+
 fn random(count: i64) -> Result<Val, &'static str> {
     let count = usize::try_from(count)
         .ok()

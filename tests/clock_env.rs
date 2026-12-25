@@ -341,7 +341,57 @@ echo config.bytes(16)
     // The files of the application have no primitive. They go through a package.
     for call in ["hostClock()", "hostRandom(16)"] {
         project.write("main.kscript", &format!("echo {call}"));
-        assert_eq!(project.code(&["check", "main.kscript"]), "KS_CALL", "{call}");
+        assert_eq!(
+            project.code(&["check", "main.kscript"]),
+            "KS_CALL",
+            "{call}"
+        );
+    }
+}
+
+#[test]
+fn random_bytes_cost_a_step_each() {
+    let project = Project::new("cost", json!(["clock"]));
+    project.library(FREE);
+    project.write(
+        "kscript.json",
+        r#"{"schemaVersion":1,"dependencies":{"acme/config":{"path":"config"}}}"#,
+    );
+    // 100 calls fit in the 50 million steps of a run, and 1,000 do not. One
+    // step for each call would let both of them pass.
+    for (calls, ok) in [(100, true), (1_000, false)] {
+        project.write(
+            "main.kscript",
+            &format!(
+                "import \"acme/config\" as config
+var left = {calls}
+while left > 0 {{
+  let drawn = config.bytes(65536)
+  left = left - 1
+}}
+"
+            ),
+        );
+        let _ = fs::remove_file(project.0.join("kscript.lock"));
+        project.ok(&["lock", "main.kscript"]);
+        let app = project
+            .0
+            .join(format!("app{}", std::env::consts::EXE_SUFFIX));
+        let app = app.to_str().unwrap();
+        let _ = fs::remove_file(app);
+        project.ok(&["build", "main.kscript", "--out", app]);
+        for vm in [true, false] {
+            let output = if vm {
+                project.cli(&["run", "main.kscript"]).output().unwrap()
+            } else {
+                project.command(app).output().unwrap()
+            };
+            if ok {
+                assert!(output.status.success(), "{output:?}");
+            } else {
+                assert_eq!(failure(&output), "KS_STEP_LIMIT");
+            }
+        }
     }
 }
 
@@ -370,7 +420,11 @@ fn a_package_without_an_entry_gets_nothing_else() {
         project.write("kscript.json", plain);
         assert_eq!(project.code(&["lock", "main.kscript"]), "KS_CALL", "{call}");
         project.grant(json!(["clock"]));
-        assert_eq!(project.code(&["lock", "main.kscript"]), "KS_GRANT", "{call}");
+        assert_eq!(
+            project.code(&["lock", "main.kscript"]),
+            "KS_GRANT",
+            "{call}"
+        );
     }
 }
 
