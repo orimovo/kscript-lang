@@ -10,9 +10,13 @@ pub fn interactive(args: &[String]) -> bool {
 
 pub fn clean(s: &str) -> String {
     s.chars()
-        .map(|c| match c.is_control() || crate::runtime::turns(c) {
-            true => '�',
-            false => c,
+        // U+2028 and U+2029 break a line without being control characters.
+        .map(|c| {
+            match c.is_control() || crate::runtime::turns(c) || matches!(c, '\u{2028}' | '\u{2029}')
+            {
+                true => '�',
+                false => c,
+            }
         })
         .collect()
 }
