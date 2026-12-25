@@ -20,6 +20,7 @@ Since `0ebb4e21` main had grown by 302,432 bytes: regular expressions 32,107, er
 | --- | ---: | ---: |
 | `echo 1`, `loop`, `blocks`, `imported`, `interpolate`, `types`, native | 626,032 to 905,872 | The same, byte for byte in size |
 | Two programs that call methods, native | 1,060,752 and 1,028,624 | 1,037,712 and 1,006,256 |
+| Two more in the review, native: `trim`, and JSON with a sort | 985,200 and 1,099,760 | 963,024 and 1,078,608 |
 
 ## Checks
 
@@ -63,3 +64,39 @@ Best of seven on a busy Mac, in ms, production command before and after:
 | `kscript complete` | about −100,000 | It is a feature of the production command, and stays |
 
 A merge with `feat/http-gaps` and `feat/accounts-2` meets one line in `compiler/scoped/inject.rs`, and `feat/http-gaps` one in `main.rs`: keep `maps::sort`.
+
+## Review
+
+By somebody else, at `b02a01bd` against `b557b645`. No code of the command changed in it.
+
+| Check | Result |
+| --- | --- |
+| Own local musl builds | 2,875,520 to 2,814,016: 61,504 less, as above |
+| Full run 51733124913, the Linux job | 2,813,936 bytes |
+| Developer command: 25,311 programs, 16,874 of them damaged, 206,644 calls | Same status, output and errors |
+| Production command: every fourth of them, 51,636 calls | Same |
+| 67 libraries of kscript-libraries: `check`, `describe`, `test`, `lock` and others, with the files they leave | Same |
+| 24 native programs on this Mac | Same output. None is larger |
+| 74 odd projects and locks: names rising, falling, mixed and equal, 350,000 of them, cut, empty and deep text, 900 packages | Same output and files. At most 19% more instructions |
+| 54 odd programs: the same orders, 20,000 calls or links, 9,000 mistakes | Same output. At most 21% more instructions, for files that hold only method calls |
+| Merged with `feat/live-state`, `feat/script-files`, `feat/starters`, each alone | `cargo check` passes |
+
+| Run on one machine, `package-growth` of 51733124913 | Before | After |
+| --- | ---: | ---: |
+| Start, starter and issues, ns | 924,940 and 951,958 | 745,420 and 726,164 |
+| Requests: health, page, html, template, json, ns | 205,299, 439,837, 339,959, 1,013,297, 275,565 | 191,503, 368,016, 328,816, 852,419, 260,638 |
+
+These say that nothing got slower, not that the change made it faster.
+
+Fifteen parts were taken out one at a time. Eight failed a test at once. Four did not, and have one now:
+
+| Taken out | New test |
+| --- | --- |
+| The table that refuses an unknown method on a value of `any` | `a_method_of_no_table_is_refused_by_type_name_and_count` |
+| The limit of 10,000 items in the shared loop | `a_list_of_new_values_stops_at_the_limit` |
+| The sort before equal folders of libraries are joined | `libraries_that_share_a_folder_load_it_once` |
+| The order of the files in a folder, from the eleventh on. Migrations use it | `more_than_ten_files_of_a_folder_keep_the_order_of_their_names` |
+
+Three have no test: the order of constants and of functions in the debugger, and of `handleX` hooks. A fourth, the sort of the private names of one type, cannot be seen: a type cannot name one twice.
+
+Slow before and after this change, so not repaired here: 12,000 badly named functions in one file take 2.6 s to check, and 9,000 calls of unknown functions 2.1 s.
