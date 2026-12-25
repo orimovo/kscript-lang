@@ -63,13 +63,14 @@ fn developers_can_check_test_build_and_run_every_starter_offline() {
         (
             "api",
             served,
-            3,
+            1,
             "libraries/kscript-router/src/index.kscript",
         ),
+        // One case for the API and one for the page.
         (
             "fullstack",
             served,
-            4,
+            2,
             "libraries/kscript-html/src/index.kscript",
         ),
     ] {
@@ -79,19 +80,29 @@ fn developers_can_check_test_build_and_run_every_starter_offline() {
         if kind != "app" {
             create.arg(format!("--{kind}"));
         }
+        // The database of a new project needs a newer catalogue.
+        // `tests/new_projects.py` of kscript-libraries tries it.
+        let serves = matches!(kind, "api" | "fullstack");
+        if serves {
+            create.args(["--database", "none"]);
+        }
         assert_eq!(invoke(&mut create, None)["entry"], entry);
         let readme = fs::read_to_string(root.join("README.md")).unwrap();
-        assert!(readme.contains("kscript test") && readme.contains("--locked"));
-        if matches!(kind, "api" | "fullstack") {
+        assert!(readme.contains("kscript test") && !readme.contains("{{"));
+        if serves {
             // The entry lists route files; each holds one `routes` block.
             let app = fs::read_to_string(root.join(entry)).unwrap();
             assert!(app.contains("bootstrap {"));
-            for file in ["routes/site.kscript", "routes/api.kscript"] {
-                assert!(app.contains(file), "{file}");
-                let routes = fs::read_to_string(root.join(file)).unwrap();
-                assert!(routes.contains("routes {"), "{file}");
+            assert_eq!(app.contains("routes/web.kscript"), kind == "fullstack");
+            for lock in ["kscript.lock", "kscript.dev.lock"] {
+                assert!(root.join(lock).is_file(), "{lock}");
             }
             assert_eq!(app.contains("routes/web.kscript"), kind == "fullstack");
+            let config: Value =
+                serde_json::from_slice(&fs::read(root.join("kscript.json")).unwrap()).unwrap();
+            assert_eq!(config["main"], entry);
+        }
+        if kind != "web" {
             let config: Value =
                 serde_json::from_slice(&fs::read(root.join("kscript.json")).unwrap()).unwrap();
             assert_eq!(config["main"], entry);
@@ -245,61 +256,51 @@ fn exercise_server(root: &Path, kind: &str, cmd: &mut Command, vm: bool) {
         request("GET /unknown", 404);
         return;
     }
-    request("HEAD /health", 200);
-    request("GET /unknown", 404);
-    request("POST /health", 405);
-    request("GET /health%GG", 400);
     if kind == "web" {
+        request("HEAD /health", 200);
+        request("GET /unknown", 404);
+        request("POST /health", 405);
+        request("GET /health%GG", 400);
         let (headers, body) = request("GET /", 200);
         assert!(headers.contains("Content-Type: text/html"));
         assert!(body.contains("Hello, KScript!"));
+        return;
+    }
+    let (headers, body) = request("GET /api/health", 200);
+    assert!(headers.contains("Content-Type: text/plain"));
+    assert_eq!(body, "ok");
+    request("HEAD /api/health", 200);
+    request("POST /api/health", 405);
+    request("GET /api/health%GG", 400);
+    request("GET /unknown", 404);
+    assert_eq!(request("GET /api/hello/Joan", 200).1, "Hello Joan");
+    if kind == "fullstack" {
+        let (headers, body) = request("GET /?name=%3Cb%3E", 200);
+        assert!(headers.contains("Content-Type: text/html"));
+        assert!(body.contains("<h1>Hello &lt;b&gt;</h1>"));
     } else {
-        let (headers, body) = request("GET /health", 200);
-        assert!(headers.contains("Content-Type: application/json"));
-        assert_eq!(body, r#"{"ok":true}"#);
-        let (headers, body) = request("GET /ping", 200);
-        assert!(headers.contains("Content-Type: text/plain"));
-        assert_eq!(body, "pong");
-        request("HEAD /ping", 200);
-        request("POST /ping", 405);
-        let (headers, body) = request("GET /api/invoices/1?seats=4", 200);
-        assert!(headers.contains("Content-Type: application/json"));
-        assert_eq!(
-            serde_json::from_str::<Value>(&body).unwrap(),
-            json!({"id":1,"seats":4,"total":"GBP50.00"})
-        );
-        request("GET /api/invoices/2", 404);
-        let (_, upper) = request("GET /api/invoices/1?seats=1000", 200);
-        assert_eq!(
-            serde_json::from_str::<Value>(&upper).unwrap()["total"],
-            "GBP12500.00"
-        );
-        request("GET /api/invoices/1?seats=0", 422);
-        request("GET /api/invoices/1?seats=1&seats=2", 422);
-        if kind == "fullstack" {
-            let (headers, body) = request("GET /?seats=4", 200);
-            assert!(headers.contains("Content-Type: text/html"));
-            assert!(body.contains("GBP50.00") && body.contains("View JSON"));
-            request("GET /?seats=1001", 422);
-        } else {
-            request("GET /", 404);
-        }
+        request("GET /", 404);
     }
 }
 
 #[test]
 fn invalid_catalogue_paths_fail_before_creating_a_project() {
+    support::needs_released_catalogue!();
     let temp = Directory::new("catalogue");
     let root = temp.0.join("unsafe");
     let catalogue = temp.0.join("catalogue.json");
-    let package = json!({"name":"kscript/http","kind":"library","exports":{".":"src/index.kscript"},"parts":["src/../../../outside.kscript"]});
-    let data = json!({"schemaVersion":1,"files":{"kscript-http/kscript.json":package.to_string(),"kscript-http/src/index.kscript":"echo 1"}});
+    let (_, mut data) = support::catalogue().unwrap();
+    let file = &mut data["files"]["kscript-routes/kscript.json"];
+    let mut package: Value = serde_json::from_str(file.as_str().unwrap()).unwrap();
+    package["parts"] = json!(["src/../../../outside.kscript"]);
+    *file = json!(package.to_string());
     fs::write(&catalogue, data.to_string()).unwrap();
     let mut cmd = Command::new(CLI);
     cmd.env("KSCRIPT_CATALOG", &catalogue)
-        .args(["make", "app", "--api"])
+        .args(["make", "app", "--api", "--database", "none"])
         .arg(&root);
-    invoke(&mut cmd, Some("KS_MANIFEST"));
+    // The package counts as one that this release does not have.
+    invoke(&mut cmd, Some("KS_PACKAGE_VERSION"));
     assert!(!root.exists());
     assert!(!temp.0.join("outside.kscript").exists());
 }
@@ -314,13 +315,18 @@ fn invalid_source_keeps_target_available_for_retry() {
     let invalid = temp.0.join("broken.json");
     fs::write(&invalid, data.to_string()).unwrap();
     let mut cmd = Command::new(CLI);
-    cmd.args(["make", "app", "--api"])
+    cmd.args(["make", "app", "--api", "--database", "none"])
         .arg(&root)
         .env("KSCRIPT_CATALOG", &invalid);
     assert!(!cmd.output().unwrap().status.success());
     assert!(!root.exists());
     let mut retry = Command::new(CLI);
-    invoke(retry.args(["make", "app", "--api"]).arg(&root), None);
+    invoke(
+        retry
+            .args(["make", "app", "--api", "--database", "none"])
+            .arg(&root),
+        None,
+    );
 }
 
 #[cfg(feature = "ide")]
@@ -330,7 +336,9 @@ fn generated_blocks_serve_and_register_without_implicit_permissions() {
     let temp = Directory::new("blocks");
     let root = temp.0.join("api");
     invoke(
-        Command::new(CLI).args(["make", "app", "--api"]).arg(&root),
+        Command::new(CLI)
+            .args(["make", "app", "--api", "--database", "none"])
+            .arg(&root),
         None,
     );
     let run = |args: &[&str], error| invoke(Command::new(CLI).current_dir(&root).args(args), error);
@@ -367,7 +375,9 @@ fn named_environment_preserves_the_docker_plan_and_requires_a_grant() {
     for named in [false, true] {
         let root = temp.0.join(if named { "named" } else { "docker" });
         invoke(
-            Command::new(CLI).args(["make", "app", "--api"]).arg(&root),
+            Command::new(CLI)
+                .args(["make", "app", "--api", "--database", "none"])
+                .arg(&root),
             None,
         );
         let run =
@@ -412,7 +422,9 @@ fn a_locked_default_site_serves_the_api_on_loopback() {
     let temp = Directory::new("default-site");
     let root = temp.0.join("api");
     invoke(
-        Command::new(CLI).args(["make", "app", "--api"]).arg(&root),
+        Command::new(CLI)
+            .args(["make", "app", "--api", "--database", "none"])
+            .arg(&root),
         None,
     );
     let run = |args: &[&str]| invoke(Command::new(CLI).current_dir(&root).args(args), None);
@@ -451,8 +463,12 @@ fn managed_steps_validate_before_effects_and_clean_up() {
 test -z "${UNRELATED-}${DB_PASSWORD-}"
 echo "$*" >>trace
 if [ "$1" = run ]; then
-    read -r line
-    test "$line" = 'DB_PASSWORD=fixture'
+    for word in "$@"; do
+        case "$word" in type=bind,source=*)
+            file=${word#type=bind,source=}
+            test "$(cat "${file%%,target=*}")" = fixture;;
+        esac
+    done
     printf '%064d\n' 1
 fi"#,
     );
@@ -480,8 +496,8 @@ test "$1" != fail"#,
 environment local(default) {
     fn build(setup: Setup) {
         let image = "registry.example.org/team/db@sha256:" + "a"->repeat(64)
-        let db = setup->service(name: "db", image: image, ports: ["15432:5432"], required: ["DB_PASSWORD"], ready: ["probe"], data: "/data")
-        return db->steps(before: [["record","two words"]], after: ["record after"])
+        let db = {image: image, ports: ["15432:5432"], secretFiles: {DB_PASSWORD_FILE: "DB_PASSWORD"}, ready: ["probe"], data: "/data"}
+        return setup->steps(before: [["record","two words"]], after: ["record after"])->set("services", {db: db})
     }
 }"#;
     fs::write(&env, source).unwrap();
@@ -523,6 +539,7 @@ environment local(default) {
     assert!(
         trace.contains("--publish 127.0.0.1:15432:5432")
             && trace.contains("--volume kscript-")
+            && trace.contains("target=/run/secrets/DB_PASSWORD,readonly")
             && !trace.contains("fixture")
     );
     assert!(trace.contains(" probe\nstep:two words:1\nstep:after:1\nstop "));
@@ -546,7 +563,7 @@ fn managed_site_swaps_valid_edits_and_stops_once() {
         Command::new(CLI)
             .args(["make", "app"])
             .arg(&root)
-            .arg("--api"),
+            .args(["--api", "--database", "none"]),
         None,
     );
     let run = |args: &[&str]| invoke(Command::new(CLI).current_dir(&root).args(args), None);
@@ -588,7 +605,7 @@ fn managed_site_swaps_valid_edits_and_stops_once() {
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
         client
-            .write_all(b"GET /ping HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .write_all(b"GET /api/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
             .unwrap();
         let mut response = String::new();
         client.read_to_string(&mut response).unwrap();
@@ -596,22 +613,18 @@ fn managed_site_swaps_valid_edits_and_stops_once() {
     };
     // A saved change is taken over soon after, by itself.
     let fresh = || (0..40).any(|_| get().contains("fresh"));
-    // Block routes keep `/ping` in a listed file, which the lock covers: only
-    // the entry is editable without relocking.
+    // A listed route file is covered by the lock. Only the entry is editable
+    // without relocking.
     let entry = root.join(entry_of(&root));
-    let site = root.join("routes/site.kscript");
+    let site = root.join("routes/api.kscript");
     let src = fs::read_to_string(&entry).unwrap();
-    assert!(get().contains("pong"));
+    assert!(get().ends_with("ok"));
     fs::write(&entry, "fn broken(").unwrap();
-    assert!(get().contains("pong"));
-    if site.is_file() {
-        fs::write(&entry, &src).unwrap();
-        let routes = fs::read_to_string(&site).unwrap();
-        fs::write(&site, routes.replace("pong", "fresh")).unwrap();
-        run(&["lock", entry_of(&root)]);
-    } else {
-        fs::write(&entry, src.replace("pong", "fresh")).unwrap();
-    }
+    assert!(get().ends_with("ok"));
+    fs::write(&entry, &src).unwrap();
+    let routes = fs::read_to_string(&site).unwrap();
+    fs::write(&site, routes.replace("\"ok\"", "\"fresh\"")).unwrap();
+    run(&["lock", entry_of(&root)]);
     assert!(fresh());
     // Nobody reads what it prints. Neither a request nor its end waits.
     let src = fs::read_to_string(&entry).unwrap();

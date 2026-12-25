@@ -288,7 +288,13 @@ Put a connection URI in `kscript-services.json` instead of a file path. A host o
 {"database": "postgresql://app:password@db.internal/app?sslmode=require", "databaseCa": "/srv/books/postgres-ca.pem"}
 ```
 
-Use a dedicated role with the fewest rights it needs.
+Leave the password out of the address when a container gets it as a file. `privateNetwork` allows a server without TLS on a private address, such as the network of its own containers.
+
+```json
+{"database": "postgresql://app@database:5432/shop", "databasePasswordFile": "/run/secrets/DATABASE_PASSWORD", "privateNetwork": true}
+```
+
+`kscript make app shop --api --database postgres` [starts PostgreSQL](scaffolding.md#postgresql-on-your-machine) for you. Use a dedicated role with the fewest rights it needs.
 
 ## Limits and permissions
 

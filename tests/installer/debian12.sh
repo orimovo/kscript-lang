@@ -64,7 +64,7 @@ if [ "$(uname -m)" = x86_64 ]; then
 fi
 
 # A web application uses another prebuilt runtime.
-"$cli" make app --fullstack site
+"$cli" make app site --fullstack --database none
 cd site
 "$cli" build main.kscript --out ../server --locked
 cd ..

@@ -1,0 +1,10 @@
+import "kscript/run" as environment
+import "kscript/systemd" as systemd
+
+environment production {
+    run(as: site, entry: "{{entry}}", port: {{port}})
+    deploy(to: systemd(
+        // Your server, and the release that lies in /srv/{{slug}}/releases.
+        host: "shop.example.org", user: "deploy", folder: "/srv/{{slug}}", unit: "{{slug}}", release: "000000000000"{{health}}
+    ))
+}

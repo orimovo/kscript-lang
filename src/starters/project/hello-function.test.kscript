@@ -1,0 +1,6 @@
+import "kscript/test" as test
+import "../controllers/hello.kscript" as hello
+
+fn testHello() {
+    test.equal(hello.show("Joan"), "Hello Joan")
+}

@@ -148,7 +148,7 @@ kscript check web.kscript --locked
 kscript run web.kscript --serve --read data --listen 127.0.0.1:8080 --locked
 ```
 
-The development build on main also accepts `kscript serve --read data --port 8080 --locked`. A new `--api` or `--fullstack` project can run `kscript serve` with no extra flags. Both start a plain HTTP listener on the local machine. The default port is 8000. See [local and public HTTP](docs/security.md#serving-http).
+The development build on main also accepts `kscript serve --read data --port 8080 --locked`. A new `--api` or `--fullstack` project runs with `kscript serve --service local` and [saves what it gets](docs/scaffolding.md#a-site-that-saves). Both start a plain HTTP listener on the local machine. The default port is 8000. See [local and public HTTP](docs/security.md#serving-http).
 
 Visit [localhost on port 8080](http://127.0.0.1:8080). The [web starter](docs/packages.md#web-starter) explains the routes and permissions. The [package guide](docs/packages.md#choose-libraries-by-label) covers dependency labels and omitting developer tools from deployment.
 

@@ -91,6 +91,10 @@ assert(port > lo and port == 443)
 assert(code.bytes == 2 and code->toNumber() == 255)
 let text: string = code
 assert(text == "00ff")
+// A live component carries each changed field as JSON.
+let kept = [ip->toJson(), site->toJson(), hw->toJson(), port->toJson(), v->toJson(), code->toJson(), tag->toJson()]
+for text in kept { assert(text->parseJson()->type() == "string") }
+assert(tag->toJson()->parseJson() == "order-by-id")
 echo tag.words->join(" ")
 echo "{site} {site.size} {v} {v.prerelease} {hw} {port}"
 "#,

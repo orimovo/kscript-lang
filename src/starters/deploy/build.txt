@@ -1,0 +1,5 @@
+        // Debian 12, read on 25 December 2026.
+        base: "docker.io/library/debian@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c",
+        entry: "{{entry}}", {{programs}}
+        // The sum of kscript-linux-x64-dev.zip in SHA256SUMS of that release.
+        compiler: {version: "{{version}}", sha256: "{{none}}"}{{services}}

@@ -584,6 +584,173 @@ echo "{screens.items[0].a} {page.item}"
     );
 }
 
+const STORE: &str = r#"
+enum Pay { card(last4: string), cash }
+enum Size { Small, Large }
+struct Basket { items: list<int>, note?: string }
+struct Secret { name: string, key: hidden string = "k" }
+struct Store {
+    text: string
+    fn value<T>(key: string, fallback: T): T catch fallback {
+        if this.text == "" { return fallback }
+        return this.text->parseJson()
+    }
+}
+fn at(text: string): Store => Store(text: text)
+"#;
+
+// `T catch fallback` reads the result as a request body, and gives back the
+// argument when it does not fit. A caller never sees an error or a wrong type.
+#[test]
+fn a_result_that_does_not_fit_is_the_fallback() {
+    let mut source = STORE.to_owned();
+    let mut expected = vec![];
+    for (call, shown) in [
+        (r#"at('{"items":[7]}')->value("k", none).items"#, "[7]"),
+        (r#"at('{"items":["x"]}')->value("k", none).items"#, "[1]"),
+        (r#"at('{"note":"x"}')->value("k", none).items"#, "[1]"),
+        (r#"at('')->value("k", none).items"#, "[1]"),
+        // Never converted.
+        (r#"at('5')->value("k", 1) + 1"#, "6"),
+        (r#"at('"5"')->value("k", 1) + 1"#, "2"),
+        (r#"at('5')->value("k", "none")"#, r#""none""#),
+        (r#"at('1.5')->value("k", 0.5)"#, "1.5"),
+        (r#"at('null')->value("k", "none")"#, r#""none""#),
+        (r#"at('[1,2]')->value("k", [3])"#, "[1,2]"),
+        (r#"at('{"a":1}')->value("k", [3])"#, "[3]"),
+        (r#"at('"Large"')->value("k", Size.Small)"#, r#""Large""#),
+        (r#"at('"Huge"')->value("k", Size.Small)"#, r#""Small""#),
+        (
+            r##"at('{"#tag":"card","last4":"42"}')->value("k", Pay.cash)"##,
+            r##"{"#tag":"card","last4":"42"}"##,
+        ),
+        (
+            r##"at('{"#tag":"card"}')->value("k", Pay.cash)"##,
+            r##"{"#tag":"cash"}"##,
+        ),
+        // A list is checked item by item.
+        (r#"at('[{"items":[4]}]')->value("k", many)[0].items"#, "[4]"),
+        (r#"at('[{"items":4}]')->value("k", many)[0].items"#, "[1]"),
+        (r#"at('null')->value("k", maybe) ?? "null""#, r#""null""#),
+        (r#"at('5')->value("k", maybe) ?? "null""#, r#""given""#),
+        // What it reads is as hidden as the field says.
+        (
+            r#"at('{"name":"n","key":"zz"}')->value("k", Secret(name: "f"))"#,
+            r#"{"name":"n"}"#,
+        ),
+    ] {
+        source += &format!("echo ({call})->toJson()\n");
+        expected.push(shown);
+    }
+    let lets = "let none = Basket(items: [1])\nlet many: list<Basket> = [none]\nlet maybe: string? = 'given'\n";
+    let source = source.replacen("echo", &format!("{lets}echo"), 1);
+    parity(&source, &expected.join("\n"));
+}
+
+// The declared type of the caller counts, not the one of the argument alone.
+// Without that a stored text would end the program at the binding.
+#[test]
+fn a_declared_result_is_what_a_fallback_reads() {
+    let mut source = format!("{STORE}type Port with [int] {{ min: 1, max: 9 }}\n");
+    source += "struct Seen { n: int?, at: Port }\nfn show(n: int?): string => \"{n ?? -1}\"\n";
+    source += "fn back(text: string): int? => at(text)->value(\"k\", null)\n";
+    let mut expected = vec![];
+    for (n, (ty, fallback, stored, shown)) in [
+        ("int?", "null", "5", "5"),
+        ("int?", "null", r#""5""#, "null"),
+        ("int?", "null", "[5]", "null"),
+        ("int?", "null", r#"{"a":1}"#, "null"),
+        ("int?", "null", "1.5", "null"),
+        ("int?", "null", "null", "null"),
+        ("int?", "null", "", "null"),
+        ("Basket?", "null", r#"{"items":["x"]}"#, "null"),
+        ("list<int>", "[]", "[1,2]", "[1,2]"),
+        ("list<int>", "[]", r#"["x"]"#, "[]"),
+        ("list<int>", "[3]", "5", "[3]"),
+        ("Port", "3", "9", "9"),
+        ("Port", "3", "10", "3"),
+        ("Size", "'Small'", r#""Huge""#, r#""Small""#),
+        ("email", "'a@example.test'", r#""x""#, r#""a@example.test""#),
+        ("float", "1", "1.5", "1.5"),
+        // A value stays the fallback, also where null would fit.
+        ("int?", "3", "null", "3"),
+        ("any", "null", r#""x""#, r#""x""#),
+        ("any", "1", r#""x""#, "1"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        source += &format!(
+            "let v{n}: {ty} = at('{stored}')->value(\"k\", {fallback})\necho [v{n}]->toJson()\n"
+        );
+        expected.push(format!("[{shown}]"));
+    }
+    for (call, shown) in [
+        (r#"show(at('"x"')->value("k", null))"#, "-1"),
+        (r#"show(back('"x"'))"#, "-1"),
+        (r#"show(back('5'))"#, "5"),
+        (
+            r#"Seen(n: at('[1]')->value("k", null), at: at('10')->value("k", 3))->toJson()"#,
+            r#"{"at":3,"n":null}"#,
+        ),
+    ] {
+        source += &format!("echo {call}\n");
+        expected.push(shown.into());
+    }
+    parity(&source, &expected.join("\n"));
+    for bad in [
+        r#"echo at("5")->value("k", null) ?? 1"#,
+        r#"let n = at("5")->value("k", null)"#,
+        r#"let n: int = at("5")->value("k", null)"#,
+        r#"let n: int? = at("5")->value("k", "x")"#,
+    ] {
+        fails(&format!("{STORE}{bad}"), "KS_TYPE");
+    }
+    let unknown = r#"let n: Size = at("5")->value("k", "Huge")"#;
+    fails(&format!("{STORE}{unknown}"), "KS_ENUM");
+}
+
+// It is no error handler. What the body throws reaches the caller.
+#[test]
+fn an_error_in_the_body_is_not_a_fallback() {
+    let source = "error Lost { key: string }
+fn read<T>(text: string, fallback: T): T catch fallback {
+    if text == '' => throw Lost(message: 'gone', key: 'k')
+    return text->parseJson()
+}
+fn json(text: string): string => \"{read(text, 1)}\" catch Type => 'not json'
+fn go(text: string): string => json(text) catch Lost => \"lost {err.key}\"
+echo go('')
+echo go('{')
+echo go('\"x\"')
+echo go('5')";
+    parity(source, "lost k\nnot json\n1\n5");
+}
+
+#[test]
+fn a_fallback_is_a_parameter_of_the_same_free_type() {
+    for bad in [
+        "fn f<T>(x: T): T catch y => x",
+        "fn f<T>(x: string): T catch x => x",
+        "fn f<T>(x: T = 1): T catch x => x",
+        "fn f<T>(x?: T): T catch x => x",
+        "fn f<T>(x: T): T? catch x => x",
+        "fn f<T>(x: T): list<T> catch x => [x]",
+        "interface N { a: int }\nfn f<T: N>(x: T): T catch x => x",
+        "interface N { fn f<T>(x: T): T catch x }",
+        "fn f(x: int): int catch x => x",
+    ] {
+        fails(bad, "KS_SYNTAX");
+    }
+    // The caller's type has to be one that data can become.
+    let union =
+        "struct A { a: int }\nstruct B { a: int }\ntype Both = A | B\nlet both: Both = A(a: 1)\n";
+    fails(
+        &format!("{STORE}{union}echo at('')->value('k', both)"),
+        "KS_TYPE",
+    );
+}
+
 // What was kept or sent as untyped data. The place says what it should be.
 const READ: &str = r#"
 struct Cart { items: list<int>, note?: string }

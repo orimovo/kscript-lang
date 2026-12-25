@@ -23,16 +23,16 @@ A way round does not close a row (decided 24 December). When a library cannot do
 | [Terminal, files and network](terminal-io-net.md) | 76 | 46 | 24 | 6 | 0 | 1 |
 | [Web server and pages](http-web.md) | 134 | 65 | 57 | 12 | 0 | 15 |
 | [Components and styles](components-style.md) | 86 | 38 | 27 | 20 | 1 | 5 |
-| [Sign-in](auth.md) | 85 | 55 | 19 | 11 | 0 | 8 |
+| [Sign-in](auth.md) | 85 | 62 | 18 | 5 | 0 | 1 |
 | [Databases and search](data-search.md) | 131 | 75 | 50 | 6 | 0 | 2 |
 | [Cache, queues and storage](cache-queue-storage.md) | 103 | 69 | 32 | 2 | 0 | 5 |
 | [Mail, AI and MCP](mail-ai-mcp.md) | 56 | 49 | 6 | 0 | 1 | 0 |
 | [Documents](documents.md) | 81 | 66 | 13 | 1 | 1 | 0 |
 | [Desktop](desktop.md) | 74 | 67 | 6 | 1 | 0 | 2 |
 | [Tests, debugging and errors](devtools.md) | 150 | 79 | 47 | 23 | 1 | 3 |
-| [Commands and projects](cli-projects.md) | 198 | 99 | 69 | 29 | 1 | 20 |
+| [Commands and projects](cli-projects.md) | 198 | 106 | 68 | 23 | 1 | 13 |
 | [Found at the end](critic.md) | 23 | 10 | 6 | 7 | 0 | 2 |
-| **Total** | **1627** | **1022** | **451** | **146** | **8** | **77** |
+| **Total** | **1627** | **1036** | **449** | **134** | **8** | **63** |
 
 Done marks count what is on `main` of kscript-lang (up to pull request 387) and of kscript-libraries (up to 190), plus the LaTeX reader of `kscript/document` 0.2.0. The text of an open row can be older. What merged after 0.16.0 needs the next release of the compiler and of the libraries.
 
