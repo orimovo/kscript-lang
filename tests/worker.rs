@@ -310,6 +310,22 @@ fn a_project_without_work_is_told_why() {
         .output()
         .unwrap();
     assert_eq!(code(&output), "KS_TOOL_ENVIRONMENT");
+    // The same when it is named with the command, and dev has a lock of its own.
+    let prod = jobs.code(&["worker", "once", "--env", "prod"]);
+    assert_eq!(prod, "KS_TOOL_ENVIRONMENT");
+}
+
+#[test]
+fn a_worker_takes_an_environment_and_lists_on_standard_output() {
+    let jobs = Jobs::new("list");
+    // Before the rights, and with another process that gets it too.
+    for words in [&["--env", "dev"][..], &["--env", "dev", "--workers", "2"]] {
+        assert_eq!(jobs.work(None, 1, words).0, Some(0));
+    }
+    let words = ["list", "--json"];
+    let output = jobs.command(None, 0, &words).output().unwrap();
+    assert!(output.stderr.is_empty(), "{output:?}");
+    assert_eq!(text(&output), "Resize,Send all json\n");
 }
 
 /// Names of the program that the made worker uses itself.
