@@ -55,6 +55,7 @@ fn samples() -> Vec<Val> {
         native("cidr", "10.0.0.0/8"),
         native("port", "80"),
         native("semver", "1.2.3-rc.1"),
+        native("regex", "/a+/i"),
         native("slug", "a-b"),
         native("hex", "0a"),
         list(&[]),

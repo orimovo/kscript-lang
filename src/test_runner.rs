@@ -55,7 +55,10 @@ fn execute(graph: &[modules::Module], broken: &mut dyn FnMut(Value) -> Value) ->
         Ok(code) => code,
         Err(error) => return broken(error).into(),
     };
+    // No case sees what another one kept or set.
     crate::slots::clear();
+    #[cfg(feature = "host")]
+    crate::settings::clear();
     crate::checked::thrown();
     let mut output = Output::held();
     let result = code.program.run_to(

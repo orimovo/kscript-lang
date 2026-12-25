@@ -1,0 +1,41 @@
+Ahead	A pattern cannot look ahead. Match #(?<rest>;) and use the group
+AheadNot	A pattern cannot look ahead. Match without this part and test what follows in code
+Atomic	Write (?: ). Not needed here, nothing is tried twice
+Back	\@ repeats what a group matched, which cannot run in linear time. Find both parts as groups and compare them in code
+Backslash	Write \\ for a backslash
+Behind	A pattern cannot look behind. Match ;(?<rest>...) and use the group
+Brace	Write \{ for a brace
+BraceOrCount	Write \{ for a brace, or a count: {2,3}
+Class	Write a character between [ and ]. Write \] for the character
+CloseClass	Close this [ with ]
+CloseGroup	Close this ( with )
+Code	Write a character as \u00E9 or \u{1F600}
+Control	Write a control character as \u001F
+CountOrder	Write the smaller number first: {=,!}
+CountStart	Write the smaller number first: {0,=}
+Depth	Use at most 16 levels of brackets
+Empty	Write a pattern. (?:) matches everywhere
+End	Write $ for the end of the text
+Escape	\@ means nothing in a pattern. Write @
+Flag	~ is not a flag. Use i, m, s or x
+FlagTwice	Write the flag ~ once
+FlagsInside	Write flags after the closing slash
+Global	g is not a flag. Use i, m, s or x. ->findAll() and ->replace() already take every match
+Groups	Use at most 32 groups. (?: ) groups without counting
+InClass	Use this outside [ ]
+Length	A pattern has at most 1,024 bytes
+Name	Write a name of letters and digits: (?<year> )
+NameTwice	Another group has the name ~
+Open	Write (?<name> ) or (?: )
+Places	A pattern has at most 1,024 places, counting repeats. Repeat less
+Posix	Write \p{L} for letters, \d for digits, or \[ for the character
+Possessive	Not needed here, nothing is tried twice
+Property	Write \@{L}, \@{Lu}, \@{Ll} or \@{N}
+RangeEnd	A range ends at one character
+RangeOrder	Write the smaller character first: %-&
+RepeatPlace	This matches a place, which cannot repeat
+RepeatTwice	Repeat a group instead: (?:&)
+Start	Write ^ for the start of the text
+Times	Repeat at most 1000 times
+Unclosed	This ) closes nothing. Write \) for the character
+Unrepeated	Nothing comes before ~ to repeat. Write \~ for the character

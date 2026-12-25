@@ -519,3 +519,10 @@ fn raising_gives_back_the_same_instructions() {
         }
     }
 }
+
+#[test]
+fn a_run_does_not_pay_for_the_matching_of_the_one_before() {
+    let program = compiled("echo \"a\"->matches(/a/)").program;
+    crate::regex::SPENT.set(usize::MAX);
+    assert_eq!(program.run().unwrap(), "true\n");
+}

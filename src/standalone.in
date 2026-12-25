@@ -34,6 +34,7 @@ impl State {
     const DEADLINE_INTERVAL: usize = 1024;
 
     fn new(locals: Vec<Val>) -> Self {
+        regex::spent();
         State {
             methods: runtime::MethodScope::default(),
             thrown: None,
@@ -118,8 +119,9 @@ impl State {
 }
 
 type Execution = Result<(), Stopped>;
-// The code, where the program stood, and what an uncaught exception says.
-type Stopped = (String, (usize, usize), Option<(String, Vec<runtime::Place>)>);
+// The code, where the program stood, what an uncaught exception says, and what
+// a failure of a document found wrong.
+type Stopped = (String, (usize, usize), Option<(String, Vec<runtime::Place>)>, problems::Listed);
 
 fn execute(slots: usize) -> Execution {
     // Before the run begins: they stay when it ends.
@@ -131,14 +133,17 @@ fn execute(slots: usize) -> Execution {
         state.output = runtime::Output::new();
         let result = f0(&mut state, 0).and_then(|()| runtime::exit(state.stack.pop()));
         at = state.location;
+        if LISTS && let (Err(code), Some(failure)) = (&result, &state.thrown) { problems::note(failure, code) }
         // Also what it printed before it failed.
         let sent = state.output.send();
         result.map_err(memory::cause).and(sent)
     });
     // Also when it ends well: a caught exception does not outlive its run.
-    let thrown = if THROWS { runtime::uncaught(result.as_ref().err().map_or("", String::as_str)) } else { None };
+    let ended = result.as_ref().err().map_or("", String::as_str);
+    let thrown = if THROWS { runtime::uncaught(ended) } else { None };
+    let found = if LISTS { runtime::problems(ended) } else { Default::default() };
     let result = result.and_then(|()| check_run().map_err(String::from));
-    result.map_err(|code| (code, at, thrown))
+    result.map_err(|code| (code, at, thrown, found))
 }
 
 fn launch(slots: usize, options: &[String]) {
@@ -155,11 +160,11 @@ fn launch(slots: usize, options: &[String]) {
     };
     let code = match result {
         Ok(()) => runtime::exit_code().into(),
-        Err((code, at, thrown)) => {
+        Err((code, at, thrown, found)) => {
             let text = if THROWS && let Some((message, places)) = thrown {
-                words::uncaught(RULES.get_or_init(rules), &message, &places)
+                words::uncaught(RULES.get_or_init(rules), &message, &places, &found)
             } else {
-                words::stopped(&code, at)
+                words::stopped(&code, at, &found)
             };
             eprintln!("{text}");
             3

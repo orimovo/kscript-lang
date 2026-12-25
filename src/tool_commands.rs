@@ -5,6 +5,14 @@ use super::*;
 pub(super) const CHROME: &str = "kscript/chrome";
 const PROJECT: &str = ".kscript-tools";
 
+/// The name of a registration's file. The editor library's is its command.
+fn key(command: &str, id: &str) -> String {
+    match id {
+        IDE => command.to_owned(),
+        _ => format!("{command}+{}", id.replace('/', "+")),
+    }
+}
+
 pub(super) fn save(mut snapshot: Value, global: bool) -> Result<()> {
     let id = snapshot["package"].as_str().ok_or_else(manifest_error)?;
     let command = snapshot["command"].as_str().ok_or_else(manifest_error)?;
@@ -13,18 +21,7 @@ pub(super) fn save(mut snapshot: Value, global: bool) -> Result<()> {
     } else {
         dir(Path::new("."), PROJECT)?
     };
-    let legacy = folder.join(format!("{command}.json"));
-    let replace_legacy = global
-        && lock_exists(&legacy)?
-        && serde_json::from_str::<Value>(&read(&legacy, &mut (4 * 1024 * 1024))?)
-            .map_err(|_| manifest_error())?["package"]
-            == id;
-    let key = if id == IDE || replace_legacy {
-        command.to_owned()
-    } else {
-        format!("{command}+{}", id.replace('/', "+"))
-    };
-    let path = folder.join(format!("{key}.json"));
+    let path = folder.join(format!("{}.json", key(command, id)));
     if lock_exists(&path)? {
         let previous: Value = serde_json::from_str(&read(&path, &mut (4 * 1024 * 1024))?)
             .map_err(|_| manifest_error())?;
@@ -59,20 +56,20 @@ pub(crate) fn registrations(root: &Path, global: bool, filter: Option<&str>) -> 
         if path.extension().is_none_or(|s| s != "json") {
             continue;
         }
-        let key = path
+        let name = path
             .file_stem()
             .and_then(|s| s.to_str())
             .ok_or_else(manifest_error)?;
-        // Filter by filename before loading source. Legacy global tools use
-        // the bare command name and must also support qualified invocation.
+        // Filter by filename before loading source. The editor library's file
+        // is named by its command alone and is also found by its full name.
         if let Some(request) = filter {
             if request.contains('/') {
-                if let Some((_, owner)) = key.split_once('+')
+                if let Some((_, owner)) = name.split_once('+')
                     && owner != request.replace('/', "+")
                 {
                     continue;
                 }
-            } else if key.split('+').next() != Some(request) {
+            } else if name.split('+').next() != Some(request) {
                 continue;
             }
         }
@@ -87,7 +84,7 @@ pub(crate) fn registrations(root: &Path, global: bool, filter: Option<&str>) -> 
             .as_str()
             .filter(|s| valid(s) || *s == "fmt")
             .ok_or_else(drift)?;
-        if !(key == format!("{command}+{}", id.replace('/', "+")) || global && key == command)
+        if name != key(command, id)
             || (command == "ide" && id != IDE)
             || (id == IDE && (!global || command != "ide"))
             || (id == CHROME && (!global || command != "chrome"))

@@ -108,4 +108,10 @@ fn field_rules_reach_the_hook_as_data() {
         p.run(source, "run", 0)["output"],
         "username=5:20:false:3:[a-z]+:2;role=null:null:true:0:null:2;age=-;"
     );
+    // A first slash always means `/pattern/flags`.
+    let source = "import './orm.kscript' as model\ntype A with [string] { pattern: '/a/i' }\ntype B with [string] { pattern: /a/i }\nmodel User(table: \"users\") {\n    a: A\n    b: B\n}\necho User.desc";
+    assert_eq!(
+        p.run(source, "run", 0)["output"],
+        "a=null:null:false:0:\\/a\\/i:0;b=null:null:false:0:/a/i:0;"
+    );
 }

@@ -1,0 +1,84 @@
+//! A small project that a test checks, runs and builds. The VM and the built
+//! program must print the same.
+use serde_json::Value;
+use std::{
+    fs,
+    path::PathBuf,
+    process::{Command, Output},
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+pub struct Program(pub PathBuf);
+
+impl Drop for Program {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+impl Program {
+    pub fn new(source: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let next = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("ks-program-{}-{next}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        fs::create_dir(&dir).unwrap();
+        Self(dir).file("main.kscript", source)
+    }
+
+    pub fn file(self, name: &str, source: &str) -> Self {
+        fs::write(self.0.join(name), source).unwrap();
+        self
+    }
+
+    pub fn invoke(&self, command: &str, args: &[&str], status: i32) -> Value {
+        let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .arg(command)
+            .arg(self.0.join("main.kscript"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(status), "{output:?}");
+        let mut json: Value = serde_json::from_slice(&output.stdout).unwrap();
+        match status {
+            0 => json["result"].take(),
+            _ => json["diagnostics"][0].take(),
+        }
+    }
+
+    pub fn native(&self) -> Output {
+        let binary = self.0.join(format!("app{}", std::env::consts::EXE_SUFFIX));
+        self.invoke("build", &["--out", binary.to_str().unwrap()], 0);
+        Command::new(binary).output().unwrap()
+    }
+
+    /// Both print `expected`.
+    pub fn prints(&self, expected: &str) {
+        self.invoke("check", &[], 0);
+        assert_eq!(self.invoke("run", &[], 0)["output"], expected);
+        let native = self.native();
+        assert_eq!(native.status.code(), Some(0), "{native:?}");
+        assert_eq!(native.stdout, format!("{expected}\n").as_bytes());
+    }
+
+    /// Both stop with `code`.
+    pub fn stops(&self, code: &str) -> (Value, Output) {
+        self.invoke("check", &[], 0);
+        let failed = self.invoke("run", &[], 3);
+        assert_eq!(failed["code"], code, "{failed}");
+        let native = self.native();
+        let stderr = String::from_utf8(native.stderr.clone()).unwrap();
+        assert_eq!(stderr.split_whitespace().next(), Some(code), "{stderr}");
+        (failed, native)
+    }
+}
+
+/// `check` reports `code` at the last `offending` text of `source`.
+pub fn rejects(source: &str, code: &str, offending: &str) {
+    let program = Program::new(source);
+    let found = program.invoke("check", &[], 3);
+    assert_eq!(found["code"], code, "{source}\n{found}");
+    let start = source.rfind(offending).unwrap();
+    assert_eq!(found["start"], start, "{source}\n{found}");
+    assert_eq!(found["end"], start + offending.len(), "{source}\n{found}");
+}

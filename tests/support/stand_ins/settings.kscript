@@ -1,0 +1,80 @@
+// A stand-in for `kscript/settings`, written from docs/packages.md: the parts
+// the compiler calls, and one line for each problem.
+export interface FieldType { name: string, nullable: bool, refinement: string?, default: any }
+export interface Settings { name: string }
+export interface Source { field: string, from: string }
+export error Invalid { problems: list }
+
+export fn block(name: string, prefix: string = ""): Settings => {name: name}
+export fn field(self: Settings, name: string, type: FieldType): Settings => self
+export fn environment(): string? => hostSettings().environment
+export fn reason(): string => hostSettings().reason
+export fn override(self: Settings, values: map): bool => hostSettingOverride(self.name, values)
+
+fn declared(name: string): map => hostSettings().blocks->get(name)
+
+fn at(values: any, path: string): any {
+    var found: any = values
+    for key in path->split(".") {
+        if found->type() != "map" => return null
+        found = found->get(key)
+    }
+    return found
+}
+
+fn text(field: map): map {
+    if field.variable == null => return {}
+    let set = hostSettings().set->get(field.variable)
+    if set != null => return {value: set, from: "env(set:)"}
+    return hostSetting(field.variable) ?? {}
+}
+
+fn committed(name: string, field: map): map {
+    let prefix = declared(name).prefix
+    for layer in hostSettings().layers {
+        let value = at(layer.values, prefix == null ? field.field : "{prefix}.{field.field}")
+        if value != null => return {value: value, from: layer.from}
+    }
+    return {}
+}
+
+export fn sources(self: Settings): list<string> {
+    var found: list<string> = []
+    for field in declared(self.name).fields {
+        let from = text(field)->get("from") ?? committed(self.name, field)->get("from") ?? "default"
+        found->push("{field.field}={from}")
+    }
+    return found
+}
+
+export fn texts(name: string): map {
+    var found: map = {}
+    for field in declared(name).fields { found = found->set(field.field, text(field)->get("value")) }
+    return found
+}
+
+fn placed(values: map, keys: list<string>, value: any): map {
+    if keys.length == 1 => return values->set(keys[0], value)
+    return values->set(keys[0], placed(values->get(keys[0]) ?? {}, keys->slice(1, keys.length), value))
+}
+
+export fn settle(name: string, given: map, parsed: map): map {
+    let test = hostSettingKept("test {name}") ?? {}
+    var values: map = {}
+    var problems: list = []
+    var said: list<string> = []
+    for field in declared(name).fields {
+        let path = field.field
+        let wrong = given->get(path) != null and parsed->get(path) == null
+        let own = parsed->get(path) ?? committed(name, field)->get("value") ?? field.default
+        let value = at(test, path) ?? (wrong ? null : own)
+        if value == null and (wrong or field.required) {
+            let why = wrong ? "invalid" : "missing"
+            problems = problems->push({field: path, variable: field.variable, reason: why, from: text(field)->get("from")})
+            said->push("{path} {why}")
+        }
+        values = placed(values, path->split("."), value)
+    }
+    if problems.length > 0 => throw Invalid "{said->join(", ")}" {problems: problems}
+    return values
+}
