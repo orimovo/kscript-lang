@@ -143,6 +143,15 @@ The peak counts the pages of the program file that the system has read. The chec
 
 Until 24 December CI built the runtime of these programs with 16 code generation units, and a release with one. The programs in CI were 112 KB larger than released ones, and their peak came within 3% of the limit. `profile.image` in [Cargo.toml](../Cargo.toml) now sets one unit for both. The memory that the starter allocates did not grow: 388 KiB before and after.
 
+**The start.** The runtime reads a `--fast` program once, before it runs. Until 24 December it copied each text and each list of locals into memory of its own, and every worker and helper thread read the program again. Now they share one program, and its text stays in the executable. Libraries of catalog/576.1, one worker, x86-64 musl on GitHub:
+
+| `--fast` | Startup | With one request | Peak KiB |
+| --- | ---: | ---: | ---: |
+| Starter, before → after | 1,090,574 → 745,038 | 1,282,786 → 929,723 | 4,052 → 3,892 |
+| Issues, before → after | 1,073,869 → 724,176 | 1,409,304 → 1,044,304 | 4,116 → 3,956 |
+
+The deployed check starts one worker, the default, whatever the machine has. With more, macOS arm64 shows the memory of the starter: 2,608 → 1,968 KB with four workers and 3,600 → 2,160 KB with eight.
+
 ```sh
 cargo build --release --locked --features host,mcp,fmt,lsp,debug,ide,fast-build --bins
 python3 -B tools/growth.py --kscript target/release/kscript --only 'list.map'

@@ -889,7 +889,7 @@ fn read(
                 // A supplied private field is refused, never dropped.
                 let own = owner.private(field).and_then(|_| data.get(field.as_str()));
                 Some((
-                    str::to_owned(field),
+                    crate::refinement::owned(field),
                     own.or_else(|| data.get(key.as_str()))?.clone(),
                 ))
             }));
@@ -897,7 +897,7 @@ fn read(
             if let Some(rest) = map.fields.get("#rest") {
                 let extra = data.iter().filter(|(key, _)| kept(key, rest, &wire, owner));
                 let extra = ordered(extra.map(|(key, value)| (key.clone(), value.clone())));
-                fields.insert(str::to_owned(rest), Val::Map(Shared::new(extra)));
+                fields.insert(crate::refinement::owned(rest), Val::Map(Shared::new(extra)));
             }
             if map.fields.contains_key("#strict") {
                 // A private field's name is already refused as `KS_PRIVATE`.
@@ -907,7 +907,7 @@ fn read(
                     .take(crate::refinement::MAX_FAILURES)
                     .map(|key| crate::refinement::Failure {
                         path: key.chars().take(MAX_KEY_SHOWN).collect(),
-                        expected: str::to_owned(&owner.name),
+                        expected: crate::refinement::owned(&owner.name),
                         code: "KS_FIELD".into(),
                         fields: vec![],
                     })
@@ -1037,7 +1037,7 @@ fn written(value: Val, table: &str, rules: &[crate::refinement::Rule]) -> Result
         .filter(|(field, _)| !field.starts_with('#') && !map.optional.contains(*field));
     let mut out = ordered(declared.filter_map(|(field, key)| {
         let value = data.get(field.as_str()).filter(|v| !v.is_private())?;
-        Some((str::to_owned(key), value.clone()))
+        Some((crate::refinement::owned(key), value.clone()))
     }));
     // Kept keys go back beside the declared ones and never replace one,
     // whatever code put in the map. A hidden map is not opened.

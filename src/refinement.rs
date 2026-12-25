@@ -54,6 +54,13 @@ pub struct Rule {
     pub checks: Vec<Name>,
 }
 
+/// Copies a text of a rule. A `Name` has no `clone` that gives a `String`, and
+/// one function is smaller than its code at every place.
+#[inline(never)]
+pub(crate) fn owned(text: &str) -> String {
+    text.to_owned()
+}
+
 /// Mapping flags in fixed order: trim, then lower or upper.
 pub fn fold(flags: u8, text: &str) -> String {
     let text = if flags & 1 != 0 { text.trim() } else { text };
@@ -503,7 +510,7 @@ impl Rule {
                 // map when conversion changes a field's representation.
                 if !checked.unchanged(raw) {
                     copy.get_or_insert_with(|| (**items).clone())
-                        .insert(str::to_owned(key), checked);
+                        .insert(owned(key), checked);
                 }
             }
             let fields = copy.as_ref().unwrap_or(items);
@@ -643,7 +650,7 @@ fn name(ty: &str, rules: &[Rule]) -> String {
     }
     match rule_id(ty) {
         Some(id) if ty.ends_with('?') => format!("{}?", rules[id].name),
-        Some(id) => str::to_owned(&rules[id].name),
+        Some(id) => owned(&rules[id].name),
         None => ty.to_owned(),
     }
 }
@@ -732,11 +739,11 @@ fn fault(
             Err(code) => {
                 let path = match (rule.text.first(), path) {
                     (None, _) => path.to_owned(),
-                    (Some(key), "") => str::to_owned(key),
+                    (Some(key), "") => owned(key),
                     (Some(key), _) => format!("{path}.{key}"),
                 };
                 let expected = match rule.text.is_empty() {
-                    true => str::to_owned(&rule.name),
+                    true => owned(&rule.name),
                     false => "string".to_owned(),
                 };
                 found.push(Failure {
@@ -766,7 +773,7 @@ fn fault(
             return;
         }
         let path = match path {
-            "" => str::to_owned(key),
+            "" => owned(key),
             _ => format!("{path}.{key}"),
         };
         let (mark, own) = rule.mark();
@@ -829,7 +836,7 @@ fn fault(
         found.push(Failure {
             fields: fields.into_iter().map(str::to_owned).collect(),
             path: path.to_owned(),
-            expected: str::to_owned(&rule.name),
+            expected: owned(&rule.name),
             code: "KS_REFINEMENT".into(),
         });
     }
