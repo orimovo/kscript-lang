@@ -98,8 +98,26 @@ fn check_destination(bin: &Path) -> Result<bool> {
     Ok(true)
 }
 
-/// Move the files of others from the old folder into the new one. A rename
-/// keeps their bytes and rights, and works while one of them runs.
+/// Move a file to a free name, and never replace what has the name. A second
+/// name for the file, then the first one goes, keeps its bytes and rights.
+fn place(from: &Path, to: &Path) -> io::Result<()> {
+    match fs::hard_link(from, to) {
+        Ok(()) => waiting(from, || fs::remove_file(from)),
+        // Some disks and owners allow no second name.
+        Err(_) => take(from, to),
+    }
+}
+
+/// The same by a rename, which would replace what has the name: hold it first.
+fn take(from: &Path, to: &Path) -> io::Result<()> {
+    fs::File::create_new(to)?;
+    rename(from, to).inspect_err(|_| {
+        let _ = fs::remove_file(to);
+    })
+}
+
+/// Move the files of others from the old folder into the new one. This works
+/// while one of them runs.
 fn carry(from: &Path, to: &Path, moved: &mut Vec<OsString>) -> io::Result<()> {
     // List first: moving entries out of a folder can upset reading it.
     let names = fs::read_dir(from)?
@@ -110,17 +128,15 @@ fn carry(from: &Path, to: &Path, moved: &mut Vec<OsString>) -> io::Result<()> {
             continue;
         }
         let target = to.join(&name);
-        match target.symlink_metadata() {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                rename(&from.join(&name), &target)?;
-                moved.push(name);
-            }
-            Err(e) => return Err(e),
+        match place(&from.join(&name), &target) {
+            Ok(()) => moved.push(name),
             // Our name in other letters, where the file system ignores case.
-            Ok(_) if OURS.iter().any(|n| name.eq_ignore_ascii_case(n)) => {}
-            // Never write over a file, ours or theirs.
-            Ok(_) => {
-                return Err(io::Error::other(format!("{} is taken", target.display())));
+            Err(e)
+                if e.kind() == io::ErrorKind::AlreadyExists
+                    && OURS.iter().any(|n| name.eq_ignore_ascii_case(n)) => {}
+            Err(e) => {
+                let message = format!("Cannot move a file to {} ({e})", target.display());
+                return Err(io::Error::other(message));
             }
         }
     }
@@ -377,10 +393,12 @@ fn replace(bin: &Path, stage: &Path) -> Result<()> {
             // The new folder held files that others could reach. It goes
             // aside, never back into the staging folder that gets deleted.
             let failed = stage.with_file_name("failed");
-            moved
-                .iter()
-                .try_for_each(|name| rename(&bin.join(name), &previous.join(name)))
-                .and_then(|()| rename(bin, &failed))
+            for name in &moved {
+                // One that cannot go back, as its name is taken now, stays in
+                // the folder that is set aside.
+                let _ = place(&bin.join(name), &previous.join(name));
+            }
+            rename(bin, &failed)
                 .and_then(|()| rename(&previous, bin))
                 .map_err(|restore| {
                     format!(
@@ -395,7 +413,7 @@ fn replace(bin: &Path, stage: &Path) -> Result<()> {
             );
             if remove_previous(&failed).is_err() {
                 message += &format!(
-                    " Your files that arrived during setup are in {}. Move them out before you delete it.",
+                    " Some of your files are in {}. Move them out before you delete it.",
                     failed.display()
                 );
             }
@@ -1195,6 +1213,64 @@ mod tests {
         assert!(remove_previous(&previous).is_err());
         assert_eq!(fs::read_to_string(previous.join("mine"))?, "keep");
         assert!(!previous.join(CLI).exists());
+        Ok(())
+    }
+
+    /// A program creates a file while setup moves one there under that name.
+    #[test]
+    fn a_move_never_replaces_a_file_that_arrives_meanwhile() -> Result<()> {
+        let root = Root::new();
+        for turn in 0..1200 {
+            // Fresh folders, so that no turn waits for a deletion of the last.
+            let from = root.0.join(format!("from {turn}"));
+            let to = root.0.join(format!("to {turn}"));
+            fs::create_dir(&from)?;
+            fs::create_dir(&to)?;
+            let (old, new) = (from.join("state"), to.join("state"));
+            fs::write(&old, "older")?;
+            let start = std::sync::Barrier::new(2);
+            let arrived = std::thread::scope(|scope| {
+                let writer = scope.spawn(|| {
+                    start.wait();
+                    // Each turn comes a little later, to meet every step.
+                    let wait = Duration::from_nanos(turn % 600 * 200);
+                    let began = Instant::now();
+                    while began.elapsed() < wait {}
+                    fs::File::create_new(&new).map(|mut file| file.write_all(b"newer"))
+                });
+                start.wait();
+                let _ = carry(&from, &to, &mut Vec::new());
+                writer.join().unwrap().is_ok()
+            });
+            if arrived {
+                assert_eq!(fs::read_to_string(&new)?, "newer", "turn {turn}");
+                assert_eq!(fs::read_to_string(&old)?, "older");
+            } else {
+                assert_eq!(fs::read_to_string(&new)?, "older");
+                assert!(!old.exists());
+            }
+        }
+        Ok(())
+    }
+
+    /// Where a disk or an owner allows no second name for a file.
+    #[test]
+    fn a_move_by_rename_takes_only_a_free_name() -> Result<()> {
+        let root = Root::new();
+        let (from, to) = (root.0.join("from"), root.0.join("to"));
+        fs::write(&from, "moved")?;
+        fs::write(&to, "keep")?;
+        assert!(take(&from, &to).is_err());
+        assert_eq!(fs::read_to_string(&from)?, "moved");
+        assert_eq!(fs::read_to_string(&to)?, "keep");
+        fs::remove_file(&to)?;
+        take(&from, &to)?;
+        assert_eq!(fs::read_to_string(&to)?, "moved");
+        assert!(!from.exists());
+        // A move that fails leaves no empty file behind.
+        fs::remove_file(&to)?;
+        assert!(take(&from, &to).is_err());
+        assert!(!to.exists());
         Ok(())
     }
 

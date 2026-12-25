@@ -264,7 +264,7 @@ class InstallSmoke(unittest.TestCase):
             settings.write_bytes(b"{}")
             program = other.read_bytes()
             # The provider runs with its own folder as the current one. Windows
-            # may refuse to move a folder in use, and then nothing may change.
+            # refuses to move a folder in use, and then nothing may change.
             for cwd in (self.home, self.bin):
                 for update in (True, False):
                     with self.subTest(prod=prod, cwd=cwd.name, update=update):
@@ -283,7 +283,7 @@ class InstallSmoke(unittest.TestCase):
                                                     capture_output=True, timeout=60)
                             self.assertIsNone(running.poll())
                             running.kill()
-                        if result.returncode and os.name == "nt":
+                        if result.returncode and os.name == "nt" and cwd == self.bin:
                             print(f"refused while running in {cwd.name}, update={update}", file=sys.stderr)
                             self.assertEqual({p.name: p.read_bytes() for p in self.bin.iterdir()}, before)
                         else:
