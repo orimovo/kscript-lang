@@ -121,7 +121,7 @@ routes {
 
 A form with a picture reaches a handler as a checked value, and a handler answers with a file.
 
-```kscript fragment
+```kscript service
 import "kscript/http" as http
 import "kscript/routes" as routes
 import "kscript/web" as web
@@ -162,7 +162,7 @@ A form over 1 MiB waits below `--write` and not in memory. The guards of the rou
 
 ### Files of other servers
 
-```kscript fragment
+```kscript service
 import "kscript/client" as client
 
 let picture = client.getBytes("https://images.example.org/cat.png")
