@@ -53,9 +53,9 @@ fn refused(reason: &str, path: &str) -> Value {
         "link" => "is a link, has a second name or cannot be looked at",
         "special" => "is neither a file nor a folder",
         "many" => "goes past 256 names in the list, 4096 files and folders, or 32 deep",
-        "changed" => "changed during the build",
+        "changed" => "changed during the build: build again",
         "size" => "goes past 16 MB, the most a built program holds",
-        _ => "could not be read",
+        _ => "could not be read: if another program had it open, build again",
     };
     let mut error = diagnostic("KS_BUILD", &format!("build.files: {path:?} {why}"));
     error["reason"] = reason.into();
