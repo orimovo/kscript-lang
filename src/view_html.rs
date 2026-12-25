@@ -9,6 +9,8 @@
 
 use crate::maps::{BTreeMap, BTreeSet};
 use crate::syntax::{self, Arg, E, Expr, Markup, S, Stmt};
+#[cfg(feature = "host")]
+use crate::views::Heard;
 use crate::views::{
     Component, Directive, Field, Given, Piece, Range, Reference, Rejection, Site, check, typed,
 };
@@ -335,7 +337,15 @@ impl Lower<'_> {
 
     /// `{remove(item.id)}` as the text that the browser sends back. `bound`
     /// holds the inputs that the controls of its form send.
-    fn call(&mut self, code: Range, bound: &[String]) -> Result<Expr, Rejection> {
+    ///
+    /// Gives the inputs that it leaves open too. An `event` fills those of
+    /// `bound` that the call itself does not give.
+    fn call(
+        &mut self,
+        code: Range,
+        bound: &[String],
+        event: bool,
+    ) -> Result<(Expr, Vec<String>), Rejection> {
         let at = self.file(code);
         let expr = self.expr(code)?;
         let (action, args) = match expr.kind {
@@ -363,7 +373,9 @@ impl Lower<'_> {
                 let message = format!("{action} takes ({})", names.join(", "));
                 return Err(self.rejected("KS_ARGUMENT", message, span));
             };
-            if given.iter().any(|(name, _)| name == input) || bound.iter().any(|b| b == input) {
+            if given.iter().any(|(name, _)| name == input)
+                || !event && bound.iter().any(|b| b == input)
+            {
                 let message = format!("{input} is given twice, here and by its input");
                 return Err(self.rejected("KS_ARGUMENT", message, span));
             }
@@ -383,8 +395,11 @@ impl Lower<'_> {
             );
             return Err(self.rejected("KS_ARGUMENT", message, at));
         }
+        let open = inputs.iter().map(|(name, _)| *name);
+        let open = open.filter(|name| !given.iter().any(|(g, _)| g == name));
+        let open = open.map(str::to_owned).collect();
         if given.is_empty() {
-            return Ok(string(&action, at));
+            return Ok((string(&action, at), open));
         }
         let used = self.calls.entry(action.clone()).or_default();
         used.extend(given.iter().map(|(input, _)| input.clone()));
@@ -395,7 +410,118 @@ impl Lower<'_> {
             value: self.markup(Markup::Given, value),
         });
         let target = name(&format!("{}.@call:{action}", component.name), at);
-        Ok(node(E::Call(Box::new(target), args.collect()), at))
+        Ok((node(E::Call(Box::new(target), args.collect()), at), open))
+    }
+
+    /// The attributes of an element that runs actions by itself.
+    #[cfg(feature = "host")]
+    fn events(&mut self, heard: Vec<Heard>) -> Result<Vec<Expr>, Rejection> {
+        let (mut written, mut own) = (vec![], vec![]);
+        let mut place = (0, 0);
+        for heard in heard {
+            let at = self.file(heard.call);
+            place = at;
+            let component = self.component.map_or("", |c| c.name);
+            let Some((component_at, action_at)) = heard.done else {
+                let (call, open) = self.call(heard.call, &heard.fills, true)?;
+                let fills = heard.fills.iter().filter(|name| open.contains(name));
+                let fills = fills.cloned().collect::<Vec<_>>().join(" ");
+                let takes = matches!(heard.event.as_str(), "sort" | "drop");
+                let kind = heard.kind.unwrap_or_else(|| match takes {
+                    true => component.to_lowercase(),
+                    false => "-".into(),
+                });
+                let event = string(&heard.event, at);
+                own.push(node(
+                    E::List(vec![event, call, string(&fills, at), string(&kind, at)]),
+                    at,
+                ));
+                continue;
+            };
+            let (component_at, action_at) = (self.file(component_at), self.file(action_at));
+            let action = self.source[action_at.0..action_at.1].to_owned();
+            // Whatever the call leaves open is an input of the other action.
+            let text = self.source[at.0..at.1].to_owned();
+            let named = text.split('(').next().unwrap_or_default().trim().to_owned();
+            let inputs = self
+                .component
+                .and_then(|c| c.action(&named))
+                .unwrap_or_default();
+            let all: Vec<String> = inputs.iter().map(|(name, _)| (*name).to_owned()).collect();
+            let needed: Vec<String> = inputs
+                .iter()
+                .filter(|(_, needed)| *needed)
+                .map(|(name, _)| (*name).to_owned())
+                .collect();
+            let (call, open) = self.call(heard.call, &all, true)?;
+            let takes = open.join(" ");
+            let needed = open
+                .into_iter()
+                .filter(|name| needed.contains(name))
+                .collect();
+            let named = self.source[component_at.0..component_at.1].to_owned();
+            let named = match named.split_once('.') {
+                Some((alias, component)) => {
+                    member(name(alias, component_at), component, component_at)
+                }
+                None => name(&named, component_at),
+            };
+            let told = node(
+                E::Markup(
+                    Markup::Told(action.clone(), needed),
+                    self.alias.into(),
+                    Box::new(named),
+                ),
+                (component_at.0, action_at.1),
+            );
+            let args = vec![
+                told,
+                string(&action, at),
+                call,
+                string(&takes, at),
+                node(E::Bool(heard.event == "done.page"), at),
+            ];
+            written.push(self.attributes("listen", args, at));
+        }
+        if !own.is_empty() {
+            written.push(self.attributes("trigger", vec![node(E::List(own), place)], place));
+        }
+        Ok(written)
+    }
+
+    /// `Sales(year: 2026, later: "Loading sales")` stands for its text until
+    /// the part is due. Its arguments wait too.
+    #[cfg(feature = "host")]
+    fn later(&self, value: Expr) -> Expr {
+        let at = (value.start, value.end);
+        let E::Call(callee, mut args) = value.kind else {
+            return value;
+        };
+        let last = match &callee.kind {
+            E::Name(name) => name,
+            E::Property(_, name, false, _) => name,
+            _ => return node(E::Call(callee, args), at),
+        };
+        let part = last.starts_with(|c: char| c.is_ascii_uppercase());
+        let found = args
+            .iter()
+            .position(|arg| part && arg.label.as_deref() == Some("later"));
+        let Some(found) = found else {
+            return node(E::Call(callee, args), at);
+        };
+        let words = args.remove(found).value;
+        let part = |part, mut args: Vec<Expr>| {
+            args.insert(0, (*callee).clone());
+            let list = Box::new(node(E::List(args), at));
+            node(E::Markup(Markup::Part(part), self.alias.into(), list), at)
+        };
+        let whole = node(E::Call(callee.clone(), args), at);
+        let kind = E::Ternary(
+            Box::new(part("@due", vec![])),
+            Box::new(part("@shown", vec![whole])),
+            Box::new(part("@wait", vec![words])),
+        );
+        node(kind, at)
     }
 
     /// The call of the open form, or no text for a field of the component.
@@ -461,7 +587,14 @@ impl Lower<'_> {
             };
             // The library writes the space before its own attributes.
             if HOST
-                && matches!(piece, Piece::Press(..) | Piece::Open(..) | Piece::Field(_))
+                && matches!(
+                    piece,
+                    Piece::Press(..)
+                        | Piece::Open(..)
+                        | Piece::Field(_)
+                        | Piece::On(_)
+                        | Piece::Drag(..)
+                )
                 && let Some(Expr {
                     kind: E::Str(before),
                     ..
@@ -504,6 +637,11 @@ impl Lower<'_> {
                             Markup::Attribute
                         }
                     };
+                    #[cfg(feature = "host")]
+                    let value = match kind {
+                        Markup::Text => self.later(value),
+                        _ => value,
+                    };
                     parts.push(self.markup(kind, value));
                 }
                 // The library writes the attributes that submit the action.
@@ -511,23 +649,37 @@ impl Lower<'_> {
                     let code = self.file(code);
                     parts.push(self.control(code));
                 }
-                Piece::Press(code, disabled) if HOST => {
+                Piece::Press(code, disabled, words) if HOST => {
                     let at = self.file(code);
-                    let call = self.call(code, &[])?;
+                    let call = self.call(code, &[], false)?.0;
                     let disabled = self.given(disabled, E::Bool(false), at)?;
-                    parts.push(self.attributes("press", vec![call, disabled], at));
+                    let args = vec![call, disabled, string(&words, at)];
+                    parts.push(self.attributes("press", args, at));
                 }
-                Piece::Open(code, bound, files) if HOST => {
+                #[cfg(feature = "host")]
+                Piece::On(heard) => {
+                    let written = self.events(heard)?;
+                    parts.extend(written);
+                }
+                #[cfg(feature = "host")]
+                Piece::Drag(kind, code) => {
+                    let at = self.file(code);
+                    let kind = kind
+                        .unwrap_or_else(|| self.component.map_or("", |c| c.name).to_lowercase());
+                    let value = self.markup(Markup::Given, self.expr(code)?);
+                    parts.push(self.attributes("drag", vec![string(&kind, at), value], at));
+                }
+                Piece::Open(code, bound, files, saves) if HOST => {
                     append(&mut body, &mut parts, at);
                     let at = self.file(code);
-                    let call = self.call(code, &bound)?;
+                    let call = self.call(code, &bound, false)?.0;
                     let local = self.temporary();
                     body.push(bind("let", &local, call, at));
                     let files = match files {
                         true => self.file_bytes(code),
                         false => node(E::Int(0), at),
                     };
-                    let args = vec![name(&local, at), files];
+                    let args = vec![name(&local, at), files, string(&saves, at)];
                     self.form = Some(local);
                     self.action = Some(code);
                     parts.push(self.attributes("open", args, at));
@@ -536,7 +688,10 @@ impl Lower<'_> {
                     let hidden = self.hook("hidden", vec![self.within(at)], at);
                     parts.push(self.markup(Markup::Fields, hidden));
                 }
-                Piece::Close if HOST => self.form = None,
+                Piece::Close if HOST => {
+                    self.form = None;
+                    parts.push(self.attributes("close", vec![], at));
+                }
                 Piece::Field(field) if HOST => {
                     let written = self.field(*field)?;
                     parts.push(written);
@@ -558,6 +713,8 @@ impl Lower<'_> {
                     let shown = self.hook("problem", vec![self.within(at), input], at);
                     parts.push(self.markup(Markup::Fields, shown));
                 }
+                #[cfg(not(feature = "host"))]
+                Piece::On(_) | Piece::Drag(..) => {}
                 Piece::Control(_)
                 | Piece::Press(..)
                 | Piece::Open(..)

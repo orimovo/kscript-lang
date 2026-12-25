@@ -3493,7 +3493,8 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
         .collect();
     let declares = view_libraries(graph);
     let html: Vec<bool> = graph.iter().map(|m| exports_html(&m.stmts)).collect();
-    let events: Vec<Option<String>> = graph.iter().map(|m| live::words(&m.stmts)).collect();
+    let events: Vec<Option<(String, String)>> =
+        graph.iter().map(|m| live::words(&m.stmts)).collect();
     let looks: Vec<Option<LookHook>> = graph.iter().map(|m| look_hook(&m.stmts)).collect();
     for module in graph {
         let imports = &module.imports;
@@ -3693,7 +3694,7 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 }
                 let drawn = events[imports[alias]]
                     .as_ref()
-                    .map(|words| (alias.as_str(), words.as_str()));
+                    .map(|(words, on)| (alias.as_str(), words.as_str(), on.as_str()));
                 let mut plan =
                     match view_plan(name, children, imports, &declares, &html, drawn, stmt.start) {
                         Ok(plan) => plan,
@@ -3704,6 +3705,15 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                             None
                         }
                     };
+                if drawn.is_some()
+                    && let Some(c) = children
+                        .iter()
+                        .find(|c| c.property.is_some() && c.name == "later")
+                {
+                    let message =
+                        "later is the text that stands there while a part loads. Rename the field";
+                    unknown = unknown.or(Some((at, (c.start, c.end), "KS_DUPLICATE", message)));
+                }
                 let acts = methods.iter().any(|m| m.action);
                 if let Some(m) = methods.iter().find(|m| match m.name.as_str() {
                     "apply" => acts,
@@ -4382,7 +4392,7 @@ fn fence_text(fence: &syntax::Child) -> (usize, String) {
 fn view_component<'a>(
     name: &'a str,
     children: &'a [syntax::Child],
-    live: Option<(&'a str, &'a str)>,
+    live: Option<(&'a str, &'a str, &'a str)>,
 ) -> crate::views::Component<'a> {
     let named = |pick: fn(&syntax::Child) -> bool| {
         let picked = children.iter().filter(move |c| pick(c));
@@ -5054,7 +5064,7 @@ fn view_plan(
     imports: &BTreeMap<String, usize>,
     declares: &[Option<String>],
     html: &[bool],
-    drawn: Option<(&str, &str)>,
+    drawn: Option<(&str, &str, &str)>,
     start: usize,
 ) -> std::result::Result<Option<ViewPlan>, crate::views::Rejection> {
     use syntax::{Arg, E, Expr};
@@ -5101,7 +5111,7 @@ fn view_plan(
         body.extend(built.body);
         return Ok(Some(ViewPlan {
             result: format!("{alias}.Html"),
-            live: drawn.map(|(library, _)| live::Plan {
+            live: drawn.map(|(library, ..)| live::Plan {
                 library: library.to_owned(),
                 place: String::new(),
                 calls: built.calls,

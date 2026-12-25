@@ -14,15 +14,22 @@ use crate::view_html::{Calls, LIVE};
 const DRAW: &str = "draw";
 const PATCH: &str = "#patch";
 
-/// The words after `bind.` of a library that draws live pages.
-pub(super) fn words(stmts: &[Stmt]) -> Option<String> {
-    stmts.iter().find_map(|s| match &s.kind {
-        S::Constant { name, value, .. } if name == "events" => match &value.kind {
-            E::Str(words) => Some(words.clone()),
+/// The words after `bind.` of a library that draws live pages, and the events
+/// after `on:`.
+pub(super) fn words(stmts: &[Stmt]) -> Option<(String, String)> {
+    let constant = |wanted: &str| {
+        stmts.iter().find_map(|s| match &s.kind {
+            S::Constant { name, value, .. } if name == wanted => match &value.kind {
+                E::Str(words) => Some(words.clone()),
+                _ => None,
+            },
             _ => None,
-        },
-        _ => None,
-    })
+        })
+    };
+    Some((
+        constant("events")?,
+        constant("triggers").unwrap_or_default(),
+    ))
 }
 
 /// What the view of a component changes and calls.
@@ -469,6 +476,35 @@ pub(super) fn lower(
             passed.push((key, at.expr(value)));
         }
     }
+    // What names its records keeps it the same one wherever it is drawn.
+    let named = fields.iter().map(|(field, _)| {
+        let value = Box::new(at.get("this", &field.name));
+        at.expr(E::Markup(
+            Markup::Names(field.name.clone()),
+            plan.library.clone(),
+            value,
+        ))
+    });
+    let records = named.collect();
+
+    // Counter.@heard(): the one that `on:done.Counter.add` means.
+    declared.push(at.function(
+        own("@heard"),
+        vec![],
+        "string",
+        vec![at.give(at.text(&format!("{name} {version}")))],
+    ));
+    // `Counter(later: "Loading")`: whether it is drawn now, and what stands there.
+    let due = hook("due", vec![at.text(name), at.text(version)]);
+    declared.push(at.function(own("@due"), vec![], "bool", vec![at.give(due)]));
+    for (part, call, given, ty) in [
+        ("@wait", "waiting", "words", "string"),
+        ("@shown", "arrived", "content", result),
+    ] {
+        let body = vec![at.give(hook(call, vec![at.name(given)]))];
+        declared.push(at.function(own(part), vec![at.param(given, ty)], result, body));
+    }
+
     let kept = hook("kept", vec![live()]);
     let mount = vec![
         at.bind(
@@ -476,7 +512,12 @@ pub(super) fn lower(
             None,
             hook(
                 "begin",
-                vec![at.text(name), at.text(version), at.map(passed)],
+                vec![
+                    at.text(name),
+                    at.text(version),
+                    at.map(passed),
+                    at.expr(E::List(records)),
+                ],
             ),
         ),
         at.bind(

@@ -21,6 +21,31 @@ impl Compiler<'_, '_> {
             return Ok(self.passed(property, value));
         }
         #[cfg(feature = "host")]
+        if let Markup::Names(field) = kind {
+            return Ok(self.names(field, value));
+        }
+        #[cfg(feature = "host")]
+        if let Markup::Part(part) = kind {
+            let E::List(items) = &value.kind else {
+                return Err(sealed_error(span(value)));
+            };
+            let args: Vec<Arg> = items[1..]
+                .iter()
+                .map(|item| crate::view_html::argument(item.clone()))
+                .collect();
+            let (owner, name) = self.component_named(&items[0])?;
+            let id = self.cx.names[owner].get(format!("{name}.{part}").as_str());
+            let id = *id.ok_or_else(|| {
+                let message = "later is for a component that keeps its own values in the page";
+                err("KS_ARGUMENT", span(value), message)
+            })?;
+            return self.bind_call(owner, id, &args, None);
+        }
+        #[cfg(feature = "host")]
+        if let Markup::Told(action, needed) = kind {
+            return self.told(action, needed, value);
+        }
+        #[cfg(feature = "host")]
         if let Markup::Files(record) = kind {
             let ty = self.cx.checked_type(self.module, record, self.at)?;
             self.emit(Op::Int(self.files_of(&ty).unwrap_or(0)));
@@ -206,6 +231,78 @@ impl Compiler<'_, '_> {
         let layout = self.layout((0..=literals.len()).collect());
         self.emit(Op::Call(id, layout));
         Ok("string".into())
+    }
+
+    /// The component that `Row` or `parts.Row` names in the markup.
+    #[cfg(feature = "host")]
+    fn component_named<'a>(&self, callee: &'a Expr) -> Result<(usize, &'a str)> {
+        Ok(match &callee.kind {
+            E::Name(name) => (self.module, name),
+            E::Property(base, name, false, _) => {
+                let alias = match &base.kind {
+                    E::Name(alias) => self.cx.modules[self.module].imports.get(alias.as_str()),
+                    _ => None,
+                };
+                let unknown = || err("KS_IMPORT", span(callee), "Unknown import alias");
+                (*alias.ok_or_else(unknown)?, name)
+            }
+            _ => return Err(err("KS_VIEW", span(callee), "Name a component")),
+        })
+    }
+
+    /// `on:done.Row.more={changed}`: that `Row` has the action `more`, and that
+    /// it has each input that `changed` still needs.
+    #[cfg(feature = "host")]
+    fn told(&mut self, action: &str, needed: &[String], value: &Expr) -> Result<String> {
+        let (owner, name) = self.component_named(value)?;
+        let names = &self.cx.names[owner];
+        let find = |part: &str| names.get(format!("{name}.{part}").as_str()).copied();
+        let Some(heard) = find("@heard") else {
+            let message = format!("{name} is not a component that draws live pages");
+            return Err(err("KS_NAME", self.at, &message));
+        };
+        self.reachable(owner, *names.get(name).unwrap_or(&heard), self.at)?;
+        let Some(id) = find(&format!("@patch:{action}")) else {
+            let start = format!("{name}.@patch:");
+            let mut known: Vec<&str> = names
+                .keys()
+                .filter_map(|k| k.strip_prefix(&*start))
+                .collect();
+            known.sort_unstable();
+            let message = format!("{name} has no action {action}. It has {}", known.join(", "));
+            return Err(err("KS_NAME", self.at, &message));
+        };
+        let params = &self.cx.functions[id - 1].1.params;
+        if let Some(input) = needed
+            .iter()
+            .find(|n| !params.iter().any(|p| p.name == **n))
+        {
+            let message = format!(
+                "{name}.{action} has no input {input}. Give it here, as in {{changed({input}: value)}}"
+            );
+            return Err(err("KS_ARGUMENT", self.at, &message));
+        }
+        let layout = self.layout(vec![]);
+        self.emit(Op::Call(heard, layout));
+        Ok("string".into())
+    }
+
+    /// The ID that this field of a component holds or leads to.
+    #[cfg(feature = "host")]
+    fn names(&mut self, field: &str, value: &Expr) -> String {
+        if field == "id" || field.ends_with("Id") {
+            return self.passed("", value);
+        }
+        let start = self.body.ops.len();
+        let ty = self.expr(value).unwrap_or_default();
+        self.body.ops.truncate(start);
+        let plain = ty.trim_end_matches('?');
+        let named =
+            rule_id(plain).is_some_and(|id| self.cx.program.rules[id].fields.contains_key("id"));
+        match named {
+            true => self.passed("id", value),
+            false => self.none(),
+        }
     }
 
     /// Refuses a control that cannot send what its input takes, and names one

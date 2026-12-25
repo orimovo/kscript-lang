@@ -560,6 +560,18 @@ pub enum Markup {
     /// it lead to, such as `issue.id`. It is signed and never written.
     #[cfg(feature = "host")]
     Passed(String),
+    /// What names the record that this field of a component holds or points to:
+    /// the value of `id` or `orderId`, or the `id` of the record. Else null.
+    #[cfg(feature = "host")]
+    Names(String),
+    /// A part that the compiler wrote for the component that the first item of
+    /// the list names, called with the rest.
+    #[cfg(feature = "host")]
+    Part(&'static str),
+    /// `on:done.Row.more`: the name of that component, once it has this action
+    /// with these inputs.
+    #[cfg(feature = "host")]
+    Told(String, Vec<String>),
 }
 
 /// The parameter of a shorthand callback such as `.active` or `->trim()`.

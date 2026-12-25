@@ -1099,6 +1099,8 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             let now = SystemTime::now().duration_since(UNIX_EPOCH);
             let now = now.map_err(|_| "KS_IO")?.as_secs();
             match stamp {
+                // Never for a stamp, which a visitor sends.
+                Val::Null if *seconds < 0 => Ok(Val::Str(crate::seal::name(text).into())),
                 Val::Null => Ok(Val::Str(crate::seal::sign(text, now).into())),
                 Val::Str(stamp) if crate::seal::holds(text, stamp, now, *seconds) => {
                     Ok(Val::Str(stamp.clone()))

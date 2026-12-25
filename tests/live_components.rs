@@ -263,6 +263,162 @@ fn the_markup_carries_the_calls_and_kinds_that_the_library_writes() {
     assert!(!html.contains("Milk"), "{html}");
 }
 
+/// Everything but `click`, `submit` and `bind` that an element may hold.
+const BOARD: &str = r#"struct Card { id: int, name: string }
+component Row {
+    card: Card
+    more: int = 0
+    action add(times: int = 1, note?: string) => {more: more + times}
+    ```html
+<li drag={card.id}><button on:click.limit.1s={add}>{card.name}</button></li>
+    ```
+}
+component Board {
+    column: string
+    changes: int = 0
+    text: string = ""
+    action place(item: int, at: int, column: string) => {changes: changes + 1}
+    action find(value: string) => {text: value}
+    action keys(key: string) => {text: key}
+    action changed(times: int, why: string = "") => {changes: changes + times}
+    action save(text: string) => {text: text}
+    ```html
+<ol on:sort.row={place(column: column)} on:done.Row.add={changed} on:done.Row.add.page={changed(times: 3)}>{Row(card: Card(id: 7, name: "Tea"))}</ol>
+<input on:input.300ms={find} on:keydown.escape={draw} on:keydown.k.page={keys}>
+<div on:drop.row={place(at: 0, column: "x")} on:every.5s={draw} drag.board={column}></div>
+<form on:submit={save} on:input.1s={save}><input bind={text}></form>
+    ```
+}
+"#;
+
+#[test]
+fn events_and_drags_reach_the_library_with_what_they_fill() {
+    let p = Project::new("events");
+    let page = p
+        .both(&format!(
+            "{BOARD}let a: string = Board(column: \"new\")\necho a\n"
+        ))
+        .join("\n");
+    let page = page.replace("&quot;", "\"").replace(r#"\""#, "\"");
+    for expected in [
+        r#"data-on="[["sort","place {"at":null,"column":"new"}","item at","row"]]""#,
+        r#"data-on="[["input.300ms","find","value","-"],["keydown.escape","draw","","-"],["keydown.k.page","keys","key","-"]]""#,
+        // What the call gives itself, the event does not fill.
+        r#"[["drop","place {"at":0,"column":"x"}","item","row"],["every.5s","draw","","-"]]"#,
+        r#"data-drag="row" data-item="7""#,
+        r#"data-drag="board" data-item=""new"""#,
+        r#"data-call="add" data-words="limit.1s""#,
+        r#"data-hears="Row|add|changed|times why|false""#,
+        r#"data-hears="Row|add|changed {"times":3}|why|true""#,
+        r#"data-files="0" data-save="input.1s""#,
+    ] {
+        assert!(page.contains(expected), "{expected} in {page}");
+    }
+}
+
+#[test]
+fn an_event_is_checked_against_the_library_the_action_and_the_component() {
+    let p = Project::new("event-errors");
+    let row = "component Row {\n    n: int = 0\n    fn own() => {n: 2}\n    action add(times: int) => {n: times}\n    ```html\n<b>{n}</b>\n    ```\n}\n";
+    for (markup, code, at) in [
+        ("<p on:hover={go}>x</p>", "KS_VIEW", "on:hover={go}"),
+        (
+            "<p on:keydown.shout={go}>x</p>",
+            "KS_VIEW",
+            "on:keydown.shout=",
+        ),
+        (
+            "<p on:keydown.500ms={go}>x</p>",
+            "KS_VIEW",
+            "on:keydown.500ms=",
+        ),
+        ("<p on:every={go}>x</p>", "KS_VIEW", "on:every="),
+        ("<p on:every.900ms={go}>x</p>", "KS_VIEW", "on:every.900ms="),
+        (
+            "<button on:click.limit={go}>x</button>",
+            "KS_VIEW",
+            "on:click.limit=",
+        ),
+        (
+            "<p on:click.once={go}>x</p>",
+            "KS_VIEW",
+            "on:click.once={go}",
+        ),
+        ("<p on:drop.a.b={take}>x</p>", "KS_VIEW", "on:drop.a.b="),
+        (
+            "<p on:keydown={go} on:keydown={go}>x</p>",
+            "KS_VIEW",
+            "on:keydown={go}",
+        ),
+        ("<p on:keydown=\"go\">x</p>", "KS_VIEW", "on:keydown"),
+        ("<p on:keydown={gone}>x</p>", "KS_NAME", "{gone}"),
+        ("<p on:keydown={take}>x</p>", "KS_ARGUMENT", "take"),
+        (
+            "<svg on:keydown={go}></svg><svg><g on:keydown={go}/></svg>",
+            "KS_VIEW",
+            "on:keydown={go}",
+        ),
+        ("<form on:input={go}></form>", "KS_VIEW", "on:input={go}"),
+        (
+            "<form on:submit={go} on:input={take(1)}></form>",
+            "KS_VIEW",
+            "on:input={take(1)}",
+        ),
+        ("<p drag={n}></p><p drag={n}></p>", "KS_VIEW", "drag={n}"),
+        ("<p drag.A={n}></p>", "KS_VIEW", "drag.A={n}"),
+        ("<p drag={Row}></p>", "KS_SIGNATURE", "Row"),
+        ("<p on:done.Row={go}></p>", "KS_VIEW", "on:done.Row={go}"),
+        ("<p on:done.Row.own={go}></p>", "KS_NAME", "Row.own"),
+        ("<p on:done.Lost.add={go}></p>", "KS_NAME", "Lost.add"),
+        ("<p on:done.Row.add={take}></p>", "KS_ARGUMENT", "Row.add"),
+    ] {
+        let source = format!(
+            "{row}component Card {{\n    n: int = 0\n    action go() => {{n: 1}}\n    action take(item: int) => {{n: item}}\n    ```html\n{markup}\n    ```\n}}\n"
+        );
+        assert_eq!(p.refused(&source), (code.into(), at.into()), "{markup}");
+    }
+    let later =
+        "component Card {\n    later: string = \"\"\n    ```html\n<b>{later}</b>\n    ```\n}\n";
+    assert_eq!(p.refused(later).0, "KS_DUPLICATE");
+}
+
+/// Its text stands there until the library says that the part is due, and until
+/// then nothing of it runs, not even its arguments.
+#[test]
+fn a_part_that_loads_later_runs_only_when_it_is_due() {
+    let p = Project::new("later");
+    let source = "component Sales {\n    year: int\n    ```html\n<b>{year}</b>\n    ```\n}\nfn slow(): int {\n    echo \"slow\"\n    return 2026\n}\nview Page() {\n    ```html\n{Sales(year: slow(), later: \"Wait\")}\n    ```\n}\n";
+    let printed = p.both(&format!(
+        "{source}let a: string = Page()\necho a\ncomponent.hold()\nlet b: string = Page()\necho b\n"
+    ));
+    let text: Vec<&str> = printed
+        .iter()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .collect();
+    assert_eq!(text, ["slow", "<div><b>2026</b></div>", "<u>Wait</u>"]);
+    let (code, at) = p.refused("view Other(year: int) {\n    ```html\n<b>{year}</b>\n    ```\n}\nview Page() {\n    ```html\n{Other(year: 1, later: \"Wait\")}\n    ```\n}\n");
+    assert_eq!(
+        (code.as_str(), at.as_str()),
+        ("KS_ARGUMENT", "Other(year: 1, later: \"Wait\")")
+    );
+}
+
+/// The IDs of its records tell a component from the others of its kind. They
+/// reach the library, which never writes them.
+#[test]
+fn a_component_is_known_by_the_records_that_it_got() {
+    let p = Project::new("records");
+    let source = "struct Card { id: int, name: string }\nstruct Safe { id: hidden string, name: string }\ncomponent One {\n    card: Card\n    other: Card? = null\n    cards: list<Card> = []\n    ownerId: string = \"ann\"\n    name: string = \"x\"\n    safe: Safe\n    ```html\n<b>{card.name}</b>\n    ```\n}\n";
+    let printed = p.both(&format!(
+        "{source}let a: string = One(card: Card(id: 7, name: \"Tea\"), safe: Safe(id: \"s-9\", name: \"n\"))\necho component.records()\necho component.named(\"a\") == component.named(\"a\")\necho component.named(\"a\") == component.named(\"b\")\necho component.seal(\"a\", component.named(\"a\")) == null\n"
+    ));
+    assert_eq!(
+        printed,
+        [r#"[7,null,null,"ann",null,"s-9"]"#, "true", "false", "true"]
+    );
+}
+
 #[test]
 fn a_state_that_no_longer_fits_starts_again() {
     let p = Project::new("stale");
