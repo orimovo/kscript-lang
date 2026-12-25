@@ -18,10 +18,10 @@
 | `KSCRIPT_ENV=prod` in the project's `.env`, which is new on main, still downloaded the window program | It is refused as with `--env prod`: `a_command_finds_the_program_of_its_library_release` |
 | `kscript build --app` compiled the script before the environment was chosen | It is chosen first, as for every build |
 | `write` and `edit` of a dependency were called unknown when `kscript.json` had another mistake. So on main too | `a_wrong_manifest_says_where_and_what_was_meant` in `tests/settings.rs` |
-| `show: true` of `kscript/process` let a program write between the calls to the window | An app keeps the text and prints it itself |
+| `show: true` of `kscript/process` let a program write between the calls to the window | An app keeps the text and prints it itself: `tests/app_program.py` of kscript-libraries, on macOS and Linux |
 | Main and this branch both had a code `KS_PROGRAM` | A missing window program is `KS_WINDOW` |
 
 ## Open
 
-- The `show: true` case was run by hand on macOS, with `kscript/process` 0.2.1 of `feat/script-files` in a packed app. It gets a test when that version is in the catalogue.
+- Nobody has tried `show: true` in an app on Windows.
 - Breakpoints inside a button's function do not stop the debugger.
