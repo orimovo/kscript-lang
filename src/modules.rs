@@ -1862,7 +1862,7 @@ pub fn lib_get(root: &Path, omit: &[String]) -> Result<Value> {
     if !pins.is_empty() {
         lock["packages"] = json!(pins);
     }
-    let text = serde_json::to_string_pretty(&lock).unwrap() + "\n";
+    let text = locks::canonical(&lock);
     if text.len() > 64 * 1024 {
         return Err(error("KS_LOCK", "Library selection too large"));
     }
@@ -5731,7 +5731,7 @@ pub fn new_library(name: &str, root: &Path) -> Result<Value> {
     }
     directory(root.parent().ok_or_else(crate::usage)?)?;
     let manifest = json!({"schemaVersion":1,"name":name,"version":"0.1.0","kind":"library","exports":{".":"src/index.kscript"},"capabilities":[],"dependencies":{}});
-    let text = serde_json::to_string_pretty(&manifest).unwrap() + "\n";
+    let text = locks::canonical(&manifest);
     let fail = |_| {
         error(
             "KS_CREATE",
