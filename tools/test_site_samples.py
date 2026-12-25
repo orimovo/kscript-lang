@@ -110,6 +110,9 @@ class Examples(unittest.TestCase):
         """A project with these examples and the libraries they import."""
         sources = {name: (EXAMPLES / name).read_text(encoding="utf-8") for name in names}
         packages = needed(self.files, sources.values())
+        # Newer window libraries need no service. The compiler starts their program.
+        self.windows = "desktop" in packages and "service" not in needed(self.files, ['"kscript/desktop"'])
+        grants = {name: right for name, right in GRANTS.items() if name != "desktop" or not self.windows}
         for path, text in self.files.items():
             if path.partition("/")[0].removeprefix("kscript-") in packages:
                 (self.folder / path).parent.mkdir(parents=True, exist_ok=True)
@@ -117,7 +120,7 @@ class Examples(unittest.TestCase):
         for name, text in sources.items():
             (self.folder / name).write_text(text, encoding="utf-8")
         (self.folder / "kscript.json").write_text(json.dumps({"schemaVersion": 1, "dependencies": {
-            f"kscript/{name}": {"path": f"kscript-{name}", **GRANTS.get(name, {})} for name in sorted(packages)}}), encoding="utf-8")
+            f"kscript/{name}": {"path": f"kscript-{name}", **grants.get(name, {})} for name in sorted(packages)}}), encoding="utf-8")
         self.lock(names[0])
 
     def lock(self, name):
@@ -142,7 +145,7 @@ class Examples(unittest.TestCase):
         (beside / "play").write_text(json.dumps({"events": list(events)}), encoding="utf-8")
         # macOS can hold a new program for seconds before its first start.
         subprocess.run([program], stdin=subprocess.DEVNULL, check=True, timeout=60)
-        out = self.kscript(name, "--service", program)
+        out = self.kscript(name, "--service", f"desktop={program}" if self.windows else program)
         return out, [json.loads(line) for line in (beside / "calls").read_text(encoding="utf-8").splitlines()]
 
     def serve(self, name, *grants):

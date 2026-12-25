@@ -10,6 +10,7 @@ Somebody who made none of the choices read each merge of main into `feat/desktop
 | An environment that extends `production` still fetched the window program | A run in one fetches nothing, however it was chosen, and neither does one whose launch setups cannot be read. A command without developer tools fetches only for `dev`, `local`, `ci` or no name | `a_production_of_the_project_fetches_no_program` |
 | `"files"` could carry a `.env` file into a packaged app | The build stops. In kscript-libraries | `files_of_an_app_are_inside_the_project_and_not_the_app_itself` |
 | A refused call did not name its option for `hostReadLines` and `hostServiceSave`, named one of two for `hostCopy` and `hostServiceReplace`, and `kscript shell` had a wrong one for `hostRedisRead` | One table for a window, `build --app` and the shell | `a_refused_call_names_its_options`, `a_host_operation_requires_its_own_grant` |
+| The homepage's window examples gave the window library a service right, so they would stop at the first catalogue with the new library | They run with the library of today and with the next one | `tools/test_site_samples.py`, with both catalogues |
 
 ## Tried and refused
 
