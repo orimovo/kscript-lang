@@ -70,12 +70,20 @@ def released(folder):
     data = fetch(f"{base}/{name}", 64 * 1024 * 1024)
     if sha256(data).hexdigest() != sums.get(name):
         raise ValueError(f"{name} of v{version} does not match SHA256SUMS")
+    return unpack(data, folder), version
+
+
+def unpack(data, folder):
+    """The files that the released kscript reads beside itself, by name."""
     with ZipFile(BytesIO(data)) as archive:
-        # A released kscript wants the signature of its catalogue beside it.
-        for member in BESIDE:
+        # A signed release has the signature of its catalogue there too.
+        present = [member for member in BESIDE if member in archive.namelist()]
+        if not {"kscript", CATALOG} <= set(present):
+            raise ValueError("The release archive has no kscript with a catalogue")
+        for member in present:
             (folder / member).write_bytes(archive.read(member))
     (folder / "kscript").chmod(0o755)
-    return folder / "kscript", version
+    return folder / "kscript"
 
 
 class Project:
