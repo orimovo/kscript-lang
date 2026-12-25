@@ -130,6 +130,8 @@ It ends with code 3 when its service is away, or when a job ends with an error o
 
 On a server the queue has a place that you choose. Put `kscript-services` in a private folder, check it against the release checksum, and create `kscript-services.json` beside it (mode 0600 on macOS and Linux).
 
+⚠️ On Linux `kscript-services` needs Debian 12 or newer, or Ubuntu 24.04 or newer. Ubuntu 22.04 does not work.
+
 ```json
 { "jobs": "/srv/app/data/jobs.sqlite" }
 ```
