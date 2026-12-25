@@ -117,6 +117,10 @@ const POLL_MIN: Duration = Duration::from_millis(1);
 const POLL_MAX: Duration = Duration::from_millis(5);
 const POLL_FRESH: Duration = Duration::from_micros(100);
 const POLL_FRESH_FOR: Duration = Duration::from_millis(3);
+/// Small replies that wait for the host at most, and how large one is. The
+/// system takes that much of a new connection at once.
+const HANDED: usize = 4;
+const SMALL: usize = 8 << 10;
 /// A request follows right after its connection. This is less work than to wake
 /// the reactor for it, and a silent client costs no more than this.
 const FOLLOWS: Duration = Duration::from_micros(50);
@@ -590,6 +594,10 @@ struct Table {
     ready: VecDeque<Ready>,
     parked: VecDeque<(TcpStream, IpAddr, Time)>,
     replies: Vec<Reply>,
+    /// Whole replies that the reactor sends for a worker.
+    handed: VecDeque<Unsent>,
+    /// Whether the reactor waits on `wake`.
+    asleep: bool,
     /// Large bodies that are in a file or on their way into one.
     uploads: Vec<(IpAddr, Weak<()>)>,
     load: Load,
@@ -2337,6 +2345,37 @@ impl Sockets {
         Ok(())
     }
 
+    /// While another request waits for a worker the host sends a small reply, so
+    /// this one goes on at once. Else the connection comes back.
+    pub fn hand_over(
+        &self,
+        stream: TcpStream,
+        claim: Option<Claim>,
+        parts: [&[u8]; 2],
+    ) -> Option<(TcpStream, Option<Claim>)> {
+        let mut table = self.lock();
+        let size = parts[0].len() + parts[1].len();
+        let few = table.handed.len() < HANDED && table.reactor;
+        if size > SMALL || !few || table.ready.is_empty() {
+            drop(table);
+            return Some((stream, claim));
+        }
+        let bytes = parts.concat();
+        crate::memory::sent(bytes.capacity());
+        table.handed.push_back(Unsent {
+            stream,
+            claim,
+            bytes,
+            rest: None,
+        });
+        let asleep = table.asleep;
+        drop(table);
+        if asleep {
+            self.0.wake.notify_all();
+        }
+        None
+    }
+
     /// Sends the rest of a reply, and gives the connection's place back when
     /// that is done. It comes back when there is no room.
     pub fn reply(&self, unsent: Unsent) -> Option<Unsent> {
@@ -3026,6 +3065,20 @@ fn reactor(inner: Arc<Inner>) {
         if Arc::strong_count(&inner) == 1 {
             break;
         }
+        for _ in 0..HANDED {
+            let Some(mut unsent) = table.handed.pop_front() else {
+                break;
+            };
+            drop(table);
+            match crate::system::send_whole(&unsent.stream, [&unsent.bytes, b""]) {
+                Ok(left) if !left.is_empty() => {
+                    unsent.bytes = left;
+                    drop(Sockets(Arc::clone(&inner)).reply(unsent));
+                }
+                _ => drop(unsent),
+            }
+            table = inner.table.lock().unwrap_or_else(|e| e.into_inner());
+        }
         table.refresh();
         let gap = if table.now.saturating_sub(last_active) > QUIET_AFTER {
             SCAN_QUIET
@@ -3069,11 +3122,17 @@ fn reactor(inner: Arc<Inner>) {
             looked = Instant::now();
             table = inner.table.lock().unwrap_or_else(|e| e.into_inner());
         }
+        // Whoever finds it awake does not wake it.
+        if !table.handed.is_empty() {
+            continue;
+        }
+        table.asleep = true;
         let (guard, result) = inner
             .wake
             .wait_timeout(table, pause)
             .unwrap_or_else(|e| e.into_inner());
         table = guard;
+        table.asleep = false;
         woken = !result.timed_out();
     }
     table.reactor = false;

@@ -1582,6 +1582,33 @@ fn cork(stream: &TcpStream, on: bool) {
 #[cfg(not(all(target_os = "linux", feature = "host")))]
 fn cork(_: &TcpStream, _: bool) {}
 
+/// Sends what the client takes at once and ends the connection when that is
+/// all. What is left comes back.
+pub(crate) fn send_whole(stream: &TcpStream, parts: [&[u8]; 2]) -> Checked<Vec<u8>> {
+    let left = send_begun(stream, parts)?;
+    if left.is_empty() {
+        hang_up(stream)?;
+    } else {
+        cork(stream, false);
+    }
+    Ok(left)
+}
+
+fn send_begun(stream: &TcpStream, parts: [&[u8]; 2]) -> Checked<Vec<u8>> {
+    cork(stream, true);
+    let mut left = Vec::new();
+    for bytes in parts {
+        // After what the client did not take there is no use in trying.
+        let sent = if left.is_empty() {
+            push(stream, bytes)?
+        } else {
+            0
+        };
+        left.extend_from_slice(&bytes[sent..]);
+    }
+    Ok(left)
+}
+
 impl Host {
     /// Sends a reply and closes the connection. In a service this worker only
     /// sends what the client takes at once: the host does the rest, so a client
@@ -1614,17 +1641,15 @@ impl Host {
             return end(&stream);
         }
         stream.set_nonblocking(true).map_err(|_| "KS_IO")?;
-        cork(&stream, true);
-        let mut left = Vec::new();
-        for bytes in parts {
-            // After what the client did not take there is no use in trying.
-            let sent = if left.is_empty() {
-                push(&stream, bytes)?
-            } else {
-                0
-            };
-            left.extend_from_slice(&bytes[sent..]);
-        }
+        let (stream, claim) = if rest.is_none() && !unread {
+            match self.sockets.hand_over(stream, claim, parts) {
+                Some(back) => back,
+                None => return Ok(()),
+            }
+        } else {
+            (stream, claim)
+        };
+        let mut left = send_begun(&stream, parts)?;
         let sockets = self.sockets.clone();
         let done = |stream: TcpStream| {
             hang_up(&stream)?;
