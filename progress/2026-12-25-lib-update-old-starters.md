@@ -20,7 +20,7 @@
 | --- | --- |
 | Which bytes count | This catalogue's release, `src/released_packages.txt` (catalog/440.1, 473.1, 755.1; closed), or `released.txt` of the catalogue |
 | Which folders | `kscript/` ids at `libraries/kscript-x` or `kscript-x` (web starter). Never one from GitHub |
-| A changed or extra file | The folder stays, `reason: changed` |
+| A changed or extra file | The folder stays, `reason: changed`. With a newer release the whole update stops and names it (the rule of [kept project folders](2026-12-25-kept-project-folders.md)) |
 | After the move | The copy has a pin, as one from `lib add` |
 
 ## Checks

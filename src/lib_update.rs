@@ -4,7 +4,7 @@
 //!
 //! `kscript make app` copies libraries without a pin. Such a copy counts as
 //! installed only while its bytes are exactly those of a release.
-use super::change::{Change, exact, folder, missing, slug};
+use super::change::{Change, exact, folder, missing, occupied, slug};
 use super::install::{Check, Release, conflict, declared, manifest, shares};
 use super::*;
 
@@ -80,6 +80,18 @@ fn refused(id: &str, reason: &str) -> Value {
     e
 }
 
+/// Why nothing moves while a library that would is not as it was written.
+fn changed(all: &[(&str, String)]) -> Value {
+    let (id, at) = &all[0];
+    let mut e = occupied(id, at);
+    let folders: Vec<&str> = all.iter().map(|(_, at)| at.as_str()).collect();
+    e["help"] = json!(format!(
+        "Nothing was changed. Move these elsewhere, then update again: {}",
+        folders.join(", ")
+    ));
+    e
+}
+
 /// Why a library cannot move without another that the project keeps.
 fn alone(id: &str, kept: &[String], cause: Value) -> Value {
     let message = "The new version does not work with the version of this library in the project";
@@ -125,10 +137,11 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
     let mut kept = vec![];
     let mut queue = VecDeque::new();
     let mut again = vec![];
-    // What each folder holds, and the folders that stay because somebody
-    // changed them.
+    // What each folder holds.
     let mut pins: BTreeMap<&str, Value> = BTreeMap::new();
-    let mut theirs: Vec<&str> = vec![];
+    // Libraries with a newer release whose folder is not as it was written,
+    // and where each one is.
+    let mut edited: Vec<(&str, String)> = vec![];
     for (id, dep) in &app.dependencies {
         let pin = match (&dep.pin, &dep.path) {
             (None, Some(at)) if ours(id, dep) => {
@@ -179,6 +192,11 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
         };
         let release = match release {
             Some(release) if reason.is_empty() => release,
+            // It would have to be written over.
+            Some(release) if reason == "changed" && newer(release.version(), had) => {
+                edited.push((id, dep.path.clone().unwrap_or_else(|| folder(id))));
+                continue;
+            }
             _ if reason == "current" || names.is_empty() => {
                 let mut item = outcome(id, had, reason);
                 if reason != "current"
@@ -188,7 +206,6 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
                 }
                 if reason == "changed" {
                     item["path"] = json!(dep.path);
-                    theirs.extend(dep.path.as_deref());
                 }
                 kept.push(item);
                 continue;
@@ -202,6 +219,9 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
             added.push(json!({"package": id, "version": release.version()}));
         }
         queue.push_back(release);
+    }
+    if !edited.is_empty() {
+        return Err(changed(&edited));
     }
     for info in &commands {
         let (Some(id), had) = (info["package"].as_str(), info["version"].as_str()) else {
@@ -240,7 +260,8 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
         if let Some(dep) = declared(&mut data, &release.id) {
             dep["pin"] = release.declaration()["pin"].take();
         }
-        change.stage(&release, false, app.dependencies.get(&release.id))?;
+        let had = app.dependencies.get(&release.id);
+        change.stage(&release, false, had, pins.get(release.id.as_str()))?;
         ids.push(release.id);
     }
     let changed = !updated.is_empty() || !added.is_empty();
@@ -300,14 +321,9 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
             "KS_PACKAGE_CONFLICT",
             "The main program does not compile with the new versions",
         );
-        let mut help = "Nothing was changed. To take the new versions first and then change your code: kscript lib update --anyway".to_owned();
-        if !theirs.is_empty() {
-            help = format!(
-                "{help}\nThese folders hold changes of yours and were not updated: {}. To update one, move it away first.",
-                theirs.join(", ")
-            );
-        }
-        e["help"] = json!(help);
+        e["help"] = json!(
+            "Nothing was changed. To take the new versions first and then change your code: kscript lib update --anyway"
+        );
         let mut also = match problems.as_object_mut().and_then(|e| e.remove("also")) {
             Some(Value::Array(also)) => also,
             _ => vec![],

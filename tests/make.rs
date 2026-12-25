@@ -503,6 +503,15 @@ export fn window(title: string, state: any, view: function, width: int = 0, heig
     );
     let (made, report) = make("my-notes");
     assert!(made, "{report}");
+    // A folder that holds something of your own is left as it is.
+    let notes = work.0.join("mine/libraries/kscript-desktop/notes.txt");
+    fs::create_dir_all(notes.parent().unwrap()).unwrap();
+    fs::write(&notes, "mine").unwrap();
+    let (made, report) = make("mine");
+    assert!(!made && report["diagnostics"][0]["code"] == "KS_CREATE");
+    assert_eq!(fs::read_to_string(&notes).unwrap(), "mine");
+    assert!(!work.0.join("mine/kscript.json").exists());
+    assert_eq!(fs::read_dir(notes.parent().unwrap()).unwrap().count(), 1);
     let manifest = fs::read_to_string(work.0.join("my-notes/kscript.json")).unwrap();
     let manifest: Value = serde_json::from_str(&manifest).unwrap();
     assert_eq!(manifest["app"]["name"], "My notes");

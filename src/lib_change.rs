@@ -21,6 +21,21 @@ pub(super) fn missing(path: &Path) -> bool {
     matches!(path.symlink_metadata(), Err(e) if e.kind() == ErrorKind::NotFound)
 }
 
+/// Why nothing changes: what stands where a library goes is not a copy that
+/// KScript wrote, or it was changed since.
+pub(super) fn occupied(id: &str, at: &str) -> Value {
+    let mut e = error(
+        "KS_PACKAGE_CONFLICT",
+        "The folder of this library holds something of your own",
+    );
+    e["package"] = json!(id);
+    e["help"] = json!(format!(
+        "Nothing was changed. Move {at} elsewhere, then run this again."
+    ));
+    e["file"] = json!(at);
+    e
+}
+
 /// A folder that waits: its package, its pin, and whether it stays when the
 /// rest of the change fails.
 struct Ready {
@@ -31,6 +46,8 @@ struct Ready {
     at: String,
     /// It replaces a copy that had no pin.
     loose: bool,
+    /// The pin of the copy that it may take the place of.
+    was: Option<Value>,
 }
 
 /// Where a package of the project goes: a web starter has its copies beside
@@ -157,14 +174,27 @@ impl Change {
         self.work.join("new").join(slug(id))
     }
 
+    /// Whether a package may be written to `at`: nothing is there, or it is
+    /// exactly the copy that `was` records.
+    fn free(&self, id: &str, at: &str, was: Option<&Value>) -> Result<()> {
+        let place = self.root.join(at);
+        match missing(&place) || was.is_some_and(|pin| exact(&place, pin)) {
+            true => Ok(()),
+            false => Err(occupied(id, at)),
+        }
+    }
+
     /// Writes a package where nothing reads it yet. `had` is its declaration
-    /// before a change that replaces it.
+    /// before a change that replaces it, and `was` the pin of the copy it has.
     pub(super) fn stage(
         &mut self,
         release: &install::Release,
         stays: bool,
         had: Option<&Dependency>,
+        was: Option<&Value>,
     ) -> Result<()> {
+        let at = home(&release.id, had);
+        self.free(&release.id, &at, was)?;
         let new = dir(&self.work, "new")?;
         let place = dir(&new, &slug(&release.id))?;
         dir(&place, "src")?;
@@ -173,7 +203,6 @@ impl Change {
         }
         let id = release.id.clone();
         let pin = release.declaration()["pin"].take();
-        let at = home(&id, had);
         let loose = had.is_some_and(|dep| dep.pin.is_none());
         self.ready.push(Ready {
             id,
@@ -181,6 +210,7 @@ impl Change {
             stays,
             at,
             loose,
+            was: was.cloned(),
         });
         Ok(())
     }
@@ -233,6 +263,10 @@ impl Change {
 
     /// Puts the packages in place and writes the manifest, or neither.
     pub(super) fn commit(mut self, data: &Value, omit: &[String]) -> Result<()> {
+        // Every folder again, before the first one moves.
+        for Ready { id, at, was, .. } in &self.ready {
+            self.free(id, at, was.as_ref())?;
+        }
         let plan = self.ready.iter();
         let plan = plan.map(|r| json!({"id": r.id, "pin": r.pin, "loose": r.loose}));
         let plan = json!(plan.collect::<Vec<_>>());
@@ -249,7 +283,9 @@ impl Change {
     }
 
     fn replace(&self) -> Result<()> {
-        for Ready { id, at, .. } in &self.ready {
+        for Ready { id, at, was, .. } in &self.ready {
+            // One may have come since the first look.
+            self.free(id, at, was.as_ref())?;
             let place = self.root.join(at);
             if !missing(&place) {
                 dir(&self.work, "old")?;
