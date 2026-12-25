@@ -5,11 +5,11 @@ Parity row 14-151: SQL that the program builds is a build error.
 | Done | |
 | --- | --- |
 | `written` parameter | `text: written string` and `written list<string>`; `KS_SQL` for anything else |
-| Who builds SQL | `kscript/database`, `migration`, `orm`, `sql` by name, and a package the application pins (one place: `src/modules.rs`) |
+| Who builds SQL | `kscript/database`, `migration`, `orm`, `sql` by name, and the entry of a package the application pins (one place: `Graph::builds_sql` in `src/modules.rs`) |
 | Ways round | No function value of such a function; `kscript/service` refuses a `sql.` request from other files, at build or at run (`KS_SQL`) |
 | Libraries | kscript-libraries branch `feat/written-sql` marks the parameters; `Statement` is sealed |
 
-Check: `cargo test --features host,debug,ide,mcp,lsp --test it written_sql::` (6 passed).
+Check: `cargo test --features host,debug,ide,mcp,lsp --test it written_sql::` (9 passed).
 
 ## Open
 

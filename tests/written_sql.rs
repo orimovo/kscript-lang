@@ -59,13 +59,34 @@ impl App {
     }
 
     fn library(&self, name: &str, source: &str) {
+        self.library_in("libs", name, "", source);
+    }
+
+    /// A library in `folder`, with these lines as its own dependencies.
+    fn library_in(&self, folder: &str, name: &str, dependencies: &str, source: &str) {
         self.put(
-            &format!("libs/{name}/kscript.json"),
+            &format!("{folder}/{name}/kscript.json"),
             &format!(
-                r#"{{"schemaVersion":1,"name":"{name}","kind":"library","version":"1.0.0","exports":{{".":"src/index.kscript"}},"dependencies":{{}},"capabilities":[]}}"#
+                r#"{{"schemaVersion":1,"name":"{name}","kind":"library","version":"1.0.0","exports":{{".":"src/index.kscript"}},"dependencies":{{{dependencies}}},"capabilities":[]}}"#
             ),
         );
-        self.put(&format!("libs/{name}/src/index.kscript"), source);
+        self.put(&format!("{folder}/{name}/src/index.kscript"), source);
+    }
+
+    /// Lists `acme/query` with a pin of the entry and manifest it has now.
+    fn pins_query(&self) {
+        let hash = |file: &str| {
+            let bytes = fs::read(self.0.join("libs/acme/query").join(file)).unwrap();
+            format!("{:x}", Sha256::digest(bytes))
+        };
+        self.put(
+            "kscript.json",
+            &format!(
+                r#"{{"schemaVersion":1,"dependencies":{{"acme/query":{{"path":"libs/acme/query","pin":{{"version":"1.0.0","sourceSha256":"{}","manifestSha256":"{}"}}}}}}}}"#,
+                hash("src/index.kscript"),
+                hash("kscript.json")
+            ),
+        );
     }
 
     fn cli(&self, args: &[&str]) -> Output {
@@ -180,17 +201,58 @@ fn only_the_database_packages_build_sql() {
 fn a_pinned_package_builds_sql() {
     let app = App::new("pinned");
     app.library("acme/query", BUILDS);
-    let manifest = fs::read(app.0.join("libs/acme/query/kscript.json")).unwrap();
-    let hash = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
+    app.pins_query();
+    app.passes("import \"acme/query\" as lib\necho lib.built(\"a\")\n");
+}
+
+const QUERY: &str = "import \"acme/query\" as lib\necho lib.built(\"a\")\n";
+const PASSED_ON: &str = "export fn built(table: string): string => sql.built(table)\n";
+
+#[test]
+fn a_pin_frees_only_what_it_covers() {
+    let app = App::new("covered");
+    app.library(
+        "acme/query",
+        &format!("import \"./more.kscript\" as sql\n{PASSED_ON}"),
+    );
+    app.put("libs/acme/query/src/more.kscript", BUILDS);
+    app.pins_query();
+    assert_eq!(app.refused(QUERY), ["KS_SQL"]);
+}
+
+#[test]
+fn the_name_of_an_application_frees_nothing() {
+    let app = App::new("own-name");
     app.put(
         "kscript.json",
-        &format!(
-            r#"{{"schemaVersion":1,"dependencies":{{"acme/query":{{"path":"libs/acme/query","pin":{{"version":"1.0.0","sourceSha256":"{}","manifestSha256":"{}"}}}}}}}}"#,
-            hash(BUILDS.as_bytes()),
-            hash(&manifest)
-        ),
+        r#"{"schemaVersion":1,"name":"kscript/orm","dependencies":{}}"#,
     );
-    app.passes("import \"acme/query\" as lib\necho lib.built(\"a\")\n");
+    let codes = app.refused(&format!("{BUILDS}echo built(\"a\")\n"));
+    assert_eq!(codes, ["KS_SQL"]);
+}
+
+#[test]
+fn a_database_package_is_listed_by_the_application_or_by_another_one() {
+    let app = App::new("brought");
+    let line = r#""kscript/sql":{"path":"own/kscript/sql"}"#;
+    let source = format!("import \"kscript/sql\" as sql\n{PASSED_ON}");
+    for (name, codes) in [("acme/query", vec!["KS_SQL"]), ("kscript/orm", vec![])] {
+        app.depends(&[name]);
+        app.library_in("libs", name, line, &source);
+        app.library_in(&format!("libs/{name}/own"), "kscript/sql", "", BUILDS);
+        let found = app.refused(&QUERY.replace("acme/query", name));
+        assert_eq!(found, codes, "{name}");
+    }
+    // A shared one is the application's own.
+    app.depends(&["acme/query", "kscript/sql"]);
+    app.library_in(
+        "libs",
+        "acme/query",
+        r#""kscript/sql":{"shared":true}"#,
+        &source,
+    );
+    app.library("kscript/sql", BUILDS);
+    app.passes(QUERY);
 }
 
 #[test]

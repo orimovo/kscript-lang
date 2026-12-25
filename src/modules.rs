@@ -118,7 +118,7 @@ pub struct Module {
     // the application's rights, so those are neither local nor a package's.
     package: bool,
     /// Whether the file may give the database SQL that it built itself: see
-    /// `builds_sql`.
+    /// `Graph::builds_sql`.
     pub(crate) builds_sql: bool,
     dev: bool,
     pub source: String,
@@ -341,22 +341,13 @@ impl Module {
     }
 }
 
-/// The packages of KScript that write SQL of their own, under any path.
+/// The packages of KScript that write SQL of their own: see `Graph::builds_sql`.
 const SQL_PACKAGES: [&str; 4] = [
     "kscript/database",
     "kscript/migration",
     "kscript/orm",
     "kscript/sql",
 ];
-
-/// Whether a package may give the database SQL that it built: one of
-/// `SQL_PACKAGES`, or one that the application pins to the bytes of a release.
-/// The files of the application and a folder it wrote may not.
-/// `compiler/written.rs` holds every other file to SQL that is written in it.
-fn builds_sql(name: Option<&str>, taken: Option<&Dependency>) -> bool {
-    name.is_some_and(|name| SQL_PACKAGES.contains(&name))
-        || taken.is_some_and(|dep| dep.pin.is_some() || dep.published.is_some())
-}
 
 // An application may pass data to these reviewed adapters. A dependency
 // cannot acquire their host interface by copying a name or changing code.
@@ -2152,6 +2143,8 @@ struct Graph<'a> {
     // from a shared dependency that has already been parsed.
     seen: BTreeMap<PathBuf, Option<usize>>,
     packages: BTreeMap<String, Rc<Package>>,
+    /// The folders of `SQL_PACKAGES` that another one of them brought.
+    brought_sql: BTreeSet<PathBuf>,
     budget: u64,
     /// The files that a shell has read, and those that this line reads.
     #[cfg(all(feature = "host", feature = "ide"))]
@@ -2191,6 +2184,7 @@ impl<'a> Graph<'a> {
             modules: Vec::new(),
             seen: BTreeMap::new(),
             packages,
+            brought_sql: BTreeSet::new(),
             budget: MAX_BYTES,
             #[cfg(all(feature = "host", feature = "ide"))]
             texts: None,
@@ -2214,6 +2208,36 @@ impl<'a> Graph<'a> {
             });
         }
         self.library = library;
+    }
+
+    /// The application's own line for this very folder.
+    fn chosen(&self, package: &Package) -> Option<&'a Dependency> {
+        let dep = self.app.dependencies.get(package.name.as_ref()?)?;
+        let path = dep.path.as_ref()?;
+        (self.app.root.join(path) == package.root).then_some(dep)
+    }
+
+    /// Whether this is one of `SQL_PACKAGES` that the application lists, or
+    /// that such a package brings. A name alone, as in the folder of another
+    /// library, gives nothing.
+    fn sql_package(&self, package: &Package) -> bool {
+        let name = package.name.as_deref();
+        name.is_some_and(|name| SQL_PACKAGES.contains(&name))
+            && !std::ptr::eq(package, self.app)
+            && (self.chosen(package).is_some() || self.brought_sql.contains(&package.root))
+    }
+
+    /// Whether a file may give the database SQL that it built: one of an
+    /// `sql_package`, or the entry of a package that the application pins,
+    /// which is all that a pin covers. No file of the application may, by
+    /// any name. `compiler/written.rs` holds every other file to SQL that is
+    /// written in it.
+    fn builds_sql(&self, package: &Package, path: &Path) -> bool {
+        let pinned = |dep: &Dependency| dep.pin.is_some() || dep.published.is_some();
+        self.sql_package(package)
+            || (!std::ptr::eq(package, self.app)
+                && path == package.entry
+                && self.chosen(package).is_some_and(pinned))
     }
 
     /// Whether the application took this package from GitHub.
@@ -2323,6 +2347,9 @@ impl<'a> Graph<'a> {
         }
         let path = dep.path.as_ref().ok_or_else(unavailable)?;
         let root = resolve_path(package, &package.root, path, true)?;
+        if SQL_PACKAGES.contains(&spec) && self.sql_package(package) {
+            self.brought_sql.insert(root.clone());
+        }
         if let Some(loaded) = self.packages.get(spec) {
             if loaded.root != root {
                 return Err(error(
@@ -2470,16 +2497,7 @@ impl<'a> Graph<'a> {
         let contracts: Vec<_> = package.parts.iter().cloned().zip(parts).collect();
         // Only the precise package entry at the application's chosen local path
         // can hold a delegation. Never inherit it in a relative source file.
-        let direct = package
-            .name
-            .as_ref()
-            .filter(|_| path == package.entry)
-            .and_then(|name| self.app.dependencies.get(name))
-            .filter(|d| {
-                d.path
-                    .as_ref()
-                    .is_some_and(|p| self.app.root.join(p) == package.root)
-            });
+        let direct = self.chosen(package).filter(|_| path == package.entry);
         let service_access = direct.is_some_and(|d| d.service);
         let listen_access = direct.is_some_and(|d| d.listen);
         let write_access = direct.is_some_and(|d| d.write);
@@ -2512,13 +2530,7 @@ impl<'a> Graph<'a> {
             project: Rc::clone(&self.project),
             local: std::ptr::eq(package, self.app) && (depth == 0 || self.library.is_none()),
             package: !std::ptr::eq(package, self.app),
-            builds_sql: builds_sql(
-                package.name.as_deref(),
-                (!std::ptr::eq(package, self.app))
-                    .then(|| package.name.as_ref())
-                    .flatten()
-                    .and_then(|id| self.app.dependencies.get(id)),
-            ),
+            builds_sql: self.builds_sql(package, &path),
             #[cfg(feature = "lsp")]
             pinned: self.app.dependencies.values().any(|dep| {
                 (dep.pin.is_some() || dep.published.is_some())
