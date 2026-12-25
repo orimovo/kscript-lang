@@ -710,6 +710,8 @@ impl<'a> Context<'a> {
                     optional: false,
                     default: None,
                     group: None,
+                    // A call of the wrapped function is checked as one of it.
+                    written: p.written,
                     start: p.start,
                     end: p.end,
                 })

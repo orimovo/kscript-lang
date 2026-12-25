@@ -264,6 +264,7 @@ impl Compiler<'_, '_> {
         self.scopes.last_mut().unwrap().insert(
             name.into(),
             Binding {
+                written: false,
                 slot: counter,
                 kind: "int".into(),
                 mutable: false,
@@ -393,6 +394,16 @@ impl Compiler<'_, '_> {
             }
             _ => None,
         };
+        if let Some(lambda) = &found
+            && let Some((owner, id)) = lambda.declared
+            && !self.value_keeps_the_rule(owner, id)
+        {
+            return Err(err(
+                written::CODE,
+                span(e),
+                "This function takes SQL, so it is no value here. Call it by name",
+            ));
+        }
         // A value could be called from any file with any arguments, so a
         // constructor that takes private fields is never one.
         if let Some(lambda) = &found

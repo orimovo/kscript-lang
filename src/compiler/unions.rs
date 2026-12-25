@@ -490,6 +490,7 @@ impl Compiler<'_, '_> {
                 scope.insert(
                     name.clone(),
                     Binding {
+                        written: false,
                         slot,
                         kind,
                         mutable: false,
