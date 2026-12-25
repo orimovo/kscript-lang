@@ -32,6 +32,7 @@ mod host;
 mod lines;
 mod mapped;
 mod memory;
+mod name;
 #[cfg(feature = "own")]
 mod own;
 #[cfg(all(feature = "host", not(feature = "own")))]
@@ -64,50 +65,13 @@ mod words;
 mod image_codec;
 use image_codec::instructions;
 use kscript_meter as meter;
+use name::Name;
 use refinement::Rule;
 use vm::{Body, Op, Program};
 
-/// A text of the program: a constant, or a part of a rule. It lies in the image,
-/// so it takes no memory of its own and every thread can read it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Name(&'static str);
 type Constant = Name;
-impl From<&'static str> for Name {
-    fn from(text: &'static str) -> Self {
-        Self(text)
-    }
-}
-impl From<&Name> for values::Text {
-    fn from(name: &Name) -> Self {
-        Self::literal(name.0)
-    }
-}
-impl Name {
-    fn as_str(&self) -> &str {
-        self.0
-    }
-}
-impl std::ops::Deref for Name {
-    type Target = str;
-    fn deref(&self) -> &str {
-        self.0
-    }
-}
-impl std::borrow::Borrow<str> for Name {
-    fn borrow(&self) -> &str {
-        self.0
-    }
-}
-impl std::fmt::Display for Name {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.0)
-    }
-}
-impl PartialEq<str> for Name {
-    fn eq(&self, other: &str) -> bool {
-        self.0 == other
-    }
-}
+type Names = std::collections::BTreeSet<Name>;
+type Fields = std::collections::BTreeMap<Name, Name>;
 
 #[global_allocator]
 static HEAP: meter::Meter = meter::Meter;
@@ -337,7 +301,10 @@ pub fn start(bytes: &'static [u8]) {
             runtime::refuse(3, format_args!("{code}"))
         }
         launch(&options, &program.rules, || {
-            system::run(|| program.run(), || || program.run(), |fault| &fault.code)
+            words::turns(&program.rules, || {
+                system::renew();
+                system::run(|| program.run(), || || program.run(), |fault| &fault.code)
+            })
         });
     }
 }

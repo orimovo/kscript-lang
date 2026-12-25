@@ -2,7 +2,7 @@
 use crate::{
     gc::Shared,
     regex::Regex,
-    values::{MAX_BYTES, Text, Val},
+    values::{MAX_BYTES, Text, Val, table},
     version::Version,
 };
 use std::{
@@ -323,13 +323,16 @@ impl Domain {
     }
 }
 
+table!(OWN = METHODS);
+// Here, because a built program that needs no codec carries another `codec`.
+table!(pub CODEC = crate::codec::METHODS);
+
 // Native methods share their descriptors with the compiler, editor and MCP.
 pub fn methods() -> impl Iterator<Item = (&'static str, &'static str, usize, &'static str)> {
-    let own = crate::values::METHODS
+    crate::values::OWN
         .iter()
-        .chain(METHODS)
-        .chain(crate::codec::METHODS);
-    own.copied()
+        .chain(OWN.iter())
+        .chain(CODEC.iter())
         .chain(
             crate::values::TYPES
                 .iter()

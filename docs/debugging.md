@@ -27,7 +27,7 @@ echo order
 echo "order {order.id} has {order.lines.length} lines"
 ```
 
-Hidden values print as `<hidden>`, so secrets do not reach your terminal.
+Hidden values print as `<hidden>`, so secrets do not reach your terminal. To try a line without a file, use [the shell](shell.md).
 
 ## Step through in the terminal
 

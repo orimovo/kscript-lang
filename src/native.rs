@@ -118,6 +118,7 @@ fn standalone_runtime_sources_match_the_stripped_files() {
         include_str!("email.rs"),
         include_str!("gc.rs"),
         include_str!("refinement.rs"),
+        include_str!("name.rs"),
         include_str!("form.rs"),
         include_str!("mapped.rs"),
         include_str!("problems.rs"),
@@ -138,7 +139,7 @@ fn standalone_runtime_sources_match_the_stripped_files() {
         // The blanks before a line are gone, so no text may go over one.
         assert_eq!(text_over_a_line(file), None);
     }
-    assert_eq!(packed.len(), 21);
+    assert_eq!(packed.len(), 22);
 }
 
 /// The line where a text starts that ends on a later one without a backslash.
@@ -184,6 +185,59 @@ fn text_over_a_line(source: &str) -> Option<usize> {
         rest = &found[length..];
     }
     None
+}
+
+#[cfg(test)]
+#[path = "name.rs"]
+#[allow(dead_code)]
+mod name;
+
+/// The fields of a rule are searched in the order in which they are written.
+#[test]
+fn fields_in_the_data_of_a_program_are_found_as_in_a_map() {
+    use name::{Fields, Name, Names};
+    let texts = [
+        "",
+        "#item",
+        "#tag",
+        "#tag2",
+        "Zebra",
+        "a",
+        "aB",
+        "ab",
+        "z",
+        "\u{e9}t\u{e9}",
+    ];
+    for count in 0..=texts.len() {
+        let map: std::collections::BTreeMap<String, String> = texts[..count]
+            .iter()
+            .rev()
+            .map(|text| ((*text).to_owned(), format!("{text}?")))
+            .collect();
+        let written: Vec<_> = map
+            .iter()
+            .map(|(key, kind)| {
+                let text = |text: &str| Name(String::leak(text.to_owned()));
+                (text(key), text(kind))
+            })
+            .collect();
+        let names = Names(Vec::leak(written.iter().map(|(key, _)| *key).collect()));
+        let fields = Fields(Vec::leak(written));
+        assert_eq!(
+            (fields.len(), fields.is_empty()),
+            (map.len(), map.is_empty())
+        );
+        assert!(fields.keys().map(Name::as_str).eq(map.keys()));
+        assert!(fields.values().map(Name::as_str).eq(map.values()));
+        for text in texts.iter().chain(&["#", "A", "b", "zz"]) {
+            assert_eq!(
+                fields.get(*text).map(Name::as_str),
+                map.get(*text).map(String::as_str)
+            );
+            assert_eq!(fields.contains_key(*text), map.contains_key(*text));
+            assert_eq!(names.contains(*text), map.contains_key(*text));
+        }
+    }
 }
 
 #[test]
@@ -274,6 +328,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         email,
         gc,
         refinement,
+        name,
         form,
         mapped,
         problems,
@@ -289,8 +344,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         meter,
         cycle,
         standalone,
-    ] = <[&str; 21]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
-        .expect("twenty-one packed runtime sources");
+    ] = <[&str; 22]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
+        .expect("twenty-two packed runtime sources");
     // A function nothing calls is not written out. The others keep their
     // numbers, which a failure prints.
     let entered = program.reachable();
@@ -313,6 +368,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         ("sha256", sha256),
         ("gc", gc),
         ("refinement", refinement),
+        ("name", name),
         ("form", form),
         ("mapped", mapped),
         ("problems", problems),
@@ -589,9 +645,19 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         writeln!(source, "mod cycle {{\n{cycle}\n}}").unwrap();
         source.push_str("fn dispatch(slots: usize, options: &[String]) -> Execution { memory::arguments(options).map_err(|code| (code.into(), (0, 0), None, Default::default()))?; execute(slots) }\nfn check_deadline() -> Result<(), &'static str> { Ok(()) }\nfn check_run() -> Result<(), &'static str> { Ok(()) }\nfn step_budget() -> usize { runtime::STEPS }\n");
     } else {
-        source.push_str(
-            "use system::{check_deadline, check_run, steps as step_budget};\nfn dispatch(slots: usize, _: &[String]) -> Execution { system::run(|| execute(slots), || || execute(slots), |error| &error.0) }\n"
-        );
+        source.push_str("use system::{check_deadline, check_run, steps as step_budget};\n");
+        let run = "system::run(|| execute(slots), || || execute(slots), |error| &error.0)";
+        let turns = program.rules.iter().any(|r| r.name == crate::words::TURNS);
+        let run = if turns {
+            format!("words::turns(RULES.get_or_init(rules), || {{ system::renew(); {run} }})")
+        } else {
+            run.to_owned()
+        };
+        writeln!(
+            source,
+            "fn dispatch(slots: usize, _: &[String]) -> Execution {{ {run} }}"
+        )
+        .unwrap();
     }
     let throws = reached().any(|(_, b)| b.ops.iter().any(|op| matches!(op, Op::Raise)));
     // Only these fail with a list of what is wrong.
@@ -623,20 +689,20 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         )
         .unwrap();
         for item in &rule.text {
-            write!(source, "{item:?}.to_owned(),").unwrap();
+            write!(source, "Name({item:?}),").unwrap();
         }
         source.push_str("],variants:vec![");
         for member in &rule.variants {
-            write!(source, "{member:?}.to_owned(),").unwrap();
+            write!(source, "Name({member:?}),").unwrap();
         }
         source.push_str("],fields:");
         // An empty one needs no code that fills a map.
         if rule.fields.is_empty() {
             source.push_str("Default::default()");
         } else {
-            source.push_str("values::ordered(vec![");
+            source.push_str("Fields(&[");
             for (key, kind) in &rule.fields {
-                write!(source, "({key:?}.to_owned(),{kind:?}.to_owned()),").unwrap();
+                write!(source, "(Name({key:?}),Name({kind:?})),").unwrap();
             }
             source.push_str("])");
         }
@@ -644,19 +710,19 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         if rule.optional.is_empty() {
             source.push_str("Default::default()");
         } else {
-            source.push_str("names(vec![");
+            source.push_str("Names(&[");
             for key in &rule.optional {
-                write!(source, "{key:?}.to_owned(),").unwrap();
+                write!(source, "Name({key:?}),").unwrap();
             }
             source.push_str("])");
         }
         source.push_str(",checks:vec![");
         for term in &rule.checks {
-            write!(source, "{term:?}.to_owned(),").unwrap();
+            write!(source, "Name({term:?}),").unwrap();
         }
         write!(
             source,
-            "],name:{:?}.to_owned(),hidden:{}}},",
+            "],name:Name({:?}),hidden:{}}},",
             rule.name, rule.hidden
         )
         .unwrap();
@@ -845,7 +911,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 writeln!(source, "s.tick({id},{pc})?;").unwrap();
                 writeln!(source, "s.tick_at({id},{},1)?;", pc + 1).unwrap();
                 writeln!(source, "s.tick_at({id},{},2)?;", pc + 2).unwrap();
-                writeln!(source, "{{let value=s.locals[base+{receiver}].index(&s.locals[base+{index}])?; s.stack.push(value);}}").unwrap();
+                writeln!(source, "{{let value=local(&s.locals,base,{receiver}).index(local(&s.locals,base,{index}))?; s.push(value);}}").unwrap();
                 pc += 3;
             } else {
                 writeln!(source, "s.tick({id},{pc})?;").unwrap();
@@ -860,11 +926,11 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                     match keys {
                         0 => writeln!(
                             source,
-                            "runtime::release(&s.stack,{n},&mut s.locals[base+{slot}]);"
+                            "runtime::release(&s.stack,{n},local_mut(&mut s.locals,base,{slot}));"
                         ),
                         _ => writeln!(
                             source,
-                            "s.locals[base+{slot}].release_path(&s.stack,{n},{keys});"
+                            "local_mut(&mut s.locals,base,{slot}).release_path(&s.stack,{n},{keys});"
                         ),
                     }
                     .unwrap();
@@ -1176,7 +1242,9 @@ impl Scalars<'_> {
                         batch.slots.insert(i);
                         format!("v{i}")
                     } else {
-                        format!("match s.locals[base+{i}]{{ Val::Int(n)=>Some(n), _=>None }}")
+                        format!(
+                            "match local(&s.locals,base,{i}){{ Val::Int(n)=>Some(*n), _=>None }}"
+                        )
                     }
                 }
                 Binary(k) if self.batch.is_some() && d >= entry + 2 && &*p.strings[k] == "%" => {
@@ -1285,12 +1353,12 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands, 
         Bool(b) => format!("Val::Bool({b})"),
         String(i) => format!("Val::Str(values::Text::literal({}))", operands.text(p, i)),
         Literal(i) => format!("Val::literal({})?", string(i)),
-        Load(i) => format!("s.locals[base+{i}].clone()"),
+        Load(i) => format!("local(&s.locals,base,{i}).clone()"),
         List(n) => format!("runtime::list(&mut s.stack,{n})?"),
         Map(n) => format!("runtime::map(&mut s.stack,{n})?"),
         Join(n) => format!("runtime::join(&mut s.stack,{n})?"),
         LocalField(slot, k, optional) => format!(
-            "runtime::local_field(&s.locals[base+{slot}], {}, {optional}, s.stack.len())?",
+            "runtime::local_field(local(&s.locals,base,{slot}), {}, {optional}, s.stack.len())?",
             string(k)
         ),
         Field(k, optional) => format!(
@@ -1365,9 +1433,9 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands, 
         ),
         _ => {
             let stmt = match op {
-                Store(i) => format!("s.locals[base+{i}]=s.pop()?;"),
+                Store(i) => format!("*local_mut(&mut s.locals,base,{i})=s.pop()?;"),
                 SetPath(i, n) => format!(
-                    "{{let v=s.pop()?;let at=s.stack.len().checked_sub({n}).ok_or(\"KS_STACK\")?;let mut cost=0;let done=s.locals[base+{i}].set_path(&s.stack[at..],v,&mut cost);s.stack.truncate(at);s.charge(cost)?;done?;}}"
+                    "{{let v=s.pop()?;let at=s.stack.len().checked_sub({n}).ok_or(\"KS_STACK\")?;let mut cost=0;let done=local_mut(&mut s.locals,base,{i}).set_path(&s.stack[at..],v,&mut cost);s.stack.truncate(at);s.charge(cost)?;done?;}}"
                 ),
                 Clear(start, end) => {
                     format!("s.locals[base+{start}..base+{end}].fill(Val::Null);")
@@ -1385,7 +1453,7 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands, 
                     format!("if {cond}{{block={d};continue}}s.pop()?;")
                 }
                 RangeEnd(a, b, d) => {
-                    format!("if s.locals[base+{a}]==s.locals[base+{b}]{{block={d};continue}}")
+                    format!("if local(&s.locals,base,{a})==local(&s.locals,base,{b}){{block={d};continue}}")
                 }
                 Advance(a, b, d) => format!(
                     "if !runtime::advance(&mut s.locals[base..],{a},{b})?{{block={d};continue}}"
@@ -1420,5 +1488,5 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands, 
             return;
         }
     };
-    writeln!(code, "{{let value={text}; s.stack.push(value);}}").unwrap();
+    writeln!(code, "{{let value={text}; s.push(value);}}").unwrap();
 }

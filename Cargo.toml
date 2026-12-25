@@ -67,6 +67,12 @@ unsafe_code = "forbid"
 # Only `image/` has it: the runtime of a built program with windows.
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("own"))'] }
 
+[lints.clippy]
+# With the test in the pattern, what fails it goes on to the next arm.
+collapsible_match = "allow"
+# `cfg!` says which parts this build has.
+assertions_on_constants = "allow"
+
 [features]
 default = []
 # Experimental: run the entries of `parallel { }` at once. Plan step 11.

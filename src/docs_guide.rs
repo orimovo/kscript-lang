@@ -156,6 +156,7 @@ pub(crate) const CHAPTERS: &[Chapter] = &[
         "docs/convert.md"
     ),
     chapter!("testing", "Test and debug", "Testing", "docs/testing.md"),
+    chapter!("shell", "Test and debug", "The shell", "docs/shell.md"),
     chapter!(
         "debugging",
         "Test and debug",
@@ -261,6 +262,10 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
     (
         "KSCRIPT_UPDATE_VERSION",
         "Internal: the updater passes the running version to its helper.",
+    ),
+    (
+        "KSCRIPT_WORKER_HELPER",
+        "Internal: set for the processes that `kscript worker --workers` starts.",
     ),
     #[cfg(debug_assertions)]
     (

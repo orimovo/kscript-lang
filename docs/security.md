@@ -141,7 +141,7 @@ flowchart LR
 
 The optional [host](../src/system.rs) supplies text file and explicitly granted stream operations. A project cannot acquire them by renaming a library or editing a wrapper. Calls into pinned adapters are restricted to the application's own files, with the explicit service delegation described below for libraries. The [denial tests](../tests/io.rs) include transitive calls. Ordinary libraries remain free to manipulate data supplied by the caller. The lock protects dependency integrity. It grants no rights.
 
-[Deferred block methods](language.md#library-defined-contracts) are checked at declaration and invocation. The compiler checks every implementation of a signature against each library that can invoke it, including calls through application helpers. This conservative check can reject an unprivileged library even when a particular request would never reach the privileged method. Keep request policies pure and pass the data they need. The [authority regression](../tests/typed_blocks.rs) checks denial before execution. Method identities are private to one execution. A map with the same fields cannot supply a missing required method.
+[Deferred block methods](language.md#library-defined-contracts) are checked at declaration and invocation. The compiler checks every implementation of a signature against each library that can invoke it, including calls through application helpers, callbacks, add-ons and contracts. It looks only at library code that this program can reach, so a program that sends a job needs no right for its handler. What it cannot follow counts as reached, so it can still reject an unprivileged library even when a particular request would never reach the privileged method. The [handler tests](../tests/app_file_grants.rs) try each way. Keep request policies pure and pass the data they need. The [authority regression](../tests/typed_blocks.rs) checks denial before execution. Method identities are private to one execution. A map with the same fields cannot supply a missing required method.
 
 `--public DIR` publishes every file below a directory through `http.serveFile` in `kscript/http`. Only that reviewed adapter can call `hostFileInfo` and `hostSendFile`, so no package or application code can use the folder to read files. Application files and a dependency given `listen` can call `serveFile`, which only answers the current request. Names are lowercase with no leading dot or percent escape, so dot files and case aliases are refused. Links are refused, and hard links on Unix only. A case-insensitive file system serves a capitalised file under its lowercase name. `--public` may not overlap `--write`. Files are limited to 16 MiB, stream as bytes under the hash used for their `ETag`, and always carry `nosniff` and `default-src 'none'`. A transfer gets 5 s without progress and, overall, 5 s plus one second per 128 KiB, at most 30 s. The host sends it, so a slow reader holds no worker. A file rewritten in place during a send is cut short; replace files by renaming.
 
@@ -319,6 +319,8 @@ A [bundle](packages.md#decision-one-import-for-several-libraries) offers other l
 | A member that hides a name of the file | The alias is reserved, and a bare member name is never a value |
 | A member that takes the place of `bootstrap { }`, so that route files and their guards drop out | No member can have that name: `KS_REEXPORT` |
 | A changed member or bundle file | `KS_LOCK_DRIFT`. A pinned package is checked before it is read |
+| `lib add` or `lib update` that brings a package with rights | Neither gives one. They list what each package asks for. Only a right typed after `--allow` is written, and only for a package that asks for it |
+| An update that replaces your own changes, or another package with the same name | Only a folder whose files match its pin is replaced. The versions come from the signed catalogue of the installed release |
 | A right left behind | `lib remove` takes the declaration and its grants away together and prints them, also when the package itself is broken |
 | Many or circular bundles | The usual limits: depth 32, 256 modules, `KS_IMPORT_CYCLE` |
 
@@ -1112,6 +1114,55 @@ Sign-in is a library and provider feature. The compiler and the production CLI h
 | Forms | The same origin and a per-session CSRF token |
 | Signed notices | `jti` required and accepted once. A deletion notice ends that account's sessions |
 | Grant | Any library with `"service": true` can call `oidc.*`, including ending an account's sessions. Use a separate provider configuration per trust boundary |
+
+## Jobs and their handlers
+
+A handler of a job is the application's code. It runs with the application's rights only when the application calls it.
+
+| Who calls it | Rights | Guard |
+| --- | --- | --- |
+| `Resize->handle(item)` in a file of the application | Those of the application | A library cannot write this for a job it was given, and a job that its file does not export is private. The fields are checked first |
+| `kscript worker`, also built | Those of the application, so the flags of that command | The compiler writes the calls into a file of the application. `kscript/worker` takes and settles jobs, and never calls a handler |
+| `->dispatch(..)` with `--jobs now` | Those of the application | Only a dispatch in a file of the application is changed. Refused with `serve`, `build` and in production |
+| A `worker` block, or anything else in a library | Those of the library | `KS_GRANT` when the handler needs more |
+
+| Threat | Guard |
+| --- | --- |
+| A stored job names another handler, or no job | Only a job of the main program's files runs, by its exact name. Two jobs with one name are `KS_DUPLICATE` |
+| A stored payload with other fields | It passes the checks of the job's record first. A refused one fails without running |
+| A job that never ends | Each job has a step budget of its own. The worker shows the error and goes on |
+| Secrets in a log | The worker shows the name, number and attempt of a job and the type of an error, never a field or a message. Only `kscript queue show` shows fields |
+| A command that reads or deletes other people's jobs | `kscript queue` needs `--service` like every program, knows only the queues of this project, asks before it deletes many, and is refused in [production](settings.md#choose-an-environment) |
+
+## The local service
+
+`--service local` starts the `kscript-services` beside `kscript`, with settings and a queue in `.kscript/services` of the project.
+
+| Threat | Guard |
+| --- | --- |
+| Another program in its place | Its SHA-256 must be the one that the installed library release lists. A project, `PATH` and the network are never asked |
+| A project that brings a changed copy | The copy and its settings are written again at each start when they differ |
+| Settings that point elsewhere | They name one file, the queue of this project. There is no database, mail or key in them |
+| A link, a hard link or a folder of somebody else at one of these paths | Refused, also for `.kscript` itself |
+| Another user of the machine | The folder has mode 0700 and its files 0600. On Windows it has the rights of the project folder |
+| A program that changes the service it uses | Refused when a folder of `--edit` contains it |
+| Use on a server | Refused in the environment `prod` or `production` and in `kscript build` |
+
+Tests: [worker.rs](../tests/worker.rs), [local_service.rs](../tests/local_service.rs) and, in kscript-libraries, `worker_command.py`.
+
+## Lines typed in the shell
+
+[`kscript shell`](shell.md) runs what somebody types, with the checks of a file.
+
+| About | Rule |
+| --- | --- |
+| Rights | Only the flags of the start. A line, an import or a pasted text cannot add one |
+| Packages | The versions, digests and rights in `kscript.lock`. A package that asks for more than the lock says is refused, and the shell never writes the lock |
+| Hidden values | `<hidden>` at any depth, also as the value of a line. Reading one needs `->reveal()`, as in a file |
+| Private fields and sealed types | A line is a file of its own. It cannot read a `private` field of an imported type or make a sealed one |
+| A checked value | Keeps its proof for the lines after it, and loses it when its type is declared again. `any` data that only looks like a struct gets none |
+| What is kept | Variables in memory, inside `--memory`. Nothing is written to disk |
+| Production | Not in the production `kscript`. The developer command refuses in [production](settings.md#choose-an-environment), also when `.env` names it |
 
 ## Plain runs of a web entry
 
