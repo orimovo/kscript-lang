@@ -49,6 +49,7 @@ mod instances;
 mod iteration;
 mod literals;
 mod mappings;
+mod written;
 pub(crate) use literals::near_miss;
 mod markup;
 mod nullability;
@@ -390,6 +391,8 @@ struct Binding {
     mutable: bool,
     // A block-declared model carried by this value (F8).
     model: Option<queries::Model>,
+    // A `let` or `const` of texts that are written in the program.
+    written: bool,
     #[cfg(feature = "debug")]
     start_pc: usize,
 }
@@ -479,6 +482,8 @@ struct Context<'a> {
     // Scalar top-level `const` bindings that declared functions may read.
     // A repeated name maps to None and stays an ordinary duplicate binding.
     local_constants: Vec<HashMap<&'a str, Option<usize>>>,
+    /// Whether every result of a function is written: see `written.rs`.
+    written: std::cell::RefCell<HashMap<usize, bool>>,
     constant_values: Vec<Constant>,
     program: Program,
     deferred: Vec<DeferredBody>,
@@ -882,6 +887,7 @@ impl<'a> Context<'a> {
             declarations: vec![],
             constants: vec![HashMap::new(); modules.len()],
             local_constants: vec![HashMap::new(); modules.len()],
+            written: Default::default(),
             constant_values: vec![],
             program: Program::default(),
             strings: HashMap::new(),
@@ -2873,6 +2879,7 @@ impl Compiler<'_, '_> {
                 .insert(
                     name.into(),
                     Binding {
+                        written: false,
                         slot,
                         kind,
                         mutable,
@@ -2926,6 +2933,7 @@ impl Compiler<'_, '_> {
         self.scopes.last_mut().unwrap().insert(
             "any".into(),
             Binding {
+                written: false,
                 slot,
                 kind: SKIPPED.into(),
                 mutable: false,
@@ -3554,9 +3562,12 @@ impl Compiler<'_, '_> {
                         _ => kind,
                     };
                     let model = self.declared_model(name, value).or(self.model.take());
+                    // Read before the name is declared, which may hide one.
+                    let written = mode != "var" && self.holds_sql() && self.is_written(value);
                     let slot = self.declare(name, kind, mode == "var")?;
                     if let Some(b) = self.scopes.last_mut().unwrap().get_mut(name.as_str()) {
                         b.model = model;
+                        b.written = written;
                     }
                     self.emit(Op::Store(slot));
                 }
@@ -5725,6 +5736,9 @@ impl Compiler<'_, '_> {
         // Method selection already evaluated the receiver. Bind its stack
         // value once, ahead of the explicit arguments in source order.
         if let Some((actual, value)) = receiver {
+            if f.params[0].written {
+                self.written_argument(value)?;
+            }
             self.cast(
                 actual,
                 &self.cx.resolve(owner, &f.params[0].ty),
@@ -5948,6 +5962,9 @@ impl Compiler<'_, '_> {
                 } else {
                     None
                 };
+                if p.written {
+                    self.written_argument(&arg.value)?;
+                }
                 let actual = match word {
                     Some(kind) => kind,
                     None => self.expr_for(&arg.value, &expected)?,
@@ -5977,6 +5994,9 @@ impl Compiler<'_, '_> {
                     self.emit(Op::CastChoice(ty));
                 } else {
                     self.cast(&actual, &expected, Some(&arg.value))?;
+                }
+                if self.guards_frame(owner, p) {
+                    self.guard_frame(&arg.value)?;
                 }
             }
             layout.push(i);

@@ -1574,6 +1574,7 @@ fn instruction(
                 ),
                 Guard(d) => format!("guards.push((s.stack.len(),{d}));"),
                 Unguard => "guards.pop().ok_or(\"KS_STACK\")?;".into(),
+                NotSql => "s.stack.last().ok_or(\"KS_STACK\")?.not_sql()?;".into(),
                 Raise => {
                     "s.thrown=Some(runtime::raise(s.pop()?,std::iter::once(s.location))?);return Err(\"KS_THROW\".into());"
                         .into()

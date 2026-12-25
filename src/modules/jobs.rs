@@ -147,6 +147,7 @@ impl Graph<'_> {
             manifest: first.manifest.clone(),
             local: true,
             package: false,
+            builds_sql: false,
             dev: first.dev,
             stmts: syntax::parse_source(&source, false)?,
             source: source.into(),
