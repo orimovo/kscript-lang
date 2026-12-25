@@ -29,10 +29,8 @@ fn show(id: string): web.Response {
 fn add(request: http.Request): web.Response {
     let input = web.read(request)
     if not input.ok => return reply(input.status)
-    let total = sql.query("SELECT count(*) AS total FROM books")
-    let id: int = total.rows[0].total + 1
-    let made = Book->create({id: id, title: field(request, "title"), secret: false})
-    return made.ok ? routes.text("{id}", status: http.created) : reply(http.serviceUnavailable)
+    let made = Book->create(title: field(request, "title"), secret: false)
+    return routes.text("{made.id}", status: http.created)
 }
 
 fn total(): string {

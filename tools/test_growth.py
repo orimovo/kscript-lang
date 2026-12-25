@@ -67,7 +67,7 @@ class Growth(unittest.TestCase):
 
 
 class Deployed(unittest.TestCase):
-    result = {"startupInstructions": 100, "peakKiB": 100, "keptKiB": 0,
+    result = {"startupInstructions": 100, "ownKiB": 100, "keptKiB": 0, "bytes": 100,
               "requestInstructions": {"page": 100}}
 
     def failures(self, **changes):
@@ -77,9 +77,13 @@ class Deployed(unittest.TestCase):
     def test_only_figures_over_the_limit_fail(self):
         self.assertEqual(self.failures(), [])
         self.assertEqual(self.failures(startupInstructions=110), [])
-        for change in ({"startupInstructions": 111}, {"peakKiB": 120}, {"keptKiB": 5000},
+        for change in ({"startupInstructions": 111}, {"ownKiB": 120}, {"bytes": 111}, {"keptKiB": 5000},
                        {"requestInstructions": {"page": 111}}, {"bodyOrder": 2.0}):
             self.assertEqual(len(self.failures(**change)), 1, change)
+
+    def test_pages_of_files_are_no_memory_of_the_program(self):
+        status = "Name:\tapp\nVmHWM:\t    4180 kB\nVmRSS:\t    4000 kB\nRssAnon:\t 380 kB\nRssFile:\t    3616 kB\n"
+        self.assertEqual(deployed.memory(status), (4000, 4180, 564))
 
     def test_a_figure_without_a_baseline_is_refused(self):
         with self.assertRaises(ValueError):
