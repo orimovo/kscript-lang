@@ -406,14 +406,15 @@ fn the_library_gets_what_the_page_passed_in_and_an_action_reads() {
             "action go() => {n: deep.tag.id + deep.tag->shown()}",
             json!({"deep.tag": {"id": 9}}),
         ),
-        // An input of the same name is not the field, and a hidden value stays out.
+        // An input of the same name is not the field. A hidden value can name
+        // the record too, and only the signature takes it.
         (
             "action go(key: string = \"\") => {n: key.length}",
             json!({}),
         ),
         (
             "action go() => {n: tag.id + tag.note->reveal().length}",
-            json!({"tag.id": 9, "tag.note": null}),
+            json!({"tag.id": 9, "tag.note": "4711"}),
         ),
     ] {
         let printed = p.both(&format!("{types}{}{shown}", component(action)));

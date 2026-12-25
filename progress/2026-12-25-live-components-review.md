@@ -16,6 +16,7 @@ An independent security review of [components that keep their own state](2026-12
 | With a shared key and a new version of the site, each press on an open page was 500, for 12 hours | 409 with a page that works | `live.py` `renewed` |
 | The first press of a visitor was refused when that page had set the session cookie | It works, only from a page of this site | `live.py` `seals` |
 | `sid`, `auth_token`, `PHPSESSID` and guest cookies did not bind a page to a person | They do | `live.py` `seals` |
+| A `hidden` value that an action reads was not part of that | It is, in the signature only | `the_library_gets_what_the_page_passed_in_and_an_action_reads` |
 | Two components of one name and shape in two files, or one on two sites with one key, took each other's state | The file and the host are signed | `another_package_…`, `live.py` `seals` |
 | A file or a repeated text for a text input, and thousands of fields, were 500 | 403 and 400 | `live.py` `posted` |
 | Text over 16 KiB was 500 after the action had run | 422 beside the input, before it runs | `live.py` `posted` |
@@ -41,7 +42,6 @@ Each repair was broken on purpose, and its test failed.
 | --- | --- |
 | One text of a plain form over 8,192 bytes as sent is 400, and the script says that the site was not reached | The limit of all forms. In the guide |
 | An action that returns over 16 KiB is 500 after it ran | Only its author can know the size before. The message names the field. In the guide |
-| A hidden value that names the record is not signed | Pass an ID beside it |
 | A list of records that cannot travel and have no field `id` is not signed | Give them one |
 | A session cookie of another name does not bind a page | In the guide. The compiler could learn the name later |
 

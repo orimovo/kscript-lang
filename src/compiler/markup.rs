@@ -331,6 +331,19 @@ impl Compiler<'_, '_> {
         if let Some(ty) = self.travels(value) {
             return ty;
         }
+        // It only goes into the signature, which does not show it.
+        let shown = Expr {
+            kind: E::Method(
+                Box::new(value.clone()),
+                "reveal".into(),
+                vec![],
+                value.start,
+            ),
+            ..value.clone()
+        };
+        if let Some(ty) = self.travels(&shown) {
+            return ty;
+        }
         let fields = rule_id(item).map(|id| self.cx.program.rules[id].fields.clone());
         let mut fields = fields.unwrap_or_default();
         let id = fields.remove_entry("id");
