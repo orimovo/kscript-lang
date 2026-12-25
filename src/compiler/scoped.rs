@@ -275,6 +275,10 @@ pub(super) struct Handler {
     text: bool,
     // The block's `handleX(self, value: T)` hooks by the exact type `T`.
     named: Vec<(String, usize)>,
+    // A caller may catch a result of the wrong type.
+    raises: bool,
+    // The check of a result that a `try` of the body itself must not catch.
+    late: Option<(Op, Span)>,
 }
 
 /// What a refusal says. Also how a compiled guard is told from other code.
@@ -1557,7 +1561,7 @@ impl Compiler<'_, '_> {
             #[cfg(not(feature = "host"))]
             let named = vec![];
             let body = child.body.as_ref().unwrap();
-            self.handler_hook(body, value, open, Some(named))?
+            self.handler_hook(body, value, open, Some(named), false)?
         };
         self.at = member;
         if guard.is_some() {
@@ -3241,7 +3245,15 @@ impl Compiler<'_, '_> {
 
     pub(super) fn handler_body(&mut self, stmts: &[Stmt], result: String) -> Result<()> {
         // A block method answers its library, not a client.
-        self.handler_hook(stmts, result, false, None).map(|_| ())
+        self.handler_hook(stmts, result, false, None, false)
+            .map(|_| ())
+    }
+
+    /// As `handler_body`, for a function value: whoever calls it can catch a
+    /// result that is not of its type.
+    pub(super) fn raising_body(&mut self, stmts: &[Stmt], result: String) -> Result<()> {
+        self.handler_hook(stmts, result, false, None, true)
+            .map(|_| ())
     }
 
     /// Compile a handler body and report which hook its returns feed. `named`
@@ -3252,6 +3264,7 @@ impl Compiler<'_, '_> {
         result: String,
         text: bool,
         named: Option<Vec<(String, usize)>>,
+        raises: bool,
     ) -> Result<Hook> {
         if !result.is_empty() && !returns(stmts) {
             return Err(err(
@@ -3272,6 +3285,8 @@ impl Compiler<'_, '_> {
             data: named.is_some(),
             text,
             named: named.unwrap_or_default(),
+            raises,
+            late: None,
         }));
         let loops = std::mem::take(&mut self.loops);
         let regions = std::mem::take(&mut self.regions);
@@ -3284,6 +3299,10 @@ impl Compiler<'_, '_> {
         }
         for i in handler.exits {
             self.patch(i)
+        }
+        if let Some((check, at)) = handler.late {
+            let pc = self.emit(check);
+            self.spans[pc] = at;
         }
         if handler.result.is_empty() {
             self.emit(Op::Pop);
@@ -3301,7 +3320,16 @@ impl Compiler<'_, '_> {
         }
         let value = value.ok_or_else(|| err("KS_RETURN", self.at, "Expected a handler result"))?;
         let expected = self.handler.as_ref().unwrap().result.clone();
-        let actual = self.expr_for(value, &expected)?;
+        let raises = self.handler.as_ref().unwrap().raises;
+        let actual = match &value.kind {
+            // Checked as one value, so a field fails at that check too.
+            E::Map(..) | E::List(_) if raises && self.checked_whole(value, &expected) => {
+                self.plain_fields(value, &expected)?;
+                self.literal(value, &expected, false)?;
+                self.with_ids(value, &expected)?
+            }
+            _ => self.expr_for(value, &expected)?,
+        };
         if self.handler.as_ref().unwrap().data {
             self.returnable(&actual, &expected, span(value))?;
         }
@@ -3322,7 +3350,18 @@ impl Compiler<'_, '_> {
             return self.finish_exit(Exit::Return);
         }
         match (*hook, text) {
-            (Hook::Value, _) => self.cast(&actual, &expected, Some(value))?,
+            (Hook::Value, _) => {
+                let before = self.body.ops.len();
+                self.cast(&actual, &expected, Some(value))?;
+                if raises && self.body.ops.len() == before + 1 {
+                    self.catchable(before, &expected);
+                    if !self.regions.is_empty() && matches!(self.body.ops[before], Op::Boundary(_))
+                    {
+                        let check = self.body.ops.pop().zip(self.spans.pop());
+                        self.handler.as_mut().unwrap().late = check;
+                    }
+                }
+            }
             (Hook::Open | Hook::Text, true) => *hook = Hook::Text,
             (Hook::Open | Hook::Typed, false) => {
                 *hook = Hook::Typed;
@@ -3355,6 +3394,8 @@ pub(super) struct Lambda {
     pub(super) writes: std::cell::OnceCell<HashSet<(String, bool)>>,
     pub(super) size: usize,
     pub(super) declared: Option<(usize, usize)>,
+    // Its result type stands in the source, not only in the slot it fills.
+    pub(super) typed: bool,
 }
 
 impl Lambda {
@@ -3373,6 +3414,7 @@ impl Lambda {
             writes: Default::default(),
             size: 0,
             declared: Some((owner, id)),
+            typed: false,
         }
     }
 }
@@ -3405,6 +3447,7 @@ impl Compiler<'_, '_> {
             writes: Default::default(),
             size,
             declared: None,
+            typed: f.result.is_some(),
         })
     }
 
@@ -3645,6 +3688,32 @@ impl Context<'_> {
         Ok(needed)
     }
 
+    /// The bodies of `kscript/terminal` that call a function they were given,
+    /// as a question for a type of the script's own does. It is reviewed and
+    /// calls no other function, so whoever calls it answers for that one.
+    fn passed_functions(&self, bodies: &[(usize, &Body, &Vec<Span>)]) -> HashSet<usize> {
+        let mut passed = HashSet::new();
+        let reviewed =
+            |module: &Module| module.package() == Some("kscript/terminal") && module.host_adapter();
+        let reviewed: Vec<bool> = self.modules.iter().map(reviewed).collect();
+        loop {
+            let known = passed.len();
+            for (id, (module, body, _)) in bodies.iter().enumerate() {
+                let calls = |op: &Op| match op {
+                    Op::Apply(_) => true,
+                    Op::Call(id, _) => passed.contains(id),
+                    _ => false,
+                };
+                if reviewed[*module] && body.ops.iter().any(calls) {
+                    passed.insert(id);
+                }
+            }
+            if passed.len() == known {
+                return passed;
+            }
+        }
+    }
+
     // A library can invoke any implementation of a signature that flows
     // through a value. Check every possible edge, including indirect calls
     // through private application helpers. Never rely on a runtime branch.
@@ -3657,10 +3726,20 @@ impl Context<'_> {
             return Ok(());
         }
         let bodies = self.bodies(sources);
+        let passed = self.passed_functions(&bodies);
+        let applies = |op: &Op| match op {
+            Op::Apply(_) => true,
+            Op::Call(id, _) => passed.contains(id),
+            _ => false,
+        };
         let mut implementations: HashMap<usize, Vec<usize>> = HashMap::new();
         let mut invocations = maps::BTreeMap::new();
-        for &(module, body, spans) in &bodies {
+        for (id, &(module, body, spans)) in bodies.iter().enumerate() {
+            let own = self.application(module) || passed.contains(&id);
             for (&op, &at) in body.ops.iter().zip(spans) {
+                if applies(&op) && !own {
+                    invocations.entry((module, FUNCTIONS)).or_insert(at);
+                }
                 match op {
                     Op::Attach(signature, id, _) => {
                         implementations.entry(signature).or_default().push(id)
@@ -3669,9 +3748,6 @@ impl Context<'_> {
                     Op::Closure(id, _, _) => implementations.entry(FUNCTIONS).or_default().push(id),
                     Op::Invoke(signature, _, _) if !self.application(module) => {
                         invocations.entry((module, signature)).or_insert(at);
-                    }
-                    Op::Apply(_) if !self.application(module) => {
-                        invocations.entry((module, FUNCTIONS)).or_insert(at);
                     }
                     _ => {}
                 }
@@ -3707,15 +3783,14 @@ impl Context<'_> {
                 // restriction, so inspect its calls on the invoker's behalf.
                 if self.application(owner) {
                     for op in &body.ops {
+                        if applies(op)
+                            && expanded.insert((caller, FUNCTIONS))
+                            && let Some(ids) = implementations.get(&FUNCTIONS)
+                        {
+                            pending.extend(ids);
+                        }
                         match *op {
                             Op::Call(target, _) => pending.push(target),
-                            Op::Apply(_) => {
-                                if expanded.insert((caller, FUNCTIONS))
-                                    && let Some(ids) = implementations.get(&FUNCTIONS)
-                                {
-                                    pending.extend(ids);
-                                }
-                            }
                             Op::Invoke(target, _, _) => {
                                 pending.push(target);
                                 if expanded.insert((caller, target))
