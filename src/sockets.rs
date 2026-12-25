@@ -1308,7 +1308,7 @@ impl Table {
         for head in self.heads.split_off(if worker { from } else { 0 }) {
             let old = self.now.saturating_sub(head.since) >= POLL_FRESH_FOR;
             // The rest of a body comes in while the worker does other things.
-            let (read, rest) = if worker && (old || head.head.is_some()) {
+            let (read, rest) = if worker && old {
                 (false, Some(head))
             } else {
                 self.read_head(head)
