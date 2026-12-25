@@ -125,7 +125,7 @@ RestartSec=10
 WantedBy=multi-user.target
 ```
 
-It ends with code 3 when a job runs out of steps or its service is away, and systemd starts it again.
+It ends with code 3 when its service is away, or when a job ends with an error of KScript itself, such as a missing file or no steps left. systemd starts it again, and the job comes back when its `lease` is over.
 
 On a server the queue has a place that you choose. Put `kscript-services` in a private folder, check it against the release checksum, and create `kscript-services.json` beside it (mode 0600 on macOS and Linux).
 

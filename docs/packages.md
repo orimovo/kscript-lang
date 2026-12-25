@@ -199,6 +199,7 @@ $ kscript lock
 | Where the versions come from | The installed release. The command uses no network. `kscript update` installs a newer release |
 | What it changes | Folders of `kscript/` libraries that hold exactly what they were installed with, and their pins. A version goes up, never down |
 | Shared packages that are new | Come along, and are listed |
+| One library that needs a newer other one | `KS_PACKAGE_CONFLICT` with the whole command, such as `kscript lib update kscript/orm kscript/sql`. Nothing changes |
 | Labels and rights | Stay. A right that a new version asks for is listed and not given |
 | A folder you changed, a package of your own | Stays. Name it, and the command is refused and changes nothing |
 | Your program | The main program is compiled with the new versions first. If that fails, nothing changes and you see the errors. `--anyway` takes the versions, so that you can change your code after it |
