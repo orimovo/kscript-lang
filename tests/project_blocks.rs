@@ -78,9 +78,15 @@ impl Project {
     }
 
     fn run(&self, args: &[&str]) -> (Option<i32>, Value) {
+        self.run_in(None, args)
+    }
+
+    /// With this value of KSCRIPT_ENV in the shell.
+    fn run_in(&self, environment: Option<&str>, args: &[&str]) -> (Option<i32>, Value) {
         let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
             .current_dir(&self.0)
             .env_remove("KSCRIPT_ENV")
+            .envs(environment.map(|name| ("KSCRIPT_ENV", name)))
             .args(args)
             .output()
             .unwrap();
@@ -202,12 +208,12 @@ fn a_command_runs_in_the_project_and_the_main_program_does_not() {
     );
 }
 
-#[test]
-fn a_command_has_the_settings_of_the_project() {
-    let p = Project::new("settings");
+/// A project with a setting that has no value yet, and these environments.
+fn with_settings(name: &str, environments: &str) -> Project {
+    let p = Project::new(name);
     p.put(
         "kscript.json",
-        r#"{"schemaVersion":1,"dependencies":{"acme/cards":{"path":"libs/cards"},"acme/deck":{"path":"libs/deck"},"acme/settings":{"path":"libs/settings","host":["settings"]}}}"#,
+        &format!(r#"{{"schemaVersion":1,"environments":{environments},"dependencies":{{"acme/cards":{{"path":"libs/cards"}},"acme/deck":{{"path":"libs/deck"}},"acme/settings":{{"path":"libs/settings","host":["settings"]}}}}}}"#),
     );
     p.put(
         "libs/settings/kscript.json",
@@ -224,9 +230,30 @@ fn a_command_has_the_settings_of_the_project() {
         ),
     );
     p.run(&["lock", "main.kscript", "--env", "dev"]);
+    p
+}
+
+#[test]
+fn a_command_has_the_settings_of_the_project() {
+    let p = with_settings("settings", "{}");
     assert_eq!(p.code(&["deck", "status"]), "KS_SETTING");
     p.put(".env", "TOKEN=made-up\n");
     assert!(p.output(&["deck", "status"]).starts_with("status|"));
+}
+
+#[test]
+fn a_command_runs_in_the_environment_of_the_shell() {
+    let p = with_settings("shell", r#"{"local":{},"staging":{"default":true}}"#);
+    let status = |environment| {
+        let (code, data) = p.run_in(environment, &["deck", "status"]);
+        (code == Some(0), data["diagnostics"][0]["code"].clone())
+    };
+    p.put(".env.staging", "TOKEN=made-up\n");
+    assert_eq!(status(None), (true, Value::Null));
+    // It has no value there, and never takes the one of another environment.
+    assert_eq!(status(Some("local")), (false, Value::from("KS_SETTING")));
+    p.put(".env.local", "TOKEN=made-up\n");
+    assert_eq!(status(Some("local")), (true, Value::Null));
 }
 
 #[test]
