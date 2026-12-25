@@ -1,30 +1,30 @@
 {
   "starter fast": {
     "startup": 924940,
-    "ownKiB": 444,
-    "bytes": 1894648,
+    "ownKiB": 448,
+    "bytes": 2005864,
     "request health": 205299,
     "request page": 439837
   },
   "starter native": {
     "startup": 527381,
-    "ownKiB": 348,
-    "bytes": 2361680,
+    "ownKiB": 344,
+    "bytes": 2471688,
     "request health": 211503,
     "request page": 426397
   },
   "issues fast": {
     "startup": 951958,
     "ownKiB": 488,
-    "bytes": 1894648,
+    "bytes": 2005864,
     "request html": 339959,
     "request template": 1013297,
     "request json": 275565
   },
   "issues native": {
     "startup": 522158,
-    "ownKiB": 384,
-    "bytes": 2392952,
+    "ownKiB": 380,
+    "bytes": 2503088,
     "request html": 343967,
     "request template": 951030,
     "request json": 285087
