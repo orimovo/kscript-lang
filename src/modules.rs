@@ -554,7 +554,7 @@ const REVIEWED: [Adapter; 18] = [
         ("types.kscript", "bfc54f9f5c317794e0efaf346bc85d363edf0e7e1e8d0ab94099e606ff1d2ef7"),
     ]),
     // 0.3.0-rc.11 sends the page and the client of live components, and no other script.
-    ("kscript/http", "5521da72f72497996f021e1a47dd0a697739ef570342d9af16024febcdef1c47", &[
+    ("kscript/http", "f8fd2824dd6a2a7845e58818281151739a7732718273e8ac7d449b76ed1ca9af", &[
         ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
         ("types.kscript", "bfc54f9f5c317794e0efaf346bc85d363edf0e7e1e8d0ab94099e606ff1d2ef7"),
     ]),
