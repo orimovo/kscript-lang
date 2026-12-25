@@ -131,10 +131,18 @@ fn runs(e: &Expr, bound: &HashSet<String>) -> bool {
     }
 }
 
+/// What to say about a default that reads `name` of the call.
+pub(crate) fn reads(name: &str) -> String {
+    format!(
+        "A default cannot read the parameter or field {name}. Make this one nullable and use ?? in the body"
+    )
+}
+
 /// A default stands apart from the call: it reads no other parameter, and it
 /// cannot leave or fail it by itself.
 fn check(default: &Expr, params: &[String]) -> Result<()> {
-    let refuse = |at: (usize, usize), message| diagnostic_at("KS_DEFAULT", message, at.0, at.1);
+    let refuse =
+        |at: (usize, usize), message: &str| diagnostic_at("KS_DEFAULT", message, at.0, at.1);
     let mut own = HashSet::new();
     let mut functions: Vec<(usize, usize)> = vec![];
     let mut found = None;
@@ -161,10 +169,7 @@ fn check(default: &Expr, params: &[String]) -> Result<()> {
             E::Name(name)
                 if (name == "this" || params.contains(name)) && !own.contains(name.as_str()) =>
             {
-                found.get_or_insert(refuse(
-                    (e.start, e.end),
-                    "A default cannot read another parameter or field. Use a nullable one and ?? in the body",
-                ));
+                found.get_or_insert(refuse((e.start, e.end), &reads(name)));
             }
             _ => {}
         },

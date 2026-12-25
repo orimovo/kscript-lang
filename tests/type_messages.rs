@@ -10,7 +10,7 @@ type Username with [string] {
     lower
     min: 3, "Use at least 3 characters"
     max: 12
-    pattern: '[a-z0-9_]+', "Use letters, digits and _"
+    pattern: /[a-z0-9_]+/, "Use letters, digits and _"
     check: free
 }
 fn tell(input: string): string {
@@ -178,4 +178,29 @@ fn a_type_takes_only_functions_that_look_at_the_value() {
 #[test]
 fn the_documented_example_runs() {
     documented("native-types.md", "### Say what is wrong");
+}
+
+/// The functions of a type have steps of their own. What a pattern cost before
+/// they ran still counts for the run.
+#[cfg(feature = "host")]
+#[test]
+fn a_pattern_costs_the_run_its_steps_when_a_function_follows() {
+    let program = Program::new(
+        r#"
+fn fine(value: string): string? => null
+type Odd with [string] { pattern: /(?:[a-z]*[0-9]*){100}/, check: fine }
+let started = datetime.now()
+let text = "a"->repeat(500)
+for i in 0..40 { let o: Odd = text }
+"#,
+    );
+    let budget = ["--steps", "50000"];
+    assert_eq!(program.invoke("run", &budget, 3)["code"], "KS_STEP_LIMIT");
+    let binary = program
+        .0
+        .join(format!("app{}", std::env::consts::EXE_SUFFIX));
+    program.invoke("build", &["--out", binary.to_str().unwrap()], 0);
+    let ran = std::process::Command::new(binary).args(budget).output();
+    let said = String::from_utf8(ran.unwrap().stderr).unwrap();
+    assert_eq!(said.split_whitespace().next(), Some("KS_STEP_LIMIT"));
 }

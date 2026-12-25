@@ -1174,8 +1174,18 @@ impl<'a> Context<'a> {
         {
             Ok(Val::Str(member.as_str().into()))
         } else {
-            rule_literal(default, &self.blocks[owner])
-                .ok_or_else(|| err("KS_DEFAULT", span(default), "Expected a literal default"))?
+            rule_literal(default, &self.blocks[owner]).ok_or_else(|| {
+                // Neither a constant nor a member of the enum.
+                let mut root = default;
+                while let E::Property(base, ..) = &root.kind {
+                    root = base;
+                }
+                let text = match &root.kind {
+                    E::Name(name) => crate::modules::defaults::reads(name),
+                    _ => "Expected a value that is known here".into(),
+                };
+                err("KS_DEFAULT", span(default), &text)
+            })?
         })
     }
     fn check_default(&self, owner: usize, default: &Expr, expected: &str) -> Result<()> {

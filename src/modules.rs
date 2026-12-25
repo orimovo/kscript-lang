@@ -498,7 +498,7 @@ type Adapter = (
 // change validation just as an implementation can.
 #[cfg(feature = "host")]
 #[rustfmt::skip]
-const REVIEWED: [Adapter; 15] = [
+const REVIEWED: [Adapter; 16] = [
     ("kscript/http", "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505", &[
         ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
         ("types.kscript", "adad1408254bd6bd9f74cfdb959345c57a262e72c9502fe8845bb8527e9f246d"),
@@ -529,6 +529,8 @@ const REVIEWED: [Adapter; 15] = [
     ("kscript/terminal", "09f40e10a387d7dd463f01cb376605c37e03087900b8c36ce104eded51baf8dd", &[]),
     ("kscript/settings", "7f29634129d5e2abe2e5de7cad678dc7b3d1f8d5150f5b976a2b382bdaa1cde9", &[]),
     ("kscript/random", "6d6148b42022fe499e750f7a07b2c2d8f6ab9b70928f9554dfa651494475818b", &[]),
+    // 0.1.1 says what cannot be drawn.
+    ("kscript/random", "d689f89c1331df0316c933cd42c444b48f266a1a33f0125321b4d74a77b8ac9c", &[]),
     ("kscript/net", "0432916e55530f2d2fcbc4442c4181127078f38b9290ee9f2e4805757afed7af", &[]),
     ("kscript/redis", "e2e5e7ed7ba490f4d2b95e693228fdc33195f29ef5ee02f02c44c0194eb83a60", &[]),
     ("kscript/socket", "26786860ef6b66c6463d46deebadad5a978ed8c378c073e71bf926ecfe5001ca", &[]),

@@ -99,7 +99,12 @@ fn what_a_default_cannot_do_is_refused_where_it_is_written() {
             "KS_DEFAULT",
             "w",
         ),
-        ("fn area(w: int, h: int = w): int => w", "KS_DEFAULT", "w"),
+        ("fn area(w: int, h: int = w): int => 1", "KS_DEFAULT", "w"),
+        (
+            "struct P { x: int }\nfn area(p: P, h: int = p.x): int => 1",
+            "KS_DEFAULT",
+            "p.x",
+        ),
         (
             "struct S { a: int, b: int = [a].length }",
             "KS_DEFAULT",
@@ -125,7 +130,8 @@ fn what_a_default_cannot_do_is_refused_where_it_is_written() {
         let program = Program::new(&format!("{source}\necho 1"));
         let found = program.invoke("check", &[], 3);
         assert_eq!(found["code"], code, "{source}\n{found}");
-        let _ = offending;
+        let place = |key: &str| found[key].as_u64().unwrap() as usize;
+        assert_eq!(&source[place("start")..place("end")], offending, "{found}");
     }
     rejects(
         "fn area(w: int, h: int = w + 1): int => 1",

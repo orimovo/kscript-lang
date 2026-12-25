@@ -174,6 +174,11 @@ fn mistakes_are_found_where_they_are() {
     rejects(&arm("7..2 => 1"), "KS_UNREACHABLE", "7..2");
     rejects(&arm("1..\"5\" => 1"), "KS_TYPE", "\"5\"");
     rejects(
+        "let s = 'a'\necho match s { /a+/ => 1, _ => 2 }",
+        "KS_TYPE",
+        "/a+/",
+    );
+    rejects(
         "let n = 'a'\necho match n { 1..5 => 1, any => 2 }",
         "KS_TYPE",
         "1..5",

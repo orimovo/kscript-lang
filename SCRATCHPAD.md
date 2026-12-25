@@ -787,7 +787,7 @@ Not run: Windows and Linux.
 | `check:` and `tidy:` run inside a conversion | They read nothing, print nothing and throw nothing, also through a function they call. 100,000 steps, eight levels, the deadline and memory of the program |
 | `message` in `err.errors` | Never the text of `check` for a hidden value, also inside a hidden record |
 | `url` and `join` | No other host through `//`, no other scheme, no number written as an odd IPv4 address |
-| The digest of `kscript/random` in `reviewed` | Only that source gets `hostEntropy` and `hostRandom` |
+| The digests of `kscript/random` 0.1.0 and 0.1.1 in `REVIEWED` | Only these two sources get `hostEntropy` and `hostRandom`. 0.1.1 checks its arguments itself and throws `RandomError` |
 
 Executed: `tests/moments.rs`, `tests/web_addresses.rs`, `tests/clock_and_random.rs`, `tests/type_messages.rs` on the VM and as built programs on macOS. Read only: the Windows source in `meter/src/system.rs`.
 

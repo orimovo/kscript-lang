@@ -382,6 +382,23 @@ echo page->join("../about")            // https://example.com/about
 
 The error does not repeat the address, because it can hold a password. A `url` gives no right to connect.
 
+### A link that a visitor sent
+
+It can lead to another site, also through `join`. Compare the `origin` before you follow it or redirect to it:
+
+```kscript
+error Elsewhere { }
+
+fn next(page: url, link: string): url {
+    let found = page->join(link)
+    if found.origin != page.origin => throw Elsewhere "Stay on this site"
+    return found
+}
+
+echo next("https://example.com/sign-in", "/books?page=2")                         // https://example.com/books?page=2
+echo next("https://example.com/sign-in", "https://evil.example/") catch => "no"   // no
+```
+
 ## One declaration for every consumer
 
 Replace duplicated runtime and tooling rules with a versioned type descriptor modelled on the current [native registry](https://github.com/orimovo/kscript/tree/master/KScript.Core/Runtime/Natives). The parser, checker, runtime, optimiser, editor, schema generator and documentation consume that same contract.

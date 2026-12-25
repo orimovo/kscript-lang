@@ -147,4 +147,5 @@ fn a_wrong_change_is_refused_when_it_is_checked() {
 #[test]
 fn the_documented_addresses_run() {
     documented("native-types.md", "## Web addresses");
+    documented("native-types.md", "### A link that a visitor sent");
 }
