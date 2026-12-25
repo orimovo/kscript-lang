@@ -387,13 +387,13 @@ impl<'a> View<'a> {
         from.insert(name.to_owned(), file.clone());
         let block = stmts.iter().find_map(|stmt| {
             let (_, found, value) = modules::named_block(stmt).filter(|b| b.1 == name)?;
-            let E::Scope(target, args, children) = &value.kind else {
+            let E::Scope(target, _, children) = &value.kind else {
                 return None;
             };
             let E::Name(orm) = &target.kind else {
                 return None;
             };
-            let composed = args.iter().any(|a| a.label.as_deref() == Some("with"));
+            let composed = children.iter().any(|c| c.name == "#with");
             Some((found, orm.clone(), composed, children))
         });
         let (_, orm, composed, children) = block.ok_or_else(missing)?;
@@ -473,34 +473,45 @@ pub(super) fn relative(file: &str, target: &str) -> String {
     format!("{up}{}", to[same..].join("/"))
 }
 
+/// The file that `path` means in `file`, or `path` itself for a package.
+pub(super) fn absolute(file: &str, path: &str) -> String {
+    if !path.starts_with('.') {
+        return path.to_owned();
+    }
+    let mut parts: Vec<&str> = file.split('/').collect();
+    parts.pop();
+    for part in path.split('/') {
+        match part {
+            "." => {}
+            ".." => _ = parts.pop(),
+            part => parts.push(part),
+        }
+    }
+    parts.join("/")
+}
+
 fn exported(stmts: &[Stmt], stmt: &Stmt, name: &str) -> Option<Declared> {
     match &stmt.kind {
         // A block with fields makes a type beside its factory.
         S::Type(ty) if ty.export && ty.name == name => Some(Declared::Type),
         S::Fn(f) if f.export && f.name == name => {
-            let model = modules::named_block(stmt).and_then(|(_, _, value)| match &value.kind {
+            let block = modules::named_block(stmt).and_then(|(_, _, value)| match &value.kind {
                 E::Scope(target, ..) => match &target.kind {
                     E::Name(alias) => Some(alias),
                     _ => None,
                 },
                 _ => None,
             });
-            match model {
-                Some(alias) => stmts
-                    .iter()
-                    .any(|s| {
-                        matches!(&s.kind, S::Import { path, alias: a, .. }
-                            if a == alias && path == "kscript/orm")
-                    })
-                    .then_some(Declared::Model),
-                None if name.starts_with(|c: char| c.is_ascii_uppercase())
-                    && !stmts
-                        .iter()
-                        .any(|s| matches!(&s.kind, S::Type(ty) if ty.name == name)) =>
-                {
-                    Some(Declared::View)
-                }
-                None => None,
+            let from = |path: &str| {
+                let alias = block?;
+                stmts.iter().find(|s| {
+                    matches!(&s.kind, S::Import { path: p, alias: a, .. } if a == alias && p == path)
+                })
+            };
+            if from("kscript/orm").is_some() {
+                Some(Declared::Model)
+            } else {
+                from("kscript/view").map(|_| Declared::View)
             }
         }
         _ => None,

@@ -1,6 +1,8 @@
 //! The text of each file, from the fields that were typed or those of a model.
-use super::edit::{Import, Source, covers};
-use super::fields::{Declared, Field, Model, Role, View, parse_all, relative, type_names};
+use super::edit::{Import, RESOURCE, Source, covers};
+use super::fields::{
+    Declared, Field, Model, Role, View, absolute, parse_all, relative, type_names,
+};
 use super::plan::Plan;
 use super::words::{Words, bad_word, example, refused, takes_fields};
 use super::*;
@@ -513,7 +515,7 @@ impl Build<'_> {
         if signed {
             self.plan.notes.push(format!(
                 "Everyone who is signed in can add, change and delete {}. Decide who may in {path}.",
-                plural(&camel)
+                plural(file).replace('-', " ")
             ));
         }
         Ok(())
@@ -595,7 +597,7 @@ impl Build<'_> {
             "{}{body}export fn index(page: string?): orm.Paged<{name}> => {name}->latest()->paginate(20, page: page)\n\nexport fn show({one}: {name}): {name} => {one}\n\nexport fn store({takes}): web.Response => routes.json({name}->create{made}->toJson(), http.created)\n\nexport fn update({one}: {name}{changes}): {name} => {update}\n\n// Another table may still point to this row.\nexport fn destroy({one}: {name}): web.Response {{\n    let gone = {name}->delete({one}.id) catch Conflict => false\n    if not gone => return routes.text(\"\", http.conflict)\n    return routes.text(\"\", http.noContent)\n}}\n",
             imports.text()
         );
-        let title = names(&file.replace('-', ""))?.0;
+        let title = names(&camel(file))?.0;
         self.put_with("controller", file, &title, alias, text, &inside)?;
         self.plan.alone = false;
         let address = format!("/{file}");
@@ -651,7 +653,7 @@ impl Build<'_> {
             let place = guards.unwrap_or_else(|| path.clone());
             self.plan.notes.push(format!(
                 "Anyone can add, change and delete {}. Decide who may in {place}.",
-                plural(&one)
+                file.replace('-', " ")
             ));
         }
         self.plan.next.push("kscript serve --service local".into());
@@ -897,7 +899,7 @@ impl Build<'_> {
         } else if !values.is_empty() || !whole {
             expect(format!("post(\"{address}\", json: {{}})"), 422);
         }
-        let title = names(&file.replace('-', ""))?.0;
+        let title = names(&camel(file))?.0;
         let text = format!(
             "{}fn test{title}() {{\n{}}}\n",
             imports.text(),
@@ -971,7 +973,11 @@ impl Build<'_> {
         }
         let listed = main.listed()?;
         let found = listed.iter().find(|(file, _)| file == wanted);
-        let only = (listed.len() == 1).then(|| &listed[0]);
+        // Asked for by name, an address never moves to pages without a prefix.
+        let named = |prefix: &str| !self.words.has("--api") || !prefix.is_empty();
+        let only = listed
+            .first()
+            .filter(|(_, prefix)| listed.len() == 1 && named(prefix));
         if let Some((file, prefix)) = found.or(only) {
             let text = self.view.read(file).ok_or_else(conflict)?;
             let source = Source::read(file, text)?;
@@ -1008,10 +1014,7 @@ impl Build<'_> {
                 help,
             ));
         }
-        Source::read(
-            &target.file,
-            "import \"kscript/routes\" as routes\n\nroutes {\n}\n".into(),
-        )
+        Source::read(&target.file, "import \"kscript/routes\" as routes\n".into())
     }
 
     /// Adds routes to a file and lists it, after a look at every other route.
@@ -1053,6 +1056,15 @@ impl Build<'_> {
                 if route.method != *method {
                     continue;
                 }
+                if let Some((module, handler)) = &route.needs {
+                    let module = absolute(file, module);
+                    let source = self.view.read(&module).map(|t| Source::read(&module, t));
+                    if let Some(Ok(source)) = source
+                        && !source.declares(handler)
+                    {
+                        continue;
+                    }
+                }
                 let first = *before && covers(&route.path, &full);
                 if first || covers(&full, &route.path) && covers(&route.path, &full) {
                     let help = format!(
@@ -1069,7 +1081,19 @@ impl Build<'_> {
                 }
             }
         }
-        let text = source.with(imports, Some((&target.word, lines)), "")?;
+        if self.words.kind == "route" && !target.prefix.is_empty() {
+            let note = format!("It answers at {}{}", target.prefix, routes[0].1);
+            self.plan.notes.push(note);
+        }
+        let text = match &target.list {
+            Some(_) => format!(
+                "{}{}\n\nroutes {{\n{}}}\n",
+                source.text,
+                imports.join("\n"),
+                self::lines(lines)
+            ),
+            None => source.with(imports, Some((&target.word, lines)), "")?,
+        };
         self.plan.routes.insert(target.file.clone(), lines.len());
         self.plan.alone = false;
         match &target.list {
@@ -1102,15 +1126,12 @@ impl Build<'_> {
     fn route(&mut self, path: &str) -> Result<()> {
         let help = format!("Example: {}", example("route"));
         self.words.one_of(&["--to", "--resource", "--view"])?;
-        let bad = |c: char| c.is_control() || c.is_whitespace() || "\"\\{}?#".contains(c);
-        if path.len() > 200 || path.contains(bad) || path.contains("//") {
-            return Err(bad_word(path, "This is no path", &help));
-        }
         let path = if path.len() > 1 {
-            path.trim_end_matches('/')
+            path.strip_suffix('/').unwrap_or(path)
         } else {
             path
         };
+        let segments = segments(path)?;
         let method = self.words.value("--method").unwrap_or("get").to_lowercase();
         if !["get", "post", "put", "patch", "delete"].contains(&method.as_str()) {
             let help = "Use get, post, put, patch or delete";
@@ -1122,6 +1143,25 @@ impl Build<'_> {
         };
         let target = self.target(self.words.has("--api"))?;
         let source = self.source(&target)?;
+        let mut types = vec![];
+        for ty in segments.iter().filter_map(|(_, ty)| ty.as_deref()) {
+            if ty.starts_with(|c: char| c.is_ascii_uppercase()) {
+                let Some((file, _)) = self.view.find(ty)? else {
+                    return Err(bad_word(
+                        ty,
+                        "No file of the project exports this type",
+                        &help,
+                    ));
+                };
+                let wanted = Import::Name(relative(&target.file, &file), ty.to_owned());
+                types.extend(source.import(&wanted)?.1);
+            }
+        }
+        // A path with types is written without quotes.
+        let written = match segments.iter().any(|(_, ty)| ty.is_some()) {
+            true => path.to_owned(),
+            false => format!("\"{path}\""),
+        };
         if let Some(view) = self.words.value("--view") {
             let title = names(view)?.0;
             let found = self.view.declaring(&title);
@@ -1134,12 +1174,12 @@ impl Build<'_> {
                 format!("{}View", lower(&title)),
             );
             let (alias, line) = source.import(&wanted)?;
-            let text = format!("{method}(\"{path}\", {alias}.{title}){name}");
-            let line: Vec<_> = line.into_iter().collect();
+            let text = format!("{method}({written}, {alias}.{title}){name}");
+            types.extend(line);
             return self.append(
                 &target,
                 &source,
-                &line,
+                &types,
                 &[(method, path.to_owned())],
                 &[text],
             );
@@ -1147,6 +1187,10 @@ impl Build<'_> {
         if let Some(resource) = self.words.value("--resource") {
             self.words.one_of(&["--resource", "--name"])?;
             self.words.one_of(&["--resource", "--method"])?;
+            if segments.iter().any(|(_, ty)| ty.is_some()) {
+                let help = "Write the segments without a type, or add each route with --to";
+                return Err(bad_word(path, "A resource has no typed path", help));
+            }
             let file = self.handlers(resource)?;
             if !self.view.has(&file) {
                 let help =
@@ -1161,18 +1205,19 @@ impl Build<'_> {
             let (alias, line) = source.import(&wanted)?;
             let text = format!("resource(\"{path}\", {alias})");
             let line: Vec<_> = line.into_iter().collect();
-            let key = format!("{path}/:key");
-            let mut all = vec![(String::from("get"), path.to_owned())];
             let there = Source::read(&file, self.view.read(&file).ok_or_else(conflict)?)?;
-            for (handler, method, path) in [
-                ("store", "post", path),
-                ("show", "get", &key),
-                ("update", "put", &key),
-                ("destroy", "delete", &key),
-            ] {
-                if there.declares(handler) {
-                    all.push((method.into(), path.to_owned()));
-                }
+            let all: Vec<_> = RESOURCE
+                .iter()
+                .filter(|(handler, ..)| there.declares(handler))
+                .map(|(_, method, end)| ((*method).to_owned(), format!("{path}{end}")))
+                .collect();
+            if all.is_empty() {
+                let help = "It needs index, show, store, update or destroy";
+                return Err(bad_word(
+                    resource,
+                    "This controller answers no resource",
+                    help,
+                ));
             }
             return self.append(&target, &source, &line, &all, &[text]);
         }
@@ -1185,16 +1230,16 @@ impl Build<'_> {
         };
         let handler = list("route", "--to", handler)?.join("");
         let file = self.handlers(controller)?;
-        let guard = self.handler(&file, &handler, path, &target, &source)?;
+        let guard = self.handler(&file, &handler, &segments, &target, &source)?;
         let wanted = Import::Alias(relative(&target.file, &file), camel(controller));
         let (alias, line) = source.import(&wanted)?;
-        let mut line: Vec<_> = line.into_iter().collect();
-        line.extend(guard.1);
-        let text = format!("{method}(\"{path}\", {alias}.{handler}){}{name}", guard.0);
+        types.extend(line);
+        types.extend(guard.1);
+        let text = format!("{method}({written}, {alias}.{handler}){}{name}", guard.0);
         self.append(
             &target,
             &source,
-            &line,
+            &types,
             &[(method, path.to_owned())],
             &[text],
         )
@@ -1218,28 +1263,35 @@ impl Build<'_> {
         &mut self,
         file: &str,
         handler: &str,
-        path: &str,
+        path: &[(String, Option<String>)],
         target: &Target,
         routes: &Source,
     ) -> Result<(String, Vec<String>)> {
         let mut params = vec![];
         let mut imports = vec![];
         let mut guard = (String::new(), vec![]);
-        for part in path.split('/').filter_map(|p| p.strip_prefix(':')) {
-            let (name, ty) = part.split_once('<').map_or((part, None), |(name, ty)| {
-                (name, Some(ty.trim_end_matches('>')))
-            });
-            let title = names(name)?.0;
-            let model = match ty {
-                None => self.view.model(&title).ok(),
-                Some(_) => None,
+        for (name, ty) in path {
+            let title = match ty {
+                Some(ty) => ty.clone(),
+                None => names(name).map(|n| n.0).unwrap_or_default(),
             };
-            let ty = match &model {
-                Some(model) => {
-                    imports.push(Import::Name(relative(file, &model.file), title.clone()));
-                    title.as_str()
+            let model = match ty {
+                Some(ty) if ty.starts_with(|c: char| c.is_ascii_lowercase()) => None,
+                Some(ty) => {
+                    if let Some((found, _)) = self.view.find(ty)? {
+                        imports.push(Import::Name(relative(file, &found), ty.clone()));
+                    }
+                    self.view.model(ty).ok()
                 }
-                None => ty.unwrap_or("string"),
+                None => self.view.model(&title).ok(),
+            };
+            let ty = match (&model, ty) {
+                (_, Some(ty)) => ty,
+                (Some(model), None) => {
+                    imports.push(Import::Name(relative(file, &model.file), title.clone()));
+                    &title
+                }
+                (None, None) => "string",
             };
             params.push(format!("{name}: {ty}"));
             let Some(model) = model else { continue };
@@ -1291,6 +1343,48 @@ impl Build<'_> {
         self.change(&source, new);
         Ok(guard)
     }
+}
+
+/// The named segments of a path, each with its type if it has one.
+fn segments(path: &str) -> Result<Vec<(String, Option<String>)>> {
+    let help = format!("Example: {}", example("route"));
+    let bad = |text: &str| Err(bad_word(path, text, &help));
+    let mut found: Vec<(String, Option<String>)> = vec![];
+    let parts: Vec<_> = path[1..].split('/').collect();
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    for (i, part) in parts.iter().enumerate().filter(|_| path != "/") {
+        let Some(part) = part.strip_prefix(':') else {
+            let plain = |c: char| c.is_ascii_alphanumeric() || "-._~".contains(c);
+            if matches!(*part, "" | "." | "..") || !part.chars().all(plain) {
+                return bad("This is no path");
+            }
+            continue;
+        };
+        let (name, ty) = match part.split_once('<') {
+            Some((name, ty)) => (name, Some(ty.strip_suffix('>').unwrap_or(""))),
+            None => (part, None),
+        };
+        let name = match name.strip_suffix('*') {
+            Some(name) if i + 1 == parts.len() => name,
+            _ => name,
+        };
+        if !name.starts_with(|c: char| c.is_ascii_alphabetic())
+            || !name.chars().all(word)
+            || name.len() > 64
+            || ty.is_some_and(|ty| ty.is_empty() || !ty.chars().all(word))
+            || found.iter().any(|(n, _)| n == name)
+        {
+            return bad("This is no path");
+        }
+        found.push((name.to_owned(), ty.map(str::to_owned)));
+    }
+    if path.len() > 1000 || parts.len() > 32 {
+        return bad("This path is too long");
+    }
+    if found.iter().any(|(_, ty)| ty.is_some()) && found.iter().any(|(_, ty)| ty.is_none()) {
+        return bad("Give every segment a type, or none");
+    }
+    Ok(found)
 }
 
 /// `line-items` to `lineItems`.

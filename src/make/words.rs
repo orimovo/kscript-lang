@@ -57,10 +57,7 @@ const FIELDS: &[(&str, &str)] = &[
     ),
     ("event", "kscript make event BookLent book_id:int"),
     ("error", "kscript make error CardRefused reason:string"),
-    (
-        "config",
-        "kscript make config Shop \"title:string = Books\"",
-    ),
+    ("config", "kscript make config Shop \"perPage:int = 20\""),
     ("view", "kscript make view BookPage title:string pages:int"),
 ];
 

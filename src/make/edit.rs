@@ -19,8 +19,21 @@ pub(super) struct Route {
     pub method: String,
     pub path: String,
     pub line: usize,
+    /// It is there only if this file, seen from this one, has this function.
+    pub needs: Option<(String, String)>,
 }
 
+/// The routes of `resource`, by the function that answers each.
+pub(super) const RESOURCE: [(&str, &str, &str); 8] = [
+    ("index", "get", ""),
+    ("create", "get", "/create"),
+    ("store", "post", ""),
+    ("show", "get", "/:key"),
+    ("edit", "get", "/:key/edit"),
+    ("update", "put", "/:key"),
+    ("update", "patch", "/:key"),
+    ("destroy", "delete", "/:key"),
+];
 const METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
 
 /// A source file, read by the parser.
@@ -158,6 +171,14 @@ impl Source {
         })
     }
 
+    /// The path that is imported as `alias`.
+    fn path(&self, alias: &str) -> Option<&str> {
+        self.stmts.iter().find_map(|stmt| match &stmt.kind {
+            S::Import { path, alias: a, .. } if a == alias => Some(path.as_str()),
+            _ => None,
+        })
+    }
+
     pub fn declares(&self, name: &str) -> bool {
         self.stmts
             .iter()
@@ -196,40 +217,36 @@ impl Source {
 
     fn collect(&self, children: &[Child], prefix: &str, routes: &mut Vec<Route>) {
         for child in children {
-            let path = child.args.iter().find_map(|a| match &a.value.kind {
-                E::Str(path)
-                    if a.label
-                        .as_deref()
-                        .is_none_or(|l| l == "path" || l == "prefix") =>
-                {
-                    Some(path.as_str())
-                }
-                _ => None,
+            let path = child.args.iter().find(|a| {
+                let label = a.label.as_deref();
+                label.is_none_or(|l| l == "path" || l == "prefix")
             });
-            let Some(path) = path else { continue };
+            // The text shows the types of a typed path too.
+            let path =
+                path.map(|a| self.text[a.value.start..a.value.end].trim_matches(['"', '\'']));
+            let Some(path) = path.filter(|p| p.starts_with('/')) else {
+                continue;
+            };
             let line = self.line(child.start);
             let full = format!("{prefix}{}", path.trim_end_matches('/'));
-            let mut add = |method: &str, path: String| {
+            let mut add = |method: &str, path: String, needs: Option<(String, String)>| {
                 routes.push(Route {
                     method: method.to_owned(),
                     path,
                     line,
+                    needs,
                 });
             };
             match child.name.as_str() {
-                method if METHODS.contains(&method) => add(method, full),
+                method if METHODS.contains(&method) => add(method, full, None),
                 "resource" => {
-                    for (method, end) in [
-                        ("get", ""),
-                        ("get", "/create"),
-                        ("post", ""),
-                        ("get", "/:key"),
-                        ("get", "/:key/edit"),
-                        ("put", "/:key"),
-                        ("patch", "/:key"),
-                        ("delete", "/:key"),
-                    ] {
-                        add(method, format!("{full}{end}"));
+                    let module = child.args.iter().find_map(|a| match &a.value.kind {
+                        E::Name(alias) => self.path(alias),
+                        _ => None,
+                    });
+                    for (handler, method, end) in RESOURCE {
+                        let needs = module.map(|m| (m.to_owned(), handler.to_owned()));
+                        add(method, format!("{full}{end}"), needs);
                     }
                 }
                 _ => {
@@ -422,21 +439,51 @@ impl Source {
 /// Whether every request that `new` answers reaches `old` first.
 pub(super) fn covers(old: &str, new: &str) -> bool {
     let (a, b): (Vec<_>, Vec<_>) = (old.split('/').collect(), new.split('/').collect());
-    let open = |part: &str| part.starts_with(':') && !part.contains('<');
+    let kind = |part: &str| {
+        let kind = part.split_once('<').map_or("string", |(_, k)| k);
+        kind.trim_end_matches('>').to_owned()
+    };
     for (i, part) in a.iter().enumerate() {
-        if part.starts_with('*') {
-            return b.len() >= i;
-        }
-        match b.get(i) {
-            Some(other) if part == other || open(part) => {}
-            Some(other) if part.starts_with(':') && other.starts_with(':') => {
-                let kind = |p: &str| p.split_once('<').map(|(_, kind)| kind.to_owned());
-                if kind(part) != kind(other) {
-                    return false;
-                }
+        let Some(other) = b.get(i) else {
+            return false;
+        };
+        if part.starts_with(':') {
+            if part.contains('*') {
+                return true;
             }
-            _ => return false,
+            // A typed segment lets some values through to the next route.
+            let same = other.starts_with(':') && !other.contains('*') && kind(part) == kind(other);
+            if kind(part) != "string" && !same || other.contains('*') {
+                return false;
+            }
+        } else if part != other {
+            return false;
         }
     }
     a.len() == b.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::covers;
+
+    #[test]
+    fn a_route_hides_a_later_one_that_it_answers() {
+        for (old, new, hidden) in [
+            ("/a", "/a", true),
+            ("/a/:id", "/a/new", true),
+            ("/a/:id", "/a/:other", true),
+            ("/a/new", "/a/:id", false),
+            ("/a/:id", "/a/:id/b", false),
+            ("/a/:rest*", "/a/b/c", true),
+            ("/a/b", "/a/:rest*", false),
+            ("/a/:id", "/a/:rest*", false),
+            ("/a/:id<int>", "/a/:id", false),
+            ("/a/:id<int>", "/a/:n<int>", true),
+            ("/a/:id<string>", "/a/:n<int>", true),
+            ("", "/a", false),
+        ] {
+            assert_eq!(covers(old, new), hidden, "{old} {new}");
+        }
+    }
 }

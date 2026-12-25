@@ -343,9 +343,21 @@ impl Plan {
     /// Refreshes the locks of the project where the new code brings neither a
     /// package nor a right.
     fn locks(&mut self, root: &Path, stage: &Stage) -> Result<()> {
+        let test = self.new.keys().any(|f| f.ends_with(".test.kscript"));
         for (name, args) in LOCKS {
             let path = root.join(name);
+            let command = format!("kscript {}", args.join(" "));
+            let later = |plan: &mut Self| {
+                plan.next.push(command.clone());
+                if test && name == "kscript.dev.lock" {
+                    plan.next.push("kscript lock --tests".into());
+                }
+            };
             if !exists(&path)? || !modules::regular(&path)?.is_file() {
+                // Only a person says yes to the rights in a first lock.
+                if test && name == "kscript.dev.lock" {
+                    later(self);
+                }
                 continue;
             }
             let old = fs::read_to_string(&path).map_err(|_| conflict())?;
@@ -353,15 +365,14 @@ impl Plan {
                 let _ = fs::remove_file(stage.0.join(other));
             }
             stage.put(name, &old)?;
-            let command = format!("kscript {}", args.join(" "));
             let Ok(result) = stage.call(root, args) else {
-                self.next.push(command);
+                later(self);
                 continue;
             };
             let more = |line: &Value| !line["added"].is_null() || !line["rights"].is_null();
             let programs = result["programs"].as_array();
             if programs.into_iter().flatten().any(more) {
-                self.next.push(command);
+                later(self);
                 continue;
             }
             let new = stage.read(name)?;
