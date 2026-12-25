@@ -3468,8 +3468,7 @@ impl Compiler<'_, '_> {
                 self.cast(&actual, &expected, Some(value))?;
                 if raises && self.body.ops.len() == before + 1 {
                     self.catchable(before, &expected);
-                    if !self.regions.is_empty() && matches!(self.body.ops[before], Op::Boundary(_))
-                    {
+                    if self.in_try() && matches!(self.body.ops[before], Op::Boundary(_)) {
                         let check = self.body.ops.pop().zip(self.spans.pop());
                         self.handler.as_mut().unwrap().late = check;
                     }

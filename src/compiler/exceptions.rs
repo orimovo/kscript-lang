@@ -14,6 +14,9 @@ pub(super) struct Region {
     loops: usize,
     mode: usize,
     pending: Vec<(Exit, usize)>,
+    /// Set while the `finally` is compiled: where the failure that it runs for
+    /// is kept. Nothing leaves such a region by jumping to its cleanup.
+    kept: Option<usize>,
 }
 
 /// Where a handler starts and what it takes, for a debugger that has to know
@@ -51,11 +54,27 @@ impl Compiler<'_, '_> {
             });
         }
     }
+    pub(super) fn in_try(&self) -> bool {
+        self.regions.iter().any(|r| r.kept.is_none())
+    }
     pub(super) fn leave_region(&mut self, exit: Exit) -> bool {
-        let Some(region) = self.regions.last() else {
+        let loops = self.loops.len();
+        let leaves = |region: &Region| exit == Exit::Return || loops <= region.loops;
+        let found = self.regions.iter().rposition(|r| r.kept.is_none());
+        let inside = found.map_or(0, |at| at + 1);
+        let left: Vec<(usize, usize)> = self.regions[inside..]
+            .iter()
+            .filter(|r| leaves(r))
+            .filter_map(|r| Some((r.mode, r.kept?)))
+            .collect();
+        for (mode, payload) in left {
+            self.keep_mistake(mode, payload);
+        }
+        let Some(at) = found else {
             return false;
         };
-        if exit != Exit::Return && self.loops.len() > region.loops {
+        let region = &self.regions[at];
+        if !leaves(region) {
             return false;
         }
         let mode = region.mode;
@@ -66,8 +85,27 @@ impl Compiler<'_, '_> {
         self.emit(Op::Int(exit as i64));
         self.emit(Op::Store(mode));
         let jump = self.emit(Op::Jump(0));
-        self.regions.last_mut().unwrap().pending.push((exit, jump));
+        self.regions[at].pending.push((exit, jump));
         true
+    }
+    /// A `finally` that returns or leaves a loop would drop the mistake it runs
+    /// for, which only a `catch` that names it may take. The mistake goes on.
+    fn keep_mistake(&mut self, mode: usize, payload: usize) {
+        let equal = self.key("==");
+        self.emit(Op::Load(mode));
+        self.emit(Op::Int(-1));
+        self.emit(Op::Binary(equal));
+        let passed = self.emit(Op::BranchFalse(0));
+        self.emit(Op::Load(payload));
+        let ordinary = self.key("#ordinary");
+        self.emit(Op::Method(ordinary, 0));
+        let mistake = self.emit(Op::BranchFalse(0));
+        let thrown = self.emit(Op::Jump(0));
+        self.patch(mistake);
+        self.emit(Op::Load(payload));
+        self.emit(Op::Raise);
+        self.patch(passed);
+        self.patch(thrown);
     }
     pub(super) fn finish_exit(&mut self, exit: Exit) -> Result<()> {
         if self.held && (exit == Exit::Return || self.loops.is_empty()) {
@@ -436,6 +474,7 @@ impl Compiler<'_, '_> {
             loops: self.loops.len(),
             mode,
             pending: vec![],
+            kept: None,
         });
         // A `finally` runs for every failure, and a mistake then goes on.
         let mistakes = !cleanup.is_empty()
@@ -537,7 +576,14 @@ impl Compiler<'_, '_> {
         for catch in catches {
             self.forget_assigned(&catch.body);
         }
+        self.regions.push(Region {
+            loops: self.loops.len(),
+            mode,
+            pending: vec![],
+            kept: Some(payload),
+        });
         self.cleanup(cleanup, mode, payload)?;
+        self.regions.pop();
         if let Some(after) = after {
             self.facts = after;
             self.forget_assigned(cleanup);

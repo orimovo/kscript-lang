@@ -377,3 +377,28 @@ fn a_build_can_leave_the_places_out() {
         );
     }
 }
+
+#[test]
+fn leaving_a_finally_does_not_drop_a_mistake() {
+    for source in [
+        "fn check(): bool => [true][1]\n\
+         fn guard(): bool {\n    var ok = true\n    try { ok = check() } finally { return ok }\n}\n\
+         echo guard()",
+        "for i in 0..2 {\n    try { echo [1][3] } finally { continue }\n}\necho \"past\"",
+        "for i in 0..2 {\n    try { echo [1][3] } finally { break }\n}\necho \"past\"",
+        "fn f(): int {\n    try { echo [1][3] } finally {\n        try { return 1 } finally { echo \"end\" }\n    }\n}\n\
+         echo f()",
+    ] {
+        Program::new(source).stops("KS_INDEX");
+    }
+    // A thrown failure and an ordinary way out are left as before.
+    prints(
+        "fn boom(): int {\n    throw \"no\"\n}\n\
+         fn f(): int {\n    try { return boom() } finally { return 1 }\n}\n\
+         fn g(): int {\n    try { return 2 } finally { return 3 }\n}\n\
+         fn h(): int {\n    for i in 0..3 { try { echo i } finally { break } }\n    \
+         try { return [4][0] } finally { echo \"end\" }\n}\n\
+         echo f()\necho g()\necho h()",
+        "1\n3\n0\nend\n4",
+    );
+}

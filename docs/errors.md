@@ -86,7 +86,7 @@ for text in ["4", "0", "x"] {
 | `Null` | A field, a method or an operator on null |
 
 - ⚠️ Only a `catch` that names the mistake takes it, also in a list such as `Math | Key`. `catch =>`, `catch err` and `catch Error` do not, so a slip in the program is never hidden. The program then stops with its code, such as `KS_INDEX`, and the help shows what to write.
-- `finally` runs for a mistake too.
+- `finally` runs for a mistake too. A `return`, `break` or `continue` out of it does not drop the mistake.
 - The value has `type`, `message`, `code`, `file`, `line` and `calls`, a list of `{function, file, line}` with the nearest call first. `throw err` passes it on and keeps the first place.
 - A change that failed leaves the list or map as it was.
 - `kscript check` reports `KS_CATCH_UNUSED` for a name that nothing there can fail with.
