@@ -5325,10 +5325,11 @@ impl Compiler<'_, '_> {
                     "hostService" | "hostServiceRead" => (1, "map"),
                     "hostServiceBytes" => (2, "map"),
                     "hostServiceSave" | "hostServiceReplace" => (3, "map"),
-                    "hostProcess" => (2, "map"),
+                    "hostProcess" => (3, "map"),
                     "hostWrite" => (2, "bool"),
                     "hostStat" => (1, "map?"),
                     "hostList" => (2, "map"),
+                    "hostReadLines" => (4, "map?"),
                     "hostCreateFolder" => (1, "bool"),
                     "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => {
                         (2, "bool")
@@ -5372,15 +5373,20 @@ impl Compiler<'_, '_> {
                     }
                     return Err(refusal);
                 }
-                // A process may also take its time limit, as a duration, and a
-                // reply its body, which can be bytes.
-                let more = match n.as_str() {
-                    "hostProcess" => Some("5s"),
-                    "hostSend" => Some(""),
-                    _ => None,
+                // A process may also take its time limit, as a duration, and
+                // how it runs. A reply may take its body, which can be bytes.
+                let optional = match n.as_str() {
+                    "hostProcess" => 2,
+                    "hostSend" => 1,
+                    _ => 0,
                 };
-                let more = more.filter(|_| args.len() == 1);
-                if args.len() != count && more.is_none() || args.iter().any(|a| a.label.is_some()) {
+                // How it runs can hand on variables that the application has,
+                // so only the reviewed adapter of the application says it.
+                let how = n == "hostProcess" && args.len() == 3 && grants.any();
+                if !(count - optional..=count).contains(&args.len())
+                    || how
+                    || args.iter().any(|a| a.label.is_some())
+                {
                     return Err(err("KS_ARGUMENT", span(target), "Invalid host operands"));
                 }
                 if n == "hostEnv" {
@@ -5414,13 +5420,13 @@ impl Compiler<'_, '_> {
                 for arg in args {
                     self.expr(&arg.value)?;
                 }
-                if let Some(more) = more {
-                    let default = self.key(more);
-                    self.emit(if n == "hostSend" {
-                        Op::String(default)
-                    } else {
-                        Op::Literal(default)
-                    });
+                for missing in args.len()..count {
+                    let default = match (n.as_str(), missing) {
+                        ("hostSend", _) => Op::String(self.key("")),
+                        (_, 1) => Op::Literal(self.key("5s")),
+                        _ => Op::Null,
+                    };
+                    self.emit(default);
                 }
                 let key = self.key(n);
                 self.emit(Op::Host(key));
