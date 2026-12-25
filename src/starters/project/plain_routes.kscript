@@ -1,0 +1,9 @@
+import "kscript/routes" as routes
+import "../controllers/hello.kscript" as hello
+
+fn health(): string => "ok"
+
+routes {
+    get("/health", health)->name(health)
+    get("/hello/:name", hello.show)
+}

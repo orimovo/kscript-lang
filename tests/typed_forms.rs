@@ -492,17 +492,18 @@ export fn provide(request: http.Request): User? {
 
 /// A block library with the hooks of a form. It says which hook answered.
 pub(crate) const ROUTES: &str = r#"import './http.kscript' as http
-export interface State { path: string, url: string, token: string, sent: map?, json: map?, browser: bool, denied: int }
+export interface State { path: string, url: string, token: string, sent: map?, json: map?, many?: list, browser: bool, denied: int }
 export interface Form { values: map?, shown: map, errors: list }
-export fn block(url: string, sent: map? = null, json: map? = null, token: string = "", browser: bool = true): State {
-    return {path: "", url: url, token: token, sent: sent, json: json, browser: browser, denied: 0}
+export fn block(url: string, sent: map? = null, json: map? = null, many: list? = null, token: string = "", browser: bool = true): State {
+    return {path: "", url: url, token: token, sent: sent, json: json, many: many, browser: browser, denied: 0}
 }
-export fn post(self: State, path: string): State => {path: path, url: self.url, token: self.token, sent: self.sent, json: self.json, browser: self.browser, denied: self.denied}
+export fn post(self: State, path: string): State => {path: path, url: self.url, token: self.token, sent: self.sent, json: self.json, many: self.many, browser: self.browser, denied: self.denied}
 fn split(path: string): list => path->split("/")
 export fn matches(self: State): bool => self.denied == 0 and split(self.path)[1] == split(self.url)[1] and split(self.path).length == split(self.url).length
 export fn request(self: State): http.Request => {path: self.url, token: self.token}
 export fn form(self: State): map? => self.sent
 export fn input(self: State): map? => self.json
+export fn inputList(self: State): list? => self.many
 export fn param(self: State, name: string): string? => pathParam(self, name)
 export fn pathParam(self: State, name: string): string? {
     let names = split(self.path)
@@ -511,7 +512,7 @@ export fn pathParam(self: State, name: string): string? {
 }
 export fn guardUse(self: State, allowed: bool): State {
     if allowed or not matches(self) => return self
-    return {path: self.path, url: self.url, token: self.token, sent: self.sent, json: self.json, browser: self.browser, denied: 403}
+    return {path: self.path, url: self.url, token: self.token, sent: self.sent, json: self.json, many: self.many, browser: self.browser, denied: 403}
 }
 export fn reject(self: State, name: string): string => "reject " + name
 export fn unauthorized(self: State, name: string): string => "401 " + name

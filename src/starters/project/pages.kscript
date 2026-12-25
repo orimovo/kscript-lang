@@ -1,0 +1,17 @@
+import "kscript/orm" as orm
+import "kscript/routes" as routes
+import "kscript/view" as view
+import "kscript/web" as web
+import "../models/note.kscript" { Note }
+import "../views/notes-page.kscript" { NotesPage }
+import "./notes.kscript" { NoteInput }
+
+// The page, and the same page again when something in its form is wrong.
+export fn index(): view.Html => NotesPage(web.fill({ }), Note->latest()->rows(20))
+
+export fn again(form: web.Form): view.Html => NotesPage(form, Note->latest()->rows(20))
+
+export fn store(input: NoteInput): routes.Redirect {
+    Note->create(input)
+    return routes.redirect(home)
+}

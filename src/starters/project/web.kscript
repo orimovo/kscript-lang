@@ -1,0 +1,8 @@
+import "kscript/routes" as routes
+import "../controllers/pages.kscript" as pages
+import "../policies/note.kscript" as notePolicy
+
+routes {
+    get("/", pages.index)->name(home)
+    post("/", pages.store)->can(notePolicy.Note.create)->refused(pages.again)
+}

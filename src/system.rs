@@ -1228,7 +1228,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         | "hostNote" | "hostTell" | "hostCookie" | "hostReadOrNull" => 2,
         "hostSeal" => 3,
         "hostReadLines" | "hostApp" => 4,
-        "hostClock" | "hostTerminal" | "hostInRequest" | "hostCookies" => 0,
+        "hostClock" | "hostTerminal" | "hostNear" | "hostInRequest" | "hostCookies" => 0,
         "hostPeer" => 1,
         "hostOwn" | "hostOwnWait" if crate::own::HERE => 2,
         #[cfg(feature = "testing")]
@@ -1458,6 +1458,12 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         ("hostSocket", [Val::Map(request)]) => host.socket(request, deadline),
         ("hostReceive", [Val::Str(delimiter)]) => host.receive(delimiter, deadline),
         ("hostReceiveBytes", [Val::Int(size)]) => host.receive_bytes(*size, deadline),
+        // Whether the visitor is on this computer.
+        ("hostNear", []) => {
+            let peer = host.stream.as_ref().map(|c| c.socket.peer_addr());
+            let near = |peer: std::net::SocketAddr| peer.ip().is_loopback();
+            Ok(Val::Bool(peer.is_some_and(|p| p.is_ok_and(near))))
+        }
         ("hostReceiveRaw", [Val::Int(size)]) => host.receive_raw(*size, deadline),
         ("hostBodyAccept", [Val::Int(size), Val::Str(boundary)]) => {
             host.accept_body(*size, boundary, deadline)
@@ -2629,7 +2635,11 @@ impl Host {
                 let address = listener.local_addr().map_err(|_| "KS_IO")?;
                 announce(format_args!("LISTENING {address}"));
                 if self.announce_http {
-                    announce(format_args!("Serving http://{address}/"));
+                    let site = format!("http://{address}");
+                    // Accounts have one name for this computer.
+                    #[cfg(feature = "ide")]
+                    let site = crate::local_service::listening(address).unwrap_or(site);
+                    announce(format_args!("Serving {site}/"));
                     #[cfg(feature = "ide")]
                     if crate::reload::on() {
                         announce(format_args!("Reloads on a save"));

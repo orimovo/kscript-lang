@@ -1,0 +1,21 @@
+import "kscript/view" as view
+
+export view HelloPage(name: string) {
+    ```html
+    <!doctype html>
+    <html lang="en">
+      <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width">
+        <title>Hello</title>
+      </head>
+      <body>
+        <h1>Hello {name}</h1>
+        <form action="/">
+          <label>Your name <input name="name" value="{name}"></label>
+          <button>Say hello</button>
+        </form>
+      </body>
+    </html>
+    ```
+}

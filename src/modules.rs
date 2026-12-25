@@ -48,6 +48,8 @@ pub(crate) use at_once::{at_once, take_at_once};
 #[cfg(feature = "ide")]
 pub(crate) use blocks::load_call;
 #[cfg(feature = "host")]
+pub(crate) mod site;
+#[cfg(feature = "host")]
 pub(crate) use grants::Grants;
 #[cfg(all(feature = "host", feature = "ide"))]
 pub(crate) use jobs::{WORK, Worker, load_worker};
@@ -647,6 +649,9 @@ pub(crate) fn policy_lines(root: &Module) -> String {
     let policy = root.manifest.as_ref().map(|m| &m["httpPolicy"]);
     let mut lines = Vec::new();
     for (key, values) in policy.and_then(Value::as_object).into_iter().flatten() {
+        if site::owns(key) {
+            continue;
+        }
         for value in values.as_array().into_iter().flatten() {
             lines.extend(value.as_str().map(|v| format!("{key}\t{v}")));
         }
@@ -701,11 +706,21 @@ pub(crate) fn app_name(root: &Module) -> String {
 // says what an answer got wrong with `hostTell`. 0.3.0-rc.11 does the same for
 // fewer instructions, and passes its request to `hostPeer`. 0.3.0-rc.13 is that
 // one and 0.3.0-rc.12 below, which knows none of these keys, in one.
+// 0.3.0-rc.14 is 0.3.0-rc.13 with the site of a request, as 0.3.0-rc.8 has it.
 #[cfg(feature = "host")]
-const HTTP_ADAPTERS: [&str; 3] = [
+const HTTP_ADAPTERS: [&str; 4] = [
     "13bf3946f5eb7d5ad86dc3e5c0f9b504a9eeab34b1b77f366d9c1a9b5bfe1eee",
     "525f0f4f1e7266052a1aeab3869501419b55fd3810a49e4b8a9a17a8feef99b8",
     "0b3bab2f7083a35352c605c46a51eb90305135f6b61e5d7c3731474608311978",
+    "0af0613f68c24d35e7ea93788f07c392bab9c94faea705b458f533f3a6fa5c89",
+];
+
+/// The adapters that tell the program which site a request came to:
+/// 0.3.0-rc.8 and 0.3.0-rc.14.
+#[cfg(feature = "host")]
+const SITE_ADAPTERS: [&str; 2] = [
+    "703c20e6b20c3cb52efdbeea360ad4cb36cfb5f1fdaeb90f00c013dd79ef19e3",
+    HTTP_ADAPTERS[3],
 ];
 
 // Only a reviewed adapter is known to apply the policy of an application.
@@ -736,6 +751,18 @@ fn session_policy(modules: &[Module]) -> Result<()> {
             "http.sessionSameSite needs a reviewed kscript/http",
         ));
     }
+    // Only these adapters keep cookies to the address of the site.
+    let keys = policy.and_then(Value::as_object);
+    let sited = keys.is_some_and(|p| p.keys().any(|key| site::owns(key)));
+    let told = |module: &Module| {
+        module.host_adapter() && SITE_ADAPTERS.contains(&digest(&module.source).as_str())
+    };
+    if sited && ignored(told) {
+        return Err(error(
+            "KS_MANIFEST",
+            "http.origin needs kscript/http 0.3.0-rc.14 or later",
+        ));
+    }
     Ok(())
 }
 
@@ -753,7 +780,7 @@ type Adapter = (
 // change validation just as an implementation can.
 #[cfg(feature = "host")]
 #[rustfmt::skip]
-const REVIEWED: [Adapter; 23] = [
+const REVIEWED: [Adapter; 25] = [
     ("kscript/http", "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505", &[
         ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
         ("types.kscript", "adad1408254bd6bd9f74cfdb959345c57a262e72c9502fe8845bb8527e9f246d"),
@@ -784,6 +811,16 @@ const REVIEWED: [Adapter; 23] = [
     ("kscript/http", "f8fd2824dd6a2a7845e58818281151739a7732718273e8ac7d449b76ed1ca9af", &[
         ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
         ("types.kscript", "bfc54f9f5c317794e0efaf346bc85d363edf0e7e1e8d0ab94099e606ff1d2ef7"),
+    ]),
+    // 0.3.0-rc.8 has `site`, and cookies that work on http://localhost.
+    ("kscript/http", SITE_ADAPTERS[0], &[
+        ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
+        ("types.kscript", "2bc71b60013edd41ec67704f43ef14c907261b018d23ea674cf4ef85e62ebf4b"),
+    ]),
+    // 0.3.0-rc.14 joins 0.3.0-rc.8 and 0.3.0-rc.13.
+    ("kscript/http", HTTP_ADAPTERS[3], &[
+        ("status.kscript", "09e4717632283a2e2f97f2fbc7f0084c3bdb376261d394c4592e02844121a837"),
+        ("types.kscript", "2bab27276311c39863de24ccef568a9c55a00fc93b4cf535b11d14fa478793b9"),
     ]),
     ("kscript/service", "5ba1af08e1a66169a7018b85107eb9378baa0c70b73c87b8b699eb402ac54f6e", &[
         ("types.kscript", "c0878b349a0c4025197a0a1344dcdb78ae8fd9d3053328c7890d96190ad6024c"),
@@ -936,7 +973,7 @@ const FMT_LABELS: [&str; 2] = ["dev", "ci"];
 pub(crate) const MAX_BYTES: u64 = 4 * 1024 * 1024;
 
 /// No path resolution, file reads, implicit imports or ambient project.
-#[cfg(any(feature = "mcp", feature = "lsp"))]
+#[cfg(any(feature = "host", feature = "mcp", feature = "lsp"))]
 pub(crate) fn memory(source: &str) -> Result<Module> {
     memory_source(source, false)
 }
@@ -1843,17 +1880,20 @@ impl Package {
         let mut info = json!({"name":name,"version":data["version"],"sha256":digest(&manifest::pinned(text, &data))});
         // A build without `host` refuses `http` above as an unknown field.
         #[cfg(feature = "host")]
-        if let Some(policy) = fields.get("http") {
+        if fields.contains_key("http") || fields.contains_key("environments") {
             // Only the root application may loosen HTTP policy. A dependency
             // manifest that declares it is refused above, never ignored.
-            let mut policy = policy.clone();
+            let mut policy = fields.get("http").cloned().unwrap_or_else(|| json!({}));
             if let Some(port) = policy.as_object_mut().and_then(|p| p.remove("port")) {
                 if !environment::port(&port) {
                     return Err(manifest_error());
                 }
                 info["port"] = port;
             }
-            let policy = http::policy(&policy).map_err(|(key, help)| {
+            let at = |key: &str| manifest::locate(manifest_error(), text, key, true);
+            let origins =
+                site::taken(&mut policy, fields.get("environments")).map_err(|key| at(&key))?;
+            let mut policy = http::policy(&policy).map_err(|(key, help)| {
                 let mut found = manifest::locate(manifest_error(), text, &key, true);
                 if !help.is_empty() {
                     let name = key.trim_start_matches("/http/");
@@ -1865,6 +1905,9 @@ impl Package {
                 }
                 found
             })?;
+            if let Some(all) = policy.as_object_mut() {
+                all.extend(origins);
+            }
             if policy.as_object().is_some_and(|p| !p.is_empty()) || info.get("port").is_none() {
                 info["httpPolicy"] = policy;
             }
@@ -6434,8 +6477,13 @@ mod tests {
         let import = IMPORT.replace("acme/math", "kscript/http");
         project.write(MANIFEST, &app);
         project.parse(&import).unwrap();
-        for site in ["Lax", "Strict"] {
-            let policy = format!(r#"1,"http":{{"sessionSameSite":["{site}"]}},"#);
+        for policy in [
+            r#""http":{"sessionSameSite":["Lax"]}"#,
+            r#""http":{"sessionSameSite":["Strict"]}"#,
+            r#""http":{"origin":"https://shop.example"}"#,
+            r#""environments":{"staging":{"origin":"https://shop.example"}}"#,
+        ] {
+            let policy = format!("1,{policy},");
             project.write(MANIFEST, &app.replacen("1,", &policy, 1));
             project.denied(&import, "KS_MANIFEST");
         }
@@ -6482,17 +6530,41 @@ mod tests {
             r#"{"redirectOrigins":["https://a@example.org"]}"#,
             r#"{"redirectOrigins":["https://example.org:443"]}"#,
             r#"{"redirectOrigins":["https://Example.org"]}"#,
+            r#"{"origin":"http://example.org"}"#,
+            r#"{"origin":"http://localhost:8000"}"#,
+            r#"{"origin":"https://example.org/"}"#,
+            r#"{"origin":["https://example.org"]}"#,
+            r#"{"origin":null}"#,
+            r#"{"origin.staging":["https://example.org"]}"#,
         ] {
             project.write(MANIFEST, &format!(r#"{{"schemaVersion":1,"http":{bad}}}"#));
             project.denied("echo 1", "KS_MANIFEST");
+            // An environment takes the same address by the same rules.
+            if let Some(origin) = bad.strip_prefix(r#"{"origin":"#) {
+                let environment = format!(r#"{{"staging":{{"origin":{origin}}}"#);
+                project.write(
+                    MANIFEST,
+                    &format!(r#"{{"schemaVersion":1,"environments":{environment}}}"#),
+                );
+                project.denied("echo 1", "KS_MANIFEST");
+            }
         }
+        let good = r#""http":{"origin":"https://example.org"},"environments":{"staging":{"origin":"https://staging.example.org:8443"}}"#;
+        project.write(MANIFEST, &format!(r#"{{"schemaVersion":1,{good}}}"#));
+        project.parse("echo 1").unwrap();
         project.write(MANIFEST, APP);
         project.write(INDEX, "fn foo() {}");
-        project.write(
-            "packages/math/kscript.json",
-            &LIB.replace("1,", r#"1,"http":{"cookieDomains":["evil.test"]},"#),
-        );
-        project.denied(IMPORT, "KS_MANIFEST");
+        for wider in [
+            r#""http":{"cookieDomains":["evil.test"]}"#,
+            r#""http":{"origin":"https://evil.test"}"#,
+            r#""environments":{"prod":{"origin":"https://evil.test"}}"#,
+        ] {
+            project.write(
+                "packages/math/kscript.json",
+                &LIB.replace("1,", &format!("1,{wider},")),
+            );
+            project.denied(IMPORT, "KS_MANIFEST");
+        }
     }
 
     #[test]

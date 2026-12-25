@@ -288,20 +288,42 @@ Example
         "make" => {
             r#"kscript make [--list]
   kscript make TYPE NAME[,NAME...] [--dry-run]
+  kscript make TYPE NAME name:type... [--dry-run]
+  kscript make model NAME name:type... [--all|--migration|--policy|--controller|--seeder|--component]
+  kscript make enum NAME --values VALUE,VALUE...
+  kscript make type NAME --sample FILE
+  kscript make module|extension|controller NAME --functions NAME,NAME...
+  kscript make error NAME name:type... [--status 400-599]
+  kscript make controller|policy|seeder|component NAME --model MODEL
+  kscript make route PATH --to FILE.FUNCTION|--view VIEW|--resource FILE
+              [--method get] [--name NAME] [--api]
   kscript make templates [TYPE...] [--dry-run]
+  kscript make app DIR [--web|--desktop|--issues|--defaults]
   kscript make component NAME --for window [--dry-run]
-  kscript make app DIR [--web|--api|--fullstack|--desktop]
-  kscript make app DIR --issues [--dry-run]
+  kscript make app DIR --api|--fullstack [--database sqlite|postgres|none]
+              [--cache] [--port N] [--docker] [--deploy TARGET] [--dry-run]
+  kscript make docker [--dry-run] [--add]
+  kscript make deploy [--to server|fly|kubernetes|systemd] [--dry-run] [--add]
+  kscript make auth [--api] [--passkeys] [--dry-run] [--add]
   kscript make lib NAME DIR
 
 Examples
+  kscript make app shop --api
+  kscript make app shop --fullstack --cache --deploy server
   kscript make component InvoiceCard --dry-run
   kscript make model Invoice,Customer
+  kscript make model Book title:string pages:int --all
+  kscript make type Address street:string "city?:string"
+  kscript make enum Size --values small,medium,large
+  kscript make type Repo --sample data/repo.json
+  kscript make module Prices --functions subtotal,total
+  kscript make route /books/:book/cover --to books.cover
   kscript make test Invoice
   kscript make route Ping --dry-run
   kscript make env Staging --dry-run
   kscript make schedule
 
+A new API saves in SQLite. With only a directory, a terminal asks what to make.
 Route files use kscript/routes with explicit listener delegation and a lock.
 Use the generated .routes.kscript file as an entry or copy the GET into a routes block.
 Environment files register a Docker plan with kscript/docker 0.2+.
@@ -310,7 +332,10 @@ With kscript/run installed, a name like Staging generates a named environment.
 Hyphenated and reserved names keep the Docker block.
 Review the image digest and inspect kscript deploy --env staging --plan.
 Run it with --exec ABSOLUTE_FILE for each program and --pass-env NAME for each value.
-Generators never install dependencies or grant permissions."#
+auth writes the pages to sign up and sign in, adds the packages they import
+and says which rights they get. --api adds tokens for programs, --passkeys
+makes accounts without a password. Generators install a library and allow
+what it needs only after a yes, or with --add."#
         }
         #[cfg(not(feature = "host"))]
         "make" => "kscript make app DIR\n  kscript make lib NAME DIR\n\nChoose a new directory.",

@@ -1,0 +1,3 @@
+# Your own values. Git ignores .env and shares .env.example.
+DATABASE_URL=postgresql://app@127.0.0.1:5432/{{base}}?sslmode=disable
+DATABASE_PASSWORD={{password}}

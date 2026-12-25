@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-type Lines = BTreeMap<String, String>;
+pub(crate) type Lines = BTreeMap<String, String>;
 
 /// Profiles of the CLI itself. They stay valid names without a declaration.
 const PROFILES: [&str; 4] = ["prod", "dev", "local", "ci"];
@@ -113,6 +113,33 @@ pub(crate) fn building() -> bool {
     STATE.with_borrow(|s| s.mode == Mode::Build)
 }
 
+/// The program runs from its source.
+pub(crate) fn running() -> bool {
+    STATE.with_borrow(|s| s.mode == Mode::Run)
+}
+
+/// The name of the environment a program is compiled for, also when only the
+/// command line gave one of the CLI's own.
+pub(crate) fn current() -> Option<String> {
+    STATE.with_borrow(|s| {
+        if s.mode == Mode::Test {
+            return Some("test".into());
+        }
+        let asked = || s.asked.as_ref().map(|(name, _)| name);
+        let chosen = s.chosen.as_ref().map(|(_, chosen)| &chosen.name);
+        chosen.map_or_else(asked, Option::as_ref).cloned()
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn pretend(mode: Mode, name: &str) {
+    STATE.with_borrow_mut(|s| {
+        s.mode = mode;
+        s.chosen = None;
+        s.asked = Some((name.to_owned(), "flag"));
+    });
+}
+
 /// One folder has two spellings on Windows, and through a link anywhere.
 fn real(root: &Path) -> PathBuf {
     root.canonicalize().unwrap_or_else(|_| root.to_owned())
@@ -170,6 +197,7 @@ pub(super) fn declared(value: &Value) -> bool {
             fields.iter().all(|(key, value)| match key.as_str() {
                 "settings" => value.is_object(),
                 "port" => port(value),
+                "origin" => super::site::origin(value),
                 // Nobody lands in production by leaving out a name.
                 "default" => value == true && !guarded(name),
                 _ => false,
@@ -735,11 +763,11 @@ pub(crate) fn stamp(entry: &Module) -> String {
     super::digest(&text)
 }
 
-type Broken = Vec<(String, usize)>;
+pub(crate) type Broken = Vec<(String, usize)>;
 
 /// Read one `.env` file of the project. `below` holds the names a `${NAME}`
 /// may take from the file this one overlays. The shell is never asked.
-pub(super) fn lines(root: &Path, file: &str, below: &Lines) -> Result<(Lines, Broken)> {
+pub(crate) fn lines(root: &Path, file: &str, below: &Lines) -> Result<(Lines, Broken)> {
     let path = root.join(file);
     if !lock_exists(&path).map_err(|_| unusable(file))? {
         return Ok(Default::default());
@@ -748,7 +776,7 @@ pub(super) fn lines(root: &Path, file: &str, below: &Lines) -> Result<(Lines, Br
     Ok(parse(&text, below))
 }
 
-fn parse(text: &str, below: &Lines) -> (Lines, Broken) {
+pub(crate) fn parse(text: &str, below: &Lines) -> (Lines, Broken) {
     let mut found = Lines::new();
     let mut broken = Broken::new();
     for (index, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {

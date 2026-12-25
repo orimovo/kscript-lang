@@ -686,8 +686,10 @@ A path has at most 16 steps and 256 bytes. An empty step, a first step that is a
 | Editor | Completion offers mapping names in `parseJson(`, `toJson(` and `->reads(`, those that fit after a field, struct names after `for` and unmapped fields inside the braces. Definition and rename follow every one of them |
 | Scope | A nested struct without a mapping keeps its own names. A field that names a mapping holds that struct, a list of it or an optional one. A mapping may name itself |
 | Sharing | `export json`, or `export { Name }`, then import it like a type |
-| A request body | `post("/repos", store)->reads(RepoApi)`. See [a mapped body](#a-mapped-body) |
+| A request body | `post("/repos", store)->reads(RepoApi)`, or `->reads([RepoApi])` for a list. See [a mapped body](#a-mapped-body) |
 | Not a type | A mapping is only an argument of these methods. A struct with its own `toJson` refuses `toJson(Name)` |
+
+`kscript make type Repo --sample data/repo.json` [writes the struct and the mapping](scaffolding.md#make-a-type-from-json) from an answer that you have.
 
 `json` stays an ordinary name anywhere else. Not built: a mapping of a union, and renaming a tagged enum's `#tag`. To accept more keys, declare them, with [`with`](#field-rules) to compose another struct.
 
@@ -1320,6 +1322,32 @@ fn title<T: Named>(item: T): string => item.name
 The call site infers the variables from its arguments and receiver, then checks the returned value against the inferred type, so a refinement or record is never trusted unchecked. Type variables are erased: inside the body a variable is its bound, or `any`. A variable no argument fixes is `any`, except in a result `T?` ([below](#a-result-of-the-type-you-ask-for)), and two different types for one variable are `KS_TYPE`. A list literal has no element type, so infer from typed variables.
 
 A callback parameter may name a type variable: `fn find<T>(self: list<T>, test: fn(T): bool): T?`. Each variable the arguments before it fixed becomes that type, so `fn(i) => i.closed` reads `Issue` fields and a callback for another type is `KS_TYPE` at the callback. A variable no earlier argument fixed is `any`, so a callback result variable is not inferred yet. Put the list first. A list method over any element type is written `self: list<T>` and applies to a typed list. A callback result variable is still not inferred. Tests: `callback` in `tests/generics.rs`.
+
+A function that reads stored data can end its result in `catch` and a parameter of the same type (unreleased). The call checks the result as a request body is checked. When it does not fit, the caller gets that argument.
+
+```kscript
+struct Basket { items: list<int> }
+
+fn read<T>(text: string, fallback: T): T catch fallback {
+    return text->parseJson() catch Type => fallback
+}
+
+let empty = Basket(items: [])
+echo read('{"items": [7, 9]}', empty).items.length
+echo read('{"items": "x"}', empty).items.length
+echo read("5", 0) + 1
+```
+
+This prints `2`, `0` and `6`. Without `catch fallback` the second line ends the program with `KS_TYPE`. The result is one type variable without a bound, and the parameter has no default. A type that data cannot become is `KS_TYPE` at the call.
+
+A declared type decides what is read: `let count: int? = read("[1]", null)` is `null`, and `let ids: list<int> = read('["x"]', [])` is `[]`. The argument must fit that type. Null without a declared type is `KS_TYPE`, because it does not say what to read.
+
+| | `T catch fallback` after the parameters | `catch Name` after a call |
+| --- | --- | --- |
+| Acts on | A result that does not fit the caller's type | An error of that name |
+| An error thrown in the body | Reaches the caller | Is handled |
+
+Tests: `a_result_that_does_not_fit_is_the_fallback`, `a_declared_result_is_what_a_fallback_reads` and `an_error_in_the_body_is_not_a_fallback` in `tests/generics.rs`.
 
 ### A result of the type you ask for
 
@@ -1959,6 +1987,7 @@ A library names the types it fills in with `export enum Filled { Id }`. `Self.Ne
 | --- | --- |
 | By name, or as `{...}` | Naming such a field is `KS_ARGUMENT`. The other fields follow the rules of `Self`: every one, defaults filled |
 | A typed value or data | The field is taken out before the library sees the record, so a sender cannot choose an ID |
+| A struct that lacks fields | `Book->create(input)`: a field that `input` lacks, or left out as an optional one, gets its default, or `null` where it may be null. With neither it is `KS_FIELD` at the call. A `map` is data: what it lacks shows when it runs |
 | Rules between fields | One that reads such a field does not run yet |
 | In the library | `KS_TYPE` without the enum, or when it names a type the library does not export. `Self.New` and `Self.Filter` are parameters only |
 
@@ -2132,7 +2161,7 @@ routes {
 | Invalid | Text that fails conversion or a refinement rejects, even for a nullable parameter. It never raises `KS_TYPE` or `KS_OVERFLOW` |
 | Reject | `reject(self, name)` answers in place of `handle`, outside any `fail` guard. The handler does not run, and a rejected value never reaches `fail`. `kscript/routes` answers 404 for a path parameter and 422 otherwise |
 | Signatures | `param` must return `string?`. `reject` takes `name: string` and returns the `handle` result. Otherwise `KS_SIGNATURE` at the handler reference |
-| Models | **Experiment (F15).** A [block-declared model](#block-declared-types) such as `book: Book` binds through its library's `bind(self, key: string): Self?`. `null` rejects. The record is checked against `Book`. The model must be declared in, or imported by, the module holding the block, which must also import the model's library. Otherwise `KS_TYPE`; a `bind` with another result is `KS_SIGNATURE` |
+| Models | **Experiment (F15).** A [block-declared model](#block-declared-types) such as `book: Book` binds through its library's `bind(self, key: string): Self?`. `null` rejects. The record is checked against `Book`. A routes file needs no import for that: the file that declares the model imports its library. A model of a package needs both imports beside the routes or the handler. Otherwise `KS_TYPE`; a `bind` with another result is `KS_SIGNATURE` |
 | Block references | A typed block header may name another block: `job Plan(queue: Reading) { … }`, or `alias.Reading` for an exported one. A referenced block is evaluated once per script: the binding is used as written, and `alias.Reading` is bound once to a hidden value that every reference shares. Inside a function the block is rebuilt where it is used, as a function cannot see script bindings. An unknown name is `KS_NAME`, a non-block `KS_TYPE`. A list works the same way, `job Digest(queues: [Reading, r.Far]) { … }`, and also declares the enum `Digest.queues` of the listed names (capitalised, no repeats, at most 256). A verb parameter typed `Self.queues`, such as `on: Self.queues? = null`, takes only one of those blocks, written as a bare word (`on: Reading` or `on: r.Far`). Another block or a variable is `KS_ENUM`. The word must also come from the module the header listed it from (an unknown alias is `KS_ENUM` too), and a local named like a listed block reads as that word; inside the library the value is its name as text. An anonymous block header such as `worker(queue: r.Far) { }` and an exported block that names another in its module work the same way. `alias.Name->method()` calls the method on the exported block, with the method's library imported by the caller. Unlike a header reference, each such call builds the block again, so keep block hooks free of effects, or keep the block once: `let reading = alias.Name()`. Not rewritten: blocks inside functions and `alias.sub.Name` |
 | Guards | **Experiment (F16).** A declared lazy guard can take the same parameters after its context, as in `->can(canEdit)` with `fn canEdit(ctx: routes.Context, book: Book): bool`. They are filled before the guard runs, from path segments only, through the library's `pathParam(self, name: string): string?`. Without it, guard parameters are `KS_SIGNATURE`. A rejection skips both the guard and the handler. A model the guard binds is reused by later guards and the handler with the same parameter name, so `bind` runs once. Behind a guard that takes parameters, the handler's parameters also come from `pathParam`, never the query. When the route and its groups have literal paths, a handler parameter with no `:name` segment is `KS_ROUTE_PARAM` |
 | Bootstrap | **Experiment (F17), `host` builds.** A top-level `bootstrap { routes("routes/api.kscript", prefix: "/api", use: auth) }` in the entry joins each listed file's single `routes { … }` block into one program block. Paths are literal and project-relative and names are program-wide. A `use:` guard and a `prefix:` cover the routes of their own file only, like a Laravel middleware group, so protect a path in every file that answers it |
@@ -2181,12 +2210,15 @@ See the [injection tests](../tests/handler_injection.rs).
 
 **`host` builds.** `->reads(Name)` reads the JSON body of a route through a [`json` mapping](#json-mappings) of its body type: `post("/repos", store)->reads(RepoApi)`. Problems name the sender's keys, also those of an `ask` line. A form keeps the names of the fields.
 
+`->reads([Name])` reads a JSON list: `post("/repos", saveAll)->reads([RepoApi])` with `fn saveAll(repos: list<Repo>)`. A problem names the item too, such as `[1].owner.login`. Without this line a handler takes no list.
+
 | Mistake | Code |
 | --- | --- |
-| The handler reads no struct body | `KS_ROUTE_PARAM` at `reads` |
-| No mapping, a list of one or one for another struct | `KS_TYPE` at the name |
+| The handler reads no struct body, or takes a list without `reads` | `KS_ROUTE_PARAM` |
+| No mapping, one for another struct, or brackets that do not fit the handler | `KS_TYPE` at the name |
+| A list of a struct with `ask` lines: they are for one body | `KS_TYPE` |
 | Two of them | `KS_DUPLICATE` |
-| A library that does not tell a form from JSON (no `form(self)`) | `KS_SIGNATURE` |
+| A library that does not tell a form from JSON (no `form(self)`), or reads no list (no `inputList(self): list?`) | `KS_SIGNATURE` |
 | `reads:` on a group | Refused like any unknown label |
 
 Tests: `body_mapping::`.
