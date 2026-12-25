@@ -881,9 +881,10 @@ pub(crate) fn catalogue_graph(
     let mut modules = Vec::new();
     let mut seen = BTreeMap::new();
     // Host primitives never compile in a root module, so an analysis graph
-    // places the library at index 1 beneath an empty importer.
+    // places the library at index 1 beneath an empty importer. That one is a
+    // test, since some libraries serve only tests.
     if analysis {
-        let mut root = memory("")?;
+        let mut root = memory_source("", true)?;
         root.imports.insert("library".into(), 1);
         modules.push(root);
     }
