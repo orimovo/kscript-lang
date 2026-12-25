@@ -3,6 +3,7 @@
 #![cfg(feature = "ide")]
 use crate::support::{Catalogue, Package};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -414,6 +415,94 @@ fn a_change_that_was_cut_short_is_taken_back_or_finished() {
     held.lock().unwrap();
     app.fails(&["lib", "update"], "KS_PACKAGE_CONFLICT");
     assert!(work.join("old/kscript-wire").exists());
+}
+
+/// A project as `kscript make app` leaves it: the old wire at `at`, with no
+/// pin, and a catalogue whose list of releases names those bytes.
+fn starter(at: &str) -> App {
+    let mut app = App::behind();
+    let pin = app.dependency(WIRE)["pin"].clone();
+    let part = |key: &str| pin[key].as_str().unwrap().to_owned();
+    let both = part("manifestSha256") + &part("sourceSha256");
+    let released = format!("{WIRE} 0.1.0-rc.1 {:x}\n", Sha256::digest(both));
+    fs::rename(app.root.join("libraries/kscript-wire"), app.root.join(at)).unwrap();
+    let manifest = json!({"schemaVersion": 1, "dependencies": {WIRE: {"path": at}}});
+    app.put("kscript.json", &manifest.to_string());
+    app.ok(&["lib", "get"]);
+    app.catalogue = after().file("released.txt", &released).build();
+    app
+}
+
+/// Where `lib add` puts a copy, and where the web starter does.
+const HOMES: [&str; 2] = ["libraries/kscript-wire", "kscript-wire"];
+
+#[test]
+fn a_copy_without_a_pin_moves_up_while_it_holds_what_a_release_had() {
+    for at in HOMES {
+        let app = starter(at);
+        let reply = app.ok(&["lib", "update"]);
+        assert_eq!(reply["updated"][0]["from"], "0.1.0-rc.1", "{reply}");
+        assert_eq!(reply["compiles"], true);
+        // It stays where it was, and has a pin from now on.
+        assert_eq!(app.dependency(WIRE)["path"], at);
+        assert_eq!(app.dependency(WIRE)["pin"]["version"], "0.1.0-rc.2");
+        assert!(app.text(&format!("{at}/src/index.kscript")).contains("two"));
+        assert_eq!(
+            app.root.join("libraries/kscript-wire").exists(),
+            at == HOMES[0]
+        );
+        assert_eq!(reason(&app.ok(&["lib", "update"]), WIRE), "current");
+        app.prints("11");
+    }
+}
+
+#[test]
+fn a_copy_without_a_pin_that_somebody_changed_stays() {
+    for at in HOMES {
+        let app = starter(at);
+        let file = format!("{at}/src/index.kscript");
+        app.put(&file, &format!("{OLD}\nexport fn mine(): int => 7"));
+        // The program wants what only the new one has.
+        app.put(
+            "main.kscript",
+            "import \"kscript/wire\" as wire\necho wire.two()",
+        );
+        let state = app.state();
+        let reply = app.ok(&["lib", "update"]);
+        assert_eq!(reason(&reply, WIRE), "changed");
+        assert_eq!(reply["changed"], false);
+        assert_eq!(reply["compiles"], false);
+        app.fails(&["lib", "update", WIRE], "KS_PACKAGE_CONFLICT");
+        app.ok(&["lib", "update", "--anyway"]);
+        assert_eq!(app.state(), state);
+    }
+}
+
+#[test]
+fn a_reply_without_a_main_program_does_not_say_that_it_compiles() {
+    let app = starter(HOMES[0]);
+    fs::remove_file(app.root.join("main.kscript")).unwrap();
+    assert_eq!(app.ok(&["lib", "update"])["compiles"], Value::Null);
+}
+
+/// The old manifest has no pin, so the plan says what it replaced.
+#[test]
+fn a_cut_short_update_of_a_copy_without_a_pin_puts_it_back() {
+    for at in HOMES {
+        let app = starter(at);
+        let before = app.state();
+        let done = starter(at);
+        done.ok(&["lib", "update"]);
+        let pin = done.dependency(WIRE)["pin"].clone();
+        let work = app.root.join("libraries/.change");
+        let plan = json!([{"id": WIRE, "pin": pin, "loose": true}]);
+        fs::create_dir_all(work.join("old")).unwrap();
+        fs::write(work.join("lock"), "").unwrap();
+        fs::write(work.join("plan.json"), plan.to_string()).unwrap();
+        fs::rename(app.root.join(at), work.join("old/kscript-wire")).unwrap();
+        app.ok(&["lib", "get"]);
+        assert_eq!(app.state(), before);
+    }
 }
 
 #[cfg(unix)]

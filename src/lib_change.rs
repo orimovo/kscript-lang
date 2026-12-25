@@ -13,7 +13,7 @@ pub(super) fn folder(id: &str) -> String {
     format!("libraries/{}", slug(id))
 }
 
-fn slug(id: &str) -> String {
+pub(super) fn slug(id: &str) -> String {
     id.replace('/', "-")
 }
 
@@ -27,6 +27,19 @@ struct Ready {
     id: String,
     pin: Value,
     stays: bool,
+    /// Where it goes, from the project.
+    at: String,
+    /// It replaces a copy that had no pin.
+    loose: bool,
+}
+
+/// Where a package of the project goes: a web starter has its copies beside
+/// kscript.json, everything else is in `libraries/`.
+fn home(id: &str, dep: Option<&Dependency>) -> String {
+    match dep.and_then(|dep| dep.path.as_ref()) {
+        Some(at) if *at == slug(id) => at.clone(),
+        _ => folder(id),
+    }
 }
 
 pub(super) struct Change {
@@ -135,10 +148,6 @@ impl Change {
         Ok(())
     }
 
-    fn place(&self, id: &str) -> PathBuf {
-        self.root.join(folder(id))
-    }
-
     fn old(&self, id: &str) -> PathBuf {
         self.work.join("old").join(slug(id))
     }
@@ -148,8 +157,14 @@ impl Change {
         self.work.join("new").join(slug(id))
     }
 
-    /// Writes a package where nothing reads it yet.
-    pub(super) fn stage(&mut self, release: &install::Release, stays: bool) -> Result<()> {
+    /// Writes a package where nothing reads it yet. `had` is its declaration
+    /// before a change that replaces it.
+    pub(super) fn stage(
+        &mut self,
+        release: &install::Release,
+        stays: bool,
+        had: Option<&Dependency>,
+    ) -> Result<()> {
         let new = dir(&self.work, "new")?;
         let place = dir(&new, &slug(&release.id))?;
         dir(&place, "src")?;
@@ -158,7 +173,15 @@ impl Change {
         }
         let id = release.id.clone();
         let pin = release.declaration()["pin"].take();
-        self.ready.push(Ready { id, pin, stays });
+        let at = home(&id, had);
+        let loose = had.is_some_and(|dep| dep.pin.is_none());
+        self.ready.push(Ready {
+            id,
+            pin,
+            stays,
+            at,
+            loose,
+        });
         Ok(())
     }
 
@@ -187,20 +210,31 @@ impl Change {
             return e;
         };
         if let Ok(rest) = file.strip_prefix(&new) {
+            let mut parts = rest.components();
+            let first = parts.next().map(|part| part.as_os_str().to_owned());
+            let ready = self
+                .ready
+                .iter()
+                .find(|r| first.as_deref() == Some(slug(&r.id).as_ref()));
             // The line is read here: soon another file has this name.
             crate::codes::enrich(&mut e);
             if let Some(fields) = e.as_object_mut() {
                 fields.remove("start");
                 fields.remove("end");
             }
-            e["file"] = json!(Path::new("libraries").join(rest).to_string_lossy());
+            let at = ready.map_or_else(
+                || Path::new("libraries").join(rest),
+                |ready| Path::new(&ready.at).join(parts.as_path()),
+            );
+            e["file"] = json!(at.to_string_lossy());
         }
         e
     }
 
     /// Puts the packages in place and writes the manifest, or neither.
     pub(super) fn commit(mut self, data: &Value, omit: &[String]) -> Result<()> {
-        let plan = self.ready.iter().map(|r| json!({"id": r.id, "pin": r.pin}));
+        let plan = self.ready.iter();
+        let plan = plan.map(|r| json!({"id": r.id, "pin": r.pin, "loose": r.loose}));
         let plan = json!(plan.collect::<Vec<_>>());
         store(&self.work.join(PLAN), plan.to_string().as_bytes())?;
         self.broken = true;
@@ -215,8 +249,8 @@ impl Change {
     }
 
     fn replace(&self) -> Result<()> {
-        for Ready { id, .. } in &self.ready {
-            let place = self.place(id);
+        for Ready { id, at, .. } in &self.ready {
+            let place = self.root.join(at);
             if !missing(&place) {
                 dir(&self.work, "old")?;
                 fs::rename(&place, self.old(id)).map_err(|_| denied())?;
@@ -227,8 +261,8 @@ impl Change {
     }
 
     fn undo(&self) -> Result<()> {
-        for Ready { id, stays, .. } in &self.ready {
-            let (place, old) = (self.place(id), self.old(id));
+        for Ready { id, stays, at, .. } in &self.ready {
+            let (place, old) = (self.root.join(at), self.old(id));
             if *stays {
                 continue;
             }
@@ -253,9 +287,15 @@ impl Change {
             for item in plan.as_array().into_iter().flatten() {
                 let id = item["id"].as_str().filter(|id| identity(id));
                 let id = id.ok_or_else(denied)?;
-                let (place, old) = (self.place(id), self.old(id));
                 let dep = app.dependencies.get(id);
-                if dep.is_some_and(|d| d.pin.as_ref().is_none_or(|pin| *pin == item["pin"])) {
+                let (at, old) = (home(id, dep), self.old(id));
+                let place = self.root.join(&at);
+                // Whether kscript.json is the one that this change wrote.
+                let written = |dep: &Dependency| match &dep.pin {
+                    Some(pin) => *pin == item["pin"],
+                    None => item["loose"] != true,
+                };
+                if dep.is_some_and(written) {
                     continue;
                 }
                 if !missing(&place) && (!missing(&old) || dep.is_none()) {
@@ -265,8 +305,7 @@ impl Change {
                             "A kscript lib command was cut short, and this folder was changed since",
                         );
                         e["help"] = json!(format!(
-                            "Move {} out of the project, then run this again.",
-                            folder(id)
+                            "Move {at} out of the project, then run this again."
                         ));
                         return Err(e);
                     }

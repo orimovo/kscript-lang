@@ -281,7 +281,7 @@ pub(super) fn install(
         // The manifest names this copy already, so it is no leftover of an add
         // that fails. A project that lost several gets them back one by one.
         let stays = listed.contains(&release.id);
-        change.stage(release, stays)?;
+        change.stage(release, stays, None)?;
     }
     let ids: Vec<&str> = items.iter().filter_map(|i| i["package"].as_str()).collect();
     let mut check = Check::new(root, &data, &change, &omit)?;
@@ -434,6 +434,11 @@ impl Check {
             omit: omit.iter().cloned().collect(),
             needs: vec![],
         })
+    }
+
+    /// Where a text stands, to come back to it after a program.
+    pub(super) fn entry(&self) -> PathBuf {
+        self.app.entry.clone()
     }
 
     /// The main program instead of a text.
