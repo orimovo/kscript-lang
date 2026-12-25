@@ -584,6 +584,9 @@ struct Table {
     /// Large bodies that are in a file or on their way into one.
     uploads: Vec<(IpAddr, Weak<()>)>,
     load: Load,
+    /// Workers that wait on `ready`. A wake costs a call of the system also
+    /// when nobody hears it.
+    resting: usize,
     /// When a worker was last asked for, from those that wait for memory.
     asked: Option<Time>,
     /// Of replies, and of what sockets have to send.
@@ -2264,13 +2267,17 @@ impl Sockets {
             if short {
                 left = left.min(Duration::from_millis(20));
             }
-            table = self
-                .0
-                .ready
-                .wait_timeout(table, left)
-                .unwrap_or_else(|e| e.into_inner())
-                .0;
+            table = self.rest(table, left);
         }
+    }
+
+    /// Waits for work, at most this long.
+    fn rest<'a>(&self, mut table: MutexGuard<'a, Table>, time: Duration) -> MutexGuard<'a, Table> {
+        table.resting += 1;
+        let woken = self.0.ready.wait_timeout(table, time);
+        let mut table = woken.unwrap_or_else(|e| e.into_inner()).0;
+        table.resting -= 1;
+        table
     }
 
     /// Hands the listener to the host, which then accepts connections and reads
@@ -2400,9 +2407,12 @@ impl Sockets {
                 (Err("KS_TIMEOUT"), _) => table.turn_away(&stream, "408 Request Timeout"),
                 _ => table.turn_away(&stream, "500 Internal Server Error"),
             }
+            let resting = table.resting > 0;
             drop(table);
             drop(claim);
-            sockets.0.ready.notify_all();
+            if resting {
+                sockets.0.ready.notify_all();
+            }
             sockets.0.wake.notify_all();
         };
         let thread = thread::Builder::new().name("kscript-upload".into());
@@ -2505,14 +2515,16 @@ impl Sockets {
         if let Some(sock) = table.sockets.get_mut(&id) {
             sock.busy = false;
         }
+        let resting = table.resting > 0;
         drop(table);
-        self.0.ready.notify_all();
+        if resting {
+            self.0.ready.notify_all();
+        }
     }
 
     /// Waits for the reader thread to queue something.
     pub fn wait(&self, time: Duration) {
-        let table = self.lock();
-        let _ = self.0.ready.wait_timeout(table, time);
+        drop(self.rest(self.lock(), time));
     }
 
     /// Checks the head again and registers the socket. A refusal is a status
@@ -2931,10 +2943,14 @@ fn accept(listener: TcpListener, inner: std::sync::Weak<Inner>) {
                 let ready = table.ready.len();
                 table.admit(stream, peer.ip());
                 let done = table.ready.len() > ready;
+                let resting = table.resting > 0;
                 let mut full = table.closed();
                 drop(table);
                 if done {
-                    inner.ready.notify_one();
+                    // One that is awake looks again before it rests.
+                    if resting {
+                        inner.ready.notify_one();
+                    }
                 } else {
                     inner.wake.notify_all();
                 }
@@ -2992,7 +3008,7 @@ fn reactor(inner: Arc<Inner>) {
             last_active = table.now;
         }
         // Events may have become ready without new input.
-        if !table.ready.is_empty() || !table.sockets.is_empty() {
+        if table.resting > 0 && (!table.ready.is_empty() || !table.sockets.is_empty()) {
             inner.ready.notify_all();
         }
         let empty = table.sockets.is_empty()
