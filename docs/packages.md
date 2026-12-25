@@ -403,7 +403,7 @@ export fn command(words: list<string>): map {
 | Time | One call may take as long as the run, 15 minutes or `--deadline` |
 | Labels | None. `kscript lib add` keeps it an ordinary library, because programs import it too |
 | Production | Refused when `KSCRIPT_ENV` is `prod`. The production CLI has no such commands |
-| Environment | The one that `kscript run` [chooses](settings.md#choose-an-environment), so name it in `KSCRIPT_ENV`. `--env` is a word for the library |
+| Environment | The one that `kscript run` [chooses](settings.md#choose-an-environment). In `KSCRIPT_ENV` only `local`, `dev` and `ci` are taken here. `--env` is a word for the library |
 
 `kscript help` lists them. A library in the project's own folder needs no pin for this. Tests: [project_blocks.rs](../tests/project_blocks.rs).
 
