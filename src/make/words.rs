@@ -3,7 +3,19 @@
 use super::*;
 use std::io::IsTerminal;
 
-/// The flags of each type, beside `--dry-run`. `=` marks one with a value.
+/// The flags that a value follows.
+const VALUED: [&str; 9] = [
+    "--functions",
+    "--method",
+    "--model",
+    "--name",
+    "--resource",
+    "--status",
+    "--to",
+    "--values",
+    "--view",
+];
+/// The flags of each type, beside `--dry-run`.
 const FLAGS: &[(&str, &[&str])] = &[
     (
         "model",
@@ -17,23 +29,23 @@ const FLAGS: &[(&str, &[&str])] = &[
             "--add",
         ],
     ),
-    ("controller", &["--model=", "--functions=", "--add"]),
-    ("policy", &["--model=", "--add"]),
-    ("seeder", &["--model=", "--add"]),
-    ("component", &["--model=", "--add"]),
+    ("controller", &["--model", "--functions", "--add"]),
+    ("policy", &["--model", "--add"]),
+    ("seeder", &["--model", "--add"]),
+    ("component", &["--model", "--add"]),
     ("view", &["--add"]),
-    ("enum", &["--values="]),
-    ("module", &["--functions="]),
-    ("extension", &["--functions="]),
-    ("error", &["--status="]),
+    ("enum", &["--values"]),
+    ("module", &["--functions"]),
+    ("extension", &["--functions"]),
+    ("error", &["--status"]),
     (
         "route",
         &[
-            "--method=",
-            "--to=",
-            "--resource=",
-            "--view=",
-            "--name=",
+            "--method",
+            "--to",
+            "--resource",
+            "--view",
+            "--name",
             "--api",
             "--add",
         ],
@@ -116,17 +128,17 @@ impl Words {
             if arg == "--dry-run" {
                 words.dry = true;
             } else if arg.starts_with('-') {
-                let valued = format!("{arg}=");
-                let value = if known.contains(&arg.as_str()) {
+                let is_known = known.contains(&arg.as_str());
+                let value = if is_known && !VALUED.contains(&arg.as_str()) {
                     String::new()
-                } else if known.contains(&valued.as_str()) {
+                } else if is_known {
                     let value = args.next().filter(|v| !v.starts_with('-') && !v.is_empty());
                     let help = format!("Example: {}", example(kind));
                     value
                         .ok_or_else(|| bad_word(arg, "Write a value after this flag", &help))?
                         .clone()
                 } else {
-                    let mut list: Vec<_> = known.iter().map(|f| f.trim_end_matches('=')).collect();
+                    let mut list = known.to_vec();
                     list.push("--dry-run");
                     let help = format!("kscript make {kind} takes {}", list.join(", "));
                     let mut e = bad_word(arg, "Unknown flag", &help);

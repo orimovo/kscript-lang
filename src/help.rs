@@ -206,6 +206,14 @@ references in .kscript/agents from the application entry and its imports.
         "make" => {
             r#"kscript make [--list]
   kscript make TYPE NAME[,NAME...] [--dry-run]
+  kscript make TYPE NAME name:type... [--dry-run]
+  kscript make model NAME name:type... [--all|--migration|--policy|--controller|--seeder|--component]
+  kscript make enum NAME --values VALUE,VALUE...
+  kscript make module|extension|controller NAME --functions NAME,NAME...
+  kscript make error NAME name:type... [--status 400-599]
+  kscript make controller|policy|seeder|component NAME --model MODEL
+  kscript make route PATH --to FILE.FUNCTION|--view VIEW|--resource FILE
+              [--method get] [--name NAME] [--api]
   kscript make templates [TYPE...] [--dry-run]
   kscript make app DIR [--web|--api|--fullstack]
   kscript make app DIR --issues [--dry-run]
@@ -214,6 +222,11 @@ references in .kscript/agents from the application entry and its imports.
 Examples
   kscript make component InvoiceCard --dry-run
   kscript make model Invoice,Customer
+  kscript make model Book title:string pages:int --all
+  kscript make type Address street:string "city?:string"
+  kscript make enum Size --values small,medium,large
+  kscript make module Prices --functions subtotal,total
+  kscript make route /books/:book/cover --to books.cover
   kscript make test Invoice
   kscript make route Ping --dry-run
   kscript make env Staging --dry-run
@@ -226,7 +239,7 @@ With kscript/run installed, a name like Staging generates a named environment.
 Hyphenated and reserved names keep the Docker block.
 Review the image digest and inspect kscript deploy --env staging --plan.
 Run it with --exec ABSOLUTE_FILE for each program and --pass-env NAME for each value.
-Generators never install dependencies or grant permissions."#
+Generators install a library and allow what it needs only after a yes, or with --add."#
         }
         #[cfg(not(feature = "host"))]
         "make" => "kscript make app DIR\n  kscript make lib NAME DIR\n\nChoose a new directory.",

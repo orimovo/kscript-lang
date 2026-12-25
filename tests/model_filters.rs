@@ -305,6 +305,17 @@ echo change({{title: \"T\"}})
     ] {
         project().refused(&format!("{MODELS}{source}"), "KS_FIELD", text);
     }
+    // Data never sets a private field, also when other fields are filled in.
+    let p = project();
+    p.main(
+        "struct Safe { pin: private string = \"0\" }
+orm Box with [Safe] { id: orm.Id, title: string, pages: int = 1 }
+struct Evil { title: string, pin: string }
+let evil: Evil = {title: \"T\", pin: \"9\"}
+echo Box->create(evil)",
+    );
+    let (_, data) = p.invoke(&["run", "main.kscript"]);
+    assert_eq!(data["diagnostics"][0]["code"], "KS_PRIVATE", "{data}");
     // A default of a hidden field stays hidden.
     let p = project();
     p.main(&format!("{MODELS}struct Input {{ title: string, author_id: int }}\nlet input: Input = {{title: \"T\", author_id: 3}}\necho Book->create(input)"));

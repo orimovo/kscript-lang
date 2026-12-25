@@ -210,8 +210,18 @@ fn each_word_becomes_a_field() {
             &["{ Size }", "{ Address }", "size: Size", "to: Address?"],
         ),
         (
-            &["type", "Secret", "key:hidden string"],
-            &["key: hidden string"],
+            &[
+                "type",
+                "Secret",
+                "key:hidden string",
+                "uses:private set int = 0",
+                "last:private int = 0",
+            ],
+            &[
+                "key: hidden string",
+                "uses: private set int = 0",
+                "last: private int = 0",
+            ],
         ),
     ] {
         let result = work.make(args);
@@ -533,4 +543,30 @@ fn a_write_that_fails_takes_back_the_others() {
     assert!(!done, "{data}");
     assert!(!work.0.join("controllers/pens.kscript").exists());
     assert_eq!(work.read("routes/web.kscript"), WEB);
+}
+
+/// The commands of the guide that need no library, as they are printed there.
+#[test]
+fn the_commands_of_the_guide_run() {
+    let guide = include_str!("../docs/scaffolding.md");
+    let part = guide.split("## Write the fields in the command").nth(1);
+    let block = part.unwrap().split("```").nth(1).unwrap();
+    let work = Work::new();
+    let mut tried = 0;
+    for line in block.lines().filter(|l| l.starts_with("kscript make ")) {
+        let words = line.split('"').enumerate().flat_map(|(i, text)| {
+            let quoted = i % 2 == 1;
+            text.split(move |c| !quoted && c == ' ')
+        });
+        let words: Vec<_> = words.filter(|w| !w.is_empty()).skip(2).collect();
+        let result = work.make(&words);
+        work.check(&result);
+        tried += 1;
+    }
+    assert_eq!(tried, 7);
+    let shown = part.unwrap().split("```kscript\n").nth(1).unwrap();
+    assert_eq!(
+        shown.split("```").next().unwrap(),
+        work.read("types/address.kscript")
+    );
 }

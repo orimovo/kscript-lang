@@ -140,6 +140,11 @@ fn parse(kind: &str, word: &str) -> Result<Field> {
     // The declaration it goes into must accept it, and hold this one field.
     let (open, close) = holder(kind);
     syntax::parse_source(&format!("{open}{word}{close}"), false).map_err(|_| unread())?;
+    // Only a struct has these words, and the declaration above allowed them.
+    let access = ["private set ", "private "];
+    let access = access.iter().find(|a| rest.starts_with(**a));
+    let access = access.copied().unwrap_or_default();
+    let rest = rest[access.len()..].trim_start();
     let source = format!("orm X {{\n{name}: {rest}\n}}");
     let stmts = syntax::parse_source(&source, false).map_err(|_| unread())?;
     let children = match stmts.as_slice() {
@@ -159,6 +164,8 @@ fn parse(kind: &str, word: &str) -> Result<Field> {
     }
     Ok(Field {
         optional,
+        private: access == "private ",
+        ty: format!("{access}{}", field.ty),
         ..field.clone()
     })
 }

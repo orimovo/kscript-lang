@@ -83,9 +83,122 @@ kscript make test Invoice
 kscript test
 ```
 
-Open `_components/invoice-card.kscript` and import the component in a page as needed. Generators leave permissions and dependencies unchanged. The deployment command discovers generated environment files automatically. Inspect each file before use. The generators produce source code. For example, generating a job creates its data and state transitions. It does not start a background worker.
+Open `_components/invoice-card.kscript` and import the component in a page as needed. Generators leave permissions and dependencies unchanged, unless you say yes to [libraries that are missing](#missing-libraries). The deployment command discovers generated environment files automatically. Inspect each file before use. The generators produce source code. For example, generating a job creates its data and state transitions. It does not start a background worker.
 
 The guard checks whether a verified subject owns a record. The middleware turns a policy decision and public failure status into a typed guard. Wire them into the [middleware pipeline](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-middleware) before the controller runs. Scope database writes to the same identity.
+
+## Write the fields in the command
+
+Type the fields after the name, as you would write them in a file. Put quotes around a word with a space, `?`, `(` or `<`.
+
+```sh
+kscript make type Address street:string "city?:string"
+kscript make request NewBook title:string "pages?:int"
+kscript make event BookLent book_id:int
+kscript make error CardRefused reason:string
+kscript make config Shop "perPage:int = 20"
+kscript make enum Size --values small,medium,large
+kscript make module Prices --functions subtotal,total
+```
+
+The first command writes `types/address.kscript`:
+
+```kscript
+export struct Address {
+    street: string
+    city?: string
+}
+```
+
+| Word | Means |
+| --- | --- |
+| `title:string` | A field that must be there |
+| `"pages:int = 1"` | A default |
+| `"city?:string"` | May be left out. A model has no such fields: write `"city:string?"` |
+| `"name:string(unique)"`, `"secret:hidden string"` | As in a [model](language.md#models) |
+| `size:Size` | A type of the project. The command writes its import |
+
+`model`, `type`, `request`, `component`, `view`, `event`, `error` and `config` take fields, at most 64.
+
+| Without | What happens |
+| --- | --- |
+| Fields, at a terminal | The command asks for one field on each line. Enter ends the list |
+| Fields, in a script, in CI or with `--json` | Nothing is asked. You get the sample file |
+| A name, in a script | An error with an example |
+
+`--dry-run` shows the files and lines and writes nothing. A word that does not fit is named in the error, and then nothing is written either. No command writes over a file.
+
+⚠️ `kscript make error CardRefused --status 402` needs errors with a status, which this release does not have yet. The command says so.
+
+## A model with everything around it
+
+Unreleased. It needs the next library catalogue.
+
+```sh
+kscript make model Author name:string
+kscript make model Book title:string "pages:int = 100" "price:float?" author:Author --all
+kscript lock --env dev
+kscript lock --tests
+kscript test --service "$PWD/kscript-services" --temp-data
+```
+
+`kscript-services` is the [program that holds the database](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md). The test makes its own data and throws it away.
+
+| Flag | File | On its own |
+| --- | --- | --- |
+| | `models/book.kscript` | |
+| `--migration` | `database/migrations/0001_create_tables.kscript` | `kscript db make` |
+| `--policy` | `policies/book.kscript` | `kscript make policy Book --model Book` |
+| `--controller` | `controllers/books.kscript`, `tests/books.test.kscript` and five routes | `kscript make controller Books --model Book` |
+| `--seeder` | `database/seeders/books.kscript` | `kscript make seeder Books --model Book` |
+| `--component` | `_components/book-card.kscript` | `kscript make component BookCard --model Book` |
+| `--all` | All of them | |
+
+`author:Author` names another model of the project. It becomes the column `author_id` and the relation `author`. Write `"author:Author?"` when a book may have none. A list such as `books:list<Book>` is refused, because the other table holds the ID.
+
+| Route | Handler | Answer |
+| --- | --- | --- |
+| `GET /books` | `index` | 20 books a page, with `?page=2` for the next |
+| `GET /books/:book` | `show` | The book, or 404 |
+| `POST /books` | `store` | 201 and the book. 422 names the fields that do not fit |
+| `PUT /books/:book` | `update` | The book. A field that has a default or may be null can be left out and stays as it is |
+| `DELETE /books/:book` | `destroy` | 204, or 409 while another row points to it |
+
+| Safety | Rule |
+| --- | --- |
+| Who may change rows | ⚠️ Anyone, until you write it into the policy. The command and the file say so. When a file of the project imports `kscript/auth`, adding, changing and deleting need a signed-in user. Ownership is never checked |
+| `hidden` and `private` fields | Not taken from a request and not in an answer. One without a default stops the command |
+| Seeder | Adds one example book, and nothing when the table has rows |
+| Together or not at all | Every file is compiled in a copy of the project first. If one cannot be written, the others are taken back |
+
+### Missing libraries
+
+A project without `kscript/orm` gets nothing written. The command lists the libraries and the rights they need, such as `kscript/orm needs service`. At a terminal it asks, and Enter means no. In a script add `--add`. It then does what [`kscript lib add`](packages.md) does and allows the listed rights in `kscript.json`, no others.
+
+A [lock](packages.md#one-lock-for-a-project) is refreshed when the new files bring no library and no right. Otherwise the command prints the `kscript lock` line for you to run.
+
+## Add a route
+
+```sh
+kscript make route /books/:book/cover --to books.cover
+kscript make route "/loans/:id<int>" --to loans.show
+kscript make route /about --view About --name about
+kscript make route /pens --resource pens
+kscript make route /health --to health.show --api
+```
+
+| Part | Detail |
+| --- | --- |
+| Path | `:book` gives the handler a `Book` when the project has that model, else text. `:id<int>` gives a number |
+| `--to books.cover` | The function `cover` in `controllers/books.kscript`. If it is not there, it is added with the parameters of the path |
+| `--view About` | A view whose parameters all have a default |
+| `--resource pens` | Every standard handler that `controllers/pens.kscript` has |
+| `--method post` | `get` when left out |
+| `--api` | `routes/api.kscript`, below `/api`. Else `routes/web.kscript`. A program that lists one route file uses that one |
+| New route file | Also listed in the `bootstrap` block of the program |
+| Policy | A model with a policy gets `->can(…)` for its route |
+
+The line goes to the end of the `routes` block. Every other byte of the file stays as it was. The command refuses a route that an earlier one would answer, and says which line that is. If the file has no `routes` block or two of them, the error says which line goes where.
 
 ## Generate routes and environments
 
@@ -115,6 +228,6 @@ Review `environments/staging.kscript` and replace its placeholder image digest b
 
 ## Customise a template
 
-Run `kscript make templates component` to copy the built-in component into `_templates/component.kscript`. Edit it, review the changes and try `kscript make component AccountCard --dry-run`. The three substitutions are `{{Name}}` for `AccountCard`, `{{name}}` for `accountCard` and `{{file}}` for `account-card`. Templates can change source text. The CLI decides the output path and does not execute templates or overwrite files.
+Run `kscript make templates component` to copy the built-in component into `_templates/component.kscript`. Edit it, review the changes and try `kscript make component AccountCard --dry-run`. The substitutions are `{{Name}}` for `AccountCard`, `{{name}}` for `accountCard`, `{{file}}` for `account-card` and `{{fields}}` for the fields that were typed. Templates can change source text. The CLI decides the output path and does not execute templates or overwrite files.
 
 Use `kscript make --list --json` to build an editor picker from the installed CLI. In the IDE extension, **KScript: Make** uses that list and opens the resulting file. See [editor setup](install.md#flowide-desktop).

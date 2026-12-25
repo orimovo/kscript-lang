@@ -8,6 +8,8 @@ use super::words::{Words, bad_word, example, refused, takes_fields};
 use super::*;
 
 const API: &str = "routes/api.kscript";
+/// How a program gets its database, in a command to type.
+const SERVICE: &str = "--service FILE";
 const WEB: &str = "routes/web.kscript";
 /// The abilities of a policy, by the handler that each guards.
 const ABILITIES: [(&str, &str); 4] = [
@@ -576,6 +578,11 @@ impl Build<'_> {
             let mark = if free { "?" } else { "" };
             rows.push(format!("{}{mark}: {}", field.name, field.ty));
         }
+        if model.composed {
+            self.plan.notes.push(format!(
+                "{name} takes fields of another struct. Add those that a request may set to {input}."
+            ));
+        }
         let inside = lines(&rows);
         let made = match rows.is_empty() {
             true => "()",
@@ -656,7 +663,7 @@ impl Build<'_> {
                 file.replace('-', " ")
             ));
         }
-        self.plan.next.push("kscript serve --service local".into());
+        self.plan.next.push(format!("kscript serve {SERVICE}"));
         Ok(())
     }
 
@@ -793,9 +800,7 @@ impl Build<'_> {
             lines(&body)
         );
         self.put("seeder", file, name, &lower(name), text)?;
-        self.plan
-            .next
-            .push(format!("kscript {path} --service local"));
+        self.plan.next.push(format!("kscript {path} {SERVICE}"));
         Ok(())
     }
 

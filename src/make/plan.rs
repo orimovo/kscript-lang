@@ -32,6 +32,10 @@ const LOCKS: [(&str, &[&str]); 2] = [
     ("kscript.lock", &["lock"]),
     ("kscript.dev.lock", &["lock", "--env", "dev"]),
 ];
+/// Data and keys, which no source file needs.
+const LEFT_OUT: [&str; 10] = [
+    "crt", "db", "db-shm", "db-wal", "key", "log", "p12", "pem", "sqlite", "sqlite3",
+];
 const COPY_FILES: usize = 20_000;
 const COPY_BYTES: u64 = 256 << 20;
 
@@ -141,6 +145,9 @@ fn copy(from: &Path, to: &Path, files: &mut usize, bytes: &mut u64) -> Result<()
         if name.starts_with('.')
             || name.starts_with("kscript-services")
             || matches!(name, "target" | "node_modules")
+            || name
+                .rsplit_once('.')
+                .is_some_and(|(_, end)| LEFT_OUT.contains(&end.to_ascii_lowercase().as_str()))
             || LOCKS.iter().any(|(lock, _)| *lock == name)
         {
             continue;
