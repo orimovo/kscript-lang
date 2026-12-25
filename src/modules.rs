@@ -14,6 +14,8 @@ use std::{
     rc::Rc,
 };
 
+#[cfg(all(feature = "host", feature = "ide"))]
+mod at_once;
 #[cfg(feature = "host")]
 mod blocks;
 #[cfg(feature = "lsp")]
@@ -21,14 +23,20 @@ pub(crate) mod buffers;
 #[cfg(feature = "host")]
 mod grants;
 pub(crate) mod index;
+#[cfg(all(feature = "host", feature = "ide"))]
+mod jobs;
 mod locks;
 mod members;
 pub(crate) mod mistakes;
 mod named;
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) use at_once::{at_once, take_at_once};
 #[cfg(feature = "ide")]
 pub(crate) use blocks::load_call;
 #[cfg(feature = "host")]
 pub(crate) use grants::Grants;
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) use jobs::{WORK, Worker, load_worker};
 #[cfg(feature = "lsp")]
 pub(crate) use locks::recorded;
 pub(crate) use locks::{Demand, Mode, lock_auto, lock_program, verify, why};
@@ -362,11 +370,20 @@ fn grant_place(modules: &[Module], e: &Value) -> Option<Value> {
     for (field, value) in e["allow"].as_object()? {
         add = format!("{add}, \"{field}\": {value}");
     }
-    let help = format!(
-        "{package} needs {}. To allow it, add {} to \"{package}\" in kscript.json, then run kscript lib get and kscript lock.",
-        words.join(", "),
-        add.trim_start_matches(", ")
-    );
+    let help = if words.is_empty() {
+        // The function is one of the application, which a library calls.
+        let own = match package {
+            "kscript/job" => "run your jobs with kscript worker, which needs no worker(..) block",
+            _ => "do this in your own code",
+        };
+        format!("No right in kscript.json lets {package} do this. Instead, {own}.")
+    } else {
+        format!(
+            "{package} needs {}. To allow it, add {} to \"{package}\" in kscript.json, then run kscript lib get and kscript lock.",
+            words.join(", "),
+            add.trim_start_matches(", ")
+        )
+    };
     let mut e = e.clone();
     e["related"] = json!([{"file": e["file"], "start": e["start"], "end": e["end"]}]);
     e["file"] = json!(module.path.to_string_lossy());
@@ -1933,6 +1950,9 @@ struct Graph<'a> {
     seen: BTreeMap<PathBuf, Option<usize>>,
     packages: BTreeMap<String, Rc<Package>>,
     budget: u64,
+    /// The library whose command this program is.
+    #[cfg(feature = "host")]
+    command: Option<String>,
     // The next module visited is a route file an `app` block lists, which
     // may hold one top-level block.
     #[cfg(feature = "host")]
@@ -1966,6 +1986,8 @@ impl<'a> Graph<'a> {
             seen: BTreeMap::new(),
             packages,
             budget: MAX_BYTES,
+            #[cfg(feature = "host")]
+            command: None,
             #[cfg(feature = "host")]
             part: false,
             #[cfg(feature = "host")]
@@ -3010,6 +3032,8 @@ pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
     }
     // Last, so that generated types can be listed and lowered code binds.
     named::bind(graph)?;
+    #[cfg(all(feature = "host", feature = "ide"))]
+    at_once::link(graph);
     crate::compiler::link_marks(graph);
     Ok(())
 }
@@ -3335,26 +3359,31 @@ impl BlockRefs<'_> {
             return;
         };
         let typed = typed(alias);
+        let alias = alias.clone();
         for arg in header(args) {
             if let E::List(items) = &mut arg.value.kind {
                 for item in items {
-                    self.inline(item, typed, depth);
+                    self.inline(item, &alias, typed, depth);
                 }
             } else {
-                self.inline(&mut arg.value, typed, depth);
+                self.inline(&mut arg.value, &alias, typed, depth);
             }
         }
     }
 
-    fn inline(&self, slot: &mut syntax::Expr, typed: bool, depth: usize) {
+    /// Any library's block can name another of its own, such as the queue of
+    /// `deadLetter: Lost`.
+    fn inline(&self, slot: &mut syntax::Expr, alias: &str, typed: bool, depth: usize) {
         use syntax::E;
         let (start, end) = (slot.start, slot.end);
         if self.imported(slot).is_some() {
             slot.kind = E::Call(Box::new(slot.clone()), vec![]);
         } else if let E::Name(name) = &slot.kind
-            && typed
             && depth < 4
             && let Some((_, block)) = self.blocks.iter().find(|(n, _)| n == name)
+            && (typed
+                || matches!(&block.kind, E::Scope(target, ..)
+                    if matches!(&target.kind, E::Name(own) if own == alias)))
         {
             let mut block = block.clone();
             self.function(&mut block, &|_| true, depth + 1);
@@ -3900,6 +3929,8 @@ fn link_views(graph: &mut [Module]) -> Result<()> {
                 layout: None,
                 refused: None,
             }),
+            #[cfg(all(feature = "host", feature = "ide"))]
+            jobs: None,
             mask: None,
         };
         for (at, stmt) in module.stmts.iter_mut().enumerate() {

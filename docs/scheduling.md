@@ -1,10 +1,75 @@
 # Scheduling
 
-KScript can queue a job on a fixed interval, using the clock of the queue provider. There is no cron syntax and no calendar times such as "every Monday at 9".
+Do things at calendar times or at an interval, with one command that keeps running. Scheduling builds on [queues](queues.md): set up the packages and `kscript-services` as described there.
 
-Scheduling builds on [queues](queues.md). Set up the packages and `kscript-services` as described there.
+## Run tasks at calendar times
 
-## The simplest schedule
+Put them in `schedule.kscript`, beside `kscript.json`. `kscript make schedule` writes a first one.
+
+```
+import "kscript/job" as job
+import "kscript/schedule" as schedule
+import "./jobs.kscript" { Digest }
+
+fn cleanUp() { echo "Cleaning" }
+
+fn main(words?: list<string>): int => schedule.run(words, [
+    schedule.job(Digest->prepare(kind: "daily"), cron: "0 7 * * mon-fri", zone: "Europe/London"),
+    schedule.job(Digest->prepare(kind: "hourly"), every: 1h, name: "hourly"),
+    schedule.call("clean-up", cleanUp, cron: "*/10 * * * *")
+])
+```
+
+```sh
+kscript lib add kscript/schedule
+kscript schedule --service /srv/app/bin/kscript-services
+```
+
+| Command | What it does |
+| --- | --- |
+| `kscript schedule` | Keeps running, does what is due and says so. Ctrl-C ends it |
+| `kscript schedule once` | Does what is due and ends, for cron or a systemd timer |
+| `kscript schedule list` | Shows each task and when it is next, also one with `every`. Changes nothing |
+| `kscript schedule run clean-up` | Does one task now |
+
+`schedule.job` puts a job in its queue, and [`kscript worker`](queues.md#run-the-jobs) does it. `schedule.call` runs a function in the scheduler itself, for short work. Many servers can run the same scheduler: each time goes to one of them.
+
+`schedule.run` needs `kscript/schedule` 0.1.0-rc.2. The next time of an `every` task needs 0.1.0-rc.4 and `kscript-services` 0.1.0-rc.24. While you develop, `--service local` uses [a queue of the project](queues.md#the-local-queue).
+
+### What the command does
+
+| About | Rule |
+| --- | --- |
+| File | `schedule.kscript` beside the nearest `kscript.json`, from any folder below it. Without one the error shows a first one |
+| Options | Those of `kscript run`: `--service`, `--read`, `--locked` and so on. It has no rights that `kscript run schedule.kscript` would not have |
+| Rounds | Its `main` ends with exit code 75 about every 15 minutes. The command starts it again at once, with a new [step budget](security.md) and the file as it is by then |
+| Failure | In the first round it ends the command. A later one is shown and tried again after 10 seconds |
+| Stop | Ctrl-C and SIGTERM end it at once, also in the middle of a `schedule.call` function, which then runs again after its `lease`. `schedule.stop()` lets it finish first |
+| Exit code | 0 done or ended by `schedule.stop()`, 1 a task failed in `once` or `run`, 2 wrong words, 3 a KScript error, 130 stopped from outside |
+| Where | In the developer command. The small production command has none, see below |
+
+### On a server
+
+Build the file. It then needs no `kscript` command.
+
+```sh
+kscript build schedule.kscript --out scheduler
+./scheduler --service /srv/app/bin/kscript-services
+```
+
+```
+[Service]
+ExecStart=/srv/app/scheduler --service /srv/app/bin/kscript-services
+Restart=always
+RestartSec=10
+SuccessExitStatus=75
+```
+
+Keep `RestartSec`. Without it systemd gives up after five quick starts, for example while the store is away.
+
+Or start `./scheduler once --service …` every minute from the system's timer.
+
+## Queue a job at an interval
 
 `->schedule` on a job queues it at most once per interval.
 
@@ -39,11 +104,11 @@ kscript run main.kscript --service /srv/app/bin/kscript-services --locked
 
 The first call queues a job straight away. Later calls return `null` until the interval has passed **and** the previous job has finished. So runs never pile up.
 
-KScript does not stay running to do this. Start the script often with your system's timer (cron, a systemd timer or Task Scheduler). The interval decides whether a new job is queued.
+Start the script often with your system's timer (cron, a systemd timer or Task Scheduler), or give the job to [`kscript schedule`](#run-tasks-at-calendar-times). The interval decides whether a new job is queued.
 
-## Keep the scheduler running in KScript
+## Repeat one text job in your own loop
 
-To avoid an external timer, use `queue.runSchedule`. It checks again and again in one process.
+`queue.runSchedule` checks again and again in one process.
 
 ```kscript service
 import "kscript/queue" as queue
@@ -88,4 +153,4 @@ The longest delay is 30 days.
 
 Scheduling needs the same `"service": true` grants and `--service` flag as [queues](queues.md). Without them the call fails with `KS_GRANT`.
 
-Reference: [kscript/queue](https://kscript.orimovo.co.uk/docs/lib/queue/) and [kscript/job](https://kscript.orimovo.co.uk/docs/lib/job/).
+Reference: [kscript/schedule](https://kscript.orimovo.co.uk/docs/lib/schedule/), [kscript/queue](https://kscript.orimovo.co.uk/docs/lib/queue/) and [kscript/job](https://kscript.orimovo.co.uk/docs/lib/job/).

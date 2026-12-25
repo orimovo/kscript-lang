@@ -96,13 +96,41 @@ pub(crate) fn tag_number(tag: &str) -> Option<(u64, u64)> {
     (pair.0 > 0 && pair.1 > 0 && format!("catalog/{}.{}", pair.0, pair.1) == tag).then_some(pair)
 }
 
+/// The release tag, and the digest that the index of the release lists for one
+/// of its files. A build with a publisher key checks who signed the index. Any
+/// other checks that it is the index of this catalogue.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn listed(asset: &str) -> Result<(Option<String>, Option<String>)> {
+    use sha2::{Digest, Sha256};
+    let catalogue = Catalogue::load()?;
+    let path = Catalogue::place()?;
+    let index = path.with_file_name(INDEX);
+    if !fs::symlink_metadata(&index).is_ok_and(|m| m.is_file() && m.len() <= 16384) {
+        return Ok((catalogue.1, None));
+    }
+    let bytes = fs::read(&path).map_err(|_| invalid())?;
+    let index: Value = fs::read(&index)
+        .ok()
+        .and_then(|index| serde_json::from_slice(&index).ok())
+        .ok_or_else(invalid)?;
+    let files = &index["sha256"];
+    if files[FILE] != format!("{:x}", Sha256::digest(&bytes)) {
+        return Err(invalid());
+    }
+    let tag = index["tag"]
+        .as_str()
+        .filter(|tag| tag_number(tag).is_some());
+    let digest = files[asset].as_str().map(str::to_owned);
+    Ok((tag.map(str::to_owned), digest))
+}
+
 pub(crate) struct Catalogue(
     Value,
     #[cfg_attr(not(feature = "ide"), allow(dead_code))] Option<String>,
 );
 
 impl Catalogue {
-    pub(crate) fn load() -> Result<Self> {
+    fn place() -> Result<PathBuf> {
         let exe = env::current_exe().map_err(|_| invalid())?;
         let mut path = exe.with_file_name(FILE);
         // Source-tree tools can supply an absolute path. Never substitute a
@@ -121,6 +149,11 @@ impl Catalogue {
         {
             return Err(invalid());
         }
+        Ok(path)
+    }
+
+    pub(crate) fn load() -> Result<Self> {
+        let path = Self::place()?;
         let bytes = fs::read(&path).map_err(|_| invalid())?;
         let tag = match PUBLISHER {
             Some(key) => Some(signed_tag(&bytes, &path, key)?),
@@ -263,6 +296,9 @@ impl Catalogue {
             }
             let id = format!("kscript/{name}");
             let (raw, entry) = self.package(&id)?;
+            if name == "redis" && !connects(entry) {
+                continue; // From 0.2.0 it asks kscript/service and has no host right of its own.
+            }
             let manifest: Value = serde_json::from_str(raw).map_err(|_| invalid())?;
             let mut hashes = json!({});
             let parts = crate::modules::part_names(&manifest)?;
@@ -289,6 +325,12 @@ impl Catalogue {
     }
 }
 
+/// Whether a source names a host call that needs `connect`.
+#[cfg(all(feature = "ide", feature = "host"))]
+fn connects(source: &str) -> bool {
+    source.contains("hostExchange") || source.contains("hostRedisRead")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -298,6 +340,15 @@ mod tests {
     // A throwaway test key. Never a release key.
     const SEED: [u8; 32] = [7; 32];
     const CATALOGUE: &[u8] = br#"{"schemaVersion":1,"files":{}}"#;
+
+    #[cfg(all(feature = "ide", feature = "host"))]
+    #[test]
+    fn a_redis_library_needs_a_review_only_for_host_calls_of_its_own() {
+        assert!(!connects("import \"kscript/service\" as service\n"));
+        for call in ["hostExchange(a, b)", "hostRedisRead([a])"] {
+            assert!(connects(&format!("export fn f(): string => {call}\n")));
+        }
+    }
 
     fn key_hex(key: &SigningKey) -> String {
         key.verifying_key()
