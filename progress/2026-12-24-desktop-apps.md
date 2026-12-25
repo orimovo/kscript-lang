@@ -37,7 +37,7 @@ Unreleased, `host` builds. Security-relevant: a package starts a program of its 
 | `kscript make window` writes an enum and an update function | It writes a window |
 | `red`, `green` and other names had their own shades | Those of the web |
 
-**Order.** This change first, then `feat/desktop-apps` in kscript-libraries, then a release that has the window program in the catalogue under `programs`, and the catalogue raise. Then the first example of `docs/desktop.md` can lose `fragment`, and the dialog in `site/_components` can become a window.
+**Order.** `feat/typed-forms`, on which this stands, then this change, then `feat/desktop-apps` in kscript-libraries, then a release that has the window program in the catalogue under `programs`, and the catalogue raise. Then the first example of `docs/desktop.md` can lose `fragment`, and the dialog in `site/_components` can become a window.
 
 | Not done | Why |
 | --- | --- |
@@ -48,13 +48,16 @@ Unreleased, `host` builds. Security-relevant: a package starts a program of its 
 | An app signed by its maker, installers, updates | They need an account with Apple or a certificate |
 | Dialogs to choose a file, an icon beside the clock, notifications, pictures | Not in the old KScript's rows |
 
-| Size, macOS, release | Before | After |
+Sizes on macOS arm64, release. Before is `ce99e992`, `feat/typed-forms`, on which this branch stands.
+
+| Size | Before | After |
 | --- | ---: | ---: |
 | Production command | 2,411,216 | 2,411,216 |
-| Built program without host calls, all three sizes | 373,920, 430,400 and 1,205,728 | the same |
-| Built program with host calls | 1,666,448 | 1,666,528 |
-| Built program with a window | | 2,476,112 |
-| Window program, with clipboard, fonts of the system and colour emoji | 3,745,888 | 4,476,448 |
+| Built program without host calls, by size of template | 369,828 to 1,072,628 | the same |
+| Built program with host calls, template | 1,404,308 | 1,404,388 |
+| Program inside a packaged app, template | | 1,428,212 |
+| Developer command | 10,109,392 | 11,629,120 |
+| Window program | 4,476,448 without menus and packaging | 5,047,680 |
 
 Checks, in this repository:
 
