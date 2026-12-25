@@ -4,7 +4,7 @@
 //! type, and only a string that the lowering put together.
 
 use super::*;
-use crate::syntax::{self, Markup};
+use crate::syntax::Markup;
 
 impl Compiler<'_, '_> {
     pub(super) fn markup(&mut self, kind: &Markup, alias: &str, value: &Expr) -> Result<String> {
@@ -337,7 +337,7 @@ impl Compiler<'_, '_> {
         if item != plain {
             // The list of the IDs. Its type does not say what it holds.
             let kept = id.is_some_and(|(_, ty)| self.stays(&ty, &mut HashSet::new()).is_none());
-            let mut ids = syntax::fragment("x->map(.id)", 0).expect("a constant expression");
+            let mut ids = crate::syntax::fragment("x->map(.id)", 0).expect("a constant expression");
             if let E::Method(list, ..) = &mut ids.kind {
                 **list = value.clone();
             }
