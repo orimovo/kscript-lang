@@ -1136,7 +1136,9 @@ impl Scalars<'_> {
                         batch.slots.insert(i);
                         format!("v{i}")
                     } else {
-                        format!("match local(&s.locals,base,{i}){{ Val::Int(n)=>Some(*n), _=>None }}")
+                        format!(
+                            "match local(&s.locals,base,{i}){{ Val::Int(n)=>Some(*n), _=>None }}"
+                        )
                     }
                 }
                 Binary(k) if self.batch.is_some() && d >= entry + 2 && &*p.strings[k] == "%" => {
