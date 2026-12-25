@@ -706,7 +706,7 @@ fn temporary_files_inside_the_project_are_not_copied_too() {
 /// The commands of the guide that need no library, as they are printed there.
 #[test]
 fn the_commands_of_the_guide_run() {
-    let guide = include_str!("../docs/scaffolding.md");
+    let guide = include_str!("../docs/scaffolding.md").replace("\r\n", "\n");
     let part = guide.split("## Write the fields in the command").nth(1);
     let block = part.unwrap().split("```").nth(1).unwrap();
     let work = Work::new();
