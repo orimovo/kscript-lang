@@ -5131,6 +5131,7 @@ impl Compiler<'_, '_> {
                 let adapter = self.cx.modules[self.module].http_adapter();
                 let (count, result) = match n.as_str() {
                     "hostFileInfo" if adapter => (1, "map?"),
+                    "hostRoute" if adapter => (1, "bool"),
                     "hostSendFile" if adapter => (3, "bool"),
                     "hostSendRange" if adapter => (6, "bool"),
                     "hostReceiveRaw" if adapter => (1, "bytes?"),
@@ -5187,6 +5188,7 @@ impl Compiler<'_, '_> {
                             | "hostBodySave"
                             | "hostPeer"
                             | "hostNote"
+                            | "hostRoute"
                     );
                 if !files && (explicit || grants.any()) && !grants.allows(n) {
                     let mut refusal = err(

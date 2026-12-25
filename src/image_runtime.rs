@@ -24,6 +24,8 @@ mod disk;
 mod domain;
 mod email;
 #[cfg(feature = "host")]
+mod failures;
+#[cfg(feature = "host")]
 mod files;
 mod form;
 mod gc;
@@ -199,6 +201,7 @@ pub fn start(bytes: &'static [u8]) {
             eprintln!("{code}");
             std::process::exit(3);
         }
+        failures::watch(&program.rules);
         launch(&options, &program.rules, || {
             system::run(
                 || program.run(),

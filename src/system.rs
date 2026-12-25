@@ -228,6 +228,9 @@ struct Host {
     // Who asked, and whether that is the developer on this computer.
     seen: Option<crate::proxy::Seen>,
     near: bool,
+    // Method and address of the request, and the pattern of its route.
+    asked: String,
+    route: String,
     // The socket whose event this request runs, held back from other workers.
     current: Option<u64>,
     // The socket this request upgraded. An error after the upgrade closes it.
@@ -269,18 +272,29 @@ fn http(head: &str) -> bool {
     line.ends_with(" HTTP/1.1") || line.ends_with(" HTTP/1.0")
 }
 
+/// The host's own answer. The page it can hold is for the developer, and no
+/// page of another site can read it.
+fn bare(status: &str, text: &str) -> String {
+    format!(
+        "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\n\
+            Content-Length: {}\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\n\
+            Cross-Origin-Resource-Policy: same-origin\r\nContent-Security-Policy: default-src 'none'\r\n\
+            Connection: close\r\n\r\n{text}",
+        text.len()
+    )
+}
+
 /// Answers a request whose program ended before it did. Without memory in time
 /// another try is worth it.
-fn failed(stream: &TcpStream, short: bool) {
+fn failed(stream: &TcpStream, short: bool, page: &str) {
     let until = Instant::now() + Duration::from_secs(1);
-    let reply: &[u8] = if short {
-        b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 5\r\n\
-            Content-Length: 0\r\nConnection: close\r\n\r\n"
+    let status = if short {
+        "503 Service Unavailable\r\nRetry-After: 5"
     } else {
-        b"HTTP/1.1 500 Internal Server Error\r\n\
-            Content-Length: 0\r\nConnection: close\r\n\r\n"
+        "500 Internal Server Error"
     };
-    if send(TimedSocket(stream, until), reply, until).is_ok() {
+    let reply = bare(status, page);
+    if send(TimedSocket(stream, until), reply.as_bytes(), until).is_ok() {
         let _ = end(stream);
     }
 }
@@ -477,23 +491,8 @@ fn worker<T, E>(
         let result = execute();
         // A failure can leave a block before its end.
         crate::ahead::finish();
-        let failed = result.is_err();
-        let handled = HOST.with_borrow_mut(|host| {
-            if !host.serve || host.deadline.take().is_none() {
-                return false;
-            }
-            let stream = host.stream.take();
-            let short = crate::memory::waited();
-            if failed && let Some(connection) = stream.filter(|c| c.http) {
-                self::failed(&connection.socket, short);
-                // A client that still sends its body would not see the reply.
-                if connection.unread {
-                    host.sockets.linger(connection.socket);
-                }
-            }
-            host.finish(failed);
-            true
-        });
+        let code = result.as_ref().err().map(&error_code);
+        let handled = HOST.with_borrow_mut(|host| host.ended(code));
 
         // Between requests the process can be out of memory for a moment. A
         // program that starts is worth another try, one that never did is not.
@@ -509,13 +508,9 @@ fn worker<T, E>(
             std::thread::sleep(Duration::from_millis(50));
         }
         // Say once that it waits, not at every try.
-        let told = std::mem::replace(&mut waiting, !handled) && !handled;
-        // The report of the test says it.
-        #[cfg(feature = "testing")]
-        let told = told || HOST.with_borrow(|host| host.private);
+        let told = std::mem::replace(&mut waiting, !handled) || handled;
         if let Err(error) = result
             && !told
-            && error_code(&error) != STOPPED
         {
             crate::runtime::report(format_args!("Request failed: {}", error_code(&error)));
         }
@@ -868,7 +863,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostExchange" | "hostWrite" | "hostProcess" | "hostSend" | "hostBodyAccept"
         | "hostBodySave" | "hostServiceBytes" => 2,
         "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
-        | "hostPrintError" => 1,
+        | "hostPrintError" | "hostRoute" => 1,
         "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete"
         | "hostNote" => 2,
         "hostClock" | "hostTerminal" | "hostPeer" | "hostInRequest" => 0,
@@ -914,6 +909,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                 | "hostTerminal"
                 | "hostPrintError"
                 | "hostNote"
+                | "hostRoute"
         )
         && !matches!(args.as_slice(), [Val::Map(m)] if name == "hostSocket" && matches!(m.get("op"), Some(Val::Str(op)) if &**op == "next"))
     {
@@ -1040,6 +1036,11 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             }
             Ok(Val::Bool(host.near))
         }
+        ("hostRoute", [Val::Str(pattern)]) => {
+            host.route.clear();
+            host.route.push_str(pattern);
+            Ok(Val::Bool(true))
+        }
         ("hostSocket", [Val::Map(request)]) => host.socket(request, deadline),
         ("hostReceive", [Val::Str(delimiter)]) => host.receive(delimiter, deadline),
         ("hostReceiveBytes", [Val::Int(size)]) => host.receive_bytes(*size, deadline),
@@ -1101,6 +1102,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             let stream = host.stream.take().ok_or("KS_STREAM")?;
             let rest = crate::files::Rest::new(body, seen);
             host.deliver(stream, [head, b""], Some(rest), deadline)?;
+            host.told(head, None);
             Ok(Val::Bool(true))
         }
         (
@@ -1129,6 +1131,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             check(deadline)?;
             let stream = host.stream.take().ok_or("KS_STREAM")?;
             host.deliver(stream, [head, b""], Some(rest), deadline)?;
+            host.told(head, None);
             Ok(Val::Bool(true))
         }
         ("hostSend", [Val::Str(head), body]) => {
@@ -1137,7 +1140,23 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             check(deadline)?;
             let stream = host.stream.take().ok_or("KS_STREAM")?;
             let bytes = [payload(head)?, contents(body)?];
-            host.deliver(stream, bytes, None, deadline)?;
+            let failed = Some(bytes[0])
+                .filter(|head| status(head).is_some_and(|status| status >= 500))
+                .and_then(|_| crate::runtime::failed());
+            // What the program wrote about its own failure gives way to more.
+            let page = failed.as_ref().filter(|failed| !failed.exposed);
+            let page = page.map_or(String::new(), |failed| host.page(status(bytes[0]), failed));
+            let page = match page.as_str() {
+                "" => page,
+                text => bare("500 Internal Server Error", text),
+            };
+            let sent = if page.is_empty() {
+                bytes
+            } else {
+                [page.as_bytes(), b""]
+            };
+            host.deliver(stream, sent, None, deadline)?;
+            host.told(bytes[0], failed.as_ref());
             Ok(Val::Bool(true))
         }
         (_, args) => {
@@ -1650,6 +1669,11 @@ impl Host {
     // not the developer's own, however this program was started.
     fn meet(&mut self, seen: Option<crate::proxy::Seen>, head: &str) {
         self.seen = seen;
+        let line = head.lines().next().unwrap_or_default();
+        let line = line.rsplit_once(' ').map_or(line, |(line, _)| line);
+        let line = line.split_once('?').map_or(line, |(line, _)| line);
+        self.asked.clear();
+        self.asked.push_str(line);
         let own = |line: &str| {
             let host = line
                 .split_once(':')
@@ -1675,6 +1699,8 @@ impl Host {
     fn begin(&mut self) -> Instant {
         let until = Instant::now() + TIMEOUT;
         self.deadline = Some(until);
+        // What an earlier request left behind says nothing about this one.
+        crate::runtime::failed();
         crate::runtime::until(until);
         crate::memory::accepted(until);
         until
@@ -1842,6 +1868,75 @@ impl Host {
         })
     }
 
+    /// Whether the run that ended was one of a request. Its failure has a line,
+    /// and its client an answer.
+    fn ended(&mut self, code: Option<&str>) -> bool {
+        if !self.serve || self.deadline.is_none() {
+            return false;
+        }
+        let stream = self.stream.take();
+        let short = crate::memory::waited();
+        if let Some(code) = code.filter(|code| *code != STOPPED) {
+            let failed = crate::runtime::failed();
+            let failed = failed.unwrap_or_else(|| crate::runtime::Failed {
+                kind: code.to_owned(),
+                message: String::new(),
+                exposed: false,
+                places: Vec::new(),
+            });
+            let mut status = None;
+            if let Some(connection) = stream.filter(|c| c.http) {
+                status = Some(if short { 503 } else { 500 });
+                let page = self.page(status, &failed);
+                self::failed(&connection.socket, short, &page);
+                // A client that still sends its body would not see the reply.
+                if connection.unread {
+                    self.sockets.linger(connection.socket);
+                }
+            }
+            #[cfg(feature = "testing")]
+            let quiet = self.private;
+            #[cfg(not(feature = "testing"))]
+            let quiet = false;
+            // The report of a test says it.
+            if !quiet {
+                self.request(status).tell(Some(&failed));
+            }
+        }
+        self.deadline = None;
+        self.finish(code.is_some());
+        true
+    }
+
+    fn request(&self, status: Option<u16>) -> crate::failures::Told<'_> {
+        let left = self
+            .deadline
+            .map(|until| until.saturating_duration_since(Instant::now()));
+        crate::failures::Told {
+            asked: &self.asked,
+            route: &self.route,
+            status,
+            took: TIMEOUT.saturating_sub(left.unwrap_or(TIMEOUT)),
+            near: self.near,
+        }
+    }
+
+    /// A page about a failure for the developer at this computer, else nothing.
+    fn page(&self, status: Option<u16>, failed: &crate::runtime::Failed) -> String {
+        let shown = self.near && !self.asked.starts_with("HEAD ");
+        let page = crate::failures::PAGE.get().filter(|_| shown);
+        page.map_or(String::new(), |page| page(&self.request(status), failed))
+    }
+
+    /// An answer is out.
+    fn told(&self, head: &[u8], failed: Option<&crate::runtime::Failed>) {
+        #[cfg(feature = "testing")]
+        if self.private {
+            return;
+        }
+        self.request(status(head)).tell(failed);
+    }
+
     // The request ended. One that upgraded a socket and then failed leaves
     // no open socket, so a half-run `open` never receives messages.
     fn finish(&mut self, failed: bool) {
@@ -1857,6 +1952,8 @@ impl Host {
         self.upgraded = None;
         self.seen = None;
         self.near = false;
+        self.asked.clear();
+        self.route.clear();
         BODY.take();
         if let Some(id) = self.current.take() {
             self.sockets.release(id);
@@ -2134,6 +2231,12 @@ pub(crate) fn end(mut stream: &TcpStream) -> Checked<()> {
     Ok(())
 }
 
+/// The status in the first line of an answer.
+fn status(head: &[u8]) -> Option<u16> {
+    let digits = head.strip_prefix(b"HTTP/1.1 ")?.get(..3)?;
+    std::str::from_utf8(digits).ok()?.parse().ok()
+}
+
 fn payload(text: &str) -> Checked<&[u8]> {
     if text.len() > MAX_BYTES {
         return Err(LIMIT);
@@ -2205,10 +2308,13 @@ fn serve_managed(
         let result = execute();
         // As in `worker`: nothing of a failed block reaches the next request.
         crate::ahead::finish();
+        let code = result
+            .as_ref()
+            .err()
+            .map(|err| err["code"].as_str().unwrap_or("KS_IO"));
         let handled = HOST.with_borrow_mut(|h| {
-            h.stream = None;
             h.pending = None;
-            h.deadline.take().is_some()
+            h.ended(code)
         });
         if !handled {
             result?;
@@ -2216,9 +2322,6 @@ fn serve_managed(
                 "KS_SERVE",
                 "Entry did not receive the request",
             ));
-        }
-        if let Err(err) = result {
-            crate::runtime::report(format_args!("Request failed: {}", err["code"]));
         }
     }
     Ok(String::new())

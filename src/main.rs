@@ -22,6 +22,8 @@ mod compiler;
 mod connect;
 #[cfg(feature = "debug")]
 mod debug;
+#[cfg(all(feature = "host", feature = "ide"))]
+mod details;
 #[cfg(feature = "host")]
 mod disk;
 #[cfg(any(feature = "lsp", feature = "testing"))]
@@ -37,6 +39,8 @@ mod email;
 mod embedded;
 #[cfg(feature = "host")]
 mod entry;
+#[cfg(feature = "host")]
+mod failures;
 #[cfg(feature = "host")]
 mod files;
 mod form;
@@ -420,9 +424,15 @@ fn command(
         compiled.program.arm_reads();
         compiled.program.lend();
     }
-    if action == "emit-rust" {
-        compiled.trace(&modules[0].path, false);
+    #[cfg(feature = "host")]
+    let service = matches!(action, "run" | "serve") && receives(&compiled.program);
+    #[cfg(not(feature = "host"))]
+    let service = false;
+    if action == "emit-rust" || service {
+        compiled.trace(&modules[0], false);
     }
+    #[cfg(feature = "host")]
+    failures::watch(&compiled.program.rules);
     #[cfg(feature = "lsp")]
     if matches!(action, "check" | "explain" | "describe")
         && let Some(error) = doc::errors(&modules[0], &modules).into_iter().next()
@@ -474,7 +484,7 @@ fn command(
         && !extra
             .iter()
             .any(|s| s == "--serve" || s.starts_with("--listen") || s == "--gc-stats")
-        && receives(&compiled.program)
+        && service
         && web_entry(&modules);
     #[cfg(feature = "host")]
     let extra = if action == "run"
@@ -586,6 +596,8 @@ fn command(
                     "Check the listener and permissions with 'kscript help serve'.",
                 )
             })?;
+            #[cfg(feature = "ide")]
+            details::show(path);
             // Avoid starting an unrelated entry. Even when a receive exists
             // in the graph, the application can exit before calling it.
             let program = &compiled.program;
@@ -760,7 +772,7 @@ fn build_session(
             let mut compiled = compiler::compile(&modules)?;
             #[cfg(feature = "host")]
             compiled.program.arm_reads();
-            compiled.trace(&modules[0].path, false);
+            compiled.trace(&modules[0], false);
             let (image, entry) = native::split(&compiled.program)?;
             session.build(&image, &entry, target).map_err(error)?
         };
@@ -810,7 +822,7 @@ fn fast_build(
         }
     } else {
         let mut compiled = compiler::compile(modules)?;
-        compiled.trace(&modules[0].path, true);
+        compiled.trace(&modules[0], true);
         let mut program = compiled.program;
         program.prune();
         #[cfg(feature = "host")]
@@ -1147,7 +1159,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
                     let mut compiled = compiler::compile(&loaded)?;
                     #[cfg(feature = "host")]
                     compiled.program.arm_reads();
-                    compiled.trace(&loaded[0].path, false);
+                    compiled.trace(&loaded[0], false);
                     native::emit(&compiled.program)?
                 }
             };

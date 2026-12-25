@@ -64,6 +64,8 @@ pub(super) fn policy(policy: &Value) -> Result<Value, Wrong> {
                 Some(false) => continue,
                 None => return Err(wrong("Give true or false")),
             },
+            "log" if value == "requests" => vec!["requests".into()],
+            "log" => return Err(wrong("Give \"requests\" for a line for every request")),
             "bodyLimit" | "uploadLimit" => {
                 let (most, help) = if key == "bodyLimit" {
                     (

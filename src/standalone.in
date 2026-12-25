@@ -136,6 +136,7 @@ fn execute(slots: usize) -> Execution {
         let sent = state.output.send();
         result.map_err(memory::cause).and(sent)
     });
+    if SERVES && let Err(code) = &result { runtime::ended(code, at) }
     // Also when it ends well: a caught exception does not outlive its run.
     let ended = result.as_ref().err().map_or("", String::as_str);
     let thrown = if THROWS { runtime::uncaught(ended) } else { None };

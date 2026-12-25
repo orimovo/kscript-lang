@@ -337,6 +337,13 @@ impl Module {
         self.grants.settings() || self.names_settings() && self.host_adapter()
     }
 
+    /// Whether a service of this application writes a line for every request.
+    #[cfg(feature = "host")]
+    pub(crate) fn logs_requests(&self) -> bool {
+        let manifest = self.manifest.as_ref();
+        manifest.is_some_and(|m| m["httpPolicy"]["log"].is_array())
+    }
+
     /// The package has the name of that library, whatever it holds.
     pub(crate) fn names_settings(&self) -> bool {
         let manifest = self.manifest.as_ref();
@@ -460,7 +467,7 @@ const SESSION_POLICY_ADAPTERS: [&str; 5] = [
 
 /// 0.3.0-rc.7 also has headers for every answer, other sites and body limits.
 #[cfg(feature = "host")]
-const HTTP_ADAPTER: &str = "32cce0f3f2772c286a7b7674a3aa6e479111e6782d8ab00a3aa8b7360d26fb6e";
+const HTTP_ADAPTER: &str = "a6c85dfed5dcbdac5b5e636613d802b6f28f75d56241a3b5c940b4698a4f67b2";
 #[cfg(feature = "host")]
 const HTTP_TYPES: &str = "0d6c8668d9f7ac67f7fc0d94bae688f8ddbcc0144c7b530c1c530237b6ecc81a";
 #[cfg(feature = "host")]

@@ -306,6 +306,10 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub fn evict() {}"#
     };
     writeln!(source, "pub mod slots {{\n{slots}\n}}").unwrap();
+    #[cfg(feature = "host")]
+    let serves = crate::receives(program);
+    #[cfg(not(feature = "host"))]
+    let serves = false;
     #[cfg(not(feature = "host"))]
     let setup = "";
     #[cfg(feature = "host")]
@@ -482,13 +486,23 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             }"#
         };
         writeln!(source, "mod proxy {{\n{proxy}\n}}").unwrap();
+        let failures = if serves {
+            include_str!("failures.rs")
+        } else {
+            r#"use crate::{refinement::Rule, runtime::Failed};
+            pub fn watch(_: &[Rule]) {}
+            pub struct Told<'a> { pub asked: &'a str, pub route: &'a str, pub status: Option<u16>, pub took: std::time::Duration, pub near: bool }
+            impl Told<'_> { pub fn tell(&self, _: Option<&Failed>) {} }
+            pub static PAGE: std::sync::OnceLock<fn(&Told, &Failed) -> String> = std::sync::OnceLock::new();"#
+        };
+        writeln!(source, "mod failures {{\n{failures}\n}}").unwrap();
         writeln!(
             source,
             "pub mod system {{\n{}\n}}",
             runtime_source(include_str!("system.rs"))
         )
         .unwrap();
-        setup = r#"if let Err(code) = system::configure(&options) { eprintln!("{code}"); std::process::exit(3); }"#;
+        setup = r#"if let Err(code) = system::configure(&options) { eprintln!("{code}"); std::process::exit(3); } failures::watch(RULES.get_or_init(rules));"#;
     }
     if setup.is_empty() {
         writeln!(source, "mod cycle {{\n{cycle}\n}}").unwrap();
@@ -498,7 +512,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             "use system::{check_deadline, check_run, steps as step_budget};\nfn dispatch(slots: usize, _: &[String]) -> Execution { system::run(|| execute(slots), || || execute(slots), |error| &error.0) }\n"
         );
     }
-    let throws = reached().any(|(_, b)| b.ops.iter().any(|op| matches!(op, Op::Raise)));
+    let throws = serves || reached().any(|(_, b)| b.ops.iter().any(|op| matches!(op, Op::Raise)));
     // Only these fail with a list of what is wrong.
     let lists =
         throws || reached().any(|(_, b)| b.ops.iter().any(|op| matches!(op, Op::Boundary(_))));
@@ -506,7 +520,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     let wants = crate::words::wants(&program.rules);
     writeln!(
         source,
-        "const WANTS: u8 = {wants};\nconst THROWS: bool = {throws};\nconst LISTS: bool = {lists};"
+        "const WANTS: u8 = {wants};\nconst THROWS: bool = {throws};\nconst LISTS: bool = {lists};\nconst SERVES: bool = {serves};"
     )
     .unwrap();
     source.push_str(standalone);
@@ -740,10 +754,14 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 }
                 // On its way out an exception notes who called.
                 let passed = match throws {
+                    // The log of a service also names those of a fatal failure.
+                    true if serves => format!(
+                        ".map_err(|e|runtime::passed(e,({id},{pc}),s.depth,s.thrown.is_some()))"
+                    ),
                     true => format!(".map_err(|e|runtime::called(e,({id},{pc}),s.depth))"),
                     false => String::new(),
                 };
-                instruction(&mut source, program, op, operands, &passed);
+                instruction(&mut source, program, op, operands, &passed, serves);
                 pc += 1;
             }
             // What a function takes of the stack grows with its size. It is
@@ -1126,8 +1144,20 @@ fn checked_method(op: Op) -> &'static str {
     }
 }
 
-fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands, passed: &str) {
+fn instruction(
+    code: &mut String,
+    p: &Program,
+    op: Op,
+    operands: &mut Operands,
+    passed: &str,
+    serves: bool,
+) {
     use Op::*;
+    // A service knows where every failure began.
+    let raised = |failure: &str| match serves {
+        true => format!("runtime::raise({failure},std::iter::once(s.location))?"),
+        false => failure.to_owned(),
+    };
     let string = |i: usize| format!("{:?}", p.strings[i]);
     let text = match op {
         Int(n) if operands.separate => format!("Val::Int({})", operands.int(n)),
@@ -1162,8 +1192,12 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands, 
             string(k)
         ),
         Method(k, n) => format!(
-            "runtime::method(&mut s.stack,{}, {n}).inspect_err(|code|{{if code==\"KS_TYPE\"{{s.thrown=Some(runtime::type_error())}}}})?",
-            string(k)
+            "runtime::method(&mut s.stack,{}, {n}).inspect_err(|code|{{if code==\"KS_TYPE\"{{s.thrown={}}}}})?",
+            string(k),
+            match serves {
+                true => "runtime::raise(runtime::type_error(),std::iter::once(s.location)).ok()",
+                false => "Some(runtime::type_error())",
+            }
         ),
         Handle(k) => format!("Val::Handle({}.into())", string(k)),
         Refine(k, nullable, choice) => {
@@ -1172,8 +1206,9 @@ fn instruction(code: &mut String, p: &Program, op: Op, operands: &mut Operands, 
             )
         }
         Boundary(k) => format!(
-            "match runtime::boundary(s.pop()?,{},&s.rules)?{{Ok(v)=>v,Err(e)=>{{let code=runtime::failure_code(&e);s.thrown=Some(e);return Err(code)}}}}",
-            string(k)
+            "match runtime::boundary(s.pop()?,{},&s.rules)?{{Ok(v)=>v,Err(e)=>{{let code=runtime::failure_code(&e);s.thrown=Some({});return Err(code)}}}}",
+            string(k),
+            raised("e")
         ),
         CastChoice(k) => format!("runtime::choice(s.pop()?,{})?", string(k)),
         Parse(k) => format!("runtime::parse_op(s.pop()?,{},&s.rules)?", string(k)),
