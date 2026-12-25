@@ -96,11 +96,13 @@ impl Grants {
     pub(super) fn lacking(&self, called: &Self) -> Vec<String> {
         let own = self.names();
         let names = called.names().into_iter();
-        names.filter(|n| !own.contains(n)).collect()
+        // Everybody has the clock, so an old entry for it asks for nothing.
+        names.filter(|n| n != "clock" && !own.contains(n)).collect()
     }
 
     pub(crate) fn covers(&self, called: &Self) -> bool {
-        self.bits & called.bits == called.bits && called.env.is_subset(&self.env)
+        let needed = called.bits & !Self::bit("clock").unwrap_or(0);
+        self.bits & needed == needed && called.env.is_subset(&self.env)
     }
 
     fn has(&self, grant: &str) -> bool {
@@ -131,7 +133,6 @@ impl Grants {
             // `RIGHTS` asks more of who calls the last two.
             "hostService" | "hostServiceRead" | "hostServiceBytes" | "hostServiceSave"
             | "hostServiceReplace" => &["service"],
-            "hostClock" => &["clock"],
             _ => &[],
         }
     }

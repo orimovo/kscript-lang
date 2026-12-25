@@ -1,6 +1,6 @@
 # Tests, debugging and errors: old KScript against native
 
-[All areas](README.md). 79 of 150 work.
+[All areas](README.md). 80 of 150 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -22,7 +22,7 @@
 | 14-016 | Check what a script prints and give it typed input | 🔨 Partly | medium | Run the script as a program and read its output: process.run(..).output with kscript run and --exec. Or let the function return its text | Not under kscript test, and typed input cannot be given. One function's output cannot be caught | Needs a test-only host call in kscript/test |
 | 14-017 | Run a whole script in a test and look at its output and result | 🔨 Partly | medium | process.run("kscript", args: ["run", FILE]) gives code, output and errors, in a check file started with kscript run FILE --exec /path/to/kscript | Refused under kscript test. Paths must be absolute, the script gets no input or environment, and no arguments of its own (05-008) |  |
 | 14-018 | Check a script for mistakes from a test | 🔨 Partly | low | The same way: process.run with check FILE, then look for the code in the output | Refused under kscript test, and the code must be in a file. JSON has to be read by hand |  |
-| 14-019 | Fix the date and time in a test | 🔨 Partly | medium | Pass a small interface with a clock in, and give the test a fixed one (docs/testing.md on main, Replace a dependency with a fake) | Code that reads the clock itself, also inside a library, cannot be tested at a chosen time | docs/testing.md on main records passing a clock in. Is a test clock in the host wanted as well? |
+| 14-019 | Fix the date and time in a test | ✅ Works |  | clock.freeze(at: millis) of kscript/clock holds the clock until the case ends, also inside libraries (docs/testing.md, Fix the date and time) Test: tests/clock_env.rs::a_test_holds_the_clock_until_its_case_ends |  |  |
 | 14-020 | Set environment variables or settings for one test | ✅ Works, written differently |  | settings.override(App, {port: 9000}) for one case. .env.test for all of them Test: tests/settings.rs |  |  |
 | 14-021 | Test code that reads files or uses a service | ✅ Works |  | kscript test takes --read, --write, --edit, --read-env and --service from the person who runs it (docs/testing.md, Use files, variables or a service) Test: tests/test_grants.rs |  |  |
 | 14-022 | Give each test file its own database that is rolled back | ✅ Works |  | kscript test --service FILE --temp-data: a fresh database, account store, queue and shared state for each file, deleted afterwards. The cases of one file share it Test: tests/test_grants.rs |  |  |

@@ -51,7 +51,12 @@ pub fn run(command: &str, args: &[String], human: bool) -> Result<Option<ExitCod
     )
     .map_err(|fault| compiled.report(fault))?;
     let bad = || diagnostic("KS_COMMAND_RESULT", "The library returned no valid result");
-    let answer: Value = serde_json::from_str(&text).map_err(|_| bad())?;
+    // The result is the last line. What the program printed stands before it.
+    let (printed, result) = text
+        .trim_end_matches('\n')
+        .rsplit_once('\n')
+        .unwrap_or(("", &text));
+    let answer: Value = serde_json::from_str(result).map_err(|_| bad())?;
     let written = files(&root, &program.folders, &answer["files"]).ok_or_else(bad)??;
     let status = match &answer["exitCode"] {
         Value::Null => runtime::exit_code(),
@@ -61,6 +66,13 @@ pub fn run(command: &str, args: &[String], human: bool) -> Result<Option<ExitCod
             .ok_or_else(bad)?,
     };
     let said = answer["text"].as_str().ok_or_else(bad)?;
+    for line in printed.lines() {
+        match human {
+            true => println!("{}", terminal::clean(line)),
+            // Standard output holds one document.
+            false => eprintln!("{}", terminal::clean(line)),
+        }
+    }
     if human {
         for line in said.lines() {
             println!("{}", terminal::clean(line));

@@ -7,6 +7,7 @@ resolver = "3"
 
 [workspace.dependencies]
 socket2 = { version = "0.6.7", features = ["all"] }
+getrandom = "0.3"
 
 [package]
 name = "kscript"
@@ -43,6 +44,10 @@ ctrlc = { version = "3.5", optional = true, features = ["termination"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 socket2 = { workspace = true, optional = true }
+
+# Secure random bytes on Windows. Unix reads /dev/urandom.
+[target.'cfg(windows)'.dependencies]
+getrandom = { workspace = true, optional = true }
 
 [profile.image]
 inherits = "release"
@@ -83,7 +88,7 @@ css = []
 mcp = ["docs", "fmt"]
 stats_alloc = ["dep:stats_alloc"]
 lsp = ["dep:ed25519-dalek"]
-host = ["dep:socket2", "dep:ed25519-dalek"]
+host = ["dep:socket2", "dep:ed25519-dalek", "dep:getrandom"]
 debug = ["lsp"]
 # Describes every library, also the one that only tests may use.
 docs = ["lsp", "host", "testing"]

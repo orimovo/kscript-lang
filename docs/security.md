@@ -369,7 +369,7 @@ For a new non-`kscript/` package, the application can [delegate specific operati
 | `connect` | `hostExchange`, `hostRedisRead` | One approved network endpoint. `hostRedisRead` sends listed commands only |
 | `exec` | `hostProcess` with arguments and a time limit | The programs of `--exec` |
 | `service` | `hostService`, `hostServiceRead`, `hostServiceBytes`, and `hostServiceSave` and `hostServiceReplace` with `write` and `edit` | Every operation enabled on the chosen provider. `hostServiceRead` sends listed reads only |
-| `clock` | `hostClock` | None. The delegation is the whole grant |
+| `clock` | Nothing | Accepted in an older manifest. Every package [reads the clock](#clock-and-environment) |
 | `env:NAME` | `hostEnv("NAME")` | `--read-env NAME` for each variable of the shell |
 | `settings` | `hostSettings` and the calls of [`kscript/settings`](#settings-of-the-application) | None for the project's own files. `--read-env NAME` for each variable of the shell |
 
@@ -377,11 +377,29 @@ Each entry with delegated operations can also measure UTF-8 length through `host
 
 #### Clock and environment
 
-`hostClock()` returns Unix time in milliseconds as an `int`. It reads the system clock, which can jump.
+**Decided 25 December (user): every package may read the clock and draw secure random bytes.** No right, `"host"` entry, flag or lock review, also for a package by others. It replaces "reviewed adapters get neither operation implicitly" for the clock. The environment is as before.
 
-`hostEnv("NAME")` returns `string?`. It is `null` when the variable is unset. The name must be a literal, so `check` rejects a name the package was not delegated (`KS_GRANT`). One `env:NAME` entry covers one name. Names are 1 to 64 uppercase letters, digits or underscores, starting with a letter, at most 16 per dependency. There is no wildcard or listing. Reviewed adapters get neither operation implicitly.
+| Operation | Gives | Who may call it |
+| --- | --- | --- |
+| `hostClock()` | Unix time in milliseconds as an `int`, UTC. It reads the system clock, which can jump | Every package |
+| `hostRandom(count)` | 1 to 65,536 bytes from the system's secure source, as twice as many hex digits | Every package |
+| `hostSetClock(at)` | Holds what `hostClock` gives, until the case ends. `null` lets it go | Inside `kscript test` only, else `KS_TEST_ONLY`. Any package, through `clock.freeze` or a bundled folder named `kscript/clock` |
+| `hostEnv("NAME")` | `string?`, `null` when the variable is unset | A package that the application allows the name |
 
-The run also needs `--read-env NAME` for a variable of the shell, on the VM and on a built program. `env(set:)` and the project's [`.env` files](settings.md#env-files) give a delegated name without it. The value is read at the call and is not stored in the lock, image, emitted Rust or executable. Over 16 KiB is `KS_VALUE_LIMIT`; non-UTF-8 is `KS_UTF8`. Diagnostics carry the code only. ⚠️ A package that holds a secret can echo, send or write it with its other grants. Review it as you would the secret. The [tests](../tests/clock_env.rs) cover these cases.
+The files of the application call no host operation. They import `kscript/clock` and `kscript/random`.
+
+| Rule | Detail |
+| --- | --- |
+| Random source | `/dev/urandom` on Linux and macOS, `ProcessPrng` through the `getrandom` crate on Windows. There is no other: a failure stops the program with `KS_ENTROPY`. A program from `build` carries the crate. A `--native` build on Windows has no crates, so `hostRandom` always stops it |
+| Random cost | A step for each byte asked, so the step budget ends a loop that only draws bytes |
+| What a package gains | It knows when it runs, can measure how long a call takes and can differ from run to run. What it returns, throws or echoes reaches its caller and the program's output, as before. Sending, writing and starting need their rights |
+| ⚠️ Review | Running a package once no longer shows all it does: it can wait for a date. Read the source |
+| ⚠️ Timing | A package can time a function that the application gives it |
+| Nothing else | Files, the environment, the network, processes, services and questions stay as they were. A package without an entry gets `KS_CALL` for them |
+
+`hostEnv` takes a literal name, so `check` rejects a name the package was not delegated (`KS_GRANT`). One `env:NAME` entry covers one name. Names are 1 to 64 uppercase letters, digits or underscores, starting with a letter, at most 16 per dependency. There is no wildcard or listing. Reviewed adapters do not get it implicitly.
+
+The run also needs `--read-env NAME` for a variable of the shell, on the VM and on a built program. `env(set:)` and the project's [`.env` files](settings.md#env-files) give a delegated name without it. The value is read at the call and is not stored in the lock, image, emitted Rust or executable. Over 16 KiB is `KS_VALUE_LIMIT`; non-UTF-8 is `KS_UTF8`. Diagnostics carry the code only. ⚠️ A package that holds a secret can echo, send or write it with its other grants. Review it as you would the secret. The [tests](../tests/clock_env.rs) cover the clock, the random bytes and the variables.
 
 #### Settings of the application
 
@@ -584,7 +602,7 @@ Compare the same operations with the same initial privileges. For example, try a
 
 | Question | Answer |
 | --- | --- |
-| What goes in | Each listed file, and the files of a listed folder. Nothing else. The list has the form of [`app.files`](desktop.md#make-an-app-to-open-with-a-double-click) |
+| What goes in | Each listed file, and the files of a listed folder. Nothing else. The list has the form of [`app.files`](desktop.md#make-an-app-to-open-with-a-double-click). [`app.files`](desktop.md#what-goes-into-the-app) keeps the same rules for settings files, hidden names and links |
 | Settings files | `.env`, `.env.NAME`, `NAME.env`, `.envrc` and their copies, in any case, stop the build, listed or inside a folder. So does `env` with `bak`, `backup`, `old`, `orig`, `copy`, `save`, `swp` or `tmp` after it, as in `.envbak2`. `.env.example` stays out |
 | Hidden names | Listed, they stop the build. Inside a listed folder they stay out, and the build names them (not `.DS_Store`) |
 | Links | A symbolic link or junction, on the way or inside, stops the build. So does a file with a second name, on every system, and a folder that becomes a link while the build reads it. The project folder is held from the start, and every file is reached from it |

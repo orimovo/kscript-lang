@@ -5,9 +5,8 @@ import "kscript/routes" as routes
 import "kscript/sql" as sql
 import "kscript/web" as web
 
-// The public TLS endpoint is configuration, never read from a request.
-export const origin: string = "https://site.example.test"
-
+// The address of the site is `http.origin` of kscript.json, which the harness
+// writes. No request chooses it.
 orm Book(table: "books") { id: orm.Id, title: string, secret: bool }
 
 fn reply(status: http.StatusCode): web.Response => routes.text("", status: status)
@@ -39,7 +38,7 @@ fn total(): string {
 }
 
 fn session(request: http.Request): web.Response {
-    let view = auth.browser(request, origin)
+    let view = auth.browser(request)
     let state = view.identity->isSignedIn() ? "in" : view.identity->isGuest() ? "guest" : "invalid"
     let status = state == "invalid" ? http.forbidden : http.ok
     let answer = routes.text("{state} {view.csrf}", status: status)
@@ -50,14 +49,14 @@ fn login(request: http.Request): web.Response {
     let input = web.read(request)
     if not input.ok => return reply(input.status)
     let address: email = field(request, "address") catch Type => return reply(http.unprocessableContent)
-    let cookie = auth.browserLogin(request, origin, field(request, "csrf"), address, field(request, "password"))
+    let cookie = auth.browserLogin(request, field(request, "csrf"), address, field(request, "password"))
     return cookie == null ? reply(http.forbidden) : reply(http.ok)->withSession(cookie)
 }
 
 fn change(request: http.Request): web.Response {
     let input = web.read(request)
     if not input.ok => return reply(input.status)
-    return auth.browserPost(request, origin, field(request, "csrf"))->isSignedIn() ? reply(http.accepted) : reply(http.forbidden)
+    return auth.browserPost(request, field(request, "csrf"))->isSignedIn() ? reply(http.accepted) : reply(http.forbidden)
 }
 
 routes {
