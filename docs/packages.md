@@ -456,6 +456,7 @@ export fn command(words: list<string>): map {
 | Where it may stand | As the whole body of a library function without parameters |
 | `command(words)` | Gets every word after the name. Returns `text`, and if it likes `exitCode` and `files` |
 | `files` | New files as `{path: "migrations/0002_x.kscript", text: ".."}`, in a folder of the library. All of them or none, and never over one that is there |
+| What the command prints | `echo`, also in a block of the project that it runs. Without a terminal it goes to standard error, so that standard output is one JSON document |
 | The project's own program | Is checked and locked as usual, and does not run |
 | Rights | None without a flag: `--service`, `--connect`, `--read`, `--read-env`, `--exec`. Also `--deadline` and `--memory`. Every word after `--` goes to the library |
 | Time | One call may take as long as the run, 15 minutes or `--deadline` |

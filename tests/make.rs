@@ -66,12 +66,16 @@ fn every_template_can_be_generated_and_checked() {
         );
         // These templates require explicit dependencies. Check their
         // runnable forms in tests/projects.rs with the installed catalogue.
-        if matches!(kind, "route" | "env" | "migration" | "schedule" | "window") {
+        if matches!(
+            kind,
+            "route" | "env" | "migration" | "schedule" | "seeder" | "window"
+        ) {
             let source = fs::read_to_string(project.0.join(file)).unwrap();
             assert!(source.contains(match kind {
                 "route" => r#"get(path: "/blog-post") => "Hello BlogPost""#,
                 "schedule" => r#"schedule.run(words, ["#,
                 "migration" => r#"export migration blogPost {"#,
+                "seeder" => r#"export seeder blogPost {"#,
                 "window" => r#"ui.window("BlogPost", 0, view"#,
                 _ => r#"name: "blog-post""#,
             }));
