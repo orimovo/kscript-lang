@@ -35,8 +35,8 @@ pub fn run(command: &str, args: &[String], human: bool) -> Result<Option<ExitCod
     graph[0].start_environment()?;
     let mut compiled = compiler::compile(&graph)?;
     crate::not_in_production()?;
-    if !modules::environment::integrating() {
-        crate::service::show_messages();
+    if modules::environment::watched(&root, &words) {
+        crate::service::show_notes();
     }
     compiled.program.arm_reads();
     compiled.program.lend();

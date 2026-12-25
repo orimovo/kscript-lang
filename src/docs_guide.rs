@@ -225,7 +225,7 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
     ),
     (
         "KSCRIPT_DEVELOPING",
-        "Set for a provider in a developer command: what it writes to its errors is shown.",
+        "Set for a provider when a person watches a developer command: its note beside a reply is printed.",
     ),
     (
         "KSCRIPT_ENV",

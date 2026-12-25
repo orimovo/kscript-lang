@@ -181,7 +181,15 @@ Read a file before you run it, and never change one that ran. Add `--plan` to se
 
 You can write the files yourself with a [`migration` block](https://kscript.orimovo.co.uk/docs/lib/migration/).
 
-A developer command such as `kscript db migrate` also shows what its provider writes to its errors, so the database's own message can be read there. It can quote a row. Production refuses the command, and CI (`CI` set, or `KSCRIPT_ENV=ci`) shows none of it. A program that runs never shows it.
+A developer command such as `kscript db migrate` can also print the database's own message, for a database on this machine. It can quote a row, so it is shown only to a person who watches:
+
+| Rule | |
+| --- | --- |
+| Shown | The command's errors are a terminal, and nothing says production or CI |
+| Not shown | A pipe or a log. `CI` set to anything. The environment is `ci`, `prod` or `production`, from `--env`, `KSCRIPT_ENV`, `.env`, a `.env.ci` file alone or the default, or a launch setup that extends one of them. What cannot be read |
+| Form | One line of at most 500 characters, with control characters replaced |
+
+Whatever a provider prints is never shown. A program that runs shows neither.
 
 ## Raw SQL and transactions
 
