@@ -473,6 +473,38 @@ fn finishing_a_reply_does_not_wait_for_the_peer_to_close() {
 }
 
 #[test]
+fn a_client_that_left_is_no_failed_request() {
+    // A served site, where the host owns the sockets.
+    flags(&["--serve", "--listen", "127.0.0.1:0"]).unwrap();
+    let addr = HOST.with_borrow_mut(|h| h.listener().unwrap().local_addr().unwrap());
+    let mut client = TcpStream::connect(addr).unwrap();
+    client
+        .write_all(b"GET / HTTP/1.1\r\nHost: a\r\n\r\n")
+        .unwrap();
+    assert!(invoke("hostReceive", &["\r\n\r\n"]).is_ok());
+    drop(client);
+    std::thread::sleep(Duration::from_millis(100));
+    // Larger than one write, so the reset is back before the whole answer is out.
+    let answer = "x".repeat(MAX_BYTES);
+    assert_eq!(invoke("hostSend", &[&answer]), Ok(Val::Bool(true)));
+
+    // The first write still goes out and brings the reset back, so only the
+    // close after it fails. Windows may close such a socket without an error.
+    #[cfg(unix)]
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        drop(client);
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(push(&server, b"answer"), Ok(6));
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(end(&server), Err(LEFT));
+        assert_eq!(push(&server, b"more"), Err(LEFT));
+    }
+}
+
+#[test]
 fn replies_flush_even_with_unread_input_and_preserve_frame_boundaries() {
     let addr = listen();
     for size in [128, FRAME, FRAME + 1] {
