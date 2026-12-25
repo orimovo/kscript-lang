@@ -6,10 +6,7 @@ use crate::{
     regex::Regex,
     values::{Val, ordered},
 };
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use std::{collections::BTreeMap, sync::Arc};
 
 // Source names never contain '#'. A numeric ID refers to one declaration
 // in one module, even when multiple imports use the same type name.
@@ -32,9 +29,9 @@ pub struct Rule {
     pub numbers: Vec<i64>,
     pub text: Vec<Name>,
     pub variants: Vec<Name>,
-    pub fields: BTreeMap<Name, Name>,
+    pub fields: crate::Fields,
     /// Fields declared `name?: T`. An absent one reads as `null`.
-    pub optional: BTreeSet<Name>,
+    pub optional: crate::Names,
     /// The declared name, reported as `expected` by a catchable boundary.
     pub name: Name,
     /// `hidden: true`: every checked value of this type is covered.
@@ -475,7 +472,7 @@ impl Rule {
             if supplied && !trusted {
                 return Err("KS_PRIVATE".into());
             }
-            for (key, kind) in &self.fields {
+            for (key, kind) in self.fields.iter() {
                 let Some(raw) = items.get(key.as_str()) else {
                     // An absent optional field stays absent and reads as null.
                     if self.optional.contains(key) {
@@ -768,7 +765,7 @@ fn fault(
         Ok(_) => return report(found, name(ty, rules), "KS_TYPE".into()),
         Err(code) => return report(found, name(ty, rules), code),
     };
-    for (key, kind) in &rule.fields {
+    for (key, kind) in rule.fields.iter() {
         if found.len() >= MAX_FAILURES {
             return;
         }
