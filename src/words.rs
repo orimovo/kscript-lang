@@ -666,3 +666,30 @@ fn number(text: &str) -> usize {
     let digit = |n: usize, b: u8| n.wrapping_mul(10).wrapping_add(usize::from(b & 15));
     text.bytes().fold(0, digit)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_terminal_shows_sixteen_calls_unless_it_is_asked_for_all() {
+        // Three functions of two files. The compiler made the call at 9 itself.
+        let table =
+            "a.kscript\tb.kscript\n0\t0\t\t2 7:1 9 -\n1\t0\tone\t0 2:5 4 3:9\n2\t1\ttwo\t3 1:4";
+        let places: Vec<Place> = (0..60).map(|n| (1 + n % 2, 5)).collect();
+        let told = |table: &str| stopped("KS_INDEX", None, &places, table, &Default::default());
+        assert!(told(table).contains("a.kscript:3:9") && !told("").contains("kscript:"));
+        let mut options = vec!["--stack-trace".to_owned(), "--steps".to_owned()];
+        assert_eq!((calls(true), calls(false)), (CALLS, usize::MAX));
+        stack_trace(&mut options);
+        assert_eq!((options.len(), calls(true)), (1, usize::MAX));
+        stack_trace(&mut options);
+        assert_eq!(calls(true), CALLS);
+        let at = |place| written(table, place).map(|at| (at.file, at.line, at.column, at.name));
+        assert_eq!(at((1, 3)), Some(("a.kscript", 2, 5, "one")));
+        assert_eq!(at((1, 400)), Some(("a.kscript", 3, 9, "one")));
+        assert_eq!(at((2, 3)), Some(("b.kscript", 1, 4, "two")));
+        assert_eq!(at((0, 2)), Some(("a.kscript", 7, 1, "")));
+        assert_eq!([at((0, 1)), at((0, 9)), at((2, 2)), at((3, 0))], [None; 4]);
+    }
+}

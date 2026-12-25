@@ -335,6 +335,16 @@ fn a_mistake_names_every_call_that_led_to_it() {
 }
 
 #[test]
+fn whoever_starts_a_program_can_ask_for_every_call() {
+    // Without a terminal every call is there anyway. The script never sees the option.
+    let program = Program::new(CHAIN);
+    let failed = program.invoke("run", &["--stack-trace"], 3);
+    assert_eq!(failed["calls"], program.invoke("run", &[], 3)["calls"]);
+    let said = stop(&program, &[], &["--stack-trace"]);
+    assert_eq!(said, stop(&program, &[], &[]));
+}
+
+#[test]
 fn a_build_can_leave_the_places_out() {
     let program = Program::new(CHAIN);
     for flags in [&["--no-places"][..], &["--native", "--no-places"]] {
