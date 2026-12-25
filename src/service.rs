@@ -125,6 +125,37 @@ impl Drop for Channel {
     }
 }
 
+/// Tells a provider that a person reads the notes it puts beside a reply.
+const DEVELOPING: &str = "KSCRIPT_DEVELOPING";
+static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The mark of a note: a field of a reply that is for that person and is no
+/// value of it.
+const NOTE: u32 = 1 << 30;
+
+/// Notes of providers are shown from now on. A database can quote a row in
+/// one, so only a developer command that somebody watches says this.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn show_notes() {
+    SHOWN.store(true, Ordering::Relaxed);
+}
+
+/// One clean line of a note, if anybody is there to read it. A provider gets a
+/// few of them and no more, whatever it sends.
+#[cfg(all(feature = "host", feature = "ide"))]
+fn say(note: &[u8]) {
+    static SAID: AtomicUsize = AtomicUsize::new(0);
+    if !SHOWN.load(Ordering::Relaxed) || SAID.fetch_add(1, Ordering::Relaxed) >= 8 {
+        return;
+    }
+    let text = String::from_utf8_lossy(&note[..note.len().min(2000)]);
+    let text: String = text.chars().take(500).collect();
+    eprintln!("The provider says: {}", crate::terminal::clean(&text));
+}
+
+/// A program that runs shows no note.
+#[cfg(not(all(feature = "host", feature = "ide")))]
+fn say(_: &[u8]) {}
+
 /// Set by `kscript worker`: Ctrl-C lets a running job finish, and the terminal
 /// sends it to every program of the group, so the provider gets its own.
 #[cfg(feature = "ide")]
@@ -166,9 +197,13 @@ impl Channel {
             .env_clear()
             .envs(environment)
             .envs([crate::system::FRAMES])
+            .env_remove(DEVELOPING)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        if SHOWN.load(Ordering::Relaxed) {
+            command.env(DEVELOPING, "1");
+        }
         #[cfg(feature = "ide")]
         apart(&mut command);
         let mut child = crate::process::start(&mut command).map_err(|_| IO)?;
@@ -458,6 +493,15 @@ fn decode(mut bytes: &[u8]) -> Checked<Reply> {
     }
     let mut values = vec![];
     while !bytes.is_empty() {
+        if let Some((prefix, rest)) = bytes.split_first_chunk::<4>()
+            && u32::from_le_bytes(*prefix) & (MARK | NOTE) == NOTE
+        {
+            let size = (u32::from_le_bytes(*prefix) & !NOTE) as usize;
+            let (note, tail) = rest.split_at_checked(size).ok_or(IO)?;
+            say(note);
+            bytes = tail;
+            continue;
+        }
         if values.len() == MAX_FIELDS {
             return Err(LIMIT);
         }

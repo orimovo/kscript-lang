@@ -264,6 +264,42 @@ fn unusable(file: &str) -> Value {
     found
 }
 
+/// Whether a person is there to read what must not reach a log: the errors of
+/// the command are a terminal, and nothing says production or continuous
+/// integration. What cannot be read counts as saying so.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn watched(root: &Path, words: &[String]) -> bool {
+    std::io::IsTerminal::is_terminal(&std::io::stderr())
+        && env::var_os("CI").is_none_or(|value| value.is_empty())
+        && !shipped(root, words).unwrap_or(true)
+}
+
+/// Whether a name of this run is production or `ci`, or a launch setup that
+/// takes everything from one of them. Without a name it is the one that a run
+/// would take by itself.
+#[cfg(all(feature = "host", feature = "ide"))]
+fn shipped(root: &Path, words: &[String]) -> Result<bool> {
+    let flag = words.iter().skip_while(|word| *word != "--env").nth(1);
+    let (mut base, broken) = lines(root, ".env", &Lines::new())?;
+    let mut names: Vec<String> = flag.cloned().into_iter().collect();
+    names.extend(env::var("KSCRIPT_ENV"));
+    names.extend(noted(&mut base, &broken)?);
+    STATE.with_borrow(|s| {
+        names.extend(s.chosen.as_ref().and_then(|(_, c)| c.name.clone()));
+        names.extend(s.asked.as_ref().map(|(name, _)| name.clone()));
+    });
+    let (list, first) = super::commands::launch_setups(root)?;
+    setups(list);
+    if names.is_empty() {
+        names.extend(first);
+    }
+    if names.is_empty() {
+        names.extend(pick(root, Mode::Run, None, manifest(root)?.as_ref())?.0);
+    }
+    let bad = |name: &str| guarded(name) || name.eq_ignore_ascii_case("ci");
+    Ok(names.iter().any(|name| takes_from(name, bad)))
+}
+
 /// Whether KSCRIPT_ENV names production.
 #[cfg(feature = "ide")]
 pub(crate) fn asks_production() -> bool {
@@ -284,12 +320,18 @@ pub(crate) fn production() -> bool {
 /// Production, or a launch setup that takes everything from it.
 #[cfg(feature = "ide")]
 fn extends_production(name: &str) -> bool {
+    takes_from(name, guarded)
+}
+
+/// Whether `name`, or a launch setup it extends, is one of the `wanted`.
+#[cfg(feature = "ide")]
+fn takes_from(name: &str, wanted: impl Fn(&str) -> bool) -> bool {
     STATE.with_borrow(|s| {
         let setups = s.setups.as_array().map_or(&[][..], Vec::as_slice);
         let mut name = name;
         // One step for each setup is enough, also for a circle.
         for _ in 0..=setups.len() {
-            if guarded(name) {
+            if wanted(name) {
                 return true;
             }
             let setup = setups.iter().find(|setup| setup["name"] == name);
