@@ -103,7 +103,8 @@ fn written(root: &Path, path: &Path) -> Option<()> {
 fn sends_settings(root: &Path) -> bool {
     let text = text(root, ".dockerignore");
     let lines: Vec<_> = text.lines().map(str::trim).collect();
-    let all = ["**/.env*", "**/.secrets", "**/.git", "**/.kscript"].map(|word| lines.contains(&word));
+    let all =
+        ["**/.env*", "**/.secrets", "**/.git", "**/.kscript"].map(|word| lines.contains(&word));
     all.contains(&false)
 }
 

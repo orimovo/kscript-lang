@@ -30,18 +30,6 @@ pub const AGAIN: u8 = 75;
 #[allow(dead_code)]
 pub const FAILED: u8 = 76;
 
-/// Makes a program one that is run again. Its parameters get the names that a
-/// person types, which in the source could be those of an import.
-#[allow(dead_code)]
-pub fn repeat(rules: &mut [Rule]) {
-    for rule in rules.iter_mut().filter(|rule| rule.base == MAIN) {
-        rule.name = TURNS.into();
-        let kinds = std::mem::take(&mut rule.fields).into_values();
-        rule.fields = kinds.map(|kind| ("log".into(), kind)).collect();
-        rule.text = ["command", "queue", "log"].map(Into::into).to_vec();
-    }
-}
-
 /// Runs a program once, or a worker until it has another answer. Every run has
 /// a step budget of its own.
 #[allow(dead_code)]

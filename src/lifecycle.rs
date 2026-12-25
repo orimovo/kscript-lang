@@ -1,6 +1,6 @@
 // Revalidate the provider's data at the effect boundary, including hand-built setups.
-use crate::json::json;
 use super::project::command_env::Files;
+use crate::json::json;
 use crate::{Result, diagnostic, process, stdio};
 use serde_json::Value;
 use std::{
@@ -434,7 +434,10 @@ impl Lifecycle {
                 let broke = |message, help: &str| broke(&service.name, message, help);
                 let here = ["image", "inspect", "--format", "{{.Id}}", &service.image];
                 if docker(&here.map(str::to_owned), None, deadline()).is_err() {
-                    eprintln!("Downloading {}: docker pull {}", service.name, service.image);
+                    eprintln!(
+                        "Downloading {}: docker pull {}",
+                        service.name, service.image
+                    );
                     let pull = ["pull", "--quiet", &service.image];
                     docker(&pull.map(str::to_owned), None, within(900)).map_err(|_| {
                         let help = format!(
@@ -561,9 +564,7 @@ impl Service {
                 return Err(invalid());
             }
             // Who is not root has no use for the rights of root either.
-            args.extend(
-                ["--user", user, "--cap-drop", "ALL", "--security-opt"].map(str::to_owned),
-            );
+            args.extend(["--user", user, "--cap-drop", "ALL", "--security-opt"].map(str::to_owned));
             args.push("no-new-privileges:true".into());
         }
         if let Some(items) = spec.get("temp") {

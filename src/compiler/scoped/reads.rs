@@ -59,7 +59,8 @@ impl Compiler<'_, '_> {
                 let one = params.iter().find(|p| self.bodied(c, owner, p));
                 let Some(wanted) = &many else {
                     let list = params.iter().any(|p| item_rule(&kind(p)).is_some());
-                    hint = list.then_some("A list is read with the mapping in brackets: reads([Name])");
+                    hint = list
+                        .then_some("A list is read with the mapping in brackets: reads([Name])");
                     return one.map(kind);
                 };
                 let lists = || params.iter().filter(|p| item_rule(&kind(p)).is_some());

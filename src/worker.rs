@@ -16,6 +16,17 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Makes a program one that is run again. Its parameters get the names that a
+/// person types, which in the source could be those of an import.
+pub fn repeat(rules: &mut [crate::refinement::Rule]) {
+    for rule in rules.iter_mut().filter(|rule| rule.base == words::MAIN) {
+        rule.name = words::TURNS.into();
+        let kinds = std::mem::take(&mut rule.fields).into_values();
+        rule.fields = kinds.map(|kind| ("log".into(), kind)).collect();
+        rule.text = ["command", "queue", "log"].map(Into::into).to_vec();
+    }
+}
+
 /// After a turn that failed outside a job, such as one without its store.
 const PAUSE: Duration = Duration::from_secs(10);
 const LOOK: Duration = Duration::from_millis(50);
@@ -218,7 +229,7 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
     }
     let modules::Worker { graph, jobs } = load(environment != "prod", false)?;
     let mut compiled = compiler::compile(&graph)?;
-    words::repeat(&mut compiled.program.rules);
+    repeat(&mut compiled.program.rules);
     compiled.program.arm_reads();
     compiled.program.lend();
     let (mut options, mut given) = words::split(args.clone()).map_err(misfit)?;

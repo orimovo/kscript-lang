@@ -829,7 +829,7 @@ fn fast_build(
         let mut compiled = compiler::compile(modules).map_err(all)?;
         #[cfg(all(feature = "host", feature = "ide"))]
         if worker::made(modules) {
-            words::repeat(&mut compiled.program.rules);
+            worker::repeat(&mut compiled.program.rules);
         }
         compiled.trace(&modules[0].path, true);
         let mut program = compiled.program;
@@ -1242,7 +1242,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
                 {
                     let mut compiled = compiler::compile(&loaded).map_err(all)?;
                     if made {
-                        words::repeat(&mut compiled.program.rules);
+                        worker::repeat(&mut compiled.program.rules);
                     }
                     #[cfg(feature = "host")]
                     compiled.program.arm_reads();

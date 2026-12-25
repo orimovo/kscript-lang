@@ -37,10 +37,7 @@ impl Project {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir(&root).unwrap();
         let project = Self(root);
-        for (name, extra) in [
-            ("docker", DOCKER),
-            ("record", ""),
-        ] {
+        for (name, extra) in [("docker", DOCKER), ("record", "")] {
             let path = project.0.join(name);
             // Words stay apart: a start is one line, its arguments have a tab between them.
             let script = format!(
@@ -221,7 +218,11 @@ fn a_service_with_a_wrong_secret_user_or_folder_never_starts() {
         ("group", ", user: \"70:0\"", "KS_ENVIRONMENT"),
         ("climbs", ", temp: [\"/run/../etc\"]", "KS_ENVIRONMENT"),
         ("options", ", temp: [\"/run:exec\"]", "KS_ENVIRONMENT"),
-        ("twice", ", variables: {STORE_FILE: \"/x\"}", "KS_ENVIRONMENT"),
+        (
+            "twice",
+            ", variables: {STORE_FILE: \"/x\"}",
+            "KS_ENVIRONMENT",
+        ),
         ("old", ", required: [\"APP_KEY\"]", "KS_ENVIRONMENT"),
     ] {
         let project = Project::new(label, &with_secret(more));

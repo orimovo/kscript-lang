@@ -77,17 +77,15 @@ json RepoApi for Repo {
 }
 
 fn store(repo: Repo): string => "{repo.login} has {repo.stars} stars"
-fn saveAll(repos: list<Repo>): string => "{repos.length} saved"
 
 routes {
     post("/repos", store)->reads(RepoApi)
-    post("/repos/all", saveAll)->reads([RepoApi])
 }
 ```
 
 A wrong body answers 422 under the names that were sent, such as `owner.login`. See [JSON mappings](language.md#json-mappings).
 
-With the mapping in brackets the body is a list, and a problem names the item too, such as `[1].owner.login`.
+`->reads([RepoApi])` takes a list, for a handler with `repos: list<Repo>`. A problem names the item too, such as `[1].owner.login`. It needs the next library catalogue.
 
 [`kscript make type Repo --sample data/repo.json`](scaffolding.md#make-a-type-from-json) writes the struct and the mapping for you.
 

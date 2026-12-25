@@ -392,8 +392,7 @@ fn text(root: &Path, file: &str) -> Result<String> {
         let help = "Keep a few items of the answer. They only have to show each key";
         return Err(refused("The sample is larger than 1 MiB", help));
     }
-    String::from_utf8(bytes)
-        .map_err(|_| refused("The sample is no UTF-8 text", "Save it as UTF-8"))
+    String::from_utf8(bytes).map_err(|_| refused("The sample is no UTF-8 text", "Save it as UTF-8"))
 }
 
 fn listed(paths: &[String]) -> String {
