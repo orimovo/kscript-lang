@@ -235,15 +235,26 @@ fn missing(program: &Program, rights: &Value) -> Vec<String> {
             }
         }
     }
-    let names = calls.into_iter().filter_map(|option: &str| {
+    lacking(calls, rights)
+        .map(|name| match name {
+            // "rights" cannot give it.
+            "app-data" => "Careful: a part of the script needs --app-data, which no app gets. The folder of the app is \"edit\": \"data\" in \"rights\"".into(),
+            _ => format!("Careful: a part of the script needs the right \"{name}\", which \"rights\" in \"app\" does not give"),
+        })
+        .collect()
+}
+
+/// The names of the rights behind these options that the app does not have.
+fn lacking<'a>(
+    options: impl IntoIterator<Item = &'a str>,
+    rights: &Value,
+) -> impl Iterator<Item = &'a str> {
+    options.into_iter().filter_map(|option| {
         let flag = option.trim_start_matches("--").split(' ').next()?;
         let name = if flag == "read-env" { "env" } else { flag };
         let edits = name == "write" && !rights["edit"].is_null();
         (rights[name].is_null() && !edits).then_some(name)
-    });
-    names
-        .map(|name| format!("Careful: a part of the script needs the right \"{name}\", which \"rights\" in \"app\" does not give"))
-        .collect()
+    })
 }
 
 struct Parts<'a> {
@@ -408,5 +419,20 @@ mod tests {
             listed("ff  kscript-runtime-linux-x64", "kscript-runtime-linux-x64"),
             None
         );
+    }
+
+    /// A right without a value is missed like the others.
+    #[test]
+    fn each_right_that_the_app_lacks_is_told() {
+        let lacks = |call, rights: Value| -> Vec<_> {
+            lacking(programs::options(call).iter().copied(), &rights).collect()
+        };
+        let none = Value::Null;
+        assert_eq!(lacks("hostApp", none.clone()), ["app-data"]);
+        assert_eq!(lacks("hostReadOrNull", none.clone()), ["read"]);
+        assert_eq!(lacks("hostEnv", none.clone()), ["env"]);
+        assert_eq!(lacks("hostCopy", none), ["read", "write"]);
+        let edit = serde_json::json!({"edit": "data"});
+        assert_eq!(lacks("hostCopy", edit), ["read"]);
     }
 }

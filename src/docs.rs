@@ -247,10 +247,13 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                     if matches!(
                         &*program.strings[*k],
                         "hostByteLength"
+                            | "hostInRequest"
                             | "hostTerminal"
                             | "hostPrintError"
                             | "hostGuard"
                             | "hostTestRequest"
+                            | "hostNote"
+                            | "hostSeal"
                     ) => {}
                 #[cfg(feature = "host")]
                 Op::Host(k) if &*program.strings[*k] == "hostCopy" => {
@@ -1000,6 +1003,7 @@ mod tests {
             ("hostProcess", &["exec"]),
             ("hostSend", &["listen"]),
             ("hostByteLength", &[]),
+            ("hostInRequest", &[]),
             ("hostStat", &["read"]),
             ("hostList", &["read"]),
             ("hostReadLines", &["read"]),
@@ -1019,6 +1023,8 @@ mod tests {
             ("hostTerminal", &[]),
             ("hostPrintError", &[]),
             ("hostTestRequest", &[]),
+            ("hostNote", &[]),
+            ("hostSeal", &[]),
         ] {
             let program = super::Program {
                 bodies: vec![crate::vm::Body {

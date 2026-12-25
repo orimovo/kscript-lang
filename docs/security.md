@@ -143,7 +143,7 @@ The optional [host](../src/system.rs) supplies text file and explicitly granted 
 
 [Deferred block methods](language.md#library-defined-contracts) are checked at declaration and invocation. The compiler checks every implementation of a signature against each library that can invoke it, including calls through application helpers, callbacks, add-ons and contracts. It looks only at library code that this program can reach, so a program that sends a job needs no right for its handler. What it cannot follow counts as reached, so it can still reject an unprivileged library even when a particular request would never reach the privileged method. The [handler tests](../tests/app_file_grants.rs) try each way. Keep request policies pure and pass the data they need. The [authority regression](../tests/typed_blocks.rs) checks denial before execution. Method identities are private to one execution. A map with the same fields cannot supply a missing required method.
 
-`--public DIR` publishes every file below a directory through `http.serveFile` in `kscript/http`. Only that reviewed adapter can call `hostFileInfo` and `hostSendFile`, so no package or application code can use the folder to read files. Application files and a dependency given `listen` can call `serveFile`, which only answers the current request. Names are lowercase with no leading dot or percent escape, so dot files and case aliases are refused. Links are refused, and hard links on Unix only. A case-insensitive file system serves a capitalised file under its lowercase name. `--public` may not overlap `--write`. Files are limited to 16 MiB, stream as bytes under the hash used for their `ETag`, and always carry `nosniff` and `default-src 'none'`. A transfer gets 5 s without progress and, overall, 5 s plus one second per 128 KiB, at most 30 s. The host sends it, so a slow reader holds no worker. A file rewritten in place during a send is cut short; replace files by renaming.
+`--public DIR` publishes every file below a directory through `http.serveFile` in `kscript/http`. Only that reviewed adapter can call `hostFileInfo` and `hostSendFile`, so no package or application code can use the folder to read files. Application files and a dependency given `listen` can call `serveFile`, which only answers the current request. With kscript/routes a `GET` for which no route exists gets the file with that name, but only in a program that sends no file itself. The compiler decides that on the finished program: automatic serving is off for all of it when any function outside kscript/routes and kscript/http leads to sending such a file, or any file names `routes.files` or the type `routes.Files`, used or not. Only the kscript/routes that `kscript.json` of the application names can have it on. A module is known by its place among the packages, never by its exports. A file that is also below `--read` is never served automatically, because the program can answer with it after a check of its own. A handler or an `after:` that writes the `asset` of a `web.Response` itself fails with 500 while automatic serving is on. So a guarded file has no second address. Tests: `tests/static_files.py` of kscript-libraries and [`tests/app_bootstrap.rs`](../tests/app_bootstrap.rs). A name is up to 200 bytes in 8 parts, exactly as the folder lists it, so another spelling is no file on any system. No part starts with a dot, and `\`, `:` and control characters are refused, also as a percent escape. Links are refused, and hard links on Unix only. `--public` may not overlap `--write`. Up to 16 MiB a file streams under the hash used for its `ETag`. A larger one has its size and time instead, and no hash. All carry `nosniff` and `default-src 'none'`. A transfer gets 5 s without progress and, overall, 5 s plus one second per 128 KiB, at most 30 s. The host sends it, so a slow reader holds no worker. A file rewritten in place during a send is cut short; replace files by renaming.
 
 #### Changing files
 
@@ -239,7 +239,7 @@ Bytes that a visitor or another server sends, and files that a program sends bac
 | Larger | Only for a route whose type names files, up to what their `rule size` lines allow, never over 1 GiB. It waits below `--write` in a file that has no name (Unix) or that nobody else can open (Windows). The system removes it when the request ends or the process does, whatever happens |
 | Who may send one | Whoever the guards of the route let in, then the other parameters of the handler, such as `user: auth.User`, then its own `->can`. They run before the body is read, and again when it is there, because the program then begins again |
 | At the same time | 8, each from its first byte until its request ends. One more answers 503. ⚠️ So the folder needs room for eight of the largest form |
-| From one address | 4, so one slow visitor does not keep others out. Not on a loopback listener or with `--socket-per-ip`: behind a proxy all visitors have one address |
+| From one address | 4, so one slow visitor does not keep others out. Not on a loopback listener or with `--socket-per-ip`: behind a proxy all visitors have one address, unless `--trust-proxy` names it |
 | Slow | Ends after 5 s without a byte, or below 16 KiB a second in all. No worker waits meanwhile |
 | Not a form as RFC 7578 writes it | 400. At most 256 parts, 8 KiB of head each and 64 KiB of heads in all |
 | What a file is | Told by its first bytes, never by what the browser says. Web pages, SVG and scripts become `text/plain` |
@@ -247,7 +247,7 @@ Bytes that a visitor or another server sends, and files that a program sends bac
 | A file as an answer | Rule |
 | --- | --- |
 | Which | One below `--read` with the size and time it had when it was chosen, else 503. Links are refused as everywhere |
-| Shown in the browser | Only pictures, PDF, sound, video and plain text. Anything else is a download. Every file has `nosniff`, `default-src 'none'` and, as a download, `sandbox` |
+| Shown in the browser | Only pictures, PDF, sound, video and plain text. Anything else is a download. Every file has `nosniff`, `default-src 'none'` and, as a download, `sandbox`. A script is sent as `application/octet-stream`, so no page of the site can run it |
 | Slow | The host sends it, so no worker waits. The client keeps up 128 KiB a second or is cut off. There is no longest time, since a large file takes long |
 
 | A download | Rule |
@@ -289,7 +289,7 @@ Tests: [test_grants.rs](../tests/test_grants.rs).
 | Its service | Ends with the test file, with every copy that [reads ahead](#reading-ahead) |
 | Limits | A request of 1 MiB. A head of 64 KiB and a body of 1 MiB, else `KS_VALUE_LIMIT` |
 
-Not built: the package `kscript/test-app` itself, which belongs in kscript-libraries, and a cookie jar. Tests: [test_app.rs](../tests/test_app.rs).
+[kscript/test-app](testing.md#ask-your-site-for-a-page) keeps the cookies, in the memory of the test. It never follows a link to another host. Tests: [test_app.rs](../tests/test_app.rs).
 
 #### Asking a person
 
@@ -445,7 +445,7 @@ A process has one memory budget and stays inside it. The limits on single values
 | Connections | What clients sent and no worker has yet, what waits to be sent on sockets, and replies the host still sends: an eighth of the budget each, and at most 32 MB. When that is used up a connection still gets a little, and one unfinished request (the one with the least left) and one message (the oldest) are read on. One that stalls for 100 ms loses its turn, and others go first. Nothing new is let in while whole requests that wait for a worker fill the share. All of it together stays within that eighth, 2 MiB for those turns and the little each may have. Whoever is more than a second behind 128 KiB/s gives way (408, a cut reply, or close code 1013). What came early buys no time, and up to 30 s in which the host leaves bytes unread do not count, nor does a pause of the host itself. After a lost turn that takes 4 KiB unread (512 bytes on Windows) or the end of the request or message, and it no longer holds once the room for turns is full too. A worker keeps a reply without room for 2 s at most, and once that shortage lasts a second whoever is 100 ms behind gives way. The same holds for `send` on a socket. A whole request waits 5 s for a worker, then 503 with `Retry-After`, and a log line at most every 5 s says how many, how long they waited, how long programs ran and how many workers were busy. A thread of its own reads files to send | `sockets::tests`, `tools/soak.py` |
 | System buffers | On Linux connections get buffers of a size that follows the budget (16 to 64 KB, which the system doubles). In a cgroup v2 container with a memory limit their real use leaves less to borrow. Elsewhere they are not counted | `tools/soak.py` |
 
-**Unsafe code.** Counting needs an allocator, and Rust's allocator interface is `unsafe`. It is in one crate of its own, [`meter`](../meter/src/lib.rs), which passes every call to the system allocator unchanged and never refuses one. In release builds for musl the same file also names the functions of an unwinder, which do nothing: these builds [cannot walk a stack](performance.md#trimming-the-cli-without-slowing-it). Hiding a password and asking for the width of a terminal are calls to the system, so they are `unsafe` too and stand [in the same crate](../meter/src/terminal.rs). Host builds and programs that ask use them. The compiler, the runtime and the CLI still forbid unsafe code. A program built with `build` carries the same file as one module and denies unsafe code everywhere else. Changes to `meter` need an independent review.
+**Unsafe code.** Counting needs an allocator, and Rust's allocator interface is `unsafe`. It is in one crate of its own, [`meter`](../meter/src/lib.rs), which passes every call to the system allocator unchanged and never refuses one. In release builds for musl the same file also names the functions of an unwinder, which do nothing: these builds [cannot walk a stack](performance.md#trimming-the-cli-without-slowing-it). Hiding a password and asking for the width of a terminal are calls to the system, so they are `unsafe` too and stand [in the same crate](../meter/src/terminal.rs). Host builds and programs that ask use them. On Windows the build also asks an open file of `build.files` how many names it has and where it is, with [two more calls](../meter/src/links.rs) that no built program carries. The compiler, the runtime and the CLI still forbid unsafe code. A program built with `build` carries the same file as one module and denies unsafe code everywhere else. Changes to `meter` need an independent review.
 
 ⚠️ `--memory` changes with the machine it runs on when it is left out. Set it where the same program must behave the same everywhere.
 
@@ -481,6 +481,14 @@ The HTTP adapter sends strict headers, same-origin redirects and no cross-site c
 
 `sessionSameSite` is the one entry that tightens. Sign-in cookies from `kscript/auth` and `kscript/oidc` are `SameSite=Lax` by default, and `["Strict"]` holds both to `Strict`. It takes one value, `Lax` or `Strict`. With a `kscript/http` that is not the reviewed one the application is refused as `KS_MANIFEST`. Removing the entry loosens the cookies without the `kscript lock` review that a new entry needs, though `--locked` still reports the changed manifest. The OIDC sign-in state cookie stays `Lax`.
 
+| Key | Rule |
+| --- | --- |
+| `headers` | On every answer. The names that the server writes, `Access-Control-*`, `Set-Cookie` and `Location` are `KS_MANIFEST`. A 500 keeps the strict policies |
+| `corsOrigins` | Exact origins, `https` or this computer. `"*"` never goes with `corsCredentials`. An origin of this computer counts only while developing |
+| `bodyLimit`, `uploadLimit` | They only lower what a request may bring. Nothing raises the 1 MiB of one value |
+
+`headers`, `corsOrigins`, `bodyLimit` and `uploadLimit` need `kscript/http` 0.3.0-rc.7 or later. An older one would ignore them, so the application is refused as `KS_MANIFEST`.
+
 Each entry is an exact value. A dependency manifest with `http` is `KS_MANIFEST`. A new or widened entry stops with `KS_LOCK_DRIFT` until `kscript lock`, and the values are fixed into a standalone build. A build without the `host` feature, such as the production `kscript`, refuses a manifest with `http` as `KS_MANIFEST`. A library can select a declared value, so declare only values that are safe for every response. A library delegated raw `listen` writes its own responses and is not bound by these entries.
 
 ### HTTPS and certificate failures
@@ -498,6 +506,35 @@ flowchart LR
     G -->|No| F
     G -->|Yes| H[Send request to API]
 ```
+
+**Who asks.** The peer of the connection, unless the operator names a proxy with [`--trust-proxy`](http.md#behind-a-proxy).
+
+| Rule | |
+| --- | --- |
+| Without the flag | `X-Forwarded-*`, `Forwarded` and `X-Real-IP` count for nothing. Anybody can write them |
+| Address | Read from the right of `X-Forwarded-For`, past the proxies that you named, to the first other one. What a visitor writes in front is never used |
+| Secret | Compared in constant time, taken out of the request and never logged. It has 16 characters or more and comes from a variable, so no process list shows it |
+| Refused at the start | Every address (`0.0.0.0/0`), a name, a network that does not start with its first address |
+| Limits | The [limits for each address](#server-sockets) then count visitors, also on loopback |
+
+**Other sites.** A browser says with `Sec-Fetch-Site` and `Origin` where a request comes from. A change from another site is 403 before a guard runs, unless `corsOrigins` lists it or its group says `anySite: true`. A listed site that sends a cookie also needs `corsCredentials`. Pages have `Referrer-Policy: same-origin`, because under `no-referrer` a browser writes `Origin: null` on the forms of the site itself. This is beside the proof in a form, not instead of it: an old browser sends neither header.
+
+**Developing.** The reason of a failed answer goes to your terminal and to the [page of the error](http.md#see-what-failed) only when all of these hold: `kscript serve`, no production environment, a listener and a visitor of this computer, a `Host` of this computer, no proxy, and a terminal or `--dev`. The page, which shows lines of your source, also needs a start without `--locked`. A built program has neither. ⚠️ Never run a development server behind a proxy: `kscript serve` in a terminal of a server, behind a proxy that sends no `X-Forwarded-For` and a `Host` of this computer, looks like your own computer. Use a built program there, or `--env production`. Test: `tests/http_answers.py` of kscript-libraries.
+
+**The log of a failure.** Each request that fails with 500 or more has one line: method, pattern of the route, status, type, file and line, callers and time. Never the message, address, headers, body or a value. Text of a visitor is cut and has no control characters, so nobody can write a line of their own. Tests: [request_log.rs](../tests/request_log.rs).
+
+**Reload.** Under the same conditions `kscript serve` [takes over a saved change](http.md#save-and-the-page-follows).
+
+| Rule | Detail |
+| --- | --- |
+| What compiles and has its settings | Answers from the next request on. All workers change together, while no request runs |
+| Anything else | The version before it goes on, also when the new one ends before it waits for a request |
+| Rights | Those of the start. A changed port, package or right is `KS_RESTART`. The lock is checked as at the start |
+| Never | In production, with `--locked`, `--no-reload` or `--listen-public`, and in a built program. The code is not in the production command |
+| `GET /_kscript/reload` | A page asks once a second for a number and the place of a mistake. Only for a visitor of this computer, a `Host` of this computer and `Sec-Fetch-Site: same-origin`. For anybody else it is an address like any other |
+| The script | Only in a page that the browser opens (`Sec-Fetch-Dest: document`). The policy of that answer allows the digest of this script and `connect-src 'self'`, nothing more |
+
+Tests: [settings.rs](../tests/settings.rs), [page.rs](../src/reload/page.rs) and `tests/reload.py` of kscript-libraries.
 
 **Serving a site.** Bind the application to `--listen 127.0.0.1:8080` on the proxy host. Both listener flags speak plaintext HTTP. Keep the backend port private. Neither a Host header nor a Secure cookie proves that a proxy used TLS. Use a trusted proxy to handle HTTPS, reject unknown public hostnames, limit request sizes, throttle authentication attempts and manage certificate renewal. Give the proxy exclusive access to its private key. Keep the application and its file grants away from that key.
 
@@ -536,13 +573,13 @@ Compare the same operations with the same initial privileges. For example, try a
 | What goes in | Each listed file, and the files of a listed folder. Nothing else. The list has the form of [`app.files`](desktop.md#make-an-app-to-open-with-a-double-click). [`app.files`](desktop.md#what-goes-into-the-app) keeps the same rules for settings files, hidden names and links |
 | Settings files | `.env`, `.env.NAME`, `NAME.env`, `.envrc` and their copies, in any case, stop the build, listed or inside a folder. `.env.example` stays out |
 | Hidden names | Listed, they stop the build. Inside a listed folder they stay out, and the build names them (not `.DS_Store`) |
-| Links | A symbolic link or junction, on the way or inside, stops the build. So does a file with a second name, which Windows cannot show, and a folder that becomes a link while the build reads it |
+| Links | A symbolic link or junction, on the way or inside, stops the build. So does a file with a second name, on every system, and a folder that becomes a link while the build reads it. The project folder is held from the start, and every file is reached from it |
 | Names | With `/`, inside the project and spelt as on disk: no `..`, `\`, `:`, absolute path, or dot or space at the end |
 | Limits | 256 names, 4,096 files and folders, 32 deep. 16 MB with the program, and 1 MB for a program with a window |
 | Which builds | The usual one, `--session` and `--app`. `--native` refuses, as does a command built without `fast-build`. A command without host calls, such as the production one, refuses a `kscript.json` with `build`, as with `settings` |
 | Who decides | The owner of the project. A library cannot have `build` |
 
-⚠️ Whoever has the program can read every file in it. A secret under another name, such as `keys.json`, goes in when it is listed. The project must not change while it is built.
+⚠️ Whoever has the program can read every file in it. A secret under another name, such as `keys.json`, goes in when it is listed. The project must not change while it is built. A build can stop with `changed during the build` although the bytes stayed the same, for example when a backup or tag tool wrote to a file's attributes: build again. The build cannot tell every such change: where a system or disk cannot hold a folder open, and for the folders above the project, it goes by their names. A system whose time of last change (ctime) moves in coarse steps can still be hit inside one step.
 
 Checks: [the build tests](../tests/built_files.rs).
 
@@ -595,7 +632,7 @@ An [`ask` line](language.md#ask-a-model-about-a-field) lets a request start a qu
 | A library that gets more access | The application calls the model. `kscript/routes` learns only that the budget said no |
 | Two requests at once | Both may find a value free. The unique index decides when the record is saved |
 
-The budget sees what a guard sees. `X-Real-IP` is only true behind a proxy that sets it, so count by something the client cannot choose. Regression: [`tests/asks.rs`](../tests/asks.rs), and `tests/form_asks.py` of kscript-libraries over HTTP.
+The budget sees what a guard sees. `X-Real-IP` is only true behind a proxy that sets it, so count by `request.visitor`, which the client cannot choose. Regression: [`tests/asks.rs`](../tests/asks.rs), and `tests/form_asks.py` of kscript-libraries over HTTP.
 
 ## Private fields are set by their own file
 
@@ -645,6 +682,43 @@ A path into nested data is fixed when the program is built and has at most 16 st
 ⚠️ The map that a form library decodes holds passwords as plain text until the type is checked. Libraries drop it once the form is refused. An application must not log it.
 
 Tests: `typed_forms::`. Reviewed independently on 24 December. The [progress note](../progress/2026-12-24-typed-forms.md#independent-review) says what was run.
+
+## Live components
+
+A [component](components.md) keeps the values that changed in the page. The page comes back from a browser, so all of it is untrusted.
+
+| Threat | Rule |
+| --- | --- |
+| A changed value is edited | HMAC-SHA-256 over the component, site, page, visitor and time. The compiler carries `hostSeal` for `kscript/component` only |
+| Another package signs a state | Only the application, `kscript/routes` and the code that the compiler writes may call the functions of `kscript/component`. For another package it is `KS_GRANT`, also through a function value. It may still declare components |
+| A value of one visitor, page or component is used in another | The signature names all three. The visitor is a cookie whose name ends in `session`, `sessionid`, `sessid`, `sid`, `auth`, `token` or `guest`, that of `kscript/auth`, or the `Authorization` header |
+| ⚠️ A copied page | With such a cookie, a stranger gets 409. With another cookie name, a page is not bound to a person: the stranger can read it, and press it with their own rights |
+| A page from before the session cookie | Goes on for whoever has it, but only from a page of this site |
+| A press reaches the record that took its place | What the page passed in and an action reads is signed too. When it is no longer the same, the answer is 409 |
+| An old page | 12 hours at most |
+| ⚠️ The same page is sent twice in that time | Possible. The press is checked against the data of that moment. Pass a revision for a change that may happen once |
+| An action or a value that the page did not offer | The page function runs for this request, with its guards. The press must equal one that it wrote now, else 403 |
+| A field that nobody offered | Only a field that a control of the drawn page binds is read, and only a choice that it offers. Another one is 403 |
+| An event that no person caused | It runs like a button: only a call that the drawn page writes, and only with the inputs that this event fills. Another input, kind or value is 403 |
+| An item that was never shown | Something dropped or sorted must be an item that the page draws for this visitor now, else 403 |
+| A listener used as a way in | `on:done` runs only after an action that ran, on the server. A press that names it is 403. It runs once and sets off no other |
+| An action removes what its page shows | The page answers 404 or 403 from then on. Only the address or the file that this very action gave is sent instead |
+| Something on a page asks again and again | What comes into view asks again only when more has come above it, and never after a failure. A key that is held down runs as often as it is answered. `every` is at least a second |
+| A file name that hides what it is | `component.download` keeps `a-z`, `0-9`, `.` and `_`, so no letter turns the others around |
+| A hidden input told to another component | A build error (`KS_HIDDEN`), as is a hidden value in `drag=` |
+| An ID that the page may not show | An element is named by a keyed digest of it, never by the ID |
+| An action that sends the visitor away | `component.go` takes an address of this site only. The browser client checks that again |
+| A secret in the page | Signed text can be read. A `hidden` or `private` field and an unexposed model cannot be kept: a build error, at any depth. A password input outside a form is one too. What was typed into a `hidden` input of an action is not written back |
+| A post from another site | `Sec-Fetch-Site` or `Origin` must be this site |
+| A guessed key | `KSCRIPT_SECRET` has at least 32 bytes, else nothing starts (`KS_SECRET`). Only its length is checked, so make it random. Without it, each start draws its own. It is in no log and in no answer, and programs that KScript starts do not get it. ⚠️ Whoever may read the environment of the process can read it |
+| A large post | 16 KiB of state for each component. Files up to the size that the type of that form allows |
+| Script in the page | None inline. Two files from the same site, whose addresses are their hashes |
+| A wider policy for other pages | A page that holds a live component, known by the seal made for this request, is sent with `script-src 'self'` and `connect-src 'self'` beside the strict policy, with no line in `kscript.json`. Only `kscript/routes` sends it. For the application or another package the call is `KS_GRANT`. Every other answer keeps the strict policy: a page without a component, a server error, a redirect, JSON, a file, and a page that names a policy of its own. ⚠️ A `Content-Security-Policy` in `http.headers` of `kscript.json` replaces both built-in policies on every page, also on one with a live component. A line without `script-src 'self'` and `connect-src 'self'` stops the client of live components, and their buttons load the page again |
+| A script that a visitor uploaded | Such a page runs any script file of the same site, so no answer of a program is one, whatever the file is called. A download named `x.js` says `application/octet-stream` and `nosniff`, because `<script src>` runs a download too. Two things are scripts: the client of live components, and `.js` and `.mjs` below `--public`. That folder may not overlap `--write` or `--edit`. ⚠️ Another program that copies the files of visitors into `--public` undoes this |
+
+⚠️ The page function runs twice for each press. It runs once more for files over 1 MiB, for a component that hears another, and for an item from a component further down. The guards run once, before. Keep changes in actions.
+
+Tests: `live_components::`, `component_actions::` and `tests/live.py` in kscript-libraries, which also uses three browsers. Both halves were reviewed independently on 25 December: [the first](../progress/2026-12-25-live-components-review.md) and [the second](../progress/2026-12-24-live-state.md#review-of-the-second-half-25-december).
 
 ## Derived fields and nested structs
 
@@ -729,7 +803,7 @@ A `throw` that nothing catches shows its `message` to the person who started the
 
 | Guard | Effect |
 | --- | --- |
-| A service never tells it | `kscript serve`, `--serve` and their workers keep the code only. A visitor gets a status with an empty body, and the log has no message. A run that answers one request (`--listen` without `--serve`) tells the person who started it, not the visitor |
+| A service never tells it | A visitor gets a status with an empty body. The log has the type and [the place](#serving-http), no message. A run that answers one request (`--listen` without `--serve`) tells the person who started it, not the visitor |
 | Hidden values | They are `<hidden>` in the message |
 | Only `message` | The other fields of a payload, and its `cause`, are not shown. A `Validation` or `Type` failure also shows `path`, `code`, `expected`, `message` and `fields` of each entry in `errors`, and nothing else of it. Regression: [`tests/uncaught_problems.rs`](../tests/uncaught_problems.rs) |
 | Control characters | Replaced, as are the characters that turn text around, so a message cannot move the cursor or hide text. It is one line of at most 1,000 characters |
@@ -952,7 +1026,7 @@ A program with the pipe of another would keep the caller of that one waiting unt
 
 On the first run of a newly built program, Windows can take longer than usual to start it, probably because of an antivirus scan (not measured). Check: `cargo test --locked --all-features --test it -- process_timeout:: process::`.
 
-`--connect` grants a single numeric loopback or private TCP endpoint. The [network](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-net/src/index.kscript) and [Redis](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-redis/src/index.kscript) adapters share that grant. It grants access to the endpoint as a whole. Neither implements TLS. Use only trusted isolated endpoints. Redis currently requires unauthenticated RESP2, QUIT and the default database. Never assume a timed-out write was rolled back.
+`--connect` grants a single numeric loopback or private TCP endpoint. The [network](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-net/src/index.kscript) adapter and `kscript/redis` 0.1 share that grant. It grants access to the endpoint as a whole. Neither implements TLS. Use only trusted isolated endpoints. `kscript/redis` 0.1 requires unauthenticated RESP2, QUIT and the default database. Since 0.2.0 [`kscript/redis`](redis.md) uses `--service` in its place, with a password and TLS. Never assume a timed-out write was rolled back.
 
 ## Optional service processes
 
@@ -1099,7 +1173,7 @@ Regression: [`tests/parallel_reads.rs`](../tests/parallel_reads.rs), [`src/ahead
 | --- | --- |
 | Commands | A fixed list in the [host](../src/connect.rs), matched exactly with its operand count: `PING`, `GET key`, `EXISTS key`. Any other command is `KS_READ_ONLY`, and an argument that is not a list of text is `KS_TYPE`, before a connection opens |
 | Request | The host writes it, with each operand behind its length in bytes, then `QUIT`. An operand that holds line breaks or another command stays data |
-| Reply | Not read by the host. `kscript/redis` checks it, as before |
+| Reply | Not read by the host. `kscript/redis` 0.1 checks it, as before. 0.2.0 does not use this call |
 | Deadline | The connection is closed at the deadline (`KS_TIMEOUT`) and nothing is sent again. The server may still finish a read it has received |
 | ⚠️ Endpoint | The grant names an address, not a protocol. The command only reads if a Redis server answers there and has not renamed its commands. A line-based service such as memcached could take the lines of a key as commands, writes included, also from a `parallel` entry. Grant a Redis endpoint only |
 | ⚠️ Other calls | `hostExchange` with the same delegation can still send any bytes, a write included. It is refused in a `parallel` entry |
@@ -1139,8 +1213,8 @@ Built in plan step 22 (unreleased, `host` builds only; the production CLI has no
 | Idle | A socket that sends no complete frame (data, ping, pong or close) for 300 s is closed with 1008. Bytes of an unfinished frame do not count. An app may shorten this for its own sockets (`idle` in milliseconds, 100 to the host limit), never lengthen it. The operator sets the host limit with `--socket-idle SECONDS` (1 to 3600) | `sockets::tests::clock`, `tests/sockets.rs` |
 | Requests | The host accepts connections and reads each request before a worker is taken, for plain HTTP programs too: the head within 5 s (`--socket-head` can only shorten this), under 64 KiB and UTF-8, then a body of the declared length within 5 s more. Otherwise 408, 431 or 400, and nothing in the log, since the program has not seen it. A length that is missing, repeated or malformed, a body over 1 MiB, `Transfer-Encoding`, `Expect` and `Upgrade` go to the program with what has arrived, and it judges them. A program that takes a [form with files](#files-from-outside) leaves its worker until the form is there, and then begins again | `sockets::tests::heads`, `tests/attacks` |
 | Replies | The worker sends what the client takes at once and goes on. The host sends the rest and gives a client 5 s without progress, and in all 5 s and one more for each 128 KiB, at most 30 s | `sockets::tests::heads`, `tests/attacks` |
-| Failure before a reply | 500 without a body, for HTTP requests. The code is in the log only | `tests/attacks`, `tests/memory.rs` |
-| Per address | On `--listen-public` 16 connections per peer address, counted until the reply is out, and 16 sockets beside them. Four times as many wait up to 5 s for one of those to end, then or past that 503 with `Retry-After`. On a loopback listener every client has the address of the proxy and nobody else can connect, so there the limit is the total of 256. `--socket-per-ip N` (1 to 256) sets it for both. The limit is not a rate limit, and a proxy should set its own for each client | `sockets::tests::heads`, `tests/attacks` |
+| Failure before a reply | 500 without a body, for HTTP requests. The code and the place are in the log only | `tests/attacks`, `tests/memory.rs` |
+| Per address | On `--listen-public` 16 connections per peer address, counted until the reply is out, and 16 sockets beside them. Four times as many wait up to 5 s for one of those to end, then or past that 503 with `Retry-After`. On a loopback listener every client has the address of the proxy and nobody else can connect, so there the limit is the total of 256, unless `--trust-proxy` says who asks. `--socket-per-ip N` (1 to 256) sets it for both. The limit is not a rate limit, and a proxy should set its own for each client | `sockets::tests::heads`, `tests/attacks` |
 | All connections | 256 requests that are read or wait for a worker, 128 that wait for their address and 128 replies. With 256 sockets that fits in 1024 descriptors. Past the first the oldest unfinished request leaves after a second, and new connections wait in the system's queue | `sockets::tests::heads` |
 | Timers | Per socket, at most 4, by key: `timer` (`after`, optional `every`, 100 ms to 24 h), `cancelTimer` and `idle`. Setting a key again replaces it. A timer fires as one `timer` event with the usual 5 s request budget. At most one event per key waits, so a slow worker never builds a backlog, and a repeating timer skips beats it missed. Cancel also removes an event already waiting. Closing the socket by any route (app, peer, drop, failed `open`, idle, slow reader) removes its timers and their waiting events. Every timeout and timer reads one clock that never goes backwards | `sockets::tests::clock`, `tests/sockets.rs` |
 | Failure | An error anywhere in the upgrading request after the upgrade (including `open`) closes the socket with 1011 and delivers none of its messages. The header check refuses a bare CR, LF or NUL in any line | `sockets::tests`, `tests/sockets.rs` |

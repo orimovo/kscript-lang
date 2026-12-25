@@ -342,12 +342,23 @@ mod carried {
         let project = Project::new(json!({"files":["data"]})).file("data/b.txt", "b");
         symlink("nowhere", project.0.join("data/broken")).unwrap();
         project.refused("link");
-        // A second name of a file that can be anywhere.
-        let project = Project::new(json!({"files":["data"]})).file("data/b.txt", "b");
-        let outside = project.0.parent().unwrap().join("outside.txt");
-        fs::write(&outside, "secret").unwrap();
-        fs::hard_link(outside, project.0.join("data/second")).unwrap();
-        project.refused("link");
+    }
+
+    /// A second name of a file that can be anywhere.
+    #[test]
+    fn a_file_with_a_second_name_never_goes_in() {
+        for listed in ["data", "data/second"] {
+            let project = Project::new(json!({"files":[listed]})).file("data/b.txt", "b");
+            let outside = project.0.parent().unwrap().join("outside.txt");
+            fs::write(&outside, "secret").unwrap();
+            let second = project.0.join("data/second");
+            fs::hard_link(&outside, &second).unwrap();
+            project.refused("link");
+            // The same file under one name goes in.
+            fs::remove_file(outside).unwrap();
+            let (result, bytes) = built(&project);
+            assert!(holds(&bytes, "secret"), "{result}");
+        }
     }
 
     #[cfg(unix)]

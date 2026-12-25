@@ -210,6 +210,7 @@ fn main() {
             "src/standalone.in",
         ],
     );
+    pack(&out, "host.pack", &["src/sockets.rs", "src/system.rs"]);
     println!("cargo:rerun-if-changed=src/codes.tsv");
     println!("cargo:rerun-if-changed=src/regex.tsv");
     let mut codes = std::fs::read("src/codes.tsv").unwrap();
@@ -399,6 +400,7 @@ fn templates(
 // without that, so it stays a crate of its own here as well.
 fn compile_runtime(out: &std::path::Path, target: &str, feature: &str) {
     println!("cargo:rerun-if-changed=meter/src/terminal.rs");
+    println!("cargo:rerun-if-changed=meter/src/links.rs");
     let meter = out.join("libkscript_meter.rlib");
     library(target, "kscript_meter", "meter/src/lib.rs", &meter, &[]);
     let mut link = std::ffi::OsString::from("kscript_meter=");
