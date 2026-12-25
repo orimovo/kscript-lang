@@ -299,12 +299,12 @@ const FRAGMENT_CEILING: usize = 31;
 /// Libraries that reach a service program, which a project grants by name.
 const SERVICES: &[&str] = &[
     "ai", "auth", "cache", "client", "database", "desktop", "job", "mail", "oidc", "orm", "queue",
-    "shared", "sql", "worker",
+    "redis", "shared", "sql", "worker",
 ];
 
 /// Libraries the pinned catalogue does not hold yet. Their examples are
 /// checked from the first catalogue that does. Then take the name out.
-const NEXT: &[&str] = &["settings"];
+const NEXT: &[&str] = &[];
 
 struct Block {
     chapter: String,
