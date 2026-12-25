@@ -91,7 +91,7 @@ pub(crate) fn with_program(compiled: &Compiled, extra: &[String]) -> Result<Vec<
 
 fn kept(name: &str) -> serde_json::Value {
     refused(
-        "KS_PROGRAM",
+        "KS_WINDOW",
         &format!("The {} could not be kept in the KScript home", called(name)),
         format!("Check that folder, or {}", by_hand(name)),
     )
@@ -109,7 +109,7 @@ pub(crate) fn found(
     let entry = catalogue.program(name, target);
     let Some(file) = entry.and_then(|entry| File::named(entry, LIMIT)) else {
         return Err(refused(
-            "KS_PROGRAM",
+            "KS_WINDOW",
             &format!("This library release has no {called} for {target}"),
             format!(
                 "Build {name}/ of kscript-libraries with cargo and {}",
@@ -129,7 +129,7 @@ pub(crate) fn found(
     }
     if OFFLINE.load(Relaxed) {
         return Err(refused(
-            "KS_PROGRAM",
+            "KS_WINDOW",
             &format!("A production run downloads no {called}"),
             format!("Get it from {} and {}", file.page(), by_hand(name)),
         ));
@@ -138,7 +138,7 @@ pub(crate) fn found(
     eprintln!("Getting the KScript {called} for {target} ({size} MB)");
     let Some(bytes) = file.download(SECONDS) else {
         return Err(refused(
-            "KS_PROGRAM",
+            "KS_WINDOW",
             &format!("The {called} could not be downloaded"),
             format!(
                 "Check the network, or get it from {} and {}",
@@ -310,13 +310,13 @@ mod tests {
         let home = Path::new("/nowhere");
         for programs in [json!({}), json!({"desktop":{"other-system":{}}})] {
             let error = found(&Catalogue::with(programs), "desktop", target(), home).unwrap_err();
-            assert_eq!(error["code"], "KS_PROGRAM");
+            assert_eq!(error["code"], "KS_WINDOW");
             let help = error["help"].as_str().unwrap();
             assert!(help.contains("--service desktop="), "{help}");
         }
         offline();
         let error = found(&catalogue(b"x"), "desktop", target(), home).unwrap_err();
-        assert_eq!(error["code"], "KS_PROGRAM");
+        assert_eq!(error["code"], "KS_WINDOW");
         assert!(error["help"].as_str().unwrap().contains("catalog/1.1"));
     }
 

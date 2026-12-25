@@ -462,8 +462,12 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         let process = if owns || holds("hostProcess") || SERVICE.map(holds).contains(&true) {
             include_str!("process.rs")
         } else {
-            r#"pub fn grant(_: &str) -> Result<std::path::PathBuf,&'static str> {Err("KS_GRANT")}
-            pub fn run(_: &std::path::Path, _: &crate::values::Val, _:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
+            r#"use std::path::PathBuf;
+            pub type Programs = Vec<(String, PathBuf)>;
+            pub const MAX_PROGRAMS: usize = 0;
+            pub fn grant(_: &str) -> Result<PathBuf,&'static str> {Err("KS_GRANT")}
+            pub fn named(_: &str) -> Result<(String, PathBuf),&'static str> {Err("KS_GRANT")}
+            pub fn run(_: &Programs, _: &Option<PathBuf>, _: impl Fn(&str)->Result<Option<std::ffi::OsString>,&'static str>, _: &crate::values::Val, _: &crate::values::Val, _:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
         };
         writeln!(source, "mod process {{\n{process}\n}}").unwrap();
         let files = if ["hostFileInfo", "hostSendFile", "hostSendRange"]
@@ -524,6 +528,12 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub fn replace_by(_:&Option<std::path::PathBuf>,_:&str,_:std::time::Instant,_:impl FnOnce(&std::fs::File)->Result<(),&'static str>)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
         };
         writeln!(source, "mod disk {{\n{disk}\n}}").unwrap();
+        let lines = if uses("hostReadLines") {
+            runtime_source(include_str!("lines.rs"))
+        } else {
+            r#"pub fn call(_:&Option<std::path::PathBuf>,_:&[crate::values::Val],_:std::time::Instant)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
+        };
+        writeln!(source, "mod lines {{\n{lines}\n}}").unwrap();
         let asking = if asks {
             include_str!("asking.rs")
         } else {

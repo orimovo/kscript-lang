@@ -187,7 +187,7 @@ A handler can do what your script was allowed to do, and nothing more. The windo
 
 | Problem | Answer |
 | --- | --- |
-| `KS_PROGRAM` | There is no window program for this system. Check the network, or give one with `--service desktop=PATH` |
+| `KS_WINDOW` | There is no window program for this system. Check the network, or give one with `--service desktop=PATH` |
 | `KS_CATALOG` | The program was not the one of the release, and did not start. Run the command again to get it again |
 | `KS_APP` | The app was not built. The message names the setting and shows a right one |
 | `KS_GRANT` for `kscript/desktop` | A library passes the window a function that needs a right. The message says which line to add to `kscript.json` |

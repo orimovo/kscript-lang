@@ -28,6 +28,8 @@ mod files;
 mod form;
 mod gc;
 mod host;
+#[cfg(feature = "host")]
+mod lines;
 mod mapped;
 mod memory;
 #[cfg(feature = "own")]

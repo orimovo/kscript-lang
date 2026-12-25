@@ -759,7 +759,7 @@ fn a_command_without_the_program_says_how_to_give_it() {
     let output = project.cli(&["main.kscript"]);
     assert!(!output.status.success(), "{output:?}");
     let text = told(&output);
-    assert!(text.contains("KS_PROGRAM"), "{output:?}");
+    assert!(text.contains("KS_WINDOW"), "{output:?}");
     assert!(text.contains("--service desktop="), "{output:?}");
     // Only a program that can call it is asked for one.
     let unused = Project::new("unused", "echo 1");
@@ -784,7 +784,7 @@ fn a_command_finds_the_program_of_its_library_release() {
     // A production run gets nothing from the network.
     let production = ["main.kscript", "--env", "prod"];
     let output = project.cli(&production);
-    assert!(told(&output).contains("KS_PROGRAM"), "{output:?}");
+    assert!(told(&output).contains("KS_WINDOW"), "{output:?}");
     assert!(told(&output).contains("--service desktop="), "{output:?}");
     // It is there, so nothing else has to be typed.
     let place = format!("home/programs/{hash}/KScript");
