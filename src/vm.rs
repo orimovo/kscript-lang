@@ -812,6 +812,7 @@ impl Program {
             remaining -= 1;
             if remaining <= next_check {
                 charge!(crate::room::worked());
+                crate::room::has(remaining);
                 #[cfg(feature = "host")]
                 crate::system::check_deadline()?;
                 output.late()?;
@@ -852,6 +853,7 @@ impl Program {
                     }
                     #[cfg(all(feature = "host", feature = "ide"))]
                     leave(&mut locals);
+                    crate::vetting::ended(remaining);
                     return Ok(stack.pop());
                 }
                 #[cfg(feature = "parallel-exec")]
@@ -1251,6 +1253,7 @@ impl Program {
                     // Only a function that a type runs, or a guarded one, has
                     // no caller.
                     let Some(caller) = frames.pop() else {
+                        crate::vetting::ended(remaining);
                         return Ok(stack.pop());
                     };
                     *f = caller;

@@ -139,9 +139,17 @@ pub fn work(bytes: usize) -> Result<(), &'static str> {
     count((bytes - MAX_BYTES) / 16)
 }
 
+/// What the run has left now, so that `count` judges against it.
+pub fn has(left: usize) {
+    let mut work = WORK.get();
+    work.left = left;
+    WORK.set(work);
+}
+
+/// Looks at the deadline of the run and counts `steps` that it has not.
 #[cold]
 #[inline(never)]
-fn count(steps: usize) -> Result<(), &'static str> {
+pub fn count(steps: usize) -> Result<(), &'static str> {
     let mut work = WORK.get();
     work.spent = work.spent.saturating_add(steps);
     WORK.set(work);

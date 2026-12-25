@@ -328,7 +328,7 @@ pub fn read(sent: Val, spec: &str, rules: &[Rule]) -> Result<Result<Val, Val>, S
     let (code, failures) = match runtime::cast_in(value.clone(), &kind, rules, true) {
         Ok(value) if found.is_empty() => return Ok(Ok(value)),
         Ok(_) => (String::new(), vec![]),
-        Err(code) if code.ends_with("LIMIT") => return Err(code),
+        Err(code) if runtime::stops(&code) => return Err(code),
         Err(code) => (code, refinement::locate(value, &kind, rules, true)),
     };
     let failures = failures.into_iter();

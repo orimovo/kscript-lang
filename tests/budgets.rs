@@ -233,3 +233,139 @@ fn a_built_program_honours_the_run_deadline() {
     assert!(reports(&output, "KS_TIMEOUT"), "{output:?}");
     assert!(reports(&output, "--deadline"), "{output:?}");
 }
+
+// Many checks, each far under the steps that one call has.
+const CHECKED: &str = "fn small(s: string): string? {
+    var n = 0
+    while n < 2000 { n += 1 }
+    return null
+}
+type Small with [string] { check: small }
+var raw: list = []
+for i in 0..200 { raw = raw->push('a') }
+let sure: list<Small> = raw
+echo sure.length
+";
+
+#[test]
+fn the_steps_of_a_check_count_for_the_run() {
+    let project = Project::new("checks", CHECKED);
+    assert!(project.run(&[]).status.success());
+    let output = project.run(&["--steps", "100000"]);
+    assert!(reports(&output, "KS_STEP_LIMIT"), "{output:?}");
+}
+
+#[test]
+fn a_built_program_counts_the_steps_of_a_check() {
+    // Only a built program with host calls has a step limit to give.
+    let source = format!("import \"acme/config\" as config\nlet started = config.now()\n{CHECKED}");
+    let project = Project::new("checks-built", &source);
+    fs::create_dir(project.0.join("config")).unwrap();
+    let write = |file: &str, contents: &str| fs::write(project.0.join(file), contents).unwrap();
+    write(
+        "kscript.json",
+        r#"{"schemaVersion":1,"dependencies":{"acme/config":{"path":"config","host":["clock"]}}}"#,
+    );
+    write(
+        "config/kscript.json",
+        r#"{"schemaVersion":1,"name":"acme/config","kind":"library","version":"1.0.0",
+        "exports":{".":"index.kscript"},"capabilities":[],"dependencies":{}}"#,
+    );
+    write(
+        "config/index.kscript",
+        "export fn now(): int => hostClock()",
+    );
+    let locked = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .current_dir(&project.0)
+        .args(["lock", "main.kscript"])
+        .output()
+        .unwrap();
+    assert!(locked.status.success(), "{locked:?}");
+    for backend in ["--native", "--fast"] {
+        let app = project
+            .0
+            .join(format!("app{backend}{}", std::env::consts::EXE_SUFFIX));
+        let built = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&project.0)
+            .args(["build", "main.kscript", "--out"])
+            .arg(&app)
+            .arg(backend)
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "{backend} {built:?}");
+        assert!(
+            Command::new(&app).output().unwrap().status.success(),
+            "{backend}"
+        );
+        let output = Command::new(&app)
+            .args(["--steps", "100000"])
+            .output()
+            .unwrap();
+        assert!(reports(&output, "KS_STEP_LIMIT"), "{backend} {output:?}");
+    }
+}
+
+// Each call takes few steps and much time, so only a look at the clock before
+// each call ends the list of them.
+const HEAVY: &str = "fn heavy(s: string): string? {
+    var n = 0
+    while n < 2 {
+        let big = s->upper()
+        n += 1
+    }
+    return null
+}
+type Heavy with [string] { check: heavy }
+let text = 'a'->repeat(1000000)
+var raw: list = []
+for i in 0..300 { raw = raw->push(text) }
+try {
+    let sure: list<Heavy> = raw
+    echo sure.length
+} catch err {
+    echo 'caught'
+}
+";
+
+#[test]
+fn a_deadline_ends_a_list_of_checks_and_is_no_wrong_value() {
+    let project = Project::new("heavy-checks", HEAVY);
+    let started = Instant::now();
+    let output = project.run(&["--deadline", "1"]);
+    assert!(!output.status.success(), "{output:?}");
+    assert!(reports(&output, "KS_TIMEOUT"), "{output:?}");
+    assert!(!reports(&output, "caught"), "{output:?}");
+    assert!(
+        started.elapsed() < Duration::from_secs(15),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+// A check may check other values. Their steps are its own, and so the run's.
+const NESTED: &str = "fn inner(s: string): string? {
+    var n = 0
+    while n < 200 { n += 1 }
+    return null
+}
+type Inner with [string] { check: inner }
+fn outer(s: string): string? {
+    var raw: list = []
+    for i in 0..30 { raw = raw->push(s) }
+    let sure: list<Inner> = raw
+    return null
+}
+type Outer with [string] { check: outer }
+var raw: list = []
+for i in 0..20 { raw = raw->push('a') }
+let sure: list<Outer> = raw
+echo sure.length
+";
+
+#[test]
+fn the_steps_of_a_check_inside_a_check_count_for_the_run() {
+    let project = Project::new("nested-checks", NESTED);
+    assert!(project.run(&[]).status.success());
+    let output = project.run(&["--steps", "200000"]);
+    assert!(reports(&output, "KS_STEP_LIMIT"), "{output:?}");
+}

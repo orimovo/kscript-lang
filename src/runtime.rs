@@ -626,6 +626,10 @@ pub fn cast(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Result<V
     cast_in(value, ty, rules, false)
 }
 // `decode` reads a tagged enum's wire shape wherever the type nests one.
+/// A limit or a deadline ends the run. It says nothing about the value.
+pub fn stops(code: &str) -> bool {
+    code.ends_with("LIMIT") || code == "KS_TIMEOUT"
+}
 pub fn cast_in(
     value: Val,
     ty: &str,
@@ -1098,7 +1102,7 @@ pub fn boundary(
     };
     match checked {
         Ok(v) => Ok(Ok(v)),
-        Err(code) if code.ends_with("LIMIT") => Err(code),
+        Err(code) if stops(&code) => Err(code),
         Err(code) => {
             let failures = crate::refinement::locate(value, ty, rules, decode);
             Ok(Err(type_failure(&code, &failures)))
@@ -1197,7 +1201,7 @@ fn filled(
     let read = crate::form::read(value, ty, rules);
     let code = match cast_in(read.clone(), ty, rules, true) {
         Ok(value) => return Ok(Ok(value)),
-        Err(code) if code.ends_with("LIMIT") => return Err(code),
+        Err(code) if stops(&code) => return Err(code),
         Err(code) => code,
     };
     let mut failures = crate::refinement::locate(read.clone(), ty, rules, true);

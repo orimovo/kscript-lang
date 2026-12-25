@@ -104,6 +104,7 @@ impl State {
         self.remaining = self.remaining.checked_sub(1).ok_or("KS_STEP_LIMIT")?;
         if self.remaining <= self.next_check {
             self.charge(room::worked())?;
+            room::has(self.remaining);
             check_deadline()?;
             // Its only failure is this one.
             self.output.late().map_err(|_| "KS_IO")?;

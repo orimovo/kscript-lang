@@ -170,7 +170,7 @@ echo join("Admin")   // check: This name is taken
 | Either | Takes the base of the type, so `int` for a type of `int`. One of each per type |
 | Refused, `KS_TYPE` | Another signature, or a function that prints, throws, or reads a file, the clock, a random value or a service, also through a function it calls |
 | Refused, `KS_CYCLE` | A function that checks a value of the same type |
-| Limits | 100,000 steps for each call |
+| Limits | 100,000 steps for each call, which count for the run too |
 | A literal | The plain rules are checked while you write. `check` and `tidy` run with the program, so an `export const` cannot have such a type (`KS_CONST`) |
 | [`err.errors`](language.md#catchable-typed-boundary) | `rule` names the rule that failed, such as `min` or `check`. `message` is there only when you wrote one, so read it as `e->get("message") ?? "…"` |
 | A hidden value | Never has the message of `check`, which could repeat the value |

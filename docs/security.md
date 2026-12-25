@@ -456,7 +456,7 @@ kscript run worker.kscript --steps 200000000 --deadline 900
 | Each job of `kscript worker` or a built worker, each line of `kscript shell`, each click, tick or drawing of a window | 50,000,000, or `--steps N` | No limit, or `--deadline SECONDS` |
 | A request | 50,000,000 | 5 seconds, whichever comes first |
 | A test, a benchmark, a command plan | 50,000,000 | None, or `--deadline SECONDS` for a test |
-| A function that a type runs | 100,000 | That of the run |
+| A function that a type runs | 100,000 for each call, the calls inside it included. They count for the run too | That of the run |
 
 - The run fails with `KS_STEP_LIMIT` or `KS_TIMEOUT`. A run that finishes late still fails.
 - `--serve`, `--workers` and listeners refuse both flags with `KS_USAGE`, so each request keeps its own limits.

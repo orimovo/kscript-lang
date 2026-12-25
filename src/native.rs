@@ -431,13 +431,19 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         false => {
             r#"use std::cell::Cell;
             thread_local!(static RUNNING: Cell<usize> = const { Cell::new(0) });
+            thread_local!(static LEFT: Cell<usize> = const { Cell::new(0) });
+            pub fn ended(left: usize) { LEFT.set(left.saturating_sub(crate::room::worked())) }
             pub fn call(id: usize, value: crate::values::Val) -> Result<crate::values::Val, String> {
                 let depth = RUNNING.get();
                 if depth >= 8 { return Err("KS_RESOURCE_LIMIT".into()) }
+                crate::room::count(0)?;
                 RUNNING.set(depth + 1);
-                let result = crate::vet(id, value).inspect_err(|_| crate::runtime::handled());
+                LEFT.set(0);
+                let result = crate::vet(id, value);
                 RUNNING.set(depth);
-                result
+                let paid = crate::room::count(STEPS - LEFT.get());
+                let result = result.and_then(|value| Ok(paid.map(|()| value)?));
+                result.inspect_err(|_| crate::runtime::handled())
             }"#
         }
     };
@@ -447,8 +453,9 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         .any(|rule| rule.base != "map" && rule.checks.iter().any(|term| term.starts_with('"')));
     writeln!(
         source,
-        "mod vetting {{\npub const VETS: bool = {};\npub const SAYS: bool = {says};\n{vetting}\n}}",
-        !vetted.is_empty()
+        "mod vetting {{\npub const VETS: bool = {};\npub const SAYS: bool = {says};\npub const STEPS: usize = {};\n{vetting}\n}}",
+        !vetted.is_empty(),
+        crate::vetting::STEPS
     )
     .unwrap();
     for (name, code) in [
@@ -973,7 +980,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         for id in distinct(vetted.iter().copied()) {
             write!(source, "{id}=>({},f{id}),", program.bodies[id].slots.max(1)).unwrap();
         }
-        writeln!(source, "_=>return Err(\"KS_CALL\".into())}};let mut locals=vec![Val::Null;slots];locals[0]=value;let mut s=State::new(locals);s.remaining={0};s.next_check=State::next_check({0});run(&mut s,0)?;s.pop()}}", crate::vetting::STEPS).unwrap();
+        writeln!(source, "_=>return Err(\"KS_CALL\".into())}};let mut locals=vec![Val::Null;slots];locals[0]=value;let mut s=State::new(locals);s.remaining={0};s.next_check=State::next_check({0});let _allowed=room::allow({0},check_deadline,answering);run(&mut s,0)?;vetting::ended(s.remaining);s.pop()}}", crate::vetting::STEPS).unwrap();
     }
     let targets = distinct(ops().filter_map(|op| match op {
         Op::Attach(_, body, _) | Op::Invoke(body, _, _) => Some(*body),
