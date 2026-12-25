@@ -637,9 +637,11 @@ pub(crate) fn remove(ids: &[String]) -> Result<Value> {
                 map.remove(id);
             }
         }
-        let own = dep.path.as_ref().filter(|path| **path == folder(id));
+        let lock = dep.pin.as_ref().or(dep.published.as_ref());
+        let ours = |path: &&String| dep.published.is_some() || **path == folder(id);
+        let own = dep.path.as_ref().filter(ours);
         let place = own.map(|path| root.join(path));
-        let clean = match (&place, &dep.pin) {
+        let clean = match (&place, lock) {
             (Some(place), Some(pin)) => untouched(place, pin),
             _ => None,
         };
@@ -664,7 +666,7 @@ pub(crate) fn remove(ids: &[String]) -> Result<Value> {
             .iter_mut()
             .find(|item| item["package"] == *id && !gone)
         {
-            item["left"] = json!(folder(id));
+            item["left"] = json!(app.dependencies[id].path);
         }
     }
     // What the removed packages brought along, and no other library needs.

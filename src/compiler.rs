@@ -5249,6 +5249,23 @@ impl Compiler<'_, '_> {
                 if let Some(kind) = self.settings_host(n, args, target)? {
                     return Ok(kind);
                 }
+                // The folders of the application itself are for the reviewed
+                // kscript/io alone, which no package can call. The name of the
+                // application is fixed here, so no script gives another one.
+                if n == "hostApp"
+                    && args.len() == 3
+                    && args.iter().all(|a| a.label.is_none())
+                    && self.cx.modules[self.module].files_adapter()
+                {
+                    let name = self.key(&crate::modules::app_name(&self.cx.modules[0]));
+                    self.emit(Op::String(name));
+                    for arg in args {
+                        self.expr(&arg.value)?;
+                    }
+                    let key = self.key(n);
+                    self.emit(Op::Host(key));
+                    return Ok("any".into());
+                }
                 // Public files are for the reviewed HTTP adapter alone, so
                 // there is no delegation name for them.
                 let adapter = self.cx.modules[self.module].http_adapter();
@@ -5280,6 +5297,7 @@ impl Compiler<'_, '_> {
                     "hostWrite" => (2, "bool"),
                     "hostStat" => (1, "map?"),
                     "hostList" => (2, "map"),
+                    "hostReadOrNull" => (2, "any"),
                     "hostReadLines" => (4, "map?"),
                     "hostCreateFolder" => (1, "bool"),
                     "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => {

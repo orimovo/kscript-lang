@@ -213,9 +213,8 @@ fn keep(folder: &Path, path: &Path, bytes: &[u8]) -> std::result::Result<(), ()>
 /// and `kscript shell`. `src/docs.rs` tests that each call has one.
 pub(crate) fn options(call: &str) -> &'static [&'static str] {
     match call {
-        "hostRead" | "hostReadBytes" | "hostReadLines" | "hostStat" | "hostList" => {
-            &["--read FOLDER"]
-        }
+        "hostRead" | "hostReadBytes" | "hostReadLines" | "hostReadOrNull" | "hostStat"
+        | "hostList" => &["--read FOLDER"],
         "hostWrite" | "hostCreateFolder" => &["--write FOLDER"],
         "hostCopy" => &["--read FOLDER", "--write FOLDER"],
         "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => &["--edit FOLDER"],
@@ -225,6 +224,7 @@ pub(crate) fn options(call: &str) -> &'static [&'static str] {
         "hostServiceReplace" => &["--service PROGRAM", "--edit FOLDER"],
         "hostProcess" => &["--exec PROGRAM"],
         "hostEnv" => &["--read-env NAME"],
+        "hostApp" => &["--app-data"],
         _ => &[],
     }
 }

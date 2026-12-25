@@ -1072,6 +1072,42 @@ fn an_app_speaks_to_the_program_that_opened_it() {
     assert!(!output.status.success(), "{output:?}");
 }
 
+#[test]
+#[cfg(feature = "fast-build")]
+fn an_app_carries_the_files_of_build_and_names_them() {
+    let project = Project::new("carries", "echo desk.wait([\"open\"]).values");
+    let text = fs::read_to_string(project.0.join("kscript.json")).unwrap();
+    let mut manifest: Value = serde_json::from_str(&text).unwrap();
+    manifest["build"] = json!({"files": ["pages"]});
+    project.put("kscript.json", &manifest.to_string());
+    project.put("pages/a.html", "carried-5e0c91d7");
+    project.put("pages/.hidden", "unlisted-83ab26f4");
+    project.put("other.txt", "unlisted-83ab26f4");
+    assert!(project.cli(&["lock", "main.kscript"]).status.success());
+    let (service, out) = (given(), project.0.join("made"));
+    let build = ["build", "main.kscript", "--app", "--service", &service];
+    let build = [&build[..], &["--out", out.to_str().unwrap()]].concat();
+    let output = project.cli(&build);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let app = &report["result"]["apps"][0];
+    for name in ["pages/a.html", "pages/.hidden"] {
+        let notes = app["notes"].as_array().unwrap();
+        assert!(notes.iter().any(|n| n.as_str().unwrap().contains(name)));
+    }
+    let path = app["path"].as_str().unwrap();
+    let program = fs::read(path).unwrap();
+    let holds = |text: &str| program.windows(text.len()).any(|w| w == text.as_bytes());
+    assert!(holds("carried-5e0c91d7"));
+    assert!(!holds("unlisted-83ab26f4"));
+    assert_eq!(opened(path, &project.0).0, ["open"]);
+    fs::remove_file(path).unwrap();
+    project.put("pages/.env", "TOKEN=1");
+    let output = project.cli(&build);
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["diagnostics"][0]["reason"], "env", "{report}");
+}
+
 /// The settings that a window script declares. On the maker's machine `kscript
 /// FILE` reads the `.env` files. The app has what is in kscript.json, for the
 /// environment that its build names, and never a value of that machine.

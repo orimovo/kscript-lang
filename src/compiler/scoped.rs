@@ -3899,6 +3899,10 @@ impl Context<'_> {
     }
 }
 
+/// No manifest can give this one.
+#[cfg(feature = "host")]
+const APP_DATA: &str = "app-data";
+
 /// Calls of a reviewed adapter that need a right of their own.
 #[cfg(feature = "host")]
 struct Right {
@@ -3909,7 +3913,7 @@ struct Right {
 }
 
 #[cfg(feature = "host")]
-const RIGHTS: [Right; 6] = [
+const RIGHTS: [Right; 7] = [
     // A question in somebody else's name could be for a password.
     Right {
         name: "ask",
@@ -3953,6 +3957,13 @@ const RIGHTS: [Right; 6] = [
         held: |module| module.grants.draws(),
         refused: "Only the application may read random values. Its manifest can allow a package to",
     },
+    // Its settings and records are nothing for a package.
+    Right {
+        name: APP_DATA,
+        calls: &["hostApp"],
+        held: |_| false,
+        refused: "Only the application may use its own folders",
+    },
 ];
 
 /// The bodies that need each of `RIGHTS`.
@@ -3966,6 +3977,7 @@ impl Right {
         match self.name {
             // The declaration has a field for these, which gives nothing else.
             "write" | "edit" => caller.wants(&mut refusal, vec![], &[(self.name, true)]),
+            APP_DATA => {}
             name => caller.wants(&mut refusal, vec![name.into()], &[]),
         }
         refusal
@@ -3978,6 +3990,10 @@ fn a_refused_right_says_what_to_add_to_the_manifest() {
     let module = crate::modules::memory_source("", false).unwrap();
     for right in &RIGHTS {
         let refusal = right.refused(&module, Span::default());
+        if right.name == APP_DATA {
+            assert!(refusal["needs"].is_null() && refusal["allow"].is_null());
+            continue;
+        }
         assert_eq!(refusal["needs"], json!([right.name]));
         // Saving through an adapter must not suggest the raw file operations.
         let allow = match right.name {
