@@ -129,13 +129,70 @@ fn standalone_runtime_sources_match_the_stripped_files() {
         include_str!("slots.rs"),
         include_str!("memory.rs"),
         include_str!("words.rs"),
+        include_str!("regex.rs"),
         include_str!("../meter/src/lib.rs"),
         include_str!("vm/cycle.rs"),
         include_str!("standalone.in"),
     ]) {
         assert_eq!(*packed, crate::pack_codec::strip(file));
+        // The blanks before a line are gone, so no text may go over one.
+        assert_eq!(text_over_a_line(file), None);
     }
-    assert_eq!(packed.len(), 20);
+    assert_eq!(packed.len(), 21);
+}
+
+/// The line where a text starts that ends on a later one without a backslash.
+#[cfg(test)]
+fn text_over_a_line(source: &str) -> Option<usize> {
+    let mut rest = source;
+    while let Some(at) = rest.find(['"', '\'', '/', 'r']) {
+        let (start, found) = (source.len() - rest.len() + at, &rest[at..]);
+        let marks = found[1..].bytes().take_while(|b| *b == b'#').count();
+        let raw = found.starts_with('r') && found[1 + marks..].starts_with('"');
+        let length = if raw {
+            let end = format!("\"{}", "#".repeat(marks));
+            2 + marks + found[2 + marks..].find(&end)? + end.len()
+        } else if found.starts_with("//") {
+            found.find('\n').unwrap_or(found.len())
+        } else if found.starts_with('"') {
+            let mut chars = found.char_indices().skip(1);
+            while let Some((_, c)) = chars.next() {
+                match c {
+                    '\\' => drop(chars.next()),
+                    '"' => break,
+                    '\n' => return Some(source[..start].lines().count()),
+                    _ => {}
+                }
+            }
+            chars.next().map_or(found.len(), |(end, _)| end)
+        } else if found.starts_with("'\\") {
+            3 + found[3..].find('\'')? + 1
+        } else if let Some(rest) = found.strip_prefix('\'') {
+            // A character, or a lifetime.
+            let one = rest.chars().next().map_or(1, char::len_utf8);
+            if rest[one..].starts_with('\'') {
+                one + 2
+            } else {
+                1
+            }
+        } else {
+            1
+        };
+        if raw && found[..length].contains('\n') {
+            return Some(source[..start].lines().count());
+        }
+        rest = &found[length..];
+    }
+    None
+}
+
+#[test]
+fn a_text_over_a_line_is_found() {
+    assert_eq!(text_over_a_line("a\nlet b = \"c\n  d\";"), Some(2));
+    assert_eq!(text_over_a_line("let b = r#\"c\n  d\"#;"), Some(1));
+    let fine =
+        "// don't \"\nlet c = ('\"', '\\'', 'a', b\"\\\"\", \"a\\\n  b\", r\"/\");\nfn f<'a>() {}";
+    assert_eq!(text_over_a_line(fine), None);
 }
 
 /// The operations of service.rs.
@@ -179,6 +236,32 @@ fn calls(program: &Program, name: &str) -> bool {
     ops.any(|op| matches!(*op, Op::Host(k) if program.strings[k].as_ref() == name))
 }
 
+/// Whether a program has a pattern, or a way to make one.
+fn patterns(program: &Program) -> bool {
+    program.rules.iter().any(|rule| {
+        rule.pattern.is_some()
+            || rule.base == "regex"
+            || rule.fields.values().any(|kind| kind.contains("regex"))
+    }) || program.strings.iter().any(|text| {
+        text.starts_with('/')
+            || text.contains("regex")
+            || matches!(&**text, "toRegex" | "escapeRegex")
+    })
+}
+
+const NO_REGEX: &str = r#"#[derive(Clone, Debug, PartialEq)]
+            pub struct Regex { pub pattern: String, pub flags: String }
+            impl Regex {
+                pub fn text(&self) -> String { String::new() }
+                pub fn is_match(&self, _: &str, _: bool) -> Result<bool, &'static str> { Err("KS_METHOD") }
+            }
+            pub fn spent() -> usize { 0 }
+            pub fn parse(_: &str) -> Option<Regex> { None }
+            pub fn literal(_: &str) -> Option<std::rc::Rc<Regex>> { None }
+            pub fn method(_: &str, _: &str, _: &[crate::values::Val]) -> Result<crate::values::Val, String> {
+                Err("KS_METHOD".into())
+            }"#;
+
 fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String> {
     let mut source = String::from(
         "#![deny(unsafe_code)]\n#![allow(unused_imports,unused_variables,unused_mut,dead_code)]\n",
@@ -202,11 +285,12 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         slots,
         memory,
         words,
+        regex,
         meter,
         cycle,
         standalone,
-    ] = <[&str; 20]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
-        .expect("twenty packed runtime sources");
+    ] = <[&str; 21]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
+        .expect("twenty-one packed runtime sources");
     // A function nothing calls is not written out. The others keep their
     // numbers, which a failure prints.
     let entered = program.reachable();
@@ -239,6 +323,14 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     ] {
         writeln!(source, "pub mod {name} {{\n{code}\n}}").unwrap();
     }
+    // regex.rs ships only with programs that use a pattern.
+    let patterns = patterns(program);
+    let regex = if patterns {
+        runtime_source(regex)
+    } else {
+        NO_REGEX
+    };
+    writeln!(source, "pub mod regex {{\n{regex}\n}}").unwrap();
     // The one module with unsafe code: the audited allocator, as it is, and
     // the terminal calls for a program that asks a person.
     let meter = runtime_source(meter);
@@ -500,8 +592,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             rule.one_of,
             rule.fold,
             rule.pattern.as_ref().map_or("None".to_owned(), |p| format!(
-                "Some(Box::new(refinement::Pat::new({:?}).unwrap()))",
-                p.0
+                "regex::parse({:?}).map(std::sync::Arc::new)",
+                p.text()
             )),
             rule.numbers
         )
@@ -723,6 +815,18 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                     false => String::new(),
                 };
                 instruction(&mut source, program, op, operands, &passed);
+                if patterns
+                    && matches!(
+                        op,
+                        Op::Method(..)
+                            | Op::Refine(..)
+                            | Op::Boundary(_)
+                            | Op::Parse(_)
+                            | Op::Cast(_)
+                    )
+                {
+                    source.push_str("s.charge(regex::spent())?;\n");
+                }
                 pc += 1;
             }
             // What a function takes of the stack grows with its size. It is
@@ -752,7 +856,12 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             } else {
                 ""
             };
-            write!(source, "}})(); if let Some(value)=s.thrown.take(){{if let Some((height,dest))=guards.pop(){{{reset}{caught}s.stack.truncate(height);s.stack.push(value);block=dest;continue}} s.thrown=Some(value);}}return result;}}").unwrap();
+            let spent = if patterns {
+                "s.remaining=s.remaining.saturating_sub(regex::spent());"
+            } else {
+                ""
+            };
+            write!(source, "}})(); if let Some(value)=s.thrown.take(){{if let Some((height,dest))=guards.pop(){{{reset}{caught}{spent}s.stack.truncate(height);s.stack.push(value);block=dest;continue}} s.thrown=Some(value);}}return result;}}").unwrap();
         }
         source.push_str("}\n");
     }

@@ -415,6 +415,100 @@ impl Compiler<'_, '_> {
         Ok(result)
     }
 
+    /// `text->replace(pattern, fn(m) => ..)` with both on the stack. Some
+    /// thousand matches are found at a time, because a list has a limit and a
+    /// text has none for its matches. Answers the kind of `with`,
+    /// which is then on the stack too, when it is no function.
+    pub(super) fn replace_each(&mut self, element: &str, with: &Expr) -> Result<Option<String>> {
+        let mut inline = self.function_value(with)?;
+        // A result of another type is refused where it is written.
+        if let Some(lambda) = inline.as_mut().and_then(Rc::get_mut)
+            && lambda.declared.is_none()
+        {
+            let result = &mut lambda.function.result;
+            result.get_or_insert_with(|| "string".into());
+        }
+        if let Some(lambda) = &inline {
+            self.forget_assigned(&lambda.function.body);
+        }
+        let start = self.live;
+        let callback = match inline {
+            Some(lambda) => Callback::Inline(lambda),
+            None => {
+                let kind = self.expr(with)?;
+                if !self.callable(&kind) {
+                    return Ok(Some(kind));
+                }
+                let slot = self.slot()?;
+                self.emit(Op::Store(slot));
+                Callback::Value(slot)
+            }
+        };
+        let (pattern, text, items) = (self.slot()?, self.slot()?, self.slot()?);
+        self.emit(Op::Store(pattern));
+        self.emit(Op::Store(text));
+        let (out, done, state) = (self.slot()?, self.slot()?, self.slot()?);
+        let empty = self.key("");
+        self.emit(Op::String(empty));
+        self.emit(Op::Store(done));
+        self.emit(Op::Int(0));
+        self.emit(Op::Store(state));
+        let round = self.body.ops.len();
+        self.emit(Op::Load(text));
+        self.emit(Op::Load(pattern));
+        self.emit(Op::Load(state));
+        let find = self.key("#round");
+        self.emit(Op::Method(find, 2));
+        self.emit(Op::Store(items));
+        self.emit(Op::List(0));
+        self.emit(Op::Store(out));
+        let (counter, bound, item) = (self.slot()?, self.slot()?, self.slot()?);
+        self.emit(Op::Load(items));
+        let length = self.key("length");
+        self.emit(Op::Field(length, false));
+        self.emit(Op::Store(bound));
+        // The first item is where the next round starts.
+        self.emit(Op::Int(1));
+        self.emit(Op::Store(counter));
+        let begin = self.body.ops.len();
+        let end = self.emit(Op::RangeEnd(counter, bound, 0));
+        self.emit(Op::Load(items));
+        self.emit(Op::Load(counter));
+        self.emit(Op::Index);
+        self.emit(Op::Store(item));
+        self.emit(Op::Load(out));
+        let kind = self.callback(&callback, item, element)?;
+        self.cast(&kind, "string", None)?;
+        let push = self.key("push");
+        self.emit(Op::Method(push, 1));
+        self.emit(Op::Store(out));
+        let advance = self.emit(Op::Advance(counter, bound, 0));
+        self.emit(Op::Jump(begin));
+        self.patch(end);
+        self.patch(advance);
+        self.emit(Op::Load(text));
+        self.emit(Op::Load(items));
+        self.emit(Op::Load(out));
+        self.emit(Op::Load(done));
+        self.emit(Op::Load(state));
+        let join = self.key("#replaced");
+        self.emit(Op::Method(join, 4));
+        self.emit(Op::Store(done));
+        self.emit(Op::Load(items));
+        self.emit(Op::Int(0));
+        self.emit(Op::Index);
+        self.emit(Op::Store(state));
+        self.emit(Op::Load(state));
+        self.emit(Op::Int(0));
+        let less = self.key("<");
+        self.emit(Op::Binary(less));
+        self.emit(Op::BranchFalse(round));
+        self.emit(Op::Load(done));
+        self.clear_from(start);
+        self.live = start;
+        Ok(None)
+    }
+
     // Push the callback's result for the item in the given slot.
     fn callback(&mut self, callback: &Callback, item: usize, element: &str) -> Result<String> {
         match callback {

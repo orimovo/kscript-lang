@@ -123,6 +123,10 @@ impl Analysis<'_> {
                 "comment"
             } else if t.starts_with(['\'', '"', '`', '@']) {
                 "string"
+            } else if crate::syntax::pattern_parts(t).is_some() {
+                // A client that knows no patterns shows text.
+                let known = names.iter().any(|name| name == "regexp");
+                if known { "regexp" } else { "string" }
             } else if t.starts_with(|c: char| c.is_ascii_digit()) {
                 "number"
             } else if matches!(

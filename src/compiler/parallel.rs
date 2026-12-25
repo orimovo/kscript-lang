@@ -135,6 +135,13 @@ impl Context<'_> {
             let _ = write!(spelled, "{name}: {kind}");
         }
         spelled.push_str(" }");
+        let id = self.push_record(fields.clone(), spelled);
+        self.record_ids.insert(fields, id);
+        id
+    }
+
+    /// A record type that no declaration names.
+    pub(super) fn push_record(&mut self, fields: BTreeMap<String, String>, name: String) -> usize {
         // IDs name declarations and rules alike, so pad as signatures do.
         while self.declarations.len() < self.program.rules.len() {
             self.declarations.push(&SIGNATURE);
@@ -152,12 +159,11 @@ impl Context<'_> {
             text: vec![],
             variants: vec![],
             checks: vec![],
-            fields: fields.clone(),
+            fields,
             optional: Default::default(),
-            name: spelled,
+            name,
             hidden: false,
         });
-        self.record_ids.insert(fields, id);
         id
     }
 

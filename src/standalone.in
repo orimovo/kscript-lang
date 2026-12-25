@@ -33,6 +33,7 @@ impl State {
     const DEADLINE_INTERVAL: usize = 1024;
 
     fn new(locals: Vec<Val>) -> Self {
+        regex::spent();
         State {
             methods: runtime::MethodScope::default(),
             thrown: None,

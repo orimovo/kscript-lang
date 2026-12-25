@@ -5,14 +5,26 @@ use crate::json::json;
 use serde_json::Value;
 use std::{fs, io::Read, sync::OnceLock};
 
-/// `codes.tsv`, packed by build.rs and unpacked once an error needs it.
-fn registry() -> &'static str {
+/// `codes.tsv` and `regex.tsv`, packed by build.rs and unpacked once an error
+/// needs them.
+fn packed() -> (&'static str, &'static str) {
     static TEXT: OnceLock<String> = OnceLock::new();
-    TEXT.get_or_init(|| {
+    let text = TEXT.get_or_init(|| {
         let packed = include_bytes!(concat!(env!("OUT_DIR"), "/codes.pack"));
         let text = crate::pack_codec::decode(packed).expect("compiler-owned code registry");
         String::from_utf8(text).expect("compiler-owned code registry")
-    })
+    });
+    text.split_once('\0').unwrap_or_default()
+}
+
+fn registry() -> &'static str {
+    packed().0
+}
+
+/// The words for a fault of a pattern, by its number.
+pub fn pattern_fault(say: usize) -> &'static str {
+    let line = packed().1.lines().nth(say).unwrap_or_default();
+    line.split_once('\t').unwrap_or_default().1
 }
 
 pub struct Entry {
@@ -261,4 +273,66 @@ pub fn explain(code: &str) -> Result<Value, Value> {
 #[test]
 fn the_packed_registry_is_the_file() {
     assert_eq!(registry(), include_str!("codes.tsv"));
+    assert_eq!(packed().1, include_str!("regex.tsv"));
+}
+
+/// The words for a fault are found by its number.
+#[test]
+fn each_fault_has_its_line_of_words() {
+    let long = "a".repeat(1025);
+    let groups = "()".repeat(33);
+    let deep = "(".repeat(17);
+    let samples = [
+        ("(?=a)", ""),
+        ("(?!a)", ""),
+        ("(?>a)", ""),
+        ("(a)\\1", ""),
+        ("\\", ""),
+        ("(?<=a)", ""),
+        ("{", ""),
+        ("a{", ""),
+        ("[]", ""),
+        ("[a", ""),
+        ("(a", ""),
+        ("\\u00", ""),
+        ("\\x41", ""),
+        ("a{3,2}", ""),
+        ("a{,2}", ""),
+        (&deep, ""),
+        ("", ""),
+        ("a\\z", ""),
+        ("\\q", ""),
+        ("a", "y"),
+        ("a", "ii"),
+        ("(?i)a", ""),
+        ("a", "g"),
+        (&groups, ""),
+        ("[\\b]", ""),
+        (&long, ""),
+        ("(?<1>a)", ""),
+        ("(?<a>)(?<a>)", ""),
+        ("(?P<a>)", ""),
+        ("(?:a{1000}){2}", ""),
+        ("[[:alpha:]]", ""),
+        ("a*+", ""),
+        ("\\p{X}", ""),
+        ("[a-\\d]", ""),
+        ("[z-a]", ""),
+        ("^*", ""),
+        ("a**", ""),
+        ("\\Aa", ""),
+        ("a{1001}", ""),
+        ("a)", ""),
+        ("*", ""),
+    ];
+    let lines: Vec<_> = include_str!("regex.tsv").lines().collect();
+    assert_eq!(lines.len(), samples.len());
+    for ((pattern, flags), line) in samples.iter().zip(lines) {
+        let say = crate::regex::Regex::new(pattern, flags).unwrap_err().say;
+        assert_eq!(format!("{say:?}"), line.split('\t').next().unwrap());
+        assert_eq!(
+            pattern_fault(say as usize),
+            line.split_once('\t').unwrap().1
+        );
+    }
 }

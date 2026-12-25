@@ -84,6 +84,7 @@ mod process;
 mod program_command;
 mod prune;
 mod refinement;
+mod regex;
 mod runtime;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod schedule;
@@ -203,6 +204,13 @@ fn web_entry(modules: &[modules::Module]) -> bool {
             .imports
             .values()
             .any(|&id| modules.get(id).is_some_and(modules::Module::may_listen))
+}
+
+/// Long work inside one operation asks this, in every backend.
+fn check_deadline() -> std::result::Result<(), &'static str> {
+    #[cfg(feature = "host")]
+    system::check_deadline()?;
+    Ok(())
 }
 
 /// Whether the program waits for an incoming connection.

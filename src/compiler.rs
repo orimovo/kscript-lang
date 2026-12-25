@@ -47,6 +47,7 @@ pub(crate) use literals::near_miss;
 mod markup;
 mod nullability;
 mod parallel;
+mod patterns;
 mod queries;
 mod records;
 mod relations;
@@ -306,7 +307,7 @@ fn literal(e: &Expr, blocks: &Blocks<'_>) -> Option<std::result::Result<Val, Str
             Ok(Val::Str(body.as_str().into()))
         }
         E::Money(s) | E::Duration(s) | E::Handle(s) => Val::literal(s),
-        _ => return None,
+        _ => Val::literal(patterns::pattern_text(e)?),
     })
 }
 
@@ -471,6 +472,8 @@ struct Context<'a> {
     deferred: Vec<DeferredBody>,
     closures: Vec<closures::Compiled>,
     parallel: Vec<parallel::Entry>,
+    /// Each set of groups that a pattern of the program has.
+    shapes: Vec<patterns::Shape>,
     /// The rule of each `parallel` result, by field names and kinds.
     record_ids: HashMap<BTreeMap<String, String>, usize>,
     strings: HashMap<std::rc::Rc<str>, usize>,
@@ -664,12 +667,18 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
     if decl.fold != 0 && base != "string" {
         return Err(err("KS_REFINEMENT", at, "Mapping flags need a string base"));
     }
-    let pattern = match &decl.pattern {
-        Some((text, start, end)) if base == "string" => Some(Box::new(
-            crate::refinement::Pat::new(text)
-                .map_err(|_| err("KS_REFINEMENT", (*start, *end), "Invalid pattern"))?,
-        )),
-        Some((_, start, end)) => {
+    let pattern = match decl.pattern.as_deref() {
+        Some((text, flags, start, end)) if base == "string" => {
+            // A quoted pattern with an escape has no place in the source for
+            // each of its characters.
+            let plain = end - start == text.len() + 2 + flags.len();
+            let made = crate::regex::Regex::new(text, flags);
+            let at = (*start, *end);
+            Some(std::sync::Arc::new(made.map_err(|fault| {
+                patterns::wrong(text, flags, &fault, at, plain)
+            })?))
+        }
+        Some((.., start, end)) => {
             return Err(err(
                 "KS_REFINEMENT",
                 (*start, *end),
@@ -877,6 +886,7 @@ impl<'a> Context<'a> {
             deferred: vec![],
             closures: vec![],
             parallel: vec![],
+            shapes: vec![],
             record_ids: HashMap::new(),
             wrapped: HashMap::new(),
             next: HashMap::new(),
@@ -1045,7 +1055,13 @@ impl<'a> Context<'a> {
             E::Property(_, member, false, _) if self.enum_member(owner, e)?.is_some() => {
                 Some(Val::Str(member.as_str().into()))
             }
-            _ => None,
+            _ => match patterns::pattern_text(e) {
+                Some(text) => Some(Val::literal(text).map_err(|_| {
+                    let fault = patterns::compiled(text, e.start).err();
+                    fault.unwrap_or_else(|| err("KS_REGEX", at, "Invalid pattern"))
+                })?),
+                None => None,
+            },
         }
         .ok_or_else(|| {
             err(
@@ -3100,8 +3116,12 @@ impl Compiler<'_, '_> {
             }
         }
         if let Some(v) = value.and_then(|e| literal(e, self.blocks())) {
-            v.and_then(|v| v.coerce(expected))
-                .map_err(|code| err(&code, where_, "Value does not satisfy the declared type"))?;
+            v.and_then(|v| v.coerce(expected)).map_err(|code| {
+                let fault = value.filter(|_| code == "KS_REGEX");
+                fault.and_then(patterns::text_fault).unwrap_or_else(|| {
+                    err(&code, where_, "Value does not satisfy the declared type")
+                })
+            })?;
         } else if !(actual == "any"
             || actual.contains('|')
             || base.contains('|')
@@ -3460,6 +3480,11 @@ impl Compiler<'_, '_> {
                         }
                         (None, _) => self.expr(value)?,
                     };
+                    // Another pattern can follow in a `var`.
+                    let kind = match mode.as_str() {
+                        "var" => self.cx.any_pattern(kind),
+                        _ => kind,
+                    };
                     let model = self.declared_model(name, value).or(self.model.take());
                     let slot = self.declare(name, kind, mode == "var")?;
                     if let Some(b) = self.scopes.last_mut().unwrap().get_mut(name.as_str()) {
@@ -3606,6 +3631,9 @@ impl Compiler<'_, '_> {
             if op != "in" {
                 present(left, self.at)?;
             }
+        }
+        if matches!(op, "<" | ">" | "<=" | ">=") && (left == "regex" || right == "regex") {
+            return Err(err("KS_COMPARE", self.at, "A pattern has no order"));
         }
         let instruction = match (left, op, right) {
             ("int", "+", "int") => Op::AddInt,
@@ -4236,6 +4264,14 @@ impl Compiler<'_, '_> {
         Some(entry)
     }
     fn emit_constant(&mut self, index: usize) -> String {
+        if let Val::Native(crate::domain::Domain::Regex(re)) = &self.cx.constant_values[index].value
+        {
+            // Never another pattern, so its groups are known.
+            let re = re.clone();
+            let text = self.key(&re.text());
+            self.emit(Op::Literal(text));
+            return format!("#{}", self.cx.pattern_rule(&re));
+        }
         // Intern large strings only on first use. Unreferenced constants
         // do not contribute any strings or instructions to the program.
         let op = if let Some(op) = self.cx.constant_values[index].op {
@@ -4331,12 +4367,16 @@ impl Compiler<'_, '_> {
         if let Some(entry) = self.inline_constant(e) {
             return Ok(self.emit_constant(entry));
         }
-        if let E::Route(..) = e.kind {
-            return Err(err(
-                "KS_SYNTAX",
-                span(e),
-                "A /path literal is only the path of a route",
-            ));
+        if let Some(text) = patterns::pattern_text(e) {
+            return self.pattern(text);
+        }
+        if let E::Route(path, _) = &e.kind {
+            // `(t, /,/)` reads as the route `/` and more.
+            let message = match path.as_str() {
+                "/" => "Write \\, for the comma in this pattern, or name the pattern with let",
+                _ => "A /path literal is only the path of a route",
+            };
+            return Err(err("KS_SYNTAX", span(e), message));
         }
         if let E::Fence {
             label, start, body, ..
@@ -4513,6 +4553,13 @@ impl Compiler<'_, '_> {
                     if last_open && i + 1 == cases.len() {
                         self.expr(expr)?;
                         continue;
+                    }
+                    if patterns::pattern_text(pattern).is_some() {
+                        return Err(err(
+                            "KS_TYPE",
+                            span(pattern),
+                            "An arm compares values. Use if with ->matches() for a pattern",
+                        ));
                     }
                     self.emit(Op::Load(slot));
                     self.expr_for(pattern, &subject)?;
@@ -4699,6 +4746,10 @@ impl Compiler<'_, '_> {
                 self.patch(no);
                 let r = self.assume(otherwise, |c| c.expr(b))?;
                 self.patch(end);
+                if l == r {
+                    return Ok(l);
+                }
+                let (l, r) = (self.cx.any_pattern(l), self.cx.any_pattern(r));
                 return Ok(if l == r { l } else { "any".into() });
             }
             E::Index(v, key) => {
@@ -4795,6 +4846,9 @@ impl Compiler<'_, '_> {
                 {
                     let rule = &self.cx.program.rules[id];
                     let mut kind = rule.fields.get(name).cloned().ok_or_else(|| {
+                        if let Some(text) = self.cx.no_group(id, name) {
+                            return err("KS_FIELD", (*at, at + name.len()), &text);
+                        }
                         let own = |field: &&String| rule.private(field) != Some(true);
                         let fields = rule.fields.keys().filter(own);
                         literals::unknown_field((*at, at + name.len()), name, fields)
@@ -5033,7 +5087,15 @@ impl Compiler<'_, '_> {
                 if foreign.is_none() {
                     self.unimported_method(&t, &base, name)?;
                 }
-                let arity = self.builtin_args(&base, name, args)?;
+                let given = self.builtin_args(&base, name, args)?;
+                let arity = given.count;
+                if let Some(kind) = given.kind {
+                    if !given.done {
+                        let k = self.key(name);
+                        self.emit(Op::Method(k, arity));
+                    }
+                    return Ok(kind);
+                }
                 let kind = if receiver(&base) == "any" {
                     "any"
                 } else {

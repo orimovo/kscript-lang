@@ -8,7 +8,7 @@ use std::rc::Rc;
 pub const TYPES: &[&str] = &[
     "int", "float", "bool", "null", "string", "list", "map", "money", "duration", "handle",
     "email", "uuid", "filePath", "ip", "cidr", "mac", "port", "hex", "slug", "semver", "function",
-    "bytes",
+    "bytes", "regex",
 ];
 
 pub const FIELDS: &[(&str, &str, &str)] = &[
@@ -29,6 +29,8 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
     ("semver", "minor", "int"),
     ("semver", "patch", "int"),
     ("semver", "prerelease", "string"),
+    ("regex", "pattern", "string"),
+    ("regex", "flags", "string"),
     ("money", "currency", "string"),
     ("money", "amount", "float"),
     ("duration", "ms", "int"),
@@ -64,6 +66,12 @@ pub const METHODS: &[(&str, &str, usize, &str)] = &[
     ("string", "split", 1, "string[]"),
     ("string", "replace", 2, "string"),
     ("string", "countOf", 1, "int"),
+    ("string", "matches", 1, "bool"),
+    ("string", "find", 1, "map?"),
+    ("string", "findAll", 1, "list"),
+    ("string", "toRegex", 0, "regex"),
+    ("string", "toRegex", 1, "regex"),
+    ("string", "escapeRegex", 0, "string"),
     ("string", "isEmpty", 0, "bool"),
     ("string", "isBlank", 0, "bool"),
     ("string", "isNumeric", 0, "bool"),
@@ -819,6 +827,10 @@ impl Val {
             "false" => Ok(Bool(false)),
             "null" => Ok(Null),
             _ if text.starts_with('@') => Str(text.into()).coerce("handle"),
+            _ if text.starts_with('/') => {
+                let made = crate::regex::literal(text).ok_or("KS_REGEX")?;
+                Ok(Native(Domain::Regex(made)))
+            }
             _ if text
                 .get(..3)
                 .is_some_and(|c| c.bytes().all(|b| b.is_ascii_uppercase())) =>
@@ -1196,6 +1208,12 @@ impl Val {
 
     fn equals(&self, r: &Self) -> bool {
         match (self, r) {
+            // A pattern is the same or not, and has no order.
+            (Native(Domain::Regex(a)), v) | (v, Native(Domain::Regex(a))) => match v {
+                Native(Domain::Regex(b)) => a == b,
+                Str(s) => a.text() == s.as_str(),
+                _ => false,
+            },
             (Native(_), _) | (_, Native(_)) => self.compare(r) == Some(Ordering::Equal),
             (Str(_), Email(_) | Handle(_) | Uuid(_) | Money(..) | Path(_) | Duration(_)) => {
                 self.clone().coerce(r.ty()).as_ref() == Ok(r)
@@ -1503,6 +1521,7 @@ impl Val {
                     order.into_iter().map(|i| xs[i].clone()).collect(),
                 )))
             }
+            (Str(s), "#round" | "#replaced", _) => crate::regex::method(&s, name, args),
             (_, "#items" | "#pairs", []) => Err("KS_TYPE".into()),
             _ => Err("KS_METHOD".into()),
         }
@@ -2224,6 +2243,8 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
             append(&mut out, suffix)?;
             Ok(Str(out.into()))
         }
+        ("toRegex" | "escapeRegex" | "matches" | "find" | "findAll", _)
+        | ("split" | "replace", [Native(_), ..]) => crate::regex::method(&s, name, args),
         _ => Err("KS_ARGUMENT".into()),
     }
 }

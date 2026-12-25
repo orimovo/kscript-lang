@@ -420,6 +420,7 @@ fn needs<const WANTS: u8>(p: &Param, rules: &[Rule]) -> String {
         "email" => "an email address",
         "filePath" => "a file path",
         "semver" => "a version, such as 1.4.0",
+        "regex" => "a pattern, such as /[a-z]+/",
         other => return format!("a valid {other}"),
     }
     .to_owned();
