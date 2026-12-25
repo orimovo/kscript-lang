@@ -77,7 +77,7 @@ By somebody else, at `b02a01bd` against `b557b645`. No code of the command chang
 | Production command: every fourth of them, 51,636 calls | Same |
 | 67 libraries of kscript-libraries: `check`, `describe`, `test`, `lock` and others, with the files they leave | Same |
 | 24 native programs on this Mac | Same output. None is larger |
-| 74 odd projects and locks: names rising, falling, mixed and equal, 350,000 of them, cut, empty and deep text, 900 packages | Same output and files. At most 19% more instructions |
+| 74 odd projects and locks: names rising, falling, mixed and equal, 350,000 of them, cut, empty and deep text, 900 packages | Same output and files. Within 2% of the instructions, except `lib get`, which varies by up to 20% in both directions |
 | 54 odd programs: the same orders, 20,000 calls or links, 9,000 mistakes | Same output. At most 21% more instructions, for files that hold only method calls |
 | Merged with `feat/live-state`, `feat/script-files`, `feat/starters`, each alone | `cargo check` passes |
 
@@ -88,7 +88,7 @@ By somebody else, at `b02a01bd` against `b557b645`. No code of the command chang
 
 These say that nothing got slower, not that the change made it faster.
 
-Fifteen parts were taken out one at a time. Eight failed a test at once. Four did not, and have one now:
+Fifteen parts were taken out one at a time. Seven failed a test at once. Four did not, and have one now:
 
 | Taken out | New test |
 | --- | --- |
