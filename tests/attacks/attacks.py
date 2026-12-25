@@ -238,7 +238,7 @@ def malformed_framing_is_refused(site):
         (head + b"Content-Length: 2 2\r\n\r\n{}", 400),
         (head + b"Content-Length: \r\n\r\n{}", 400),
         (head + b"Content-Length: 99999999999999999999\r\n\r\n{}", 413),
-        (head + b"Expect: 100-continue\r\nContent-Length: 2\r\n\r\n", 417),
+        (head + b"Expect: 100-continues\r\nContent-Length: 2\r\n\r\n", 417),
         (b"GET / HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\n\r\n{}", 400),
         (b"GET / HTTP/1.1\r\nHost: a\r\nX: a\nTransfer-Encoding: chunked\r\n\r\n", 400),
         (b"GET / HTTP/1.1\r\nHost: a\r\nX: a\rY: b\r\n\r\n", 400),

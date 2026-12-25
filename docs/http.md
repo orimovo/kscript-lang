@@ -83,6 +83,20 @@ The verbs are `get`, `head`, `post`, `put`, `patch`, `delete`, `options`, `any` 
 
 A final `:name*` segment takes the rest of the path. You can also type a path: `get(/notes/:id<int>, show)`. See [typed route literals](language.md#typed-route-literals).
 
+In a query, `?draft` is the same as `?draft=`: the value is empty.
+
+### The address of a request
+
+| Write | For `GET /books/7?page=2` |
+| --- | --- |
+| `request.path` | `/books/7` |
+| `request->target()` | `/books/7?page=2` |
+| `request->url()` | `https://shop.example/books/7?page=2`. The client wrote the host, so trust it no more than the request |
+| `request.route` | `/books/:id` |
+| `routes.current(request)` | The name of that route, such as `book`, or null |
+
+These, `routes.back`, the signed links and the cookies for one visit below need the libraries after `catalog/755.1`.
+
 ### JSON with other names
 
 A webhook has its own names, often in nested objects. Say once where each field comes from, and the handler keeps a struct of your own.
@@ -272,6 +286,38 @@ An answer in memory has up to 896 KiB with `maxBytes: 917504`. Use `download` fo
 
 For a redirect to another site, use `routes.external("https://...")`. List that origin under `http.redirectOrigins` in `kscript.json`.
 
+`routes.back(request, start)` redirects to the page that the person came from, when it is a page of this site. Otherwise it goes to the route `start`, so a `Referer` of another site sends nobody there.
+
+## Links that cannot be changed
+
+A signed link opens without a sign-in, such as a download in a mail. A change to any character makes it invalid. It needs [kscript/crypto](https://kscript.orimovo.co.uk/docs/lib/crypto/).
+
+```kscript next
+import "kscript/crypto" as crypto
+import "kscript/http" as http
+import "kscript/routes" as routes
+import "kscript/settings" as settings
+
+settings App { linkKey: hidden string }
+
+fn key(): string => App.linkKey->reveal()
+fn signed(request: http.Request): bool => crypto.validLink(request->target(), key())
+fn invoice(id: int): string => "invoice {id}"
+fn mine(): string => crypto.signLink(routes.url(invoicePage, id: 7), key(), expires: 1d)
+
+routes {
+    get("/invoices/:id", invoice)->use(signed)->name(invoicePage)
+    get("/link", mine)
+}
+```
+
+| Rule | |
+| --- | --- |
+| The key | At least 32 characters, such as the text of `crypto.randomToken()`. A new key ends every link |
+| `expires:` | Left out, the link works for as long as the key does |
+| What is signed | The path and the query, not the host or the method. Put `use:` on a `get` route |
+| ⚠️ Whoever has the link | Can open it, so do not log it |
+
 ## Errors
 
 Throw anywhere in a handler or a guard. The type of the error decides the status.
@@ -402,6 +448,31 @@ routes {
 ```
 
 It needs `"service": true` for the package and `--service` with [kscript-services](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md). For a cookie of your own, call `http.addCookie({name: "theme", value: "dark", maxAge: 86400})` anywhere before the answer, and read it with `http.cookie(request, "theme")`.
+
+| Cookie | |
+| --- | --- |
+| Without `maxAge:` | The browser forgets it when it closes |
+| `maxAge: 0` | The browser deletes it |
+| Any text as the value | Spaces, `;` and letters such as `é` are sent as `%XX`, and `http.cookie` gives the text back |
+
+## Answers that a browser keeps
+
+Let a browser keep an answer, and it asks next time whether it has changed. An answer that has not is sent as `304` without its body.
+
+```kscript
+import "kscript/routes" as routes
+import "kscript/web" as web
+
+fn prices(): web.Response => routes.text("tea 2")->withHeader("Cache-Control", "private, no-cache")
+
+routes { get("/prices", prices) }
+```
+
+```json
+{"http": {"cacheControl": ["private, no-cache"]}}
+```
+
+It holds for a `GET` or `HEAD` that answers 200 with any `Cache-Control` but `no-store`, which is what every answer has unless you say otherwise. The handler still runs.
 
 ## Guards and groups
 
@@ -585,6 +656,9 @@ For full control, call `http.receive()` and `http.respond(request, status, body)
 | Grant | `"listen": true` on `kscript/routes` in `kscript.json`, then `kscript lock` |
 | Listener | Loopback by default. `--listen-public` exposes plain HTTP, so use a TLS proxy |
 | Request | 896 KB of body. A form for a struct is at most 8,192 characters, not counting its files |
+| A larger form | `"http": {"formLimit": "64KB"}` holds up to that in its texts, and up to 896 KB |
+| A client that asks first | `Expect: 100-continue`, as curl sends before a large body, is answered by the server |
+| A body without its length | `Transfer-Encoding` answers 400. A proxy such as nginx sends the length |
 | A smaller body | `"http": {"bodyLimit": "64KB"}` for the whole site, or `->bodyLimit(4096)` for one route. Larger is 413 |
 | Files in a form | At most what their types allow, up to 1 GiB, or `"uploadLimit": "20MB"`. Over 1 MiB needs `--write` |
 | More than 896 KB of JSON | Send it as a file of a form. One value of a program holds at most 1 MiB |

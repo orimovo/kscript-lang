@@ -1496,6 +1496,9 @@ impl Table {
             if !self.look_behind(head, &mut text) {
                 return false;
             }
+            if head.bytes.len() < head.body && waits_for_word(&text) {
+                send_continue(&head.stream);
+            }
         }
         head.head = Some(text);
         head.since = self.now;
@@ -2560,6 +2563,9 @@ impl Sockets {
                 incoming,
                 seen,
             } = upload;
+            if incoming.begun.is_empty() && waits_for_word(&head) {
+                send_continue(&stream);
+            }
             let done = incoming.receive(&stream);
             let _ = stream.set_nonblocking(true);
             let mut table = sockets.lock();
@@ -3044,6 +3050,22 @@ impl Sockets {
     }
 }
 
+/// Whether the client holds its body back until it is asked for it, as curl
+/// does for a large one.
+fn waits_for_word(head: &str) -> bool {
+    head.lines().skip(1).any(|line| {
+        line.split_once(':').is_some_and(|(name, value)| {
+            name.eq_ignore_ascii_case("expect") && value.trim().eq_ignore_ascii_case("100-continue")
+        })
+    })
+}
+
+/// Asks for that body. The connection has sent nothing yet, so the line fits.
+/// A client that does not get it sends the body after a while anyway.
+fn send_continue(mut stream: &TcpStream) {
+    let _ = stream.write(b"HTTP/1.1 100 Continue\r\n\r\n");
+}
+
 // Runs while any host holds the sockets. It sleeps between ticks, longer while
 // nothing happens, and wakes at once when a worker sends, closes or sets a
 // timer. Rust's standard library has no readiness API, so reads are polled:
@@ -3058,10 +3080,13 @@ fn body(head: &str) -> (usize, bool) {
         let Some((name, value)) = line.split_once(':') else {
             continue;
         };
-        // With the last two the client may wait for the program's word first.
-        if ["transfer-encoding", "expect", "upgrade"]
+        // With these the body is framed or wanted in a way the program judges.
+        // `Expect: 100-continue` asks for a word first, which the host says.
+        if ["transfer-encoding", "upgrade"]
             .iter()
             .any(|other| name.eq_ignore_ascii_case(other))
+            || (name.eq_ignore_ascii_case("expect")
+                && !value.trim().eq_ignore_ascii_case("100-continue"))
         {
             return (0, false);
         }

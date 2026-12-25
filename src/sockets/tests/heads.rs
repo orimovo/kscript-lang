@@ -155,13 +155,31 @@ fn a_body_is_read_before_a_worker_is_taken() {
         "Content-Length: +6",
         "Content-Length: 99999999",
         "Transfer-Encoding: chunked",
-        "Expect: 100-continue\r\nContent-Length: 6",
+        "Expect: something\r\nContent-Length: 6",
     ] {
         let mut stream = connect(address);
         write!(stream, "POST / HTTP/1.1\r\n{head}\r\n\r\n").unwrap();
         let got = ready(&sockets, Duration::from_secs(2)).expect(head);
         assert_eq!(got.remainder, b"");
     }
+}
+
+#[test]
+fn a_client_that_holds_its_body_back_is_asked_for_it() {
+    let (sockets, address) = serve(16, 5);
+    let word = b"HTTP/1.1 100 Continue\r\n\r\n";
+    let mut polite = connect(address);
+    polite
+        .write_all(b"POST / HTTP/1.1\r\nExpect: 100-Continue\r\nContent-Length: 6\r\n\r\n")
+        .unwrap();
+    // The body is read before a worker is taken, as for any other request.
+    assert!(ready(&sockets, Duration::from_millis(200)).is_none());
+    let mut got = vec![0; word.len()];
+    polite.read_exact(&mut got).unwrap();
+    assert_eq!(got, word);
+    polite.write_all(b"abcdef").unwrap();
+    let got = ready(&sockets, Duration::from_secs(2)).unwrap();
+    assert_eq!(got.remainder, b"abcdef");
 }
 
 #[test]

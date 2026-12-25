@@ -5459,6 +5459,7 @@ impl Compiler<'_, '_> {
                 let (count, result) = match n.as_str() {
                     "hostFileInfo" if adapter => (1, "map?"),
                     "hostRoute" if adapter => (1, "bool"),
+                    "hostDigest" if adapter => (1, "string"),
                     "hostSendFile" if adapter => (3, "bool"),
                     "hostSendRange" | "hostSendPublic" if adapter => (6, "bool"),
                     "hostNear" if adapter => (0, "bool"),
@@ -5526,6 +5527,7 @@ impl Compiler<'_, '_> {
                             | "hostPeer"
                             | "hostTell"
                             | "hostRoute"
+                            | "hostDigest"
                             | "hostCookie"
                             | "hostCookies"
                     );

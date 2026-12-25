@@ -152,7 +152,9 @@ impl Grants {
             "hostSetting" | "hostSettings" | "hostSettingKept" | "hostSettingOverride" => {
                 self.has("settings")
             }
-            "hostByteLength" | "hostInRequest" | "hostTerminal" | "hostPrintError" => self.any(),
+            "hostByteLength" | "hostDigest" | "hostInRequest" | "hostTerminal" | "hostPrintError" => {
+                self.any()
+            }
             _ => !Self::rights(primitive).is_empty() && self.short(primitive).is_empty(),
         }
     }
