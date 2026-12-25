@@ -135,6 +135,11 @@ fn link_once() {
         return;
     }
     let option = |text: String| println!("cargo:rustc-link-arg-bins={text}");
+    // Addresses to correct at the start take a bit each and not 24 bytes. The
+    // musl of Rust 1.93 and later reads them. An older one crashes at the start.
+    if is("CARGO_CFG_TARGET_ENV", "musl") {
+        option("-zpack-relative-relocs".into());
+    }
     if env::var("RUSTC_LINKER").is_ok_and(|linker| linker.ends_with("rust-lld")) {
         return option("--icf=all".into());
     }
@@ -170,6 +175,7 @@ fn main() {
             "src/email.rs",
             "src/gc.rs",
             "src/refinement.rs",
+            "src/name.rs",
             "src/form.rs",
             "src/mapped.rs",
             "src/problems.rs",

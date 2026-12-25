@@ -6,7 +6,7 @@ use crate::{
     maps::{BTreeMap, HashMap},
     modules::{self, Module},
     syntax::{self, E, Expr, Refinement, S, Stmt},
-    values::FIELDS,
+    values::fields,
 };
 use serde_json::Value;
 use std::path::Path;
@@ -2720,7 +2720,7 @@ fn complete_in(
                 }
             }
             Some(Site::Kind(kind, _)) => {
-                for &(recv, n, _) in FIELDS {
+                for (recv, n, _) in fields() {
                     if recv == kind {
                         offer(n, "")
                     }

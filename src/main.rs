@@ -61,6 +61,8 @@ mod ir;
 #[cfg(feature = "host")]
 mod issues_starter;
 mod json;
+#[cfg(feature = "host")]
+mod lines;
 #[cfg(feature = "lsp")]
 mod lsp;
 #[cfg(feature = "host")]
@@ -138,6 +140,8 @@ static HEAP: &stats_alloc::StatsAlloc<std::alloc::System> = &stats_alloc::INSTRU
 type Constant = std::rc::Rc<str>;
 /// A text of a rule.
 type Name = String;
+type Names = std::collections::BTreeSet<Name>;
+type Fields = std::collections::BTreeMap<Name, Name>;
 /// The locals that a call fills or a function value keeps, one list for each.
 type Layouts = Vec<Vec<usize>>;
 
@@ -720,7 +724,7 @@ fn command(
                     return Err(failure("KS_NONDETERMINISTIC"));
                 }
             }
-            samples.sort_unstable();
+            maps::sort(&mut samples);
             // The program's own code is not what became of the benchmark.
             runtime::exit(None).map_err(|code| failure(&code))?;
             Ok(

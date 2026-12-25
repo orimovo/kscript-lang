@@ -5,7 +5,7 @@ use crate::{
     modules::Module,
     refinement::{Rule, rule_id},
     syntax::{Arg, E, Expr, Function, Refinement, S, Stmt, UNION},
-    values::{FIELDS, TYPES, Val, distinct},
+    values::{TYPES, Val, distinct, fields},
     vm::{Body, Fault, Op, Program},
 };
 use serde_json::Value;
@@ -1442,7 +1442,7 @@ impl<'a> Context<'a> {
             // them all, and none is covered.
             let set = |id: usize| {
                 let mut names: Vec<_> = self.declarations[id].private.iter().collect();
-                names.sort_unstable();
+                maps::sort(&mut names);
                 names.dedup();
                 names.iter().all(|(_, set)| *set) && names.len() == rule.text.len()
             };
@@ -4950,8 +4950,7 @@ impl Compiler<'_, '_> {
                 if matches!(base, "any" | "map") || base == "null" && *optional {
                     "any"
                 } else {
-                    let (_, _, kind) = FIELDS
-                        .iter()
+                    let (_, _, kind) = fields()
                         .find(|(recv, n, _)| *recv == base && n == name)
                         .ok_or_else(|| {
                             err("KS_FIELD", (*at, at + name.len()), "Unknown property")
@@ -5117,7 +5116,7 @@ impl Compiler<'_, '_> {
                     }
                     None => {}
                 }
-                let owned = foreign.is_some() && !crate::codec::METHODS.iter().any(|m| m.1 == name);
+                let owned = foreign.is_some() && !crate::domain::CODEC.iter().any(|m| m.1 == name);
                 if let Some(mark) = mark
                     && let Some(kind) = self.builtin_update(e, &t, owned, &mark)?
                 {
@@ -5131,7 +5130,7 @@ impl Compiler<'_, '_> {
                 // JSON and base64url never replace a type's own method: a
                 // `toJson` that leaves a field out must stay the one called.
                 if let Some((owner, method)) = foreign
-                    && (crate::codec::METHODS.iter().any(|m| m.1 == name)
+                    && (crate::domain::CODEC.iter().any(|m| m.1 == name)
                         || !crate::domain::methods()
                             .any(|(recv, n, ..)| accepts_receiver(recv, &base) && n == name))
                 {
@@ -5326,10 +5325,11 @@ impl Compiler<'_, '_> {
                     "hostService" | "hostServiceRead" => (1, "map"),
                     "hostServiceBytes" => (2, "map"),
                     "hostServiceSave" | "hostServiceReplace" => (3, "map"),
-                    "hostProcess" => (2, "map"),
+                    "hostProcess" => (3, "map"),
                     "hostWrite" => (2, "bool"),
                     "hostStat" => (1, "map?"),
                     "hostList" => (2, "map"),
+                    "hostReadLines" => (4, "map?"),
                     "hostCreateFolder" => (1, "bool"),
                     "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => {
                         (2, "bool")
@@ -5373,15 +5373,20 @@ impl Compiler<'_, '_> {
                     }
                     return Err(refusal);
                 }
-                // A process may also take its time limit, as a duration, and a
-                // reply its body, which can be bytes.
-                let more = match n.as_str() {
-                    "hostProcess" => Some("5s"),
-                    "hostSend" => Some(""),
-                    _ => None,
+                // A process may also take its time limit, as a duration, and
+                // how it runs. A reply may take its body, which can be bytes.
+                let optional = match n.as_str() {
+                    "hostProcess" => 2,
+                    "hostSend" => 1,
+                    _ => 0,
                 };
-                let more = more.filter(|_| args.len() == 1);
-                if args.len() != count && more.is_none() || args.iter().any(|a| a.label.is_some()) {
+                // How it runs can hand on variables that the application has,
+                // so only the reviewed adapter of the application says it.
+                let how = n == "hostProcess" && args.len() == 3 && grants.any();
+                if !(count - optional..=count).contains(&args.len())
+                    || how
+                    || args.iter().any(|a| a.label.is_some())
+                {
                     return Err(err("KS_ARGUMENT", span(target), "Invalid host operands"));
                 }
                 if n == "hostEnv" {
@@ -5415,13 +5420,13 @@ impl Compiler<'_, '_> {
                 for arg in args {
                     self.expr(&arg.value)?;
                 }
-                if let Some(more) = more {
-                    let default = self.key(more);
-                    self.emit(if n == "hostSend" {
-                        Op::String(default)
-                    } else {
-                        Op::Literal(default)
-                    });
+                for missing in args.len()..count {
+                    let default = match (n.as_str(), missing) {
+                        ("hostSend", _) => Op::String(self.key("")),
+                        (_, 1) => Op::Literal(self.key("5s")),
+                        _ => Op::Null,
+                    };
+                    self.emit(default);
                 }
                 let key = self.key(n);
                 self.emit(Op::Host(key));
