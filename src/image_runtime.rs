@@ -296,7 +296,10 @@ pub fn start(bytes: &'static [u8]) {
             runtime::refuse(3, format_args!("{code}"))
         }
         launch(&options, &program.rules, || {
-            system::run(|| program.run(), || || program.run(), |fault| &fault.code)
+            words::turns(&program.rules, || {
+                system::renew();
+                system::run(|| program.run(), || || program.run(), |fault| &fault.code)
+            })
         });
     }
 }

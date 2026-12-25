@@ -244,6 +244,43 @@ impl Ranges {
     }
 }
 
+fn fault(code: String, here: &Frame, frames: &[Frame]) -> Fault {
+    let (thrown, problems) = (runtime::uncaught(&code), runtime::problems(&code));
+    let mut fault = Fault {
+        code,
+        body: here.body,
+        pc: here.pc.saturating_sub(1),
+        callers: frames
+            .iter()
+            .map(|f| (f.body, f.pc.saturating_sub(1)))
+            .collect(),
+        message: None,
+        problems,
+    };
+    if let Some((message, places)) = thrown
+        && let [(body, pc), callers @ ..] = places.as_slice()
+    {
+        (fault.body, fault.pc) = (*body, *pc);
+        fault.callers = callers.iter().rev().copied().collect();
+        fault.message = Some(message);
+    }
+    fault
+}
+
+// The locals of a line of the shell that ended well.
+#[cfg(all(feature = "host", feature = "ide"))]
+thread_local! {
+    static LEFT: std::cell::RefCell<Option<Vec<Val>>> = const { std::cell::RefCell::new(None) };
+}
+#[cfg(all(feature = "host", feature = "ide"))]
+fn leave(locals: &mut Vec<Val>) {
+    LEFT.with_borrow_mut(|left| {
+        if let Some(left) = left {
+            *left = std::mem::take(locals);
+        }
+    });
+}
+
 /// Where the value just made goes, when the next instructions only check it
 /// and store it: a local and the number of keys under it. A failed check or
 /// store ends the program, even inside `try`, so nothing reads the local in
@@ -328,29 +365,52 @@ impl Program {
         }
         let result = result.and_then(runtime::exit).map_err(crate::memory::cause);
         // Also when it ends well: a caught exception does not outlive its run.
-        let ended = result.as_ref().err().map_or("", String::as_str);
-        let (thrown, problems) = (runtime::uncaught(ended), runtime::problems(ended));
-        result.map_err(|code| {
-            let mut fault = Fault {
-                code,
-                body: here.body,
-                pc: here.pc.saturating_sub(1),
-                callers: frames
-                    .iter()
-                    .map(|f| (f.body, f.pc.saturating_sub(1)))
-                    .collect(),
-                message: None,
-                problems,
-            };
-            if let Some((message, places)) = thrown
-                && let [(body, pc), callers @ ..] = places.as_slice()
-            {
-                (fault.body, fault.pc) = (*body, *pc);
-                fault.callers = callers.iter().rev().copied().collect();
-                fault.message = Some(message);
+        match result {
+            Ok(done) => {
+                runtime::uncaught("");
+                runtime::problems("");
+                Ok(done)
             }
-            fault
-        })
+            Err(code) => Err(fault(code, &here, &frames)),
+        }
+    }
+
+    /// Runs one line of the shell with the values of the lines before it. Gives
+    /// what its last expression left and the locals of the frame.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    pub(crate) fn run_line(
+        &self,
+        mut locals: Vec<Val>,
+        output: &mut Output,
+    ) -> Result<(Option<Val>, Vec<Val>), Fault> {
+        crate::slots::clear();
+        let _memory = crate::memory::enter(false);
+        locals.resize(self.bodies[0].slots, Val::Null);
+        LEFT.set(Some(vec![]));
+        let (mut here, mut frames) = (Frame::default(), Vec::new());
+        let result = self.execute_with(
+            &mut here,
+            locals,
+            output,
+            &mut frames,
+            Vec::with_capacity(32),
+            #[cfg(feature = "parallel-exec")]
+            &mut Default::default(),
+            #[cfg(feature = "debug")]
+            None,
+        );
+        let left = LEFT.take().unwrap_or_default();
+        let sent = output.send();
+        let result = result.and_then(|value| sent.map(|()| (value, left)));
+        let result = result.map_err(crate::memory::cause);
+        match result {
+            Ok(done) => {
+                runtime::uncaught("");
+                runtime::problems("");
+                Ok(done)
+            }
+            Err(code) => Err(fault(code, &here, &frames)),
+        }
     }
 
     /// Runs one entry of a block on a helper thread, for its reads. It stops
@@ -612,6 +672,8 @@ impl Program {
                     {
                         state.left = remaining;
                     }
+                    #[cfg(all(feature = "host", feature = "ide"))]
+                    leave(&mut locals);
                     return Ok(stack.pop());
                 }
                 #[cfg(feature = "parallel-exec")]

@@ -89,6 +89,7 @@ impl Compiler<'_, '_> {
     #[inline(never)]
     pub(super) fn unimported_method(&self, t: &str, base: &str, name: &str) -> Result<()> {
         let library = rule_id(t).map(|id| self.cx.owner_of(id));
+        let hook = |prefix| super::scoped::hook_name(prefix, name, self.at).ok();
         let Some(owner) = library.filter(|&owner| {
             owner != self.module
                 && !self.cx.modules[self.module]
@@ -96,10 +97,15 @@ impl Compiler<'_, '_> {
                     .values()
                     .any(|&i| i == owner)
                 && !crate::domain::methods().any(|m| accepts_receiver(m.0, base) && m.1 == name)
-                && self.cx.names[owner].get(name).is_some_and(|&id| {
-                    let f = self.cx.functions[id - 1].1;
-                    f.export && f.params.first().is_some_and(|p| p.name == "self")
-                })
+                // Also a method that a block of the library writes, as a job its `handle`.
+                && [Some(name.to_owned()), hook("required"), hook("optional")]
+                    .iter()
+                    .flatten()
+                    .filter_map(|name| self.cx.names[owner].get(name.as_str()))
+                    .any(|&id| {
+                        let f = self.cx.functions[id - 1].1;
+                        f.export && f.params.first().is_some_and(|p| p.name == "self")
+                    })
         }) else {
             return Ok(());
         };
