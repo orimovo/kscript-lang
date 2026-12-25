@@ -438,6 +438,27 @@ fn a_method_is_found_by_type_name_and_count_together() {
     }
 }
 
+/// A program reaches these through `any`, where the compiler checks nothing.
+#[test]
+fn a_method_of_no_table_is_refused_by_type_name_and_count() {
+    let text = || Str("a".into());
+    for (value, name, args) in [
+        (text(), "nothing", vec![]),
+        (text(), "toJson", vec![Null]),
+        (text(), "exp", vec![]),
+        (text(), "jsonAs", vec![Null]),
+        (Null, "parseJson", vec![]),
+        (Int(1), "exp", vec![]),
+        (Int(1), "min", vec![]),
+        (Int(1), "", vec![]),
+        (Bytes(vec![1].into()), "toJson", vec![]),
+    ] {
+        let found = value.method(name, &args);
+        assert!(found == Err("KS_METHOD".into()), "{name} {}", args.len());
+    }
+    assert!(text().method("toJson", &[]).is_ok());
+}
+
 #[test]
 fn a_table_keeps_every_text_and_number() {
     // Longer than one letter each, empty, equal and at the limit of a length.
@@ -500,5 +521,24 @@ fn lists_of_new_values_hold_every_item() {
         // One more part than there are places to split at.
         let split = list(vec![Null; size]).method("split", &[Null]);
         assert!(split == Ok(list(vec![list(vec![]); size + 1])));
+    }
+}
+
+/// Each of these would give one item more than a list holds.
+#[test]
+fn a_list_of_new_values_stops_at_the_limit() {
+    let over = MAX_ITEMS + 1;
+    let nulls = |size| List(Shared::new(vec![Null; size]));
+    let text = |size| Str("é".repeat(size).into());
+    for (size, whole) in [(MAX_ITEMS, true), (over, false)] {
+        let results = [
+            text(size).internal("#items", &[]),
+            text(size).method("chars", &[]),
+            nulls(size - 1).method("split", &[Null]),
+        ];
+        for (at, found) in results.into_iter().enumerate() {
+            let expected = if whole { None } else { Some(LIMIT.into()) };
+            assert!(found.err() == expected, "{at} {size}");
+        }
     }
 }

@@ -353,12 +353,13 @@ Use `ordered` for a new map from an iterator of pairs. Both keep the last value 
 | `{data:#}` in place of `to_string_pretty` in production | −2,112 | The command has the first writer anyway |
 | Together | −60,512 | 2,807,176 bytes |
 
-A native Linux program that calls a method is 24,960 bytes smaller through the tables. One that calls none stays the same.
+A native Linux program that calls a method is 21,152 to 23,040 bytes smaller (four programs). One that calls none stays the same.
 
 | Rule | Reason |
 | --- | --- |
 | Sort with `maps::sort` or `maps::arrange`, also one short list. In values and everything a built program carries, `values::arrange` | `sort`, `sort_by` and `sort_unstable` each bring about 5 KB for a new kind of item |
 | Carry a constant table of short texts with `table!`. Write its rows as before | 40 bytes for each text. The plain table takes no room when only `table!` reads it |
+| Do not search a `table!` in a loop that runs for each item | A row is cut out of the text when it is read. Checking a file of method calls takes up to 21% more instructions than with plain tables |
 
 One function for every `format!` saved 190 bytes, so it is not there: the bytes are the arguments of each place, not the work.
 
