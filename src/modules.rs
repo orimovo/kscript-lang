@@ -18,6 +18,8 @@ use std::{
 mod at_once;
 #[cfg(feature = "host")]
 mod blocks;
+#[cfg(feature = "lsp")]
+pub(crate) mod buffers;
 #[cfg(feature = "host")]
 mod grants;
 pub(crate) mod index;
@@ -25,6 +27,7 @@ pub(crate) mod index;
 mod jobs;
 mod locks;
 mod members;
+pub(crate) mod mistakes;
 mod named;
 #[cfg(all(feature = "host", feature = "ide"))]
 pub(crate) use at_once::{at_once, take_at_once};
@@ -41,6 +44,7 @@ pub(crate) use locks::{Demand, Mode, lock_auto, lock_program, verify, why};
 pub(crate) use locks::{Reached, lock_tests};
 use members::Loader;
 pub(crate) use members::{Member, word};
+use mistakes::Mistakes;
 #[cfg(feature = "lsp")]
 #[path = "modules/open.rs"]
 pub(crate) mod open;
@@ -311,7 +315,12 @@ impl Module {
 /// or the first use of a bundle's member. The library's own place stays as
 /// `related`.
 #[cold]
-pub(crate) fn explained(modules: &[Module], e: Value) -> Value {
+pub(crate) fn explained(modules: &[Module], mut e: Value) -> Value {
+    if let Some(also) = e.get_mut("also").and_then(Value::as_array_mut) {
+        for other in also {
+            *other = explained(modules, other.take());
+        }
+    }
     #[cfg(feature = "lsp")]
     let e = open::suggested(modules, e);
     #[cfg(feature = "host")]
@@ -782,13 +791,18 @@ pub(crate) fn memory_source(source: &str, test: bool) -> Result<Module> {
             stmt.end,
         ));
     }
-    Ok(Module {
-        path: if test {
-            "<buffer>.test.kscript"
-        } else {
-            "<embedded>"
-        }
-        .into(),
+    let path = if test {
+        "<buffer>.test.kscript"
+    } else {
+        "<embedded>"
+    };
+    Ok(isolated(path.into(), source, stmts))
+}
+
+/// A module that no project holds.
+fn isolated(path: PathBuf, source: &str, stmts: Vec<Stmt>) -> Module {
+    Module {
+        path,
         #[cfg(feature = "lsp")]
         parts: Vec::new(),
         #[cfg(feature = "lsp")]
@@ -818,7 +832,7 @@ pub(crate) fn memory_source(source: &str, test: bool) -> Result<Module> {
         #[cfg(feature = "host")]
         brought: vec![],
         stmts,
-    })
+    }
 }
 // The first statement of a contract file that is not a declaration. The
 // constructor a record generates is one: it returns its parameters, whose
@@ -1775,6 +1789,16 @@ impl Package {
     }
 }
 
+/// Whether the manifest names the assistant server, whatever this computer selects.
+#[cfg(feature = "host")]
+pub(crate) fn declares_mcp(root: &Path) -> Result<bool> {
+    let app = Package::load(root.to_owned(), None, PathBuf::new())?;
+    Ok(app
+        .dependencies
+        .get(MCP)
+        .is_some_and(|dep| dep.path.is_none()))
+}
+
 /// Verify the tool declaration without loading any source libraries.
 pub fn require_mcp(root: &Path) -> Result<()> {
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;
@@ -1916,6 +1940,10 @@ struct Graph<'a> {
     partial: Option<Vec<Stmt>>,
     /// Source text for an entry that is not a file (`kscript test` examples).
     text: Option<String>,
+    /// The mistakes so far, whose statements this read leaves out.
+    mistakes: Option<&'a mut Mistakes>,
+    #[cfg(feature = "lsp")]
+    reads: Option<&'a mut buffers::Reads>,
     modules: Vec<Module>,
     // A pending index marks the current DFS chain, distinguishing cycles
     // from a shared dependency that has already been parsed.
@@ -1951,6 +1979,9 @@ impl<'a> Graph<'a> {
             dev,
             partial,
             text: None,
+            mistakes: None,
+            #[cfg(feature = "lsp")]
+            reads: None,
             modules: Vec::new(),
             seen: BTreeMap::new(),
             packages,
@@ -2088,7 +2119,38 @@ impl<'a> Graph<'a> {
         Ok(loaded)
     }
 
+    fn parse(&mut self, path: &Path, source: &str, test: bool) -> Result<Vec<Stmt>> {
+        let parsed = syntax::parse_source(source, test);
+        let Some(mistakes) = &mut self.mistakes else {
+            return parsed.map_err(|e| at(e, path, None));
+        };
+        let mut stmts = parsed.map_err(|_| mistakes.broken(path, source, test))?;
+        mistakes.apply(path, source, &mut stmts);
+        Ok(stmts)
+    }
+
+    fn read(&mut self, path: &Path) -> Result<String> {
+        #[cfg(feature = "lsp")]
+        if let Some(reads) = &mut self.reads {
+            return reads.read(path, &mut self.budget);
+        }
+        read(path, &mut self.budget)
+    }
+
     fn visit(&mut self, package: &Package, path: PathBuf, depth: usize) -> Result<usize> {
+        #[cfg(feature = "lsp")]
+        if let Some(reads) = &mut self.reads {
+            reads.enter(&path);
+            let done = self.visit_file(package, path, depth);
+            if let Some(reads) = &mut self.reads {
+                reads.leave();
+            }
+            return done;
+        }
+        self.visit_file(package, path, depth)
+    }
+
+    fn visit_file(&mut self, package: &Package, path: PathBuf, depth: usize) -> Result<usize> {
         #[cfg(feature = "host")]
         let part = std::mem::take(&mut self.part);
         #[cfg(feature = "host")]
@@ -2105,12 +2167,12 @@ impl<'a> Graph<'a> {
         }
         let source = match self.text.take() {
             Some(text) => text,
-            None => read(&path, &mut self.budget)?,
+            None => self.read(&path)?,
         };
         let mut parts = Vec::new();
         if path == package.entry {
             for file in &package.parts {
-                parts.push(read(file, &mut self.budget).map_err(|e| at(e, file, None))?);
+                parts.push(self.read(file).map_err(|e| at(e, file, None))?);
             }
         }
         if path == package.entry
@@ -2129,15 +2191,14 @@ impl<'a> Graph<'a> {
         let mut stmts = if let Some(stmts) = self.partial.take() {
             stmts
         } else {
-            syntax::parse_source(&source, is_test_source(&path)).map_err(|e| at(e, &path, None))?
+            self.parse(&path, &source, is_test_source(&path))?
         };
         let mut manifest = package.manifest.clone();
         let mut part_starts = Vec::new();
         if !parts.is_empty() {
             let mut hashes = BTreeMap::new();
             for (file, text) in package.parts.iter().zip(&parts) {
-                let declarations =
-                    syntax::parse_source(text, false).map_err(|e| at(e, file, None))?;
+                let declarations = self.parse(file, text, false)?;
                 if let Some(stmt) = code_in(&declarations) {
                     let code = match stmt.kind {
                         S::Reexport { .. } => "KS_REEXPORT",
@@ -2475,6 +2536,7 @@ impl<'a> Graph<'a> {
                 Some((old.start, old.start + "app".len())),
             );
             e["fix"] = json!("bootstrap");
+            e["certain"] = json!(true);
             return Err(e);
         }
         let Some(pos) = stmts.iter().position(is_app) else {
@@ -2661,8 +2723,19 @@ fn application(path: &Path) -> Result<(Rc<Package>, Option<PathBuf>)> {
 }
 
 pub fn load_with(path: &Path, partial: Option<Vec<Stmt>>, dev: bool) -> Result<Vec<Module>> {
+    load_without(path, partial, dev, None)
+}
+
+/// `load`, without what the mistakes so far spoil.
+pub(crate) fn load_without(
+    path: &Path,
+    partial: Option<Vec<Stmt>>,
+    dev: bool,
+    mistakes: Option<&mut Mistakes>,
+) -> Result<Vec<Module>> {
     let (app, library) = application(path)?;
     let mut graph = Graph::new(&app, app.selection(false)?, dev, partial);
+    graph.mistakes = mistakes;
     graph.within(library);
     graph.visit(&app, app.entry.clone(), 0)?;
     #[cfg(feature = "host")]
@@ -2690,7 +2763,7 @@ fn spelled(typed: PathBuf) -> PathBuf {
 }
 
 /// The file that an example is taken for: a test beside its source.
-#[cfg(feature = "testing")]
+#[cfg(any(feature = "testing", feature = "mcp"))]
 pub(crate) const EXAMPLE: &str = ".example.test.kscript";
 
 /// Loads source that has no file as the entry of an application.
@@ -2708,17 +2781,24 @@ fn probe(app: &Rc<Package>, omit: Labels, source: String) -> Result<Vec<Module>>
 /// is written to disk.
 #[cfg(feature = "testing")]
 pub(crate) fn load_beside(sibling: &Path, source: &str) -> Result<Vec<Module>> {
-    let input = || error("KS_INPUT", "Cannot read source file");
-    if source.len() as u64 > MAX_BYTES {
-        return Err(error("KS_MODULE_LIMIT", "Module exceeds size limit"));
-    }
     let dir = sibling
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
+    load_text(dir, EXAMPLE, source)
+}
+
+/// Loads source as if it were the file `name` in `dir`. It is never written.
+#[cfg(any(feature = "testing", feature = "mcp"))]
+pub(crate) fn load_text(dir: &Path, name: &str, source: &str) -> Result<Vec<Module>> {
+    let input = || error("KS_INPUT", "Cannot read source file");
+    if source.len() as u64 > MAX_BYTES {
+        return Err(error("KS_MODULE_LIMIT", "Module exceeds size limit"));
+    }
     let dir = dir.canonicalize().map_err(|_| input())?;
-    let entry = dir.join(EXAMPLE);
-    let stmts = syntax::parse_source(source, true).map_err(|e| at(e, &entry, None))?;
+    let entry = dir.join(name);
+    let stmts =
+        syntax::parse_source(source, is_test_source(&entry)).map_err(|e| at(e, &entry, None))?;
     let (app, library) = program_package(dir, entry)?;
     let omit = app.selection(false)?;
     let app = Rc::new(app);
@@ -3851,6 +3931,7 @@ fn link_views(graph: &mut [Module]) -> Result<()> {
             }),
             #[cfg(all(feature = "host", feature = "ide"))]
             jobs: None,
+            mask: None,
         };
         for (at, stmt) in module.stmts.iter_mut().enumerate() {
             walk.stmt(stmt);

@@ -31,6 +31,8 @@ kscript lsp --env dev
 | Create a project | **KScript: New Project** |
 | Run the open file | **KScript: Run Script**, or Ctrl+F5 |
 | Debug it | F5, see [debugging](debugging.md) |
+| Debug it with files, a database or a web address | `grants` in the [launch configuration](debugging.md#debug-a-program-that-reads-files-connects-or-serves-pages) |
+| Be asked again for those rights | **KScript: Forget Rights Given While Debugging** |
 | Check it | **KScript: Check This File** |
 | Format it | **Format Document**, see [formatting](formatting.md) |
 | Run tests | The Testing view, or the link above a test |
@@ -40,21 +42,40 @@ kscript lsp --env dev
 
 While you type you get completion, signature help, hover, type hints, highlighting, an outline and quick fixes. Use F12 for a definition, Shift+F12 for references and F2 to rename.
 
-## Search and rename across files
+## Mistakes
 
-By default the server only reads open files. Run **KScript: Select Project for Navigation** and choose your project folder. Definitions, references and renames then include closed files. Other clients start the server like this.
+The editor shows what `kscript check` lists, while you type and for every file at once.
+
+| You see | Where |
+| --- | --- |
+| Every mistake of the open file | On its own line, with a quick fix where the compiler [knows the edit](formatting.md#correct-mistakes) |
+| The mistakes of a file it imports, also a closed one | Under that file |
+| An import that leads nowhere | Once, on the import. The rest is still checked |
+
+New files, renames, deletions and changes on disk are followed by themselves. What you typed and did not save wins over the file.
+
+## What the editor may read
+
+| You want | Do this |
+| --- | --- |
+| Check, search and rename in the whole project | Trust the window. Nothing else |
+| Only one folder, for this session | **KScript: Select Project for Navigation** |
+| Only open files | `"kscript.project.auto": false` in your user settings |
+
+The server reads the folders and never writes or runs them. A project cannot give itself more: its settings, its files and its links never add a folder. Without a folder, an import of a closed file says that the file is not read, and the rest is still checked.
+
+Other clients name up to 8 folders when they start the server.
 
 ```sh
-kscript lsp --workspace ./shop --env dev
+kscript lsp --workspace ./shop --workspace ./admin --env dev
 ```
-
-The index is a snapshot. Restart the server (**KScript: Restart Language Server**) after you change dependencies or edit files outside the editor.
 
 ## Settings
 
 | Setting | Default | Effect |
 | --- | --- | --- |
 | `kscript.server.path` | empty | Path to the executable |
+| `kscript.project.auto` | `true` | Reads the folders of a trusted window. Only your user settings count |
 | `kscript.codeLens.enabled` | `true` | Run, debug and test links above code |
 | `kscript.autoCloseTags` | `true` | Closes tags inside HTML blocks |
 | `kscript.blocks.dividers` | `true` | Lines between top-level blocks |
@@ -64,10 +85,11 @@ The index is a snapshot. Restart the server (**KScript: Restart Language Server*
 | Limit | Detail |
 | --- | --- |
 | Trust | Trust only workspaces you have reviewed |
-| Access | The server never runs your scripts. Choosing a navigation folder grants read access for that session |
-| Diagnostics | Errors are reported one at a time |
+| Access | The server never runs your scripts and reads only the folders it was started with |
+| Diagnostics | 50 for a file. A file with syntax mistakes shows only those |
 | Open files | 64, with 1 MiB per message |
-| Navigation index | The first 64 top-level scripts and their imports |
+| Projects | 8 at once, each with its first 64 scripts, its tests and what they import: 512 files and 4 MiB |
+| Files on disk | 1 MiB. A larger one, a link or a file outside the folders is not read |
 | Rename | No project rename for fields, enum members or exported parameter labels |
 | Production | Editor tools are not available with `--env prod` |
 

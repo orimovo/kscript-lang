@@ -17,7 +17,7 @@ A way round does not close a row (decided 24 December). When a library cannot do
 | Area | Features | Works | Partly | Missing | Dropped | High priority left |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | [Language](language.md) | 129 | 72 | 44 | 11 | 2 | 12 |
-| [Types and values](types-values.md) | 122 | 73 | 35 | 13 | 1 | 11 |
+| [Types and values](types-values.md) | 122 | 76 | 33 | 12 | 1 | 9 |
 | [Text and lists](text-collections.md) | 109 | 77 | 23 | 9 | 0 | 5 |
 | [Graphs and maths](graphs-math.md) | 70 | 54 | 9 | 7 | 0 | 2 |
 | [Terminal, files and network](terminal-io-net.md) | 76 | 36 | 31 | 9 | 0 | 5 |
@@ -26,13 +26,13 @@ A way round does not close a row (decided 24 December). When a library cannot do
 | [Sign-in](auth.md) | 85 | 55 | 19 | 11 | 0 | 8 |
 | [Databases and search](data-search.md) | 131 | 70 | 55 | 6 | 0 | 2 |
 | [Cache, queues and storage](cache-queue-storage.md) | 103 | 52 | 48 | 3 | 0 | 16 |
-| [Mail, AI and MCP](mail-ai-mcp.md) | 56 | 20 | 30 | 5 | 1 | 7 |
+| [Mail, AI and MCP](mail-ai-mcp.md) | 56 | 31 | 23 | 1 | 1 | 6 |
 | [Documents](documents.md) | 81 | 31 | 42 | 7 | 1 | 6 |
 | [Desktop](desktop.md) | 74 | 0 | 43 | 31 | 0 | 25 |
-| [Tests, debugging and errors](devtools.md) | 150 | 55 | 62 | 32 | 1 | 14 |
-| [Commands and projects](cli-projects.md) | 198 | 68 | 93 | 36 | 1 | 41 |
+| [Tests, debugging and errors](devtools.md) | 150 | 70 | 56 | 23 | 1 | 6 |
+| [Commands and projects](cli-projects.md) | 198 | 71 | 91 | 35 | 1 | 38 |
 | [Found at the end](critic.md) | 23 | 9 | 6 | 8 | 0 | 3 |
-| **Total** | **1627** | **765** | **634** | **220** | **8** | **182** |
+| **Total** | **1627** | **797** | **617** | **205** | **8** | **168** |
 
 Rows for saving, filtering and joining records, dates, numbers and money, desktop windows, component looks, defaults in typed literals, files, questions in a terminal, CSV and YAML, sorting and counting records, transactions, migrations, queues, Markdown, and tests and second programs of a project already include what merged on 24 December, after 0.16.0. They need the next release of the compiler and of the libraries.
 
@@ -55,7 +55,6 @@ Rows for saving, filtering and joining records, dates, numbers and money, deskto
 | --- | --- |
 | A capital letter in `view`, `orm` and `policy` names is reported as a naming mistake | |
 | An uncaught `throw` does not show its message | 01-052 |
-| `kscript fmt` removes blank lines and joins wrapped lines | 14-091 |
 | A nested function whose body is an html fence prints its slots as text | |
 | A failed `lib add` leaves the package folder behind and does not name the missing package | |
 | A misspelt error name passes `check`, and a 404 becomes a 500 | 17-004 |

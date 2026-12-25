@@ -2,10 +2,10 @@
 //! job, so that every job has a step budget of its own. Ctrl-C is looked at
 //! between two jobs.
 use crate::{
-    Result, codes, compiler, diagnostic, failure, misfit, modules, runtime, service, system,
-    terminal, words,
+    Result, compiler, diagnostic, failure, misfit, modules, runtime, service, system, terminal,
+    words,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     env,
     io::{Read, Write},
@@ -44,7 +44,8 @@ fn entry() -> Result<PathBuf> {
 fn load(dev: bool, locked: bool) -> Result<modules::Worker> {
     let entry = entry()?;
     // The worker has the packages of the program, checked by the same lock.
-    modules::lock_auto(&modules::load(&entry, dev)?, locked)?;
+    let graph = modules::mistakes::of(modules::load(&entry, dev), &entry, dev)?;
+    modules::lock_auto(&graph, locked)?;
     modules::load_worker(&entry, dev)
 }
 
@@ -179,12 +180,12 @@ fn lines(text: &str) {
     }
 }
 
-fn say(mut error: Value, human: bool) {
-    codes::enrich(&mut error);
+fn say(error: Value, human: bool) {
+    let report = crate::report(error);
     if human {
-        terminal::diagnostic(&error);
+        terminal::diagnostics(&report);
     } else {
-        eprintln!("{}", json!({"schemaVersion":1,"diagnostics":[error]}));
+        eprintln!("{report}");
     }
 }
 

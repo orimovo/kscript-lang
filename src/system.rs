@@ -215,6 +215,9 @@ struct Host {
     socket_per_ip: Option<u64>,
     // Names granted with --read-env. Values are never stored.
     env: Vec<String>,
+    // What a debugger gives a script in place of the process's variables.
+    #[cfg(feature = "debug")]
+    given: BTreeMap<String, Option<String>>,
     #[cfg(any(feature = "ide", feature = "testing"))]
     pending: Option<(TcpStream, std::net::SocketAddr)>,
     // A test hands over each connection in `pending`. It never listens.
@@ -542,6 +545,114 @@ pub fn configure_test(flags: &[String]) -> Result<(), String> {
     configure_host(flags, false)?;
     HOST.with_borrow_mut(|host| host.ask = false);
     Ok(())
+}
+
+/// The rights a person gave on the command line of a debugger. Nobody is there
+/// to ask, one worker can pause, and nobody else may reach it. `given` takes
+/// the place of the process's variables, for the names that may be read.
+#[cfg(feature = "debug")]
+pub(crate) fn configure_debug(
+    flags: &[String],
+    serve: bool,
+    given: BTreeMap<String, Option<String>>,
+) -> Result<(), String> {
+    let own: Vec<String> = flags
+        .iter()
+        .filter(|flag| !serve || *flag != "--serve")
+        .cloned()
+        .collect();
+    configure_host(&own, serve)?;
+    HOST.with_borrow_mut(|host| {
+        if host.public || host.workers.unwrap_or(1) > 1 {
+            *host = Host::default();
+            return Err(DENIED.into());
+        }
+        host.ask = false;
+        host.given = given;
+        Ok(())
+    })
+}
+
+/// Runs a program as `run` does, for a debugger: it hears what a service would
+/// log, and every right ends with it.
+#[cfg(feature = "debug")]
+pub(crate) fn debugged<E>(
+    execute: impl FnMut() -> Result<(), E>,
+    error_code: fn(&E) -> &str,
+) -> Result<(), E> {
+    if HOST.with_borrow(|host| host.serve) {
+        crate::memory::workers(1);
+    }
+    let result = worker(execute, error_code);
+    crate::ahead::close();
+    HOST.set(Host::default());
+    WAITING.set(None);
+    result
+}
+
+#[cfg(feature = "debug")]
+thread_local! {
+    static WAITING: RefCell<Option<Box<dyn FnMut()>>> = const { RefCell::new(None) };
+}
+#[cfg(feature = "debug")]
+static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Calls this now and then while the program waits for a request. It cannot
+/// use the host.
+#[cfg(feature = "debug")]
+pub(crate) fn waiting(heard: Box<dyn FnMut()>) {
+    WAITING.set(Some(heard));
+}
+
+/// Ends every wait of the program that is debugged.
+#[cfg(feature = "debug")]
+pub(crate) fn stop() {
+    STOP.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The clocks of a program that a person has paused.
+#[cfg(feature = "debug")]
+pub(crate) struct Clocks(Instant, Option<Instant>, Option<Instant>);
+
+#[cfg(feature = "debug")]
+pub(crate) fn hold_clocks() -> Clocks {
+    HOST.with_borrow_mut(|host| Clocks(Instant::now(), host.deadline.take(), host.until.take()))
+}
+
+#[cfg(feature = "debug")]
+impl Clocks {
+    pub(crate) fn go_on(self) {
+        let paused = self.0.elapsed();
+        HOST.with_borrow_mut(|host| {
+            host.deadline = self.1.map(|at| at + paused);
+            host.until = self.2.map(|at| at + paused);
+            if let Some(until) = host.deadline {
+                crate::runtime::until(until);
+            }
+        });
+    }
+}
+
+/// How long to wait for a request before looking again.
+fn turn() -> Checked<Duration> {
+    #[cfg(feature = "debug")]
+    if WAITING.with_borrow_mut(|heard| heard.as_mut().map(|heard| heard()).is_some()) {
+        return if STOP.load(std::sync::atomic::Ordering::Relaxed) {
+            Err(STOPPED)
+        } else {
+            Ok(Duration::from_millis(50))
+        };
+    }
+    Ok(TIMEOUT)
+}
+
+/// What a person who starts a service needs to know. It is no log.
+fn announce(line: std::fmt::Arguments) {
+    #[cfg(feature = "debug")]
+    if crate::runtime::told("console", &format!("{line}\n")) {
+        return;
+    }
+    let _ = writeln!(io::stderr(), "{line}");
 }
 
 /// Runs a program for each connection that `next` hands over, as `run` does
@@ -981,6 +1092,12 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         ("hostEnv", [Val::Str(name)]) => {
             if !host.env.iter().any(|n| n.as_str() == &**name) {
                 return Err(DENIED);
+            }
+            #[cfg(feature = "debug")]
+            if let Some(value) = host.given.get(&**name) {
+                return Ok(value
+                    .as_deref()
+                    .map_or(Val::Null, |value| Val::Str(value.into())));
             }
             match std::env::var_os(&**name) {
                 None => Ok(Val::Null),
@@ -1559,11 +1676,11 @@ impl Host {
                 let listener = TcpListener::bind(addr).map_err(|_| "KS_IO")?;
                 listener.set_nonblocking(!serve).map_err(|_| "KS_IO")?;
                 let address = listener.local_addr().map_err(|_| "KS_IO")?;
-                let _ = writeln!(io::stderr(), "LISTENING {address}");
+                announce(format_args!("LISTENING {address}"));
                 if self.announce_http {
-                    let _ = writeln!(io::stderr(), "Serving http://{address}/");
+                    announce(format_args!("Serving http://{address}/"));
                     if self.public {
-                        let _ = writeln!(io::stderr(), "Warning  --listen-public exposes plain HTTP. Use a TLS reverse proxy for public HTTPS.");
+                        announce(format_args!("Warning  --listen-public exposes plain HTTP. Use a TLS reverse proxy for public HTTPS."));
                     }
                 }
                 Ok(listener)
@@ -1603,7 +1720,7 @@ impl Host {
         let (stream, peer) = if serve {
             sockets.attach(listener, addr.ip().is_loopback(), delimiter)?;
             loop {
-                if let Some(crate::sockets::Next::Http(ready)) = sockets.next(TIMEOUT, false) {
+                if let Some(crate::sockets::Next::Http(ready)) = sockets.next(turn()?, false) {
                     return self.accepted(ready, false);
                 }
             }
@@ -1693,7 +1810,7 @@ impl Host {
                 start.arrive();
             }
             return loop {
-                match self.sockets.next(TIMEOUT, true) {
+                match self.sockets.next(turn()?, true) {
                     Some(crate::sockets::Next::Socket(id, event)) => {
                         self.current = Some(id);
                         // An event is a request: the usual budget, no more.
@@ -1922,6 +2039,10 @@ impl Host {
 pub(crate) fn check(deadline: Instant) -> Checked<()> {
     if Instant::now() >= deadline {
         return Err("KS_TIMEOUT");
+    }
+    #[cfg(feature = "debug")]
+    if STOP.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err(STOPPED);
     }
     // Every transfer and wait polls here, so a helper stops as early.
     if crate::ahead::stopped() {

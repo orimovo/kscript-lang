@@ -1016,6 +1016,7 @@ impl Compiler<'_, '_> {
             dropped: Default::default(),
             updating: None,
             returned: (usize::MAX, updates::Back::Other),
+            kept: None,
         };
         child.declare("self", c.state.clone(), false)?;
         let mut checked = vec![];
