@@ -1394,7 +1394,7 @@ pub(crate) fn opened(
 ) -> Checked<(fs::File, Found)> {
     settled(|| {
         let path = resolve(root, name, deadline)?;
-        open(&path, fs::OpenOptions::new().read(true), &metadata(&path)?)
+        open(&path, fs::OpenOptions::new().read(true), &look(&path)?)
     })
 }
 
@@ -1478,22 +1478,36 @@ pub(crate) fn fill(mut input: impl Read, size: usize, deadline: Instant) -> Chec
 pub(crate) const MOVED: &str = "KS_FILE_CHANGED";
 /// Another program holds it, on Windows. Only `settled` sees this.
 const BUSY: &str = "busy";
+/// The system refused, and no reason is known that belongs to this moment.
+/// macOS has some for a folder that is being deleted. Only `settled` sees this.
+const UNSURE: &str = "unsure";
 /// How long a call looks again while others change the same name. A computer
 /// with much to do can stop one of them in the middle for a while.
 const PATIENCE: Duration = Duration::from_secs(1);
 
 /// Checks and acts again while another program changes what has the name, as
 /// each replacement in one step does. One that never ends is told.
-pub(crate) fn settled<T>(mut act: impl FnMut() -> Checked<T>) -> Checked<T> {
-    let mut tries = 0;
-    let mut until = None;
+pub(crate) fn settled<T>(act: impl FnMut() -> Checked<T>) -> Checked<T> {
+    patient(&Patience::default(), act)
+}
+
+/// Until when to look again. It begins at the first look that needs another one.
+pub(crate) type Patience = std::cell::Cell<Option<Instant>>;
+
+/// As `settled`, for looks that have one second between them.
+pub(crate) fn patient<T>(until: &Patience, mut act: impl FnMut() -> Checked<T>) -> Checked<T> {
+    let (mut tries, mut unsure) = (0, 0);
     loop {
         let code = match act() {
-            Err(code) if code == MOVED || code == BUSY => code,
+            Err(code) if [MOVED, BUSY, UNSURE].contains(&code) => code,
             done => return done,
         };
-        if Instant::now() >= *until.get_or_insert_with(|| Instant::now() + PATIENCE) {
-            return Err(if code == BUSY { "KS_IO" } else { code });
+        let end = until.get().unwrap_or_else(|| Instant::now() + PATIENCE);
+        until.set(Some(end));
+        unsure += usize::from(code == UNSURE);
+        // Such as a full disk. The next look says it when something is gone.
+        if Instant::now() >= end || unsure > 3 {
+            return Err(if code == MOVED { code } else { "KS_IO" });
         }
         tries += 1;
         if tries < 100 {
@@ -1507,15 +1521,48 @@ pub(crate) fn settled<T>(mut act: impl FnMut() -> Checked<T>) -> Checked<T> {
 /// The code for a failure after a check, inside `settled`. What the check saw
 /// is gone or something else by now, so the next look says what is wrong.
 pub(crate) fn since(error: io::Error) -> &'static str {
-    match error.kind() {
-        io::ErrorKind::NotFound
-        | io::ErrorKind::AlreadyExists
-        | io::ErrorKind::NotADirectory
-        | io::ErrorKind::IsADirectory
-        | io::ErrorKind::DirectoryNotEmpty => MOVED,
-        _ if busy(&error) => BUSY,
-        _ => "KS_IO",
+    #[cfg(unix)]
+    let other = error.raw_os_error();
+    #[cfg(unix)]
+    let other = other.is_some_and(|code| flags::OTHER.contains(&code));
+    #[cfg(not(unix))]
+    let other = false;
+    if other || gone(&error) {
+        MOVED
+    } else if busy(&error) {
+        BUSY
+    } else {
+        UNSURE
     }
+}
+
+/// Whether something is there no more, or by now.
+fn gone(error: &io::Error) -> bool {
+    use io::ErrorKind::{AlreadyExists, DirectoryNotEmpty, IsADirectory, NotADirectory, NotFound};
+    matches!(
+        error.kind(),
+        NotFound | AlreadyExists | NotADirectory | IsADirectory | DirectoryNotEmpty
+    )
+}
+
+/// How files and folders are opened, in the numbers of each system. Nothing here
+/// follows a link, and nothing waits, as opening a pipe does for its other end.
+#[cfg(target_os = "linux")]
+mod flags {
+    const ARM: bool = cfg!(any(target_arch = "aarch64", target_arch = "arm"));
+    const NO_LINK: i32 = if ARM { 0o100_000 } else { 0o400_000 };
+    pub const FILE: i32 = NO_LINK | 0o4000;
+    /// Only to start from, so a folder that may not be listed is one too.
+    pub const FOLDER: i32 = NO_LINK | if ARM { 0o40_000 } else { 0o200_000 } | 0o10_000_000;
+    /// A pipe or a socket, and a link, where the check saw a file.
+    pub const OTHER: [i32; 2] = [6, 40];
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+mod flags {
+    pub const FILE: i32 = 0x104;
+    pub const FOLDER: i32 = 0x4010_0100;
+    pub const OTHER: [i32; 3] = [6, 62, 102];
 }
 
 /// Whether Windows refuses because of what another program does right now: no
@@ -1524,8 +1571,8 @@ fn busy(error: &io::Error) -> bool {
     cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33 | 303))
 }
 
-/// Opens the file that was checked, not one that took its place since: then
-/// it is `MOVED`, and `settled` looks at the new one.
+/// Opens what has the name now, never a link. When it is no file any more it is
+/// `MOVED`, and `settled` looks at the new one.
 pub(crate) fn open(
     path: &Path,
     options: &fs::OpenOptions,
@@ -1534,27 +1581,23 @@ pub(crate) fn open(
     if !checked.regular() {
         return Err(DENIED);
     }
+    let mut options = options.clone();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, flags::FILE);
     // A link that came since is opened itself, and found out below.
     #[cfg(windows)]
-    let options = &{
-        use std::os::windows::fs::OpenOptionsExt;
-        let mut own = options.clone();
-        own.custom_flags(0x20_0000);
-        own
-    };
+    std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, 0x20_0000);
     let file = options.open(path).map_err(|e| match since(e) {
         BUSY if checked.permissions().readonly() => "KS_IO",
         code => code,
     })?;
     let meta = file.metadata().map_err(|_| "KS_IO")?;
-    #[cfg(unix)]
-    let same = same(&meta, checked);
     #[cfg(windows)]
-    let same = !linked(&meta);
+    if linked(&meta) || held(path, &meta) {
+        return Err(MOVED);
+    }
     let found = Found::at(path, meta)?;
-    (same && found.regular())
-        .then_some((file, found))
-        .ok_or(MOVED)
+    found.regular().then_some((file, found)).ok_or(MOVED)
 }
 
 /// What has a name, seen at one moment.
@@ -1578,20 +1621,23 @@ impl Found {
 
     /// Without a name it was replaced or deleted during the look. With two,
     /// the other can be the one of the host in the same folder: see `place`.
+    /// Whoever renames a file changes its time, so two names that are found with
+    /// one time that is over were there together, and none is anywhere else.
     #[cfg(unix)]
     fn at(path: &Path, meta: fs::Metadata) -> Checked<Self> {
         use std::os::unix::fs::MetadataExt;
-        let both = |path: &Path| {
+        let state = |of: &fs::Metadata| (of.nlink(), of.ctime(), of.ctime_nsec());
+        let still = |path: &Path| {
             let now = path.symlink_metadata();
-            now.is_ok_and(|now| now.nlink() == 2 && same(&now, &meta))
+            now.is_ok_and(|now| same(&now, &meta) && state(&now) == state(&meta))
         };
         let alone = match meta.nlink() {
             _ if !meta.is_file() => true,
             0 => return Err(MOVED),
             1 => true,
-            2 if both(&path.with_file_name(numbered(&meta))) => true,
-            // The host's name can be gone since the look, and then it has one.
-            2 if !both(path) => return Err(MOVED),
+            2 if fresh(&meta) => return Err(MOVED),
+            2 if still(&path.with_file_name(numbered(&meta))) => true,
+            2 if !still(path) => return Err(MOVED),
             _ => false,
         };
         Ok(Self { meta, alone })
@@ -1604,9 +1650,21 @@ impl Found {
 }
 
 #[cfg(unix)]
-fn same(one: &fs::Metadata, other: &fs::Metadata) -> bool {
+pub(crate) fn same(one: &fs::Metadata, other: &fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
     (one.dev(), one.ino()) == (other.dev(), other.ino())
+}
+
+/// Whether a name of this file changed so recently that the next change could
+/// have the same time. Systems count in steps of up to 10 ms, old disks in whole
+/// seconds.
+#[cfg(unix)]
+fn fresh(meta: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let nanos = u32::try_from(meta.ctime_nsec()).unwrap_or(0);
+    let step = Duration::from_millis(if nanos == 0 { 2000 } else { 50 });
+    let changed = Duration::new(u64::try_from(meta.ctime()).unwrap_or(0), nanos);
+    SystemTime::now() < UNIX_EPOCH + changed + step
 }
 
 #[cfg(windows)]
@@ -1617,35 +1675,41 @@ fn linked(meta: &fs::Metadata) -> bool {
 /// What is at a path itself, never where a link leads. `KS_FILE_MISSING` when
 /// the name is free.
 pub(crate) fn metadata(path: &Path) -> Checked<Found> {
-    settled(|| {
-        let meta = path.symlink_metadata().map_err(|e| match e.kind() {
-            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => MISSING,
-            _ if busy(&e) => BUSY,
-            _ => DENIED,
-        });
-        #[cfg(test)]
-        let meta = SEEN.with_borrow_mut(Vec::pop).map_or(meta, Ok);
-        #[cfg(test)]
-        CHECKED.get()(path);
-        let meta = meta?;
-        if held(path, &meta) {
-            return Err(MOVED);
-        }
-        #[cfg(windows)]
-        if linked(&meta) {
-            return Err(DENIED);
-        }
-        if meta.is_symlink() {
-            return Err(DENIED);
-        }
-        Found::at(path, meta)
-    })
+    settled(|| look(path))
+}
+
+/// One look, for use inside `settled`.
+pub(crate) fn look(path: &Path) -> Checked<Found> {
+    let meta = path.symlink_metadata().map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => MISSING,
+        _ if busy(&e) => BUSY,
+        _ => DENIED,
+    });
+    #[cfg(test)]
+    let meta = SEEN.with_borrow_mut(Vec::pop).map_or(meta, Ok);
+    #[cfg(test)]
+    CHECKED.get()(path);
+    let meta = meta?;
+    if held(path, &meta) {
+        return Err(MOVED);
+    }
+    #[cfg(windows)]
+    if linked(&meta) {
+        return Err(DENIED);
+    }
+    if meta.is_symlink() {
+        return Err(DENIED);
+    }
+    Found::at(path, meta)
 }
 
 #[cfg(test)]
 thread_local! {
     /// What a test does to a path between its check and its use.
     pub(crate) static CHECKED: std::cell::Cell<fn(&Path)> = const { std::cell::Cell::new(|_| {}) };
+    /// What a test does to a folder that is just being opened.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) static ENTERED: std::cell::Cell<fn(&Path)> = const { std::cell::Cell::new(|_| {}) };
     /// What the next looks find, in place of what is there.
     pub(crate) static SEEN: std::cell::RefCell<Vec<fs::Metadata>> = const { std::cell::RefCell::new(vec![]) };
 }
@@ -1675,8 +1739,82 @@ pub(crate) fn root(value: &str) -> Checked<PathBuf> {
     path.canonicalize().map_err(|_| DENIED)
 }
 
-pub(crate) fn resolve(root: &Option<PathBuf>, name: &str, deadline: Instant) -> Checked<PathBuf> {
-    let mut path = root.as_ref().ok_or(DENIED)?.clone();
+/// A name below a granted folder. The folder it is in stays open and the path
+/// starts there, so a folder on the way that is swapped for a link after its
+/// check leads nowhere else.
+#[derive(Clone)]
+pub(crate) struct Place {
+    path: PathBuf,
+    folder: Option<Arc<fs::File>>,
+}
+
+impl std::ops::Deref for Place {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Place {
+    pub(crate) fn new(path: PathBuf) -> Self {
+        Self { path, folder: None }
+    }
+
+    /// A name in this folder.
+    pub(crate) fn below(&self, name: impl AsRef<Path>) -> Self {
+        let (path, folder) = (self.path.join(name), self.folder.clone());
+        Self { path, folder }
+    }
+
+    /// Another name in the folder of this one.
+    fn beside(&self, name: String) -> Self {
+        let (path, folder) = (self.path.with_file_name(name), self.folder.clone());
+        Self { path, folder }
+    }
+
+    /// Opens the folder with this name, never a link. What comes below starts from
+    /// it, wherever it is moved to. For use inside `settled`.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) fn enter(&mut self) -> Checked<()> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut options = fs::OpenOptions::new();
+        options.read(true).custom_flags(flags::FOLDER);
+        let folder = options.open(&self.path).map_err(|e| match e.kind() {
+            io::ErrorKind::PermissionDenied => DENIED,
+            _ => since(e),
+        })?;
+        #[cfg(test)]
+        ENTERED.get()(&self.path);
+        let meta = folder.metadata().map_err(|_| "KS_IO")?;
+        let is = |now: io::Result<fs::Metadata>| now.is_ok_and(|now| same(&now, &meta));
+        #[cfg(target_os = "linux")]
+        let path = {
+            use std::os::fd::AsRawFd;
+            format!("/proc/self/fd/{}", folder.as_raw_fd())
+        };
+        #[cfg(target_os = "macos")]
+        let path = {
+            use std::os::unix::fs::MetadataExt;
+            format!("/.vol/{}/{}", meta.dev(), meta.ino())
+        };
+        if is(fs::metadata(&path)) {
+            self.path = path.into();
+            self.folder = Some(Arc::new(folder));
+            return Ok(());
+        }
+        // Without /proc, and on some disks, there is only the name.
+        is(self.path.symlink_metadata()).then_some(()).ok_or(MOVED)
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    pub(crate) fn enter(&mut self) -> Checked<()> {
+        Ok(())
+    }
+}
+
+/// For use inside `settled`.
+pub(crate) fn resolve(root: &Option<PathBuf>, name: &str, deadline: Instant) -> Checked<Place> {
+    let mut place = Place::new(root.as_ref().ok_or(DENIED)?.clone());
     if name.len() > MAX_BYTES {
         return Err(LIMIT);
     }
@@ -1691,13 +1829,16 @@ pub(crate) fn resolve(root: &Option<PathBuf>, name: &str, deadline: Instant) -> 
     let mut parts = name.split('/').peekable();
     while let Some(part) = parts.next() {
         check(deadline)?;
-        path.push(part);
-        // A file has nothing below it, and a link is refused by `metadata`.
-        if parts.peek().is_some() && !metadata(&path)?.is_dir() {
-            return Err(MISSING);
+        place.path.push(part);
+        // A file has nothing below it, and a link is refused by `look`.
+        if parts.peek().is_some() {
+            if !look(&place)?.is_dir() {
+                return Err(MISSING);
+            }
+            place.enter()?;
         }
     }
-    Ok(path)
+    Ok(place)
 }
 
 /// A name of the host's own for a file that is not finished.
@@ -1719,7 +1860,7 @@ fn numbered(meta: &fs::Metadata) -> String {
 
 /// A new file in the folder of `path`, under a name of the host's own. A private
 /// one will take the rights of another, and is for its owner alone until then.
-pub(crate) fn beside(path: &Path, private: bool) -> io::Result<(fs::File, PathBuf)> {
+pub(crate) fn beside(path: &Place, private: bool) -> io::Result<(fs::File, Place)> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -1728,12 +1869,12 @@ pub(crate) fn beside(path: &Path, private: bool) -> io::Result<(fs::File, PathBu
     }
     #[cfg(not(unix))]
     let _ = private;
-    let at = path.with_file_name(temporary());
-    let file = options.open(&at)?;
+    let at = path.beside(temporary());
+    let file = options.open(&*at)?;
     #[cfg(unix)]
     if let Ok(meta) = file.metadata() {
-        let named = path.with_file_name(numbered(&meta));
-        if fs::rename(&at, &named).is_ok() {
+        let named = path.beside(numbered(&meta));
+        if fs::rename(&*at, &*named).is_ok() {
             return Ok((file, named));
         }
     }
@@ -1746,6 +1887,17 @@ pub(crate) fn clear<T>(done: Checked<T>, beside: &Path) -> Checked<T> {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err("KS_CLEANUP"),
         _ => done,
     }
+}
+
+/// Takes away the host's own name of a file that has two. A program that was
+/// killed can have left it, and then it would stay when the file goes.
+pub(crate) fn single(path: &Place, found: &Found) {
+    #[cfg(unix)]
+    if found.is_file() && std::os::unix::fs::MetadataExt::nlink(&**found) == 2 {
+        let _ = fs::remove_file(&*path.beside(numbered(found)));
+    }
+    #[cfg(not(unix))]
+    let _ = (path, found);
 }
 
 /// Without this a power cut can keep the name of a file and lose the contents.
@@ -1764,7 +1916,7 @@ pub(crate) fn whole<T>(
 ) -> Checked<T> {
     let free = || {
         let path = resolve(root, name, deadline)?;
-        match metadata(&path) {
+        match look(&path) {
             Err(MISSING) => Ok(path),
             Ok(_) | Err(DENIED) => Err("KS_EXISTS"),
             Err(code) => Err(code),
@@ -1783,17 +1935,17 @@ pub(crate) fn whole<T>(
 /// stay behind.
 pub(crate) fn place(from: &Path, to: &Path) -> io::Result<()> {
     match fs::hard_link(from, to) {
-        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => {}
-        done => return done,
+        // Some disks give a file one name only. Not when the folder is gone or
+        // busy: what holds the name could stay in it.
+        Err(e) if !gone(&e) && !busy(&e) => take(from, to),
+        done => done,
     }
-    // Some disks give a file one name only.
-    take(from, to)
 }
 
 /// What is there to move or delete, and the turn to do it.
 #[cfg(not(windows))]
 pub(crate) fn claim(path: &Path) -> Checked<((), Found)> {
-    Ok(((), metadata(path)?))
+    Ok(((), look(path)?))
 }
 
 /// Windows tells two programs that move or delete one thing at once that each of
@@ -1803,7 +1955,7 @@ pub(crate) fn claim(path: &Path) -> Checked<((), Found)> {
 pub(crate) fn claim(path: &Path) -> Checked<(fs::File, Found)> {
     use std::hash::{DefaultHasher, Hash, Hasher};
     use std::os::windows::fs::OpenOptionsExt;
-    metadata(path)?;
+    look(path)?;
     let mut hash = DefaultHasher::new();
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     // Two names with one hash only wait for each other.
@@ -1815,7 +1967,7 @@ pub(crate) fn claim(path: &Path) -> Checked<(fs::File, Found)> {
     options.custom_flags(0x0400_0000);
     let own = format!(".kscript-turn-{:x}.tmp", hash.finish());
     let turn = options.open(path.with_file_name(own)).map_err(since)?;
-    Ok((turn, metadata(path)?))
+    Ok((turn, look(path)?))
 }
 
 /// Gives a file another name, unless something has that name.
@@ -1829,7 +1981,7 @@ pub(crate) fn take(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Takes a free name with something that `held` knows, so that nobody reads or
 /// extends it before the file is there.
-fn hold(path: &Path) -> io::Result<()> {
+pub(crate) fn hold(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     let done = std::os::unix::fs::symlink(temporary(), path);
     #[cfg(windows)]

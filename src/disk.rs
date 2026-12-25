@@ -1,14 +1,12 @@
 //! Files and folders beyond reading and creating text: looking at them under
 //! `--read`, copying and making folders under `--write`, and changing what is
-//! there under `--edit`. The path rules are those of system.rs. As there, the
-//! granted folders must be trusted: a check of a path cannot stop another
-//! program from swapping a folder on that path before the call that follows.
+//! there under `--edit`. The path rules are those of system.rs.
 use crate::{
     gc::Shared,
     system::{
-        Checked, Folders, Found, MOVED, beside, changed, check, claim, clear, contents, kept,
-        metadata, open, opened, place, plain, resolve, retry, send, settled, since, take,
-        temporary, unfinished, whole,
+        Checked, Folders, Found, MOVED, Patience, Place, beside, changed, check, claim, clear,
+        contents, kept, look, open, opened, patient, place, plain, resolve, retry, send, settled,
+        since, single, take, temporary, unfinished, whole,
     },
     values::{MAX_BYTES, MAX_ITEMS, Val},
 };
@@ -19,6 +17,9 @@ use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
+
+#[cfg(unix)]
+use crate::system::same;
 
 type Root = Option<PathBuf>;
 
@@ -87,7 +88,7 @@ fn entry(name: &str, meta: &fs::Metadata) -> Val {
 
 /// What is there under this name, or null.
 fn stat(root: &Root, name: &str, deadline: Instant) -> Checked<Val> {
-    match resolve(root, name, deadline).and_then(|path| metadata(&path)) {
+    match settled(|| look(&*resolve(root, name, deadline)?)) {
         Err(MISSING) => Ok(Val::Null),
         Ok(meta) if usable(&meta) => Ok(entry(name, &meta)),
         Ok(_) => Err(DENIED),
@@ -95,25 +96,38 @@ fn stat(root: &Root, name: &str, deadline: Instant) -> Checked<Val> {
     }
 }
 
+/// A folder to work in: the granted one, or one below it that was entered.
+pub(crate) fn entered(root: &Root, folder: &str, deadline: Instant) -> Checked<Place> {
+    settled(|| {
+        let mut path = match folder {
+            "" => Place::new(root.clone().ok_or(DENIED)?),
+            _ => resolve(root, folder, deadline)?,
+        };
+        let found = look(&path)?;
+        if !found.is_dir() {
+            return Err(if found.regular() { MISSING } else { DENIED });
+        }
+        if !folder.is_empty() {
+            path.enter()?;
+        }
+        Ok(path)
+    })
+}
+
 struct Listing {
     items: Vec<Val>,
     room: usize,
     skipped: i64,
     more: bool,
+    /// One for all names: a folder can hold many that never settle.
+    until: Patience,
 }
 
 /// `{items, more, skipped}`: names in order, each folder followed by what is in
 /// it. `more` says that the list ends early, and `skipped` counts links,
 /// special files and names that no call accepts.
 fn list(root: &Root, folder: &str, deep: bool, deadline: Instant) -> Checked<Val> {
-    let path = match folder {
-        "" => root.clone().ok_or(DENIED)?,
-        _ => resolve(root, folder, deadline)?,
-    };
-    let meta = metadata(&path)?;
-    if !meta.is_dir() {
-        return Err(if meta.regular() { MISSING } else { DENIED });
-    }
+    let path = entered(root, folder, deadline)?;
     let prefix = match folder {
         "" => String::new(),
         _ => format!("{folder}/"),
@@ -123,6 +137,7 @@ fn list(root: &Root, folder: &str, deep: bool, deadline: Instant) -> Checked<Val
         room: TEXT,
         skipped: 0,
         more: false,
+        until: Patience::default(),
     };
     found.visit(&path, &prefix, if deep { DEPTH } else { 0 }, deadline)?;
     Ok(Val::Map(Shared::new(BTreeMap::from([
@@ -133,9 +148,15 @@ fn list(root: &Root, folder: &str, deep: bool, deadline: Instant) -> Checked<Val
 }
 
 impl Listing {
-    fn visit(&mut self, path: &Path, prefix: &str, below: usize, deadline: Instant) -> Checked<()> {
+    fn visit(
+        &mut self,
+        path: &Place,
+        prefix: &str,
+        below: usize,
+        deadline: Instant,
+    ) -> Checked<()> {
         let mut names = Vec::new();
-        for entry in fs::read_dir(path).map_err(gone)? {
+        for entry in fs::read_dir(&**path).map_err(gone)? {
             check(deadline)?;
             // Without all of them there is no order to stop in.
             if names.len() == NAMES {
@@ -152,7 +173,8 @@ impl Listing {
             if name.to_str().is_some_and(unfinished) {
                 continue;
             }
-            let meta = match metadata(&path.join(&name)) {
+            let mut inner = path.below(&name);
+            let meta = match patient(&self.until, || look(&inner)) {
                 // Deleted or moved since the folder was read.
                 Err(MISSING) => continue,
                 found => found.ok().filter(usable),
@@ -174,8 +196,12 @@ impl Listing {
                 if below == 1 {
                     self.more = true;
                 } else {
-                    match self.visit(&path.join(name), &format!("{full}/"), below - 1, deadline) {
-                        Err(MISSING) => {}
+                    let inside = inner.enter().and_then(|()| {
+                        self.visit(&inner, &format!("{full}/"), below - 1, deadline)
+                    });
+                    match inside {
+                        // Another one has the name since the look.
+                        Err(MISSING | MOVED) => {}
                         done => done?,
                     }
                 }
@@ -200,9 +226,9 @@ fn gone(error: io::Error) -> &'static str {
 fn create_folder(root: &Root, name: &str, deadline: Instant) -> Checked<Val> {
     settled(|| {
         let path = resolve(root, name, deadline)?;
-        match fs::create_dir(&path) {
+        match fs::create_dir(&*path) {
             Ok(()) => Ok(Val::Bool(true)),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => match metadata(&path) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => match look(&path) {
                 Ok(found) if found.is_dir() => Ok(Val::Bool(false)),
                 Ok(_) => Err(EXISTS),
                 Err(MISSING) => Err(MOVED),
@@ -251,9 +277,9 @@ fn allow(file: &fs::File, like: &fs::Metadata) -> Checked<()> {
 
 /// Where a file goes that replaces what has this name, and the file there, if
 /// any. A new name would get round one that this user may not write.
-fn target(root: &Root, name: &str, deadline: Instant) -> Checked<(PathBuf, Option<Found>)> {
+fn target(root: &Root, name: &str, deadline: Instant) -> Checked<(Place, Option<Found>)> {
     let path = resolve(root, name, deadline)?;
-    match metadata(&path) {
+    match look(&path) {
         Err(MISSING) => Ok((path, None)),
         found => {
             let (_, old) = open(&path, fs::OpenOptions::new().write(true), &found?)?;
@@ -286,7 +312,9 @@ pub(crate) fn replace_by(
             (path, None) => place(&beside, &path).map_err(since),
             (path, Some(old)) => {
                 allow(&file, &old)?;
-                fs::rename(&beside, &path).map_err(since)
+                fs::rename(&*beside, &*path).map_err(since)?;
+                single(&path, &old);
+                Ok(())
             }
         })
     });
@@ -300,9 +328,13 @@ fn end(root: &Root, name: &str, deadline: Instant) -> Checked<fs::File> {
         let path = resolve(root, name, deadline)?;
         let mut options = fs::OpenOptions::new();
         options.append(true);
-        match metadata(&path) {
-            Err(MISSING) => options.create_new(true).open(&path).map_err(since),
-            found => Ok(open(&path, &options, &found?)?.0),
+        match look(&path) {
+            Err(MISSING) => options.create_new(true).open(&*path).map_err(since),
+            found => {
+                let (file, found) = open(&path, &options, &found?)?;
+                single(&path, &found);
+                Ok(file)
+            }
         }
     })
 }
@@ -317,12 +349,24 @@ fn append(root: &Root, name: &str, data: &[u8], deadline: Instant) -> Checked<Va
     Ok(Val::Bool(true))
 }
 
-/// Whether one of the granted folders is this folder or inside it. The names
-/// are compared as the disk writes them, which may ignore case.
-fn holds(path: &Path, granted: &[&Root]) -> Checked<bool> {
-    let path = path.canonicalize().map_err(since)?;
+/// Whether one of the granted folders is this folder or inside it, whatever the
+/// disk makes of capitals in a name.
+fn holds(path: &Path, found: &Found, granted: &[&Root]) -> Checked<bool> {
+    if !found.is_dir() {
+        return Ok(false);
+    }
     let mut roots = granted.iter().filter_map(|root| root.as_ref());
-    Ok(roots.any(|root| root.starts_with(&path)))
+    #[cfg(unix)]
+    {
+        let _ = path;
+        let is = |above: &Path| above.symlink_metadata().is_ok_and(|now| same(&now, found));
+        Ok(roots.any(|root| root.ancestors().any(is)))
+    }
+    #[cfg(not(unix))]
+    {
+        let path = path.canonicalize().map_err(since)?;
+        Ok(roots.any(|root| root.starts_with(&path)))
+    }
 }
 
 /// Gives a file or a folder another name below the same folder. A name that is
@@ -331,26 +375,27 @@ fn rename(root: &Root, from: &str, to: &str, granted: &[&Root], deadline: Instan
     settled(|| {
         let source = resolve(root, from, deadline)?;
         let (_turn, found) = claim(&source)?;
-        if !usable(&found) || holds(&source, granted)? {
+        if !usable(&found) || holds(&source, &found, granted)? {
             return Err(DENIED);
         }
         let target = resolve(root, to, deadline)?;
-        match metadata(&target) {
+        match look(&target) {
             Err(MISSING) => {}
             Err(code) => return Err(code),
             Ok(_) => {
                 // Two that move one file: it is missing for the second.
-                metadata(&source)?;
+                look(&source)?;
                 return Err(EXISTS);
             }
         }
-        if target.starts_with(&source) {
+        if Path::new(to).starts_with(from) {
             return Err("KS_DESTINATION");
         }
         // The system itself refuses to put a folder over anything but an empty one.
         let done = if found.is_dir() {
-            fs::rename(source, target)
+            fs::rename(&*source, &*target)
         } else {
+            single(&source, &found);
             take(&source, &target)
         };
         done.map_err(since)
@@ -367,22 +412,26 @@ fn delete(
     granted: &[&Root],
     deadline: Instant,
 ) -> Checked<Val> {
-    let done = settled(|| {
+    let until = Patience::default();
+    let done = patient(&until, || {
         let path = resolve(root, name, deadline)?;
         let (_turn, found) = claim(&path)?;
-        if !usable(&found) || holds(&path, granted)? {
+        if !usable(&found) || holds(&path, &found, granted)? {
             return Err(DENIED);
         }
         if !found.is_dir() {
-            remove(path).map_err(since)
+            single(&path, &found);
+            remove(&path).map_err(since)
         } else if all {
             // Look at all of it first, so a refusal comes before anything is gone.
-            inspect(&path, &mut { NAMES }, DEPTH, deadline)?;
+            let mut inside = path.clone();
+            inside.enter()?;
+            inspect(&inside, &mut { NAMES }, DEPTH, &until, deadline)?;
             // Opens each folder it empties, so one swapped for a link is not
             // followed.
-            fs::remove_dir_all(path).map_err(since)
+            fs::remove_dir_all(&*path).map_err(since)
         } else {
-            fs::remove_dir(path).map_err(|e| match e.kind() {
+            fs::remove_dir(&*path).map_err(|e| match e.kind() {
                 io::ErrorKind::DirectoryNotEmpty | io::ErrorKind::AlreadyExists => "KS_NOT_EMPTY",
                 _ => since(e),
             })
@@ -396,27 +445,33 @@ fn delete(
 
 /// Deletes a file. macOS tells two programs at once that each of them did it,
 /// but only one of them can give the file another name.
-fn remove(path: PathBuf) -> io::Result<()> {
+fn remove(path: &Path) -> io::Result<()> {
     if !cfg!(target_os = "macos") {
         return fs::remove_file(path);
     }
     let own = path.with_file_name(temporary());
-    fs::rename(&path, &own)?;
+    fs::rename(path, &own)?;
     fs::remove_file(&own).inspect_err(|_| {
-        let _ = fs::rename(&own, &path);
+        let _ = place(&own, path);
     })
 }
 
-fn inspect(path: &Path, left: &mut usize, below: usize, deadline: Instant) -> Checked<()> {
+fn inspect(
+    path: &Place,
+    left: &mut usize,
+    below: usize,
+    until: &Patience,
+    deadline: Instant,
+) -> Checked<()> {
     if below == 0 {
         return Err(LIMIT);
     }
-    for entry in fs::read_dir(path).map_err(gone)? {
+    for entry in fs::read_dir(&**path).map_err(gone)? {
         check(deadline)?;
         *left = left.checked_sub(1).ok_or(LIMIT)?;
-        let path = entry.map_err(|_| IO)?.path();
+        let mut path = path.below(entry.map_err(|_| IO)?.file_name());
         // What is gone since the folder was read is no reason to stop.
-        let found = match metadata(&path) {
+        let found = match patient(until, || look(&path)) {
             Err(MISSING) => continue,
             found => found?,
         };
@@ -424,7 +479,8 @@ fn inspect(path: &Path, left: &mut usize, below: usize, deadline: Instant) -> Ch
             return Err(DENIED);
         }
         if found.is_dir() {
-            match inspect(&path, left, below - 1, deadline) {
+            path.enter()?;
+            match inspect(&path, left, below - 1, until, deadline) {
                 Err(MISSING) => {}
                 done => done?,
             }

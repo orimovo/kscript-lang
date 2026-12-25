@@ -178,6 +178,233 @@ fn a_link_that_takes_the_place_of_a_checked_file_is_not_followed() {
     }
 }
 
+/// A pipe takes the place of the file between the check and the use. Opening one
+/// waits for its other end, which nobody opens.
+#[cfg(unix)]
+#[test]
+fn a_pipe_that_takes_the_place_of_a_checked_file_stops_nobody() {
+    let dir = Temp::new(&[]);
+    let mkfifo = std::process::Command::new("mkfifo")
+        .arg(dir.0.join("pipe"))
+        .status();
+    assert!(mkfifo.unwrap().success());
+    for (number, (name, _)) in reaching("name").into_iter().enumerate() {
+        let _ = fs::remove_file(dir.0.join("new"));
+        fs::write(dir.0.join("next"), "text").unwrap();
+        fs::rename(dir.0.join("next"), dir.0.join("name")).unwrap();
+        let folder = dir.0.to_str().unwrap().to_owned();
+        let (told, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            configure(&["--read".into(), folder.clone(), "--edit".into(), folder]).unwrap();
+            crate::system::CHECKED.set(|path| {
+                if path.ends_with("name") {
+                    let _ = fs::hard_link(path.with_file_name("pipe"), path.with_file_name("put"));
+                    let _ = fs::rename(path.with_file_name("put"), path);
+                }
+            });
+            let (name, args) = reaching("name").swap_remove(number);
+            let _ = told.send(run(name, &args).map(drop));
+        });
+        let result = ended.recv_timeout(Duration::from_secs(30));
+        let result = result.unwrap_or_else(|_| panic!("{name} waits for the pipe"));
+        // The others do not open what they found.
+        if !["hostStat", "hostMove", "hostDelete", "hostList"].contains(&name) {
+            assert_eq!(result, Err(DENIED.into()), "{name}");
+        }
+        let _ = fs::remove_file(dir.0.join("put"));
+    }
+}
+
+#[cfg(unix)]
+thread_local! {
+    /// The folder that a hook works in, and the folders that it swaps there.
+    static SWAP: std::cell::RefCell<PathBuf> = const { std::cell::RefCell::new(PathBuf::new()) };
+}
+
+/// The folder on the way is swapped for a link to one outside, which has files
+/// of the same names, at each moment that a call leaves for it.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_is_swapped_for_a_link_leads_nowhere_else() {
+    let dir = Temp::new(&[]);
+    let [inside, outside] = ["in", "outside"].map(|name| dir.0.join(name));
+    fs::create_dir(&inside).unwrap();
+    dir.grant(&["--read", "--write", "--edit"], "in");
+    fn swap() {
+        SWAP.with_borrow(|inside| {
+            let _ = fs::rename(inside.join("dir"), inside.join("away"));
+            let _ = std::os::unix::fs::symlink("../outside", inside.join("dir"));
+        });
+    }
+    SWAP.set(inside.clone());
+    let fill = |folder: &Path, content: &str| {
+        let _ = fs::remove_dir_all(folder);
+        fs::create_dir_all(folder.join("sub")).unwrap();
+        for name in ["name", "own", "sub/deep"] {
+            fs::write(folder.join(name), content).unwrap();
+        }
+    };
+    let state = |folder: &Path| {
+        let names = fs::read_dir(folder).unwrap();
+        let mut names: Vec<_> = names.map(|name| name.unwrap().path()).collect();
+        names.sort();
+        let read = |path: PathBuf| (fs::read(&path).ok(), path);
+        names.into_iter().map(read).collect::<Vec<_>>()
+    };
+    let calls = reaching("dir/name").into_iter().chain([
+        ("hostList", vec![text("dir"), Val::Bool(true)]),
+        ("hostList", vec![text(""), Val::Bool(true)]),
+        ("hostWrite", vec![text("dir/new"), text("x")]),
+        ("hostReplace", vec![text("dir/new"), text("x")]),
+        ("hostAppend", vec![text("dir/new"), text("x")]),
+        ("hostCreateFolder", vec![text("dir/new")]),
+        ("hostCopy", vec![text("own"), text("dir/new")]),
+        ("hostMove", vec![text("own"), text("dir/new")]),
+        ("hostDelete", vec![text("dir/sub"), Val::Bool(true)]),
+        ("hostDelete", vec![text("dir"), Val::Bool(true)]),
+    ]);
+    for (name, args) in calls {
+        for moment in 0..4 {
+            let _ = fs::remove_file(inside.join("dir"));
+            fill(&inside.join("dir"), "inside");
+            for left in ["away", "new"] {
+                let _ = fs::remove_dir_all(inside.join(left));
+                let _ = fs::remove_file(inside.join(left));
+            }
+            fs::write(inside.join("own"), "inside").unwrap();
+            fill(&outside, "outside, and longer");
+            let before = state(&outside);
+            match moment {
+                // Seen, but not opened yet.
+                0 => crate::system::CHECKED.set(|path| {
+                    if path.ends_with("dir") {
+                        swap();
+                    }
+                }),
+                // Opened, and not compared yet.
+                1 => crate::system::ENTERED.set(|_| swap()),
+                // Before and after the look at what is in it.
+                2 => crate::system::CHECKED.set(|path| {
+                    if !path.ends_with("dir") {
+                        swap();
+                    }
+                }),
+                _ => {}
+            }
+            let result = run(name, &args);
+            crate::system::CHECKED.set(|_| {});
+            crate::system::ENTERED.set(|_| {});
+            assert_eq!(state(&outside), before, "{name} {args:?} {moment}");
+            let shown = match result {
+                Ok(Val::Bytes(found)) => String::from_utf8_lossy(&found).into_owned(),
+                Ok(found @ Val::Map(_)) => match crate::domain::call(found, "toJson", &[]) {
+                    Ok(Val::Str(json)) => json.to_string(),
+                    other => panic!("{other:?}"),
+                },
+                Ok(Val::Str(found)) => found.to_string(),
+                _ => String::new(),
+            };
+            let size = format!("\"size\":{}", "outside, and longer".len());
+            assert!(
+                !shown.contains("outside") && !shown.contains(&size),
+                "{name} {args:?} {moment}: {shown}"
+            );
+            for made in ["new", "away/new"] {
+                let copied = fs::read_to_string(inside.join(made)).unwrap_or_default();
+                assert!(!copied.contains("outside"), "{name} {args:?} {moment}");
+            }
+        }
+    }
+}
+
+/// A file outside has a second name here, which somebody moves to and fro
+/// between the name of the call and the one that the host gives a new file.
+#[cfg(unix)]
+#[test]
+fn a_second_name_that_moves_is_not_one_of_the_host() {
+    use std::os::unix::fs::MetadataExt;
+    fn own(path: &Path) -> PathBuf {
+        let outside = fs::metadata(path.with_file_name("../outside")).unwrap();
+        path.with_file_name(format!(".kscript-{}.tmp", outside.ino()))
+    }
+    let dir = Temp::new(&[]);
+    fs::write(dir.0.join("outside"), "outside").unwrap();
+    fs::create_dir(dir.0.join("in")).unwrap();
+    dir.grant(&["--read"], "in");
+    let name = dir.0.join("in/name");
+    fs::hard_link(dir.0.join("outside"), &name).unwrap();
+    // The time of that change is over.
+    std::thread::sleep(Duration::from_millis(200));
+    crate::system::CHECKED.set(|path| {
+        if path.ends_with("name") {
+            let _ = fs::rename(path, own(path));
+        }
+    });
+    let result = run("hostStat", &[text("name")]);
+    crate::system::CHECKED.set(|_| {});
+    assert_eq!(result, Ok(Val::Null));
+    // Two changes can have one time when they come close together, so a name
+    // that is this new says nothing yet, also with the other one in its place.
+    let file = dir.0.join("in/file");
+    fs::write(&file, "text").unwrap();
+    let number = fs::metadata(&file).unwrap().ino();
+    let other = dir.0.join(format!("in/.kscript-{number}.tmp"));
+    let new = (0..1000).any(|_| {
+        let _ = fs::remove_file(&other);
+        fs::hard_link(&file, &other).unwrap();
+        let began = Instant::now();
+        let found = look(&file).map(drop);
+        // On a slow computer its time can be over by now.
+        let soon = began.elapsed() < Duration::from_millis(20);
+        assert!(!soon || found == Err(MOVED));
+        soon
+    });
+    assert!(new);
+    assert!(settled(|| look(&file)).unwrap().regular());
+}
+
+/// A program that was killed left the host's own name for a file. It goes with
+/// the first change, and does not keep the contents after the file is gone.
+#[cfg(unix)]
+#[test]
+fn a_name_that_a_killed_program_left_goes_with_the_file() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = Temp::new(&["--read", "--edit"]);
+    fs::create_dir(dir.0.join("sub")).unwrap();
+    for (name, args) in [
+        ("hostReplace", vec![text("name"), text("x")]),
+        ("hostAppend", vec![text("name"), text("x")]),
+        ("hostMove", vec![text("name"), text("sub/name")]),
+        ("hostDelete", vec![text("name"), Val::Bool(false)]),
+    ] {
+        let path = dir.0.join("name");
+        fs::write(&path, "text").unwrap();
+        let number = fs::metadata(&path).unwrap().ino();
+        fs::hard_link(&path, dir.0.join(format!(".kscript-{number}.tmp"))).unwrap();
+        assert_eq!(run(name, &args), Ok(Val::Bool(true)), "{name}");
+        assert!(dir.names().iter().all(|name| !unfinished(name)), "{name}");
+    }
+    assert_eq!(run("hostRead", &[text("sub/name")]), Ok(text("text")));
+}
+
+/// Names that never settle keep a listing for one second in all, not each.
+#[cfg(unix)]
+#[test]
+fn many_names_that_never_settle_do_not_stop_a_listing() {
+    let dir = Temp::new(&["--read", "--edit"]);
+    fs::create_dir(dir.0.join("sub")).unwrap();
+    for number in 0..20 {
+        let name = dir.0.join(format!("sub/{number}"));
+        std::os::unix::fs::symlink(".kscript-1.tmp", name).unwrap();
+    }
+    let root = Some(dir.0.clone());
+    // What a program has for one call.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let found = list(&root, "", true, deadline).unwrap();
+    assert_eq!(listed(&found), ["sub"]);
+    assert_eq!(field(&found, "skipped"), Val::Int(20));
+}
+
 /// Another program replaces the file in one step between the check and the use,
 /// as two that run the same script do. Once is no reason to stop.
 #[test]
@@ -361,6 +588,37 @@ fn a_name_that_is_held_for_a_file_is_looked_at_again() {
     crate::system::CHECKED.set(|_| {});
 }
 
+/// Windows: another program holds the name for a file that it moves there, with
+/// an empty one, after the look and before the use.
+#[cfg(windows)]
+#[test]
+fn a_name_that_is_held_after_the_look_is_not_read_as_empty() {
+    let dir = Temp::new(&["--read", "--write", "--edit"]);
+    for (name, args) in reaching("name") {
+        if !["hostRead", "hostReadBytes", "hostReadOrNull"].contains(&name) {
+            continue;
+        }
+        fs::write(dir.0.join("name"), "old").unwrap();
+        fs::write(dir.0.join("first"), "").unwrap();
+        fs::write(dir.0.join("next"), "the newer text").unwrap();
+        crate::system::CHECKED.set(|path| {
+            if !path.ends_with("name") {
+            } else if fs::remove_file(path.with_file_name("first")).is_ok() {
+                fs::remove_file(path).unwrap();
+                crate::system::hold(path).unwrap();
+            } else {
+                let _ = fs::rename(path.with_file_name("next"), path);
+            }
+        });
+        let result = run(name, &args);
+        crate::system::CHECKED.set(|_| {});
+        match name {
+            "hostReadBytes" => assert_eq!(result, Ok(Val::Bytes(b"the newer text"[..].into()))),
+            _ => assert_eq!(result, Ok(text("the newer text")), "{name}"),
+        }
+    }
+}
+
 /// Both programs found no file. The first line must not go where the second is.
 #[test]
 fn two_that_create_a_file_to_add_to_it_keep_both_lines() {
@@ -401,6 +659,39 @@ fn a_name_that_is_taken_at_that_moment_is_never_replaced() {
         assert_eq!(fs::read(dir.0.join("from")).unwrap(), b"ours", "{name}");
     }
     assert_eq!(dir.names(), ["from", "to"]);
+}
+
+/// A code that says nothing about this moment is asked about again, but not for
+/// long: a full disk stays full.
+#[test]
+fn a_code_without_a_known_reason_is_not_the_last_word() {
+    let other = || Err(since(io::Error::other("such as EINVAL")));
+    let mut tries = 0;
+    let done = settled(|| {
+        tries += 1;
+        if tries == 1 { other() } else { Ok(()) }
+    });
+    assert_eq!((done, tries), (Ok(()), 2));
+    tries = 0;
+    let done: Checked<()> = settled(|| {
+        tries += 1;
+        other()
+    });
+    assert_eq!((done, tries), (Err(IO), 4));
+}
+
+/// The folder of a new file is gone just when the file gets its name. Holding
+/// the name could leave something behind in a folder that was moved.
+#[test]
+fn a_file_whose_folder_is_gone_does_not_hold_its_name() {
+    let dir = Temp::new(&[]);
+    // Something that has the name while it is held changes the time of this.
+    let before = fs::metadata(&dir.0).unwrap().modified().unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    let done = place(&dir.0.join("gone"), &dir.0.join("name"));
+    assert_eq!(done.map_err(since), Err(MOVED));
+    let after = fs::metadata(&dir.0).unwrap().modified().unwrap();
+    assert_eq!(after, before);
 }
 
 /// Another program deletes what the look has found.

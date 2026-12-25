@@ -1,7 +1,8 @@
 // Shared by the VM and standalone programs using the reviewed process adapter.
 use crate::{
+    disk::entered,
     gc::Shared,
-    system::{metadata, resolve, root},
+    system::{Place, metadata, root},
     values::{MAX_BYTES, Val},
 };
 use std::{
@@ -119,22 +120,8 @@ pub fn run(
     };
     let path = chosen(programs, text("program")?)?;
     let folder = match text("folder")? {
-        None => path.parent().ok_or(DENIED)?.to_path_buf(),
-        Some(name) => {
-            let folder = match name {
-                "" => root.clone().ok_or(DENIED)?,
-                _ => resolve(root, name, deadline)?,
-            };
-            let meta = metadata(&folder)?;
-            if !meta.is_dir() {
-                return Err(if meta.regular() {
-                    "KS_FILE_MISSING"
-                } else {
-                    DENIED
-                });
-            }
-            folder
-        }
+        None => Place::new(path.parent().ok_or(DENIED)?.to_path_buf()),
+        Some(name) => entered(root, name, deadline)?,
     };
     let mut variables = BTreeMap::new();
     let mut set = |name, value| {

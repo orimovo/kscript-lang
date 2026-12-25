@@ -3,12 +3,10 @@
 // owns types and caching. This module only confines a name, hashes a static
 // file and streams either, cutting the reply short if the file is rewritten
 // before the last frame.
-// As with other grants the tree must be trusted: a directory swapped during a
-// request cannot be prevented with path checks.
 use crate::{
     gc::Shared,
     sha256,
-    system::{Found, changed, opened, settled},
+    system::{Found, changed, opened},
     values::Val,
 };
 use std::{
@@ -62,26 +60,13 @@ pub(crate) fn stamp(meta: &fs::Metadata) -> Stamp {
     (meta.len(), meta.modified().ok(), dev, ino, ctime, nanos)
 }
 
-// The file and what is known of it from its handle.
-fn open(root: &Option<PathBuf>, name: &str, deadline: Instant) -> Option<(fs::File, Found)> {
-    settled(|| {
-        let (file, found) = opened(root, name, deadline)?;
-        // A new file still loses the host's name for it, which changes its time.
-        #[cfg(unix)]
-        if std::os::unix::fs::MetadataExt::nlink(&*found) != 1 {
-            return Err(crate::system::MOVED);
-        }
-        Ok((file, found))
-    })
-    .ok()
-}
-
-// As `open`, for the names that a visitor may ask for.
+// The file and what is known of it from its handle, for the names that a visitor
+// may ask for.
 fn asset(root: &Path, name: &str, deadline: Instant) -> Option<(PathBuf, fs::File, Found)> {
     if !plain(name) {
         return None;
     }
-    let (file, found) = open(&Some(root.to_path_buf()), name, deadline)?;
+    let (file, found) = opened(&Some(root.to_path_buf()), name, deadline).ok()?;
     Some((root.join(name), file, found))
 }
 
@@ -143,7 +128,7 @@ pub(crate) fn part(
     seen: (i64, i64),
     deadline: Instant,
 ) -> Option<Rest> {
-    let (mut file, meta) = open(root, name, deadline)?;
+    let (mut file, meta) = opened(root, name, deadline).ok()?;
     let same = (i64::try_from(meta.len()).ok()?, changed(&meta)) == seen;
     let (from, left) = (u64::try_from(from).ok()?, u64::try_from(length).ok()?);
     if !same || from.checked_add(left)? > meta.len() {
