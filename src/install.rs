@@ -4,7 +4,7 @@
 //! them. `lib add` chooses the ones of the installed catalogue, all or none,
 //! and gives no package a permission. It only says which are needed, by
 //! compiling each library as the application would.
-use super::change::{Change, folder, missing, untouched};
+use super::change::{Change, folder, missing, occupied, untouched};
 use super::*;
 
 /// One package as the catalogue or a local folder holds it.
@@ -274,14 +274,14 @@ pub(super) fn install(
         if !missing(&place) {
             // A link, or a folder with a file missing, is no copy of it either.
             if !release.holds(&place).unwrap_or_default() {
-                return Err(conflict(&release.id, CHANGED));
+                return Err(occupied(&release.id));
             }
             continue;
         }
         // The manifest names this copy already, so it is no leftover of an add
         // that fails. A project that lost several gets them back one by one.
         let stays = listed.contains(&release.id);
-        change.stage(release, stays)?;
+        change.stage(release, stays, None)?;
     }
     let ids: Vec<&str> = items.iter().filter_map(|i| i["package"].as_str()).collect();
     let mut check = Check::new(root, &data, &change, &omit)?;

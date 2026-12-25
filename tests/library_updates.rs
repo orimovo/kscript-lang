@@ -279,10 +279,7 @@ fn a_changed_folder_and_a_package_of_your_own_stay_as_they_are() {
     let file = "libraries/kscript-wire/notes.txt";
     app.put(file, "mine");
     let state = app.state();
-    let reply = app.ok(&["lib", "update"]);
-    assert_eq!(reply["changed"], false);
-    assert_eq!(reason(&reply, WIRE), "changed");
-    assert_eq!(reason(&reply, "acme/own"), "elsewhere");
+    app.fails(&["lib", "update"], "KS_PACKAGE_CONFLICT");
     for id in [WIRE, "acme/own"] {
         let error = app.fails(&["lib", "update", id], "KS_PACKAGE_CONFLICT");
         assert_eq!(error[0]["package"], id);
@@ -294,6 +291,10 @@ fn a_changed_folder_and_a_package_of_your_own_stay_as_they_are() {
     app.fails(&["lib", "update", "--force"], "KS_USAGE");
     app.put(file, "mine");
     assert_eq!(app.state(), state);
+    // Your own package stops no update.
+    fs::remove_file(app.root.join(file)).unwrap();
+    let reply = app.ok(&["lib", "update"]);
+    assert_eq!(reason(&reply, "acme/own"), "elsewhere");
 }
 
 #[test]
@@ -414,6 +415,229 @@ fn a_change_that_was_cut_short_is_taken_back_or_finished() {
     held.lock().unwrap();
     app.fails(&["lib", "update"], "KS_PACKAGE_CONFLICT");
     assert!(work.join("old/kscript-wire").exists());
+}
+
+/// Whatever stands where a library goes stays, and the command changes nothing.
+fn keeps(app: &App, args: &[&str]) {
+    let state = app.state();
+    let error = app.fails(args, "KS_PACKAGE_CONFLICT");
+    assert_eq!(error[0]["package"], TINT, "{args:?}");
+    assert_eq!(error[0]["file"], "libraries/kscript-tint", "{args:?}");
+    assert_eq!(app.state(), state, "{args:?}");
+}
+
+fn mine(app: &App) {
+    fs::create_dir_all(app.root.join("libraries/kscript-tint")).unwrap();
+    app.put("libraries/kscript-tint/notes.txt", "mine");
+}
+
+#[test]
+fn an_update_keeps_a_folder_of_your_own_where_a_new_library_goes() {
+    let app = App::behind();
+    mine(&app);
+    for args in [
+        &["lib", "update"][..],
+        &["lib", "update", "--dry-run"],
+        &["lib", "update", "--anyway"],
+        &["lib", "update", WIRE],
+    ] {
+        keeps(&app, args);
+    }
+    // Also when your own declaration points at it.
+    Package::new("acme/own", "1.0.0")
+        .file("src/index.kscript", OLD)
+        .write_to(&app.root.join("libraries/kscript-tint"));
+    app.declare("acme/own", "path", json!("libraries/kscript-tint"));
+    keeps(&app, &["lib", "update"]);
+    // A file of that name is kept as well.
+    fs::remove_dir_all(app.root.join("libraries/kscript-tint")).unwrap();
+    let mut manifest: Value = serde_json::from_str(&app.text("kscript.json")).unwrap();
+    manifest["dependencies"]
+        .as_object_mut()
+        .unwrap()
+        .remove("acme/own");
+    app.put("kscript.json", &manifest.to_string());
+    app.put("libraries/kscript-tint", "mine");
+    keeps(&app, &["lib", "update"]);
+}
+
+/// A second way into a folder. On Windows a junction, which anyone can make.
+fn link(at: &Path, target: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, at).unwrap();
+    #[cfg(windows)]
+    {
+        // `cmd` cannot take the `\\?\` form.
+        let plain = |path: &Path| path.to_str().unwrap().replace(r"\\?\", "");
+        let made = Command::new("cmd")
+            .args(["/d", "/c", "mklink", "/J", &plain(at), &plain(target)])
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+}
+
+/// Every way of asking for an update stops at what stands in `libraries/`, a
+/// dry run too, and names it.
+fn every_update_keeps(app: &App, id: &str) {
+    let folder = format!("libraries/{}", id.replace('/', "-"));
+    for args in [
+        &["lib", "update"][..],
+        &["lib", "update", "--anyway"],
+        &["lib", "update", "--dry-run"],
+        &["lib", "update", WIRE],
+        &["lib", "update", WIRE, "--anyway"],
+        &["lib", "update", WIRE, "--dry-run"],
+    ] {
+        let state = app.state();
+        let error = app.fails(args, "KS_PACKAGE_CONFLICT");
+        assert_eq!(error[0]["package"], id, "{args:?}");
+        assert_eq!(error[0]["file"], folder.as_str(), "{args:?}");
+        assert_eq!(app.state(), state, "{args:?}");
+    }
+}
+
+/// The place of a library that the update would bring, then of one that it
+/// would move.
+#[test]
+fn an_update_keeps_a_repository_of_your_own() {
+    for id in [TINT, WIRE] {
+        let app = App::behind();
+        let folder = app.root.join("libraries").join(id.replace('/', "-"));
+        fs::create_dir_all(folder.join(".git")).unwrap();
+        fs::write(folder.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        every_update_keeps(&app, id);
+    }
+}
+
+#[test]
+fn an_update_keeps_a_file_of_your_own() {
+    for id in [TINT, WIRE] {
+        let app = App::behind();
+        let place = app.root.join("libraries").join(id.replace('/', "-"));
+        if place.exists() {
+            fs::remove_dir_all(&place).unwrap();
+        }
+        fs::write(&place, "mine").unwrap();
+        every_update_keeps(&app, id);
+        assert_eq!(fs::read_to_string(&place).unwrap(), "mine");
+    }
+}
+
+/// What it leads to is left alone too, also when that is what was installed.
+#[test]
+fn an_update_keeps_a_link_of_your_own() {
+    for id in [TINT, WIRE] {
+        let app = App::behind();
+        let place = app.root.join("libraries").join(id.replace('/', "-"));
+        let target = app.root.join("elsewhere");
+        if place.exists() {
+            fs::rename(&place, &target).unwrap();
+        } else {
+            fs::create_dir(&target).unwrap();
+            fs::write(target.join("notes.txt"), "mine").unwrap();
+        }
+        link(&place, &target);
+        every_update_keeps(&app, id);
+        assert!(place.symlink_metadata().unwrap().file_type().is_symlink());
+    }
+}
+
+#[test]
+fn an_add_keeps_a_folder_of_your_own_where_a_library_goes() {
+    let app = App::new(after());
+    mine(&app);
+    keeps(&app, &["lib", "add", TINT]);
+    // Also a library that another one brings.
+    keeps(&app, &["lib", "add", WIRE]);
+    assert!(!app.root.join("libraries/kscript-wire").exists());
+}
+
+/// Two libraries have newer releases. One folder was edited, so neither moves
+/// until that one is left out.
+#[test]
+fn an_update_keeps_an_edited_library_and_moves_nothing_else_with_it() {
+    let was = library(TINT, "0.9.0", "export fn shade(): int => 1", &[]);
+    let mut app = App::new(before().add(was));
+    app.ok(&["lib", "add", WIRE]);
+    app.ok(&["lib", "add", TINT]);
+    let apart = || library(WIRE, "0.1.0-rc.2", "export fn one(): int => 11", &[]);
+    app.catalogue = Catalogue::new().add(apart()).add(tint()).build();
+    app.put(
+        "libraries/kscript-tint/src/index.kscript",
+        "export fn shade(): int => 9",
+    );
+    for args in [
+        &["lib", "update"][..],
+        &["lib", "update", "--dry-run"],
+        &["lib", "update", "--anyway"],
+        &["lib", "update", TINT],
+        &["lib", "update", WIRE, TINT],
+    ] {
+        keeps(&app, args);
+    }
+    // Nothing newer goes there, so it stops nothing.
+    let same = before().add(library(TINT, "0.9.0", "export fn shade(): int => 1", &[]));
+    let now = std::mem::replace(&mut app.catalogue, same.build());
+    let reply = app.ok(&["lib", "update"]);
+    assert_eq!(reason(&reply, TINT), "changed");
+    app.catalogue = now;
+    // With only a file of your own beside it, the other one can move alone.
+    fs::remove_file(app.root.join("libraries/kscript-tint/src/index.kscript")).unwrap();
+    app.put(
+        "libraries/kscript-tint/src/index.kscript",
+        "export fn shade(): int => 1",
+    );
+    app.put("libraries/kscript-tint/notes.txt", "mine");
+    app.ok(&["lib", "update", WIRE]);
+    assert_eq!(app.text("libraries/kscript-tint/notes.txt"), "mine");
+}
+
+/// A change was cut short before the first folder moved. What came to stand
+/// there since is not the update's to take away.
+#[test]
+fn a_cut_short_change_keeps_a_folder_of_your_own() {
+    let app = App::behind();
+    let done = App::behind();
+    done.ok(&["lib", "update"]);
+    let plan = json!([{"id": TINT, "pin": done.dependency(TINT)["pin"]}]);
+    let work = app.root.join("libraries/.change");
+    fs::create_dir_all(&work).unwrap();
+    fs::write(work.join("lock"), "").unwrap();
+    fs::write(work.join("plan.json"), plan.to_string()).unwrap();
+    mine(&app);
+    app.fails(&["lib", "update"], "KS_PACKAGE_CONFLICT");
+    app.fails(&["lib", "get"], "KS_PACKAGE_CONFLICT");
+    assert_eq!(app.text("libraries/kscript-tint/notes.txt"), "mine");
+}
+
+/// `make` adds the libraries that its new file imports.
+#[test]
+fn make_keeps_a_folder_of_your_own_where_a_library_goes() {
+    let routes = library("kscript/docker", "1.0.0", OLD, &[]);
+    let app = App::new(Catalogue::new().add(routes));
+    app.put(
+        "kscript.json",
+        r#"{"schemaVersion":1,"main":"main.kscript"}"#,
+    );
+    app.put("main.kscript", "echo 1");
+    fs::create_dir_all(app.root.join("libraries/kscript-docker")).unwrap();
+    app.put("libraries/kscript-docker/notes.txt", "mine");
+    let state = app.state();
+    for args in [
+        &["make", "docker", "--add", "--dry-run"][..],
+        &["make", "docker", "--add"],
+    ] {
+        let output = app.output(args);
+        let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(!output.status.success(), "{reply}");
+        assert_eq!(
+            reply["diagnostics"][0]["code"], "KS_PACKAGE_CONFLICT",
+            "{reply}"
+        );
+        assert_eq!(reply["diagnostics"][0]["file"], "libraries/kscript-docker");
+        assert_eq!(app.state(), state);
+    }
 }
 
 #[cfg(unix)]
