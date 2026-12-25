@@ -548,6 +548,29 @@ mod carried {
             }
         }
 
+        /// While a file is open for the build, Windows takes no name from it.
+        #[cfg(windows)]
+        #[test]
+        fn a_file_keeps_its_name_while_it_is_read() {
+            thread_local!(static KEPT: Cell<bool> = const { Cell::new(false) });
+            fn take() {
+                KEPT.set(fs::remove_file(of("p/b")).is_err());
+            }
+            let base = fs::canonicalize(std::env::temp_dir()).unwrap();
+            let base = base.join(format!("ks-kept-{}", std::process::id()));
+            let root = base.join("p");
+            fs::create_dir_all(&root).unwrap();
+            fs::write(root.join("b"), "old").unwrap();
+            fs::write(root.join("kscript.json"), r#"{"build":{"files":["b"]}}"#).unwrap();
+            BASE.set(base.clone());
+            OPEN.set(take);
+            let result = carried(&root).map(|carried| carried.pack);
+            OPEN.set(|| {});
+            fs::remove_dir_all(base).unwrap();
+            assert!(KEPT.get());
+            assert!(result.unwrap().ends_with(b"old"));
+        }
+
         #[test]
         fn a_pack_lists_each_file_with_its_lengths() {
             let root = std::env::temp_dir().join(format!("ks-pack-{}", std::process::id()));
