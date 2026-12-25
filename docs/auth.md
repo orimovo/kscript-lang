@@ -71,39 +71,63 @@ Store `user.subject` as the owner of records. Compare it on every read and write
 
 ## Browser sign-in
 
-Browsers use a cookie and a CSRF token. On `GET`, call `auth.browser(request, origin)`. It gives the identity, the token and any cookie to send. On `POST`, the `auth.browser...` helpers check the origin, cookie and token.
+Unreleased: this part needs `kscript/auth` 0.1.0-rc.13 and `kscript/http` 0.3.0-rc.8.
 
-`origin` is your public HTTPS address, written in code. Never take it from a request.
+Browsers use a cookie and a CSRF token. Name the public address in the root `kscript.json` and run `kscript lock`. It decides whose cookies count, so it is never taken from a request.
+
+```json
+{
+  "schemaVersion": 1,
+  "http": { "origin": "https://shop.example", "referrerPolicy": ["same-origin"] },
+  "environments": {
+    "staging": { "origin": "https://staging.shop.example" },
+    "local": { "default": true }
+  }
+}
+```
+
+A handler that asks for `auth.User` then takes the cookie too, also for a write.
 
 ```kscript service
 import "kscript/auth" as auth
-import "kscript/http" as http
 import "kscript/routes" as routes
-import "kscript/web" as web
 
-const origin: string = "https://accounts.example.test"
+struct Rename { name: string }
 
-fn home(request: http.Request): web.Response {
-    let view = auth.browser(request, origin)
-    let page = view.identity->isSignedIn() ? "Signed in" : '<form method="post" action="/login"><input type="hidden" name="csrf" value="' + view.csrf + '"><input name="address" type="email"><input name="password" type="password"><button>Sign in</button></form>'
-    var reply = routes.html(page)->withHeader("Referrer-Policy", auth.referrerPolicy)
-    if view.setCookie != "" => reply = reply->withSession(view.setCookie)
-    return reply
-}
-
-struct SignIn { csrf: string, address: email, password: string }
-
-fn login(input: SignIn, request: http.Request): web.Response {
-    let cookie = auth.browserLogin(request, origin, input.csrf, input.address, input.password)
-    if cookie == null => return routes.text("", http.forbidden)
-    return routes.redirect(home)->asResponse()->withSession(cookie ?? "")
-}
+fn me(user: auth.User): string => "Hello {user.name}"
+fn rename(user: auth.User, input: Rename): string => "{user.name} becomes {input.name}"
 
 routes {
-    get("/", home)->name(home)
-    post("/login", login)
+    get("/me", me)
+    post("/me", rename)
 }
 ```
+
+| Request with the session cookie | Answer |
+| --- | --- |
+| GET or HEAD to the address, not from another site | The handler runs |
+| Any other method, with `Origin` of the site and the proof of a page in the field `csrf` or the header `X-CSRF-Token` | The handler runs |
+| Without that proof, with two different ones, to another host, or with a bearer token beside it | 401. The handler does not run |
+
+### Sign in on your own computer
+
+`kscript serve main.kscript --env local` lets sign-in work on `http://localhost`, `127.0.0.1` and `[::1]` with any port, also in Safari. All of these must hold:
+
+- The program runs from its source. A built program never accepts `http`, whatever a setting says.
+- The environment is `local` or `dev`.
+- The browser is on this computer. ⚠️ A container, a forwarded port or a proxy that says so in a header counts as another computer.
+
+Without an address and without localhost, `kscript serve` says at the start that sign-in needs one, and every sign-in page fails.
+
+### The pages
+
+On `GET`, call `auth.browser(request)`. It gives the identity, the token and any cookie to send. On `POST`, the `auth.browser...` helpers check the site, cookie and token.
+
+1. Show `view.csrf` in a hidden field of the form, and send `view.setCookie` with `->withSession(..)`.
+2. Send the page with `->withHeader("Referrer-Policy", auth.referrerPolicy)`.
+3. On `POST` call `auth.browserLogin(request, input.csrf, input.address, input.password)`. It gives the new cookie, or `null`.
+
+The [account example](https://github.com/orimovo/kscript-libraries/tree/main/examples/accounts) has every page, and its tests run it.
 
 ⚠️ Declare `"http": {"referrerPolicy": ["same-origin"]}` in the root `kscript.json`. Without it every browser form is refused.
 
@@ -117,6 +141,19 @@ routes {
 | `auth.requestRecovery` / `auth.resetPassword` | Password reset by one-time code |
 
 Sessions last one hour by default, up to 30 days (`ttlSeconds`). Recovery is off until you set `recoveryOutbox` in `kscript-services.json`. Your own sender then emails the codes. See the [account example](https://github.com/orimovo/kscript-libraries/tree/main/examples/browser-auth).
+
+### Keep values for a visitor
+
+`auth.session(request)` keeps text, numbers, lists, maps, structs and enums with the session, also for a guest.
+
+| Call | Answer |
+| --- | --- |
+| `session->put("basket", Basket(items: [7, 9]))` | True when it is kept |
+| `session->value("basket", Basket(items: []))` | A `Basket` |
+| `session->flash("saved", true)` | Kept until it is read once |
+| `session->pull("sizes", [1])` | The list, which is then removed |
+
+`value` and `pull` give the type of the fallback. A kept value that does not fit it any more, for example after you changed the struct, gives the fallback. A hidden or private field anywhere in a value is an error that names the field, and nothing is kept.
 
 ## Sign in with OpenID Connect
 

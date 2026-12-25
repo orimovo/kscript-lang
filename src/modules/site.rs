@@ -3,10 +3,15 @@
 //! cookies count, so it is reviewed with the program: the lock lists it, the
 //! compiler writes it into the program and no request or variable changes it.
 use super::{Module, environment, http_policy};
-use crate::json::json;
+use crate::{
+    json::json,
+    vm::{Op, Program},
+};
 use serde_json::{Map, Value};
 
 const KEY: &str = "origin";
+/// What `kscript/auth` asks its service for a new visitor.
+const BEGINS: &str = "auth.beginBrowser";
 
 /// Move each origin to where the lock lists what the application allows:
 /// `origin` for the project and `origin.staging` for an environment.
@@ -18,7 +23,11 @@ pub(super) fn listed(policy: &mut Value, environments: Option<&Value>) -> bool {
     if let Some(own) = policy.remove(KEY) {
         found.insert(KEY.into(), json!([own]));
     }
-    for (name, fields) in environments.and_then(Value::as_object).into_iter().flatten() {
+    for (name, fields) in environments
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+    {
         if let Some(own) = fields.get(KEY) {
             found.insert([KEY, ".", name].concat(), json!([own]));
         }
@@ -58,6 +67,19 @@ pub(crate) fn local() -> bool {
     environment::running() && environment::current().is_some_and(|n| n == "dev" || n == "local")
 }
 
+/// Whether a program starts browser sessions and has no address for them, so
+/// that every sign-in page fails. Said once at the start, before a visitor
+/// finds out: a made-up cookie must never be able to fill a log.
+pub(crate) fn missing(root: &Module, program: &Program) -> bool {
+    let begins = |op: &Op| matches!(op, Op::String(s) if *program.strings[*s] == *BEGINS);
+    chosen(root).is_none()
+        && !local()
+        && program.strings.iter().any(|s| **s == *BEGINS)
+        && (program.reachable().iter())
+            .zip(&program.bodies)
+            .any(|(kept, body)| *kept && body.ops.iter().any(begins))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -66,7 +88,16 @@ mod tests {
     #[test]
     fn only_a_run_from_source_in_two_environments_is_local() {
         for mode in [Mode::Check, Mode::Run, Mode::Build, Mode::Test] {
-            for name in ["dev", "local", "ci", "prod", "production", "Local", "none", "test"] {
+            for name in [
+                "dev",
+                "local",
+                "ci",
+                "prod",
+                "production",
+                "Local",
+                "none",
+                "test",
+            ] {
                 environment::pretend(mode, name);
                 let expected = mode == Mode::Run && matches!(name, "dev" | "local");
                 assert_eq!(local(), expected, "{name}");

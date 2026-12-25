@@ -3430,12 +3430,12 @@ impl<'a> Parser<'a> {
             .iter()
             .any(|(v, bound)| Some(v.as_str()) == result && bound.is_none());
         if !free
-            || !params
-                .iter()
-                .any(|p| p.name == name
+            || !params.iter().any(|p| {
+                p.name == name
                     && Some(p.ty.as_str()) == result
                     && !p.optional
-                    && p.default.is_none())
+                    && p.default.is_none()
+            })
             || self.bodyless_ok && !matches!(self.text(), "{" | "=>")
         {
             return Err(

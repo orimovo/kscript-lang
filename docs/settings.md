@@ -72,6 +72,7 @@ The first source with a value wins.
 ```
 
 - 6 to 8 are laid over each other, key by key.
+- `"origin": "https://shop.example"` under `http`, or under an environment, names the [address of the site](auth.md#browser-sign-in). It is a right and no setting, so a change needs `kscript lock`.
 - ⚠️ A secret in `kscript.json`, `config({..})` or `env(set:)` is refused, because other people read those files. That counts inside a list too, so give each secret a setting of its own. Put it in `.env.NAME`, or give the server a variable.
 - A misspelt key or a value of the wrong type is an error with its line.
 - `--read-env NAME` is needed for a variable of your shell, and never for a `.env` file. The file is part of your project. The shell is not.

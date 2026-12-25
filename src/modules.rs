@@ -6209,8 +6209,13 @@ mod tests {
         let import = IMPORT.replace("acme/math", "kscript/http");
         project.write(MANIFEST, &app);
         project.parse(&import).unwrap();
-        for site in ["Lax", "Strict"] {
-            let policy = format!(r#"1,"http":{{"sessionSameSite":["{site}"]}},"#);
+        for policy in [
+            r#""http":{"sessionSameSite":["Lax"]}"#,
+            r#""http":{"sessionSameSite":["Strict"]}"#,
+            r#""http":{"origin":"https://shop.example"}"#,
+            r#""environments":{"staging":{"origin":"https://shop.example"}}"#,
+        ] {
+            let policy = format!("1,{policy},");
             project.write(MANIFEST, &app.replacen("1,", &policy, 1));
             project.denied(&import, "KS_MANIFEST");
         }
@@ -6257,17 +6262,41 @@ mod tests {
             r#"{"redirectOrigins":["https://a@example.org"]}"#,
             r#"{"redirectOrigins":["https://example.org:443"]}"#,
             r#"{"redirectOrigins":["https://Example.org"]}"#,
+            r#"{"origin":"http://example.org"}"#,
+            r#"{"origin":"http://localhost:8000"}"#,
+            r#"{"origin":"https://example.org/"}"#,
+            r#"{"origin":["https://example.org"]}"#,
+            r#"{"origin":null}"#,
+            r#"{"origin.staging":["https://example.org"]}"#,
         ] {
             project.write(MANIFEST, &format!(r#"{{"schemaVersion":1,"http":{bad}}}"#));
             project.denied("echo 1", "KS_MANIFEST");
+            // An environment takes the same address by the same rules.
+            if let Some(origin) = bad.strip_prefix(r#"{"origin":"#) {
+                let environment = format!(r#"{{"staging":{{"origin":{origin}}}"#);
+                project.write(
+                    MANIFEST,
+                    &format!(r#"{{"schemaVersion":1,"environments":{environment}}}"#),
+                );
+                project.denied("echo 1", "KS_MANIFEST");
+            }
         }
+        let good = r#""http":{"origin":"https://example.org"},"environments":{"staging":{"origin":"https://staging.example.org:8443"}}"#;
+        project.write(MANIFEST, &format!(r#"{{"schemaVersion":1,{good}}}"#));
+        project.parse("echo 1").unwrap();
         project.write(MANIFEST, APP);
         project.write(INDEX, "fn foo() {}");
-        project.write(
-            "packages/math/kscript.json",
-            &LIB.replace("1,", r#"1,"http":{"cookieDomains":["evil.test"]},"#),
-        );
-        project.denied(IMPORT, "KS_MANIFEST");
+        for wider in [
+            r#""http":{"cookieDomains":["evil.test"]}"#,
+            r#""http":{"origin":"https://evil.test"}"#,
+            r#""environments":{"prod":{"origin":"https://evil.test"}}"#,
+        ] {
+            project.write(
+                "packages/math/kscript.json",
+                &LIB.replace("1,", &format!("1,{wider},")),
+            );
+            project.denied(IMPORT, "KS_MANIFEST");
+        }
     }
 
     #[test]

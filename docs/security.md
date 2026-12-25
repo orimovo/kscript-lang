@@ -427,12 +427,26 @@ The HTTP adapter sends strict headers, same-origin redirects and no cross-site c
     "permissionsPolicy": ["camera=(self)"],
     "cookieDomains": ["example.org"],
     "redirectOrigins": ["https://git.example.org"],
-    "sessionSameSite": ["Strict"]
+    "sessionSameSite": ["Strict"],
+    "origin": "https://shop.example"
   }
 }
 ```
 
 `sessionSameSite` is the one entry that tightens. Sign-in cookies from `kscript/auth` and `kscript/oidc` are `SameSite=Lax` by default, and `["Strict"]` holds both to `Strict`. It takes one value, `Lax` or `Strict`, and needs `kscript/http` 0.3.0-rc.3 or later. With an older adapter the application is refused as `KS_MANIFEST`. Removing the entry loosens the cookies without the `kscript lock` review that a new entry needs, though `--locked` still reports the changed manifest. The OIDC sign-in state cookie stays `Lax`.
+
+`origin` is the one public address of the site, unreleased. An environment can have its own: `"environments": {"staging": {"origin": "https://staging.shop.example"}}`. Session cookies count only for a request to it.
+
+| Rule for `origin` | Why |
+| --- | --- |
+| One `https` address without a path, user info, wildcard or default port. Anything else is `KS_MANIFEST` with a correct example | A host that is almost right must not count |
+| Compiled into the program, and in the lock as `http.origin:…` and `http.origin.staging:…` | A change is reviewed as a new right |
+| `Host` is compared with it byte by byte and never copied into an answer. `X-Forwarded-Host` is not read | A visitor chooses both |
+| A dependency manifest with `http` or `environments` is `KS_MANIFEST` | A package must not choose whose cookies count |
+| `http://localhost`, `127.0.0.1` and `[::1]` count only in a run from source, in the environment `dev` or `local`, from a loopback peer without a proxy header. The compiler writes `false` into every other program | Cookies on `http` have no `Secure` |
+| It needs `kscript/http` 0.3.0-rc.8. An older adapter with this key is `KS_MANIFEST` | It would ignore the key |
+
+Tests: `tests/http_policy.rs`, `modules::site`, and `tests/signed_in.py` of kscript-libraries.
 
 Each entry is an exact value. A dependency manifest with `http` is `KS_MANIFEST`. A new or widened entry stops with `KS_LOCK_DRIFT` until `kscript lock`, and the values are fixed into a standalone build. A build without the `host` feature, such as the production `kscript`, refuses a manifest with `http` as `KS_MANIFEST`. A library can select a declared value, so declare only values that are safe for every response. A library delegated raw `listen` writes its own responses and is not bound by these entries.
 

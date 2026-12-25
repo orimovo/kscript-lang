@@ -1173,6 +1173,23 @@ The call site infers the variables from its arguments and receiver, then checks 
 
 A callback parameter may name a type variable: `fn find<T>(self: list<T>, test: fn(T): bool): T?`. Each variable the arguments before it fixed becomes that type, so `fn(i) => i.closed` reads `Issue` fields and a callback for another type is `KS_TYPE` at the callback. A variable no earlier argument fixed is `any`, so a callback result variable is not inferred yet. Put the list first. A list method over any element type is written `self: list<T>` and applies to a typed list. A callback result variable is still not inferred. Tests: `callback` in `tests/generics.rs`.
 
+A function that reads stored data can end its result in `catch` and a parameter of the same type (unreleased). The call checks the result as a request body is checked. When it does not fit, the caller gets that argument.
+
+```kscript
+struct Basket { items: list<int> }
+
+fn read<T>(text: string, fallback: T): T catch fallback {
+    return text->parseJson() catch Type => fallback
+}
+
+let empty = Basket(items: [])
+echo read('{"items": [7, 9]}', empty).items.length
+echo read('{"items": "x"}', empty).items.length
+echo read("5", 0) + 1
+```
+
+This prints `2`, `0` and `6`. Without `catch fallback` the second line ends the program with `KS_TYPE`. The result is one type variable without a bound, and the parameter has no default. A type that data cannot become is `KS_TYPE` at the call. Tests: `a_result_that_does_not_fit` in `tests/generics.rs`.
+
 ### Generic records
 
 ```kscript
