@@ -80,4 +80,4 @@ cargo test --features host,fast-build --test it -- own_program make::
 python3 -B tools/check.py
 ```
 
-In kscript-libraries: `window.py`, `window_program.py`, `app_program.py --shell`, `desktop_samples.py`, `programs.py` and `cargo test --manifest-path desktop/Cargo.toml`. Its branch run does all of them on macOS and Linux. On Windows the run of 24 December ended at the first real window, because the machine has no OpenGL 2. It now gets Mesa for the test. Until a run passes, a window or an app on Windows is unproven.
+In kscript-libraries: `window.py`, `window_program.py`, `app_program.py --shell`, `desktop_samples.py`, `programs.py` and `cargo test --manifest-path desktop/Cargo.toml`. Its branch run opens real windows and a packaged app on Linux x64, macOS arm64 and Windows x64, and run 51707927280 passed on all three. The Windows machine has no graphics card, so Mesa draws there. `kscript build --app` printed the path of an app in the long form of Windows, which PowerShell refuses. It prints the usual form now.
