@@ -178,12 +178,15 @@ impl Listing {
                 if below == 1 {
                     self.more = true;
                 } else {
-                    let inside = inner.enter().and_then(|()| {
+                    let inside = patient(&self.until, || inner.enter());
+                    let inside = inside.and_then(|()| {
                         self.visit(&inner, &format!("{full}/"), below - 1, deadline)
                     });
                     match inside {
                         // Another one has the name since the look.
                         Err(MISSING | MOVED) => {}
+                        // A folder whose names this user may not look up.
+                        Err(DENIED) => self.skipped += 1,
                         done => done?,
                     }
                 }

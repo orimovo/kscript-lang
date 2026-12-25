@@ -941,6 +941,31 @@ fn a_replacement_keeps_permissions_and_leaves_nothing_behind() {
     assert_eq!(fs::read(dir.0.join("tool")).unwrap(), b"new");
 }
 
+/// A folder without the right to look up what is in it is listed, and counted as
+/// one that no call can use.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_may_not_be_entered_does_not_stop_a_listing() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Temp::new(&["--read"]);
+    fs::create_dir(dir.0.join("closed")).unwrap();
+    fs::write(dir.0.join("closed/file"), "x").unwrap();
+    fs::write(dir.0.join("open"), "x").unwrap();
+    let set = |mode| {
+        fs::set_permissions(dir.0.join("closed"), fs::Permissions::from_mode(mode)).unwrap();
+    };
+    set(0o600);
+    let refused = fs::metadata(dir.0.join("closed/file")).is_err();
+    let found = run("hostList", &[text(""), Val::Bool(true)]);
+    set(0o700);
+    // The system administrator may enter all of them.
+    if refused {
+        let found = found.unwrap();
+        assert_eq!(listed(&found), ["closed", "open"]);
+        assert_eq!(field(&found, "skipped"), Val::Int(1));
+    }
+}
+
 #[test]
 fn a_call_past_its_deadline_changes_nothing() {
     let dir = Temp::new(&[]);
