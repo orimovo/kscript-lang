@@ -514,13 +514,13 @@ fn lists_of_new_values_hold_every_item() {
     }
 }
 
-/// Each of these would give one item more than a list holds.
+/// Outside a run, where no budget counts, a list that is made keeps to a few MiB.
 #[test]
 fn a_list_of_new_values_stops_at_the_limit() {
-    let over = MAX_ITEMS + 1;
+    let most = 4 * MAX_BYTES / size_of::<Val>();
     let nulls = |size| List(Shared::new(vec![Null; size]));
     let text = |size| Str("é".repeat(size).into());
-    for (size, whole) in [(MAX_ITEMS, true), (over, false)] {
+    for (size, whole) in [(3 * MAX_ITEMS, true), (most + 1, false)] {
         let results = [
             text(size).internal("#items", &[]),
             text(size).method("chars", &[]),
