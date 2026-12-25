@@ -339,6 +339,25 @@ pub fn report(line: std::fmt::Arguments) {
     }
 }
 
+/// The last line of a program that stops. A service does not wait for ever for
+/// whoever reads its log.
+#[allow(dead_code)]
+pub fn last(line: std::fmt::Arguments) {
+    report(line);
+    served();
+}
+
+/// Ends a program that cannot start with the options it got. Only its words
+/// say whether it is a service.
+#[allow(dead_code)]
+pub fn refuse(status: i32, line: std::fmt::Arguments) -> ! {
+    if std::env::args_os().any(|word| word == "--serve") {
+        serving();
+    }
+    last(line);
+    std::process::exit(status)
+}
+
 pub struct Output {
     pub text: String,
     how: Printing,
