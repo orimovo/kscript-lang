@@ -632,7 +632,8 @@ fn the_example_of_the_chapter_is_true() {
     project.main("echo 1");
 
     let chapter = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/shell.md");
-    let chapter = fs::read_to_string(chapter).unwrap();
+    // Git on Windows may write the file with other line ends.
+    let chapter = fs::read_to_string(chapter).unwrap().replace('\r', "");
     let example = chapter.split("```text\n").nth(1).unwrap();
     let mut example = example.split("```").next().unwrap().lines();
     let start = example.next().unwrap().strip_prefix("$ kscript shell ");
