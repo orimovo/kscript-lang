@@ -158,6 +158,7 @@ pub(crate) enum Given {
 }
 
 /// A control with `bind={title}`, or an option of such a select.
+#[cfg_attr(test, derive(Debug))]
 pub(crate) struct Field {
     /// The input of the action, or the field of the component.
     pub input: Range,
@@ -172,6 +173,7 @@ pub(crate) struct Field {
 }
 
 /// One event of an element, and the action that it runs.
+#[cfg_attr(test, derive(Debug))]
 #[cfg_attr(not(feature = "host"), allow(dead_code))]
 #[derive(Clone)]
 pub(crate) struct Heard {
@@ -914,14 +916,14 @@ impl<'a> Scan<'a> {
             }
             self.sent.press = Some(code);
             self.sent.presses = heard.event.split_once('.').map_or("", |e| e.1).to_owned();
-        } else if tag == "form" {
+        } else if tag == "form" && matches!(event.as_str(), "input" | "change") {
             // A form saves itself with the action that it submits.
             let same = self
                 .submit
                 .is_some_and(|(from, to)| source[from..to] == source[code.0..code.1]);
-            if !same || !matches!(event.as_str(), "input" | "change") {
+            if !same {
                 return Err(self.reject(
-                    "A form takes on:submit={save}, and on:input.1s={save} or on:change={save} beside it to save by itself",
+                    "On a form, on:input and on:change run the action of its on:submit, so that it saves by itself. Put another action on an element around the form",
                     name,
                     end,
                 ));

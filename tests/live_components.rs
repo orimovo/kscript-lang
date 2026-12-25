@@ -286,7 +286,7 @@ component Board {
 <ol on:sort.row={place(column: column)} on:done.Row.add={changed} on:done.Row.add.page={changed(times: 3)}>{Row(card: Card(id: 7, name: "Tea"))}</ol>
 <input on:input.300ms={find} on:keydown.escape={draw} on:keydown.k.page={keys}>
 <div on:drop.row={place(at: 0, column: "x")} on:every.5s={draw} drag.board={column}></div>
-<form on:submit={save} on:input.1s={save}><input bind={text}></form>
+<form on:submit={save} on:input.1s={save} on:keydown.escape={draw}><input bind={text}></form>
     ```
 }
 "#;
@@ -311,6 +311,7 @@ fn events_and_drags_reach_the_library_with_what_they_fill() {
         r#"data-hears="Row|add|changed|times why|false""#,
         r#"data-hears="Row|add|changed {"times":3}|why|true""#,
         r#"data-files="0" data-save="input.1s""#,
+        r#"data-on="[["keydown.escape","draw","","-"]]"><input"#,
     ] {
         assert!(page.contains(expected), "{expected} in {page}");
     }
@@ -384,6 +385,16 @@ fn an_event_is_checked_against_the_library_the_action_and_the_component() {
     let later =
         "component Card {\n    later: string = \"\"\n    ```html\n<b>{later}</b>\n    ```\n}\n";
     assert_eq!(p.refused(later).0, "KS_DUPLICATE");
+}
+
+/// All that it shows is read when it is drawn.
+#[test]
+fn a_component_needs_no_field() {
+    let p = Project::new("no-field");
+    let printed = p.both(
+        "component Now {\n    action go() {}\n    ```html\n<button on:click={go}>x</button>\n    ```\n}\nlet state: Now = {}\nlet page: string = Now()\necho page->contains(\"go\")\necho Now.apply(state, Now.Action.go, {})->toJson()\n",
+    );
+    assert_eq!(printed.join("\n").trim(), "true\n{}");
 }
 
 /// Its text stands there until the library says that the part is due, and until

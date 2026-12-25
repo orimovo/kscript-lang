@@ -56,6 +56,8 @@ Until the tag is raised, the pinned `kscript/component` is the old one. `on:` an
 | --- | --- |
 | The runtime image did not build with the new file | `image_runtime.rs` names it. Found by clippy over the workspace |
 | A component literal lost its defaults, as `Counter(..)` draws now | `live_components::a_literal_is_a_state_with_its_defaults` |
+| A component without a field was refused as "Expected int, handle or string" | `live_components::a_component_needs_no_field`. Found by the task board |
+| A form took no event besides its own saving, such as Escape | `events_and_drags_reach_the_library_with_what_they_fill`. Found by the task board |
 
 ## Checks
 
@@ -81,8 +83,9 @@ Components in components, one that hears another, events, dragging, files and li
 
 | Command | Result |
 | --- | --- |
-| `cargo test --locked --features host,ide --test it -- live_components::` | 18 passed, on the VM and as built programs |
+| `cargo test --locked --features host,ide --test it -- live_components::` | 19 passed, on the VM and as built programs |
 | `python3 -B tests/live.py CLI --browser` in kscript-libraries | Passes in Chromium on macOS, with the mouse, the keyboard and without scripts |
+| `python3 -B tests/board.py CLI SERVICES --browser`, the task board in `examples/board` | The same |
 
 Browser client: 23,995 bytes, 7.6 kB compressed. The part for dragging and links is 7,069 more, and only where a page has them.
 

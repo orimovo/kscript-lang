@@ -5341,7 +5341,9 @@ pub(crate) fn block_type(
             }
         }
     }
-    if record.members.is_empty() && record.with.is_empty() {
+    // A component may show only what it reads when it is drawn.
+    let drawn = children.iter().any(|c| c.name == "#html" || c.look);
+    if record.members.is_empty() && record.with.is_empty() && !drawn {
         return None;
     }
     let rules = children.iter().filter_map(|c| c.rule.as_deref().cloned());
@@ -5382,7 +5384,10 @@ pub(crate) fn block_type(
         .skip(1)
         .filter_map(|arg| header_list(name, export, arg))
         .collect();
-    let mut declared = vec![stmt(S::Type(record)), stmt(S::Type(field))];
+    let mut declared = vec![stmt(S::Type(record))];
+    if !(field.members.is_empty() && field.with.is_empty()) {
+        declared.push(stmt(S::Type(field)));
+    }
     declared.extend(own.map(|own| stmt(S::Type(own))));
     declared.extend(lists.into_iter().map(|list| stmt(S::Type(list))));
     declared.extend(targets.into_iter().map(|target| stmt(S::Type(target))));

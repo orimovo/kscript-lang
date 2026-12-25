@@ -665,7 +665,8 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         "enum" if tagged => "tagged",
         UNION => UNION,
         "enum" if !decl.members.is_empty() => "string",
-        "interface" if !decl.members.is_empty() || !decl.with.is_empty() => "map",
+        // Only a component has no field at all.
+        "interface" => "map",
         other => REFINEMENT_BASES
             .iter()
             .copied()
