@@ -1098,7 +1098,8 @@ A range counts up. A reversed range such as `3..0` is empty, in a loop and as a 
 | `--workers` | Every worker prints. A write holds whole lines |
 | `kscript serve` | Standard output, as above. Not with `--json` |
 | JSON result (`kscript run`, `--json`) | One document, so `output` comes at the end. Past 1 MiB it is the last whole lines that fit, and `omittedBytes` counts what came before. Without `omittedBytes`, `output` is all of it. A failed run has only `diagnostics`, as before |
-| Tests, `kscript bench` and the debugger | They keep all output, at most 1 MiB (`KS_RESOURCE_LIMIT`) |
+| Tests and `kscript bench` | They keep all output, at most 1 MiB (`KS_RESOURCE_LIMIT`) |
+| The debugger | It shows what is printed at once, without a limit |
 
 ### Strings
 
@@ -2536,7 +2537,7 @@ export fn plusOne(x: int): int => x + 1
 | Parameters | `- name: text` lines in a function's doc. A name that is not a parameter is `KS_DOC` |
 | Errors | An unknown attribute, or attributes with no declaration after them, is `KS_ATTRIBUTE` from the parser. A wrong target, bad arguments, a duplicate (only `@example` and `@see` repeat) or `@internal` without `export` is `KS_DOC` |
 | Not written | There is no `@since`. The docs command computes it from release history. Grants, signatures and results also come from the compiler |
-| Production | The parser checks the syntax and drops the data. Nothing reaches the compiler, image or VM. Checks, `describe`, hover and `kscript test` examples need a developer build |
+| Production | The parser checks the syntax and drops the data. Nothing reaches the image or VM. `kscript check` tells the mistakes in every build. Warnings, `describe`, hover and `kscript test` examples need a developer build |
 | Older libraries | A plain `//` run above an export still documents it when no `///` is present |
 
 `kscript describe FILE` adds a `docs` list: per symbol `docs`, `examples[{title, code}]`, and when present `deprecated{use}`, `see`, `category`, `experimental`, `internal`, `throws`, `parameters[{name, docs}]` and `members`. Hover shows the deprecation, the text and the first example. Signature help shows parameter docs, completion marks deprecated names, and a quick fix replaces a flagged local use with the `use:` name.

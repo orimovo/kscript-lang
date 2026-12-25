@@ -193,7 +193,7 @@ pub(super) struct Mark {
     #[cfg(any(feature = "host", feature = "parallel-exec"))]
     joins: usize,
     #[cfg(feature = "debug")]
-    debug: (usize, usize),
+    debug: (usize, usize, usize),
 }
 
 /// Whether an assignment to `to` takes a `from` although they differ: an int
@@ -216,10 +216,9 @@ impl Compiler<'_, '_> {
             #[cfg(any(feature = "host", feature = "parallel-exec"))]
             joins: self.body.joins.len(),
             #[cfg(feature = "debug")]
-            debug: self
-                .debug
-                .as_ref()
-                .map_or((0, 0), |d| (d.statements.len(), d.locals.len())),
+            debug: self.debug.as_ref().map_or((0, 0, 0), |d| {
+                (d.statements.len(), d.locals.len(), d.handlers.len())
+            }),
         })
     }
 
@@ -240,6 +239,7 @@ impl Compiler<'_, '_> {
         if let Some(info) = &mut self.debug {
             info.statements.truncate(mark.debug.0);
             info.locals.truncate(mark.debug.1);
+            info.handlers.truncate(mark.debug.2);
         }
     }
 

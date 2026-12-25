@@ -282,8 +282,8 @@ An absolute `KSCRIPT_HOME` overrides the user configuration directory. The CLI u
 
 | Command | Where it runs |
 | --- | --- |
-| `kscript mcp --env local` | The development CLI needs the optional MCP library and its exact project or user declaration. The read-only service is available in local and dev. |
-| `kscript fmt main.kscript --env ci` | The CLI invokes its installed sibling `kscript-fmt`. Formatting is available in dev, local and CI. The compiler never searches a package for an executable. |
+| `kscript mcp --env local` | The development CLI needs the optional MCP library and its exact project or user declaration. The [assistant server](mcp.md) is available in local and dev. |
+| `kscript fmt --check` | The CLI invokes its installed sibling `kscript-fmt`. Formatting is available in dev, local and CI. The compiler never searches a package for an executable. |
 | `kscript css styles --out public` | The CLI invokes its installed sibling `kscript-css` to compile [stylesheets](language.md#stylesheets-kscript-css). Dev, local and CI. |
 | `kscript context` | Show the selected environment, registered commands and installed build features. A registered command may be unavailable. |
 

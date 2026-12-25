@@ -1471,7 +1471,7 @@ fn project(path: &Path, decls: &[Stmt], dev: bool, _names: Spelled<'_>) -> Optio
     }
     #[cfg(feature = "lsp")]
     if !_names.is_empty() {
-        return modules::open::load_open(path, Some(decls.to_vec()), dev, _names).ok();
+        return modules::open::load_open(path, Some(decls.to_vec()), dev, _names, None).ok();
     }
     let graph = modules::load_with(path, Some(decls.to_vec()), dev).ok()?;
     #[cfg(feature = "lsp")]
@@ -1480,7 +1480,7 @@ fn project(path: &Path, decls: &[Stmt], dev: bool, _names: Spelled<'_>) -> Optio
         .values()
         .any(|&id| !graph[id].members.is_empty())
     {
-        return modules::open::load_open(path, Some(decls.to_vec()), dev, _names).ok();
+        return modules::open::load_open(path, Some(decls.to_vec()), dev, _names, None).ok();
     }
     let test = modules::is_test_source(path);
     modules::verify(&graph, test, modules::Mode::Check, modules::Demand::Rights).ok()?;

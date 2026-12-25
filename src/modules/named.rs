@@ -6,6 +6,7 @@
 use super::{
     Module,
     members::{Members, word},
+    mistakes::Mask,
 };
 use crate::json::json;
 use crate::maps::{BTreeMap, HashMap, ordered};
@@ -51,6 +52,7 @@ pub(crate) fn bind(graph: &mut [Module]) -> Result<()> {
                 members: None,
                 clash: None,
                 views: None,
+                mask: None,
             };
             let mut clash = None;
             for (index, stmt) in stmts.iter_mut().enumerate() {
@@ -127,6 +129,8 @@ pub(super) struct Walk<'a, 'm> {
     pub(super) clash: Option<(usize, usize)>,
     /// Lowers the functions that return a fence, on a walk of its own.
     pub(super) views: Option<super::Fences<'a>>,
+    /// Takes the statements out that a mistake spoils, innermost first.
+    pub(super) mask: Option<&'a mut Mask<'m>>,
 }
 
 impl Walk<'_, '_> {
@@ -304,10 +308,13 @@ impl Walk<'_, '_> {
             }
             S::Return(None) | S::Break | S::Continue | S::Import { .. } | S::Reexport { .. } => {}
         }
+        if let Some(mask) = &mut self.mask {
+            mask.stmt(stmt);
+        }
     }
 
-    fn children(&mut self, children: &mut [Child]) {
-        for child in children {
+    fn children(&mut self, children: &mut Vec<Child>) {
+        for child in children.iter_mut() {
             let modifiers = child.modifiers.iter_mut().flat_map(|m| &mut m.args);
             for arg in child.args.iter_mut().chain(modifiers) {
                 self.expr(&mut arg.value);
@@ -333,6 +340,9 @@ impl Walk<'_, '_> {
             if let Some(body) = &mut child.body {
                 self.block(body);
             }
+        }
+        if let Some(mask) = &mut self.mask {
+            children.retain_mut(|child| mask.child(child));
         }
     }
 
