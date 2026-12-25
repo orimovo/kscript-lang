@@ -607,9 +607,9 @@ struct Table {
     /// Workers that wait on `ready`. A wake costs a call of the system also
     /// when nobody hears it.
     resting: usize,
-    /// Whether the reactor waits with nothing to look after. It looks again by
-    /// itself after `POLL_EMPTY`.
-    dozes: bool,
+    /// Since when the reactor waits, unless it soon looks again by itself. It
+    /// knows of no connection that came later.
+    dozes: Option<Time>,
     /// When a worker was last asked for, from those that wait for memory.
     asked: Option<Time>,
     /// Of replies, and of what sockets have to send.
@@ -1305,7 +1305,8 @@ impl Table {
         let from = self.heads.len().saturating_sub(FRESH);
         for head in self.heads.split_off(if worker { from } else { 0 }) {
             let old = self.now.saturating_sub(head.since) >= POLL_FRESH_FOR;
-            let (read, rest) = if worker && old {
+            // The rest of a body comes in while the worker does other things.
+            let (read, rest) = if worker && (old || head.head.is_some()) {
                 (false, Some(head))
             } else {
                 self.read_head(head)
@@ -1314,6 +1315,14 @@ impl Table {
             self.heads.extend(rest);
         }
         active
+    }
+
+    /// Whether the reactor sleeps and does not know of a connection, or of one
+    /// whose body is on its way.
+    fn unseen(&self, body: bool) -> bool {
+        let unseen = |head: &Head| self.dozes.is_some_and(|since| head.since >= since);
+        let mut heads = self.heads.iter();
+        heads.any(|head| unseen(head) && (!body || head.head.is_some()))
     }
 
     /// Whether anything came, and the request if it is not all here yet.
@@ -2278,6 +2287,9 @@ impl Sockets {
             if table.ready.is_empty() && !table.heads.is_empty() {
                 table.refresh();
                 table.read_heads(true);
+                if table.unseen(true) {
+                    self.0.wake.notify_all();
+                }
             }
             // Short of memory it waits for others to end, but not longer than
             // `time`: sockets free memory only when somebody takes their
@@ -2311,7 +2323,7 @@ impl Sockets {
                 left = left.min(Duration::from_millis(20));
             }
             // Whoever is not here yet needs somebody who looks.
-            if table.dozes && !table.heads.is_empty() {
+            if table.unseen(false) {
                 self.0.wake.notify_all();
             }
             table = self.rest(table, left);
@@ -3007,13 +3019,14 @@ fn accept(listener: TcpListener, inner: std::sync::Weak<Inner>) {
                 table.admit(stream, peer.ip());
                 let done = table.ready.len() > ready;
                 let resting = table.resting > 0;
+                let unseen = table.unseen(!resting);
                 let mut full = table.closed();
                 drop(table);
                 // One that is awake looks again before it rests, also for a
                 // request that is not here yet.
                 if resting && done {
                     inner.ready.notify_one();
-                } else if resting {
+                } else if unseen {
                     inner.wake.notify_all();
                 }
                 // The next one stays in the system's queue.
@@ -3083,6 +3096,9 @@ fn reactor(inner: Arc<Inner>) {
             POLL_MIN
         } else if empty {
             POLL_EMPTY
+        } else if woken {
+            // Whatever it was woken for goes on in a moment.
+            POLL_FRESH
         } else {
             (pause * 2).min(POLL_MAX)
         };
@@ -3094,13 +3110,17 @@ fn reactor(inner: Arc<Inner>) {
             looked = Instant::now();
             table = inner.lock();
         }
-        table.dozes = pause == POLL_EMPTY;
+        table.dozes = Some(now).filter(|_| pause > POLL_FRESH);
+        if table.unseen(false) {
+            // It came while the table was free.
+            pause = POLL_FRESH;
+        }
         let (guard, result) = inner
             .wake
             .wait_timeout(table, pause)
             .unwrap_or_else(|e| e.into_inner());
         table = guard;
-        table.dozes = false;
+        table.dozes = None;
         woken = !result.timed_out();
     }
     table.reactor = false;
