@@ -837,19 +837,21 @@ impl Host {
     }
 }
 
-/// A window is for the one person at this computer: no service has one, and a
-/// wait without an end would hold its worker.
-fn own(program: &str, fields: &Val, wait: bool) -> Checked<Val> {
-    if crate::ahead::helping() {
-        return Err(DENIED);
+/// A window is for the one person at this computer: no service has one. A wait
+/// without an end would hold its worker, and a guarded call gives it new steps.
+pub(crate) fn alone() -> Checked<()> {
+    let served = |host: &Host| {
+        host.serve || host.workers.is_some() || host.listen.is_some() || host.deadline.is_some()
+    };
+    match crate::ahead::helping() || HOST.with_borrow(served) {
+        true => Err(DENIED),
+        false => Ok(()),
     }
-    let reply = HOST.with_borrow_mut(|host| {
-        if host.serve || host.workers.is_some() || host.listen.is_some() || host.deadline.is_some()
-        {
-            return Err(DENIED);
-        }
-        host.own.call(program, fields, wait, host.until)
-    });
+}
+
+fn own(program: &str, fields: &Val, wait: bool) -> Checked<Val> {
+    alone()?;
+    let reply = HOST.with_borrow_mut(|host| host.own.call(program, fields, wait, host.until));
     // The end of the run cuts a wait short.
     reply.map_err(|code| check_run().err().unwrap_or(code))
 }

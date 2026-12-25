@@ -195,6 +195,7 @@ impl Drop for Level {
 
 /// One more guarded call.
 pub fn enter() -> Checked<Level> {
+    crate::system::alone()?;
     if DEPTH.get() >= NESTED {
         return Err("KS_VALUE_LIMIT");
     }

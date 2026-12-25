@@ -629,6 +629,17 @@ fn a_service_has_no_window() {
         assert!(!output.status.success(), "{how}: {output:?}");
         assert!(told(output).contains("KS_GRANT"), "{how}: {output:?}");
     });
+    // Nor steps without an end: each guarded call would bring new ones.
+    let project = Project::new("guarded", "echo desk.guard(fn() => 1).ok");
+    project.prints(&[], &["true"]);
+    for how in ["--native", "--fast"] {
+        let app = project.0.join(format!("app{how}"));
+        if app.exists() {
+            let serve = ["--serve", "--listen", "127.0.0.1:0"];
+            let output = project.start(app.to_str().unwrap(), &serve);
+            assert!(told(&output).contains("KS_GRANT"), "{how}: {output:?}");
+        }
+    }
     for call in ["ask([\"say\"])", "wait([\"say\"])", "guard(fn() => 1)"] {
         let main = format!("let r = parallel {{ a: desk.{call}, b: 1 }}\necho 1");
         let project = Project::new("parallel", &main);
@@ -758,6 +769,49 @@ fn an_app_speaks_to_the_program_that_opened_it() {
     // The command starts programs and is started by none.
     let output = project.cli(&["main.kscript", "--service", "desktop=-"]);
     assert!(!output.status.success(), "{output:?}");
+}
+
+/// The window program was closed by force, or fell over, while a handler works.
+#[test]
+#[cfg(feature = "fast-build")]
+fn an_app_ends_with_the_program_that_opened_it() {
+    use std::io::Read;
+    let project = Project::new(
+        "alone",
+        "desk.wait([\"open\"])\nwhile true { files.write(\"note.txt\", \"on\") }",
+    );
+    assert!(project.cli(&["lock", "main.kscript"]).status.success());
+    let (service, out) = (given(), project.0.join("made"));
+    let build = ["build", "main.kscript", "--app", "--service", &service];
+    let output = project.cli(&[&build[..], &["--out", out.to_str().unwrap()]].concat());
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let mut child = Command::new(report["result"]["apps"][0]["path"].as_str().unwrap())
+        .current_dir(&project.0)
+        .args(["--service", "desktop=-", "--edit", "data"])
+        .env("KSCRIPT_STDIN", "frames")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut call = [0; 4];
+    child
+        .stdout
+        .as_mut()
+        .unwrap()
+        .read_exact(&mut call)
+        .unwrap();
+    std::io::Write::write_all(&mut input, &[4, 0, 0, 0, 0, 0, 0, 0]).unwrap();
+    let note = project.0.join("data/note.txt");
+    while fs::read(&note).unwrap() != b"on" {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(child.try_wait().unwrap().is_none());
+    drop(input);
+    let output = child.wait_with_output().unwrap();
+    assert!(told(&output).contains("KS_SERVICE"), "{output:?}");
 }
 
 #[test]

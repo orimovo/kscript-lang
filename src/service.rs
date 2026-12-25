@@ -95,6 +95,8 @@ impl Drop for Permit {
 }
 struct Channel {
     child: Option<Child>,
+    /// The thread that reads. It ends with the program at the other end.
+    reader: thread::JoinHandle<()>,
     permit: Arc<Permit>,
     requests: mpsc::Sender<Vec<u8>>,
     responses: mpsc::Receiver<Vec<u8>>,
@@ -162,8 +164,27 @@ impl Channel {
         let (requests, rx) = mpsc::channel::<Vec<u8>>();
         let (sent, expected) = mpsc::channel();
         let (tx, responses) = mpsc::channel();
+        let held = Arc::clone(&permit);
+        // One reply is read for each frame sent, never one more. Nobody can ask
+        // the system whether a parent still runs, so there it reads on: the end
+        // of the stream tells.
+        let on = cfg!(feature = "own") && child.is_none();
+        let reader = thread::Builder::new()
+            .spawn(move || {
+                let _permit = held;
+                while on || expected.recv().is_ok() {
+                    let Some(response) = receive(&mut output) else {
+                        break;
+                    };
+                    if on && expected.recv().is_err() || tx.send(response).is_err() {
+                        break;
+                    }
+                }
+            })
+            .map_err(|_| IO)?;
         let channel = Self {
             child,
+            reader,
             permit: Arc::clone(&permit),
             requests,
             responses,
@@ -173,10 +194,9 @@ impl Channel {
         // At most one outstanding request, and a cancel behind it. A child
         // that never drains its stdin or stalls midway through a reply cannot
         // block the caller.
-        let held = Arc::clone(&permit);
         thread::Builder::new()
             .spawn(move || {
-                let _permit = held;
+                let _permit = permit;
                 for request in rx {
                     if input
                         .write_all(&request)
@@ -189,27 +209,14 @@ impl Channel {
                 }
             })
             .map_err(|_| IO)?;
-        // One reply is read for each frame sent, never one more.
-        thread::Builder::new()
-            .spawn(move || {
-                let _permit = permit;
-                for () in expected {
-                    let Some(response) = receive(&mut output) else {
-                        break;
-                    };
-                    if tx.send(response).is_err() {
-                        break;
-                    }
-                }
-            })
-            .map_err(|_| IO)?;
         Ok(channel)
     }
 
     fn ended(&mut self) -> bool {
-        let state = self.child.as_mut().map(Child::try_wait);
-        // One without a child is given up at its first failure.
-        !matches!(state, None | Some(Ok(None)))
+        match &mut self.child {
+            Some(child) => !matches!(child.try_wait(), Ok(None)),
+            None => self.reader.is_finished(),
+        }
     }
 
     // The writing thread frees it.
