@@ -8,7 +8,11 @@ use serde_json::{Value, json};
 use std::{
     fs,
     path::Path,
-    process::{Child, Command, Output, Stdio},
+    process::{Command, Output, Stdio},
+};
+#[cfg(unix)]
+use std::{
+    process::Child,
     time::{Duration, Instant},
 };
 
