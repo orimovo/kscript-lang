@@ -1530,6 +1530,9 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         ("hostInRequest", []) => Ok(Val::Bool(host.deadline.is_some())),
         // The task of a scheduler that runs now, or nothing: see `told`.
         ("hostRunning", [Val::Str(task)]) => {
+            if !task.is_empty() {
+                crate::runtime::tasked(true);
+            }
             host.running = task.to_string();
             Ok(Val::Null)
         }

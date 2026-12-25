@@ -20,6 +20,7 @@ export fn replace(name: string, text: string): bool => hostReplace(name, text)
 export fn append(name: string, text: string): bool => hostAppend(name, text)
 export fn move(from: string, to: string): bool => hostMove(from, to)
 export fn delete(name: string, all: bool): bool => hostDelete(name, all)
+export fn running(task: string) { hostRunning(task) }
 "#;
 
 pub(crate) struct Project(pub(crate) PathBuf);

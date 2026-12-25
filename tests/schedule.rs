@@ -244,30 +244,35 @@ fn a_task_of_once_that_failed_stays_failed_over_the_next_rounds() {
     );
 }
 
+// The next round follows in the same process only where the library named the
+// task that it ran. Without that, whoever started the program starts it again.
 #[test]
 fn a_built_schedule_begins_its_next_round_itself() {
-    let source = counting("return round < 3 ? 75 : (round == 3 ? 76 : 0)");
-    let project = Scheduled::new("next", Some(&source));
-    let root = project.path("");
-    let root = root.to_str().unwrap();
-    for backend in [None, Some("--native")] {
-        let name = backend.unwrap_or("default");
-        let app = project.path(&format!("app{name}{}", std::env::consts::EXE_SUFFIX));
-        let built = Command::new(env!("CARGO_BIN_EXE_kscript"))
-            .current_dir(&project.0.0)
-            .args(["build", "schedule.kscript", "--out"])
-            .arg(&app)
-            .args(backend)
-            .output()
-            .unwrap();
-        assert!(built.status.success(), "{built:?}");
-        fs::write(project.path("rounds"), "").unwrap();
-        let output = Command::new(&app)
-            .current_dir(&project.0.0)
-            .args(["--read", root, "--edit", root])
-            .output()
-            .unwrap();
-        let seen = (output.status.code(), project.rounds());
-        assert_eq!(seen, (Some(1), 4), "{backend:?} {output:?}");
+    let rounds = "return round < 3 ? 75 : (round == 3 ? 76 : 0)";
+    let named = format!("files.running(\"nightly\")\n    {rounds}");
+    for (label, source, code, count) in [("named", &*named, 1, 4), ("unnamed", rounds, 75, 1)] {
+        let project = Scheduled::new(label, Some(&counting(source)));
+        let root = project.path("");
+        let root = root.to_str().unwrap();
+        for backend in [None, Some("--native")] {
+            let name = backend.unwrap_or("default");
+            let app = project.path(&format!("app{name}{}", std::env::consts::EXE_SUFFIX));
+            let built = Command::new(env!("CARGO_BIN_EXE_kscript"))
+                .current_dir(&project.0.0)
+                .args(["build", "schedule.kscript", "--out"])
+                .arg(&app)
+                .args(backend)
+                .output()
+                .unwrap();
+            assert!(built.status.success(), "{built:?}");
+            fs::write(project.path("rounds"), "").unwrap();
+            let output = Command::new(&app)
+                .current_dir(&project.0.0)
+                .args(["--read", root, "--edit", root])
+                .output()
+                .unwrap();
+            let seen = (output.status.code(), project.rounds());
+            assert_eq!(seen, (Some(code), count), "{label} {backend:?} {output:?}");
+        }
     }
 }

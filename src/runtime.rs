@@ -109,6 +109,15 @@ impl Drop for Bounded {
     }
 }
 
+static TASKED: AtomicBool = AtomicBool::new(false);
+
+/// Notes that a scheduler's library ran a task, or forgets it, and says whether
+/// one had run.
+#[allow(dead_code)]
+pub fn tasked(ran: bool) -> bool {
+    TASKED.swap(ran, Ordering::Relaxed)
+}
+
 /// Gives each execution from here on a step budget: a job, a line of the shell
 /// or one event of a window. Nobody can stop one of them and keep the others.
 #[allow(dead_code)]
