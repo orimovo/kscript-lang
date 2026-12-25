@@ -76,6 +76,7 @@ impl Stage {
         let mut made = None;
         for i in 0..100 {
             let path = base.join(format!("kscript-make-{}-{i}", std::process::id()));
+            #[cfg_attr(not(unix), allow(unused_mut))]
             let mut dir = fs::DirBuilder::new();
             #[cfg(unix)]
             std::os::unix::fs::DirBuilderExt::mode(&mut dir, 0o700);
