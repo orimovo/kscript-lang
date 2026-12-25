@@ -268,9 +268,9 @@ const BOARD: &str = r#"struct Card { id: int, name: string }
 component Row {
     card: Card
     more: int = 0
-    action add(times: int = 1, note?: string) => {more: more + times}
+    action add(times: int, note?: string) => {more: more + times}
     ```html
-<li drag={card.id}><button on:click.limit.1s={add}>{card.name}</button></li>
+<li drag={card.id}><button on:click.limit.1s={add(1)}>{card.name}</button></li>
     ```
 }
 component Board {
@@ -307,7 +307,7 @@ fn events_and_drags_reach_the_library_with_what_they_fill() {
         r#"[["drop","place {"at":0,"column":"x"}","item","row"],["every.5s","draw","","-"]]"#,
         r#"data-drag="row" data-item="7""#,
         r#"data-drag="board" data-item=""new"""#,
-        r#"data-call="add" data-words="limit.1s""#,
+        r#"data-call="add {"times":1}" data-words="limit.1s""#,
         r#"data-hears="Row|add|changed|times why|false""#,
         r#"data-hears="Row|add|changed {"times":3}|why|true""#,
         r#"data-files="0" data-save="input.1s""#,
@@ -319,7 +319,7 @@ fn events_and_drags_reach_the_library_with_what_they_fill() {
 #[test]
 fn an_event_is_checked_against_the_library_the_action_and_the_component() {
     let p = Project::new("event-errors");
-    let row = "component Row {\n    n: int = 0\n    fn own() => {n: 2}\n    action add(times: int) => {n: times}\n    ```html\n<b>{n}</b>\n    ```\n}\n";
+    let row = "component Row {\n    n: int = 0\n    fn own() => {n: 2}\n    action add(times: int) => {n: times}\n    action some(item: int = 1) => {n: item}\n    ```html\n<b>{n}</b>\n    ```\n}\n";
     for (markup, code, at) in [
         ("<p on:hover={go}>x</p>", "KS_VIEW", "on:hover={go}"),
         (
@@ -371,6 +371,7 @@ fn an_event_is_checked_against_the_library_the_action_and_the_component() {
         ("<p on:done.Row.own={go}></p>", "KS_NAME", "Row.own"),
         ("<p on:done.Lost.add={go}></p>", "KS_NAME", "Lost.add"),
         ("<p on:done.Row.add={take}></p>", "KS_ARGUMENT", "Row.add"),
+        ("<p on:done.Row.some={take}></p>", "KS_ARGUMENT", "Row.some"),
     ] {
         let source = format!(
             "{row}component Card {{\n    n: int = 0\n    action go() => {{n: 1}}\n    action take(item: int) => {{n: item}}\n    ```html\n{markup}\n    ```\n}}\n"

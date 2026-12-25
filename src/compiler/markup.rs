@@ -273,13 +273,17 @@ impl Compiler<'_, '_> {
             return Err(err("KS_NAME", self.at, &message));
         };
         let params = &self.cx.functions[id - 1].1.params;
-        if let Some(input) = needed
-            .iter()
-            .find(|n| !params.iter().any(|p| p.name == **n))
-        {
-            let message = format!(
-                "{name}.{action} has no input {input}. Give it here, as in {{changed({input}: value)}}"
-            );
+        for input in needed {
+            let message = match params.iter().find(|p| p.name == *input) {
+                Some(p) if !p.optional && p.default.is_none() => continue,
+                // What was left out there would be missing here.
+                Some(_) => format!(
+                    "{name}.{action} can leave {input} out. Give {input} a default in your action too"
+                ),
+                None => format!(
+                    "{name}.{action} has no input {input}. Give it in the call, as in ({input}: value)"
+                ),
+            };
             return Err(err("KS_ARGUMENT", self.at, &message));
         }
         let layout = self.layout(vec![]);
