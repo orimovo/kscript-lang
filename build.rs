@@ -161,10 +161,27 @@ fn link_once() {
     option("-Wl,--icf=all".into());
 }
 
+// The parser and the checker recurse, and stop at their nesting limit. Linux and
+// macOS give the main thread 8 MiB. Windows gives 1 MiB, which an unoptimised
+// build fills before the limit. This reserves addresses and takes no memory.
+fn windows_stack() {
+    let is = |name: &str, value: &str| env::var(name).is_ok_and(|v| v == value);
+    if !is("CARGO_CFG_TARGET_OS", "windows") {
+        return;
+    }
+    let option = if is("CARGO_CFG_TARGET_ENV", "msvc") {
+        "/STACK:8388608"
+    } else {
+        "-Wl,--stack,8388608"
+    };
+    println!("cargo:rustc-link-arg-bins={option}");
+}
+
 fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let discard = discard_unwind_tables(&out);
     link_once();
+    windows_stack();
     pack(
         &out,
         "runtime.pack",

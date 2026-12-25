@@ -4,6 +4,8 @@ mod agents;
 mod ahead;
 #[cfg(all(feature = "host", feature = "fast-build"))]
 mod app_build;
+#[cfg(feature = "host")]
+mod app_folders;
 #[cfg(any(feature = "host", feature = "parallel-exec"))]
 mod arm;
 #[cfg(feature = "host")]
@@ -14,6 +16,8 @@ mod assistant;
 mod backend;
 #[cfg(feature = "host")]
 mod bodies;
+#[cfg(feature = "host")]
+mod built_files;
 #[cfg(any(feature = "lsp", feature = "mcp", feature = "host"))]
 mod catalogue;
 mod checked;
@@ -813,10 +817,16 @@ fn build_session(
         modules::lock_auto(&modules, locked)?;
         let error = |message: String| diagnostic("KS_BUILD", &message);
         let target = Path::new(out);
+        #[cfg_attr(not(feature = "fast-build"), allow(unused_mut))]
+        let mut result = json!({"executable":out});
+        #[cfg(feature = "host")]
+        if !fast {
+            built_files::none(&modules[0].project.root)?;
+        }
         let reused = if fast {
             #[cfg(feature = "fast-build")]
             {
-                fast_build(&modules, target, musl, &mut runtime, &all)?
+                fast_build(&modules, target, musl, &mut runtime, &all, &mut result)?
             }
             #[cfg(not(feature = "fast-build"))]
             return Err(usage());
@@ -832,7 +842,8 @@ fn build_session(
             let (image, entry) = native::split(&compiled.program)?;
             session.build(&image, &entry, target).map_err(error)?
         };
-        Ok(json!({"executable":out,"reused":reused}))
+        result["reused"] = reused.into();
+        Ok(result)
     };
     let mut input = std::io::stdin().lock();
     let mut stdout = std::io::stdout().lock();
@@ -861,7 +872,11 @@ fn build_session(
 }
 
 #[cfg(feature = "fast-build")]
-fn image(modules: &[modules::Module], all: &dyn Fn(Value) -> Value) -> Result<image::Image> {
+fn image(
+    modules: &[modules::Module],
+    all: &dyn Fn(Value) -> Value,
+    beside: usize,
+) -> Result<image::Image> {
     Ok(if host_call(&modules[0]) {
         let copy = frontend::parse(&modules[0].source)?.lower()?;
         image::Image {
@@ -879,7 +894,7 @@ fn image(modules: &[modules::Module], all: &dyn Fn(Value) -> Value) -> Result<im
         program.prune();
         #[cfg(feature = "host")]
         program.arm_reads();
-        image::emit(&program)?
+        image::emit(&program, beside)?
     })
 }
 
@@ -890,10 +905,20 @@ fn fast_build(
     musl: bool,
     runtime: &mut backend::Fast,
     all: &dyn Fn(Value) -> Value,
+    #[cfg_attr(not(feature = "host"), allow(unused_variables))] result: &mut Value,
 ) -> Result<bool> {
-    let source = image(modules, all)?;
+    #[cfg(feature = "host")]
+    let carried = built_files::carried(&modules[0].project.root)?;
+    #[cfg(feature = "host")]
+    carried.tell(result);
+    #[cfg(feature = "host")]
+    let files = &carried.pack[..];
+    // Without host calls kscript.json has no `build`.
+    #[cfg(not(feature = "host"))]
+    let files: &[u8] = &[];
+    let source = image(modules, all, files.len())?;
     runtime
-        .link(&source, target, musl)
+        .link(&source, files, target, musl)
         .map_err(|message| diagnostic("KS_BUILD", &message))
 }
 
@@ -1297,10 +1322,14 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             #[cfg(feature = "fast-build")]
             if fast {
                 let mut runtime = backend::Fast::default();
-                fast_build(&loaded, Path::new(out), musl, &mut runtime, &all)?;
-                terminal::result(&args, &json!({"executable":out}), human);
+                let mut result = json!({"executable":out});
+                let out = Path::new(out);
+                fast_build(&loaded, out, musl, &mut runtime, &all, &mut result)?;
+                terminal::result(&args, &result, human);
                 return Ok(ExitCode::SUCCESS);
             }
+            #[cfg(feature = "host")]
+            built_files::none(&loaded[0].project.root)?;
             let code = if host_call(&loaded[0]) {
                 frontend::parse(&loaded[0].source)?.lower()?.rust_source()
             } else {

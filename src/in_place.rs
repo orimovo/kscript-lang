@@ -139,9 +139,14 @@ pub(crate) fn installed(folder: &Path) -> Result<Vec<PathBuf>> {
     let manifest = manifest.ok_or_else(unreadable)?;
     let mut found = vec![];
     for field in ["dependencies", "devDependencies"] {
-        for (_, package) in manifest[field].as_object().into_iter().flatten() {
+        for (id, package) in manifest[field].as_object().into_iter().flatten() {
             if let (Some(path), Some(_)) = (package["path"].as_str(), package.get("pin")) {
                 found.extend(folder.join(path).canonicalize());
+            }
+            // One from GitHub names no path: see `modules/publisher.rs`.
+            if package.get("sha256").is_some() {
+                let kept = folder.join("libraries").join(id.replacen('/', ".", 1));
+                found.extend(kept.canonicalize());
             }
         }
     }

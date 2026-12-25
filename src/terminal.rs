@@ -122,7 +122,11 @@ pub fn result(args: &[String], value: &Value, human: bool) {
         }
         #[cfg(feature = "host")]
         "env" if value["settings"].is_array() => environment(value),
-        "build" => println!("Built  {}", field("executable")),
+        "build" => {
+            println!("Built  {}", field("executable"));
+            #[cfg(all(feature = "host", feature = "fast-build"))]
+            crate::built_files::display(value);
+        }
         "lock" => println!("Locked dependencies for {}", file()),
         "make" if value["name"].is_string() => println!(
             "Created library  {}  in {}",

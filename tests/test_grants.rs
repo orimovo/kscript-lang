@@ -231,6 +231,22 @@ fn fresh_data_needs_a_service() {
     }
 }
 
+#[test]
+fn the_folders_of_the_program_are_named_in_the_report_and_never_the_persons() {
+    let p = Project::new();
+    p.test("a.test.kscript", "fn testOne() { assert(1 == 1) }");
+    let report = p.run(&["test", "--app-data"]);
+    assert_eq!(report["result"]["grants"]["appData"], true);
+    for flags in [
+        &["--app-data", "fixtures"][..],
+        &["--app-data", "--app-data"],
+    ] {
+        let args: Vec<&str> = ["test"].iter().chain(flags).copied().collect();
+        let refused = &p.run(&args)["diagnostics"][0];
+        assert_eq!(refused["code"], "KS_USAGE", "{flags:?}");
+    }
+}
+
 // Writes down its configuration and what is in its folder, then answers every
 // request with the one text `v`.
 #[cfg(unix)]
