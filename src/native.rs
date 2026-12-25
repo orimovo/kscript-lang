@@ -125,6 +125,7 @@ fn standalone_runtime_sources_match_the_stripped_files() {
         include_str!("room.rs"),
         include_str!("title.rs"),
         include_str!("currencies.rs"),
+        include_str!("calendar.rs"),
         include_str!("dates.rs"),
         include_str!("web_address.rs"),
         include_str!("runtime.rs"),
@@ -140,7 +141,7 @@ fn standalone_runtime_sources_match_the_stripped_files() {
     ]) {
         assert_eq!(*packed, crate::pack_codec::strip(file));
     }
-    assert_eq!(packed.len(), 25);
+    assert_eq!(packed.len(), 26);
 }
 
 /// The operations of service.rs.
@@ -236,6 +237,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         room,
         title,
         currencies,
+        calendar,
         dates,
         web_address,
         runtime,
@@ -248,7 +250,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         meter,
         cycle,
         standalone,
-    ] = <[&str; 25]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
+    ] = <[&str; 26]>::try_from(packed.iter().map(String::as_str).collect::<Vec<_>>())
         .expect("the packed runtime sources");
     // A function nothing calls is not written out. The others keep their
     // numbers, which a failure prints.
@@ -307,6 +309,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         ("room", runtime_source(room)),
         ("title", title),
         ("currencies", currencies),
+        ("calendar", calendar),
         (
             "dates",
             if names_type(program, &["date", "datetime"]) || calls_now(program) {
@@ -356,12 +359,21 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     let draws = reached()
         .flat_map(|(_, b)| &b.ops)
         .any(|op| matches!(*op, Op::Host(k) if ENTROPY.contains(&program.strings[k].as_ref())));
+    // A service writes a line for a request that fails.
+    #[cfg(feature = "host")]
+    let logs = crate::receives(program)
+        || ["hostLog", "hostLogs"]
+            .iter()
+            .any(|name| calls(program, name));
     #[cfg(feature = "host")]
     let meter = {
         let mut all = meter.to_owned();
         let terminal = include_str!("../meter/src/terminal.rs");
         let system = include_str!("../meter/src/system.rs");
-        for (used, name, code) in [(asks, "terminal", terminal), (draws, "system", system)] {
+        for (used, name, code) in [
+            (asks, "terminal", terminal),
+            (draws || logs, "system", system),
+        ] {
             if used {
                 write!(all, "\npub mod {name} {{\n{code}\n}}").unwrap();
             }
@@ -546,9 +558,20 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub fn screen(_:bool)->crate::values::Val{crate::values::Val::Null}"#
         };
         writeln!(source, "mod asking {{\n{asking}\n}}").unwrap();
-        let entropy = if draws {
+        if draws || logs {
             let zone = runtime_source(include_str!("zone.rs"));
             writeln!(source, "mod zone {{\n{zone}\n}}").unwrap();
+        }
+        let log = if logs {
+            runtime_source(include_str!("log.rs"))
+        } else {
+            r#"use crate::values::Val;
+            pub fn set(_:&str,_:&str)->Option<()>{None}
+            pub fn call(_:&str,_:&[Val])->Result<Val,&'static str>{Err("KS_TYPE")}
+            pub fn failed(_:&[(&str,Val)]){}"#
+        };
+        writeln!(source, "mod log {{\n{log}\n}}").unwrap();
+        let entropy = if draws {
             runtime_source(include_str!("entropy.rs"))
         } else {
             r#"use std::time::{SystemTime, UNIX_EPOCH};

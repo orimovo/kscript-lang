@@ -156,6 +156,22 @@ fn testReminder() {
 
 They end with the case, also when it fails, and reach the program that [a request](security.md#asking-the-app-of-a-test) of the test asks. Outside a `.test.kscript` file they are `KS_TEST_ONLY`. The time of a log line, deadlines and request limits keep the real clock.
 
+## Test what is logged
+
+A test prints no line of [kscript/log](debugging.md#write-a-log). It reads them:
+
+```kscript test
+import "kscript/log" as log
+
+fn testSaleIsLogged() {
+    log.info("sold", {count: 3})
+    let line = log.entries()[0]
+    assert(line.message == "sold" and line.fields == {count: 3})
+}
+```
+
+`entries()` has every level, starts empty for each case, and holds what the program that a request of the test asks logged too. It keeps 10,000 of them.
+
 ## Test the examples in your docs
 
 An `@example` block above a declaration runs as a test. The file is imported for you under its own name. If the file is `double.kscript`:

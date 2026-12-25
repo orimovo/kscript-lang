@@ -16,6 +16,7 @@ mod checked {
         left.binary(operator, right)
     }
 }
+mod calendar;
 mod codec;
 #[cfg(feature = "host")]
 mod connect;
@@ -33,6 +34,8 @@ mod files;
 mod form;
 mod gc;
 mod host;
+#[cfg(feature = "host")]
+mod log;
 mod mapped;
 mod memory;
 #[cfg(feature = "host")]

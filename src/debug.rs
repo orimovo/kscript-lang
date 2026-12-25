@@ -224,7 +224,7 @@ impl Session {
             .any(|op| {
                 matches!(op, crate::vm::Op::Host(k) if !matches!(
                     &*compiled.program.strings[*k],
-                    "hostTerminal" | "hostPrintError"
+                    "hostTerminal" | "hostPrintError" | "hostLog" | "hostLogs"
                 ))
             })
         {

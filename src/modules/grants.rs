@@ -141,6 +141,8 @@ impl Grants {
         match primitive {
             "hostEnv" => !self.env.is_empty(),
             "hostByteLength" | "hostTerminal" | "hostPrintError" => self.any(),
+            // A line for whoever runs the program, with nothing hidden in it.
+            "hostLog" | "hostLogs" | "hostLogged" => true,
             _ => !Self::rights(primitive).is_empty() && self.short(primitive).is_empty(),
         }
     }

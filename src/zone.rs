@@ -200,7 +200,7 @@ impl Rule {
             return Some(self.usual);
         };
         let day = i32::try_from((seconds + self.usual).div_euclid(DAY)).ok()?;
-        let year = crate::dates::civil(day).0;
+        let year = crate::calendar::civil(day).0;
         let begins = from.of(year)? - self.usual;
         let ends = until.of(year)? - summer;
         let inside = match begins <= ends {
@@ -241,7 +241,7 @@ impl Change {
 
     /// Seconds since 1970 in that year, on the clock of the place.
     fn of(&self, year: i64) -> Option<i64> {
-        let first = |month: i64| crate::dates::day_number(year, month, 1);
+        let first = |month: i64| crate::calendar::day_number(year, month, 1);
         let start = first(1)?;
         let day = match self.day {
             Day::Count(day) => start + day,

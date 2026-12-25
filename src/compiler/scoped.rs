@@ -3564,10 +3564,10 @@ impl Context<'_> {
         Ok(needed)
     }
 
-    /// Refuses `random.fix(..)` outside a test, whatever leads to it.
+    /// Refuses `random.fix(..)` and `log.entries()` outside a test, whatever
+    /// leads to them.
     fn check_test_values(&self, bodies: &[(usize, &Body, &Vec<Span>)]) -> Result<()> {
-        let fixes =
-            |op: &Op| matches!(*op, Op::Host(k) if &*self.program.strings[k] == "hostFixRandom");
+        let fixes = |op: &Op| matches!(*op, Op::Host(k) if matches!(&*self.program.strings[k], "hostFixRandom" | "hostLogged"));
         let fixing: HashSet<usize> = (0..bodies.len())
             .filter(|&id| bodies[id].1.ops.iter().any(fixes))
             .collect();
@@ -3578,7 +3578,7 @@ impl Context<'_> {
             }
             for (op, &at) in body.ops.iter().zip(spans) {
                 if reached(op).is_some_and(|id| fixing.contains(&id)) {
-                    let message = "Only a test may fix the random values";
+                    let message = "Only a test may fix the random values or read the log";
                     return Err(in_module(caller, err("KS_TEST_ONLY", at, message)));
                 }
             }

@@ -10,6 +10,7 @@ mod assign;
 mod backend;
 #[cfg(feature = "host")]
 mod bodies;
+mod calendar;
 #[cfg(any(feature = "lsp", feature = "mcp", feature = "host"))]
 mod catalogue;
 mod checked;
@@ -66,6 +67,8 @@ mod ir;
 #[cfg(feature = "host")]
 mod issues_starter;
 mod json;
+#[cfg(feature = "host")]
+mod log;
 #[cfg(feature = "lsp")]
 mod lsp;
 #[cfg(feature = "host")]

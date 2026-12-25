@@ -350,7 +350,7 @@ if not http.respond(request, request.status, request.body) => throw Response "Se
             assert!(!reply.contains("Deliberate"), "{reply}");
         }
         // The person who runs a script sees its message. A visitor and the log do not.
-        assert_eq!(server.log_line(), "Request failed: KS_THROW");
+        assert_eq!(support::program::logged(&server.log_line()), "KS_THROW");
         server.assert_response("bad\r\n\r\n", 400, "400 Bad Request");
         let mut socket = server.connect();
         socket
@@ -376,8 +376,8 @@ if not http.respond(request, request.status, request.body) => throw Response "Se
         let failure = server.log_line();
         assert!(
             matches!(
-                failure.as_str(),
-                "Request failed: KS_STEP_LIMIT" | "Request failed: KS_TIMEOUT"
+                support::program::logged(&failure).as_str(),
+                "KS_STEP_LIMIT" | "KS_TIMEOUT"
             ),
             "{failure}"
         );

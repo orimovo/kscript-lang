@@ -110,6 +110,10 @@ Memory
   --memory SIZE        Stay inside this much, such as 64MB or 2GB. The default
                        is what the container leaves, or 512MB without one
 
+What kscript/log writes, on standard error
+  --log-level LEVEL    debug, info, warn or error. The default is info
+  --log-format FORMAT  text or json. The default is text at a terminal
+
 "#,
             "Example\n  kscript run main.kscript --gc-stats"
         ),
@@ -129,6 +133,8 @@ The default URL is http://127.0.0.1:8000/ and no certificate is required.
   --socket-idle SECONDS      Close sockets silent this long (1..3600, default 300)
   --socket-head SECONDS      Time for a request head (1..5, default 5)
   --socket-per-ip N          Connections and sockets per address (1..256, default 16, 256 on loopback)
+  --log-level LEVEL          debug, info, warn or error (default info)
+  --log-format FORMAT        text or json (default text at a terminal)
   --locked                   Require the matching dependency lock (give it last)
 
 Choose at most one listener option. Use a TLS reverse proxy for public HTTPS.

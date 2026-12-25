@@ -91,6 +91,17 @@ pub fn stood(error: &Value) -> String {
     format!("{code} {}:{}:{}", file.unwrap(), at["line"], at["column"])
 }
 
+/// The code in the line that a service writes for a request that failed.
+#[allow(dead_code)]
+pub fn logged(line: &str) -> String {
+    let read: Value = serde_json::from_str(line).unwrap_or_else(|_| panic!("{line}"));
+    assert_eq!(
+        (&read["level"], &read["name"]),
+        (&"error".into(), &"http".into())
+    );
+    read["error"].as_str().unwrap().to_owned()
+}
+
 /// `check` reports `code` at the last `offending` text of `source`.
 pub fn rejects(source: &str, code: &str, offending: &str) {
     let program = Program::new(source);

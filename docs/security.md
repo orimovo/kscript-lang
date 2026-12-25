@@ -326,7 +326,22 @@ For a new non-`kscript/` package, the application can [delegate specific operati
 | `random` | `hostEntropy`, `hostRandom`, `uuid.new()`, and the calls of `kscript/random` | None. The delegation is the whole grant |
 | `env:NAME` | `hostEnv("NAME")` | `--read-env NAME` for each variable |
 
-Each entry with delegated operations can also measure UTF-8 length through `hostByteLength`, look at the terminal through `hostTerminal` and print a line on standard error through `hostPrintError`. Treat delegated packages as trusted with their entire runtime resource. Different packages granted the same operation share the same resource. Avoid granting an interpreter or general command runner. Isolate providers with different privileges. The separate `"service": true` wrapper grant continues to authorise calls through the reviewed service library only. `"write": true` and `"edit": true` are the same for [keeping files](#files-from-outside): they open what a reviewed adapter does and no raw operation.
+Each entry with delegated operations can also measure UTF-8 length through `hostByteLength`, look at the terminal through `hostTerminal` and print a line on standard error through `hostPrintError`. [Every package may log](#what-a-log-line-holds). Treat delegated packages as trusted with their entire runtime resource. Different packages granted the same operation share the same resource. Avoid granting an interpreter or general command runner. Isolate providers with different privileges. The separate `"service": true` wrapper grant continues to authorise calls through the reviewed service library only. `"write": true` and `"edit": true` are the same for [keeping files](#files-from-outside): they open what a reviewed adapter does and no raw operation.
+
+#### What a log line holds
+
+[kscript/log](debugging.md#write-a-log) needs no right, so every package may log.
+
+| About | Rule |
+| --- | --- |
+| Hidden value | `<hidden>`, also inside a list, a map or a struct. A private field is left out |
+| Text of a visitor | Every line end, control character and mark that turns text around is escaped, in text and in JSON. So it can neither forge a line nor steer a terminal |
+| Names of the logger | A field cannot be called `time`, `level`, `message`, `name` or `cut` |
+| Size | 16 KiB a line. A service that nobody reads keeps 256 KiB and drops the rest |
+| Time | The clock of the machine. A package learns nothing from it: the calls give nothing back, and `log.entries()` is `KS_TEST_ONLY` outside a test |
+| Failed request | The name of the error only. Never the address, a header, the body or the text of the error |
+
+Decided on 24 December: no right, because a line reaches only whoever runs the program and `echo` already does that. ⚠️ A text that holds a secret and is not `hidden` is written as it is. Give keys and passwords the type `hidden string`.
 
 #### Clock and environment
 

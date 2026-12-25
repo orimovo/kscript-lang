@@ -228,6 +228,8 @@ struct Host {
     // Operator budget for a whole run. Unlike `deadline` it never marks a request.
     until: Option<Instant>,
     steps: Option<usize>,
+    // What `--log-format` and `--log-level` said.
+    log: [bool; 2],
 }
 
 // One rule for manifest delegations and runtime grants. No wildcard matches.
@@ -516,7 +518,7 @@ fn worker<T, E>(
             && !told
             && error_code(&error) != STOPPED
         {
-            crate::runtime::report(format_args!("Request failed: {}", error_code(&error)));
+            crate::log::failed(&[("error", Val::Str(error_code(&error).into()))]);
         }
     }
 }
@@ -606,6 +608,11 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
                         .filter(|n| (1..=32).contains(n) && n.to_string() == *value)
                         .ok_or(DENIED)?,
                 );
+            }
+            "--log-format" | "--log-level"
+                if !std::mem::replace(&mut host.log[usize::from(flag == "--log-level")], true) =>
+            {
+                crate::log::set(flag, value).ok_or("KS_USAGE")?
             }
             "--memory" if host.memory.is_none() => host.memory = Some(value.clone()),
             "--socket-idle" if host.socket_idle.is_none() => {
@@ -855,8 +862,11 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         | "hostPrintError" => 1,
         "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => 2,
         "hostClock" | "hostTerminal" | "hostNow" | "hostUuid" | "hostUuidSorted" => 0,
-        "hostEntropy" => 1,
+        "hostEntropy" | "hostLogs" => 1,
         "hostRandom" => 2,
+        "hostLog" => 4,
+        #[cfg(feature = "testing")]
+        "hostLogged" => 0,
         #[cfg(feature = "testing")]
         "hostFixClock" | "hostMoveClock" | "hostFixRandom" => 1,
         #[cfg(feature = "testing")]
@@ -865,6 +875,10 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     };
     let start = stack.len().checked_sub(count).ok_or("KS_STACK")?;
     let args = stack.drain(start..);
+    // Every program can log, also before a request, and nothing hidden is in it.
+    if name.starts_with("hostLog") {
+        return crate::log::call(name, args.as_slice()).map_err(str::to_owned);
+    }
     // Nothing hidden leaves the program: reveal it where it is sent.
     if args.as_slice().iter().any(Val::holds_hidden) {
         return Err("KS_HIDDEN".into());
@@ -2134,7 +2148,8 @@ fn serve_managed(
             ));
         }
         if let Err(err) = result {
-            crate::runtime::report(format_args!("Request failed: {}", err["code"]));
+            let code = err["code"].as_str().unwrap_or_default();
+            crate::log::failed(&[("error", Val::Str(code.into()))]);
         }
     }
     Ok(String::new())

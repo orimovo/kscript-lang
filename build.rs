@@ -177,6 +177,7 @@ fn main() {
             "src/room.rs",
             "src/title.rs",
             "src/currencies.rs",
+            "src/calendar.rs",
             "src/dates.rs",
             "src/web_address.rs",
             "src/runtime.rs",

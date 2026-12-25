@@ -301,6 +301,10 @@ const SERVICES: &[&str] = &[
     "sql", "worker",
 ];
 
+/// Libraries the pinned catalogue does not hold yet. Their examples are
+/// checked from the first catalogue that does. Then take the name out.
+const NEXT: &[&str] = &["log"];
+
 struct Block {
     chapter: String,
     index: usize,
@@ -406,6 +410,16 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
         }
         // Blocks that use a library need the released catalogue.
         if !imports.is_empty() && !support::released() {
+            continue;
+        }
+        let waits = |name: &str| {
+            let files = catalogue.as_ref().map(|(_, data)| &data["files"]);
+            files.is_none_or(|files| files[format!("kscript-{name}/kscript.json")].is_null())
+        };
+        if NEXT
+            .iter()
+            .any(|name| imports.contains(*name) && waits(name))
+        {
             continue;
         }
         let dir = std::env::temp_dir().join(format!(

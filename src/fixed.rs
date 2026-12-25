@@ -1,6 +1,13 @@
 //! The clock and the random values that a test sets. They hold for its case,
 //! and for what the program of the project answers to it.
-use crate::{domain::Domain, sha256, system::Checked, values::Val};
+use crate::{
+    domain::Domain,
+    gc::Shared as List,
+    packed::{Packed, unpack},
+    sha256,
+    system::Checked,
+    values::Val,
+};
 use std::{
     cell::RefCell,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -14,7 +21,12 @@ pub(crate) struct Fixed {
     random: Option<(String, u64)>,
     /// The last sorted ID, which the next one is greater than.
     last: u128,
+    /// What was logged. Without a test there is none, and it is written.
+    logged: Option<Vec<Packed>>,
 }
+
+/// The most entries that one case keeps.
+const ENTRIES: usize = 10_000;
 
 /// What one test file and the program it asks share.
 pub(crate) type Shared = Arc<Mutex<Fixed>>;
@@ -41,7 +53,33 @@ pub(crate) fn follow(shared: Shared) {
 
 /// Before each case.
 pub(crate) fn clear() {
-    with(|fixed| *fixed = Fixed::default());
+    with(|fixed| {
+        *fixed = Fixed {
+            logged: Some(Vec::new()),
+            ..Fixed::default()
+        }
+    });
+}
+
+/// Keeps what a test logs. False outside one.
+pub(crate) fn log(entry: impl FnOnce() -> Option<Packed>) -> Checked<bool> {
+    with(|fixed| {
+        let Some(logged) = &mut fixed.logged else {
+            return Ok(false);
+        };
+        if logged.len() == ENTRIES {
+            return Err("KS_RESOURCE_LIMIT");
+        }
+        logged.push(entry().ok_or("KS_RESOURCE_LIMIT")?);
+        Ok(true)
+    })
+}
+
+pub(crate) fn logged() -> Checked<Val> {
+    with(|fixed| {
+        let entries = fixed.logged.as_ref().ok_or("KS_TEST_ONLY")?;
+        Ok(Val::List(List::new(entries.iter().map(unpack).collect())))
+    })
 }
 
 pub(crate) fn clock() -> Option<(i64, i16)> {

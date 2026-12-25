@@ -4941,6 +4941,7 @@ impl Compiler<'_, '_> {
                 if self.module != 0
                     && n.starts_with("host")
                     && (self.cx.modules[self.module].grants.any()
+                        || n.starts_with("hostLog")
                         || self.cx.modules[self.module].host_adapter()) =>
             {
                 // The root application's HTTP policy, fixed at compile time
@@ -4993,6 +4994,10 @@ impl Compiler<'_, '_> {
                     "hostAskHidden" => (1, "hidden string?"),
                     "hostTerminal" => (0, "map"),
                     "hostPrintError" => (1, "bool"),
+                    "hostLog" => (4, "null"),
+                    "hostLogs" => (1, "bool"),
+                    // As with `hostFixRandom`.
+                    "hostLogged" => (0, "list"),
                     "hostSend" => (2, "bool"),
                     "hostSocket" => (1, "map"),
                     _ => return Err(err("KS_CALL", span(target), "Unknown host interface")),

@@ -29,6 +29,53 @@ echo "order {order.id} has {order.lines.length} lines"
 
 Hidden values print as `<hidden>`, so secrets do not reach your terminal.
 
+## Write a log
+
+[kscript/log](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-log) writes one line to standard error for each thing worth knowing. It needs no right.
+
+```kscript
+import "kscript/log" as log
+
+log.info("book saved", {id: 4, took: 12ms})
+
+let db = log.named("db")->with({table: "books"})
+db->warn("slow query", {took: 2s})
+```
+
+At a terminal it is text. Everywhere else each line is one JSON object:
+
+```text
+09:12:03 INFO  book saved id=4 took=12ms
+09:12:03 WARN  [db] slow query table=books took=2s
+```
+
+```json
+{"time":"2026-12-24T09:12:03.120Z","level":"info","message":"book saved","id":4,"took":"12ms"}
+```
+
+| Option of `kscript run`, `kscript serve` and a built program | Values |
+| --- | --- |
+| `--log-level` | `debug`, `info`, `warn`, `error`. `info` when left out |
+| `--log-format` | `text`, `json` |
+
+| About | Rule |
+| --- | --- |
+| Hidden values | Written as `<hidden>` |
+| Line ends and control characters | Escaped, so no value can start a line of its own or move the cursor |
+| Length | 16 KiB. A longer line ends early with `"cut":true` |
+| Fields `time`, `level`, `message`, `name`, `cut` | `KS_ARGUMENT`. They are the logger's own |
+| A test | Prints none of them. `log.entries()` gives them as values |
+
+## Read the log of a server
+
+A request that no answer came out of is one line of the same kind:
+
+```json
+{"time":"2026-12-24T09:12:03.120Z","level":"error","message":"request failed","name":"http","error":"KS_INDEX"}
+```
+
+It never holds the address, a header, the body or the message of an error, because a visitor can put a secret there.
+
 ## Step through in VS Code
 
 1. Install the [editor extension](editor.md).
