@@ -202,6 +202,10 @@ echo Payments(charge: fn(amount: int) => amount)
 
 Calls through `->map`, `->filter`, `->count` and `->sortBy` are not yet checked against a signature while compiling; a value that does not fit fails as `function` values do. [Tests](../tests/function_types.rs) and a [longer example](../examples/function-types.kscript).
 
+### Written parameters
+
+A library marks a parameter that takes only what is written in the program: `export fn query(text: written string)`. It stands before `string` or `list<string>`. The caller gives a text, a constant, texts joined or chosen with `? :` or `match`, or a function with only such results; anything else is `KS_SQL` when the program compiles, and such a function is no value. [`kscript/sql`](database.md#raw-sql-and-transactions) marks every SQL text. See [security](security.md) for who may build SQL.
+
 ## Hidden fields
 
 Mark a field, or a whole type, to keep it out of output:
