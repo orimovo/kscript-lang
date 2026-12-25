@@ -127,6 +127,20 @@ fn a_body_is_read_before_a_worker_is_taken() {
     }
 }
 
+#[test]
+fn a_request_has_nothing_of_the_one_before_it() {
+    let (sockets, address) = serve(16, 5);
+    let long = format!("{:9000}", "secret");
+    for body in [long.as_str(), "ab", "", &long, "c"] {
+        let mut stream = connect(address);
+        let head = format!("POST / HTTP/1.1\r\nContent-Length: {}\r\n\r\n", body.len());
+        write!(stream, "{head}{body}").unwrap();
+        let got = ready(&sockets, Duration::from_secs(2)).unwrap();
+        assert_eq!(got.head, head);
+        assert_eq!(got.remainder, body.as_bytes());
+    }
+}
+
 /// A connection the client reads nothing of, ready to be answered.
 fn asked(sockets: &Sockets, address: std::net::SocketAddr) -> (TcpStream, Ready) {
     let mut client = connect(address);
