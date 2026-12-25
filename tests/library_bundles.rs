@@ -1043,7 +1043,7 @@ mod commands {
     #[test]
     fn any_library_brings_the_packages_it_shares() {
         let app = App::new(offline());
-        app.fails(&["lib", "add", PAGE], "KS_PACKAGE_VERSION");
+        app.fails(&["lib", "add", "kscript/page@stable"], "KS_PACKAGE_VERSION");
         let reply = app.ok(&["lib", "add", "kscript/page@rc"]);
         assert_eq!(reply["members"], json!([]));
         assert_eq!(app.declared(), [PAGE, WIRE]);

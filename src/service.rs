@@ -122,6 +122,22 @@ impl Drop for Channel {
     }
 }
 
+/// Set by `kscript worker`: Ctrl-C lets a running job finish, and the terminal
+/// sends it to every program of the group, so the provider gets its own.
+#[cfg(feature = "ide")]
+pub(crate) static APART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(feature = "ide")]
+fn apart(command: &mut Command) {
+    if !APART.load(Ordering::Relaxed) {
+        return;
+    }
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(command, 0);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(command, 0x200);
+}
+
 fn receive(output: &mut impl Read) -> Option<Vec<u8>> {
     let mut header = [0; 4];
     output.read_exact(&mut header).ok()?;
@@ -145,6 +161,8 @@ impl Channel {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        #[cfg(feature = "ide")]
+        apart(&mut command);
         let mut child = crate::process::start(&mut command).map_err(|_| IO)?;
         let mut input = child.stdin.take().unwrap();
         let mut output = child.stdout.take().unwrap();

@@ -8,7 +8,7 @@ Three libraries work together:
 | --- | --- |
 | [kscript/queue](https://kscript.orimovo.co.uk/docs/lib/queue/) | `queue` blocks and the raw queue functions |
 | [kscript/job](https://kscript.orimovo.co.uk/docs/lib/job/) | `job` blocks: a typed payload and its handler |
-| [kscript/worker](https://kscript.orimovo.co.uk/docs/lib/worker/) | `worker` blocks that run one job from a queue |
+| [kscript/worker](https://kscript.orimovo.co.uk/docs/lib/worker/) | What `kscript worker` runs, and `worker` blocks for one job at a time |
 
 ## Set up
 
@@ -31,26 +31,21 @@ kscript lib get
 kscript lock main.kscript
 ```
 
-Download the `kscript-services` file for your system from the [library releases](https://github.com/orimovo/kscript-libraries/releases) and check it against the release checksum. Put it in a private folder. Beside it, create `kscript-services.json` (mode 0600 on macOS and Linux) with the path of a new database.
-
-```json
-{ "jobs": "/srv/app/data/jobs.sqlite" }
-```
+For development, download the `kscript-services` file for your system from the [library releases](https://github.com/orimovo/kscript-libraries/releases) and save it beside `kscript`, as `kscript-services`. That is all: `--service local` gives each project a queue of its own.
 
 ## A first job
 
-Save this as `main.kscript`.
+Save this as `jobs.kscript`.
 
 ```kscript service
 import "kscript/job" as job
 import "kscript/queue" as queue
-import "kscript/worker" as worker
 
 type Pages with [int] { min: 1 }
 
-queue Reading(retries: 3, backoff: 30s) {}
+export queue Reading(retries: 3, backoff: 30s) {}
 
-job PlanReading(queues: [Reading]) {
+export job PlanReading(queues: [Reading]) {
     title: string,
     pages: Pages
 
@@ -59,22 +54,122 @@ job PlanReading(queues: [Reading]) {
         return item.pages < 500
     }
 }
-
-PlanReading->dispatch(title: "Dune", pages: 412)
-
-let outcome = worker(queue: Reading, jobs: [PlanReading]) { }
-echo "{outcome.status}"
 ```
 
-Run it with the provider's absolute path.
+And this as `main.kscript`.
+
+```
+import "kscript/job" as job
+import "./jobs.kscript" as jobs
+
+let id = jobs.PlanReading->dispatch(title: "Dune", pages: 412)
+echo "Queued job {id}"
+```
 
 ```sh
-kscript run main.kscript --service /srv/app/bin/kscript-services --locked
+kscript run main.kscript --service local
+kscript worker --service local
 ```
 
-`dispatch` stores the job. The `worker` block takes one job, runs its `handle` and removes it if the handler returns `true`. Without `--service` the run fails with `KS_GRANT`.
+`dispatch` stores the job. `kscript worker` waits for jobs, runs `handle` and removes the job when it returns `true`. Without `--service` the run fails with `KS_GRANT`.
 
 The compiler checks each dispatch. A wrong type is `KS_TYPE`, an unknown field is `KS_LABEL` and a broken limit such as `pages: 0` is `KS_REFINEMENT`.
+
+## Run the jobs
+
+`kscript worker` runs every job of a file that the main program imports. It never runs the main program itself, and no job that a package declares.
+
+| Command | What it does |
+| --- | --- |
+| `kscript worker` | Keeps running and waits for jobs. Ctrl-C lets the running job finish, a second one stops at once |
+| `kscript worker once` | Does the jobs that are ready and ends |
+| `kscript worker list` | Shows the jobs and their queues. Asks no service |
+| `--queue Mail,Reading` | Only these queues. The first one goes first |
+| `--workers 4` | Up to 16 jobs at once, each worker in a process of its own |
+| `--json` | One JSON line for each job on standard output. Everything else goes to standard error. With `list`, one document |
+
+| About | Rule |
+| --- | --- |
+| Rights | A handler has the rights that you give the command, such as `--read covers`. It never has more than the program itself would have |
+| Settings | A handler has the [environment and settings](settings.md#choose-an-environment) of `kscript run main.kscript`, also with `--env staging`. No launch step or service starts. An environment `production` is refused: build the worker, with `kscript build worker --env production --out FILE` |
+| A missing right | The worker ends with code 3 and names the flag. The job comes back when its `lease` is over, which uses one attempt |
+| Each job | Has a [step budget](security.md) of its own. One that never ends fails, and the worker goes on |
+| What it shows | The job, its number, the attempt and the type of an error. Never a field, and never the message of an error |
+| The service is away | In the first round the command ends. Later it is tried again after 10 seconds |
+| Your code | Is read once, at the start. Start the worker again after a change |
+| Exit code | 0 done, 1 a job failed in `once`, 2 wrong words, 3 a KScript error, 130 stopped from outside |
+
+### On a server
+
+Build the worker. It then needs no `kscript` command.
+
+```sh
+kscript build worker --out bin/worker
+./bin/worker --service /srv/app/bin/kscript-services
+```
+
+| A built worker | Rule |
+| --- | --- |
+| Words | `once`, `list` and `--queue` as above, and `--log json` for `--json` |
+| Jobs at once | One. It has no `--workers`: start several, such as `systemctl enable --now worker@1 worker@2` with the file below |
+| Stopped by a signal | Ends at once with its job. The job comes back when its `lease` is over, which uses one attempt. Give its queue two `retries` or more |
+
+As `/etc/systemd/system/worker@.service`:
+
+```
+[Service]
+ExecStart=/srv/app/bin/worker --service /srv/app/bin/kscript-services
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+```
+
+It ends with code 3 when its service is away, or when a job ends with an error of KScript itself, such as a missing file or no steps left. systemd starts it again, and the job comes back when its `lease` is over.
+
+On a server the queue has a place that you choose. Put `kscript-services` in a private folder, check it against the release checksum, and create `kscript-services.json` beside it (mode 0600 on macOS and Linux).
+
+```json
+{ "jobs": "/srv/app/data/jobs.sqlite" }
+```
+
+### The local queue
+
+| About `--service local` | Rule |
+| --- | --- |
+| Works with | `run`, `serve`, `worker`, `schedule` and `queue`. With `test`, each test file gets data of its own that is gone afterwards |
+| Program | Only the `kscript-services` beside `kscript`, and only when it is the one of the installed library release. Nothing is downloaded, and nothing in the project can replace it |
+| Data | `.kscript/services/jobs.sqlite` in the project folder. Only you can read it, and Git ignores it. Delete the folder to start again |
+| Has only | A queue. For a database, mail and the rest write [your own configuration](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md) |
+| Refused | In [`prod` and `production`](settings.md), in `build`, and with an `--edit` folder that contains it |
+
+It gives a right only because you write it. Leave out `--service`, and a program has no queue.
+
+## Look at a queue
+
+`kscript queue` is a command of `kscript/queue`. It knows the queues that the main program imports.
+
+```sh
+kscript queue --service local
+```
+
+```
+Queue    Ready  Delayed  Running  Failed
+Reading  2      1        0        1
+```
+
+| Command | What it does |
+| --- | --- |
+| `kscript queue` | Counts the jobs of each queue |
+| `kscript queue list [QUEUE]` | Shows the jobs that wait |
+| `kscript queue failed [QUEUE]` | Shows the failed jobs and why |
+| `kscript queue show ID` | Shows one job with its fields. The other commands never show a field |
+| `kscript queue retry ID` or `retry --all` | Runs a failed job, or all of them, again |
+| `kscript queue delete ID` or `delete --all` | Deletes a failed job, or all of them |
+| `kscript queue clear QUEUE` | Deletes the jobs that wait, also the delayed ones. Not those that run or failed |
+
+`clear` and `delete --all` first say how many jobs they would delete. Add `--yes` to do it. A list shows 100 jobs of a queue and says how to see the next ones. Add `--json` for a script. In production the command is refused, because it can read every job.
 
 ## Common tasks
 
@@ -87,22 +182,55 @@ PlanReading->dispatch(title: "Emma", pages: 300, key: "plan-emma")
 
 While a job with the same `key` is still outstanding, a repeat dispatch does not add another. If a job lists several queues, `on: Mail` picks one. The first in the list is the default.
 
-### Keep a worker running
+### Run a job without a queue
 
-Write the `worker` block at the top level of your entry file, not inside a function.
+`--jobs now` runs each job in the line that dispatches it. There is no service and no worker.
 
-```kscript more
+```sh
+kscript run main.kscript --jobs now
+```
+
+| With `--jobs now` | With a queue |
+| --- | --- |
+| `delay` and `on` are checked and then ignored, and `key` is ignored | The job waits, and a second one with the same key is not added |
+| One attempt | `retries` and `backoff` of the queue |
+| An error of the handler, or `false`, stops the line that dispatched it | The worker shows it, the program goes on |
+| The handler has the rights of this command | It has those of the worker |
+| `dispatch` returns 0 | It returns the number of the job |
+| `->schedule`, `job.batch` and `queue.enqueue` stop with an error that says what to do | They need a store |
+
+It works with `run` and `test`, never with `serve`, `build` or in production (`KS_JOBS_NOW`). Only a `->dispatch(..)` in your own files runs a job. A library cannot start one, because it would do so with your rights.
+
+### Run one job from your program
+
+A `worker` block takes one job. Write it at the top level of your entry file, not inside a function.
+
+```kscript service
+import "kscript/job" as job
+import "kscript/queue" as queue
+import "kscript/worker" as worker
+
+queue Reading {}
+
+job PlanReading(queues: [Reading]) {
+    title: string,
+    pages: int
+
+    fn handle(item: PlanReading): bool {
+        echo "Planning {item.title}"
+        return item.pages < 500
+    }
+}
+
 for turn in 0..100 {
     let outcome = worker(queue: Reading, jobs: [PlanReading]) { }
     if outcome.status == worker.Status.idle => break
 }
 ```
 
-A worker waits for work, then gives up after `maxIdlePolls` checks (default 240, 250 ms apart) and reports `idle`. The loop above then ends. Use a service manager to start it again.
+The block waits for work, then gives up after `maxIdlePolls` checks (default 240, 250 ms apart) and reports `idle`. To cap the whole run, add `--deadline SECONDS` (1 to 900).
 
-To cap the whole run, add `--deadline SECONDS` (1 to 900).
-
-To split the producer and the worker, put the second file in the same project. Run `kscript lock worker.kscript` once, then both start with `--locked`. [One lock](packages.md#one-lock-for-a-project) lists the packages of each.
+The library calls the handler here, so the handler has only the library's rights. One that reads a file stops with `KS_GRANT`: run it with [`kscript worker`](#run-the-jobs).
 
 ### Retries and dead letters
 
@@ -118,7 +246,7 @@ queue Dead {}
 queue Reading(retries: 3, backoff: 30s, lease: 60s, deadLetter: Dead, labels: {team: "books"}) {}
 ```
 
-`outcome.code` says why: `rejected`, `failed`, `threw` or `unclaimed`. The dead-letter record holds the payload, the attempt count and the error type, never the error message. Without `deadLetter`, the queue keeps the job as failed.
+`outcome.code` says why: `rejected`, `failed`, `threw` or `unclaimed`. The dead-letter record holds the payload, the attempt count, and the type and message of the error, so keep that queue as private as the first. Without `deadLetter`, the queue keeps the job as failed.
 
 | Queue option | Default | Meaning |
 | --- | --- | --- |
@@ -130,6 +258,8 @@ queue Reading(retries: 3, backoff: 30s, lease: 60s, deadLetter: Dead, labels: {t
 | `driver` | `service` | The only choice. Where the jobs are kept is up to `kscript-services.json`: a file, PostgreSQL, or Redis and Valkey from `kscript-services` 0.1.0-rc.21 ([choose one](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md#where-jobs-are-kept)) |
 
 ### Look at failed jobs
+
+[`kscript queue failed`](#look-at-a-queue) shows them. In a program:
 
 ```kscript more
 for id in queue.failedIds("reading") {
@@ -149,6 +279,19 @@ assert(sent->count(PlanReading) == 1)
 
 Put `assert` checks in a file ending `.test.kscript` and run `kscript test`. Use this to test the code that dispatches. It records the job and stores nothing.
 
+To test the handler, call it. The data is checked as in a dispatch, and the handler has the rights of the test.
+
+```kscript more
+assert(PlanReading->handle({title: "Dune", pages: 412}))
+```
+
+| You want to test | Use |
+| --- | --- |
+| That a job is sent, with its fields | `job.fake()` |
+| What the handler does | `PlanReading->handle({..})` |
+| Both together | `kscript test --jobs now` |
+| The real queue | `kscript test --service local` |
+
 ### Plain text queues
 
 Without job blocks, `queue.enqueue` stores a string and `queue.reserve` takes it. Call `queue.ack(job)` when the work is done or `queue.retry(job, delaySeconds: 30)` to try again. See the [library reference](https://kscript.orimovo.co.uk/docs/lib/queue/).
@@ -159,8 +302,8 @@ Without job blocks, `queue.enqueue` stores a string and `queue.reserve` takes it
 | --- | --- |
 | Delivery | At least once. A slow or crashed worker means a job can run twice, so make handlers safe to repeat |
 | Job payload | Up to 8,000 characters and 32 fields. Raw queue payloads up to 64 KiB |
-| Jobs per worker | Up to 16 |
-| Handlers | A `job` handler cannot read files or environment variables (`KS_GRANT`). For work that needs a key, use a [plain text queue](mail.md#send-in-the-background) |
+| Jobs per `worker` block | Up to 16 |
+| Handlers | Have the rights of [`kscript worker`](#run-the-jobs), and in a `worker` block those of the library, so there they cannot read files or environment variables (`KS_GRANT`) |
 | Secrets | Payloads are stored as plain text. Never put keys or passwords in them. A job cannot carry a `hidden` field |
 | Access | `"service": true` allows every operation enabled in the provider. Use a separate provider for unrelated apps |
 

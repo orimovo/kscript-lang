@@ -225,9 +225,91 @@ fn unusable(file: &str) -> Value {
     found
 }
 
-/// Whether an environment runs only when a person names it.
+/// Whether KSCRIPT_ENV names production.
+#[cfg(feature = "ide")]
+pub(crate) fn asks_production() -> bool {
+    env::var("KSCRIPT_ENV").is_ok_and(|name| guarded(&name))
+}
+
+/// Whether the environment that runs is production, also when a `.env` file
+/// or a launch setup chose it.
+#[cfg(feature = "ide")]
+pub(crate) fn production() -> bool {
+    let name = STATE.with_borrow(|s| {
+        let chosen = s.chosen.as_ref().and_then(|(_, c)| c.name.clone());
+        chosen.or_else(|| s.asked.as_ref().map(|(name, _)| name.clone()))
+    });
+    name.is_some_and(|name| extends_production(&name))
+}
+
+/// Production, or a launch setup that takes everything from it.
+#[cfg(feature = "ide")]
+fn extends_production(name: &str) -> bool {
+    STATE.with_borrow(|s| {
+        let setups = s.setups.as_array().map_or(&[][..], Vec::as_slice);
+        let mut name = name;
+        // One step for each setup is enough, also for a circle.
+        for _ in 0..=setups.len() {
+            if guarded(name) {
+                return true;
+            }
+            let setup = setups.iter().find(|setup| setup["name"] == name);
+            match setup.and_then(|setup| setup["extends"].as_str()) {
+                Some(parent) => name = parent,
+                None => return false,
+            }
+        }
+        false
+    })
+}
+
+/// Whether an environment runs only when a person names it. A name in capitals
+/// is none, and whoever writes it means this one.
 pub(crate) fn guarded(name: &str) -> bool {
-    GUARDED.contains(&name)
+    GUARDED.iter().any(|known| name.eq_ignore_ascii_case(known))
+}
+
+/// Whether the program of these words runs in production, asked before it is
+/// compiled: another process may do that, and what is for development should
+/// not even be prepared. Without a name it is the environment that a run takes.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn heads_for_production(args: &[String]) -> Result<bool> {
+    if production() {
+        return Ok(true);
+    }
+    // Behind `--` stand the words of a script, which choose nothing.
+    let mut options = args.iter().take_while(|s| *s != "--");
+    let flag = options.find(|s| *s == "--env").and(options.next()).cloned();
+    // One does not take back the other: a production host stays one.
+    let mut names: Vec<String> = flag.into_iter().chain(env::var("KSCRIPT_ENV")).collect();
+    let file = args.iter().take(2).find(|s| s.ends_with(".kscript"));
+    let root = project(file.map(String::as_str))?;
+    let settled = STATE.with_borrow(|s| s.chosen.is_some() || s.asked.is_some());
+    let mut unnamed = names.is_empty() && !settled && args.first().is_none_or(|s| s != "test");
+    if unnamed {
+        let (mut base, broken) = lines(&root, ".env", &Lines::new())?;
+        names.extend(noted(&mut base, &broken)?);
+        unnamed = names.is_empty();
+    }
+    if names.iter().any(|name| guarded(name)) {
+        return Ok(true);
+    }
+    if !unnamed && names.iter().all(|name| name == "none") {
+        return Ok(false);
+    }
+    // Only `launch` has read the launch setups, and not for each command.
+    if STATE.with_borrow(|s| s.setups.is_null()) {
+        let (list, first) = super::commands::launch_setups(&root)?;
+        setups(list);
+        names.extend(first.filter(|_| unnamed));
+    }
+    // What cannot be decided is an error of the run itself.
+    if names.is_empty()
+        && let Ok((name, _)) = pick(&root, Mode::Run, None, manifest(&root)?.as_ref())
+    {
+        names.extend(name);
+    }
+    Ok(names.iter().any(|name| extends_production(name)))
 }
 
 /// Take `--env NAME`, or a `KSCRIPT_ENV` that is not one of the CLI's own

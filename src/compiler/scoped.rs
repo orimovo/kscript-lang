@@ -3550,7 +3550,7 @@ impl Context<'_> {
     /// The application: the entry and every file of its own package that
     /// relative imports or `bootstrap` listings reach. Package files are
     /// never among them, so libraries are still checked against grants.
-    fn application(&self, module: usize) -> bool {
+    pub(super) fn application(&self, module: usize) -> bool {
         module == 0 || self.modules[module].is_local()
     }
 
@@ -3696,6 +3696,9 @@ impl Context<'_> {
             return Ok(());
         }
         let bodies = self.bodies(sources);
+        // Only library code that this application can run borrows a right. An
+        // application that queues a job never runs the part that handles one.
+        let live = self.live(&bodies);
         let passed = self.passed_functions(&bodies);
         let applies = |op: &Op| match op {
             Op::Apply(_) => true,
@@ -3705,9 +3708,10 @@ impl Context<'_> {
         let mut implementations: HashMap<usize, Vec<usize>> = HashMap::new();
         let mut invocations = maps::BTreeMap::new();
         for (id, &(module, body, spans)) in bodies.iter().enumerate() {
+            let live = live.contains(&id);
             let own = self.application(module) || passed.contains(&id);
             for (&op, &at) in body.ops.iter().zip(spans) {
-                if applies(&op) && !own {
+                if live && applies(&op) && !own {
                     invocations.entry((module, FUNCTIONS)).or_insert(at);
                 }
                 match op {
@@ -3716,7 +3720,7 @@ impl Context<'_> {
                     }
                     // Any function value can reach any `Apply`.
                     Op::Closure(id, _, _) => implementations.entry(FUNCTIONS).or_default().push(id),
-                    Op::Invoke(signature, _, _) if !self.application(module) => {
+                    Op::Invoke(signature, _, _) if live && !self.application(module) => {
                         invocations.entry((module, signature)).or_insert(at);
                     }
                     _ => {}

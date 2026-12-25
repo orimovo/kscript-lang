@@ -431,6 +431,15 @@ pub fn cause(code: String) -> String {
     if OWN.get().failed { CODE.into() } else { code }
 }
 
+/// Whether what is kept between two runs leaves room for the next.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub fn room_left() -> bool {
+    let mut pool = pool();
+    pool.look_up();
+    pool.look();
+    crate::meter::held().0 + pool.slack < pool.room(0)
+}
+
 /// Asked after every operation of a program, and inside those that build many
 /// values.
 #[inline(always)]

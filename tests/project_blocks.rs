@@ -195,17 +195,22 @@ fn only_a_library_asks_and_only_for_what_it_may_see() {
         "fn all(): list<map> => projectBlocks(\"steps\")\necho all()\n",
     );
     assert_eq!(p.code(&["check", "main.kscript"]), "KS_CALL");
-    for wrong in ["other", "acme/deck", "../steps", ""] {
+    let asks = |name: &str| {
         p.put("main.kscript", MAIN);
-        p.put(
-            "libs/deck/src/index.kscript",
-            &DECK.replace(
-                "projectBlocks(\"steps\")",
-                &format!("projectBlocks(\"{wrong}\")"),
-            ),
-        );
+        let asked = format!("projectBlocks(\"{name}\")");
+        let source = DECK.replace("projectBlocks(\"steps\")", &asked);
+        p.put("libs/deck/src/index.kscript", &source);
+    };
+    for wrong in ["other", "../steps", ""] {
+        asks(wrong);
         assert_eq!(p.code(&["check", "main.kscript"]), "KS_FOLDER", "{wrong}");
     }
+    // Its own blocks are for its command. Any other program shows it none.
+    asks("acme/deck");
+    assert_eq!(
+        p.output(&["run", "main.kscript"]),
+        "|main/own models/big models/small|[5,9,1]"
+    );
 }
 
 #[test]
