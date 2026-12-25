@@ -306,7 +306,8 @@ impl Catalogue {
                 let text = self.file(&format!("kscript-{name}/{part}"))?;
                 hashes[part.trim_start_matches("src/")] = json!(crate::modules::digest(text));
             }
-            if !crate::modules::reviewed(&id, entry, (!parts.is_empty()).then_some(&hashes)) {
+            if !crate::modules::reviewed(&id, &entry.into(), (!parts.is_empty()).then_some(&hashes))
+            {
                 return Err(
                     json!({"code":"KS_CATALOG_INCOMPATIBLE","message":format!("The {id} host adapter requires a matching compiler version")}),
                 );

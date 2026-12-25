@@ -52,6 +52,7 @@ fn refused(reason: &str, path: &str) -> Value {
         "missing" => "is not there, spelt exactly like this",
         "link" => "is a link, has a second name or cannot be looked at",
         "special" => "is neither a file nor a folder",
+        "file" => "is not a file",
         "many" => "goes past 256 names in the list, 4096 files and folders, or 32 deep",
         "changed" => "changed during the build: build again",
         "size" => "goes past 16 MB, the most a built program holds",
@@ -64,7 +65,7 @@ fn refused(reason: &str, path: &str) -> Value {
 }
 
 #[cfg(feature = "fast-build")]
-pub(crate) use carried::{carried, display};
+pub(crate) use carried::{carried, display, one};
 
 #[cfg(feature = "fast-build")]
 mod carried {
@@ -127,8 +128,8 @@ mod carried {
     }
 
     /// `.env`, `.env.NAME`, `NAME.env`, `.envrc` and the copies that editors
-    /// and people make of them. `.env.example` only shows the names, and as a
-    /// hidden file stays out.
+    /// and people make of them, such as `.envbak`. `.env.example` only shows
+    /// the names, and as a hidden file stays out.
     fn private(name: &str) -> bool {
         let name = name.to_ascii_lowercase();
         let name = name
@@ -137,7 +138,14 @@ mod carried {
         let env = |part: &str| {
             let more = part.strip_prefix("env");
             let more = more.map(|more| more.strip_prefix("rc").unwrap_or(more));
-            more.is_some_and(|more| !more.starts_with(char::is_alphabetic))
+            // No word, or one for a copy: `environment` and `envoy` are others.
+            more.is_some_and(|more| {
+                let word = more.split(|c: char| !c.is_alphabetic()).next();
+                matches!(
+                    word.unwrap_or_default(),
+                    "" | "bak" | "backup" | "old" | "orig" | "copy" | "save" | "swp" | "tmp"
+                )
+            })
         };
         name != ".env.example" && name.split('.').skip(1).any(env)
     }
@@ -383,16 +391,9 @@ mod carried {
         system::metadata(at).map_err(|_| refused("link", name))
     }
 
-    pub(crate) fn carried(root: &Path) -> Result<Carried> {
-        let names = listed(root)?;
-        if let Some(more) = names.get(NAMES) {
-            return Err(refused("many", more));
-        }
-        if names.is_empty() {
-            return Ok(Carried::default());
-        }
-        // Held from here on, and every listed file is reached from it. A link in
-        // its place is refused.
+    /// Looks at and reads each name. The project folder is held from here on,
+    /// and every file is reached from it. A link in its place is refused.
+    fn reached(root: &Path, names: &[String]) -> Result<Found> {
         let mut project = system::Place::new(root.to_owned());
         enter(&mut project).map_err(|_| refused("link", "."))?;
         let mut found = Found {
@@ -404,11 +405,39 @@ mod carried {
             room: LIMIT - 4,
             entries: ENTRIES,
         };
-        for name in &names {
+        for name in names {
             found.listed(&project, name)?;
         }
         #[cfg(unix)]
         found.look_again(&project)?;
+        Ok(found)
+    }
+
+    /// The one file that a setting of an app names, checked as a listed one.
+    pub(crate) fn one(root: &Path, setting: &str, given: &str) -> Result<()> {
+        let done = reached(root, &[given.to_owned()]).and_then(|found| {
+            // A folder is walked, and its files have longer names.
+            let file = found.files.contains_key(given);
+            file.then_some(()).ok_or_else(|| refused("file", given))
+        });
+        done.map_err(|refused| {
+            let why = refused["message"].as_str().unwrap_or_default();
+            let mut error = diagnostic("KS_APP", &why.replacen("build.files", setting, 1));
+            error["reason"] = refused["reason"].clone();
+            error["path"] = refused["path"].clone();
+            error
+        })
+    }
+
+    pub(crate) fn carried(root: &Path) -> Result<Carried> {
+        let names = listed(root)?;
+        if let Some(more) = names.get(NAMES) {
+            return Err(refused("many", more));
+        }
+        if names.is_empty() {
+            return Ok(Carried::default());
+        }
+        let found = reached(root, &names)?;
         let mut carried = Carried {
             left_out: found.left_out,
             ..Carried::default()
@@ -442,40 +471,16 @@ mod carried {
             pub(super) static OPEN: Cell<fn()> = const { Cell::new(|| {}) };
         }
 
+        /// The same table as in kscript-libraries, which compares the two.
         #[test]
         fn a_name_of_settings_is_known_in_every_form() {
-            for name in [
-                ".env",
-                ".ENV",
-                ".env.local",
-                ".env.d",
-                ".env~",
-                ".env ",
-                ".env-live",
-                ".env_live",
-                ".envrc",
-                ".#.env",
-                "#.env#",
-                "live.env",
-                "live.ENV",
-                "live.env~",
-                "live.env.bak",
-                "live.env.",
-                "live.env2",
-                "live.envrc-old",
-            ] {
-                assert!(private(name), "{name}");
-            }
-            for name in [
-                ".env.example",
-                "env",
-                "env.d.ts",
-                "environment.md",
-                "a.environment",
-                "rates.csv",
-                ".gitignore",
-            ] {
-                assert!(!private(name), "{name}");
+            let table: Value =
+                serde_json::from_str(include_str!("../tests/settings_names.json")).unwrap();
+            for (key, settings) in [("settings", true), ("other", false)] {
+                for name in table[key].as_array().unwrap() {
+                    let name = name.as_str().unwrap();
+                    assert_eq!(private(name), settings, "{name}");
+                }
             }
         }
 
