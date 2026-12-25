@@ -461,6 +461,37 @@ fn a_literal_is_a_state_with_its_defaults() {
     assert_eq!(printed, ["Ann 4 0 false"]);
 }
 
+// Filling a `{..}` default took it for the literal that left the field out, and
+// filled it with the same default again until the stack ran out.
+#[test]
+fn a_component_starts_with_the_entries_it_names() {
+    let p = Project::new("entries");
+    let board = "struct Place { row: int }
+export component Board {
+    todos: list<string> = [\"tea\"]
+    settings: map = {sort: \"name\"}
+    place: Place = {row: 2}
+    action add(todo: string) => {todos: todos->push(todo)}
+    ```html
+<button on:click={add(\"bread\")}>Add</button>
+    ```
+}
+";
+    let show = |name: &str| {
+        format!(
+            "let board: {name} = {{}}\necho \"{{board.todos}} {{board.settings}} {{board.place.row}}\"\n"
+        )
+    };
+    let printed = p.both(&(board.to_owned() + &show("Board")));
+    assert_eq!(printed, ["[tea] {sort: name} 2"]);
+    p.put("cards.kscript", &format!("{IMPORTS}{board}"));
+    let printed = p.both(&format!(
+        "import \"./cards.kscript\" as cards\n{}",
+        show("cards.Board")
+    ));
+    assert_eq!(printed, ["[tea] {sort: name} 2"]);
+}
+
 #[test]
 fn a_control_and_a_call_are_checked_against_the_action() {
     let p = Project::new("checked");

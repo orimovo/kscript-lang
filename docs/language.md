@@ -1691,10 +1691,10 @@ This prints `{"settings":{},"title":"Home","todos":[]}` and `0`. Each value has 
 | Where | A field of a struct or a component, and a parameter of a function, also an optional or hidden one |
 | `any` | Takes both |
 | `[]` for a map, `{}` for a list or a struct | `KS_TYPE` |
-| A default with content, `[1]` or `{a: 1}` | `KS_DEFAULT`, as before. Give it where the value is made |
+| A default with content, `[1]` or `{a: 1}` | `KS_DEFAULT`, as before. Give it where the value is made. A field of a [live component](components.md) takes one |
 | A column of a model, an argument of an add-on, a query value of a route | Not taken |
 
-Check: `cargo test --locked --test it empty_defaults::`.
+Check: `cargo test --locked --test it empty_defaults::`, and `live_components::a_component_starts_with_the_entries` for a component.
 
 ### Declared fields only
 
