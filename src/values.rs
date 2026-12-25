@@ -247,6 +247,19 @@ impl Rows {
         )
     }
 
+    /// Whether row `i` is this method of `kind`. Only what is compared is cut
+    /// out of the text, as a program asks at each call of a method.
+    fn is_method(&self, i: usize, kind: &str, name: &str, arity: usize) -> bool {
+        let row = self.rows[i];
+        if usize::from(row.count) != arity || usize::from(row.sizes[1]) != name.len() {
+            return false;
+        }
+        let at = usize::from(row.at);
+        let (ty, rest) = self.text.as_bytes()[at..].split_at(usize::from(row.sizes[0]));
+        rest.starts_with(name.as_bytes())
+            && (ty == kind.as_bytes() || ty == b"money[]" && kind == "list")
+    }
+
     pub fn iter(&'static self) -> impl Iterator<Item = Method> {
         (0..self.rows.len()).map(|i| self.get(i))
     }
@@ -366,8 +379,7 @@ const INDEX: ([u8; 128], [u8; METHODS.len()]) = {
 fn accepts_method(kind: &str, name: &str, arity: usize) -> bool {
     let mut i = INDEX.0[bucket(name)];
     while i != u8::MAX {
-        let (ty, m, n, _) = OWN.get(i.into());
-        if n == arity && m == name && (ty == kind || (ty == "money[]" && kind == "list")) {
+        if OWN.is_method(i.into(), kind, name, arity) {
             return true;
         }
         i = INDEX.1[i as usize];
@@ -2243,6 +2255,17 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
             }
         }
         ("trim", _) => Ok(Str(s.trim().into())),
+        // Short text stays where it is, so no heap holds a copy on the way.
+        ("upper" | "lower", _) if s.len() <= INLINE && s.as_bytes().is_ascii() => {
+            let mut bytes = [0; INLINE];
+            copy_fragment(&mut bytes, s.as_bytes());
+            if name == "lower" {
+                bytes.make_ascii_lowercase();
+            } else {
+                bytes.make_ascii_uppercase();
+            }
+            Ok(Str(Text(Storage::Inline(s.len() as u8, bytes))))
+        }
         ("upper" | "lower" | "title", _) => {
             let out = match name {
                 "upper" => s.to_uppercase(),

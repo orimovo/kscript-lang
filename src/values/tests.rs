@@ -421,6 +421,25 @@ fn packed_methods_equal_their_plain_tables() {
     assert!(fields().eq(FIELDS.iter().copied()));
 }
 
+/// Short ASCII text takes a way of its own.
+#[test]
+fn upper_and_lower_are_the_same_for_short_and_long_text() {
+    let ascii: String = (0u8..128).map(char::from).collect();
+    let mut texts: Vec<String> = (0..=ascii.len() - INLINE - 1)
+        .flat_map(|at| [0, 1, INLINE, INLINE + 1].map(|size| ascii[at..at + size].into()))
+        .collect();
+    texts.extend(["Content-Length", "É", "ΟΔΟΣ", "straße", "İ"].map(String::from));
+    for text in texts {
+        for (name, expected) in [
+            ("lower", text.to_lowercase()),
+            ("upper", text.to_uppercase()),
+        ] {
+            let got = Str(text.as_str().into()).method(name, &[]);
+            assert_eq!(got, Ok(Str(expected.into())), "{name} {text:?}");
+        }
+    }
+}
+
 #[test]
 fn a_method_is_found_by_type_name_and_count_together() {
     let kinds = || METHODS.iter().map(|m| m.0).chain(["", "é", "lis"]);
