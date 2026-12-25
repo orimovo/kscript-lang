@@ -78,22 +78,20 @@ def sampled():
         p, addr = start(name)
         load(addr)
         data = str(ROOT / f"perf-{name}.data")
-        rec = sp.Popen(["sudo", "perf", "record", "-e", "cpu-clock", "-F", "20000", "-g", "-p", str(p.pid), "-o", data],
-                       stdout=sp.DEVNULL, stderr=sp.DEVNULL)
-        began = time.monotonic()
-        while time.monotonic() - began < 12:
+        errors = ROOT / f"perf-{name}.err"
+        rec = sp.Popen(["sudo", "perf", "record", "-e", "cpu-clock", "-F", "20000", "-g", "-p", str(p.pid), "-o", data, "--", "sleep", "12"],
+                       stdout=sp.DEVNULL, stderr=errors.open("wb"))
+        while rec.poll() is None:
             load(addr)
-        sp.run(["sudo", "pkill", "-INT", "-f", "perf record -e cpu-clock"], check=False)
-        rec.wait(timeout=60)
         p.kill()
         p.wait()
-        for title, args in (("by part", ["--sort", "dso"]), ("by thread", ["--sort", "comm"]),
-                            ("self", ["--sort", "dso,sym"]), ("with what it calls", ["--sort", "sym", "--children"])):
-            extra = [] if "--children" in args else ["--no-children"]
-            out = sp.run(["sudo", "perf", "report", "-i", data, "-g", "none", *extra, *args], capture_output=True, text=True).stdout
-            rows = [l for l in out.splitlines() if l.strip() and not l.startswith("#")]
-            print(f"\n== PERF {name}, {title}")
-            print("\n".join(l[:200] for l in rows[:45]))
+        print(f"\n== PERF {name}, record said: {errors.read_text()[-600:]}")
+        for title, args in (("by part", ["--no-children", "--sort", "dso"]), ("by thread", ["--no-children", "--sort", "comm"]),
+                            ("self", ["--no-children", "--sort", "dso,sym"]), ("with what it calls", ["--children", "--sort", "sym"])):
+            out = sp.run(["sudo", "perf", "report", "-i", data, "--stdio", "-g", "none", *args], capture_output=True, text=True)
+            rows = [l for l in out.stdout.splitlines() if l.strip() and not l.startswith("#")]
+            print(f"\n== PERF {name}, {title} (exit {out.returncode}) {out.stderr[-600:] if not rows else ''}")
+            print("\n".join("PF " + l[:200] for l in rows[:60]))
 
 
 def read(path, cost):
@@ -154,6 +152,4 @@ def counted(count=2000):
             print(f"IR {name} | {v / count:8.0f} | {f[:180]}")
 
 
-times()
 sampled()
-counted()
