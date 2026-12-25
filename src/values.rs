@@ -1634,15 +1634,16 @@ pub(crate) fn certain(stack: &[Val], count: usize, name: &str) -> bool {
     let Some(at) = stack.len().checked_sub(count + 1) else {
         return false;
     };
-    updates(name, count)
-        && match (&stack[at], name, &stack[at + 1..]) {
-            (List(_), "push" | "prepend", _) => true,
-            (List(_), "insert" | "removeAt" | "replaceAt", [Int(_), ..]) => true,
-            (List(_), "take", [Int(n)]) => *n >= 0,
-            (Map(_), "set" | "remove", [Str(_), ..]) => true,
-            (Map(_), "merge", [Map(_)]) => true,
-            _ => false,
-        }
+    match (&stack[at], name, &stack[at + 1..]) {
+        (List(_), "push" | "prepend", [] | [_] | [_, _]) => true,
+        (List(_), "insert" | "replaceAt", [Int(_), _]) => true,
+        (List(_), "removeAt", [Int(_)]) => true,
+        (List(_), "take", [Int(n)]) => *n >= 0,
+        (Map(_), "set", [Str(_), _]) => true,
+        (Map(_), "remove", [Str(_)]) => true,
+        (Map(_), "merge", [Map(_)]) => true,
+        _ => false,
+    }
 }
 
 impl Val {
@@ -2062,19 +2063,22 @@ fn bytes_method(bytes: &[u8], name: &str, args: &[Val]) -> ValueResult {
 
 fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
     // These copy the text, once to change it and once as the value. The others
-    // look at it or ask as they go.
-    if !matches!(
-        name,
-        "contains"
-            | "countOf"
-            | "endsWith"
-            | "first"
-            | "indexOf"
-            | "isBlank"
-            | "isEmpty"
-            | "last"
-            | "startsWith"
-    ) || args.get(1) == Some(&Bool(true))
+    // look at it or ask as they go. A short text needs no question.
+    let folds = args.get(1) == Some(&Bool(true));
+    if s.len() > 1 << 16
+        && (folds
+            || !matches!(
+                name,
+                "contains"
+                    | "countOf"
+                    | "endsWith"
+                    | "first"
+                    | "indexOf"
+                    | "isBlank"
+                    | "isEmpty"
+                    | "last"
+                    | "startsWith"
+            ))
     {
         room::room(s.len() * 2)?;
     }

@@ -717,7 +717,7 @@ impl Program {
                         }
                     }
                     let receiver = stack.len().checked_sub(n + 1).map(|at| &stack[at]);
-                    let null = receiver == Some(&Val::Null);
+                    let null = matches!(receiver, Some(Val::Null));
                     match runtime::method(&mut stack, &strings[k], n) {
                         Ok(value) => value,
                         Err(code) if code == "KS_TYPE" => {
@@ -728,7 +728,7 @@ impl Program {
                 }
                 Unary(k) => {
                     let value = pop!();
-                    let null = value == Val::Null;
+                    let null = matches!(value, Val::Null);
                     match value.unary(&strings[k]) {
                         Ok(value) => value,
                         Err(code) => failed!(code, null),

@@ -71,13 +71,14 @@ pub fn items(n: usize) -> Result<(), &'static str> {
     room(n.saturating_mul(ITEM))
 }
 
-/// A list grows by half and asks first. The old block is copied to the new
+/// A list doubles, a large one grows by half, and asks first. The old block is copied to the new
 /// one, so both are there for a moment.
 #[cold]
 #[inline(never)]
 pub fn grow(list: &mut Vec<Val>, more: usize) -> Result<(), &'static str> {
-    let next = more.max(list.len() / 2).max(4);
-    items(list.len().saturating_add(next))?;
+    let len = list.len();
+    let next = more.max(if len < 1 << 16 { len } else { len / 2 }).max(4);
+    items(len.saturating_add(next))?;
     list.reserve_exact(next);
     Ok(())
 }
