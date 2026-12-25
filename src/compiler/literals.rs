@@ -39,6 +39,51 @@ impl<'a> Compiler<'a, '_> {
         }
     }
 
+    /// Whether a literal can be built first and checked as one value after. Not
+    /// where the type of a field gives its value a meaning: a private or hidden
+    /// field, a function, or the bare word of an enum.
+    pub(super) fn checked_whole(&self, e: &Expr, expected: &str) -> bool {
+        if is_hidden(expected) {
+            return false;
+        }
+        let expected = expected.trim_end_matches('?');
+        let rule = rule_id(expected).map(|id| (id, &self.cx.program.rules[id]));
+        if rule.is_some_and(|(_, rule)| rule.base == closures::FUNCTION) {
+            return false;
+        }
+        match (&e.kind, rule) {
+            (E::Map(items, _), Some((_, rule))) if rule.base == UNION => self
+                .labelled(rule, items)
+                .is_none_or(|member| self.checked_whole(e, member)),
+            (E::Map(items, _), Some((id, rule))) => {
+                let mut fields = rule.fields.keys().filter(|name| !name.starts_with('#'));
+                fields.all(|name| self.cx.private_field(id, name).is_none())
+                    && items.iter().all(|(name, value)| {
+                        let kind = rule.fields.get(name);
+                        kind.is_none_or(|kind| self.checked_whole(value, kind))
+                    })
+            }
+            (E::List(items), _) => self
+                .declared_item(expected)
+                .is_none_or(|item| items.iter().all(|value| self.checked_whole(value, &item))),
+            (E::Name(word), Some((_, rule))) => {
+                rule.variants.binary_search(word).is_err() || self.bound_word(word)
+            }
+            _ => true,
+        }
+    }
+
+    /// The kind of each item, when that is a declared type.
+    fn declared_item(&self, expected: &str) -> Option<String> {
+        let id = item_rule(expected)?;
+        let rule = &self.cx.program.rules[id];
+        // A list of lists names its own item type in a rule.
+        Some(match rule.fields.get("#item") {
+            Some(inner) if rule.base == "list" => format!("{inner}[]"),
+            _ => format!("#{id}"),
+        })
+    }
+
     /// `own` is false in a list or a branch, where the check that runs later
     /// refuses a private field even in the file that declares it.
     pub(super) fn literal(&self, e: &Expr, expected: &str, own: bool) -> Result<()> {
@@ -69,14 +114,8 @@ impl<'a> Compiler<'a, '_> {
                 self.literal(fallback, expected, false)
             }
             E::List(items) => {
-                let Some(id) = item_rule(expected) else {
+                let Some(item) = self.declared_item(expected) else {
                     return Ok(());
-                };
-                let rule = &self.cx.program.rules[id];
-                // A list of lists names its own item type in a rule.
-                let item = match rule.fields.get("#item") {
-                    Some(inner) if rule.base == "list" => format!("{inner}[]"),
-                    _ => format!("#{id}"),
                 };
                 items.iter().try_for_each(|v| self.literal(v, &item, false))
             }

@@ -3293,7 +3293,7 @@ impl Compiler<'_, '_> {
         let raises = self.handler.as_ref().unwrap().raises;
         let actual = match &value.kind {
             // Checked as one value, so a field fails at that check too.
-            E::Map(..) | E::List(_) if raises => {
+            E::Map(..) | E::List(_) if raises && self.checked_whole(value, &expected) => {
                 self.plain_fields(value, &expected)?;
                 self.literal(value, &expected, false)?;
                 self.with_ids(value, &expected)?

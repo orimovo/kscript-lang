@@ -207,6 +207,22 @@ fn configured(flags: &[&str]) -> Result<(), String> {
 /// Shows its folder, its variables by name and what it reads.
 const LOOK: &str = "echo \"${PWD##*/}|$A|$PRIVATE|$(cat)|$1\"\n";
 
+// Windows is content with any case, and so must the name of a flag be.
+#[test]
+fn a_file_gives_its_name_without_the_ending_of_the_system() {
+    for (file, ending, name) in [
+        ("git.exe", ".exe", "git"),
+        ("GIT.EXE", ".exe", "GIT"),
+        ("git", "", "git"),
+        ("git.exe", "", "git.exe"),
+        (".exe", ".exe", ".exe"),
+        ("é", ".exe", "é"),
+        ("aé.ex", ".exe", "aé.ex"),
+    ] {
+        assert_eq!(named_by(file, ending), name, "{file}");
+    }
+}
+
 #[test]
 fn a_script_names_one_of_the_granted_programs() {
     let _alone = alone();

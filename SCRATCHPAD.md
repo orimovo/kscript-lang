@@ -845,15 +845,17 @@ Not run: Windows, Linux, a real VS Code window, the library tests with this bran
 
 [Second independent review](progress/2026-12-24-editor-tools.md#second-independent-review), 24 December: no function called by a question acted, showed a hidden value or changed one. Fixed: a question that threw replaced the error that the program was stopped at.
 
-### SCRIPTS-FILES-1 · Questions, files and programs for scripts · Review owed
+### SCRIPTS-FILES-1 · Questions, files and programs for scripts · Reviewed
 
 25 December · Compiler maintainers, branch `feat/script-files` here and in kscript-libraries. [What changed](progress/2026-12-24-script-files.md).
 
 | Rule to review | Where |
 | --- | --- |
 | A package gets a function of the application called through `terminal.askAs` only with every right that the function needs. The application itself needs none | `passed_functions`, `check_deferred_grants` in `src/compiler/scoped.rs`, `packages` in `tests/terminal.py` of kscript-libraries |
-| `--exec` can name eight programs, `keep:` passes a variable only with `--read-env`, and a package cannot say how a program runs | `named`, `chosen`, `run` in `src/process.rs`, `hostProcess` in `src/compiler.rs`, `variable` in `src/system.rs` |
+| `--exec` can name eight programs, `keep:` passes a variable only with `--read-env`, and a package cannot say how a program runs | `named`, `chosen`, `run` in `src/process.rs`, `hostProcess` in `src/compiler.rs` and in `src/system.rs` |
 | `--app-data` gives the folders of one application and nothing else, never to a package. A folder of another program is not taken over | `src/app_folders.rs`, `app` in `src/system.rs`, `app_name` in `src/modules.rs`, `APP_DATA` in `src/compiler/scoped.rs` |
 | `hostReadLines` checks and opens the name at each call and gives `KS_FILE_CHANGED` when it belongs to another file now | `src/lines.rs`, `src/lines/tests.rs` |
 | A `for` calls the `part()` of the file that declares the struct with the checks of a written call | `part_method`, `each_part` in `src/compiler/iteration.rs` |
 | Only the result of a `fn` with a written type can be caught. Any other check stays fatal | `typed` of `Lambda`, `late` of `Handler` in `src/compiler/scoped.rs` |
+
+Reviewed on 25 December by somebody who built none of it: [what was attacked and repaired](progress/2026-12-25-script-files-review.md). Open: `askAs` cannot ask again when `toInt()` meets a number that is too large, until such a failure has a name on `feat/scripts`.
