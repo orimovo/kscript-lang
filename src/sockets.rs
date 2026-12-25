@@ -117,6 +117,9 @@ const POLL_MIN: Duration = Duration::from_millis(1);
 const POLL_MAX: Duration = Duration::from_millis(5);
 const POLL_FRESH: Duration = Duration::from_micros(100);
 const POLL_FRESH_FOR: Duration = Duration::from_millis(3);
+/// A request follows right after its connection. This is less work than to wake
+/// the reactor for it, and a silent client costs no more than this.
+const FOLLOWS: Duration = Duration::from_micros(50);
 const POLL_EMPTY: Duration = Duration::from_millis(50);
 // Else a host at rest would not let its clients' time pass.
 const _: () = assert!(PASS.as_millis() >= 2 * POLL_EMPTY.as_millis());
@@ -2946,6 +2949,19 @@ fn read_files(due: &Receiver<()>, inner: &std::sync::Weak<Inner>) {
     }
 }
 
+/// Waits a moment for the first bytes, without the table.
+fn follows(stream: &TcpStream) {
+    if stream.set_nonblocking(true).is_err() {
+        return;
+    }
+    let until = Instant::now() + FOLLOWS;
+    while matches!(stream.peek(&mut [0]), Err(e) if e.kind() == io::ErrorKind::WouldBlock)
+        && Instant::now() < until
+    {
+        thread::yield_now();
+    }
+}
+
 fn accept(listener: TcpListener, inner: std::sync::Weak<Inner>) {
     loop {
         let accepted = listener.accept();
@@ -2954,6 +2970,7 @@ fn accept(listener: TcpListener, inner: std::sync::Weak<Inner>) {
         };
         match accepted {
             Ok((stream, peer)) => {
+                follows(&stream);
                 let mut table = inner.table.lock().unwrap_or_else(|e| e.into_inner());
                 table.refresh();
                 let ready = table.ready.len();
