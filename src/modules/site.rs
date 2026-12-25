@@ -70,10 +70,16 @@ pub(crate) fn local() -> bool {
 /// Whether a program starts browser sessions and has no address for them, so
 /// that every sign-in page fails. Said once at the start, before a visitor
 /// finds out: a made-up cookie must never be able to fill a log.
-pub(crate) fn missing(root: &Module, program: &Program) -> bool {
+pub(crate) fn missing(modules: &[Module], program: &Program) -> bool {
     let begins = |op: &Op| matches!(op, Op::String(s) if *program.strings[*s] == *BEGINS);
-    chosen(root).is_none()
+    // An older adapter takes the address from the program itself.
+    let asks = |m: &Module| {
+        let name = m.manifest.as_ref().map(|m| &m["name"]);
+        name.is_some_and(|name| name == "kscript/http") && m.source.contains("hostOrigin")
+    };
+    chosen(&modules[0]).is_none()
         && !local()
+        && modules.iter().any(asks)
         && program.strings.iter().any(|s| **s == *BEGINS)
         && (program.reachable().iter())
             .zip(&program.bodies)
