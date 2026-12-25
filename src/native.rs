@@ -643,7 +643,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             runtime_source(&host[1])
         )
         .unwrap();
-        setup = r#"if let Err(code) = system::configure(&options) { runtime::refuse(3, format_args!("{code}")) }"#;
+        setup = r#"if let Err(code) = system::configure(&options) { runtime::refuse(true, 3, format_args!("{code}")) }"#;
     }
     if setup.is_empty() {
         writeln!(source, "mod cycle {{\n{cycle}\n}}").unwrap();
@@ -961,7 +961,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     writeln!(
         source,
         // The first thread has whatever stack the system gives it.
-        "fn main() {{ let run=std::thread::Builder::new().stack_size(runtime::STACK).spawn(||{{ let options=words::begin::<WANTS>(RULES.get_or_init(rules)); {setup} launch({},&options); }}); match run.map(std::thread::JoinHandle::join) {{ Ok(Ok(()))=>(), Ok(Err(_))=>std::process::exit(101), Err(_)=>{{ eprintln!(\"{{}}\", runtime::LIMIT); std::process::exit(3) }} }} }}",
+        "fn main() {{ let run=std::thread::Builder::new().stack_size(runtime::STACK).spawn(||{{ let options=words::begin::<WANTS>(RULES.get_or_init(rules), {}); {setup} launch({},&options); }}); match run.map(std::thread::JoinHandle::join) {{ Ok(Ok(()))=>(), Ok(Err(_))=>std::process::exit(101), Err(_)=>{{ eprintln!(\"{{}}\", runtime::LIMIT); std::process::exit(3) }} }} }}",
+        !setup.is_empty(),
         program.bodies[0].slots
     )
     .unwrap();
