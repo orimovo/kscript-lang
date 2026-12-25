@@ -141,6 +141,8 @@ const ABNORMAL: u16 = 1006;
 const BAD_DATA: u16 = 1007;
 const POLICY: u16 = 1008;
 const TOO_BIG: u16 = 1009;
+#[cfg(feature = "ide")]
+const RESTART: u16 = 1012;
 const LATER: u16 = 1013;
 
 /// Time since the host started, from a clock that never goes backwards. Every
@@ -285,6 +287,8 @@ struct Head {
     bytes: Vec<u8>,
     /// The head once it is complete. `bytes` is then its body.
     head: Option<String>,
+    /// Who asks, once the head says so.
+    seen: Option<crate::proxy::Seen>,
     body: usize,
     /// Its body is too large to read here.
     unread: bool,
@@ -308,6 +312,7 @@ pub struct Ready {
     pub unread: bool,
     /// Such a body once a worker asked for it and all of it is in.
     pub body: Option<crate::bodies::Spool>,
+    pub seen: Option<crate::proxy::Seen>,
     ip: IpAddr,
     since: Time,
 }
@@ -318,6 +323,7 @@ pub struct Upload {
     pub head: String,
     pub claim: Option<Claim>,
     pub incoming: crate::bodies::Incoming,
+    pub seen: Option<crate::proxy::Seen>,
 }
 
 /// A place among its address's connections, given back when the connection
@@ -576,10 +582,16 @@ impl Reply {
 pub enum Next {
     Socket(u64, Val),
     Http(Ready),
+    /// Another program answers from now on.
+    #[cfg(feature = "ide")]
+    Turned,
 }
 
 #[derive(Default)]
 struct Table {
+    /// No worker takes anything while another program takes over.
+    #[cfg(feature = "ide")]
+    paused: bool,
     sockets: BTreeMap<u64, Sock>,
     names: BTreeMap<String, u64>,
     counter: u64,
@@ -594,6 +606,9 @@ struct Table {
     limits: Limits,
     listener: Option<TcpListener>,
     loopback: bool,
+    trust: crate::proxy::Trust,
+    /// Whether the operator was told of a proxy that is not trusted.
+    told: bool,
     /// What ends a head. Only a blank line means HTTP.
     delimiter: Vec<u8>,
     heads: Vec<Head>,
@@ -953,13 +968,22 @@ impl Table {
     }
 
     /// Behind a proxy on this machine every client has one address, and nobody
-    /// else can reach a loopback listener. The totals still hold there.
-    fn per_ip(&self) -> usize {
-        self.limits.per_ip.unwrap_or(if self.loopback {
+    /// else can reach a loopback listener. The totals still hold there. A proxy
+    /// that is trusted stands for its visitors, which are counted themselves.
+    fn per_ip(&self, ip: IpAddr) -> usize {
+        if self.trust.is_proxy(ip) {
+            return MAX_HEADS;
+        }
+        let usual = if self.many(ip) {
             MAX_HEADS
         } else {
             DEFAULT_PER_IP
-        })
+        };
+        self.limits.per_ip.unwrap_or(usual)
+    }
+
+    fn many(&self, ip: IpAddr) -> bool {
+        self.loopback && ip.is_loopback() || self.trust.is_proxy(ip)
     }
 
     /// A place for a large body, which ends with what it is given to. Whoever
@@ -967,7 +991,7 @@ impl Table {
     /// for one client has half.
     fn upload_place(&mut self, ip: IpAddr) -> Option<Arc<()>> {
         self.uploads.retain(|(_, place)| place.strong_count() > 0);
-        let one = !self.loopback && self.limits.per_ip.is_none();
+        let one = !self.many(ip) && self.limits.per_ip.is_none();
         let own = self.uploads.iter().filter(|(other, _)| *other == ip);
         if self.uploads.len() == MAX_UPLOADS || one && own.count() == MAX_UPLOADS / 2 {
             return None;
@@ -1208,7 +1232,7 @@ impl Table {
         if (self.loopback && !ip.is_loopback()) || stream.set_nonblocking(true).is_err() {
             return;
         }
-        let limit = self.per_ip();
+        let limit = self.per_ip(ip);
         if !self.closed() && self.ips.get(&ip).copied().unwrap_or(0) < limit {
             return self.start_head(stream, ip);
         }
@@ -1230,6 +1254,7 @@ impl Table {
             first: false,
             bytes: Vec::new(),
             head: None,
+            seen: None,
             body: 0,
             unread: false,
         };
@@ -1288,11 +1313,10 @@ impl Table {
     }
 
     fn unpark(&mut self) {
-        let limit = self.per_ip();
         for (stream, ip, since) in std::mem::take(&mut self.parked) {
             if self.now.saturating_sub(since) > self.limits.head {
                 self.turn_away(&stream, "503 Service Unavailable");
-            } else if !self.closed() && self.ips.get(&ip).copied().unwrap_or(0) < limit {
+            } else if !self.closed() && self.ips.get(&ip).copied().unwrap_or(0) < self.per_ip(ip) {
                 self.start_head(stream, ip);
             } else {
                 self.parked.push_back((stream, ip, since));
@@ -1419,6 +1443,7 @@ impl Table {
                 claim: None,
                 unread: head.unread,
                 body: None,
+                seen: head.seen,
                 ip: head.ip,
                 since: self.now,
             }),
@@ -1442,17 +1467,44 @@ impl Table {
             return false;
         };
         let rest = head.bytes.split_off(end);
-        let Ok(text) = String::from_utf8(std::mem::replace(&mut head.bytes, rest)) else {
+        let Ok(mut text) = String::from_utf8(std::mem::replace(&mut head.bytes, rest)) else {
             self.turn_away(&head.stream, "400 Bad Request");
             return false;
         };
         if self.http() {
             (head.body, head.unread) = body(&text);
+            if !self.look_behind(head, &mut text) {
+                return false;
+            }
         }
         head.head = Some(text);
         head.since = self.now;
         head.pace = Pace::new(self.now);
         true
+    }
+
+    /// Who asks behind a proxy. The connection then counts for that visitor, so
+    /// one cannot take the places of all others. False when it has too many.
+    fn look_behind(&mut self, head: &mut Head, text: &mut String) -> bool {
+        let seen = self.trust.read(head.ip, text);
+        head.seen = Some(seen);
+        if seen.forwarded && !seen.proxied && !std::mem::replace(&mut self.told, true) {
+            crate::runtime::report(format_args!(
+                "A request came with X-Forwarded-For, which counts for nothing here. If your own proxy sent it, start with --trust-proxy and its address"
+            ));
+        }
+        let visitor = seen.visitor();
+        if !seen.proxied || self.trust.is_proxy(visitor) {
+            return true;
+        }
+        self.release_ip(std::mem::replace(&mut head.ip, visitor));
+        let count = self.ips.entry(visitor).or_default();
+        *count += 1;
+        let fits = *count <= self.per_ip(visitor);
+        if !fits {
+            self.turn_away(&head.stream, "503 Service Unavailable");
+        }
+        fits
     }
 
     /// Sends what clients have not taken yet.
@@ -2017,7 +2069,7 @@ impl Table {
 // Standard base64, for the handshake only.
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-fn base64(bytes: &[u8]) -> String {
+pub(crate) fn base64(bytes: &[u8]) -> String {
     let mut out = String::new();
     for chunk in bytes.chunks(3) {
         let n = chunk
@@ -2299,6 +2351,13 @@ impl Sockets {
             table = self.lock();
         }
         loop {
+            #[cfg(feature = "ide")]
+            if table.paused {
+                table = self.rest(table, Duration::from_millis(20));
+                continue;
+            } else if crate::reload::turned() {
+                return Some(Next::Turned);
+            }
             table.turn = !table.turn;
             if !table.heads.is_empty() {
                 table.refresh();
@@ -2355,6 +2414,29 @@ impl Sockets {
         let mut table = woken.unwrap_or_else(|e| e.into_inner()).0;
         table.resting -= 1;
         table
+    }
+
+    /// Does this while no worker has a request. One that takes longer than a
+    /// request may is not waited for. Open sockets belong to the program that
+    /// opened them, so their pages connect again.
+    #[cfg(feature = "ide")]
+    pub fn between(&self, act: impl FnOnce()) {
+        let until = Instant::now() + Duration::from_secs(6);
+        let mut table = self.lock();
+        table.paused = true;
+        while table.load.active > 0 && Instant::now() < until {
+            table = self.rest(table, Duration::from_millis(5));
+        }
+        act();
+        table.refresh();
+        let open: Vec<u64> = table.sockets.keys().copied().collect();
+        for id in open {
+            table.begin_close(id, RESTART, false);
+        }
+        table.paused = false;
+        drop(table);
+        self.0.ready.notify_all();
+        self.0.wake.notify_all();
     }
 
     /// Hands the listener to the host, which then accepts connections and reads
@@ -2458,6 +2540,7 @@ impl Sockets {
                 head,
                 claim,
                 incoming,
+                seen,
             } = upload;
             let done = incoming.receive(&stream);
             let _ = stream.set_nonblocking(true);
@@ -2476,6 +2559,7 @@ impl Sockets {
                         claim: None,
                         unread: false,
                         body: Some(body),
+                        seen,
                         ip,
                         since,
                     });
@@ -2518,6 +2602,11 @@ impl Sockets {
 
     pub fn attached(&self) -> bool {
         self.lock().listener.is_some()
+    }
+
+    /// The proxies to believe about who asks.
+    pub fn trust(&self, trust: crate::proxy::Trust) {
+        self.lock().trust = trust;
     }
 
     /// Sets the operator's limits, each in whole seconds or a count. Each is
@@ -2609,11 +2698,15 @@ impl Sockets {
     pub fn upgrade(
         &self,
         stream: &TcpStream,
+        seen: Option<crate::proxy::Seen>,
         remainder: Vec<u8>,
         head: &str,
         options: &BTreeMap<String, Val>,
     ) -> Checked<Val> {
-        let ip = stream.peer_addr().map_err(|_| "KS_IO")?.ip();
+        let ip = match seen {
+            Some(seen) if seen.proxied => seen.visitor(),
+            _ => stream.peer_addr().map_err(|_| "KS_IO")?.ip(),
+        };
         let copy = stream.try_clone().map_err(|_| "KS_IO")?;
         copy.set_nonblocking(true).map_err(|_| "KS_IO")?;
         let _ = copy.set_nodelay(true);
@@ -2671,7 +2764,7 @@ impl Sockets {
             return refuse(FORBIDDEN);
         }
         let mut table = self.lock();
-        if table.sockets.len() >= MAX_SOCKETS || table.sockets_of(ip) >= table.per_ip() {
+        if table.sockets.len() >= MAX_SOCKETS || table.sockets_of(ip) >= table.per_ip(ip) {
             return refuse(UNAVAILABLE);
         }
         let idle = match wanted {
