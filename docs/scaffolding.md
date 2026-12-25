@@ -310,7 +310,7 @@ Next:
 - The files hold names of variables, never a value. `make` connects to nothing and deploys nothing.
 - An environments file that exists is never changed.
 - ⚠️ Fill in the two SHA-256 sums that the command names. A build stops at a sum that does not fit.
-- ⚠️ The command names each policy that still lets anyone change the data.
+- ⚠️ The command names each policy that still lets anyone change the data, and each file in `routes/` with a changing route that asks no policy. It reads the text and tries nothing, so a rule that is wrong in another way is not seen.
 - PostgreSQL on a server: write its address in `kscript-services.json` in the folder of the deployment, for user 65532 with mode 0600. It is no part of the image.
 - Not written yet: PostgreSQL beside the application in Docker, backups, and Caddy as a container. The server file shows the lines for a Caddy of your own.
 

@@ -333,7 +333,8 @@ fn a_deployment_is_one_new_file_with_names_only() {
         assert_eq!(read(file), source);
         fs::remove_file(root.join(file)).unwrap();
     }
-    assert!(read(".dockerignore").lines().any(|line| line == ".env*"));
+    // Also in a folder below: the pattern of Docker without ** is the root.
+    assert!(read(".dockerignore").lines().any(|line| line == "**/.env*"));
     for args in [
         &["deploy", "--to", "heroku"][..],
         &["deploy", "shop"],

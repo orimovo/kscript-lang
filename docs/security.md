@@ -1047,9 +1047,9 @@ Tests: [worker.rs](../tests/worker.rs), [local_service.rs](../tests/local_servic
 
 | Threat | Guard |
 | --- | --- |
-| A new project that everyone can change | The policy says so in its first lines. `kscript make app` and `kscript make deploy` name the file |
+| A new project that everyone can change | The policy says so in its first lines. `kscript make app`, `kscript make docker` and `kscript make deploy` name the file, and each routes file with a changing route that asks no policy |
 | A password in the repository | `.env` is new, has mode 0600 and is in `.gitignore`. Neither the output nor `--dry-run` shows it |
-| A password in an image | The image has a list of SQLite files at most. The address of PostgreSQL is a file on the server. `.dockerignore` keeps `.env` out of the build |
+| A password in an image | The image has a list of SQLite files at most. The address of PostgreSQL is a file on the server. `.dockerignore` keeps `.env` files, `.git` and `.kscript` out of the build in every folder, and `kscript/server` also takes them out of what it copies |
 | Another `kscript-services` in the image | It is downloaded from the release that you name, and the build stops when its SHA-256 differs. It runs as user 65532 |
 | A file that is there already | Never changed. All files of one command are written, or none |
 | Rights | `make` gives a library `listen` or `service` only after a yes, `--add` or for a new project. It connects to nothing |

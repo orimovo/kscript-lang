@@ -6,8 +6,7 @@ use super::*;
 
 pub(super) const TARGETS: [&str; 4] = ["server", "fly", "kubernetes", "systemd"];
 pub(super) const MIGRATE: &str = "database/migrate.kscript";
-const IGNORED: &str =
-    "# What an image never needs, and what nobody should send to a build.\n.env*\n.git\n.kscript\n";
+const IGNORED: &str = "# What an image never needs, and what nobody should send to a build.\n**/.env*\n**/.git\n**/.kscript\n";
 /// Shown where only you know the digest. A build and a pull stop at it.
 const NONE: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 /// A library, the store that it needs, and how it is kept in the image.
@@ -33,7 +32,7 @@ struct Facts {
     postgres: bool,
     migrations: bool,
     health: Option<String>,
-    /// Policies that still let everybody change the rows.
+    /// Files that let everybody change the data.
     open: Vec<String>,
 }
 
@@ -44,10 +43,74 @@ fn text(root: &Path, file: &str) -> String {
     text.unwrap_or_default()
 }
 
-/// Whether the `.dockerignore` of the project lets `.env` into a build.
+/// Whether the `.dockerignore` of the project may let settings into a build.
 fn sends_settings(root: &Path) -> bool {
     let text = text(root, ".dockerignore");
-    !text.lines().any(|line| line.trim().starts_with(".env"))
+    let lines: Vec<_> = text.lines().map(str::trim).collect();
+    let all = ["**/.env*", "**/.git", "**/.kscript"].map(|word| lines.contains(&word));
+    all.contains(&false)
+}
+
+/// A source without comments and spaces, to look for words in. A text that
+/// holds two slashes only makes a line shorter.
+fn dense(text: &str) -> String {
+    let mut rest = text;
+    let mut whole = String::new();
+    while let Some((before, after)) = rest.split_once("/*") {
+        whole.push_str(before);
+        rest = after.split_once("*/").map_or("", |(_, after)| after);
+    }
+    whole.push_str(rest);
+    let lines = whole
+        .lines()
+        .map(|l| l.split_once("//").map_or(l, |(l, _)| l));
+    let mut text = String::new();
+    for line in lines {
+        // A line end parts two words as a space does.
+        text.extend(line.split_whitespace().map(|word| format!("{word} ")));
+    }
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let chars: Vec<char> = text.chars().collect();
+    let space = |i: usize| {
+        let (Some(&a), Some(&b)) = (chars.get(i.wrapping_sub(1)), chars.get(i + 1)) else {
+            return false;
+        };
+        word(a) && word(b)
+    };
+    let kept = chars.iter().enumerate();
+    kept.filter(|(i, c)| **c != ' ' || space(*i))
+        .map(|(_, c)| *c)
+        .collect()
+}
+
+/// Whether a policy lets everybody make, change or delete a row.
+fn everybody(text: &str) -> bool {
+    ["fn create(", "fn update(", "fn delete("]
+        .iter()
+        .filter_map(|name| text.split_once(name))
+        .filter_map(|(_, rest)| rest.split_once("):bool"))
+        .any(|(_, body)| {
+            let body = body.strip_prefix("=>").or(body.strip_prefix("{return "));
+            let rest = body.and_then(|body| body.strip_prefix("true"));
+            rest.is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric()))
+        })
+}
+
+/// Whether a route that changes something asks no policy.
+fn unasked(text: &str) -> bool {
+    let changes = ["post(\"", "put(\"", "patch(\"", "delete(\""];
+    let mut starts: Vec<(usize, bool)> = vec![];
+    for name in changes.iter().chain(&["get(\"", "group(\""]) {
+        let found = text.match_indices(name).filter(|(at, _)| {
+            let before = text[..*at].chars().next_back();
+            !before.is_some_and(|c| c.is_alphanumeric() || "_.>".contains(c))
+        });
+        starts.extend(found.map(|(at, _)| (at, changes.contains(name))));
+    }
+    starts.sort_unstable();
+    let ends = starts.iter().skip(1).map(|(at, _)| *at).chain([text.len()]);
+    let mut routes = starts.iter().zip(ends);
+    routes.any(|((at, change), end)| *change && !text[*at..end].contains("->can("))
 }
 
 fn sources(root: &Path, dir: &str) -> Vec<String> {
@@ -82,13 +145,6 @@ impl Facts {
                 health = Some(format!("{prefix}/health"));
             }
         }
-        let everybody = |file: &String| {
-            text(root, file).lines().any(|line| {
-                let line = line.trim();
-                let changes = ["fn create(", "fn update(", "fn delete("];
-                changes.iter().any(|name| line.starts_with(name)) && line.ends_with("=> true")
-            })
-        };
         Ok(Self {
             slug,
             entry: parts.join("/"),
@@ -103,10 +159,14 @@ impl Facts {
                 .any(|line| line.starts_with("DATABASE_URL=postgres")),
             migrations: has("kscript/database"),
             health,
-            open: sources(root, "policies")
-                .into_iter()
-                .filter(everybody)
-                .collect(),
+            open: {
+                let find = |dir: &str, open: fn(&str) -> bool| {
+                    let mut files = sources(root, dir);
+                    files.retain(|file| open(&dense(&text(root, file))));
+                    files
+                };
+                [find("policies", everybody), find("routes", unasked)].concat()
+            },
         })
     }
 
@@ -263,8 +323,9 @@ pub(super) fn plan(root: &Path, slug: String, target: &str) -> Result<Plan> {
                 .insert(".dockerignore".to_owned(), IGNORED.to_owned());
             plan.written.push(".dockerignore".to_owned());
         } else if sends_settings(root) {
-            plan.notes
-                .push("Check that .dockerignore names .env* and .git and .kscript".to_owned());
+            plan.notes.push(
+                "Check that .dockerignore names **/.env* and **/.git and **/.kscript".to_owned(),
+            );
         }
     }
     plan.new.insert(file, text);
@@ -340,4 +401,52 @@ pub(super) fn run(root: &Path, kind: &str, args: &[String], human: bool) -> Resu
     };
     let full = root.canonicalize().map_err(|_| conflict())?;
     plan(root, app::slug(&full), &target)?.finish(root, &words, human)
+}
+
+#[cfg(test)]
+#[test]
+fn each_way_to_let_everybody_change_the_data_is_seen() {
+    let policy = |body: &str| {
+        let text = format!(
+            "policy Note(strict: true) {{\n    fn view(note: Note): bool => true\n    fn update(note: Note): bool {body}\n}}\n"
+        );
+        everybody(&dense(&text))
+    };
+    for body in [
+        "=> true",
+        "=>  true // later",
+        "{\n        return true\n    }",
+        "=>\n        true",
+    ] {
+        assert!(policy(body), "{body}");
+    }
+    for body in [
+        "=> false",
+        "=> note.user == user.id // => true",
+        "{ return trueOwner(note) }",
+    ] {
+        assert!(!policy(body), "{body}");
+    }
+    let route = |line: &str| {
+        let text = format!(
+            "routes {{\n    get(\"/a\", a.index)\n    {line}\n    put(\"/b\", a.b)->can(p.A.b)\n}}\n"
+        );
+        unasked(&dense(&text))
+    };
+    for line in [
+        "post(\"/a\", a.store)",
+        "delete(\"/a\", a.gone) // ->can(p.A.gone)",
+        "patch(\n  \"/a\",\n  a.change)",
+        "post(\"/a\", a.store) /* ->can(p.A.a) */",
+    ] {
+        assert!(route(line), "{line}");
+    }
+    for line in [
+        "post(\"/a\", a.store)->can(p.A.create)",
+        "post(\"/a\", a.store)\n        ->can(p.A.create)",
+        "// post(\"/a\", a.store)",
+        "get(\"/c\", a.c)",
+    ] {
+        assert!(!route(line), "{line}");
+    }
 }
