@@ -20,7 +20,9 @@
 | --- | --- |
 | Which bytes count | This catalogue's release, `src/released_packages.txt` (catalog/440.1, 473.1, 755.1; closed), or `released.txt` of the catalogue |
 | Which folders | `kscript/` ids at `libraries/kscript-x` or `kscript-x` (web starter). Never one from GitHub |
-| A changed or extra file | The folder stays, `reason: changed`. With a newer release the whole update stops and names it (the rule of [kept project folders](2026-12-25-kept-project-folders.md)) |
+| A changed or extra file, pinned copy | The folder stays, `reason: changed`. With a newer release the whole update stops and names it (the rule of [kept project folders](2026-12-25-kept-project-folders.md)) |
+| The same, copy without a pin | Its version is not known: the whole update stops and names it, also when nothing newer goes there |
+| For the next change list | On Windows, a checkout that turns line ends into CRLF makes every copy without a pin count as changed, so `lib update` stops |
 | After the move | The copy has a pin, as one from `lib add` |
 
 ## Checks

@@ -235,6 +235,7 @@ $ kscript lock
 | Labels and rights | Stay. A right that a new version asks for is listed and not given |
 | A folder you changed, with nothing newer | Stays. Name it, and the command is refused and changes nothing |
 | A folder you changed, with a newer release | The whole update stops and names it. Move it elsewhere and update again, or name only other libraries |
+| A copy without a pin that you changed | Its version is not known, so it counts as old: the whole update stops and names it, also when nothing newer goes there |
 | Where a new library goes, something of yours is there | The whole update stops and names it. `lib add` and `make` do the same |
 | A package of your own | Stays |
 | Your program | The main program is compiled with the new versions first. If that fails, nothing changes and you see the errors. `--anyway` takes the versions, so that you can change your code after it |
