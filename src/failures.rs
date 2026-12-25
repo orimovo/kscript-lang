@@ -34,7 +34,8 @@ pub fn places(failed: &Failed) -> Vec<String> {
     let lines = lines();
     let all = failed.places.iter().take(4 * CALLS);
     let mut found: Vec<_> = all
-        .filter_map(|place| Some(written(&lines.0, *place)?.0))
+        // A log reads the same on every system.
+        .filter_map(|place| Some(written(&lines.0, *place)?.0.replace('\\', "/")))
         .collect();
     found.dedup();
     found.truncate(CALLS + 1);
