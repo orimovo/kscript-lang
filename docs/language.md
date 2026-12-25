@@ -2747,7 +2747,7 @@ A top-level named block can list its steps instead of declaring `build`. Each st
 
 ### Doc comments and attributes
 
-`///` lines above a declaration are Markdown documentation. A closed set of attributes can follow them. There are no user-defined attributes and no macros. This is F19, decided by the user on 17 December.
+`///` lines above a declaration are Markdown documentation. A closed set of attributes can follow them. There are no user-defined attributes and no macros. This is F19, decided by the user on 17 December. `@cases` and `@only` for tests were added on 25 December.
 
 ```kscript
 /// Adds one to a number.
@@ -2770,6 +2770,8 @@ export fn plusOne(x: int): int => x + 1
 | `@experimental` | Use sites report `KS_EXPERIMENTAL` as information | No arguments |
 | `@internal` | Exported but left out of docs and completion | Exports only |
 | `@throws(Kind, …)` | Documented failures of a function | A direct `throw` of an unlisted type is `KS_THROWS` (warning). Callees are not traced |
+| `@cases(rows)` | [One test for each row](testing.md#set-up-make-a-table-skip) that `rows()` gives | Functions only, one name |
+| `@only` | Run [only the marked tests](testing.md#set-up-make-a-table-skip) | Functions only, no arguments |
 
 | Rule | Detail |
 | --- | --- |

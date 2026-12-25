@@ -341,9 +341,23 @@ what it needs only after a yes, or with --add."#
         "make" => "kscript make app DIR\n  kscript make lib NAME DIR\n\nChoose a new directory.",
         #[cfg(feature = "testing")]
         "test" => {
-            r#"kscript test [FILE|DIR] [--filter NAME] [RIGHT...] [--locked] [--env dev|local|ci]
+            r#"kscript test [FILE|DIR...] [CHOICE...] [RIGHT...] [--locked] [--env dev|local|ci]
 
-Run every test, or select a function by its exact name.
+Run every test. Choices, before the rights
+  --filter TEXT     The test of that name, or every one with TEXT in its name
+                    or /// line
+  --failed          Only what failed the last time it ran
+  --changed         Only files whose code changed since their last whole run
+  --watch           Run again after each saved file
+  --parallel        One process for each file, as many as there are cores
+  --junit FILE      Also write a JUnit report for a build server
+
+In a test file
+  fn beforeEach()   Runs before every test. A test with one parameter gets
+                    what it gives
+  @cases(rows)      One test for each row that fn rows() gives
+  @only             Run only the marked tests. Refused with --env ci or --locked
+  test.skip("why")  Leave this test out, and count it
 
 Rights, for every test of this run
   --read DIR        Read files in DIR
