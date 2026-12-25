@@ -620,7 +620,7 @@ pub(crate) fn lines(root: &Path, file: &str, below: &Lines) -> Result<(Lines, Br
     Ok(parse(&text, below))
 }
 
-fn parse(text: &str, below: &Lines) -> (Lines, Broken) {
+pub(crate) fn parse(text: &str, below: &Lines) -> (Lines, Broken) {
     let mut found = Lines::new();
     let mut broken = Broken::new();
     for (index, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {

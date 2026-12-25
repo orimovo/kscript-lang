@@ -395,6 +395,10 @@ fn only_a_private_file_names_a_database_and_only_on_this_machine() {
         "postgresql://app:own@127.0.0.1:5432/shop",
         "postgresql://127.0.0.1:5432/shop",
         "postgresql:///shop?host=db.example.org",
+        "postgresql://app@127.0.0.1:5432/shop?host=db.example.org",
+        "postgresql://app@127.0.0.1:5432/shop?hostaddr=10.0.0.1&sslmode=disable",
+        "postgresql://app@127.0.0.1:5432/shop?sslmode=disable&password=a%22b",
+        "postgresql://app@127.0.0.1:5432/shop?user=a%22b",
         "mysql://app@127.0.0.1:3306/shop",
         "\"postgresql://app@127.0.0.1:5432/shop",
     ] {
@@ -406,11 +410,21 @@ fn only_a_private_file_names_a_database_and_only_on_this_machine() {
     place.refused(&RUN);
     fs::remove_file(place.at("app/.env")).unwrap();
     symlink(place.at("aside"), place.at("app/.env")).unwrap();
-    let output = place.run("app", &RUN);
-    assert!(!shown(&output));
-    if output.status.success() {
-        assert_ne!(settings(&place)["database"], written);
-    }
+    // Neither a link nor a folder is passed over for another database.
+    let made = fs::read(place.made().join("kscript-services.json")).unwrap();
+    let stopped = || {
+        let output = place.run("app", &RUN);
+        assert!(!output.status.success() && !shown(&output), "{output:?}");
+        let now = fs::read(place.made().join("kscript-services.json")).unwrap();
+        assert!(now == made);
+    };
+    stopped();
+    fs::remove_file(place.at("app/.env")).unwrap();
+    fs::create_dir(place.at("app/.env")).unwrap();
+    stopped();
+    fs::remove_dir(place.at("app/.env")).unwrap();
+    symlink(place.at("nowhere"), place.at("app/.env")).unwrap();
+    stopped();
     // Without a name the project has its own file again.
     fs::remove_file(place.at("app/.env")).unwrap();
     values(&place, "DATABASE_URL=\n", 0o644);

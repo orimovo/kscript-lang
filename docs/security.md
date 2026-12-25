@@ -1033,7 +1033,7 @@ A handler of a job is the application's code. It runs with the application's rig
 | Another program in its place | Its SHA-256 must be the one that the installed library release lists. A project, `PATH` and the network are never asked |
 | A project that brings a changed copy | The copy and its settings are written again at each start when they differ |
 | Settings that point elsewhere | They name files of this folder, and at most one PostgreSQL database. There is no mail or key in them |
-| A `.env` of somebody else that names your database | Read only when it is yours, has one link and mode 0600. Git and an archive do not keep that mode. The address must be `127.0.0.1` or `::1`, and the start names the database when it changes |
+| A `.env` of somebody else that names your database | Read only when it is yours, has one link and mode 0600. Git and an archive do not keep that mode. It is opened once, so a file that is exchanged after the check is not read. The address must be `127.0.0.1` or `::1`, and only `sslmode`, `connect_timeout` and `application_name` may stand after `?`. The start names the database when it changes |
 | The password in `.env` | It goes into the settings with mode 0600. No error, log, argument or lock holds it |
 | A migration of a project that you just got | Runs only with `--service local`, so only in the data of this project. Any other service needs `kscript db migrate` |
 | A link, a hard link or a folder of somebody else at one of these paths | Refused, also for `.kscript` itself |

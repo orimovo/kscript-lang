@@ -71,6 +71,8 @@ DATABASE_PASSWORD=...
 | --- | --- |
 | A host that is not `127.0.0.1` or `::1` | `serve` changes tables, so it stays on this machine |
 | A `.env` that others can read | Run `chmod 600 .env` |
+| A `.env` that is a link | Nobody notices which file it names |
+| Other words after `?` than `sslmode`, `connect_timeout` and `application_name` | One can name another host, or hold a password that is shown |
 | `.env` on Windows | Give a `kscript-services` of your own with `--service FILE` |
 
 ### The issue tracker

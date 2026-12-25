@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     env, fs,
-    io::{ErrorKind, Write},
+    io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -22,6 +22,8 @@ const STORES: [(&str, &str); 3] = [
 ];
 /// Only the owner can open this file, so what it names can be a secret.
 const VALUES: &str = ".env";
+/// As the reader of these files has it.
+const LARGEST: u64 = 64 * 1024;
 const RELEASES: &str = "https://github.com/orimovo/kscript-libraries/releases";
 /// No provider is as large. One that is, is not read.
 const MOST: u64 = 128 * 1024 * 1024;
@@ -126,11 +128,11 @@ fn migrate(root: &Path, program: &str) -> Result<()> {
             std::process::Command::new(exe)
                 .current_dir(root)
                 .args(["db", "migrate", "--service", program, "--json"])
-                .stdin(std::process::Stdio::null())
-                .stderr(std::process::Stdio::inherit())
                 // Its tables are the same in each environment, and it knows
                 // no name that only the project has.
                 .env_remove("KSCRIPT_ENV")
+                .stdin(std::process::Stdio::null())
+                .stderr(std::process::Stdio::inherit())
                 .output()
         })
         .map_err(|_| failed("Run kscript db migrate --service local".into()))?;
@@ -154,19 +156,46 @@ fn migrate(root: &Path, program: &str) -> Result<()> {
     Ok(())
 }
 
+/// Reads a file once: what was checked and what is used are the same file,
+/// also when somebody exchanges it meanwhile.
+fn once(path: &Path) -> std::io::Result<Option<(fs::Metadata, String)>> {
+    let named = match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        named => named?,
+    };
+    let odd = || std::io::Error::from(ErrorKind::InvalidData);
+    if !named.is_file() || named.len() > LARGEST {
+        return Err(odd());
+    }
+    let file = fs::File::open(path)?;
+    let meta = file.metadata()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (meta.dev(), meta.ino()) != (named.dev(), named.ino()) {
+            return Err(odd());
+        }
+    }
+    let mut text = String::new();
+    file.take(LARGEST + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > LARGEST {
+        return Err(odd());
+    }
+    Ok(Some((meta, text)))
+}
+
 /// The PostgreSQL database that `.env` names, on this machine only. The file
 /// has to be private, as no copy from somebody else's repository is.
 fn chosen(root: &Path, user: u32) -> Result<Option<String>> {
-    let path = root.join(VALUES);
-    let meta = match fs::symlink_metadata(&path) {
-        Ok(meta) => meta,
-        Err(_) => return Ok(None),
-    };
-    if !meta.is_file() || meta.len() > 65536 {
+    let wrong = |help: &str| refused("Cannot use DATABASE_URL of .env", help.into());
+    let read = once(&root.join(VALUES)).map_err(|_| {
+        wrong("The file .env must be a plain text file of at most 64 KiB, not a link.")
+    })?;
+    let Some((meta, text)) = read else {
         return Ok(None);
-    }
+    };
     // The one reader of these files, so a program and its service agree.
-    let (mut values, broken) = modules::environment::lines(root, VALUES, &Default::default())?;
+    let (mut values, broken) = modules::environment::parse(&text, &Default::default());
     let ours = |name: &str| ["DATABASE_URL", "DATABASE_PASSWORD"].contains(&name);
     if broken.iter().any(|(name, _)| ours(name)) {
         return Err(refused(
@@ -177,7 +206,6 @@ fn chosen(root: &Path, user: u32) -> Result<Option<String>> {
     let Some(url) = values.remove("DATABASE_URL").filter(|url| !url.is_empty()) else {
         return Ok(None);
     };
-    let wrong = |help: &str| refused("Cannot use DATABASE_URL of .env", help.into());
     #[cfg(unix)]
     let open = std::os::unix::fs::MetadataExt::mode(&meta) & 0o077 != 0;
     #[cfg(not(unix))]
@@ -194,8 +222,15 @@ fn chosen(root: &Path, user: u32) -> Result<Option<String>> {
         .strip_prefix("postgresql://")
         .ok_or_else(|| wrong(form))?;
     let (who, place) = rest.split_once('@').ok_or_else(|| wrong(form))?;
-    let host = place.split(['/', '?']).next().unwrap_or_default();
-    if place.contains('@')
+    let (at, options) = place.split_once('?').unwrap_or((place, ""));
+    let host = at.split('/').next().unwrap_or_default();
+    // Another option can name a second host, or a password that is shown.
+    let known = |option: &str| {
+        let name = option.split('=').next().unwrap_or_default();
+        ["", "sslmode", "connect_timeout", "application_name"].contains(&name)
+    };
+    if place.contains(['@', '#'])
+        || !options.split('&').all(known)
         || !host
             .parse::<std::net::SocketAddr>()
             .is_ok_and(|a| a.ip().is_loopback())
@@ -471,7 +506,9 @@ fn prepare(root: &Path, packages: &Map<String, Value>, program: &[u8]) -> Result
             None
         };
         if let Some(url) = server {
-            named = url.split_once('@').map(|(_, place)| place.to_owned());
+            // The host and the name of the database, and nothing else.
+            let place = url.split_once('@').map(|(_, place)| place);
+            named = place.and_then(|place| place.split('?').next().map(crate::terminal::clean));
             settings.insert(name.into(), json!(url));
             continue;
         }
