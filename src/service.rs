@@ -125,6 +125,17 @@ impl Drop for Channel {
     }
 }
 
+/// Tells a provider that a person develops and reads what it says.
+const DEVELOPING: &str = "KSCRIPT_DEVELOPING";
+static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Providers that start from now on may write to this command's errors. A
+/// database can quote a row there, so only a developer command says this.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn show_messages() {
+    SHOWN.store(true, Ordering::Relaxed);
+}
+
 /// Set by `kscript worker`: Ctrl-C lets a running job finish, and the terminal
 /// sends it to every program of the group, so the provider gets its own.
 #[cfg(feature = "ide")]
@@ -166,9 +177,13 @@ impl Channel {
             .env_clear()
             .envs(environment)
             .envs([crate::system::FRAMES])
+            .env_remove(DEVELOPING)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        if SHOWN.load(Ordering::Relaxed) {
+            command.env(DEVELOPING, "1").stderr(Stdio::inherit());
+        }
         #[cfg(feature = "ide")]
         apart(&mut command);
         let mut child = crate::process::start(&mut command).map_err(|_| IO)?;

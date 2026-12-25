@@ -236,6 +236,19 @@ fn unusable(file: &str) -> Value {
     found
 }
 
+/// Whether this run is continuous integration: by the name of its environment,
+/// or by the `CI` that such systems set.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn integrating() -> bool {
+    let chosen = STATE.with_borrow(|s| {
+        let chosen = s.chosen.as_ref().and_then(|(_, c)| c.name.clone());
+        chosen.or_else(|| s.asked.as_ref().map(|(name, _)| name.clone()))
+    });
+    let mut names = chosen.into_iter().chain(env::var("KSCRIPT_ENV"));
+    env::var_os("CI").is_some_and(|value| !value.is_empty())
+        || names.any(|name| name.eq_ignore_ascii_case("ci"))
+}
+
 /// Whether KSCRIPT_ENV names production.
 #[cfg(feature = "ide")]
 pub(crate) fn asks_production() -> bool {

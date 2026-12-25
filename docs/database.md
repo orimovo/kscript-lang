@@ -181,6 +181,8 @@ Read a file before you run it, and never change one that ran. Add `--plan` to se
 
 You can write the files yourself with a [`migration` block](https://kscript.orimovo.co.uk/docs/lib/migration/).
 
+A developer command such as `kscript db migrate` also shows what its provider writes to its errors, so the database's own message can be read there. It can quote a row. Production refuses the command, and CI (`CI` set, or `KSCRIPT_ENV=ci`) shows none of it. A program that runs never shows it.
+
 ## Raw SQL and transactions
 
 Use numbered parameters (`$1`, `$2`). Values travel apart from the SQL text. Never build SQL, a table name or a column name from user input.
