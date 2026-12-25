@@ -27,7 +27,7 @@ kscript counter.kscript
 
 The function draws a state. A click returns the next state, and the window is drawn again. After closing, the last count is printed.
 
-⚠️ This needs a library release with the window program, and there is none yet. Until then [build it](https://github.com/orimovo/kscript-libraries/tree/main/desktop) and add `--service desktop=/absolute/path/to/kscript-desktop`.
+⚠️ This needs the next KScript release: 0.16.0 has no window support. Until then build KScript and [the window program](https://github.com/orimovo/kscript-libraries/tree/main/desktop) from source, and add `--service desktop=/absolute/path/to/kscript-desktop`.
 
 ## Everyday tasks
 
@@ -152,7 +152,7 @@ kscript build --app --target macos-arm64,windows-x64,linux-x64
 
 The names are `macos-arm64`, `macos-x64`, `windows-x64`, `windows-arm64`, `linux-x64` and `linux-arm64`. The parts for another system come from the release of KScript and of the libraries, and are checked against their digests. `--parts DIR` takes them from a folder instead, without that check.
 
-⚠️ No release has these parts yet, nor the window program of your own system. Until then build it from kscript-libraries, and add `--service desktop=/absolute/path/to/kscript-desktop` on each system.
+⚠️ No KScript release has `build --app` yet. Until the next one, build KScript and the window program from source, and add `--service desktop=/absolute/path/to/kscript-desktop` on each system.
 
 An app made on another system has not been opened on its own. This workflow on GitHub builds each where it belongs:
 

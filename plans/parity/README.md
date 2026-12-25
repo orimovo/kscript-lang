@@ -28,11 +28,11 @@ A way round does not close a row (decided 24 December). When a library cannot do
 | [Cache, queues and storage](cache-queue-storage.md) | 103 | 69 | 32 | 2 | 0 | 5 |
 | [Mail, AI and MCP](mail-ai-mcp.md) | 56 | 49 | 6 | 0 | 1 | 0 |
 | [Documents](documents.md) | 81 | 64 | 14 | 2 | 1 | 0 |
-| [Desktop](desktop.md) | 74 | 68 | 5 | 1 | 0 | 2 |
+| [Desktop](desktop.md) | 74 | 67 | 6 | 1 | 0 | 2 |
 | [Tests, debugging and errors](devtools.md) | 150 | 79 | 47 | 23 | 1 | 3 |
 | [Commands and projects](cli-projects.md) | 198 | 99 | 69 | 29 | 1 | 20 |
 | [Found at the end](critic.md) | 23 | 10 | 6 | 7 | 0 | 2 |
-| **Total** | **1627** | **1017** | **453** | **149** | **8** | **79** |
+| **Total** | **1627** | **1016** | **454** | **149** | **8** | **79** |
 
 Done marks count what is on `main` of kscript-lang (up to pull request 387) and of kscript-libraries (up to 190). The text of an open row can be older. What merged after 0.16.0 needs the next release of the compiler and of the libraries.
 
