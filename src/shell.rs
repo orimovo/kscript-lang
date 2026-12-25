@@ -303,20 +303,34 @@ fn listed(new: &mut [Stmt], kept: &[Stmt]) {
     }
 }
 
+/// The options for a host call that the shell takes. It refuses `--app-data`.
+fn offered(call: &str) -> Vec<&'static str> {
+    let ours = |option: &&str| OPTIONS.contains(&option.split(' ').next().unwrap_or(option));
+    let all = crate::programs::options(call).iter().copied();
+    all.filter(ours).collect()
+}
+
 /// The report of a run that failed. A missing right names its flag.
 fn refused(line: &lines::Line, fault: Fault) -> Value {
     let program = &line.compiled.program;
-    let mut options = match program.bodies[fault.body].ops.get(fault.pc) {
-        Some(Op::Host(name)) => crate::programs::options(&program.strings[*name]).to_vec(),
+    let op = program.bodies[fault.body].ops.get(fault.pc);
+    let options = match op {
+        Some(Op::Host(name)) => offered(&program.strings[*name]),
         _ => vec![],
     };
-    options.retain(|option| OPTIONS.contains(&option.split(' ').next().unwrap_or(option)));
     let mut error = line.compiled.report(fault);
     if matches!(error["code"].as_str(), Some("KS_GRANT" | "KS_EDIT")) {
         let mut start = "with the right that it needs".to_owned();
         if let Some(last) = options.last() {
             error["flag"] = json!(last.split(' ').next());
             start = format!("as kscript shell {}", options.join(" "));
+        } else if let Some(Op::Host(name)) = op
+            && let [first, ..] = crate::programs::options(&program.strings[*name])
+        {
+            error["help"] = json!(format!(
+                "The shell never has this right. Put the lines in a script and start that with {first}."
+            ));
+            return error;
         }
         error["help"] = json!(format!(
             "No line can add a right. Leave the shell and start it again {start}."
@@ -426,4 +440,19 @@ pub(crate) fn run(args: &[String], human: bool) -> Result<ExitCode> {
         }
     }
     Ok(ExitCode::from(u8::from(failed && !asks)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A report never names an option that the shell then refuses.
+    #[test]
+    fn only_the_options_of_the_shell_are_offered() {
+        assert_eq!(crate::programs::options("hostApp"), ["--app-data"]);
+        assert!(offered("hostApp").is_empty());
+        assert_eq!(offered("hostCopy"), crate::programs::options("hostCopy"));
+        assert_eq!(offered("hostReadOrNull"), offered("hostRead"));
+        assert!(!offered("hostRead").is_empty());
+    }
 }

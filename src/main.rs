@@ -606,6 +606,8 @@ fn command(
     } else if action == "run" {
         runtime::printing(runtime::Printing::Last);
     }
+    #[cfg(feature = "host")]
+    system::at_start(compiled.program.ahead.1);
     let omitted = std::cell::Cell::new(0);
     let run = || {
         let execute = || {

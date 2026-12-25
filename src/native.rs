@@ -1073,6 +1073,12 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         }
         source.push_str("_=>Ok(())}; if THROWS { runtime::uncaught(\"\"); } }\n");
     }
+    // What a service of this program says when it starts.
+    #[cfg(feature = "host")]
+    let setup = match program.ahead.1 {
+        0 => setup.to_owned(),
+        seen => format!("system::at_start({seen}); {setup}"),
+    };
     writeln!(
         source,
         // The first thread has whatever stack the system gives it.

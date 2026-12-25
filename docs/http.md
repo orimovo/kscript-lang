@@ -190,7 +190,11 @@ kscript serve --public public
 
 `public/css/site.css` is now `/css/site.css`, with no route. Write `/css/site.css` in the page.
 
-⚠️ This stops when your program has a files route of its own. If any of its files names `routes.files`, the type `routes.Files` or `http.serveFile`, then only your routes send files. A file behind a guard has no second address. A file that is also below the `--read` folder never has an address of its own, so give `--read` another folder.
+⚠️ This stops when your program has a files route of its own. If any of its files names `routes.files`, the type `routes.Files` or `http.serveFile`, then only your routes send files. A file behind a guard has no second address. A file that is also below the `--read` folder never has an address of its own, so give `--read` another folder. When `--read` holds the whole `--public` folder, as in `--read . --public public`, a server says so as it starts:
+
+```text
+Public files are not sent without a route, because --read holds the --public folder. Give --read another folder public="/site/public" read="/site"
+```
 
 | | |
 | --- | --- |
@@ -493,6 +497,18 @@ routes(after: stamped) {
 ```
 
 They come with pages, files, 404 and errors. `Content-Security-Policy` comes with pages only. A header that a handler sets itself wins. Keep `Cache-Control` out of this list when a page is for one visitor: a shared cache would hand it to others. ⚠️ Without a `Content-Security-Policy` a page blocks its own stylesheets, pictures and scripts. `default-src 'self'` allows those of your site.
+
+The line also replaces the policy of a page with [live components](components.md), whose script must load from your site and send requests to it. A server with live components says so as it starts when your line stops that, or may:
+
+```text
+The Content-Security-Policy of kscript.json stops live components: it must allow script-src 'self' and connect-src 'self' setting=http.headers script=stops connect=allowed
+```
+
+| `script`, `connect` | Is |
+| --- | --- |
+| `allowed` | The policy allows it |
+| `stops` | The browser refuses it |
+| `may` | It depends on the address of your site or on the browser, as with `https://example.com` |
 
 ## Answer a page of another site
 
