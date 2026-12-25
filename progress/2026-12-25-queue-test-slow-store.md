@@ -17,8 +17,9 @@ Milestone: library quality gates. Rule: a test must not fail because a store cal
 | `cargo test --locked --bin kscript-services -- jobs::tests shared::tests` | 37 passed |
 | Same, one run for each stall after call 1 to 45, four heavy tests left out | Before: 6 tests fail. After: none |
 | Nine deliberate breaks of the SQLite stores | All noticed |
+| Checks of kscript-libraries#185 | All 33 jobs passed, with PostgreSQL and Redis on Linux and SQLite on Windows |
 
-Not run locally: PostgreSQL, Redis, Windows, Linux.
+The stall runs were on macOS with SQLite only.
 
 ## Rule for new store tests
 
