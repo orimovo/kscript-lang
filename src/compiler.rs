@@ -3817,7 +3817,7 @@ impl Compiler<'_, '_> {
                 unreachable!()
             };
             let trusted = self.own_literal(id, items, keys)?;
-            self.map(items, keys, Some(id), None)?;
+            self.map(items, keys, Some(id), None, None)?;
             // Each field is checked above. Cross-field rules need the value.
             if trusted || !self.cx.program.rules[id].checks.is_empty() {
                 let checked = if trusted { self.own_rule(id) } else { id };
@@ -3908,6 +3908,7 @@ impl Compiler<'_, '_> {
         items: &[(String, Expr)],
         spans: &[Span],
         ids: Option<usize>,
+        written: Span,
     ) -> Result<()> {
         // `#tag` is the compiler's own key for a tagged enum variant,
         // so source cannot forge one. Other `#` keys are ordinary.
@@ -3918,7 +3919,10 @@ impl Compiler<'_, '_> {
         {
             return Err(err("KS_SYNTAX", at, "Map key #tag is reserved"));
         }
-        self.map(items, spans, None, ids)
+        // Found by its own place: a default is lowered while `self.at` is still
+        // the literal that left the field out, whose record it is not.
+        let held = self.record_at((self.module, written));
+        self.map(items, spans, None, ids, held)
     }
     fn map(
         &mut self,
@@ -3926,6 +3930,7 @@ impl Compiler<'_, '_> {
         spans: &[Span],
         interface: Option<usize>,
         ids: Option<usize>,
+        held: Option<usize>,
     ) -> Result<()> {
         let mut keys = HashSet::new();
         if items.len() > 10000 {
@@ -3956,7 +3961,7 @@ impl Compiler<'_, '_> {
         }
         // An untyped literal in a typed place is built whole, checked later.
         // One the compiler made has fields and no key spans, and stays as it is.
-        let record = interface.or_else(|| self.record_at((self.module, self.at)));
+        let record = interface.or(held);
         if let Some(id) = record.filter(|_| items.len() == spans.len()) {
             for (key, from, default) in self.left_out(id, &keys, interface.is_some()) {
                 let k = self.key(key);
@@ -4761,7 +4766,7 @@ impl Compiler<'_, '_> {
             }
             E::Parallel(entries) => return self.parallel(entries),
             E::Map(items, spans) => {
-                self.untyped_map(items, spans, None)?;
+                self.untyped_map(items, spans, None, span(e))?;
                 "map"
             }
             E::Unary(op, _) if op == "return" => {
