@@ -1279,7 +1279,18 @@ fn an_app_is_refused_with_the_reason() {
     };
     let parts = project.0.to_str().unwrap();
     let args = ["--service", &service, "--parts", parts, "--target", target];
-    assert_eq!(refusal(&args), "KS_APP");
+    // A production run fetches nothing, so what a release has plays no part.
+    project.cli(&["lock", "main.kscript"]);
+    let output = project
+        .command(env!("CARGO_BIN_EXE_kscript"))
+        .env("KSCRIPT_ENV", "prod")
+        .args(["build", "main.kscript", "--app"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["diagnostics"][0]["code"], "KS_APP", "{report}");
     let manifest = project.0.join("kscript.json");
     let text = fs::read_to_string(&manifest).unwrap();
     let mut data: Value = serde_json::from_str(&text).unwrap();
