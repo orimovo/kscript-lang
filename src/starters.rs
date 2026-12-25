@@ -79,8 +79,12 @@ pub(crate) fn create(kind: &str, root: &Path, dry: bool) -> Result<Value> {
             } else {
                 files.push(template!("README.md", "api/README.md"));
             }
-            // Routes draws live components from its 0.6 line on.
-            if (catalogue.file("kscript-routes/kscript.json")?).contains("\"kscript/component\"") {
+            // Routes draws live components from its 0.6 line on. A catalogue
+            // without it is refused below.
+            if catalogue
+                .file("kscript-routes/kscript.json")
+                .is_ok_and(|raw| raw.contains("\"kscript/component\""))
+            {
                 packages.extend(["component", "view"]);
                 if kind != "fullstack" {
                     packages.push("html");
