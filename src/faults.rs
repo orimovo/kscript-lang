@@ -35,6 +35,12 @@ pub fn said(code: &str) -> &'static str {
     mistake(code, false).map_or("", |(_, said)| said)
 }
 
+/// Whether `caught` makes a value of this failure.
+#[allow(dead_code)]
+pub fn known(code: &str, null: bool) -> bool {
+    mistake(code, null).is_some()
+}
+
 fn text(value: &str) -> Val {
     Val::Str(value.into())
 }

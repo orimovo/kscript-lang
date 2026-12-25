@@ -338,6 +338,24 @@ fn a_mistake_names_every_call_that_led_to_it() {
 }
 
 #[test]
+fn a_limit_names_every_call_through_a_finally() {
+    let program = Program::new(
+        "fn far(): int {
+    return 'ab'->repeat(2000000000).length
+}
+fn near(): int {
+    try { return far() } finally { echo 'no' }
+}
+echo near()",
+    );
+    let said = stop(&program, &[], &[]);
+    assert_eq!(stop(&program, &["--native"], &[]), said);
+    for place in ["main.kscript:2:12", "main.kscript:5:18", "main.kscript:7:6"] {
+        assert_eq!(said.matches(place).count(), 1, "{said}");
+    }
+}
+
+#[test]
 fn whoever_starts_a_program_can_ask_for_every_call() {
     // Without a terminal every call is there anyway. The script never sees the option.
     let program = Program::new(CHAIN);

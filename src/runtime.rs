@@ -938,6 +938,12 @@ pub fn exit_code() -> u8 {
     EXIT.load(Ordering::Relaxed)
 }
 
+/// Whether a method could not use what it was given, so that a `catch` takes
+/// it as `Type`: text that is no number, or a link that leads nowhere.
+pub fn unusable(code: &str) -> bool {
+    matches!(code, "KS_TYPE" | "KS_URL")
+}
+
 pub fn type_error() -> Val {
     Val::Map(Shared::new(ordered([
         ("type".into(), Val::Str("Type".into())),

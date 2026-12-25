@@ -873,8 +873,8 @@ impl Program {
                     let null = matches!(receiver, Some(Val::Null));
                     match runtime::method(&mut stack, &strings[k], n) {
                         Ok(value) => matched!(value),
-                        Err(code) if code == "KS_TYPE" => {
-                            raise!(runtime::type_error(), "KS_TYPE")
+                        Err(code) if runtime::unusable(&code) => {
+                            raise!(runtime::type_error(), code)
                         }
                         Err(code) => failed!(code, null),
                     }

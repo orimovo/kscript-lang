@@ -75,8 +75,13 @@ impl State {
 
     // The failure `code` as a value, when its name can be caught.
     fn mistake(&mut self, code: &str) -> Option<Val> {
+        let null = self.null == self.location;
+        // Any other failure keeps the callers that were noted for it.
+        if !faults::known(code, null) {
+            return None;
+        }
         let (_, places) = runtime::uncaught("", Some(self.location));
-        faults::caught(code, self.null == self.location, places, PLACES)
+        faults::caught(code, null, places, PLACES)
     }
 
     fn tick(&mut self, function: usize, offset: usize) -> Result<(), &'static str> {

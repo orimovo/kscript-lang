@@ -98,6 +98,12 @@ fn one_operation_asks_before_it_takes_the_memory() {
         "let x = 'a'->repeat(8000000)\necho ((x + x) catch => '').length",
         "let x = 'a,'->repeat(1000000)\necho (x->replace(',', 'xxxxxxxxxxxxxxxxxxxxx') catch => '').length",
         "let x = (0..100)->map(fn(i) => 'a'->repeat(1000000))\necho x.length",
+        // What comes out is longer than what goes in, and would just fit.
+        "let x = 'ΐ'->repeat(1500000)\necho x->upper().length",
+        "let x = '\"'->repeat(5000000)\necho x->toJson().length",
+        "let x = 'x'->repeat(3600000)\necho x->mask('€').length",
+        "let x = 'A'->repeat(9000000)\necho (x->fromBase64Url() ?? '').length",
+        "let x = 'a'->repeat(6000000)\nlet y = x->toJson()\necho (y->parseJson() catch => '').length + x.length",
     ] {
         assert_eq!(stops(source, small), ["KS_MEMORY", "KS_MEMORY"], "{source}");
     }
@@ -138,6 +144,8 @@ fn work_on_a_large_value_counts_as_steps() {
         format!("{text}var n = 0\nwhile n < 1000 {{ n += 1\n    if a[7000000] == 'b' => echo 1 }}"),
         format!("{list}for i in 0..1000 {{ if a->sortBy(fn(x) => x).length == 0 => echo 1 }}"),
         "let a = (0..60000)->map(fn(n) => n * 1.5)\nif a->unique().length == 0 => echo 1"
+            .to_owned(),
+        "let a = (0..6000)->map(fn(n) => n * 1.5)\nfor i in 0..10 { if a->unique() == [] => echo 1 }"
             .to_owned(),
     ] {
         let source = &format!("import './wait.kscript' as wait\n{work}");

@@ -2134,6 +2134,16 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
         }
         ("trim", _) => Ok(Str(s.trim().into())),
         ("upper" | "lower" | "title", _) => {
+            // Some letters are longer in the other case.
+            if s.len() > 1 << 16 {
+                let long = match name {
+                    "lower" => s.chars().flat_map(char::to_lowercase).map(char::len_utf8).sum(),
+                    _ => s.chars().flat_map(char::to_uppercase).map(char::len_utf8).sum::<usize>(),
+                };
+                if long > s.len() {
+                    room::room(long * 5 / 2)?;
+                }
+            }
             let out = match name {
                 "upper" => s.to_uppercase(),
                 "lower" => s.to_lowercase(),
@@ -2264,9 +2274,9 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
                 _ => 0,
             };
             let hidden = s.chars().count().saturating_sub(keep);
-            room::room(hidden * fill.len_utf8())?;
-            let mut out = fill.to_string().repeat(hidden);
             let suffix = s.char_indices().nth(hidden).map_or("", |(i, _)| &s[i..]);
+            room::room((hidden * fill.len_utf8() + suffix.len()) * 2)?;
+            let mut out = fill.to_string().repeat(hidden);
             append(&mut out, suffix)?;
             Ok(Str(out.into()))
         }
@@ -2305,9 +2315,10 @@ fn grouped(xs: &[Val], name: &str, args: &[Val]) -> ValueResult {
     let all = xs.len() + other.len();
     room::room(all * 2 * size_of::<Val>())?;
     let size = xs.iter().chain(other).map(room::heft).sum::<usize>();
-    if !ordered && (all > 2 * MAX_ITEMS || size > MAX_BYTES) {
+    if !ordered {
         // Each is compared with every group.
-        room::work((size / 16 + all / 2).saturating_mul(all))?;
+        let long = if size > MAX_BYTES { size / 16 } else { 0 };
+        room::work((long + all).saturating_mul(all))?;
     }
     let mut places = BTreeMap::new();
     for item in xs.iter().chain(extra) {

@@ -152,6 +152,25 @@ fn until<'a>(text: &'a str, marks: &[char]) -> (&'a str, &'a str) {
     text.split_at(text.find(marks).unwrap_or(text.len()))
 }
 
+/// What follows the one mark of a query or a fragment.
+fn after(part: &str) -> &str {
+    part.get(1..).unwrap_or_default()
+}
+
+/// What would end a part of an address, or has no place in one, is a letter of
+/// it here.
+fn letters(text: &str, ends: &[u8]) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\\' | '\0'..=' ' | '\x7f' => escape(c as u8, &mut out),
+            '?' | '#' if ends.contains(&(c as u8)) => escape(c as u8, &mut out),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 impl Url {
     pub fn parse(text: &str) -> Checked<Self> {
         let (scheme, rest) = text.split_once("://").ok_or(WRONG)?;
@@ -225,7 +244,7 @@ impl Url {
     }
 
     fn pairs(&self) -> impl Iterator<Item = &str> {
-        let query = self.text[self.path..self.query].trim_start_matches('?');
+        let query = after(&self.text[self.path..self.query]);
         query.split('&').filter(|pair| !pair.is_empty())
     }
 
@@ -235,7 +254,7 @@ impl Url {
             "host" => &self.text[self.scheme + 3..self.host],
             "origin" => &self.text[..self.origin],
             "path" => &self.text[self.origin..self.path],
-            "fragment" => self.text[self.query..].trim_start_matches('#'),
+            "fragment" => after(&self.text[self.query..]),
             "port" => return Ok(Int(self.port.into())),
             "query" => return Ok(Map(Shared::new(self.query()))),
             _ => return Err("KS_FIELD".into()),
@@ -300,24 +319,14 @@ impl Url {
             Some(_) => Err("KS_TYPE"),
         };
         let path = text("path", &self.text[self.origin..self.path])?;
-        let fragment = text("fragment", self.text[self.query..].trim_start_matches('#'))?;
+        let fragment = text("fragment", after(&self.text[self.query..]))?;
         let query = match changes.get("query") {
-            None => self.text[self.path..self.query]
-                .trim_start_matches('?')
-                .to_owned(),
+            None => after(&self.text[self.path..self.query]).to_owned(),
             Some(Null) => String::new(),
             Some(Map(changes)) => self.asking(changes)?,
             Some(_) => return Err("KS_TYPE".into()),
         };
-        // What would end the path in an address is a letter of it here.
-        let mut whole = String::with_capacity(path.len());
-        for c in path.chars() {
-            match c {
-                '?' | '#' | '\\' | '\0'..=' ' | '\x7f' => escape(c as u8, &mut whole),
-                _ => whole.push(c),
-            }
-        }
-        let path = whole;
+        let (path, fragment) = (letters(&path, b"?#"), letters(&fragment, b""));
         let slash = if path.is_empty() || path.starts_with('/') {
             ""
         } else {

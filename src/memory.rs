@@ -704,15 +704,19 @@ pub fn configure(value: Option<&str>) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// The one option of a built program without host calls. It ignores the rest.
+/// The one option of a built program without host calls. It ignores the rest,
+/// except a limit that would not hold.
 #[allow(dead_code)]
 pub fn arguments(options: &[String]) -> Result<(), &'static str> {
     let mut options = options.iter().peekable();
     options.next_if(|flag| *flag == "--gc-stats");
-    if options.next().is_none_or(|flag| flag != "--memory") {
-        return Ok(());
+    if options.next_if(|flag| *flag == "--memory").is_some() {
+        configure(Some(options.next().map_or("", String::as_str)))?;
     }
-    configure(Some(options.next().map_or("", String::as_str)))
+    match options.any(|flag| matches!(&**flag, "--deadline" | "--steps" | "--memory")) {
+        true => Err("KS_USAGE"),
+        false => Ok(()),
+    }
 }
 
 /// How many of `wanted` workers the budget has room for, each with a program

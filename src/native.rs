@@ -1502,7 +1502,7 @@ fn instruction(
             string(k)
         ),
         Method(k, n) => format!(
-            "runtime::method(&mut s.stack,{}, {n}).inspect_err(|code|{{if code==\"KS_TYPE\"{{s.thrown=Some(runtime::type_error())}}}})?",
+            "runtime::method(&mut s.stack,{}, {n}).inspect_err(|code|{{if runtime::unusable(code){{s.thrown=Some(runtime::type_error())}}}})?",
             string(k)
         ),
         Handle(k) => format!("Val::Handle({}.into())", string(k)),

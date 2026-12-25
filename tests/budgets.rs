@@ -126,6 +126,13 @@ fn a_test_and_a_built_program_have_the_steps_that_are_said() {
     assert!(output.status.success(), "{output:?}");
     let output = Command::new(&app).output().unwrap();
     assert_eq!(output.stdout, b"12000000\n", "{output:?}");
+    // It has no clock and counts no steps, so it does not act as if it did.
+    for flags in [["--steps", "1000"], ["--deadline", "1"]] {
+        let output = Command::new(&app).args(flags).output().unwrap();
+        assert_eq!(output.status.code(), Some(3), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert!(output.stderr.starts_with(b"KS_USAGE"), "{output:?}");
+    }
 }
 
 // Ten steps an iteration, one of them the extra charge of a field read on a

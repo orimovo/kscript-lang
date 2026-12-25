@@ -100,7 +100,7 @@ fn selected(value: &Val, names: &[Val], out: &mut String, depth: usize) -> Resul
                 if i > 0 {
                     out.push(',');
                 }
-                quote(key, out);
+                quote(key, out)?;
                 out.push(':');
                 encode(item, out, depth + 1, false)?;
             }
@@ -140,11 +140,14 @@ pub fn method(value: &Val, name: &str, args: &[Val]) -> Result<Val, String> {
         }
         // Every malformed or over-limit input is one catchable code, so hostile
         // input never ends the program.
-        ("parseJson", Val::Str(s)) => parse(s).ok_or_else(|| "KS_TYPE".into()),
+        ("parseJson", Val::Str(s)) => parse(s).ok_or_else(refused),
         ("toBase64Url", Val::Str(s)) => to_base64(s.as_bytes()),
-        ("fromBase64Url", Val::Str(s)) => Ok(from_base64(s.as_bytes())
-            .and_then(|b| String::from_utf8(b).ok())
-            .map_or(Val::Null, |s| Val::Str(s.into()))),
+        ("fromBase64Url", Val::Str(s)) => {
+            room::room(s.len() * 2)?;
+            Ok(from_base64(s.as_bytes())
+                .and_then(|b| String::from_utf8(b).ok())
+                .map_or(Val::Null, |s| Val::Str(s.into())))
+        }
         ("randomGenerator", Val::Str(seed)) => {
             let mut state = seeded(seed).ok_or("KS_TYPE")?;
             for _ in 0..15 {
@@ -152,7 +155,7 @@ pub fn method(value: &Val, name: &str, args: &[Val]) -> Result<Val, String> {
             }
             Ok(Val::Str(text(state).into()))
         }
-        (_, Val::Str(s)) => draw(s, name, args).ok_or_else(|| "KS_TYPE".into()),
+        (_, Val::Str(s)) => draw(s, name, args).ok_or_else(refused),
         ("exp", Val::Float(n)) => float(n.exp()),
         ("atan2", Val::Float(y)) => match args {
             [Val::Float(x)] => float(y.atan2(*x)),
@@ -169,6 +172,11 @@ pub fn method(value: &Val, name: &str, args: &[Val]) -> Result<Val, String> {
         },
         _ => Err("KS_METHOD".into()),
     }
+}
+
+/// Without memory it was not the input that is wrong.
+fn refused() -> String {
+    crate::memory::check().err().unwrap_or("KS_TYPE").into()
 }
 
 fn float(n: f64) -> Result<Val, String> {
@@ -334,7 +342,7 @@ fn encode(value: &Val, out: &mut String, depth: usize, shown: bool) -> Result<()
                 if i > 0 {
                     out.push(',');
                 }
-                quote(key, out);
+                quote(key, out)?;
                 out.push(':');
                 encode(item, out, depth + 1, shown)?;
             }
@@ -344,16 +352,19 @@ fn encode(value: &Val, out: &mut String, depth: usize, shown: bool) -> Result<()
         Val::Hidden(_) => return Err("KS_HIDDEN".into()),
         // A function has no data form.
         Val::Function(_) => return Err("KS_TYPE".into()),
-        Val::Str(text) => {
-            room::fit(out, text.len() + 64)?;
-            quote(text, out);
-        }
-        _ => quote(&value.checked_text()?, out),
+        Val::Str(text) => quote(text, out)?,
+        _ => quote(&value.checked_text()?, out)?,
     }
     Ok(())
 }
 
-fn quote(text: &str, out: &mut String) {
+fn quote(text: &str, out: &mut String) -> Result<(), &'static str> {
+    // An escape is up to six times as long as what it stands for.
+    let long = text.bytes().map(|b| match b {
+        b' '.. => 1 + usize::from(matches!(b, b'"' | b'\\')),
+        _ => 6,
+    });
+    room::fit(out, long.sum::<usize>() + 64)?;
     out.push('"');
     for c in text.chars() {
         match c {
@@ -367,6 +378,7 @@ fn quote(text: &str, out: &mut String) {
         }
     }
     out.push('"');
+    Ok(())
 }
 
 fn parse(text: &str) -> Option<Val> {
@@ -533,6 +545,7 @@ impl Parser<'_> {
             while matches!(self.peek(), Some(c) if c >= b' ' && c != b'"' && c != b'\\') {
                 self.at += 1;
             }
+            room::fit(&mut out, self.at - start).ok()?;
             out.push_str(&self.text[start..self.at]);
             if self.eat(b'"') {
                 return Some(out);

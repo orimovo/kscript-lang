@@ -88,6 +88,38 @@ https://example.com/next",
 }
 
 #[test]
+fn a_mark_that_comes_twice_and_a_space_are_part_of_the_text() {
+    Program::new(
+        r#"let page: url = "https://example.com/a??x=1##b"
+echo page.query->keys()
+echo page.fragment
+echo page->with(path: "/c")
+echo page->with(query: null)
+echo page->with(fragment: "two words")"#,
+    )
+    .prints(
+        "[?x]
+#b
+https://example.com/c??x=1##b
+https://example.com/a##b
+https://example.com/a??x=1#two%20words",
+    );
+}
+
+#[test]
+fn a_link_that_leads_nowhere_can_be_caught() {
+    Program::new(
+        r#"let page: url = "https://example.com/a"
+for link in ["//evil.test/", "javascript:x", "https://me:pw@evil.test/", "b"] {
+    echo page->join(link) catch Type => "no"
+}
+echo page->join("//evil.test/") catch => "no"
+try { echo page->join("x y") } catch Type | Missing { echo "no" } finally { echo "end" }"#,
+    )
+    .prints("no\nno\nno\nhttps://example.com/b\nno\nno\nend");
+}
+
+#[test]
 fn what_misleads_is_refused() {
     for text in [
         "https://me:pw@example.com",
