@@ -300,8 +300,23 @@ const KNOWN_PROSE: &[&str] = &[
 const FRAGMENT_CEILING: usize = 31;
 /// Libraries that reach a service program, which a project grants by name.
 const SERVICES: &[&str] = &[
-    "ai", "auth", "cache", "client", "database", "desktop", "job", "mail", "oidc", "orm", "queue",
-    "redis", "search-server", "session", "shared", "sql", "worker",
+    "ai",
+    "auth",
+    "cache",
+    "client",
+    "database",
+    "desktop",
+    "job",
+    "mail",
+    "oidc",
+    "orm",
+    "queue",
+    "redis",
+    "search-server",
+    "session",
+    "shared",
+    "sql",
+    "worker",
 ];
 
 /// Libraries the pinned catalogue does not hold yet. Their examples are
