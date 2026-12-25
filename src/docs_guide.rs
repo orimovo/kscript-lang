@@ -315,6 +315,10 @@ pub(crate) const SETTINGS: &[(&str, &str)] = &[
         "app",
         "The name, version, id, icon, files and rights of a packaged desktop app.",
     ),
+    (
+        "build",
+        "The files that a built program carries, as build.files.",
+    ),
 ];
 
 fn commands() -> Vec<Value> {

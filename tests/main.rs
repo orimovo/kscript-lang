@@ -21,6 +21,7 @@ mod bootstrap_folders;
 mod boundary;
 mod budgets;
 mod build_session;
+mod built_files;
 mod bytes;
 mod catalogue;
 mod choices;

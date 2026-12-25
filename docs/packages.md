@@ -181,6 +181,10 @@ The compiler reads such a line and checks the folder against it. **Nothing fetch
 
 `app` in the `kscript.json` of an application holds the name, version, id, icon, files and rights of a [packaged app](desktop.md#make-an-app-to-open-with-a-double-click). A library cannot have it. The command checks only that it is an object: the window program knows its settings and says which one is wrong.
 
+## Files inside a program
+
+`build` in the `kscript.json` of an application holds `files`, the [files that a built program carries](security.md#files-inside-a-built-program). A library cannot have it.
+
 ## Choose libraries by label
 
 ### Inspect installed libraries
