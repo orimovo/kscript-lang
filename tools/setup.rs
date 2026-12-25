@@ -129,12 +129,12 @@ fn executable(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn probe(stage: &Path, tool: &str, arg: &str, environment: &str) -> Result<String> {
+fn probe(stage: &Path, tool: &str, args: &[&str], environment: &str) -> Result<String> {
     // A file lets the context catalogue exceed the OS pipe buffer while we
     // enforce a deadline. It stays outside the directory being installed.
     let output = stage.with_file_name("output");
     let mut child = Command::new(stage.join(tool))
-        .arg(arg)
+        .args(args)
         .current_dir(stage)
         .env_remove("KSCRIPT_CATALOG")
         .env("KSCRIPT_HOME", stage)
@@ -144,6 +144,7 @@ fn probe(stage: &Path, tool: &str, arg: &str, environment: &str) -> Result<Strin
         .spawn()
         .map_err(|e| format!("Cannot run staged {tool} ({e})"))?;
     let start = Instant::now();
+    let arg = args.join(" ");
     loop {
         if let Some(status) = child.try_wait()? {
             if !status.success() {
@@ -209,10 +210,10 @@ fn check_rollback(bin: &Path, verified: Option<&str>) -> Result<()> {
 }
 
 fn verify(stage: &Path) -> Result<Option<String>> {
-    if probe(stage, CLI, "--version", "prod")?.trim() != format!("kscript {VERSION}") {
+    if probe(stage, CLI, &["--version"], "prod")?.trim() != format!("kscript {VERSION}") {
         return Err("Unexpected KScript version".into());
     }
-    if !expected_profile(&probe(stage, CLI, "context", "prod")?) {
+    if !expected_profile(&probe(stage, CLI, &["context"], "prod")?) {
         return Err("Unexpected KScript build profile".into());
     }
     let sample = "smoke.kscript";
@@ -220,12 +221,12 @@ fn verify(stage: &Path) -> Result<Option<String>> {
     // A project of its own, or it would belong to the user's one around it.
     let project = stage.join("kscript.json");
     fs::write(&project, r#"{"schemaVersion":1}"#)?;
-    if probe(stage, CLI, sample, "prod")?.trim() != "42" {
+    if probe(stage, CLI, &[sample], "prod")?.trim() != "42" {
         return Err("Unexpected KScript script result".into());
     }
     fs::remove_file(project)?;
     #[cfg(not(production))]
-    if probe(stage, FORMATTER, sample, "dev")
+    if probe(stage, FORMATTER, &["--stdout", sample], "dev")
         .map_err(|e| format!("Verifying formatter failed: {e}"))?
         .trim()
         != r#"{"result":{"formatted":"echo 21 + 21"},"schemaVersion":1}"#
@@ -233,7 +234,7 @@ fn verify(stage: &Path) -> Result<Option<String>> {
         return Err("Unexpected KScript formatter result".into());
     }
     #[cfg(not(production))]
-    if probe(stage, STYLES, "--version", "dev")
+    if probe(stage, STYLES, &["--version"], "dev")
         .map_err(|e| format!("Verifying kscript-css failed: {e}"))?
         .trim()
         != format!("kscript-css {VERSION}")
@@ -241,7 +242,7 @@ fn verify(stage: &Path) -> Result<Option<String>> {
         return Err("Unexpected kscript-css version".into());
     }
     #[cfg(not(production))]
-    let tag = probe(stage, CLI, "--verify-libraries", "dev")?;
+    let tag = probe(stage, CLI, &["--verify-libraries"], "dev")?;
     #[cfg(production)]
     let tag = String::new();
     fs::remove_file(stage.join(sample))?;
@@ -415,7 +416,7 @@ fn write_catalogue(stage: &Path) -> Result<()> {
 /// `verify` reports every other fault, which must stop the installation.
 #[cfg(signed_catalogue)]
 fn foreign_catalogue(stage: &Path) -> bool {
-    probe(stage, CLI, "--verify-libraries", "dev").is_err()
+    probe(stage, CLI, &["--verify-libraries"], "dev").is_err()
         && fs::read_to_string(stage.with_file_name("output"))
             .is_ok_and(|reply| reply.contains(r#""code":"KS_CATALOG_SIGNATURE""#))
 }
@@ -678,7 +679,7 @@ mod tests {
     /// A CLI built from source has no publisher key, also beside a signed catalogue.
     fn checks_signatures(bin: &Path) -> bool {
         !PRODUCTION
-            && probe(bin, CLI, "--verify-libraries", "dev").is_ok_and(|tag| !tag.trim().is_empty())
+            && probe(bin, CLI, &["--verify-libraries"], "dev").is_ok_and(|tag| !tag.trim().is_empty())
     }
 
     #[test]
@@ -985,7 +986,7 @@ mod tests {
         let stage = root.0.join("bin");
         fs::create_dir(&stage)?;
         executable(&stage.join(CLI), include_bytes!(env!("KSCRIPT_CLI")))?;
-        let context = probe(&stage, CLI, "context", "prod")?;
+        let context = probe(&stage, CLI, &["context"], "prod")?;
         assert!(expected_profile(&context));
         assert!(!expected_profile(&context.replace(VERSION, "wrong")));
         let extended = context.replace(

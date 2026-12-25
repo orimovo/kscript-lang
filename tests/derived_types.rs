@@ -746,10 +746,13 @@ fn completion_offers_nested_structs_and_views() {
     for (source, expected) in [
         (format!("{nested}let x: W."), vec!["Api", "Web"]),
         (format!("{nested}fn f(x: W."), vec!["Api", "Web"]),
-        (format!("{nested}let x = W."), vec!["Api()", "Web()"]),
+        (
+            format!("{nested}let x = W."),
+            vec!["Api()", "Web()", "fromForm()"],
+        ),
         (
             format!("{nested}fn f() {{\n  return W."),
-            vec!["Api()", "Web()"],
+            vec!["Api()", "Web()", "fromForm()"],
         ),
         (
             "import './models.kscript' as m\nlet x: m.WaitList.".into(),
@@ -757,7 +760,7 @@ fn completion_offers_nested_structs_and_views() {
         ),
         (
             "import './models.kscript' as m\nlet x = m.WaitList.".into(),
-            vec!["Api()"],
+            vec!["Api()", "fromForm()"],
         ),
         (
             "import './models.kscript' { WaitList }\nlet x: WaitList.".into(),

@@ -1,6 +1,7 @@
 //! What a model's verb takes at the caret: the model's fields in
-//! `Book->add({`, one of them in `sortBy(.` and its relations, step by step,
-//! in `with([.books.`.
+//! `Book->add({`, one of them in `sortBy(.` and in the condition
+//! `where(.pages > 3 and .`, and its relations, step by step, in
+//! `with([.books.`.
 use super::*;
 
 /// What is being written: a key of a record that has some, or the next word of
@@ -12,6 +13,11 @@ enum Want<'a> {
 
 fn word(t: &str) -> bool {
     t.starts_with(|c: char| c.is_alphabetic() || c == '_')
+}
+
+/// A word that a further test of a condition follows.
+fn joins(t: &str) -> bool {
+    matches!(t, "and" | "or" | "not")
 }
 
 /// The nearest bracket that is still open, and the keys written since.
@@ -45,7 +51,7 @@ fn wanted<'t, 'a>(tokens: &'t [&'a str]) -> Option<(Want<'a>, &'t [&'a str])> {
     words.reverse();
     if rest
         .last()
-        .is_none_or(|t| !matches!(*t, "(" | "[" | "," | ":"))
+        .is_none_or(|t| !matches!(*t, "(" | "[" | "," | ":") && !joins(t))
     {
         return None;
     }
@@ -108,8 +114,15 @@ pub(super) fn names(
     tokens: &[&str],
     project: &impl Fn(&[Stmt]) -> Option<Vec<Module>>,
 ) -> Option<Names> {
-    let (want, before) = wanted(tokens)?;
-    let (at, args) = call_args(before)?;
+    let (want, mut before) = wanted(tokens)?;
+    let (mut at, mut args) = call_args(before)?;
+    // Brackets inside a condition are no call.
+    while let Some(last) = before[..at].last()
+        && (joins(last) || *last == "(")
+    {
+        before = &before[..at];
+        (at, args) = call_args(before)?;
+    }
     let [receiver @ .., "->", verb] = &before[..at] else {
         return None;
     };
@@ -128,15 +141,24 @@ pub(super) fn names(
     let (mut module, mut model) = head(receiver, &graph)?;
     let library = compiler::model_library(&graph[module], &model)?;
     let verb = functions(&graph[library].stmts, true).find(|f| f.name == *verb)?;
-    let mut params = verb.params.iter().skip(1);
+    let params = || verb.params.iter().skip(1);
     let param = match label {
-        Some(label) => params.find(|p| p.name == label),
-        None => params.nth(place),
-    }?;
-    let ty = param.ty.trim_end_matches('?').trim_end_matches("[]");
+        Some(label) => params().find(|p| p.name == label),
+        None => params().nth(place),
+    };
+    let mut ty = param.map_or("", |p| p.ty.trim_end_matches('?').trim_end_matches("[]"));
+    // A condition stands anywhere.
+    let filter = params().any(|p| p.ty.trim_end_matches('?') == "Self.Filter");
+    if label.is_none() && filter && !matches!(ty, "Self.Field" | "Self.Path") {
+        ty = match want {
+            Want::Word(_) => "Self.Filter",
+            Want::Key(_) => ty,
+        };
+    }
     let related = |module: usize, ty: &str| target(&graph, library, module, ty);
     let (used, suffix, relations) = match (want, ty) {
-        (Want::Key(used), "Self" | "Self.Partial") => (used, ": ", Some(false)),
+        (Want::Key(used), "Self" | "Self.New" | "Self.Partial") => (used, ": ", Some(false)),
+        (Want::Word(path), "Self.Filter") if path.is_empty() => (path, "", Some(false)),
         (Want::Word(path), "Self.Field") if path.is_empty() => (path, "", None),
         (Want::Word(path), "Self.Path") => {
             for step in path {

@@ -143,6 +143,15 @@ The peak counts the pages of the program file that the system has read. The chec
 
 Until 24 December CI built the runtime of these programs with 16 code generation units, and a release with one. The programs in CI were 112 KB larger than released ones, and their peak came within 3% of the limit. `profile.image` in [Cargo.toml](../Cargo.toml) now sets one unit for both. The memory that the starter allocates did not grow: 388 KiB before and after.
 
+**The start.** The runtime reads a `--fast` program once, before it runs. Until 24 December it copied each text and each list of locals into memory of its own, and every worker and helper thread read the program again. Now they share one program, and its text stays in the executable. Libraries of catalog/576.1, one worker, x86-64 musl on GitHub:
+
+| `--fast` | Startup | With one request |
+| --- | ---: | ---: |
+| Starter, before → after | 1,090,574 → 742,053 | 1,282,786 → 926,953 |
+| Issues, before → after | 1,073,869 → 725,636 | 1,409,304 → 1,046,044 |
+
+The peak of one worker stayed the same within the spread above. The deployed check starts one worker, the default, whatever the machine has. With more, macOS arm64 shows the memory of the starter: 2,608 → 1,968 KB with four workers and 3,600 → 2,160 KB with eight.
+
 ```sh
 cargo build --release --locked --features host,mcp,fmt,lsp,debug,ide,fast-build --bins
 python3 -B tools/growth.py --kscript target/release/kscript --only 'list.map'
@@ -242,9 +251,26 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 | 22 December | Trim: unwind tables and map sorts | 2,966,296 to 2,675,400 (−290,896 bytes) | See [below](#trimming-the-cli-without-slowing-it) | Unchanged | None needed |
 | 23 December | Memory budget | 2,894,928 to 2,917,200 (+22,272; +53,760 before trimming) | The allocator methods are not inlined, and the allocator says how large a freed block is, so thousands of call sites pass one argument less. glibc builds drop unwind tables too | Unchanged | None needed |
 | 24 December | Trim: the crash-trace reader | 2,995,088 to 2,734,400 (−260,688 bytes) | See [below](#trimming-the-cli-without-slowing-it) | Unchanged | None needed |
+| 24 December | [Forms read by their types](language.md#read-a-form) | 2,730,304 to 2,742,592 (+12,288 bytes) | The form reader, `T.fromForm` and the list of fields that may be shown. `->refused(page)` is in host builds only | Unchanged | None needed |
+| 24 December | [Forms that ask the database](language.md#ask-a-model-about-a-field), with the row above | 2,839,216 to 2,892,208 (+52,992 bytes; 2,895,888 before trimming), local builds | Reading and checking the lines, completion, `describe` and two steps of the runtime, with no single hotspot. Three sorts now use `distinct`. ⚠️ The glibc build of CI is over: 3,053,200 bytes at `4bd9dade`, and main has 2,996,584. It needs `perf/smaller-command` first. Both together have 2,596,040 with musl | Unchanged | None asked for |
 | 24 December | Trim: one copy of the same code | 2,845,088 to 2,565,488 (−279,600 bytes; glibc 2,997,480 to 2,521,368, −476,112) | See [below](#one-copy-of-the-same-code) | Unchanged | None needed |
+| 24 December | [Every mistake in the production command](#what-a-list-of-every-mistake-costs) | 2,624,224 to 2,711,680 (+87,456 bytes), local builds | The search for every mistake 48,384, mistakes in doc comments 27,520, the rest edits and suggestions | Unchanged | None needed |
 
 `cli_bytes` is fixed at 3,000,000 (approved by the user, 21 December). Step PRs do not raise it. Step 13 reviews the size before 1.0: duplicate generic code and a `cargo bloat` pass on musl.
+
+### What a list of every mistake costs
+
+Only a program with a mistake pays for it. Best of four runs of `kscript check FILE --json`, 24 December, optimised developer build on Apple silicon without link-time optimisation. Before, the program was compiled again for each mistake.
+
+| Program | Mistakes | Before | Now |
+| --- | ---: | ---: | ---: |
+| 6,000 lines of functions | 50 | 1.72 s | 0.07 s |
+| The same | 333 | 7.07 s | 0.09 s |
+| 6,000 lines with records | 50 | 1.45 s | 0.09 s |
+| A script of 3,900 lines | 35 | 0.50 s | 0.06 s |
+| 6,000 lines of functions | 0 | 0.03 s | 0.03 s |
+
+[A test](../tests/mistakes.rs) fails when 50 mistakes take six times as long as one. With thousands of mistakes the search stops after a fixed amount of work: 5,000 wrong signatures took 18 seconds, and take 0.2.
 
 ### Trimming the CLI without slowing it
 
