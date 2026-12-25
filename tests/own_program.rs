@@ -335,6 +335,111 @@ echo kept.length"
     project.prints(&["--steps", "20000", "--deadline", "60"], &lines);
 }
 
+/// The terminal lists what a handler refused, as it does at the end of a run.
+/// The window has the message only, and the next failure nothing of this one.
+#[test]
+fn a_failed_handler_tells_its_problems_once_and_never_a_value() {
+    let project = Project::new(
+        "problems",
+        r#"fn save(card: hidden string, pin: hidden string?) {
+    throw Validation "The order is not valid" {
+        value: "s3cret",
+        errors: [
+            {path: "items[0].price", code: "KS_TYPE", expected: "float", value: "s3cret"},
+            {path: "code", code: "KS_PRIVATE", expected: "s3cretType"},
+            {path: "card", code: "KS_TYPE", message: card},
+            {path: "pin", code: "KS_TYPE", message: pin},
+            {path: "all", code: "KS_TYPE", value: [card, {card: card}]},
+        ]
+    }
+}
+let refused = desk.guard(fn() => save("s3cret", null))
+echo refused->toJson()
+desk.guard(fn() => files.read("a"))
+desk.guard(fn() { throw Other "gone" })
+let caught = desk.guard(fn() => desk.free(fn() => save("s3cret", null)) catch => 5)
+echo caught.value
+echo [1][3]"#,
+    );
+    project.ways(&[], |how, output| {
+        let said = String::from_utf8_lossy(&output.stdout);
+        let answer: Value = serde_json::from_str(said.lines().next().unwrap()).unwrap();
+        let message = "The order is not valid";
+        let expected = json!({"ok": false, "code": "KS_THROW", "message": message});
+        assert_eq!(answer, expected, "{how}");
+        assert_eq!(said.lines().nth(1), Some("5"), "{how}: {output:?}");
+        assert!(!told(output).contains("s3cret"), "{how}: {output:?}");
+        let text = String::from_utf8_lossy(&output.stderr);
+        // Once, although three more failures come after it.
+        for path in ["items[0].price: ", "code: ", "card: ", "pin: ", "all: "] {
+            let listed = text
+                .lines()
+                .filter(|line| line.trim_start_matches([' ', '=']).starts_with(path));
+            assert_eq!(listed.count(), 1, "{how} {path}: {text}");
+        }
+        assert!(told(output).contains("KS_INDEX"), "{how}: {output:?}");
+    });
+}
+
+/// A pattern that takes too long costs the handler that used it, and nothing
+/// of the next one.
+#[test]
+fn a_handler_does_not_pay_for_the_pattern_of_another() {
+    let project = Project::new(
+        "patterns",
+        r#"fn slow(): bool => "a"->repeat(600000)->matches(/(?:.*a){200}b/)
+fn quick(): bool => "ab"->matches(/ab/)
+echo desk.guard(slow).code
+echo desk.guard(quick).value
+echo "ab"->matches(/ab/)"#,
+    );
+    // The pattern had done more than all of these steps when it was stopped.
+    let flags = ["--steps", "1000000", "--deadline", "60"];
+    project.prints(&flags, &["KS_RESOURCE_LIMIT", "true", "true"]);
+}
+
+/// What the shell and the project keep secret is no text for a window.
+#[test]
+fn a_hidden_value_never_reaches_the_program() {
+    let service = given();
+    for value in [
+        "desk.ask([\"say\", card])",
+        "desk.ask([\"say\", \"a {card}\"])",
+        "desk.ask([\"say\", none])",
+        "desk.ask(cards)",
+        "desk.wait([\"say\", card])",
+        "desk.ask([\"say\", order.card])",
+    ] {
+        let main = format!(
+            "struct Order {{ card: hidden string }}
+let card: hidden string = \"s3cret\"
+let none: hidden string? = null
+let cards: list<any> = [\"say\", card]
+let order = Order(card: \"s3cret\")
+let sent = desk.guard(fn() => {value})
+echo sent.ok
+echo sent.code
+echo desk.ask([\"say\", order->toJson()]).values[0]"
+        );
+        let project = Project::new("hidden", &main);
+        if !project.cli(&["lock", "main.kscript"]).status.success() {
+            assert!(!project.refusal().1.contains("s3cret"), "{value}");
+            continue;
+        }
+        project.ways(&["--service", &service], |how, output| {
+            assert!(output.status.success(), "{value} {how}: {output:?}");
+            let lines = [&b"false\nKS_HIDDEN\n{}\n"[..], b"false\nKS_TYPE\n{}\n"];
+            // No text at all is refused by its type.
+            let refused = lines[usize::from(value.contains("none"))];
+            assert_eq!(output.stdout, refused, "{value} {how}: {output:?}");
+            assert!(
+                !told(output).contains("s3cret"),
+                "{value} {how}: {output:?}"
+            );
+        });
+    }
+}
+
 #[test]
 fn some_failures_still_end_the_program() {
     let service = given();
@@ -769,6 +874,125 @@ fn an_app_speaks_to_the_program_that_opened_it() {
     // The command starts programs and is started by none.
     let output = project.cli(&["main.kscript", "--service", "desktop=-"]);
     assert!(!output.status.success(), "{output:?}");
+}
+
+/// The settings that a window script declares. On the maker's machine `kscript
+/// FILE` reads the `.env` files. The app has what is in kscript.json, for the
+/// environment that its build names, and never a value of that machine.
+#[test]
+#[cfg(feature = "fast-build")]
+fn an_app_has_the_settings_of_its_build_and_reads_no_env_file() {
+    let project = Project::new(
+        "settings",
+        "import \"acme/settings\" as settings
+settings App {
+    color: string = \"none\"
+    token: hidden string?
+}
+fn shown(): any => desk.ask([\"say\", App.color, settings.environment() ?? \"none\", App.token == null ? \"no token\" : \"a token\"])
+echo desk.guard(shown).value.values",
+    );
+    project.library(
+        "settings",
+        "acme/settings",
+        include_str!("support/stand_ins/settings.kscript"),
+    );
+    let service = given();
+    let manifest = json!({
+        "schemaVersion": 1,
+        "dependencies": {
+            "kscript/desktop": {"path": "desk"},
+            "acme/files": {"path": "files", "host": ["read", "edit"]},
+            "acme/settings": {"path": "settings", "host": ["settings"]},
+        },
+        "settings": {"color": "red"},
+        "environments": {"staging": {"settings": {"color": "blue"}}, "production": {}},
+    });
+    project.put("kscript.json", &manifest.to_string());
+    project.put(".env", "COLOR=green\nTOKEN=s3cret\n");
+    project.put(".env.staging", "COLOR=yellow\n");
+    // The same files stand where the app starts.
+    project.put("data/.env", "COLOR=green\nTOKEN=s3cret\n");
+    project.put("data/.env.staging", "COLOR=yellow\n");
+    assert!(project.cli(&["lock", "main.kscript"]).status.success());
+    let run = project.cli(&["main.kscript", "--service", &service]);
+    assert_eq!(told(&run), "[yellow, staging, a token]\n", "{run:?}");
+    for (environment, said) in [
+        (&[][..], ["red", "none", "no token"]),
+        (&["--env", "staging"], ["blue", "staging", "no token"]),
+        (&["--env", "production"], ["red", "production", "no token"]),
+    ] {
+        let out = project.0.join(format!("made-{}", environment.len()));
+        let out = out.to_str().unwrap();
+        let build = [
+            "build",
+            "main.kscript",
+            "--app",
+            "--service",
+            &service,
+            "--out",
+            out,
+        ];
+        let output = project.cli(&[&build[..], environment].concat());
+        assert!(output.status.success(), "{environment:?}: {output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let path = report["result"]["apps"][0]["path"].as_str().unwrap();
+        let program = fs::read(path).unwrap();
+        for value in ["s3cret", "yellow", "green"] {
+            let found = program.windows(value.len()).any(|w| w == value.as_bytes());
+            assert!(!found, "{environment:?} {value}");
+        }
+        for folder in ["", "data"] {
+            let (calls, output) = opened(path, &project.0.join(folder));
+            assert!(output.status.success(), "{environment:?}: {output:?}");
+            assert!(
+                said.iter().all(|word| calls[0].contains(word)),
+                "{environment:?} {calls:?}"
+            );
+        }
+        fs::remove_file(path).unwrap();
+    }
+}
+
+/// A command of a library answers with text and ends: nobody waits there for
+/// a person in a window.
+#[test]
+#[cfg(feature = "ide")]
+fn a_command_of_a_library_opens_no_window() {
+    let project = Project::new("command", "");
+    let service = given();
+    for call in ["ask([\"say\"])", "wait([\"say\"])", "guard(fn() => 1)"] {
+        project.library(
+            "tool",
+            "acme/tool",
+            &format!(
+                "import \"kscript/desktop\" as desk
+export fn command(words: list<string>): map {{
+    desk.{call}
+    return {{text: \"opened\"}}
+}}"
+            ),
+        );
+        project.put(
+            "tool/kscript.json",
+            &json!({
+                "schemaVersion": 1, "kind": "library", "name": "acme/tool", "version": "1.0.0",
+                "exports": {".": "index.kscript"}, "commands": {"tool": {"program": "command"}},
+                "dependencies": {"kscript/desktop": {"shared": true}},
+            })
+            .to_string(),
+        );
+        project.manifest(json!({
+            "kscript/desktop": {"path": "desk"},
+            "acme/files": {"path": "files", "host": ["read", "edit"]},
+            "acme/tool": {"path": "tool", "host": ["ask"]},
+        }));
+        let lock = project.cli(&["lock", "main.kscript", "--env", "dev"]);
+        assert!(lock.status.success(), "{call}: {lock:?}");
+        let output = project.cli(&["tool", "show", "--service", &service]);
+        assert!(!output.status.success(), "{output:?}");
+        assert!(told(&output).contains("KS_GRANT"), "{call}: {output:?}");
+    }
 }
 
 /// The window program was closed by force, or fell over, while a handler works.

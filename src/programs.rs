@@ -227,7 +227,7 @@ pub(crate) fn option(call: &str) -> Option<&'static str> {
 /// Failures inside a handler read as those that end a program.
 pub(crate) fn explain(compiled: &Rc<Compiled>) {
     let compiled = Rc::clone(compiled);
-    crate::own::explain(move |code, message, places| {
+    crate::own::explain(move |code, message, places, problems| {
         let (&(body, pc), callers) = places.split_first().unwrap_or((&(0, 0), &[]));
         let call = match compiled.program.bodies[body].ops.get(pc) {
             Some(&Op::Host(k)) => Some(&*compiled.program.strings[k]),
@@ -239,6 +239,7 @@ pub(crate) fn explain(compiled: &Rc<Compiled>) {
             pc,
             callers: callers.iter().rev().copied().collect(),
             message: message.clone(),
+            problems: problems.clone(),
         });
         if let Some(option) = call.filter(|_| code == "KS_GRANT").and_then(option) {
             error["help"] = format!("Run it again with {option}").into();

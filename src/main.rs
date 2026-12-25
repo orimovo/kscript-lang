@@ -83,15 +83,15 @@ mod packed;
 mod problems;
 #[cfg(feature = "host")]
 mod process;
-#[cfg(feature = "host")]
-mod programs;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod program_command;
+#[cfg(feature = "host")]
+mod programs;
 mod prune;
 mod refinement;
+mod regex;
 #[cfg(feature = "host")]
 mod releases;
-mod regex;
 mod runtime;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod schedule;

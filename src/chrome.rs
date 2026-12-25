@@ -263,7 +263,11 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("library-chrome.zip"), "archive").unwrap();
         let asset = asset();
-        let request = Release::pin(&asset).unwrap().file().request(SECONDS).unwrap();
+        let request = Release::pin(&asset)
+            .unwrap()
+            .file()
+            .request(SECONDS)
+            .unwrap();
         let words = std::iter::once(request.get_program()).chain(request.get_args());
         let words: Vec<_> = words.map(|word| word.to_str().unwrap()).collect();
         let run = |downgrade: bool| -> Value {

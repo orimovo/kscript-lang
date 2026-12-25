@@ -698,12 +698,14 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
                 Ok(value)=>own::worked(value),
                 Err(code)=>{
                     let code=memory::cause(code);
-                    ahead::finish();
+                    ahead::finish(); regex::spent();
+                    if LISTS && let Some(failure)=&s.thrown { problems::note(failure,&code) }
                     s.thrown=None;
                     if own::fatal(&code) { return Err(code) }
                     let thrown=if THROWS { runtime::uncaught(&code) } else { None };
                     let (message,places)=match thrown { Some((message,places))=>(Some(message),places), None=>(None,vec![s.location]) };
-                    own::failed(&code,message,&places,s.rules)
+                    let problems=if LISTS { runtime::problems(&code) } else { Default::default() };
+                    own::failed(&code,message,&places,problems,s.rules)
                 }
             };
             s.stack.push(value); Ok(())

@@ -1,5 +1,5 @@
 //! `own.rs` for a program that calls no library's own program.
-use crate::{refinement::Rule, runtime::Place, system::Checked, values::Val};
+use crate::{problems::Listed, refinement::Rule, runtime::Place, system::Checked, values::Val};
 use std::{path::Path, time::Instant};
 
 pub const HERE: bool = false;
@@ -33,6 +33,6 @@ pub fn worked(value: Val) -> Val {
 pub fn fatal(_: &str) -> bool {
     true
 }
-pub fn failed(_: &str, _: Option<String>, _: &[Place], _: &[Rule]) -> Val {
+pub fn failed(_: &str, _: Option<String>, _: &[Place], _: Listed, _: &[Rule]) -> Val {
     Val::Null
 }

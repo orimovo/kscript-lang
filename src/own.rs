@@ -5,6 +5,7 @@
 //! has no such call.
 use crate::{
     gc::Shared,
+    problems::Listed,
     process,
     refinement::Rule,
     runtime::Place,
@@ -171,7 +172,7 @@ impl Own {
 }
 
 type Told = (String, String);
-type Explain = dyn Fn(&str, Option<String>, &[Place]) -> Told;
+type Explain = dyn Fn(&str, Option<String>, &[Place], &Listed) -> Told;
 
 thread_local! {
     static DEPTH: Cell<usize> = const { Cell::new(0) };
@@ -181,7 +182,7 @@ thread_local! {
 
 /// Gives a failure its message for the window and its text for the terminal.
 #[allow(dead_code)]
-pub fn explain(with: impl Fn(&str, Option<String>, &[Place]) -> Told + 'static) {
+pub fn explain(with: impl Fn(&str, Option<String>, &[Place], &Listed) -> Told + 'static) {
     EXPLAIN.set(Some(Box::new(with)));
 }
 
@@ -224,17 +225,23 @@ pub fn fatal(code: &str) -> bool {
 
 /// What `hostGuard` returns for a call that failed, which the terminal is told
 /// in full. The places start where it failed.
-pub fn failed(code: &str, message: Option<String>, places: &[Place], rules: &[Rule]) -> Val {
+pub fn failed(
+    code: &str,
+    message: Option<String>,
+    places: &[Place],
+    problems: Listed,
+    rules: &[Rule],
+) -> Val {
     let told = EXPLAIN.with_borrow(|explain| {
         explain
             .as_ref()
-            .map(|explain| explain(code, message.clone(), places))
+            .map(|explain| explain(code, message.clone(), places, &problems))
     });
     let (short, text) = told.unwrap_or_else(|| {
         let place = places.first().copied().unwrap_or_default();
         let text = match &message {
-            Some(message) => words::uncaught(rules, message, places),
-            None => words::stopped(code, place),
+            Some(message) => words::uncaught(rules, message, places, &problems),
+            None => words::stopped(code, place, &problems),
         };
         (message.unwrap_or_else(|| code.to_owned()), text)
     });

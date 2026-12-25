@@ -393,8 +393,9 @@ impl Program {
             Ok(value) => return Ok(crate::own::worked(value.ok_or("KS_RETURN")?)),
             Err(code) => code,
         };
-        // It can leave a block before its end.
+        // It can leave a block before its end, and work on a pattern unpaid.
         crate::ahead::finish();
+        crate::regex::spent();
         if crate::own::fatal(&code) {
             frames.push(std::mem::replace(f, here));
             frames.extend(calls);
@@ -408,7 +409,14 @@ impl Program {
                 (None, std::iter::once(place(&here)).chain(callers).collect())
             }
         };
-        Ok(crate::own::failed(&code, message, &places, &self.rules))
+        let problems = runtime::problems(&code);
+        Ok(crate::own::failed(
+            &code,
+            message,
+            &places,
+            problems,
+            &self.rules,
+        ))
     }
 
     /// Runs one entry of a block on a helper thread, for its reads. It stops

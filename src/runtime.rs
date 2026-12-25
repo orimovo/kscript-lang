@@ -294,6 +294,7 @@ fn show(text: &str) -> std::io::Result<()> {
     }
     let mut out = std::io::stdout().lock();
     out.write_all(text.as_bytes()).and_then(|()| out.flush())
+}
 
 /// Takes a kind of output and its text.
 #[cfg(feature = "debug")]
@@ -403,11 +404,7 @@ impl Output {
         let taken = LOG.take(&self.text);
         #[cfg(feature = "debug")]
         let taken = taken || told("stdout", &self.text);
-        let sent = if taken {
-            Ok(())
-        } else {
-            show(&self.text)
-        };
+        let sent = if taken { Ok(()) } else { show(&self.text) };
         self.text.clear();
         self.at = Some(Instant::now());
         sent.map_err(|_| "KS_IO".into())
