@@ -11,11 +11,15 @@ use std::{
     io::{self, ErrorKind, IsTerminal, Read, Write},
     net::SocketAddr,
     path::{Path, PathBuf},
-    sync::OnceLock,
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::Duration,
 };
 
+static USED: AtomicBool = AtomicBool::new(false);
 const LOCAL: &str = "local";
 const FOLDER: [&str; 2] = [".kscript", "services"];
 const SETTINGS: &str = "kscript-services.json";
@@ -64,6 +68,21 @@ fn asset() -> String {
     format!("kscript-services-{system}-{cpu}{end}")
 }
 
+fn production() -> Value {
+    refused(
+        "The local service is for development",
+        r#"Put kscript-services in a private folder with a kscript-services.json beside it, such as {"jobs":"/srv/app/data/jobs.sqlite"}. Then use --service /srv/app/bin/kscript-services."#.into(),
+    )
+}
+
+/// Refuses to go on in production, which a `.env` file can choose as well.
+pub(crate) fn check() -> Result<()> {
+    match USED.load(Ordering::Relaxed) && modules::environment::production() {
+        true => Err(production()),
+        false => Ok(()),
+    }
+}
+
 /// Puts the program that starts in the place of `--service local`.
 pub(crate) fn expand(args: &mut Vec<String>) -> Result<()> {
     let Some(at) = args
@@ -80,16 +99,10 @@ pub(crate) fn expand(args: &mut Vec<String>) -> Result<()> {
     }
     // Whoever chose production gets none, wherever the flag stands. Another
     // environment cannot be talked into it: the shell of a server counts too.
-    let flag = args.iter().position(|arg| arg == "--env");
-    let flag = flag.and_then(|at| args.get(at + 1).cloned());
-    let chosen = modules::environment::chosen().map(|(name, _)| name);
-    let names = [env::var("KSCRIPT_ENV").ok(), flag, chosen];
-    if (names.iter().flatten()).any(|name| modules::environment::guarded(name)) {
-        return Err(refused(
-            "The local service is for development",
-            r#"Put kscript-services in a private folder with a kscript-services.json beside it, such as {"jobs":"/srv/app/data/jobs.sqlite"}. Then use --service /srv/app/bin/kscript-services."#.into(),
-        ));
+    if modules::environment::heads_for_production(args)? {
+        return Err(production());
     }
+    USED.store(true, Ordering::Relaxed);
     let bytes = program()?;
     let folder = if args[0] == "test" {
         // Each test file gets data of its own, and nothing of the project's.
@@ -437,7 +450,7 @@ fn prepare(root: &Path, program: &[u8], accounts: bool) -> Result<PathBuf> {
         private(&outbox, 0o700).map_err(&fail)?;
         settings["identity"] = inside(ACCOUNTS)?;
         settings["recoveryOutbox"] = inside(OUTBOX)?;
-        settings["mail"] = json!({ "site": SITE, "from": "site@example.test" });
+        settings["accountMail"] = json!({ "site": SITE, "from": "site@example.test" });
         // Nobody waits a day to try the page for a lost passkey.
         settings["passkeys"] = json!({ "recoveryHours": 0 });
         let _ = MAIL.set(outbox);

@@ -113,19 +113,19 @@ C# sources: `DocsSite*.cs`, `Html.cs`, `MethodGuides.cs`, `ErrorExamples.cs`.
 | `POST /api/convert` | DocsCommand.cs:651 | — | ➖ n/a. No XML dialect |
 | `GET /api/about` | DocsCommand.cs:636 | — | ⛔ gap. Only for server reuse |
 | Try-it boxes on guide examples | Html.cs `Try` | Same, served mode only | ⛔ gap. Deferred to a follow-up (decided 17 December) |
-| MCP `run_code` | Mcp/DocsTools.cs | Existing `kscript mcp` | ⛔ gap. Deferred to a follow-up (decided 17 December) |
+| MCP `run_code` | Mcp/DocsTools.cs | `kscript mcp`, a process of its own without grants | ✅ done, with less than the old one ([below](#mcp)) |
 
 ## MCP
 
-C# `kscript mcp` tools `search_docs`, `read_doc`, `lookup`, `list_make_commands`, `check_code`, `format_code`, `convert_code` and `run_code`. The Rust `kscript mcp` exposes one read-only resource, `kscript://language/calls` ([llm.md](llm.md)), from the `kscript/mcp` library.
+C# `kscript mcp` tools `search_docs`, `read_doc`, `lookup`, `list_make_commands`, `check_code`, `format_code`, `convert_code` and `run_code`. The Rust [`kscript mcp`](mcp.md) has the same tools, except that there is no XML to convert.
 
 | C# tool | Rust | Status |
 | --- | --- | --- |
-| `search_docs`, `read_doc`, `lookup` | Add docs tools to the existing `kscript mcp`, reusing `describe` and the chapters | ⛔ gap. Deferred to a follow-up (decided 17 December) |
-| `check_code`, `format_code` | `kscript check` and `kscript fmt` exist; not yet MCP tools | ⛔ gap. Deferred to a follow-up (decided 17 December) |
-| `list_make_commands` | From the CLI's `make` help | ⛔ gap. Deferred to a follow-up (decided 17 December) |
+| `search_docs`, `read_doc`, `lookup` | Over the chapters and `describe` of every installed library | ✅ done |
+| `check_code`, `format_code` | A worker process with the project's settings | ✅ done |
+| `list_make_commands` | The templates of `kscript make` | ✅ done |
 | `convert_code` | — | ➖ n/a |
-| `run_code` | Same sandbox as `/api/run` | ⛔ gap. Deferred to a follow-up (decided 17 December) |
+| `run_code` | A process without grants, with 5 seconds and 64 MB. | ✅ a script without grants. ⛔ gap: answers for prompts, a folder to write in and a database in memory, which the old sandbox had |
 
 ## Self-updating docs
 
@@ -154,7 +154,7 @@ Embedding the chapters replaces the catalogue `assets` field and `tools/docs_gui
 | Error table | A `"KS_*"` literal in `src/` has no row, or a row has no literal |
 | Environment table | Same, for `KSCRIPT_*` |
 | Prose names | A published chapter names a `KS_*` code, `kscript <command>` or `--flag` that the reference data does not contain. Planned or feature-gated names are listed in the test |
-| Code blocks | A ` ```kscript ` block fails `kscript check`. ` ```kscript error ` must fail; ` ```kscript fragment ` is not checked, and the fragment count may only fall (43 today) |
+| Code blocks | A ` ```kscript ` block fails `kscript check`. ` ```kscript error ` must fail; ` ```kscript next ` waits for a newer library; ` ```kscript fragment ` is not checked, and the fragment count may only fall (43 today) |
 | Library pages | An exported page signature differs from `describe` (`library_pages_match_describe`, mandatory once the catalogue includes `kscript/docs`) |
 | Links | The site builder finds a broken relative link or fragment |
 

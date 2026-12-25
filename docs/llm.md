@@ -6,7 +6,7 @@
 
 ## Generate a project guide
 
-The developer CLI on main can write offline guidance for a project. The published 0.1.5 preview predates this command. Start in a project containing a checked application entry.
+The developer CLI on main can write offline guidance for a project. Start in a project containing a checked application entry.
 
 ```sh
 kscript agents --print
@@ -24,7 +24,7 @@ Keep the project tree stable during a refresh. Files are staged together and ren
 
 All builds support `kscript context` and `kscript describe`. The command list reports what the CLI understands. `environment` and `toolLibraries` identify the selected scope and build support. The [separate MCP library](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-mcp/src/index.kscript) receives the same catalogue directly from the compiler. No developer machine needs a running language server to inspect it.
 
-Install the [development toolchain](packages.md#install-and-select-tools) and run `kscript mcp --env local` inside a starter project. A client can set `KSCRIPT_ENV=dev` and invoke `kscript mcp`. The project or user declaration must include `kscript/mcp` at version `0.1.0` and its labels must survive selection. The server exposes the single read-only resource `kscript://language/calls` on stdio with a 64 KiB line limit. Production and CI reject this command. [Transcript tests](../tests/mcp.rs) compare the resource to `describe`.
+Install the [development toolchain](packages.md#install-and-select-tools) and run `kscript mcp --env local` inside a starter project. A client can set `KSCRIPT_ENV=dev` and invoke `kscript mcp`. The project or user declaration must include `kscript/mcp` at version `0.1.0` and its labels must survive selection. The [MCP chapter](mcp.md) lists its tools, resources and limits. Production and CI reject this command. The [tests](../tests/mcp/server.rs) cover the tools, the refusals and the sandbox.
 
 `kscript complete FILE OFFSET` accepts a UTF-8 byte offset. [Completion tests](../tests/completion.rs) exercise unfinished blocks, parameters, local shadowing, missing receivers, comments, strings and replacement of the full identifier under the caret.
 
@@ -54,7 +54,7 @@ Generated pages come from the code, so they cannot drift. Hand-written chapters 
 | Guide chapters | `docs/*.md` and `README.md`, embedded in the CLI |
 | Code colours | the editor's TextMate grammar, tokenized by the CLI when pages render |
 
-[Drift tests](../tests/docs_drift.rs) fail when a chapter names a `KS_` code, a command or a flag that no longer exists, when a table above differs from the source, or when a ` ```kscript ` example stops passing `kscript check`. Mark an example `kscript error` if it must fail. Mark one `kscript fragment` only when it illustrates a design; the number of fragments may only fall.
+[Drift tests](../tests/docs_drift.rs) fail when a chapter names a `KS_` code, a command or a flag that no longer exists, when a table above differs from the source, or when a ` ```kscript ` example stops passing `kscript check`. Mark an example `kscript error` if it must fail. Mark one `kscript next` if it needs a library that the pinned catalogue does not hold yet. It is checked from the first catalogue that does. Mark one `kscript fragment` only when it illustrates a design; the number of fragments may only fall.
 
 `kscript describe kscript/NAME` compiles one catalogue library and lists its exported functions, [add-ons](language.md#add-ons), types and constants with doc comments, fenced examples, a reserved `deprecated` field and the grants (`read`, `write`, `connect`, `exec`, `service`, `listen`) its code can reach. Constant values and default expressions are omitted. The [kscript/docs library](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-docs) renders the pages. The CLI fixes routes, content types and a strict content security policy, accepts only its own `Host` header and bounds requests and output. [Tests](../tests/docs.rs) check each library page against `describe`.
 
@@ -66,29 +66,38 @@ Configure a standard LSP client to launch the developer CLI with the following p
 {"command":"kscript","args":["lsp","--env","dev"],"transport":"stdio"}
 ```
 
-The [kscript/lsp library](https://github.com/orimovo/kscript-libraries/blob/0b9f58df8d1eb70ec3005cc2b3061844e07855a9/libraries/kscript-lsp/src/index.kscript) declares the capabilities and builds protocol replies. The optional [host](../src/lsp.rs) handles bounded transport, UTF-16 positions, document snapshots and compiler queries. The production build leaves the server out. Older catalogues retain diagnostics and completion.
+The [kscript/lsp library](https://github.com/orimovo/kscript-libraries/blob/0b9f58df8d1eb70ec3005cc2b3061844e07855a9/libraries/kscript-lsp/src/index.kscript) declares the capabilities and builds protocol replies. The optional [host](../src/lsp.rs) handles bounded transport, UTF-16 positions, document snapshots and compiler queries. The production build leaves the server out.
 
-With 0.2.0, editors can request hover, signatures, detailed completions, definitions, type definitions, references, highlights, local rename, outline, folding, hints, semantic tokens, quick fixes, formatting, links, code lenses and offline docs. See [transcript tests](../tests/lsp.rs). Formatting respects the formatter selection. By default the server only analyses open buffers. Open sibling files can supply exported definitions and same-directory file renames can update relative imports in open buffers.
+Editors can request hover, signatures, detailed completions, definitions, type definitions, references, highlights, local rename, outline, folding, hints, semantic tokens, quick fixes, formatting, links, code lenses and offline docs. See [transcript tests](../tests/lsp.rs). Formatting respects the formatter selection. By default the server only analyses open buffers. Open sibling files can supply exported definitions and same-directory file renames can update relative imports in open buffers.
 
-In VS Code, the 0.4.1 preview extension and matching preview CLI support **KScript: Select Project for Navigation**. Pick one local folder in a trusted workspace. The choice lasts for this session. Choose **Open files only** to drop the index. Other LSP clients can grant a trusted application directory when starting the process.
+The VS Code extension starts the server with the folders of a trusted window ([settings](editor.md#what-the-editor-may-read)). Other LSP clients name up to 8 trusted folders. Nothing else grants one, and `workspaceFolders` in a message is ignored.
 
 ```sh
-kscript lsp --workspace ./shop --env dev
+kscript lsp --workspace ./shop --workspace ./admin --env dev
 ```
 
-The [workspace index](../src/lsp/workspace.rs) takes one read-only snapshot. It considers the first 64 non-hidden top-level `.kscript` files in filename order, then the test files in its folders and the programs that `kscript.dev.lock` lists. A folder with its own `kscript.json` is another project and is left out. A project above the chosen folder is not read. Each entry must pass development package selection, any existing development lock and compilation. Only resolved imports and declared contract parts join the index. Keep paths stationary. Linked paths are rejected and client-provided workspace folders cannot grant access. The directory can contain up to 4,096 entries. The index admits at most 512 files and has a 4 MiB source budget across graphs. Over-budget graphs are skipped.
+| The server | Rule |
+| --- | --- |
+| Mistakes | [The list of `kscript check`](formatting.md#find-mistakes) with the unsaved text in place of the file. Published for each open file and each file it reaches, and withdrawn when no open file reaches it |
+| Which program | The file by itself. When that has mistakes, a program that uses it, because a library file or a route name is only right there |
+| An import it may not read | `KS_IMPORT` with severity 3 on the import. What comes from it is unknown and reports nothing |
+| Changes on disk | It registers `workspace/didChangeWatchedFiles` and takes `didCreateFiles`, `didRenameFiles` and `didDeleteFiles`. It reads only the named paths again, or the whole project above 256 paths |
+| A client that cannot watch | It compares size and time of the files on `didOpen` and `didSave` |
+| Its own watcher | None. A path outside the folders, through a link or over 1 MiB is ignored |
 
-Workspace symbol search, hover, definitions and direct references use these snapshots. Type definitions point to the original contract file. Entry diagnostics and completions use the checked graph while the same imports remain in place. An open document with the same file URI takes precedence until closed. Restart the server after changing dependencies or files on disk. Run `kscript check FILE --env dev` for a fresh project check.
+The [workspace index](../src/lsp/workspace.rs) serves navigation and renames. It holds up to 8 projects, and the one used least goes first. A file belongs to the nearest `kscript.json` at or below its folder. For each project the index considers the first 64 non-hidden top-level `.kscript` files in filename order, then the test files in its folders and the programs that `kscript.dev.lock` lists. A folder with its own `kscript.json` is another project and is left out. A project above the chosen folder is not read. Each entry must pass development package selection, any existing development lock and compilation. Only resolved imports and declared contract parts join the index. Keep paths stationary. Linked paths are rejected and client-provided workspace folders cannot grant access. The directory can contain up to 4,096 entries. The index admits at most 512 files and has a 4 MiB source budget across graphs. Over-budget graphs are skipped.
 
-Use **F12** for definitions, **Shift+F12** for references and **F2** for a checked rename. The [navigation implementation](../src/lsp/navigation.rs) follows resolved imports and checks the proposed changes together. A stale closed file, changed import or incomplete edit can prevent a rename. Refresh the snapshot before retrying. A rename is limited to 1,024 occurrences in indexed sources. It cannot find consumers outside the selected project.
+Workspace symbol search, hover, definitions and direct references use these snapshots. Type definitions point to the original contract file. Entry diagnostics and completions use the checked graph while the same imports remain in place. An open document with the same file URI takes precedence until closed.
 
-For [library-defined blocks](language.md#library-defined-contracts), save the imports and select the trusted project so the language server can read the exported signatures. Try [the model](../examples/blocks/main.kscript) with the development CLI and IDE 0.5.0. Complete `readOnly` in the header or `primaryKey` after `fn`. A method suggestion inserts typed parameters and a body with the caret inside it. In a separate policy file, complete `allowed` after `export policy SignedIn { fn `. In a caller, jump from `guards.SignedIn()` to its declaration or from `rule->allowed(request)` to the contract signature. In a route group, type `->` after a handler reference to see modifiers. Use F12 on the modifier to find its library hook and on the handler to find the application function. Protocol hook renames are restricted because callers can use different spellings.
+Use **F12** for definitions, **Shift+F12** for references and **F2** for a checked rename. The [navigation implementation](../src/lsp/navigation.rs) follows resolved imports and checks the proposed changes together. A stale closed file, changed import or incomplete edit can prevent a rename. A rename is limited to 1,024 occurrences in indexed sources. It cannot find consumers outside the selected project.
 
-Full parity with the C# server remains open. Field names, enum members, exported parameter labels and extension dispatch have no project rename. There is no background watcher or execution of documentation examples. Diagnostics report the first error. Semantic highlighting returns at most 2,000 tokens. Legacy XML scripts are outside the language design.
+For [library-defined blocks](language.md#library-defined-contracts), the language server reads the exported signatures from the granted folder. Try [the model](../examples/blocks/main.kscript) with the development CLI and IDE 0.5.0. Complete `readOnly` in the header or `primaryKey` after `fn`. A method suggestion inserts typed parameters and a body with the caret inside it. In a separate policy file, complete `allowed` after `export policy SignedIn { fn `. In a caller, jump from `guards.SignedIn()` to its declaration or from `rule->allowed(request)` to the contract signature. In a route group, type `->` after a handler reference to see modifiers. Use F12 on the modifier to find its library hook and on the handler to find the application function. Protocol hook renames are restricted because callers can use different spellings.
+
+Full parity with the C# server remains open. Field names, enum members, exported parameter labels and extension dispatch have no project rename. Documentation examples are not run. Semantic highlighting returns at most 2,000 tokens. Legacy XML scripts are outside the language design.
 
 ### Inspect a paused VM
 
-Start `kscript debug --env dev` over stdio and launch an absolute `.kscript` path from a trusted client. The [debug adapter tests](../tests/debug.rs) cover stepping through imported functions, one-based UTF-16 stack positions and expandable list and map values. Request up to 128 variables per page. Up to 4,096 collection handles are valid per stop and expire on resume. Breakpoints can target only files in the loaded program. Debugging rejects host operations and expression evaluation.
+Start `kscript debug --env dev` over stdio and launch an absolute `.kscript` path from a trusted client. The [debug adapter tests](../tests/debug.rs) cover stepping through imported functions, one-based UTF-16 stack positions and expandable list and map values. Request up to 128 variables per page. Up to 4,096 collection handles are valid per stop and expire on resume. Breakpoints can target only files in the loaded program. `evaluate` answers [expressions that only read](debugging.md#ask-while-paused). Rights come from the [command line](debugging.md#use-another-editor) and never from a request.
 
 ## First five minutes
 
@@ -140,6 +149,22 @@ Run deterministic transcript, schema, stale-index, redaction and example tests o
 
 ### Reuse the MCP implementation
 
-The [KScript package](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-mcp/kscript.json) exports `reply(request, parseError, catalog, version)`. The development host compiles the installed protocol handler once per session. It supplies bounded JSON data and a catalogue string. A null return suppresses output. The [host tests](../src/embedded.rs) exercise a second, unrelated library. The default build excludes both the handler and the protocol.
+The [KScript package](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-mcp/kscript.json) exports `reply(message, parseError, context, answers)`. It holds the protocol, the schemas of the tools, ranking and paging, and reaches nothing itself. The development host compiles it once per session.
+
+| It returns | The host |
+| --- | --- |
+| `{reply}` | sends it |
+| `{asks: [{op, …}]}` | does what is asked and calls again with `answers`, a list of `{ask, value}` or `{ask, error}` |
+| `null` | sends nothing |
+
+The [host](../src/assistant.rs) knows these asks and no other. Text of a package can therefore never become a call.
+
+| Ask | Answer |
+| --- | --- |
+| `find {words}`, `names {name}` | Entries of the docs index with their hits |
+| `read {page, from, limit}` | Lines of one guide page of the index |
+| `describe {library}` | The compiler's description of an installed library |
+| `check`, `format {code or file}` | Diagnostics or text, from a worker process |
+| `run {code}` | The result of the sandbox |
 
 For a script that tests the protocol, copy the package beneath your project and declare `"devDependencies":{"kscript/mcp":{"path":"libraries/kscript-mcp"}}`. Run the script with `--env dev`. This source dependency cannot enable the CLI service or replace the bundled code. The [transcript tests](../tests/mcp.rs) cover both installation modes.

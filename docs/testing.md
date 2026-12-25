@@ -97,6 +97,40 @@ fn testHelpers() {
 
 A failed helper throws `TestFailure`. The report shows your line that called it and the reason. The helpers do not pass the two values yet, so use `assert(a == b)` when you want to see them. See the [library reference](https://kscript.orimovo.co.uk/docs/lib/test/).
 
+## Ask your site for a page
+
+`kscript lib add kscript/test-app` lets a test open pages, follow links and stay the same visitor. Nothing listens.
+
+```kscript next
+import "kscript/test-app" as app
+
+fn testOrder() {
+    let home = app.get("/")
+    assert(home.status == 200)
+    let books = home->follow("Books")
+    assert(books.path == "/books")
+    assert(books->text()->contains("Dune"))
+
+    let added = app.post("/cart/7")
+    assert(added->visit("/cart")->text()->contains("Dune"))
+}
+
+fn testGuest() {
+    let guest = app.get("/account/orders", accept: "text/html")
+    assert(guest.status == 303 and guest.location == "/sign-in?next=%2Faccount%2Forders")
+    assert(guest->follow().status == 200)
+}
+```
+
+| | |
+| --- | --- |
+| `reply->text()` | What a person reads, without tags |
+| `reply->follow("Books")`, `reply->follow()` | Click the link with this text, or go where a redirect leads |
+| `reply->visit(path)`, `reply->post(path)` | Ask as the same visitor, with the cookies until here. `app.get` is always somebody new |
+| A link that is not there | The report lists the links of the page |
+
+A site that needs `kscript-services` gets it with [`--service FILE --temp-data`](#use-files-variables-or-a-service). All calls: [kscript/test-app](https://kscript.orimovo.co.uk/docs/lib/test-app/).
+
 ## Test failures
 
 Catch the failure and check what you got.
@@ -181,6 +215,7 @@ kscript test --service /absolute/kscript-services --temp-data
 | `--read-env NAME` | One variable. Repeat it for more |
 | `--service FILE` | The [service program](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md), with the configuration beside it. What a test stores stays there |
 | `--temp-data` | Fresh data for each test file instead, with `--service` |
+| `--app-data` | The [folders of the program](storage.md#folders-of-your-own-program), empty for each test file and deleted afterwards. Never your own |
 | `--service local` | The [service of the installed release](queues.md#the-local-queue), with fresh data for each test file |
 | `--jobs now` | Runs a [job where it is dispatched](queues.md#run-a-job-without-a-queue), without a service. A `job.fake()` in a test still only records |
 

@@ -77,9 +77,8 @@ pub fn catalog() -> Value {
         .iter()
         .filter(|name| crate::compiler::text_native(name))
         .map(|&name| {
-            let fields = crate::values::FIELDS
-                .iter()
-                .filter_map(|&(ty, field, _)| (ty == name).then_some(field))
+            let fields = crate::values::fields()
+                .filter_map(|(ty, field, _)| (ty == name).then_some(field))
                 .collect::<Vec<_>>();
             let mut data = json!({"name":name,"fields":fields});
             if name == "email" {
@@ -92,7 +91,7 @@ pub fn catalog() -> Value {
         })
         .collect::<Vec<_>>();
     json!({"schemaVersion":1,"dialect":"kscript","calls":calls,
-        "types":crate::values::TYPES,"properties":crate::values::FIELDS,
+        "types":crate::values::TYPES,"properties":crate::values::fields().collect::<Vec<_>>(),
         "methods":crate::domain::methods().collect::<Vec<_>>(),
         "methodWords":crate::domain::methods()
             .filter_map(|(kind, name, _, _)| {

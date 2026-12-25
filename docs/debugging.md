@@ -27,7 +27,49 @@ echo order
 echo "order {order.id} has {order.lines.length} lines"
 ```
 
-Hidden values print as `<hidden>`, so secrets do not reach your terminal.
+Hidden values print as `<hidden>`, so secrets do not reach your terminal. To try a line without a file, use [the shell](shell.md).
+
+## Step through in the terminal
+
+```sh
+kscript debug main.kscript
+```
+
+```text
+main.kscript:1  <main>  let total = price(3)
+> break 9 if n > 2
+It stops at main.kscript:9.
+> continue
+main.kscript:9  price  return n * 500
+> print n * 500
+1500
+```
+
+It runs the file and stands at the first statement. To run until a line instead, name it:
+
+```sh
+kscript debug main.kscript --break 9 --break lib/tax.kscript:3
+```
+
+The script's own words and the rights follow the file, as in `kscript run main.kscript notes.txt --read data`.
+
+| Type | Short | It does |
+| --- | --- | --- |
+| `break 12`, `break lib/a.kscript:3`, `break 12 if n > 5` | `b` | Stops there |
+| `break` | | Lists where it stops |
+| `clear 12`, `clear all` | | Does not stop there any more |
+| `continue` | `c` | Goes on to the next stop, or to the end |
+| `step` | `s` | The next statement, also into a function |
+| `next` | `n` | The next statement of this function |
+| `out` | `o` | Goes on until this function returns |
+| `print order.total` | `p` | Shows a value, or [what comes of an expression](#ask-while-paused) |
+| `names` | | Shows every name here and its value |
+| `where` | `w` | Shows the calls that led here |
+| `list` | `l` | Shows the lines around this one |
+| `pause` | | Stops a running program |
+| `help`, `quit` | `h`, `q` | |
+
+Enter alone repeats `step`, `next` or `continue`. It stops by itself where an error is thrown that nothing catches. The exit code is that of the program, and 0 after `quit`. With words from a pipe, each waits for the next stop.
 
 ## Step through in VS Code
 
@@ -35,7 +77,14 @@ Hidden values print as `<hidden>`, so secrets do not reach your terminal.
 2. Open the script and click in the margin to set a breakpoint.
 3. Press **F5**, or run **KScript: Debug Script**.
 
-You can step over, into and out of calls, including into imported files. The panels show the call stack and local variables. Lists and maps expand.
+You can step over, into and out of calls, also into imported files. **Pause** stops a running script at its next statement.
+
+| Panel | Shows |
+| --- | --- |
+| Call stack | The calls that led here, the nearest first |
+| Locals | The names of this function, or of the loop you are in |
+| Globals | The names and constants of the file the function is in |
+| Watch, console and hover | What you ask |
 
 The launch configuration it generates is this.
 
@@ -43,28 +92,114 @@ The launch configuration it generates is this.
 {"type": "kscript", "request": "launch", "name": "Debug KScript File", "program": "${file}"}
 ```
 
-## Use another debugger client
+## Debug a program that reads files, connects or serves pages
 
-`kscript debug --env dev` speaks the Debug Adapter Protocol over standard input and output. Send `initialize`, then `launch`.
+It needs rights, with the words of `kscript run`. List them:
 
-| Launch argument | Meaning |
+```json
+{
+  "type": "kscript", "request": "launch", "name": "Shop",
+  "program": "${workspaceFolder}/main.kscript",
+  "grants": ["--read", "data", "--connect", "127.0.0.1:5432", "--listen", "127.0.0.1:8000"]
+}
+```
+
+⚠️ This file belongs to the project, so it only asks. The editor shows every right with its full path, and nothing starts before you agree.
+
+| Answer | Holds for |
+| --- | --- |
+| **Allow Once** | This start |
+| **Always for This Folder** | The same program with exactly these rights. Not offered for `--exec`, `--service` and `--edit` |
+| **Cancel** | Nothing starts |
+
+Without a right the program starts, and pauses where it first needs one. The message names the flag to add.
+
+| While a web page is paused | |
+| --- | --- |
+| The browser | Waits. No request times out because you paused |
+| Other requests | Wait for this one: one request runs at a time |
+| `--deadline` | Paused time does not count |
+
+## Choose when to stop
+
+Right-click a breakpoint and choose **Edit Breakpoint**.
+
+| You want | Write |
+| --- | --- |
+| Stop when something is true | Condition `order.total > 100` |
+| Stop from the fifth time | Hit count `5` or `>= 5` |
+| Stop the fifth time only | Hit count `== 5` |
+| Stop after the fifth time | Hit count `> 5` |
+| Stop every fifth time | Hit count `% 5` |
+| Print and go on | Log message `order {order.id} has {order.lines.length} lines` |
+| Stop where an error is thrown | **Breakpoints** panel: **Uncaught errors** (on) or **Every thrown error** |
+
+With a condition, only the times when it is true are counted. A breakpoint that cannot work stays grey and says why. On an empty line it moves to the next statement.
+
+## Ask while paused
+
+```text
+order.lines->filter(fn(line) => line.price > GBP5)->length
+name ?? "nobody"
+"{order.id}: {order.lines.length}"
+```
+
+A question reads and never acts, so asking twice gives the same answer.
+
+| Works | Refused |
+| --- | --- |
+| Names, fields, indexes and operators | Assignments, `->push` and other changes (`KS_DEBUG_EFFECT`) |
+| Built-in methods that leave their value alone | Files, network, time and other host calls (`KS_DEBUG_EFFECT`) |
+| A function that only reads, such as `tax(price)` | A function that prints, asks the host, keeps values between calls or runs in parallel (`KS_DEBUG_EFFECT`) |
+| Lambdas inside such a call | Comparing, measuring or revealing a hidden value (`KS_DEBUG_HIDDEN`) |
+
+The compiler looks at everything a function can reach, and refuses it before it runs. The message says why:
+
+```text
+> print save(order)
+KS_DEBUG_EFFECT  save calls log, which prints. Only functions that just read are called while paused.
+```
+
+| Also refused | What to do |
+| --- | --- |
+| A function inside another one, and a function value of the program such as a parameter `f` | Step into it, or look at its arguments |
+| A variable of the script together with one of the function you are in | Ask for each by itself |
+
+Hidden values print as `<hidden>` in every panel and log message, and bytes as `bytes (3)`. A question has up to 1,024 bytes, 100,000 steps, one second and 32 MB of its own.
+
+## Launch fields
+
+| Field | Meaning |
 | --- | --- |
 | `program` | Absolute path to a `.kscript` file (required) |
-| `stopOnEntry` | Pause at the first statement |
 | `args` | A list of text: the words for the script's [`main`](language.md#script-arguments). Options of KScript are refused here |
+| `stopOnEntry` | Pause at the first statement |
 | `locked` | Fail if the lock differs, as `--locked` does |
+| `cwd` | A folder of the project. Without it, the folder of the nearest `kscript.json` |
+| `env` | Up to 64 values, such as `{"SHOP_KEY": "test"}`. The script sees a name only with `--read-env SHOP_KEY`. Programs it starts never see them |
+| `environment` | `dev` or `local` |
+| `grants` | The rights to ask for. Only the VS Code extension reads it |
+
+## Use another editor
+
+```sh
+kscript debug --env dev --read data --connect 127.0.0.1:5432
+```
+
+It speaks the Debug Adapter Protocol over standard input and output. Send `initialize`, then `launch`. Rights stand on this command line only: a `launch` that asks for one is refused with the command to use. `cwd` and `environment` have to match how the command was started.
 
 ## What the debugger cannot do
 
 | Limit | What to do |
 | --- | --- |
-| Programs that read files, connect or run processes are refused (`KS_DEBUG_HOST`) | Move the logic into its own file and debug that with sample data. [Settings](settings.md) work: they come from the files of the project, never from your shell |
-| No expression evaluation or watch expressions | Add a local variable and inspect it |
-| No conditional or exception breakpoints | Set a plain breakpoint inside an `if` |
-| Production and CI are refused (`KS_DEBUG_ENVIRONMENT`) | Use `--env dev` or `--env local` |
+| Rights for the public network, more than one worker, or asking a person in a terminal | Use `kscript serve` or `kscript run` |
+| Change a value while paused | Edit the script and start again |
+| Pause inside one host call, such as a long download | It pauses at the next statement |
+| Stop inside the function of a button or another part of a [window](desktop.md) | Call the function from the script itself while you look at it |
+| Fetch the window program | Start it with `--service desktop=/absolute/path/to/kscript-desktop` |
+| Production and CI are refused (`KS_DEBUG_ENVIRONMENT`) | Use `--env dev`, which is what it takes by itself, or `--env local` |
 | No debugger in a CLI built without it (`KS_DEBUG_UNAVAILABLE`) | Install the developer profile |
-
-A launch never grants file or network access. A stop offers up to 128 variables per page.
+| Log messages end after 1 MiB in a session | Add a condition to the breakpoint |
 
 ## Narrow a problem down
 

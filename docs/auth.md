@@ -202,12 +202,11 @@ Left out: a page to change the address, a page that asks for a sign-in link, nam
 On `GET`, call `auth.browser(request)`. It gives the identity, the token and any cookie to send. On `POST`, the `auth.browser...` helpers check the site, cookie and token.
 
 1. Show `view.csrf` in a hidden field of the form, and send `view.setCookie` with `->withSession(..)`.
-2. Send the page with `->withHeader("Referrer-Policy", auth.referrerPolicy)`.
-3. On `POST` call `auth.browserLogin(request, input.csrf, input.address, input.password)`. It gives the new cookie, or `null`.
+2. On `POST` call `auth.browserLogin(request, input.csrf, input.address, input.password)`. It gives the new cookie, or `null`.
 
 The [account example](https://github.com/orimovo/kscript-libraries/tree/main/examples/accounts) has every page, and its tests run it.
 
-⚠️ Declare `"http": {"referrerPolicy": ["same-origin"]}` in the root `kscript.json`. Without it every browser form is refused.
+⚠️ Never send `Referrer-Policy: no-referrer` with a page that has a form. The browser then hides where the form came from, and every form is refused. `kscript/http` 0.3.0-rc.7 or later sends `same-origin`.
 
 | Call | Use |
 | --- | --- |

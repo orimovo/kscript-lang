@@ -26,7 +26,7 @@ Build this test in stages. The existing `examples/issues/` demonstrates team iso
 
 ## Where the checks run
 
-1. **Language PRs.** Extend `tests/issues.rs`, `tests/records.rs`, `tests/declared_fields.rs`, `tests/view_decl.rs` and `tests/component_dispatch.rs`. Use compiler fixtures for generic hooks. Keep actual web packages in their own repository. Verify negative codes, source spans and the [repair example](plan-agent-tooling.md).
+1. **Language PRs.** Extend `tests/issues.rs`, `tests/records.rs`, `tests/declared_fields.rs`, `tests/view_html.rs` and `tests/component_dispatch.rs`. Use compiler fixtures for generic hooks. Keep actual web packages in their own repository. Verify negative codes, source spans and the [repair example](plan-agent-tooling.md).
 2. **Library PRs.** Extend `tests/webstack.py` and `tests/orm_sql.py` with the disposable fixture. Add a proposed `tests/issues_web.py` that owns setup, separate sessions, teardown and golden assertions. Run browser cases both with and without scripts. Use local transports and isolated data only.
 3. **Compatibility CI.** Run the matrix in the [release plan](plan-release.md). Persist the CLI version, catalogue tag and digest, lock digests, OS, architecture, runtime mode, feature flags and failing case ID. Redact session material. Missing services must be reported as untested. Require the full fixture on a supported host before promotion.
 4. **Before making the syntax the default.** Confirm typed component output can be passed to the web adapter, that sealed HTML survives a layout call and that existing projects can still run against their old lock. A failed library prerequisite keeps that path experimental. The form-only example must remain usable independently.

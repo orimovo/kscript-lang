@@ -700,6 +700,16 @@ fn a_wrong_manifest_says_where_and_what_was_meant() {
         "value",
         None,
     );
+    // Only the key that is unknown is called so.
+    wrong(
+        &package(
+            "\"path\": \"math\", \"write\": true, \"edit\": true, \"handlers\": true, \"hots\": []",
+        ),
+        "/dependencies/acme~1math/hots",
+        "unknown",
+        Some("host"),
+    );
+    wrong(&at("  \"app\": \"Notes\""), "/app", "type", None);
     wrong(&at("  \"kind\": \"thing\""), "/kind", "value", None);
     wrong("{\"schemaVersion\": 2}", "/schemaVersion", "value", None);
     // With several wrong values it is the first.
@@ -795,14 +805,26 @@ fn a_run_environment_gives_its_values_to_the_program() {
 
 #[cfg(feature = "ide")]
 #[test]
-fn a_running_site_takes_a_changed_setting_and_refuses_a_wrong_one() {
-    use std::io::{Read, Write};
+fn a_site_of_an_environment_takes_a_changed_setting() {
     crate::support::needs_released_catalogue!();
+    takes_a_changed_setting(true);
+}
+
+#[cfg(feature = "ide")]
+#[test]
+fn a_served_site_takes_a_changed_setting() {
+    takes_a_changed_setting(false);
+}
+
+/// One that is wrong never replaces the program that runs.
+#[cfg(feature = "ide")]
+fn takes_a_changed_setting(managed: bool) {
+    use std::io::{Read, Write};
     let main = r#"import "acme/web" { next, reply }
 settings App { port: int = 1 }
 let _ = next()
 let sent = reply("HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nport={App.port}.")"#;
-    let project = Project::new("reload", main);
+    let project = Project::new(if managed { "managed" } else { "served" }, main);
     project.write("web/kscript.json", &library("acme/web"));
     let web = r#"export fn next(): string => hostReceive("\r\n\r\n")
 export fn reply(text: string): bool => hostSend(text)"#;
@@ -810,15 +832,21 @@ export fn reply(text: string): bool => hostSend(text)"#;
     project.manifest(json!({"settings":{"port":2},"dependencies":{
         "acme/settings":{"path":"settings","host":["settings"]},
         "acme/web":{"path":"web","host":["listen"]}}}));
-    printed(&project.cli(&["lib", "add", "kscript/run"]));
-    let source = "import \"kscript/run\" as environment\nenvironment local(default) { fn build(setup: Setup) => setup->run(as: site, port: 8080, entry: \"main.kscript\", reload: true) }\n";
-    project.write("environments.kscript", source);
-    printed(&project.cli(&["deploy", "--lock"]));
+    if managed {
+        printed(&project.cli(&["lib", "add", "kscript/run"]));
+        let source = "import \"kscript/run\" as environment\nenvironment local(default) { fn build(setup: Setup) => setup->run(as: site, port: 8080, entry: \"main.kscript\", reload: true) }\n";
+        project.write("environments.kscript", source);
+        printed(&project.cli(&["deploy", "--lock"]));
+    }
     project.lock();
     let manifest = fs::read_to_string(project.0.join("kscript.json")).unwrap();
     let mut command = project.command(env!("CARGO_BIN_EXE_kscript"));
     let mut child = command
-        .args(["run", "--listen", "127.0.0.1:0"])
+        .args(if managed {
+            ["run", "--listen", "127.0.0.1:0"].as_slice()
+        } else {
+            ["serve", "main.kscript", "--listen", "127.0.0.1:0", "--dev"].as_slice()
+        })
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
@@ -849,16 +877,17 @@ export fn reply(text: string): bool => hostSend(text)"#;
         });
         assert!(all.any(|reply| reply.ends_with(&expected)), "{port}");
     };
+    let file = if managed { ".env.local" } else { ".env" };
     becomes("2");
     project.write(
         "kscript.json",
         &manifest.replace("\"port\": 2", "\"port\": 3"),
     );
     becomes("3");
-    project.write(".env.local", "PORT=4\n");
+    project.write(file, "PORT=4\n");
     becomes("4");
     // A wrong value never replaces the program that runs.
-    project.write(".env.local", &format!("PORT={SECRET}\n"));
+    project.write(file, &format!("PORT={SECRET}\n"));
     std::thread::sleep(std::time::Duration::from_millis(200));
     assert!(answers().ends_with("port=4."));
     let wait = std::time::Duration::from_secs(20);

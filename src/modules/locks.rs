@@ -69,7 +69,7 @@ enum List<'a> {
     Tests,
 }
 
-fn file_name(dev: bool) -> &'static str {
+pub(crate) fn file_name(dev: bool) -> &'static str {
     if dev {
         "kscript.dev.lock"
     } else {
@@ -156,8 +156,33 @@ fn version_one(entry: &str, files: Files, settings: &Value, dev: bool) -> Value 
     data
 }
 
-fn canonical(data: &Value) -> String {
-    serde_json::to_string_pretty(data).unwrap() + "\n"
+/// The text of a file of the project. `{:#}` is `to_string_pretty` of serde_json
+/// without a second writer.
+pub(super) fn canonical(data: &Value) -> String {
+    format!("{data:#}\n")
+}
+
+#[test]
+fn a_file_of_the_project_is_written_as_serde_json_does() {
+    let odd = "\u{0}\u{1f}\u{7f}\"\\/\n\t\u{2028}é日😀";
+    let mut deep = json!({});
+    for at in 0..100 {
+        deep = json!({"list": [deep, [], {}, [[]]], "at": at});
+    }
+    for data in [
+        json!(null),
+        json!([]),
+        json!({}),
+        json!(""),
+        json!({"": [true, false, null, -1, u64::MAX, i64::MIN, 0.1, -0.0, 1e300]}),
+        json!({odd: odd, "b": [odd], "a": {}}),
+        json!("x".repeat(100_000)),
+        json!((0..5000).collect::<Vec<_>>()),
+        deep,
+    ] {
+        let plain = serde_json::to_string_pretty(&data).unwrap() + "\n";
+        assert!(canonical(&data) == plain);
+    }
 }
 
 /// The files of one package.
@@ -445,6 +470,7 @@ fn rights(files: &Files) -> Value {
             ("listenDelegated", "listen"),
             ("writeDelegated", "write"),
             ("editDelegated", "edit"),
+            ("handlersDelegated", "handlers"),
         ] {
             if m[key] == true {
                 held[label] = json!(true);
@@ -492,30 +518,6 @@ fn holds(project: &Project, program: &str) -> Result<bool> {
         && super::in_project(&project.root, &path)?)
 }
 
-/// Tells once about a lock beside a program of a project further up. It was
-/// that program's own before the project had one lock.
-fn stray(modules: &[Module]) {
-    static SAID: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
-    let entry = &modules[0];
-    let Some(dir) = entry.path.parent().filter(|dir| *dir != entry.project.root) else {
-        return;
-    };
-    for name in [file_name(false), file_name(true)] {
-        let path = dir.join(name);
-        if path.symlink_metadata().is_err() {
-            continue;
-        }
-        let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
-        if !said.contains(&path) {
-            eprintln!(
-                "{}",
-                json!({"schemaVersion":1,"notice":"KS_LOCK_STRAY","file":path})
-            );
-            said.push(path);
-        }
-    }
-}
-
 /// Checks a program against the project's lock, from the bytes that were
 /// parsed and not a second read of files that may have changed. Gives the lock
 /// of this program alone, or null when the project has none and needs none.
@@ -531,14 +533,11 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
     } else {
         List::Program(&program)
     };
-    if mode == Mode::Refresh {
-        stray(modules);
-    }
     if !lock_exists(&path)? {
         #[cfg(feature = "host")]
-        let rights = modules
-            .iter()
-            .any(|m| m.grants.any() || m.listen_access || m.write_access || m.edit_access);
+        let rights = modules.iter().any(|m| {
+            m.grants.any() || m.listen_access || m.may_write() || m.may_edit() || m.handlers
+        });
         #[cfg(not(feature = "host"))]
         let rights = false;
         if demand == Demand::Always || demand == Demand::Rights && rights {
@@ -650,6 +649,11 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
             e["grant"] = json!(wider);
             return Err(e);
         }
+    }
+    // It is no program of the project, so it has no list and writes none.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if modules[0].path.ends_with(super::shell::FILE) {
+        return Ok(data);
     }
     // Less authority waits for the main program or its own command. A test
     // file never gets a list of its own.
@@ -1066,6 +1070,7 @@ pub fn why(modules: &[Module], package: &str) -> Result<Value> {
         "listenDelegated",
         "writeDelegated",
         "editDelegated",
+        "handlersDelegated",
     ] {
         if manifest[key] == true {
             detail[key] = json!(true);

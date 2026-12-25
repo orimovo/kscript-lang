@@ -3,7 +3,8 @@
 //! use this file, so a script means the same in each. Words are only data:
 //! nothing here makes a grant, a path or code of them.
 use crate::gc::Shared;
-use crate::refinement::{Rule, rule_id};
+use crate::problems::{Listed, lines};
+use crate::refinement::{Rule, owned, rule_id};
 use crate::runtime::{self, Place, shown};
 use crate::values::{MAX_BYTES, Val};
 use std::io::Write;
@@ -29,21 +30,6 @@ pub const AGAIN: u8 = 75;
 #[allow(dead_code)]
 pub const FAILED: u8 = 76;
 
-/// Makes a program one that is run again. Its parameters get the names that a
-/// person types, which in the source could be those of an import.
-#[allow(dead_code)]
-pub fn repeat(rules: &mut [Rule]) {
-    for rule in rules.iter_mut().filter(|rule| rule.base == MAIN) {
-        rule.name = TURNS.to_owned();
-        rule.fields = rule
-            .fields
-            .values()
-            .map(|v| ("log".to_owned(), v.clone()))
-            .collect();
-        rule.text = ["command", "queue", "log"].map(str::to_owned).to_vec();
-    }
-}
-
 /// Runs a program once, or a worker until it has another answer. Every run has
 /// a step budget of its own.
 #[allow(dead_code)]
@@ -53,7 +39,7 @@ pub fn turns<T, E>(rules: &[Rule], run: impl Fn() -> Result<T, E>) -> Result<T, 
         let result = run()?;
         let code = crate::runtime::exit_code();
         if !matches!(code, AGAIN | FAILED)
-            || !rules.iter().any(|r| r.base == MAIN && r.name == TURNS)
+            || !rules.iter().any(|r| r.base == MAIN && *r.name == *TURNS)
         {
             if failed && code == 0 {
                 let _ = crate::runtime::exit(Some(Val::Int(1)));
@@ -66,8 +52,9 @@ pub fn turns<T, E>(rules: &[Rule], run: impl Fn() -> Result<T, E>) -> Result<T, 
 
 /// Options of KScript itself, the first with a value. They mean the same in
 /// every profile and wherever they stand, so no parameter can have their name.
-const TAKES: &str = "read write edit exec read-env service connect listen listen-public workers deadline steps memory env port public socket-idle socket-head socket-per-ip pass-env step-exec docker timeout-ms jobs";
-const PLAIN: &str = "serve gc-stats audit locked json list plan help version";
+const TAKES: &str = "read write edit exec read-env service connect listen listen-public workers deadline steps memory env port public socket-idle socket-head socket-per-ip trust-proxy pass-env step-exec docker timeout-ms jobs";
+const PLAIN: &str =
+    "serve app-data dev no-reload gc-stats audit locked json list plan help version";
 
 const MOST: usize = 10_000;
 const CALLS: usize = 16;
@@ -463,16 +450,18 @@ fn needs<const WANTS: u8>(p: &Param, rules: &[Rule]) -> String {
         "email" => "an email address",
         "filePath" => "a file path",
         "semver" => "a version, such as 1.4.0",
+        "regex" => "a pattern, such as /[a-z]+/",
         other => return format!("a valid {other}"),
     }
     .to_owned();
     let Some(rule) = rule.filter(|rule| WANTS == ANYTHING && !rule.hidden) else {
         return text;
     };
-    let mut listed = rule.variants.clone();
-    let named = !listed.is_empty();
+    let named = !rule.variants.is_empty();
+    let more = if p.hidden { &[][..] } else { &rule.text };
+    let names = rule.variants.iter().chain(more);
+    let mut listed: Vec<String> = names.map(|name| owned(name)).collect();
     if !p.hidden {
-        listed.extend(rule.text.iter().cloned());
         listed.extend(rule.numbers.iter().map(i64::to_string));
     }
     let listed = shown(&listed.join(", "), 1000);
@@ -548,7 +537,7 @@ pub fn help<const WANTS: u8>(rules: &[Rule], command: &str) -> String {
 /// Starts a standalone program: help and wrong words end it here. What is
 /// left are options of KScript.
 #[allow(dead_code)]
-pub fn begin<const WANTS: u8>(rules: &[Rule]) -> Vec<String> {
+pub fn begin<const WANTS: u8>(rules: &[Rule], serves: bool) -> Vec<String> {
     let problem = match typed().and_then(split) {
         Ok((options, words)) => {
             if options.iter().any(|flag| flag == "--help" || flag == "-h") {
@@ -566,33 +555,48 @@ pub fn begin<const WANTS: u8>(rules: &[Rule]) -> Vec<String> {
         }
         Err(problem) => problem,
     };
-    eprintln!("KS_USAGE {problem}\n  = help: Add --help to see what this program takes");
-    std::process::exit(2)
+    crate::runtime::refuse(
+        serves,
+        2,
+        format_args!("KS_USAGE {problem}\n  = help: Add --help to see what this program takes"),
+    )
 }
 
 /// What a standalone program says when it stops.
 #[allow(dead_code)]
-pub fn stopped(code: &str, (function, pc): Place) -> String {
-    format!("{code} (function {function}, instruction {pc})")
+pub fn stopped(code: &str, (function, pc): Place, problems: &Listed) -> String {
+    let mut text = format!("{code} (function {function}, instruction {pc})");
+    for problem in lines(problems) {
+        text = text + "\n  = " + &problem;
+    }
+    text
 }
 
 /// The same for an exception nothing caught: also its message and places.
 #[allow(dead_code)]
-pub fn uncaught(rules: &[Rule], message: &str, places: &[Place]) -> String {
+pub fn uncaught(rules: &[Rule], message: &str, places: &[Place], problems: &Listed) -> String {
     let code = "KS_THROW";
     let table = rules.iter().find(|rule| rule.base == TRACE);
     let written: Vec<_> = places
         .iter()
-        .filter_map(|place| written(&table?.name, *place))
+        .filter_map(|place| {
+            Some(match written(&table?.name, *place)? {
+                (at, "") => at,
+                (at, name) => format!("{at} in {name}"),
+            })
+        })
         .take(CALLS + 1)
         .collect();
     match written.as_slice() {
         [] => {
             let place = places.first().copied().unwrap_or_default();
-            stopped(&format!("{code} {message}"), place)
+            stopped(&format!("{code} {message}"), place, problems)
         }
         [at, calls @ ..] => {
             let mut text = format!("{code} {message}\n  --> {at}");
+            for problem in lines(problems) {
+                text = text + "\n  = " + &problem;
+            }
             for call in calls {
                 text += "\n  = called at: ";
                 text += call;
@@ -602,10 +606,11 @@ pub fn uncaught(rules: &[Rule], message: &str, places: &[Place]) -> String {
     }
 }
 
-/// `file:line in name` of one instruction. The table has the files on its
-/// first line, then for each function its number, its file's place among
-/// them, its name and `instruction line` pairs.
-fn written(table: &str, (function, pc): Place) -> Option<String> {
+/// `file:line` of one instruction and the name of its function. The table has
+/// the files on its first line, then for each function its number, its file's
+/// place among them, its name and `instruction line` pairs. A pair holds until
+/// the next one.
+pub fn written(table: &str, (function, pc): Place) -> Option<(String, &str)> {
     let (files, functions) = table.split_once('\n')?;
     let number = function.to_string();
     let mut parts = functions
@@ -614,16 +619,14 @@ fn written(table: &str, (function, pc): Place) -> Option<String> {
         .find_map(|mut parts| (parts.next()? == number).then_some(parts))?;
     let file = files.split('\t').nth(parts.next()?.parse().ok()?)?;
     let name = parts.next()?;
-    let pc = pc.to_string();
     let mut pairs = parts.next()?.split(' ');
+    let mut found = None;
     while let Some(at) = pairs.next() {
         let line = pairs.next()?;
-        if at == pc {
-            return Some(match name {
-                "" => format!("{file}:{line}"),
-                _ => format!("{file}:{line} in {name}"),
-            });
+        if at.parse::<usize>().ok()? > pc {
+            break;
         }
+        found = Some(line);
     }
-    None
+    Some((format!("{file}:{}", found?), name))
 }

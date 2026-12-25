@@ -114,13 +114,26 @@ Evaluate escape analysis, unboxed scalars, specialised collections and inlining 
 
 Prototype structured tasks using `spawn`, `await`, parallel blocks and bounded channels. Define cancellation propagation, deadlines, child completion, backpressure and error aggregation. A request must not leak work after cancellation. Long-lived activities use explicit jobs.
 
+### How every mistake is found
+
+A correct program compiles once, and stops at its first mistake if it has one. [One module](../src/modules/mistakes.rs) then reads the program again without the statement that holds it and everything that depends on it, until nothing else is wrong. Such a reading [goes on after a mistake](../src/compiler/every.rs), so 50 mistakes take a few readings and not 50. The [list](formatting.md#find-mistakes) is the same in every command, the production command included, and in the editor.
+
+| Question | Answer |
+| --- | --- |
+| What depends on a mistake | The names its statement declares, an import that failed, a parameter of an unknown type, and the result of a function that failed without a written result type. Whatever uses one of these is taken out too |
+| Why read again at all | A mistake can hide others, and what follows from it must not be told. Only a reading without it can tell the two apart |
+| What it costs | [A few readings and 48 KB of the command](performance.md#what-a-list-of-every-mistake-costs), only when there is a mistake. It stops after reading 32 MiB of source or after 500 passes, and counts the rest |
+| Corrections | [One place](../src/fixes.rs) turns a mistake into an edit, for the editor, JSON and [`check --fix`](formatting.md#correct-mistakes). `certain` is set only where the compiler knows what was meant |
+| When it is not sure | It reports nothing. A list can miss a mistake until the others are corrected, and never holds one that is not there |
+| Syntax | The parser goes on at the next line that starts at the depth of the failed statement. After an open bracket or text it stops |
+
 ## Platform contract
 
 | OS | x64 | ARM64 | Special cases |
 | --- | --- | --- | --- |
 | Linux | Existing release target | Existing release target | glibc 2.36, Debian 12's ([built](../tools/debian12.sh) and [tested](../tests/installer/debian12.sh) there). Linux x64 production is static musl |
 | Windows | Existing release target | New target | Paths, Unicode, process semantics, installer and signing |
-| macOS | Existing release target | Existing release target | Intel and Apple Silicon execution, app bundles, signing and notarisation |
+| macOS | Existing release target | Existing release target | Intel and Apple Silicon execution, [app bundles](desktop.md#make-an-app-to-open-with-a-double-click), signing and notarisation |
 
 The [current release matrix](https://github.com/orimovo/kscript/blob/master/.github/workflows/release.yml) describes build targets. Confirm actual hardware, minimum OS versions, SDK licences, linker availability and native smoke coverage for each. Track compiler host and executable target separately. Add ARM32 and RISC-V only when toolchains, test hardware and support ownership exist. Do not promise every CPU.
 
@@ -153,9 +166,9 @@ C++ offers direct access to the [LLVM C++ APIs](https://llvm.org/docs/Programmer
 
 The developer installation defaults to `kscript build app.kscript --out app`. The explicit spelling is `--fast`. The publisher uses [build.rs](../build.rs) and the pinned toolchain to compile executable templates once per platform. On Linux x64, the GNU developer distribution uses glibc for applications with host operations by default and ships a static musl runtime for pure programs. For a static host-enabled application, pass `--target x86_64-unknown-linux-musl`. Both templates are prebuilt. This increases the developer download while keeping the production CLI and per-app executable independent of the alternate template. End users need no Rust installation, source checkout or linker. macOS uses the operating system’s `/usr/bin/codesign` to refresh the local ad hoc signature after the program changes. Distribution signing remains a separate step.
 
-1. The compiler resolves imports, verifies any required locks, checks the program and lowers it to typed operations. The [encoder](../src/image.rs) stores numbers, strings, bindings, refinements and instructions as data.
+1. The compiler resolves imports, verifies any required locks, checks the program and lowers it to typed operations. The [encoder](../src/image.rs) stores numbers, strings, bindings, refinements and instructions as data: all text in one piece, then 32-bit words.
 2. A bounded sequence of primitive literal outputs can use the scalar runtime. General applications use the VM. Only checked host operations select a host-enabled VM. The copy prototype uses a dedicated runtime. The executable still needs explicit runtime grants for file, network and process access.
-3. The [builder](../src/backend.rs) chooses a prelinked executable, fills its read-only data slot and publishes a new file without overwriting existing output. Slots reserve 4 KiB, 256 KiB or 16 MiB, so large programs can increase the apparent size in steps. Unused padding is omitted from the CLI. The application reads only its own slot. No project cache, external bytecode loader or application-side compilation is involved.
+3. The [builder](../src/backend.rs) chooses a prelinked executable, fills its read-only data slot and publishes a new file without overwriting existing output. Slots reserve 4 KiB, 256 KiB or 16 MiB, so large programs can increase the apparent size in steps. [Files of `build.files`](security.md#files-inside-a-built-program) stand behind the program in the same slot, and the runtime does not read them yet. Unused padding is omitted from the CLI. The application reads only its own slot. No project cache, external bytecode loader or application-side compilation is involved. The whole program is read and checked once, before any of it runs. A program that is cut, too long, has text that is not UTF-8 or has an unknown instruction ends with `KS_IMAGE`. The values of its indexes are not checked, because only the compiler writes them. Text stays where it is in the executable, and all workers and helper threads run the one program.
 4. `kscript build app.kscript --session` accepts the JSON lines below. Every request rechecks the source and lock. The reuse flag indicates whether the same runtime template served the previous successful build. Structural changes can reuse it. A change in program size or runtime requirements can switch templates.
 
 The [regressions](../tests/fast_build.rs) build with an empty PATH and check the standalone output, limits and diagnostics. The minimal production CLI omits these templates to stay small. Build on the developer installation and copy the result to the target host.

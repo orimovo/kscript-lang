@@ -84,12 +84,12 @@ fn explicit_add_never_runs_the_editor_or_package_hooks() {
 fn selection_is_explicit_and_does_not_clobber_local_packages() {
     let p = Project::new("selectors");
     support::needs_released_catalogue!();
-    for id in [
-        "kscript/test@latest",
-        "kscript/test@^0.1.0",
-        "kscript/test@0.1.2",
-    ] {
-        assert_eq!(p.invoke(&["lib", "add", id], true)["version"], "0.1.2");
+    // The catalogue decides the version, so a raise changes nothing here.
+    let latest = p.invoke(&["lib", "add", "kscript/test@latest"], true)["version"].clone();
+    let version = latest.as_str().unwrap();
+    for range in ["^", ""] {
+        let id = format!("kscript/test@{range}{version}");
+        assert_eq!(p.invoke(&["lib", "add", &id], true)["version"], latest);
     }
     assert_eq!(
         p.invoke(&["lib", "add", "kscript/test@beta"], false),
@@ -281,10 +281,7 @@ fn developer_tool_declarations_use_the_installed_host_and_respect_labels() {
             .add(support::stand_in::mcp()),
     );
     let lsp = p.invoke(&["lib", "add", "kscript/lsp"], true);
-    assert!(matches!(
-        lsp["version"].as_str(),
-        Some("0.1.0" | "0.2.0" | "0.3.0" | "0.3.1" | "0.3.2")
-    ));
+    assert_eq!(lsp["version"], "0.3.2");
     for id in ["fmt", "debug", "mcp"] {
         let spec = format!("kscript/{id}@^0.1.0");
         assert_eq!(p.invoke(&["lib", "add", &spec], true)["version"], "0.1.0");
@@ -337,7 +334,7 @@ fn documented_deploy_blocks_register_and_plan_without_execution() {
     }
 }
 
-const TARGETS: &str = include_str!("../examples/deploy/legacy.kscript");
+const TARGETS: &str = include_str!("../examples/deploy/selector.kscript");
 
 fn deployment(name: &str) -> Project {
     let p = Project::new(name);
@@ -1099,6 +1096,25 @@ environment test(extends: local) { fn build(setup: Setup) => setup->without([myS
         p.invoke(&["run", "--env", "test", "--env", "dev"], false),
         "KS_USAGE"
     );
+    // The worker knows the same names. This project only has no jobs.
+    for args in [
+        &["worker", "--env", "test"][..],
+        &["build", "worker", "--env", "test", "--out", "w"],
+    ] {
+        assert_eq!(p.invoke(args, false), "KS_WORKER");
+    }
+    // And so does the shell. This one has no line to read.
+    #[cfg(feature = "ide")]
+    for (name, works) in [("test", true), ("nobody", false)] {
+        let output = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .env_remove("KSCRIPT_ENV")
+            .current_dir(&p.0)
+            .args(["shell", "--env", name])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), works, "{name} {output:?}");
+    }
     fs::write(p.0.join(".env.test"), "").unwrap();
     assert_eq!(p.invoke(&[], true)["output"], "child");
     fs::remove_file(p.0.join(".env.test")).unwrap();
@@ -1123,6 +1139,104 @@ environment test(extends: local) { fn build(setup: Setup) => setup->without([myS
     }
     fs::write(&file, source.replace("8080", "8081")).unwrap();
     assert_eq!(p.invoke(&["run", "--env", "test"], false), "KS_LOCK_DRIFT");
+}
+
+/// One rule says what production is, however a person chose it, and each
+/// command that is only for development follows it. `--service local` has its
+/// cases in `local_service.rs`.
+#[cfg(all(feature = "host", feature = "ide"))]
+#[test]
+fn nothing_for_development_runs_in_production() {
+    let p = Project::new("production-ways");
+    support::needs_released_catalogue!();
+    p.invoke(&["lib", "add", "kscript/run"], true);
+    fs::write(p.0.join("main.kscript"), "echo 'main'").unwrap();
+    let source = r#"import "kscript/run" as environment
+environment local(default) { fn build(setup: Setup) => setup->run(as: script) }
+environment production { fn build(setup: Setup) => setup->run(as: script) }
+environment live(extends: production) { fn build(setup: Setup) => setup }
+environment later(extends: live) { fn build(setup: Setup) => setup }"#;
+    fs::write(p.0.join("environments.kscript"), source).unwrap();
+    p.invoke(&["deploy", "--lock"], true);
+    let code = |words: &[&str], variable: Option<&str>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kscript"));
+        command.current_dir(&p.0).env_remove("KSCRIPT_ENV");
+        let output = command
+            .envs(variable.map(|name| ("KSCRIPT_ENV", name)))
+            .args(words)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let data: Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
+        data["diagnostics"][0]["code"].as_str().map(str::to_owned)
+    };
+    let commands = [
+        (&["run", "main.kscript", "--jobs", "now"][..], "KS_JOBS_NOW"),
+        (&["worker", "once"], "KS_TOOL_ENVIRONMENT"),
+        (&["shell"], "KS_TOOL_ENVIRONMENT"),
+    ];
+    let env = p.0.join(".env");
+    for (words, refused) in commands {
+        let refused = Some(refused);
+        for name in ["prod", "production", "live", "later"] {
+            let named = [words, &["--env", name]].concat();
+            assert_eq!(code(&named, None).as_deref(), refused, "{named:?}");
+            let output = code(words, Some(name));
+            assert_eq!(output.as_deref(), refused, "{words:?} {name}");
+            fs::write(&env, format!("KSCRIPT_ENV={name}\n")).unwrap();
+            assert_eq!(
+                code(words, None).as_deref(),
+                refused,
+                "{words:?} .env {name}"
+            );
+            // What a person names goes before the file.
+            let none = [words, &["--env", "none"]].concat();
+            assert_ne!(code(&none, None).as_deref(), refused, "{none:?}");
+            fs::remove_file(&env).unwrap();
+        }
+        assert_ne!(code(words, None).as_deref(), refused, "{words:?}");
+        // The shell of a production host cannot be talked into another one.
+        for name in ["production", "live"] {
+            let other = [words, &["--env", "local"]].concat();
+            let output = code(&other, Some(name));
+            assert_eq!(output.as_deref(), refused, "{other:?} {name}");
+        }
+        // Whoever writes it in capitals means production. A run says that no
+        // launch setup has that name.
+        if words[0] != "run" {
+            fs::write(&env, "KSCRIPT_ENV=Production\n").unwrap();
+            assert_eq!(code(words, None).as_deref(), refused, "{words:?}");
+            fs::remove_file(&env).unwrap();
+        }
+        // A word behind `--` chooses nothing.
+        let word = [words, &["--", "--env", "live"]].concat();
+        assert_ne!(code(&word, None).as_deref(), refused, "{word:?}");
+    }
+    // Nobody named one, and it is production all the same: its file is here,
+    // or it is the default.
+    fs::write(p.0.join(".env.live"), "").unwrap();
+    for (words, refused) in commands {
+        assert_eq!(code(words, None).as_deref(), Some(refused), "{words:?}");
+    }
+    fs::remove_file(p.0.join(".env.live")).unwrap();
+    let marked = source
+        .replace("local(default)", "local")
+        .replace("live(", "live(default, ");
+    fs::write(p.0.join("environments.kscript"), marked).unwrap();
+    p.invoke(&["deploy", "--lock"], true);
+    for (words, refused) in commands {
+        assert_eq!(code(words, None).as_deref(), Some(refused), "{words:?}");
+    }
+    // Only kscript.json says which is the default.
+    let p = Project::new("production-default");
+    let manifest = json!({"schemaVersion":1,"environments":{"live":{"default":true},"local":{}}});
+    fs::write(p.0.join("kscript.json"), manifest.to_string()).unwrap();
+    p.invoke(&["lib", "add", "kscript/run"], true);
+    let unmarked = source.replace("local(default)", "local");
+    fs::write(p.0.join("environments.kscript"), unmarked).unwrap();
+    for words in ["shell", "worker"] {
+        assert_eq!(p.invoke(&[words], false), "KS_TOOL_ENVIRONMENT", "{words}");
+    }
 }
 
 #[cfg(feature = "host")]
@@ -1418,6 +1532,12 @@ fn global_and_project_subcommands_are_scoped_and_qualified() {
         "kscript/fmt"
     );
     install("alice", "greet", true);
+    // The file name holds the package. Only the editor library's does not.
+    let tools = p.0.join("home/tools");
+    let named = tools.join("greet+alice+tool.json");
+    fs::rename(&named, tools.join("greet.json")).unwrap();
+    assert_eq!(p.invoke(&["greet", "user", "one"], false), "KS_LOCK_DRIFT");
+    fs::rename(tools.join("greet.json"), &named).unwrap();
     install("bob", "greet", false);
     let visible = p.invoke(&["context"], true);
     let list = visible["libraryCommands"].as_array().unwrap();

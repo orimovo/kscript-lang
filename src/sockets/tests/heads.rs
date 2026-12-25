@@ -80,6 +80,43 @@ fn one_address_waits_for_its_own_connections_to_end() {
 }
 
 #[test]
+fn a_visitor_behind_a_trusted_proxy_counts_alone() {
+    let mut trust = crate::proxy::Trust::default();
+    trust.add("127.0.0.1").unwrap();
+    let (sockets, address) = serve(2, 1);
+    sockets.trust(trust);
+    let ask = |visitor: &str| {
+        let mut stream = connect(address);
+        let from = format!("X-Forwarded-For: {visitor}");
+        write!(stream, "GET / HTTP/1.1\r\n{from}\r\n\r\n").unwrap();
+        stream
+    };
+    let mut held = vec![];
+    // Two are the most of one visitor, and of one network with IPv6.
+    for visitor in [
+        "203.0.113.9",
+        "2001:db8:1:2::1",
+        "203.0.113.9",
+        "2001:db8:1:2::2",
+    ] {
+        let client = ask(visitor);
+        let got = ready(&sockets, Duration::from_secs(2)).expect(visitor);
+        assert!(got.seen.unwrap().proxied);
+        held.push((client, got));
+    }
+    for visitor in ["203.0.113.9", "2001:db8:1:2::3"] {
+        let mut reply = String::new();
+        ask(visitor).read_to_string(&mut reply).unwrap();
+        assert!(reply.starts_with("HTTP/1.1 503"), "{reply}");
+    }
+    let other = ask("203.0.113.10");
+    let got = ready(&sockets, Duration::from_secs(2)).unwrap();
+    assert_eq!(got.seen.unwrap().network(), "203.0.113.10");
+    drop((other, got, held));
+    assert!(sockets.lock().ips.is_empty());
+}
+
+#[test]
 fn a_full_address_is_answered_after_a_while() {
     let (sockets, address) = serve(1, 1);
     let mut first = connect(address);
@@ -159,41 +196,52 @@ fn unsent(got: Ready, body: &[u8]) -> Unsent {
     }
 }
 
+/// A request that a worker of a host with a clock by hand has.
+fn asks((mut client, host): (TcpStream, TcpStream), sockets: &Sockets) -> (TcpStream, Ready) {
+    client.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+    arrived(&host);
+    sockets.lock().admit(host, HERE);
+    let got = ready(sockets, Duration::ZERO).unwrap();
+    (client, got)
+}
+
 #[test]
 fn a_reply_is_sent_without_a_worker_and_keeps_its_place_until_then() {
-    let (sockets, address) = serve(16, 5);
-    let (mut client, got) = asked(&sockets, address);
+    let sockets = Sockets::default();
+    let (mut client, got) = asks(by_hand(&sockets), &sockets);
     let body = vec![b'x'; 4 << 20];
     assert!(sockets.reply(unsent(got, &body)).is_none());
-    std::thread::sleep(Duration::from_millis(100));
-    assert_eq!(sockets.lock().ips.len(), 1);
-    let mut read = Vec::new();
-    client.read_to_end(&mut read).unwrap();
-    assert!(read == body);
-    std::thread::sleep(Duration::from_millis(100));
+    let read = std::thread::spawn(move || {
+        let mut read = Vec::new();
+        client.read_to_end(&mut read).map(|_| read)
+    });
+    // The system can take all of it at once, so this looks after each pass.
+    while !sockets.lock().replies.is_empty() {
+        assert_eq!(sockets.lock().ips[&HERE], 1);
+        sockets.lock().tick(true);
+    }
     assert!(sockets.lock().ips.is_empty());
-    assert!(sockets.lock().replies.is_empty());
+    assert!(read.join().unwrap().unwrap() == body);
 }
 
 #[test]
 fn a_client_that_reads_nothing_gives_way_when_there_is_no_room() {
-    let (sockets, address) = serve(16, 5);
+    let sockets = Sockets::default();
+    let (mut first, got) = asks(by_hand(&sockets), &sockets);
+    let (_second, other) = asks(pair(), &sockets);
     sockets.lock().limits.share = 6 << 20;
-    let (_first, got) = asked(&sockets, address);
     let body = vec![b'x'; 4 << 20];
-    let started = Instant::now();
+    // No pass sends any of it: the system could take all for a client.
     assert!(sockets.reply(unsent(got, &body)).is_none());
-    let (_second, got) = asked(&sockets, address);
-    let mut back = sockets.reply(unsent(got, &body));
-    assert!(back.is_some());
-    while let Some(unsent) = back {
-        assert!(started.elapsed() < Duration::from_secs(3));
-        std::thread::sleep(Duration::from_millis(20));
-        back = sockets.reply(unsent);
-    }
-    assert!(started.elapsed() > Duration::from_millis(500));
+    let back = sockets.reply(unsent(other, &body));
+    sockets.lock().clock.advance(BEHIND);
+    let back = sockets.reply(back.unwrap());
+    sockets.lock().clock.advance(Duration::from_millis(1));
+    assert!(sockets.reply(back.unwrap()).is_none());
     assert_eq!(sockets.lock().replies.len(), 1);
     assert_eq!(sockets.lock().ips.values().sum::<usize>(), 1);
+    // The first is the one that is cut.
+    assert_eq!(first.read(&mut [0]).unwrap(), 0);
 }
 
 #[test]
@@ -332,6 +380,7 @@ fn waits(head: &str) -> Ready {
         claim: None,
         unread: false,
         body: None,
+        seen: None,
         ip: HERE,
         since: Duration::ZERO,
     }
@@ -404,6 +453,7 @@ fn the_last_place_is_given_once() {
             claim: None,
             unread: false,
             body: None,
+            seen: None,
             ip: HERE,
             since: Duration::ZERO,
         });
@@ -678,20 +728,252 @@ fn slow_storage_holds_up_no_other_client() {
 
 #[test]
 fn a_client_does_not_pay_for_time_the_host_did_not_read() {
-    let (sockets, address) = serve(16, 5);
+    let sockets = Sockets::default();
+    drop(by_hand(&sockets));
     sockets.lock().limits.share = 100_000;
+    let size = 300_000;
     let clients: Vec<_> = (0..12)
-        .map(|_| std::thread::spawn(move || post(address, 300_000, 0)))
+        .map(|_| {
+            let (mut client, host) = pair();
+            let send = std::thread::spawn(move || {
+                write!(client, "POST / HTTP/1.1\r\nContent-Length: {size}\r\n\r\n")?;
+                client.write_all(&vec![b'a'; size]).map(|()| client)
+            });
+            arrived(&host);
+            sockets.lock().admit(host, HERE);
+            send
+        })
         .collect();
-    // Workers are slow, so most wait far longer than a silent client may.
     for _ in 0..clients.len() {
-        let got = ready(&sockets, Duration::from_secs(3)).expect("a whole request");
-        assert_eq!(got.remainder.len(), 300_000);
-        std::thread::sleep(Duration::from_millis(500));
+        // The clock stands still, so it does not matter how fast they send.
+        while sockets.lock().ready.is_empty() {
+            sockets.lock().tick(true);
+        }
+        let got = ready(&sockets, Duration::ZERO).unwrap();
+        assert_eq!(got.remainder.len(), size);
+        // Workers are slow: in all most wait longer than a silent client may.
+        for _ in 0..25 {
+            let mut table = sockets.lock();
+            // Each has sent as much as there was room for.
+            let more = table.heads.iter().filter(|head| head.left() > 0);
+            more.for_each(|head| arrived(&head.stream));
+            table.clock.advance(Duration::from_millis(20));
+            table.tick(true);
+        }
     }
     for client in clients {
-        client.join().unwrap();
+        client.join().unwrap().unwrap();
     }
+}
+
+/// A client that was late for once: it had its turn and lost it, with `left`
+/// bytes to go.
+fn late_once(sockets: &Sockets, left: usize) -> (TcpStream, TcpStream) {
+    let (mut client, host) = by_hand(sockets);
+    let look = host.try_clone().unwrap();
+    sockets.lock().limits.share = 100_000;
+    let size = 120_000 + left;
+    write!(client, "POST / HTTP/1.1\r\nContent-Length: {size}\r\n\r\n").unwrap();
+    arrived(&look);
+    sockets.lock().admit(host, HERE);
+    for part in 1..=12 {
+        client.write_all(&[b'a'; 10_000]).unwrap();
+        while sockets.lock().heads[0].bytes.len() < part * 10_000 {
+            sockets.lock().tick(true);
+        }
+    }
+    pass(sockets, TURN + Duration::from_millis(20));
+    assert!(sockets.lock().heads[0].pace.passed);
+    (client, look)
+}
+
+/// All workers have enough to do for `by`, so the host reads nobody.
+fn busy_workers(sockets: &Sockets, by: Duration) {
+    let mut whole = waits(&"a".repeat(100_000));
+    whole.since = sockets.lock().now;
+    sockets.lock().ready.push_back(whole);
+    pass(sockets, by);
+    sockets.lock().ready.clear();
+}
+
+/// A distant client is late each time that its answer takes longer than a turn.
+#[test]
+fn a_client_that_was_late_once_does_not_pay_for_the_workers() {
+    // It has more to send, or no more than is here.
+    for (left, there) in [(300_000, GOES_ON), (10, 10)] {
+        let sockets = Sockets::default();
+        let (mut client, look) = late_once(&sockets, left);
+        client.write_all(&vec![b'a'; there]).unwrap();
+        arrived(&look);
+        busy_workers(&sockets, BEHIND * 3);
+        assert_eq!(sockets.lock().heads.len(), 1);
+        let rest = vec![b'a'; left - there];
+        let send = std::thread::spawn(move || client.write_all(&rest).map(|()| client));
+        while sockets.lock().ready.is_empty() {
+            assert_eq!(sockets.lock().heads.len(), 1);
+            sockets.lock().tick(true);
+        }
+        assert_eq!(sockets.lock().ready[0].remainder.len(), 120_000 + left);
+        send.join().unwrap().unwrap();
+    }
+}
+
+/// The host can have read a part of what ends the head.
+#[test]
+fn a_head_that_was_late_once_does_not_pay_for_the_workers() {
+    for there in 1..=5 {
+        let sockets = Sockets::default();
+        let (mut client, host) = by_hand(&sockets);
+        let look = host.try_clone().unwrap();
+        sockets.lock().limits.share = 1000;
+        let text = format!("GET / HTTP/1.1\r\nX: {}\r\n\r\n", "a".repeat(2000));
+        let (read, more) = text.split_at(text.len() - there);
+        client.write_all(read.as_bytes()).unwrap();
+        arrived(&look);
+        sockets.lock().admit(host, HERE);
+        while sockets.lock().heads[0].bytes.len() < read.len() {
+            sockets.lock().tick(true);
+        }
+        sockets.lock().heads[0].first = true;
+        pass(&sockets, TURN + Duration::from_millis(20));
+        assert!(sockets.lock().heads[0].pace.passed);
+        client.write_all(more.as_bytes()).unwrap();
+        arrived(&look);
+        busy_workers(&sockets, BEHIND * 3);
+        assert_eq!(sockets.lock().heads.len(), 1);
+        sockets.lock().tick(true);
+        assert_eq!(sockets.lock().ready.len(), 1);
+    }
+}
+
+/// A distant client's bytes come in pieces, and a system may show the first only.
+#[test]
+fn a_client_goes_on_whatever_pieces_its_bytes_come_in() {
+    let sockets = Sockets::default();
+    let (mut client, look) = late_once(&sockets, 300_000);
+    client.set_nodelay(true).unwrap();
+    for _ in 0..5 {
+        client.write_all(&[b'a'; 1200]).unwrap();
+    }
+    while look.ahead(&mut [0; GOES_ON]) < GOES_ON {
+        std::thread::yield_now();
+    }
+    busy_workers(&sockets, BEHIND * 3);
+    assert_eq!(sockets.lock().heads.len(), 1);
+}
+
+#[test]
+fn a_client_that_sends_next_to_nothing_pays_for_its_wait() {
+    // Too little to say that it goes on, and enough while there is no room.
+    for (there, full) in [(GOES_ON - 1, false), (GOES_ON, true)] {
+        let sockets = Sockets::default();
+        let (mut client, look) = late_once(&sockets, 300_000);
+        // `GOES_ON` is smaller on Windows, where it does not make up for a turn.
+        client
+            .write_all(&vec![b'a'; if full { 4 * 1024 } else { there }])
+            .unwrap();
+        arrived(&look);
+        if full {
+            // It made up for most of it, and then others filled the room for turns.
+            let mut table = sockets.lock();
+            while table.heads[0].pace.behind(table.now) > TURN {
+                table.tick(true);
+            }
+            let most = table.most();
+            table.heads[0].bytes.reserve_exact(most);
+            client.write_all(&vec![b'a'; there]).unwrap();
+            arrived(&look);
+        }
+        busy_workers(&sockets, BEHIND + TURN);
+        assert!(sockets.lock().heads.is_empty());
+        assert!(sockets.lock().ips.is_empty());
+        let mut reply = String::new();
+        client.read_to_string(&mut reply).unwrap();
+        assert!(reply.starts_with("HTTP/1.1 408"));
+    }
+}
+
+/// Between two passes nobody knows yet whose time it is.
+#[test]
+fn a_slow_pass_costs_a_client_nothing_when_there_is_no_room() {
+    let sockets = Sockets::default();
+    let (mut client, host) = by_hand(&sockets);
+    let look = host.try_clone().unwrap();
+    sockets.lock().limits.share = 1000;
+    write!(client, "POST / HTTP/1.1\r\nContent-Length: 90000\r\n\r\n").unwrap();
+    client.write_all(&[b'a'; 2000]).unwrap();
+    arrived(&look);
+    sockets.lock().admit(host, HERE);
+    while sockets.lock().heads[0].bytes.len() < 2000 {
+        sockets.lock().tick(true);
+    }
+    // It is a little late itself, and then has more than there is room for.
+    pass(&sockets, Duration::from_millis(60));
+    client.write_all(&[b'a'; 2000]).unwrap();
+    arrived(&look);
+    let most = sockets.lock().most();
+    sockets.lock().heads[0].bytes.reserve_exact(most);
+    for _ in 0..20 {
+        sockets.lock().clock.advance(PASS);
+        sockets.lock().tick(true);
+        assert_eq!(sockets.lock().heads.len(), 1);
+    }
+}
+
+/// Workers look at the clock too, and the host is still the one that is late.
+#[test]
+fn a_pause_that_workers_see_ends_no_turn() {
+    let sockets = Sockets::default();
+    let (mut client, host) = by_hand(&sockets);
+    let look = host.try_clone().unwrap();
+    sockets.lock().limits.share = 1000;
+    write!(client, "POST / HTTP/1.1\r\nContent-Length: 90000\r\n\r\n").unwrap();
+    client.write_all(&[b'a'; 2000]).unwrap();
+    arrived(&look);
+    sockets.lock().admit(host, HERE);
+    while sockets.lock().heads[0].bytes.len() < 2000 {
+        sockets.lock().tick(true);
+    }
+    client.write_all(&[b'a'; 2000]).unwrap();
+    arrived(&look);
+    sockets.lock().heads[0].first = true;
+    for _ in 0..3 {
+        sockets
+            .lock()
+            .clock
+            .advance(PASS + Duration::from_millis(50));
+        assert!(ready(&sockets, Duration::ZERO).is_none());
+    }
+    sockets.lock().tick(true);
+    let table = sockets.lock();
+    assert!(table.heads[0].first && !table.heads[0].pace.passed);
+    assert_eq!(table.heads[0].bytes.len(), 4000);
+}
+
+#[test]
+fn a_pause_of_the_host_cuts_no_reply() {
+    let sockets = Sockets::default();
+    let (mut client, host) = by_hand(&sockets);
+    let mut table = sockets.lock();
+    let now = table.now;
+    table.replies.push(Reply {
+        stream: host,
+        ip: None,
+        bytes: b"all of it".to_vec(),
+        sent: 0,
+        rest: None,
+        since: now,
+        until: now + DEFAULT_HEAD,
+        progress: now,
+        taken: 0,
+    });
+    table.clock.advance(DEFAULT_HEAD * 3);
+    table.tick(true);
+    table.tick(true);
+    assert!(table.replies.is_empty());
+    let mut reply = Vec::new();
+    client.read_to_end(&mut reply).unwrap();
+    assert_eq!(reply, b"all of it");
 }
 
 /// Short of memory a worker waits for others to end. With no other there is
@@ -851,6 +1133,7 @@ fn upload(got: Ready, size: usize) -> Upload {
         stream: got.stream,
         head: got.head,
         claim: got.claim,
+        seen: got.seen,
         incoming: crate::bodies::Incoming {
             file: crate::bodies::nameless(&folder).unwrap(),
             size: size as u64,
@@ -1001,4 +1284,175 @@ fn a_large_body_that_stops_is_answered_and_one_too_many_goes_back() {
     silent.read_to_string(&mut reply).unwrap();
     assert!(reply.starts_with("HTTP/1.1 408"));
     assert!(ready(&sockets, Duration::from_millis(50)).is_none());
+}
+
+/// A host with its own threads whose clock the test moves.
+struct Threads {
+    sockets: Sockets,
+    address: std::net::SocketAddr,
+}
+
+impl Threads {
+    fn new(per_ip: u64) -> Self {
+        let sockets = Sockets::default();
+        sockets.lock().clock = Clock::manual();
+        sockets.configure(None, Some(5), Some(per_ip));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        sockets.attach(&listener, true, "\r\n\r\n").unwrap();
+        // With such a clock `attach` starts none.
+        let inner = Arc::clone(&sockets.0);
+        std::thread::spawn(move || reactor(inner));
+        Threads { sockets, address }
+    }
+
+    /// Waits for the threads. Only a host that stands still takes this long.
+    fn until(&self, done: impl Fn(&Table) -> bool) {
+        let started = Instant::now();
+        while !done(&self.sockets.lock()) {
+            assert!(started.elapsed() < Duration::from_secs(60));
+            std::thread::sleep(Duration::from_micros(200));
+        }
+    }
+
+    /// Lets `by` pass, with a look of the host at each step.
+    fn pass(&self, by: Duration) {
+        for _ in 0..by.as_millis().div_ceil(20) {
+            self.sockets.lock().clock.advance(Duration::from_millis(20));
+            self.until(|table| table.passed == table.clock.now());
+        }
+    }
+
+    /// A request that is whole at once and ends with its reply.
+    fn small(&self) {
+        let mut client = connect(self.address);
+        client.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+        let got = ready(&self.sockets, Duration::from_secs(60)).unwrap();
+        crate::system::end(&got.stream).unwrap();
+        drop(got);
+        assert_eq!(client.read(&mut [0]).unwrap(), 0);
+    }
+}
+
+/// Whatever the host has seen before: it can be asleep, and small requests
+/// come and go beside the slow ones.
+#[test]
+fn a_slow_client_ends_at_the_same_moment_when_the_host_sleeps() {
+    let step = Duration::from_millis(20);
+    for before in [0, 3] {
+        let host = Threads::new(16);
+        let small = |count: usize| (0..count).for_each(|_| host.small());
+        small(before);
+        // At rest: nothing is left to look after.
+        host.pass(Duration::from_secs(3));
+        small(before);
+        let mut silent = connect(host.address);
+        let mut body = connect(host.address);
+        body.write_all(b"POST / HTTP/1.1\r\nContent-Length: 6\r\n\r\nabc")
+            .unwrap();
+        host.until(|table| {
+            table.heads.len() == 2 && table.heads.iter().any(|head| head.bytes == b"abc")
+        });
+        for _ in 0..5 {
+            small(before);
+            host.pass(Duration::from_secs(1) - step);
+        }
+        assert_eq!(host.sockets.lock().heads.len(), 2);
+        host.pass(step * 6);
+        assert!(host.sockets.lock().heads.is_empty());
+        for client in [&mut silent, &mut body] {
+            let mut reply = String::new();
+            client.read_to_string(&mut reply).unwrap();
+            assert!(reply.starts_with("HTTP/1.1 408"));
+        }
+        // Their places are free again.
+        assert!(host.sockets.lock().ips.is_empty());
+    }
+}
+
+/// The last connection of an address ends, and the next one is let in at once.
+#[test]
+fn a_connection_that_waits_for_its_address_is_let_in_when_the_host_sleeps() {
+    let host = Threads::new(1);
+    host.small();
+    let mut first = connect(host.address);
+    first.write_all(b"GET /a HTTP/1.1\r\n\r\n").unwrap();
+    let got = ready(&host.sockets, Duration::from_secs(60)).unwrap();
+    let mut second = connect(host.address);
+    second.write_all(b"GET /b HTTP/1.1\r\n\r\n").unwrap();
+    host.until(|table| table.parked.len() == 1);
+    host.pass(Duration::from_secs(4));
+    assert_eq!(host.sockets.lock().parked.len(), 1);
+    drop(got);
+    // The clock stands still, so it did not wait any longer.
+    let got = ready(&host.sockets, Duration::from_secs(60)).unwrap();
+    assert!(got.head.contains("/b"));
+    drop(got);
+    let mut third = connect(host.address);
+    third.write_all(b"GET /c HTTP/1.1\r\n").unwrap();
+    let mut late = connect(host.address);
+    late.write_all(b"GET /d HTTP/1.1\r\n\r\n").unwrap();
+    host.until(|table| table.parked.len() == 1);
+    // The third keeps the place for as long as the fourth may wait.
+    host.pass(Duration::from_millis(4980));
+    assert_eq!(host.sockets.lock().parked.len(), 1);
+    host.pass(Duration::from_millis(60));
+    host.until(|table| table.parked.is_empty());
+}
+
+/// A request that comes in pieces is read soon, although each worker finds
+/// another one to run whenever it looks.
+#[test]
+fn a_busy_worker_wakes_the_host_for_a_request_in_pieces() {
+    let sockets = Sockets::default();
+    let (mut client, stream) = by_hand(&sockets);
+    client.write_all(b"GET /slow HTTP/1.1\r\n").unwrap();
+    arrived(&stream);
+    sockets.lock().admit(stream, HERE);
+    let busy = || sockets.lock().ready.push_back(waits("GET /"));
+    // This one stands in for the host. It looks when somebody wakes it.
+    let sleep = || {
+        let inner = Arc::clone(&sockets.0);
+        let host = std::thread::spawn(move || {
+            let mut table = inner.lock();
+            table.tick(true);
+            table.dozes = Some(table.now);
+            let wait = inner.wake.wait_timeout(table, Duration::from_secs(10));
+            let (mut table, late) = wait.unwrap();
+            table.dozes = None;
+            !late.timed_out()
+        });
+        while sockets.lock().dozes.is_none() {
+            std::thread::yield_now();
+        }
+        host
+    };
+    let host = sleep();
+    sockets.lock().clock.advance(POLL_FRESH_FOR);
+    busy();
+    assert!(ready(&sockets, Duration::ZERO).is_some());
+    assert!(host.join().unwrap());
+    // It has just looked, so the next worker lets it rest.
+    let host = sleep();
+    assert!(!sockets.lock().overdue());
+    sockets.lock().clock.advance(POLL_MIN);
+    busy();
+    assert!(ready(&sockets, Duration::ZERO).is_some());
+    assert!(host.join().unwrap());
+}
+
+/// A flood of clients that only connect does not cost a wait for each of them.
+#[test]
+fn a_silent_client_is_not_waited_for_right_after_another() {
+    let sockets = Sockets::default();
+    let (mut client, stream) = by_hand(&sockets);
+    let (start, mut silent) = (Instant::now(), None);
+    assert!(follows(&stream, start, &mut silent));
+    assert!(!follows(&stream, start + HASTY / 2, &mut silent));
+    assert!(follows(&stream, start + HASTY, &mut silent));
+    // One that speaks ends it at once.
+    client.write_all(b"GET /").unwrap();
+    arrived(&stream);
+    assert!(follows(&stream, start + 2 * HASTY, &mut silent));
+    assert!(follows(&stream, start + 2 * HASTY, &mut silent));
 }

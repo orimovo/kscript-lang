@@ -235,6 +235,7 @@ impl Compiler<'_, '_> {
             self.emit(Op::Load(s.slot));
             self.emit(Op::Load(shown));
             self.emit(Op::Clear(outer, self.body.slots));
+            self.say_answer();
             self.emit(Op::Call(fail, s.two));
             c.exits.push(self.emit(Op::Jump(0)));
         }

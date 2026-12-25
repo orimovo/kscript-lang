@@ -239,7 +239,7 @@ pub(crate) struct Fits<'a>(Context<'a>);
 
 impl<'a> Fits<'a> {
     pub(crate) fn new(modules: &'a [Module]) -> Result<Self> {
-        Context::new(modules, 0).map(Self)
+        Context::new(modules, 0, false).map(Self)
     }
 
     /// The names `module` can write after the header of its function `f`.
@@ -798,15 +798,20 @@ impl<'a> Context<'a> {
                             "hostReceive"
                                 | "hostReceiveBytes"
                                 | "hostSocket"
+                                | "hostNote"
+                                | "hostTell"
                                 | "hostSend"
                                 | "hostSendFile"
                                 | "hostSendRange"
                                 | "hostNear"
+                                | "hostSendPublic"
+                                | "hostCookie"
                                 | "hostReceiveRaw"
                                 | "hostBodyAccept"
                                 | "hostBodyParts"
                                 | "hostBodyBytes"
                                 | "hostBodySave"
+                                | "hostPeer"
                         ) =>
                     {
                         reason[id].get_or_insert(
@@ -1039,25 +1044,31 @@ impl Compiler<'_, '_> {
         };
         if found != "any" {
             // Hold it to the declared result again. One that fails is a miss.
-            let kept = self.slot()?;
-            self.emit(Op::Store(kept));
-            let guard = self.emit(Op::Guard(0));
-            self.emit(Op::Load(kept));
-            // A list of a declared type is checked through a rule of its own.
-            let checked = match item_rule(&found) {
-                Some(item) => format!("#{}?", self.cx.list_rule(item)),
-                None => found.clone(),
-            };
-            let ty = self.key(&checked);
-            self.emit(Op::Boundary(ty));
-            self.emit(Op::Unguard);
-            let done = self.emit(Op::Jump(0));
-            self.patch(guard);
-            self.emit(Op::Pop);
-            self.emit(Op::Null);
-            self.patch(done);
+            self.fits_or_null(&found)?;
         }
         Ok(found)
+    }
+
+    /// The value on the stack, or null when it is not of this type.
+    pub(super) fn fits_or_null(&mut self, kind: &str) -> Result<()> {
+        let kept = self.slot()?;
+        self.emit(Op::Store(kept));
+        let guard = self.emit(Op::Guard(0));
+        self.emit(Op::Load(kept));
+        // A list of a declared type is checked through a rule of its own.
+        let checked = match item_rule(kind) {
+            Some(item) => format!("#{}?", self.cx.list_rule(item)),
+            None => kind.to_owned(),
+        };
+        let ty = self.key(&checked);
+        self.emit(Op::Boundary(ty));
+        self.emit(Op::Unguard);
+        let done = self.emit(Op::Jump(0));
+        self.patch(guard);
+        self.emit(Op::Pop);
+        self.emit(Op::Null);
+        self.patch(done);
+        Ok(())
     }
 
     /// `next()` in an add-on: the wrapped function's result.
@@ -1077,7 +1088,7 @@ impl Compiler<'_, '_> {
 
     /// Whether this is an add-on's own code. A local function expanded into
     /// it cannot call `next()`.
-    fn wraps(&self) -> bool {
+    pub(super) fn wraps(&self) -> bool {
         self.next.is_some() && self.handler.is_none()
     }
 
@@ -1131,6 +1142,8 @@ impl Compiler<'_, '_> {
         self.emit(Op::Unguard);
         let done = self.emit(Op::Jump(0));
         self.patch(guard);
+        #[cfg(feature = "debug")]
+        self.note_handler([]);
         self.emit(Op::Store(failure));
         self.emit(Op::Load(mode));
         self.emit(Op::Int(-1));

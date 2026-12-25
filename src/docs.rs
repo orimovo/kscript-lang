@@ -246,7 +246,14 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                 Op::Host(k)
                     if matches!(
                         &*program.strings[*k],
-                        "hostByteLength" | "hostTerminal" | "hostPrintError" | "hostTestRequest"
+                        "hostByteLength"
+                            | "hostInRequest"
+                            | "hostTerminal"
+                            | "hostPrintError"
+                            | "hostGuard"
+                            | "hostTestRequest"
+                            | "hostNote"
+                            | "hostSeal"
                     ) => {}
                 #[cfg(feature = "host")]
                 Op::Host(k) if &*program.strings[*k] == "hostCopy" => {
@@ -263,16 +270,18 @@ fn requires(program: &Program, body: usize) -> Vec<&'static str> {
                 #[cfg(feature = "host")]
                 Op::Host(k) => {
                     found.insert(match &*program.strings[*k] {
-                        "hostRead" | "hostReadBytes" | "hostStat" | "hostList" => "read",
+                        "hostRead" | "hostReadBytes" | "hostReadLines" | "hostReadOrNull"
+                        | "hostStat" | "hostList" => "read",
                         "hostWrite" | "hostCreateFolder" => "write",
                         "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => "edit",
-                        "hostAsk" | "hostAskHidden" => "ask",
+                        "hostAsk" | "hostAskHidden" | "hostOwn" | "hostOwnWait" => "ask",
                         "hostExchange" | "hostRedisRead" => "connect",
                         "hostService" | "hostServiceRead" | "hostServiceBytes" => "service",
                         "hostProcess" => "exec",
                         "hostClock" => "clock",
                         "hostEnv" => "env",
                         s if s.starts_with("hostSetting") => "settings",
+                        "hostApp" => "app-data",
                         _ => "listen",
                     });
                 }
@@ -538,25 +547,61 @@ fn title(text: &str) -> String {
         .map_or_else(String::new, |(_, t)| t)
 }
 
-/// Token runs for every `kscript` block the pages will show, from the grammar
-/// the renderer exports. A library without `grammar` shows plain code.
-fn colours(graph: &[modules::Module], site: &Value) -> Value {
-    let Ok(export) = Handler::compile_graph(graph, "grammar") else {
-        return json!({});
-    };
-    let Some(grammar) = export
-        .call(vec![])
-        .ok()
-        .and_then(|v| stdio::to_json(&v).ok())
-    else {
-        return json!({});
-    };
-    let mut blocks = Vec::new();
-    for chapter in docs_guide::CHAPTERS {
-        blocks.extend(crate::highlight::kscript_blocks(&chapter.body()));
+/// Token runs for the `kscript` blocks of the pages, from the grammar the
+/// renderer exports. A library without `grammar` shows plain code.
+struct Colours {
+    runs: Value,
+    guide: BTreeMap<&'static str, Vec<String>>,
+    libraries: BTreeMap<String, Vec<String>>,
+}
+
+impl Colours {
+    fn new(graph: &[modules::Module], libraries: &Value) -> Self {
+        let guide = docs_guide::CHAPTERS
+            .iter()
+            .map(|c| (c.slug, crate::highlight::kscript_blocks(&c.body())))
+            .collect::<BTreeMap<_, _>>();
+        let libraries = libraries
+            .as_array()
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .map(|library| {
+                let mut blocks = Vec::new();
+                crate::highlight::examples_in(library, &mut blocks);
+                let name = library["name"].as_str().unwrap_or_default();
+                let slug = name.rsplit('/').next().unwrap_or_default();
+                (format!("/lib/{slug}/"), blocks)
+            })
+            .collect::<BTreeMap<_, _>>();
+        let grammar = Handler::compile_graph(graph, "grammar")
+            .ok()
+            .and_then(|export| export.call(vec![]).ok())
+            .and_then(|grammar| stdio::to_json(&grammar).ok());
+        let runs = grammar.map_or_else(
+            || json!({}),
+            |grammar| {
+                let blocks = guide.values().chain(libraries.values()).flatten();
+                crate::highlight::highlight(&grammar, blocks.cloned().collect())
+            },
+        );
+        Self {
+            runs,
+            guide,
+            libraries,
+        }
     }
-    crate::highlight::examples_in(&site["libraries"], &mut blocks);
-    crate::highlight::highlight(&grammar, blocks)
+
+    /// Those of one page. All of them together outgrow what one value can hold
+    /// when the catalogue grows.
+    fn of(&self, path: &str, chapter: &str) -> Value {
+        let blocks = self.guide.get(chapter).or_else(|| self.libraries.get(path));
+        blocks
+            .into_iter()
+            .flatten()
+            .filter_map(|code| Some((code.clone(), self.runs.get(code)?.clone())))
+            .collect::<serde_json::Map<_, _>>()
+            .into()
+    }
 }
 
 impl Site {
@@ -596,7 +641,7 @@ impl Site {
             "hidden": [],
         });
         let fail = |code: String| crate::failure(&code);
-        site["highlight"] = colours(&graph, &site);
+        let colours = Colours::new(&graph, &site["libraries"]);
         let value =
             |site: &Value| stdio::from_json(site.clone()).map_err(|code| crate::failure(&code));
         let listed =
@@ -648,8 +693,13 @@ impl Site {
                 .iter()
                 .find(|c| c.slug == chapter)
                 .map_or_else(String::new, |c| c.body());
+            let mut site = site.clone();
+            if let Val::Map(site) = &mut site {
+                site.make_mut()
+                    .insert("highlight".into(), value(&colours.of(&path, chapter))?);
+            }
             let args = vec![
-                site.clone(),
+                site,
                 Val::Str(path.clone().into()),
                 Val::Str(text.as_str().into()),
             ];
@@ -953,8 +1003,12 @@ mod tests {
             ("hostProcess", &["exec"]),
             ("hostSend", &["listen"]),
             ("hostByteLength", &[]),
+            ("hostInRequest", &[]),
             ("hostStat", &["read"]),
             ("hostList", &["read"]),
+            ("hostReadLines", &["read"]),
+            ("hostReadOrNull", &["read"]),
+            ("hostApp", &["app-data"]),
             ("hostCreateFolder", &["write"]),
             ("hostCopy", &["read", "write"]),
             ("hostReplace", &["edit"]),
@@ -963,9 +1017,14 @@ mod tests {
             ("hostDelete", &["edit"]),
             ("hostAsk", &["ask"]),
             ("hostAskHidden", &["ask"]),
+            ("hostOwn", &["ask"]),
+            ("hostOwnWait", &["ask"]),
+            ("hostGuard", &[]),
             ("hostTerminal", &[]),
             ("hostPrintError", &[]),
             ("hostTestRequest", &[]),
+            ("hostNote", &[]),
+            ("hostSeal", &[]),
         ] {
             let program = super::Program {
                 bodies: vec![crate::vm::Body {
@@ -978,6 +1037,19 @@ mod tests {
                 ..Default::default()
             };
             assert_eq!(super::requires(&program, 0), grant, "{name}");
+            #[cfg(feature = "debug")]
+            if !grant.is_empty() && !name.starts_with("hostAsk") {
+                assert!(crate::debug::right(name).is_some(), "{name}");
+            }
+            // A window whose handler lacks one says so, and so does `build --app`.
+            let options = crate::programs::options(name);
+            for right in grant.iter().filter(|g| !["ask", "listen"].contains(g)) {
+                let flag = format!("--{right}");
+                assert!(
+                    options.iter().any(|o| o.split(' ').next() == Some(&flag)),
+                    "{name} {right}"
+                );
+            }
         }
     }
 

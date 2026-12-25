@@ -10,7 +10,7 @@ use std::{
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
 };
-use templates::TEMPLATES;
+use templates::{LOOK, TEMPLATES};
 
 fn invalid() -> Value {
     json!({"code":"KS_MAKE","message":"Use 'kscript make --list' or 'kscript help make'."})
@@ -107,7 +107,7 @@ fn parents(root: &Path, name: &str, create: bool) -> Result<()> {
 fn generate(root: &Path, kind: &str, args: &[String]) -> Result<BTreeMap<String, String>> {
     let mut files = BTreeMap::new();
     if kind == "templates" {
-        for &(key, _, _, source) in TEMPLATES {
+        for &(key, _, _, source) in TEMPLATES.iter().chain([&LOOK]) {
             if args.is_empty() || args.iter().any(|a| a == key) {
                 files.insert(format!("_templates/{key}.kscript"), source.to_owned());
             }
@@ -116,8 +116,22 @@ fn generate(root: &Path, kind: &str, args: &[String]) -> Result<BTreeMap<String,
             return Err(invalid());
         }
     } else {
-        let &(_, pattern, _, source) =
-            TEMPLATES.iter().find(|t| t.0 == kind).ok_or_else(invalid)?;
+        let (kind, args) = match args {
+            [input, flag, place] if kind == "component" && flag == "--for" => {
+                let kind = match place.as_str() {
+                    "page" => kind,
+                    "window" => LOOK.0,
+                    _ => return Err(invalid()),
+                };
+                (kind, std::slice::from_ref(input))
+            }
+            _ => (kind, args),
+        };
+        let &(_, pattern, _, source) = TEMPLATES
+            .iter()
+            .chain([&LOOK])
+            .find(|t| t.0 == kind)
+            .ok_or_else(invalid)?;
         // One file of its kind needs no name. The editor asks for one anyway.
         let input = match args {
             [input] => input.as_str(),
@@ -205,7 +219,7 @@ pub(crate) fn run(args: &[String]) -> Result<Value> {
     if args.is_empty() || args == ["--list"] {
         let templates:Vec<_>=TEMPLATES.iter().map(|(key,path,description,_)|json!({"type":key,"path":path,"description":description})).collect();
         return Ok(
-            json!({"templates":templates,"projects":["app","lib"],"profiles":["web","api","fullstack","issues"]}),
+            json!({"templates":templates,"projects":["app","lib"],"profiles":["web","api","fullstack","desktop","issues"]}),
         );
     }
     let dry = args.last().is_some_and(|s| s == "--dry-run");
@@ -230,13 +244,25 @@ pub(crate) fn run(args: &[String]) -> Result<Value> {
     if dry {
         result["preview"] = json!(files);
     }
+    // Nothing is installed here, so say what the file needs.
+    let mut missing = vec![];
+    for name in ["kscript/component", "kscript/desktop"] {
+        let import = format!("import \"{name}\"");
+        let wanted = files.values().any(|source| source.contains(&import));
+        if wanted && !modules::depends(&root, name)? {
+            missing.push(name);
+        }
+    }
+    if !missing.is_empty() {
+        result["missing"] = json!(missing);
+    }
     Ok(result)
 }
 
 pub(crate) fn display(result: &Value) {
     if result["templates"].is_array() {
         println!(
-            "KScript Make\n\n  kscript make TYPE NAME [--dry-run]\n  kscript make app DIR [--web|--api|--fullstack|--issues]\n  kscript make lib NAME DIR\n"
+            "KScript Make\n\n  kscript make TYPE NAME [--dry-run]\n  kscript make component NAME --for window\n  kscript make app DIR [--web|--api|--fullstack|--desktop|--issues]\n  kscript make lib NAME DIR\n"
         );
         for &(key, path, description, _) in TEMPLATES {
             println!(
@@ -261,6 +287,9 @@ pub(crate) fn display(result: &Value) {
                 println!("Created  {path}");
             }
         }
+    }
+    for name in result["missing"].as_array().into_iter().flatten() {
+        println!("Add first  kscript lib add {}", name.as_str().unwrap_or(""));
     }
     // A starter that needs grants names them. Creating it grants nothing.
     let texts = |key: &str| {

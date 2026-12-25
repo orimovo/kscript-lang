@@ -47,10 +47,10 @@ use std::{
     process::{Command, Stdio},
 };
 
-struct Workspace(PathBuf);
+pub(crate) struct Workspace(pub(crate) PathBuf);
 
 impl Workspace {
-    fn new(parent: &Path) -> Result<Self, String> {
+    pub(crate) fn new(parent: &Path) -> Result<Self, String> {
         let dir = parent.join(format!(
             ".kscript-build-{}-{}",
             std::process::id(),
@@ -240,13 +240,15 @@ impl Fast {
     pub fn link(
         &mut self,
         image: &crate::image::Image,
+        files: &[u8],
         dest: &Path,
         musl: bool,
     ) -> Result<bool, String> {
         if musl && !cfg!(fast_musl) {
             return Err("This build has no static Linux runtime".into());
         }
-        let size = image.bytes.len();
+        // The files of `build.files` stand behind the program, in its slot.
+        let size = image.bytes.len() + files.len();
         use crate::image::Kind;
         let template: &'static [u8] = match image.kind {
             Kind::Copy => include_bytes!(concat!(env!("OUT_DIR"), "/copy")),
@@ -266,18 +268,31 @@ impl Fast {
             Kind::Host if size <= 262144 => include_bytes!(concat!(env!("OUT_DIR"), "/host")),
             #[cfg(feature = "host")]
             Kind::Host => include_bytes!(concat!(env!("OUT_DIR"), "/host-large")),
+            #[cfg(all(feature = "host", fast_gnu_host))]
+            Kind::Own if !musl => include_bytes!(concat!(env!("OUT_DIR"), "/native/own")),
+            #[cfg(feature = "host")]
+            Kind::Own => include_bytes!(concat!(env!("OUT_DIR"), "/own")),
         };
         let reused = self.0.is_some_and(|old| std::ptr::eq(old, template));
         let (data, meta) = template.split_at(template.len() - 8);
         let offset = u32::from_le_bytes(meta[..4].try_into().unwrap()) as usize;
         let capacity = u32::from_le_bytes(meta[4..].try_into().unwrap()) as usize;
+        if size > capacity {
+            return Err(if files.is_empty() {
+                "The program is too large for --fast. Build it with --native".into()
+            } else {
+                let most = capacity / 1024;
+                format!("The program and its build.files are larger than it can hold ({most} KB)")
+            });
+        }
         output(dest, |binary| {
             use std::io::{Seek, SeekFrom};
             let write = || -> std::io::Result<()> {
                 let mut file = fs::File::create_new(binary)?;
                 file.write_all(&data[..offset])?;
-                file.write_all(&(size as u32).to_le_bytes())?;
+                file.write_all(&(image.bytes.len() as u32).to_le_bytes())?;
                 file.write_all(&image.bytes)?;
+                file.write_all(files)?;
                 file.seek(SeekFrom::Current((capacity - size) as i64))?;
                 file.write_all(&data[offset..])?;
                 #[cfg(unix)]
@@ -308,6 +323,36 @@ impl Fast {
     }
 }
 
+/// The runtime that a packaged app has on this system. Its last eight bytes
+/// say where a program goes and how large it can be.
+#[cfg(all(feature = "fast-build", feature = "host"))]
+pub const PACKAGED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/own"));
+
+/// A program and its files inside such a runtime, of this system or another
+/// one. None when the runtime is broken, and an error when they are too large.
+#[cfg(all(feature = "fast-build", feature = "host"))]
+pub fn filled(runtime: &[u8], program: &[u8], files: &[u8]) -> Option<Result<Vec<u8>, usize>> {
+    let (data, meta) = runtime.split_last_chunk::<8>()?;
+    let number =
+        |at: usize| u32::from_le_bytes([meta[at], meta[at + 1], meta[at + 2], meta[at + 3]]);
+    let (offset, capacity) = (number(0) as usize, number(4) as usize);
+    let (before, after) = data.split_at_checked(offset)?;
+    if capacity > crate::image_codec::LIMIT {
+        return None;
+    }
+    if program.len() + files.len() > capacity {
+        return Some(Err(capacity));
+    }
+    let mut file = Vec::with_capacity(data.len() + 4 + capacity);
+    file.extend_from_slice(before);
+    file.extend_from_slice(&(program.len() as u32).to_le_bytes());
+    file.extend_from_slice(program);
+    file.extend_from_slice(files);
+    file.resize(offset + 4 + capacity, 0);
+    file.extend_from_slice(after);
+    Some(Ok(file))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -321,5 +366,23 @@ mod tests {
             assert_eq!(run(&good[..i], &[]), Err("KS_BYTECODE"));
         }
         assert_eq!(run(&good, &[]), Err("KS_GRANT"));
+    }
+
+    #[cfg(all(feature = "fast-build", feature = "host"))]
+    #[test]
+    fn a_runtime_takes_a_program_that_fits() {
+        let runtime = |offset: u32, capacity: u32| {
+            [&b"abcd"[..], &offset.to_le_bytes(), &capacity.to_le_bytes()].concat()
+        };
+        let full = filled(&runtime(3, 4), b"xy", b"").unwrap().unwrap();
+        assert_eq!(full, b"abc\x02\0\0\0xy\0\0d");
+        // Files are beside the program, and the length is that of the program.
+        let full = filled(&runtime(3, 4), b"xy", b"f").unwrap().unwrap();
+        assert_eq!(full, b"abc\x02\0\0\0xyf\0d");
+        assert_eq!(filled(&runtime(3, 4), b"12345", b""), Some(Err(4)));
+        assert_eq!(filled(&runtime(3, 4), b"123", b"45"), Some(Err(4)));
+        assert_eq!(filled(&runtime(5, 4), b"", b""), None);
+        assert_eq!(filled(&runtime(3, u32::MAX), b"", b""), None);
+        assert_eq!(filled(b"short", b"", b""), None);
     }
 }

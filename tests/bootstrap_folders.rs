@@ -197,16 +197,10 @@ fn symlinks_are_ignored_and_a_linked_configured_folder_is_refused() {
 }
 
 #[test]
-fn the_older_app_spellings_are_renamed() {
-    let p = Project::new("renamed", "");
-    p.put(
-        "main.kscript",
-        &format!("{ENTRY}app {{\n    commands(\"x.kscript\")\n}}\n"),
-    );
+fn the_app_section_of_a_c_sharp_manifest_is_renamed() {
+    let p = Project::new("manifest", r#","app":{"main":"main.kscript"}"#);
+    p.put("main.kscript", ENTRY);
     assert_eq!(p.code(), "KS_RENAMED");
-    let q = Project::new("manifest", r#","app":{"main":"main.kscript"}"#);
-    q.put("main.kscript", ENTRY);
-    assert_eq!(q.code(), "KS_RENAMED");
 }
 
 #[test]
@@ -221,6 +215,39 @@ fn a_listed_file_and_a_folder_file_are_both_kept() {
     let mut loaded = p.loaded();
     loaded.sort();
     assert_eq!(loaded, ["a.kscript", "z.kscript"]);
+}
+
+/// The names of the libraries put the shared folder first and last.
+#[test]
+fn libraries_that_share_a_folder_load_it_once() {
+    let p = Project::new("shared", "");
+    let mut dependencies = vec![];
+    let mut main = String::new();
+    for (name, folder) in [("a", "steps"), ("b", "jobs"), ("c", "steps")] {
+        p.put(
+            &format!("libs/{name}/kscript.json"),
+            &format!(
+                r#"{{"schemaVersion":1,"name":"acme/{name}","kind":"library","version":"1.0.0","exports":{{".":"index.kscript"}},"folders":["{folder}"],"dependencies":{{}},"capabilities":[]}}"#
+            ),
+        );
+        p.put(
+            &format!("libs/{name}/index.kscript"),
+            "export fn f(): int => 1",
+        );
+        dependencies.push(format!(r#""acme/{name}":{{"path":"libs/{name}"}}"#));
+        main.push_str(&format!("import \"acme/{name}\" as {name}\n"));
+    }
+    p.put(
+        "kscript.json",
+        &format!(
+            r#"{{"schemaVersion":1,"dependencies":{{{}}}}}"#,
+            dependencies.join(",")
+        ),
+    );
+    p.put("main.kscript", &main);
+    p.put("steps/one.kscript", "export fn f(): int => 1");
+    p.put("jobs/two.kscript", "export fn f(): int => 1");
+    assert_eq!(p.loaded(), ["two.kscript", "one.kscript"]);
 }
 
 #[test]

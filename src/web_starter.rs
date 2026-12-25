@@ -30,5 +30,7 @@ pub(crate) fn create(root: &Path) -> crate::Result<Value> {
             include_str!("starters/web/README.md").into(),
         ),
     ]);
+    let manifest = serde_json::from_str(libs.file("kscript.json")?).unwrap_or(Value::Null);
+    files.extend(starters::assistant(&manifest));
     starters::write(root, files, "web.kscript")
 }

@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -145,6 +146,56 @@ class Lists(unittest.TestCase):
         self.assertEqual((row["status"], row["code"], row["detail"]), (e.FAIL, "KS_TYPE", e.TIMEOUT))
 
 
+    def test_the_services_list_is_asked_for_a_part(self):
+        # The libraries say which check is in which part.
+        self.put("tests/long.py", "")
+        self.put(e.SERVICES, 'if [[ "$KSCRIPT_TEST_PART" == deaths ]]; then python3 -B tests/long.py\n'
+                             'else python3 -B tests/good.py --entry "$KSCRIPT_TEST_PART"; fi\n')
+        service = ["--service", self.root / "service"]
+        self.assertEqual(set(self.run_it(*service, "--part", "deaths")), {"tests/long.py"})
+        self.assertEqual(set(self.run_it(*service, "--part", "rest")), {"tests/good.py --entry rest"})
+        # The packages list is a part of its own, and runs without the native service.
+        self.assertEqual(set(self.run_it("--part", e.LISTED)), {"tests/good.py", "kscript test libraries: unit tests"})
+
+    def test_a_part_that_runs_nothing_is_a_failure(self):
+        self.put(e.SERVICES, 'if [[ "$KSCRIPT_TEST_PART" == "" ]]; then python3 -B tests/good.py; fi\n')
+        self.assertEqual(self.run_it("--service", self.root / "service", "--part", "queues")[e.SERVICES][0], e.FAIL)
+
+    def test_a_check_is_named_while_it_runs(self):
+        go = self.root / "go"
+        self.put("tests/slow.py", f"import os, time\nfor _ in range(600):\n    if os.path.exists({str(go)!r}): break\n    time.sleep(0.05)")
+        self.put(e.SERVICES, "python3 -B tests/slow.py\n")
+        cli = self.root / "libraries/cli"
+        run = subprocess.Popen([sys.executable, "-B", e.__file__, "run", "--libraries", self.root / "libraries", "--kscript", cli,
+                                "--catalog", cli, "--output", self.root / "output", "--service", self.root / "service"],
+                               env={"PATH": "/usr/bin:/bin:/usr/local/bin"}, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(run.communicate)
+        try:
+            for line in run.stdout:
+                if "tests/slow.py" in line:
+                    break
+            else:
+                self.fail("the check was never named")
+            self.assertIsNone(run.poll(), "named only after the run ended")
+        finally:
+            go.touch()
+        # And again when it ends, with what became of it.
+        self.assertTrue(any("tests/slow.py" in line and e.PASS in line for line in run.stdout))
+
+
+    @unittest.skipIf(sys.platform == "win32", "A stopped check is ended with its group, which Windows has not")
+    def test_a_stopped_check_leaves_nothing_running(self):
+        late = self.root / "late"
+        # As the queue tests start: the test is a program of the one that the check starts.
+        self.put("tests/child.py", f"import time\ntime.sleep(3)\nopen({str(late)!r}, 'w').close()")
+        wrap = self.put("tests/wrap.py", "import subprocess, sys\nsubprocess.run([sys.executable, *sys.argv[1:]])")
+        (self.root / "logs").mkdir()
+        e.check(["-B", str(wrap), str(wrap.with_name("child.py"))], self.root, seconds=1)
+        row = json.loads((self.root / "results.jsonl").read_text(encoding="utf-8"))
+        self.assertEqual(row["detail"], e.TIMEOUT)
+        time.sleep(4)
+        self.assertFalse(late.exists(), "the test went on after the check was stopped")
+
 class Reports(unittest.TestCase):
     ROWS = [e.result("kscript-a", "package", "x", e.FAIL, "KS_TYPE", "boom"),
             e.result("kscript-a", "package", "y", e.FAIL, None, "exit 1"),
@@ -161,6 +212,12 @@ class Reports(unittest.TestCase):
         self.assertEqual(len(table), 2 + 2)  # header, rule, two broken rows
         self.assertIn("KS_TYPE", report)
         self.assertNotIn("| tests/web ", report)
+
+    def test_a_slow_check_is_a_warning_and_the_slowest_come_first(self):
+        rows = [e.result("tests/a", "test", f"check {n}", e.PASS, seconds=n * 20) for n in range(12)]
+        self.assertEqual([r["check"] for r in e.slowest(rows)], [f"check {n}" for n in range(11, 1, -1)])
+        warned = e.annotations(rows)
+        self.assertEqual([line.split()[0] for line in warned], ["::warning"] * sum(r["seconds"] > e.SLOW for r in rows))
 
     def test_cells_cannot_break_the_table(self):
         self.assertNotIn("\n", e.cell("a|b\nc"))

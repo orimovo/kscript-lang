@@ -2,7 +2,7 @@
 //! project. The catalogue has their text. The rights they get are fixed here.
 use super::*;
 use crate::catalogue::Catalogue;
-use install::missing;
+use change::missing;
 
 const ENTRY: &str = "main.kscript";
 const CONNECT: &str = "bootstrap { routes(\"auth.kscript\") }\n";

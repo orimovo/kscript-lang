@@ -26,16 +26,15 @@ Development
 Libraries
   lib         Add, list or select libraries
   tree        Show imports and explain a dependency
-  migrate     Preview edits that move interface records to struct
   lock        Record the checked dependency graph
 
 Developer tools
   test        Run .test.kscript files
-  fmt         Format a source file
+  fmt         Format files in place
   css         Compile .ks.css and .ks.scss stylesheets
   ide         Install the VS Code extension
   lsp         Start the language server
-  debug       Start the debug adapter
+  debug       Stop, step and look inside a running file
   mcp         Start the Model Context Protocol server
 
 Inspect
@@ -75,7 +74,9 @@ Permissions for host programs
   --read DIR           Allow reads below a directory
   --write DIR          Allow new files below a directory
   --edit DIR           Also allow replacing, moving and deleting there
-  --exec ABSOLUTE_FILE Allow a specific executable
+  --app-data           The program's own folders for settings, data and logs
+  --exec [NAME=]ABSOLUTE_FILE
+                       Allow one program (up to 8 times)
   --read-env NAME      Allow reading one environment variable (repeatable)
   --service FILE       Grant a trusted service by absolute path, or 'local'
                        for a queue of this project while you develop
@@ -131,6 +132,9 @@ The default URL is http://127.0.0.1:8000/ and no certificate is required.
   --socket-idle SECONDS      Close sockets silent this long (1..3600, default 300)
   --socket-head SECONDS      Time for a request head (1..5, default 5)
   --socket-per-ip N          Connections and sockets per address (1..256, default 16, 256 on loopback)
+  --trust-proxy WHO          Believe X-Forwarded-For of your proxy: 127.0.0.1, 10.0.0.0/8 or env:NAME
+  --dev                      Reload on a save and say why an answer failed, also without a terminal
+  --no-reload                Keep the version that started
   --locked                   Require the matching dependency lock (give it last)
 
 Choose at most one listener option. Use a TLS reverse proxy for public HTTPS.
@@ -143,6 +147,8 @@ Examples
         "build" if cfg!(feature = "fast-build") => {
             r#"kscript build FILE (--out PATH | --session) [--fast | --native [--release]]
               [--target x86_64-unknown-linux-musl] [--locked]
+  kscript build [FILE] --app [--out DIR] [--target NAME,...] [--service PATH]
+              [--parts DIR] [--locked]
 
   --out PATH   Write a new executable without replacing an existing file
   --session    Read one JSON request per line, e.g. {"out":"demo"}
@@ -151,30 +157,46 @@ Examples
   --release    With --out and --native: a smaller executable, slower to build
   --locked     Verify the dependency lock before each build
 
-Example
-  kscript build main.kscript --out demo"#
+Desktop apps, for a script with windows
+  --app        Make something a person opens with a double click, with the name,
+               the icon and the rights under app in kscript.json
+  --out DIR    Where it goes (default dist, beside kscript.json)
+  --target     macos-arm64, macos-x64, windows-x64, windows-arm64, linux-x64
+               or linux-arm64. The default is this system
+  --service    kscript-services, for an app with that right
+  --parts DIR  A folder with the programs of a release, instead of the network
+
+Examples
+  kscript build main.kscript --out demo
+  kscript build --app
+  kscript build --app --target macos-arm64,windows-x64"#
         }
         "build" => {
             "kscript build FILE (--out PATH [--native --release] | --session) [--locked]\n\nThis minimal CLI uses rustc. Install the developer CLI for bundled builds."
         }
         "lib" => {
             r#"kscript lib list [--global]
-  kscript lib add PACKAGE[@VERSION] [--global]
+  kscript lib add PACKAGE[@VERSION] [--allow RIGHT,...] [--global]
+  kscript lib update [PACKAGE...] [--dry-run] [--anyway]
   kscript lib remove PACKAGE...
   kscript lib why PACKAGE
   kscript lib get [--global] [--omit=LABEL,...]
 
   list, ls  Show project libraries or global tools without changing selection
   add       Add a package from the installed catalogue or a local directory,
-            with the packages it needs. Lists the permissions they need and
-            gives none
+            with the packages it needs. Lists the rights they need and gives
+            none but those after --allow: service, listen, write, edit
+  update    Move libraries up to the versions of this KScript release. Changes
+            nothing when the main program would not compile, except with
+            --anyway. Needs no network and gives no rights
   remove    Take packages out of the project with their permissions
   why       Show which libraries need a package and which offer it as a member
   get       Save the selection for the current manifest
 
 Examples
   kscript lib add kscript/html
-  kscript lib add kscript/ide
+  kscript lib add kscript/worker --allow service
+  kscript lib update --dry-run
   kscript lib list --global
   kscript lib get --omit=dev,local,ci"#
         }
@@ -223,6 +245,25 @@ Example
   kscript schedule --service /srv/app/kscript-services"#
         }
         #[cfg(all(feature = "host", feature = "ide"))]
+        "shell" => {
+            r#"kscript shell [OPTIONS]
+
+Type a line and see its value. Later lines see the imports, functions, types
+and variables of earlier ones. A line that fails changes no variable.
+End with exit or Ctrl-D.
+
+It has no rights except those that you give here, and no line can add one:
+  --read DIR, --write DIR, --edit DIR, --read-env NAME, --connect IP:PORT,
+  --service FILE, --exec FILE. 'kscript help run' explains them.
+  --memory SIZE, --deadline SECONDS and --steps N set the limits.
+
+Lines can also come from a pipe. The exit code is then 1 if one failed.
+
+Examples
+  kscript shell --read .
+  echo '1 + 1' | kscript shell"#
+        }
+        #[cfg(all(feature = "host", feature = "ide"))]
         "worker" => {
             r#"kscript worker [WORDS] [OPTIONS]
   kscript build worker --out FILE [--locked]
@@ -248,7 +289,8 @@ Example
             r#"kscript make [--list]
   kscript make TYPE NAME[,NAME...] [--dry-run]
   kscript make templates [TYPE...] [--dry-run]
-  kscript make app DIR [--web|--api|--fullstack]
+  kscript make component NAME --for window [--dry-run]
+  kscript make app DIR [--web|--api|--fullstack|--desktop]
   kscript make app DIR --issues [--dry-run]
   kscript make auth [--api] [--passkeys] [--dry-run]
   kscript make lib NAME DIR
@@ -290,6 +332,7 @@ Rights, for every test of this run
   --service FILE    Use the service program FILE, or 'local' for a fresh queue
   --jobs now        Run each job where it is dispatched, without a service
   --temp-data       With fresh data for each test file, deleted afterwards
+  --app-data        The program's own folders, fresh for each test file
 
 Nothing in a project gives a test a right. Examples in the code get none.
 --locked stops when the lock of the tests is missing or old. Write it with
@@ -300,7 +343,11 @@ kscript lock --tests."#
             "kscript test [FILE|DIR] [--env dev|local|ci]\n\nDiscover and run .test.kscript files."
         }
         "check" => {
-            "kscript check FILE [--locked]\n\nCheck source and imports without executing the program."
+            r#"kscript check FILE [--fix] [--locked]
+
+List every mistake in a program and its imports without executing it.
+
+--fix      Correct what is certain in the files of the project first"#
         }
         "lock" => {
             r#"kscript lock [FILE] [--env dev|local|ci|prod]
@@ -312,9 +359,6 @@ Without FILE     Every program of the project
 FILE             This program only
 --tests          The tests, in the development lock only"#
         }
-        "migrate" => {
-            "kscript migrate FILE --dry-run\n\nList the edits that rename legacy `interface` records to `struct`, with each file's SHA-256, and the declarations that need manual review. Nothing is written."
-        }
         "tree" => "kscript tree FILE [--why PACKAGE] [--locked]",
         #[cfg(feature = "host")]
         "env" => {
@@ -324,14 +368,59 @@ FILE             This program only
             "kscript css [FILE|DIR]... [--out DIR] [--var name=value]\n\nFill the {$name} slots of .ks.css and .ks.scss files and write the CSS."
         }
         "fmt" => {
-            "kscript fmt FILE --env dev\n\nPrint formatted source without overwriting the file."
+            r#"kscript fmt [--check | --stdout] [FILE or FOLDER ...]
+
+Format files in place, or the whole project without a path.
+
+--check    Write nothing, list the untidy files and exit with 1
+--stdout   Print one file and leave it as it is"#
         }
         "debug" => {
-            "kscript debug --env dev\n\nServe the debug adapter protocol over standard input and output."
+            #[cfg(not(feature = "debug"))]
+            {
+                "kscript debug FILE [WORDS]\n\nRun a file and stop, step and look in the terminal. Needs the developer CLI."
+            }
+            #[cfg(feature = "debug")]
+            r#"kscript debug FILE [WORDS] [--break LINE]... [RIGHTS]
+  kscript debug --env dev [RIGHTS]
+
+With a file, run it and stop at its first statement, or at each --break 12 or
+--break lib/a.kscript:3. Then type what to do:
+
+break 12          Stop at line 12. Also: break lib/a.kscript:3, break 12 if n > 5
+continue          Go on to the next stop
+step, next, out   Go to the next statement: into a function, over it, out of it
+print total       Show a value, or what comes of an expression
+names, where      Show the names here, or the calls that led here
+list              Show the lines around this one
+help, quit
+
+Without a file, serve the debug adapter protocol for an editor. A launch
+request cannot give a right. Name each one here, as for kscript run:
+
+--read, --write, --edit DIR    Files below DIR
+--app-data                     The program's own folders
+--read-env NAME                An environment variable
+--connect HOST:PORT            One address
+--service, --exec PROGRAM      One program, by its absolute path
+--listen 127.0.0.1:PORT        Web requests from this computer"#
         }
         "lsp" => {
-            "kscript lsp [--workspace DIR] --env dev\n\nServe editor requests over stdio. Use --workspace to index checked scripts and their imports under DIR."
+            "kscript lsp [--workspace DIR]... --env dev\n\nServe editor requests over stdio. Each of up to 8 --workspace folders lets it read the scripts under DIR."
         }
+        #[cfg(feature = "mcp")]
+        "mcp" => {
+            r#"kscript mcp [--dir DIR] [--http [--port N]] --env local
+
+Serve assistants: search and read the docs, look names up, and check, format or run code.
+
+Options
+  --dir DIR   The project folder. Default: this folder
+  --http      Serve http://127.0.0.1:4181/mcp instead of standard input and
+              output. It prints the token that a client must send
+  --port N    Another port"#
+        }
+        #[cfg(not(feature = "mcp"))]
         "mcp" => {
             "kscript mcp --env local\n\nServe the language catalogue over standard input and output."
         }
@@ -424,13 +513,14 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
     }
     #[cfg(feature = "ide")]
     if name.is_none() {
-        text = text.replace("  fmt         Format a source file\n", "");
+        text = text.replace("  fmt         Format files in place\n", "");
         #[cfg(feature = "host")]
         {
             let serve = "  serve       Serve an HTTP application on loopback by default\n";
             let schedule = "  schedule    Run the scheduled tasks of schedule.kscript\n";
             let worker = "  worker      Run the jobs of the project's queues\n";
-            text = text.replace(serve, &format!("{serve}{schedule}{worker}"));
+            let shell = "  shell       Type lines and see their values\n";
+            text = text.replace(serve, &format!("{serve}{schedule}{worker}{shell}"));
         }
         let commands = crate::modules::commands::discovery();
         // A library command owns its name, so the core line would list it twice.

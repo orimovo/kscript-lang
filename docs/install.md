@@ -52,9 +52,9 @@ The developer installer registers `kscript/chrome` globally when the catalogue c
 kscript chrome extension
 ```
 
-Open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked** and select the printed folder. Keep the folder in place. Chrome controls the final approval. The command does not edit browser profiles. If the tool is missing, check `kscript lib list --global`. Use a catalogue containing Chrome, such as `catalog/30.1`, and run `kscript lib add kscript/chrome` to register it manually. The command is unavailable in production.
+Open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked** and select the printed folder. Keep the folder in place. Chrome controls the final approval. The command does not edit browser profiles. If the tool is missing, check `kscript lib list --global`. Run `kscript lib add kscript/chrome` to register it manually. The command is unavailable in production.
 
-The command uses system curl to download `library-chrome.zip` from the GitHub release selected by the installed developer catalogue. It verifies the size, SHA-256, ZIP entries and manifest before writing beneath the KScript home. Offline catalogues containing Chrome 0.1.0 use the built-in [catalog/30.1 pin](https://github.com/orimovo/kscript-libraries/releases/tag/catalog%2F30.1). A different package version requires its matching artifact index.
+The command uses system curl to download `library-chrome.zip` from the GitHub release selected by the installed developer catalogue. It verifies the size, SHA-256, ZIP entries and manifest before writing beneath the KScript home. The archive's version, size and digest come from the index of that catalogue.
 
 Run the command again after updating your library catalogue. An identical installation reuses the same directory. A changed archive gets a new directory. Remove the previous unpacked extension in Chrome and load the new directory. The [extension](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-chrome) refreshes its vocabulary independently.
 
@@ -126,10 +126,10 @@ cd demo
 kscript lib get
 kscript main.kscript
 kscript run main.kscript
-kscript fmt main.kscript --env dev
+kscript fmt
 ```
 
-Direct invocation prints the program output. In a terminal, `kscript run main.kscript` also displays the output. Use `kscript run main.kscript --json` for a structured reply. Editors can start the language server with `kscript lsp --env dev`. To serve the read-only model catalogue, use `kscript mcp --env local` in the starter. Both commands wait for requests over standard input.
+Direct invocation prints the program output. In a terminal, `kscript run main.kscript` also displays the output. Use `kscript run main.kscript --json` for a structured reply. Editors can start the language server with `kscript lsp --env dev`. To serve [assistants](mcp.md), use `kscript mcp --env local` in the starter. Both commands wait for requests over standard input.
 
 Run `kscript make app site --web` with the developer profile for a [working component and HTTP example](packages.md#web-starter). These workflows run in the included VM. The developer CLI builds a [standalone application](compiler.md#self-contained-builds) with `kscript build main.kscript --out demo` without Rust. The optional `--native` backend and the minimal production CLI’s build command require Rust. Use `demo.exe` on Windows.
 

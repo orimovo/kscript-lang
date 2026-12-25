@@ -108,6 +108,7 @@ An environment is a name under `"environments"` in `kscript.json`, or a block of
 - A run in a terminal says it on one line of standard error: `ENV staging - chosen with --env`. With `--json` the result has `environment` and `reason`.
 - `production` and `prod` are never chosen for a run. Name them with `--env` or `KSCRIPT_ENV`. That holds when it is the only one, when its file is here and for `environment production(default)`. [`kscript deploy`](packages.md#environment-and-deployment-commands) takes the only target there is.
 - `--env none` runs without an environment and without its file. `.env` still counts.
+- An environment that extends `production` counts as production for `kscript shell`, `worker` and `queue`, `--jobs now` and `--service local`. Give one that you develop in a parent of its own.
 - Two `.env.NAME` files and no other hint stop with `KS_ENV_CHOICE`, which has the names.
 - A name nobody declared is `KS_ENVIRONMENT`.
 - `prod`, `dev`, `local` and `ci` also choose which packages may be imported. See [environments and packages](packages.md#install-and-select-tools).
@@ -233,3 +234,30 @@ The [lock](packages.md#environments-in-the-lock) holds the name, variable and ty
 | 5 | 8000 |
 
 The address is always this machine. Only `--listen-public` opens a port to others.
+
+## The `http` settings
+
+They hold for the whole site and go into a built program. `--locked` stops when they changed, until you run `kscript lock`.
+
+```json
+{
+  "http": {
+    "port": 8080,
+    "headers": { "Content-Security-Policy": "default-src 'self'" },
+    "corsOrigins": ["https://app.example.com"],
+    "bodyLimit": "64KB",
+    "uploadLimit": "20MB"
+  }
+}
+```
+
+| Key | Value | Default |
+| --- | --- | --- |
+| `port` | See [above](#the-port-of-a-site) | 8000 |
+| `headers` | Up to 32 headers for [every answer](http.md#the-same-headers-on-every-answer) | Strict ones |
+| `corsOrigins`, `corsPaths`, `corsHeaders`, `corsCredentials` | [Other sites](http.md#answer-a-page-of-another-site) that may read and change things | None |
+| `bodyLimit` | `"1KB"` to `"896KB"` | `"896KB"` |
+| `uploadLimit` | A form with files, `"1KB"` to `"1024MB"` | What the types of the route allow |
+| `contentSecurityPolicy`, `cacheControl`, `referrerPolicy`, `openerPolicy`, `permissionsPolicy`, `cookieDomains`, `redirectOrigins`, `sessionSameSite` | What one answer may set itself. See the [security guide](security.md#loosening-http-defaults) | Nothing looser |
+
+A proxy is not a setting: it belongs to the server, so [`--trust-proxy`](http.md#behind-a-proxy) is in its command.

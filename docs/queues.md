@@ -77,7 +77,7 @@ The compiler checks each dispatch. A wrong type is `KS_TYPE`, an unknown field i
 
 ## Run the jobs
 
-`kscript worker` runs every job of a file that the main program imports. It never runs the main program itself.
+`kscript worker` runs every job of a file that the main program imports. It never runs the main program itself, and no job that a package declares.
 
 | Command | What it does |
 | --- | --- |
@@ -86,11 +86,12 @@ The compiler checks each dispatch. A wrong type is `KS_TYPE`, an unknown field i
 | `kscript worker list` | Shows the jobs and their queues. Asks no service |
 | `--queue Mail,Reading` | Only these queues. The first one goes first |
 | `--workers 4` | Up to 16 jobs at once, each worker in a process of its own |
-| `--json` | One JSON line for each job on standard output. Everything else goes to standard error |
+| `--json` | One JSON line for each job on standard output. Everything else goes to standard error. With `list`, one document |
 
 | About | Rule |
 | --- | --- |
 | Rights | A handler has the rights that you give the command, such as `--read covers`. It never has more than the program itself would have |
+| Settings | A handler has the [environment and settings](settings.md#choose-an-environment) of `kscript run main.kscript`, also with `--env staging`. No launch step or service starts. An environment `production` is refused: build the worker, with `kscript build worker --env production --out FILE` |
 | A missing right | The worker ends with code 3 and names the flag. The job comes back when its `lease` is over, which uses one attempt |
 | Each job | Has a [step budget](security.md) of its own. One that never ends fails, and the worker goes on |
 | What it shows | The job, its number, the attempt and the type of an error. Never a field, and never the message of an error |
@@ -100,23 +101,32 @@ The compiler checks each dispatch. A wrong type is `KS_TYPE`, an unknown field i
 
 ### On a server
 
-Build the worker. It then needs no `kscript` command and takes the same words and options.
+Build the worker. It then needs no `kscript` command.
 
 ```sh
 kscript build worker --out bin/worker
-./bin/worker --service /srv/app/bin/kscript-services --workers 4
+./bin/worker --service /srv/app/bin/kscript-services
 ```
+
+| A built worker | Rule |
+| --- | --- |
+| Words | `once`, `list` and `--queue` as above, and `--log json` for `--json` |
+| Jobs at once | One. It has no `--workers`: start several, such as `systemctl enable --now worker@1 worker@2` with the file below |
+| Stopped by a signal | Ends at once with its job. The job comes back when its `lease` is over, which uses one attempt. Give its queue two `retries` or more |
+
+As `/etc/systemd/system/worker@.service`:
 
 ```
 [Service]
 ExecStart=/srv/app/bin/worker --service /srv/app/bin/kscript-services
 Restart=always
 RestartSec=10
-KillMode=mixed
-SuccessExitStatus=130
+
+[Install]
+WantedBy=multi-user.target
 ```
 
-A built worker ends with code 3 when a job runs out of steps or its service is away, and systemd starts it again. `KillMode=mixed` sends the stop to the worker alone, so the running job can still finish and report to its service. systemd waits 90 seconds for it, or `TimeoutStopSec`.
+It ends with code 3 when its service is away, or when a job ends with an error of KScript itself, such as a missing file or no steps left. systemd starts it again, and the job comes back when its `lease` is over.
 
 On a server the queue has a place that you choose. Put `kscript-services` in a private folder, check it against the release checksum, and create `kscript-services.json` beside it (mode 0600 on macOS and Linux).
 
@@ -133,7 +143,7 @@ On a server the queue has a place that you choose. Put `kscript-services` in a p
 | Data | `.kscript/services/jobs.sqlite` in the project folder. Only you can read it, and Git ignores it. Delete the folder to start again |
 | Accounts | A project with `kscript/auth` gets them too, in `identity.sqlite`. [`kscript serve` shows their mail](auth.md#sign-in-on-your-own-computer) |
 | Has only | A queue and accounts. For a database, mail and the rest write [your own configuration](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md) |
-| Refused | In `prod` and `production`, in `build`, and with an `--edit` folder that contains it. With accounts also `--listen-public` |
+| Refused | In [`prod` and `production`](settings.md), in `build`, and with an `--edit` folder that contains it. With accounts also `--listen-public` |
 
 It gives a right only because you write it. Leave out `--service`, and a program has no queue.
 
@@ -160,7 +170,7 @@ Reading  2      1        0        1
 | `kscript queue delete ID` or `delete --all` | Deletes a failed job, or all of them |
 | `kscript queue clear QUEUE` | Deletes the jobs that wait, also the delayed ones. Not those that run or failed |
 
-`clear` and `delete --all` first say how many jobs they would delete. Add `--yes` to do it. A list shows 100 jobs of a queue and says how to see the next ones. Add `--json` for a script. With `KSCRIPT_ENV=prod` the command is refused, because it can read every job.
+`clear` and `delete --all` first say how many jobs they would delete. Add `--yes` to do it. A list shows 100 jobs of a queue and says how to see the next ones. Add `--json` for a script. In production the command is refused, because it can read every job.
 
 ## Common tasks
 
@@ -183,14 +193,14 @@ kscript run main.kscript --jobs now
 
 | With `--jobs now` | With a queue |
 | --- | --- |
-| `delay`, `on` and `key` are checked and then ignored | The job waits, and a second one with the same key is not added |
+| `delay` and `on` are checked and then ignored, and `key` is ignored | The job waits, and a second one with the same key is not added |
 | One attempt | `retries` and `backoff` of the queue |
 | An error of the handler, or `false`, stops the line that dispatched it | The worker shows it, the program goes on |
 | The handler has the rights of this command | It has those of the worker |
 | `dispatch` returns 0 | It returns the number of the job |
 | `->schedule`, `job.batch` and `queue.enqueue` stop with an error that says what to do | They need a store |
 
-It works with `run` and `test`, never with `serve`, `build` or `KSCRIPT_ENV=prod` (`KS_JOBS_NOW`). Only a `->dispatch(..)` in your own files runs a job. A library cannot start one, because it would do so with your rights.
+It works with `run` and `test`, never with `serve`, `build` or in production (`KS_JOBS_NOW`). Only a `->dispatch(..)` in your own files runs a job. A library cannot start one, because it would do so with your rights.
 
 ### Run one job from your program
 
@@ -237,7 +247,7 @@ queue Dead {}
 queue Reading(retries: 3, backoff: 30s, lease: 60s, deadLetter: Dead, labels: {team: "books"}) {}
 ```
 
-`outcome.code` says why: `rejected`, `failed`, `threw` or `unclaimed`. The dead-letter record holds the payload, the attempt count and the error type, never the error message. Without `deadLetter`, the queue keeps the job as failed.
+`outcome.code` says why: `rejected`, `failed`, `threw` or `unclaimed`. The dead-letter record holds the payload, the attempt count, and the type and message of the error, so keep that queue as private as the first. Without `deadLetter`, the queue keeps the job as failed.
 
 | Queue option | Default | Meaning |
 | --- | --- | --- |

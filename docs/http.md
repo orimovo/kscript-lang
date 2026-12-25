@@ -26,6 +26,26 @@ routes {
 
 Open `http://127.0.0.1:8000/ping`. Use `--port 0` for any free port, or write [`"http": {"port": 8080}`](settings.md#the-port-of-a-site) in `kscript.json`. `GET` also answers `HEAD`.
 
+### Save, and the page follows
+
+`kscript serve` takes over what you save. The page in your browser reloads by itself.
+
+```text
+Serving http://127.0.0.1:8000/
+Reloads on a save
+Reloaded routes/books.kscript in 84 ms
+```
+
+| You save | What happens |
+| --- | --- |
+| Source, `kscript.json` or `.env` | The next request gets the new version. One that runs now ends with the old one |
+| A mistake | The version before it still answers. The terminal and a bar in the page name the file and line |
+| A setting that is missing or wrong | The same |
+| A file of the `--public` folder | The page reloads |
+| Another port, package or right | `KS_RESTART`: stop the command and start it again |
+
+A new version starts without the values that [add-ons](language.md#add-ons) kept, and open WebSockets close with 1012 so that their pages connect again. `--no-reload` or `--locked` keeps the version that started. So do production, `--listen-public` and every built program. Without a terminal, pass `--dev`. All rules: [security](security.md#serving-http).
+
 ## Methods, paths and inputs
 
 ```kscript service
@@ -63,6 +83,28 @@ The verbs are `get`, `head`, `post`, `put`, `patch`, `delete`, `options`, `any` 
 
 A final `:name*` segment takes the rest of the path. You can also type a path: `get(/notes/:id<int>, show)`. See [typed route literals](language.md#typed-route-literals).
 
+### JSON with other names
+
+A webhook has its own names, often in nested objects. Say once where each field comes from, and the handler keeps a struct of your own.
+
+```kscript service
+import "kscript/routes" as routes
+
+struct Repo { name: string, stars: int, login: string }
+json RepoApi for Repo {
+    stars: "stargazers_count"
+    login: "owner.login"
+}
+
+fn store(repo: Repo): string => "{repo.login} has {repo.stars} stars"
+
+routes {
+    post("/repos", store)->reads(RepoApi)
+}
+```
+
+A wrong body answers 422 under the names that were sent, such as `owner.login`. See [JSON mappings](language.md#json-mappings).
+
 ## Responses
 
 | Handler returns | Reply |
@@ -91,7 +133,9 @@ routes {
 }
 ```
 
-`withHeader` accepts only a fixed list: cache, security policy, rate-limit and `WWW-Authenticate` headers. `addCookie` adds a typed cookie.
+`routes.text(body, type: "text/calendar; charset=utf-8")` sets another type, for `html` and `json` too. A status is any number from 200 to 599. `addCookie` adds a typed cookie.
+
+`withHeader` sets any header, such as `X-Trace`. The server keeps the ones that it writes itself, such as `Content-Length`, and `Access-Control-*`, which comes from [`corsOrigins`](#answer-a-page-of-another-site). A looser cache or security policy must be [in kscript.json](security.md#loosening-http-defaults).
 
 ## Files
 
@@ -99,7 +143,7 @@ routes {
 
 A form with a picture reaches a handler as a checked value, and a handler answers with a file.
 
-```kscript fragment
+```kscript service
 import "kscript/http" as http
 import "kscript/routes" as routes
 import "kscript/web" as web
@@ -138,9 +182,29 @@ kscript serve main.kscript --write photos --read photos --locked
 
 A form over 1 MiB waits below `--write` and not in memory. The guards of the route, the other parameters of the handler and its own `->can` come before it is read. All rules are in the [reference](https://kscript.orimovo.co.uk/docs/lib/routes/) and the [security guide](security.md#files-from-outside).
 
+### Files of your site
+
+```sh
+kscript serve --public public
+```
+
+`public/css/site.css` is now `/css/site.css`, with no route. Write `/css/site.css` in the page.
+
+⚠️ This stops when your program has a files route of its own. If any of its files names `routes.files`, the type `routes.Files` or `http.serveFile`, then only your routes send files. A file behind a guard has no second address. A file that is also below the `--read` folder never has an address of its own, so give `--read` another folder.
+
+| | |
+| --- | --- |
+| Names | As they are on the disk, such as `Über uns.pdf` or `Logo@2x.png`. One that starts with a dot is never sent |
+| A route with the same path | The route answers |
+| Again | The browser asks with `ETag` and gets 304 while nothing changed |
+| Parts | `Range` works, so a player can jump in a film. Up to 16 MiB with a digest, larger files without one |
+| Types | Pages, styles, scripts, pictures, fonts, sound, video, PDF, data and zip. Anything else is 404, and your terminal says so while you develop |
+
+A built program has the same flag.
+
 ### Files of other servers
 
-```kscript fragment
+```kscript service
 import "kscript/client" as client
 
 let picture = client.getBytes("https://images.example.org/cat.png")
@@ -152,6 +216,48 @@ echo film.ok ? film.sha256 : film.code
 
 `download` writes straight into the `--write` folder. It also needs `"write": true` beside `"service": true` on `kscript/client` in `kscript.json`. In a request the five seconds of the request end it, so download large files in a [job](queues.md).
 
+### Wait for a slow server
+
+A script or a job waits as long as you say, up to 15 minutes.
+
+```kscript next
+import "kscript/client" as client
+
+let report = client.get("https://api.example.org/report", timeout: 2m)
+if report.ok => echo report.body
+```
+
+A page has five seconds. Start the request in one page and read the answer in a later one.
+
+```kscript next
+import "kscript/client" as client
+import "kscript/http" as http
+import "kscript/routes" as routes
+import "kscript/web" as web
+
+fn begin(): string => client.start(http.Method.GET, "https://api.example.org/report", timeout: 5m)
+fn read(task: client.Task): web.Response {
+    let answer = client.result(task)
+    if answer == null => return routes.text("Not yet", http.accepted)
+    return routes.text(answer.body)
+}
+
+routes {
+    post("/report", begin)
+    get("/report/:task", read)
+}
+```
+
+| Rule | |
+| --- | --- |
+| Time | `timeout:` up to 15 minutes. In a page `client.get(.., timeout: 30s)` throws `ClientError` before anything is sent |
+| The answer | Any worker can read it for an hour, and for a minute after the first time |
+| Sent once | Never again on its own. If the service ended meanwhile, the code is `lost` |
+| At once | 8 for each worker, then `busy` |
+| ⚠️ The task | 64 random characters. Whoever has it can read the answer |
+
+An answer in memory has up to 896 KiB with `maxBytes: 917504`. Use `download` for more.
+
 ## Named routes and redirects
 
 `->name(word)` names a route. `routes.url(word, id: 7)` builds its path and `routes.redirect(word, id: 7)` redirects to it. Values are percent-encoded. An unknown name fails the check.
@@ -160,7 +266,59 @@ For a redirect to another site, use `routes.external("https://...")`. List that 
 
 ## Errors
 
-`throw NotFound "..."` answers 404, `Forbidden` 403 and `Validation` 422. Any other error answers 500 with an empty body. The message is never sent to the client.
+Throw anywhere in a handler or a guard. The type of the error decides the status.
+
+| Thrown | Status |
+| --- | --- |
+| `BadRequest` | 400 |
+| `Unauthorized` | 401 |
+| `Forbidden` | 403 |
+| `NotFound` | 404 |
+| `Conflict` | 409 |
+| `Validation` | 422 |
+| `TooManyRequests` | 429 |
+| `Unavailable`, also when a database does not answer | 503 |
+| `error Name(status: 409)` of your own | [What it says](errors.md#tell-a-visitor-of-a-site) |
+| Anything else | 500 |
+
+```kscript service
+import "kscript/routes" as routes
+
+error SeatTaken(status: 409, exposed)
+
+fn slow(): bool => throw TooManyRequests "One a minute" { retryAfter: 1m }
+fn book(seat: int): string {
+    if seat == 7 => throw SeatTaken "That seat is taken"
+    return "Booked"
+}
+
+routes {
+    post("/seats/:seat", book)
+    post("/late/:seat", book)->use(slow)
+}
+```
+
+`/seats/7` answers 409 with `That seat is taken`, because its declaration says `exposed`. `/late/7` answers 429 with `Retry-After: 60`, and nobody sees `One a minute`: the message of an error that is not `exposed` never leaves the server.
+
+### See what failed
+
+While you develop, the page of an unexpected error shows the error, its message, the lines around it and each call. There is no such page in production, with `--locked` or in a built program.
+
+⚠️ Never run a development server behind a proxy. To the server a proxy on the same computer can look like you, and then its visitors would see your source. Put a built program there, or start with `--locked`.
+
+A site in use writes one line for each request that fails with 500 or more:
+
+```text
+Request failed method=GET route=/books/:id status=500 error=KS_INDEX at=books.kscript:7 calls=main.kscript:4 ms=3
+```
+
+| Field | Is |
+| --- | --- |
+| `route` | The pattern and not the address, which may hold a name or a token |
+| `error`, `at`, `calls` | The type, the place and up to 16 callers |
+| Never there | The message, the address, headers and the body. While you develop, `path` and `message` are there too |
+
+`"http": {"log": "requests"}` in `kscript.json` adds a `Request answered` line for every other request.
 
 `web.refuse("title", "That title is taken")` ends a handler with 422 and names the field. The client gets your words in the JSON, or the person gets [the form back](web.md#show-a-refused-form-again).
 
@@ -168,7 +326,7 @@ For a redirect to another site, use `routes.external("https://...")`. List that 
 
 `->asks(budget)` lets the declared type of the body ask a model: is this email free, does this team exist. The client gets those problems together with all others.
 
-```kscript fragment
+```kscript next
 import "kscript/http" as http
 import "kscript/orm" as orm
 import "kscript/routes" as routes
@@ -185,9 +343,8 @@ struct Signup {
 }
 
 fn budget(request: http.Request): bool {
-    let who = request->header("X-Real-IP") ?? "unknown"
-    // One address first, then everyone together.
-    return shared.take("asks:{who}", limit: 20, per: 1m).allowed and shared.take("asks", limit: 600, per: 1m).allowed
+    // One visitor first, then everyone together.
+    return shared.take("asks:{request.visitor}", limit: 20, per: 1m).allowed and shared.take("asks", limit: 600, per: 1m).allowed
 }
 
 fn signup(input: Signup): string {
@@ -204,11 +361,37 @@ routes {
 | --- | --- |
 | The email is taken and the team is missing | 422 with both, or the page of [`->refused(page)`](web.md#show-a-refused-form-again) |
 | The budget is spent | 429, and the handler does not run |
-| The database does not answer | 500 without a body |
+| The database does not answer | 503 without a body |
 
 ⚠️ Count each address and everyone together, as here. A guest can have many addresses. While the second limit is spent, nobody can send the form, so set it well above a busy minute.
 
 A route that asks must name a budget. The [language reference](language.md#ask-a-model-about-a-field) has every rule. Needs `kscript/routes` 0.6.0-rc.7, `kscript/orm` 0.1.0-rc.23 and a KScript after 0.16.0.
+
+## Remember a visitor
+
+[kscript/session](https://kscript.orimovo.co.uk/docs/lib/session/) keeps values for a visitor who is not signed in, such as a basket.
+
+```kscript next
+import "kscript/http" as http
+import "kscript/routes" as routes
+import "kscript/session" as session
+
+struct Cart { books: list<int> }
+
+fn cart(request: http.Request): Cart => session.get(request, "cart") ?? {books: []}
+fn show(request: http.Request): string => "{cart(request).books.length} books"
+fn add(request: http.Request, id: int): routes.Redirect {
+    session.put(request, "cart", {books: cart(request).books->push(id)})
+    return routes.redirect(cartPage)
+}
+
+routes {
+    get("/cart", show)->name(cartPage)
+    post("/cart/:id", add)
+}
+```
+
+It needs `"service": true` for the package and `--service` with [kscript-services](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md). For a cookie of your own, call `http.addCookie({name: "theme", value: "dark", maxAge: 86400})` anywhere before the answer, and read it with `http.cookie(request, "theme")`.
 
 ## Guards and groups
 
@@ -233,6 +416,132 @@ routes {
 
 A refusal answers 403 unless you give `failure:`. `->can(policy)` reads as a permission check and works the same way. Outer group guards run first. See [guards on functions](language.md#guards-on-functions).
 
+### Send people to the sign-in page
+
+`to:` names the page that a refused browser goes to.
+
+```kscript next
+import "kscript/auth" as auth
+import "kscript/http" as http
+import "kscript/routes" as routes
+
+fn signIn(): string => "The form"
+fn enter(request: http.Request): routes.Redirect => routes.next(request, home)
+fn account(user: auth.User): string => user.name
+
+routes {
+    get("/", signIn)->name(home)
+    get("/sign-in", signIn)->use(auth.guest, to: account)
+    post("/sign-in", enter)
+    group("/account", use: auth.member, to: signIn) {
+        get("/", account)
+    }
+}
+```
+
+| Who asks | Answer |
+| --- | --- |
+| A browser that opens `/account?tab=2` | 303 to `/sign-in?next=%2Faccount%3Ftab%3D2` |
+| A program, a form or a script | 401 |
+| A signed-in browser that opens `/sign-in?next=%2Faccount` | 303 to `/account`. Without `next` it goes to the page of `to:` |
+| A browser that follows a link from another site, such as webmail | The page opens once more by itself, because `auth.member` does not count a cookie on the first visit |
+
+`routes.next(request, home)` is where to go after signing in. It takes `next` only when that is a path of your own site.
+
+## Change every answer
+
+`after:` names a function that gets each answer before it goes out.
+
+```kscript next
+import "kscript/http" as http
+import "kscript/routes" as routes
+import "kscript/web" as web
+
+fn stamped(request: http.Request, answer: web.Response): web.Response {
+    return answer->withHeader("X-Served-By", "books")
+}
+fn books(): string => "Dune"
+
+routes(after: stamped) {
+    get("/books", books)
+}
+```
+
+| Where | Sees |
+| --- | --- |
+| `->after(f)` on a route | This route |
+| `group("/api", after: f)` | Its routes, also when a guard refused |
+| `routes("routes/api.kscript", after: f)` in `bootstrap` | The routes of that file |
+| `routes(after: f) { }` or `bootstrap(after: f) { }` | Everything, also 404 and 405 |
+
+- `after: [first, second]` takes several. Inner ones run first.
+- The message of an error that is not `exposed` is not in `answer`.
+- If the function throws, the answer is a bare 500.
+- `bootstrap(use: guard, to: page) { }` puts a guard before all routes of the listed files.
+
+## The same headers on every answer
+
+```json
+{
+  "http": {
+    "headers": {
+      "Content-Security-Policy": "default-src 'self'",
+      "Strict-Transport-Security": "max-age=31536000"
+    }
+  }
+}
+```
+
+They come with pages, files, 404 and errors. `Content-Security-Policy` comes with pages only. A header that a handler sets itself wins. Keep `Cache-Control` out of this list when a page is for one visitor: a shared cache would hand it to others. ⚠️ Without a `Content-Security-Policy` a page blocks its own stylesheets, pictures and scripts. `default-src 'self'` allows those of your site.
+
+## Answer a page of another site
+
+Browsers keep other sites away from your answers. Name the sites that may read them, and KScript also answers the `OPTIONS` questions of a browser.
+
+```json
+{
+  "http": {
+    "corsOrigins": ["https://app.example.com", "http://localhost:5173"],
+    "corsPaths": ["/api"],
+    "corsHeaders": ["X-Trace"]
+  }
+}
+```
+
+| Key | Meaning | Without it |
+| --- | --- | --- |
+| `corsOrigins` | Sites that may read your answers. `["*"]` is every site, without cookies | None |
+| `corsPaths` | Only below these paths | Every path |
+| `corsHeaders` | More headers that a page may send | `Authorization` and `Content-Type` |
+| `corsCredentials` | `true` lets those sites send cookies | No cookies. A change that arrives with one is 403 |
+
+- An origin of this computer counts only while you develop.
+- ⚠️ `corsCredentials` is for a subdomain of your own site. A browser never sends a `SameSite=Lax` or `Strict` cookie from another site. Such a site sends `Authorization: Bearer ..` instead.
+
+### Forms of other sites
+
+A page of another site cannot change anything here. A `POST`, `PUT`, `PATCH` or `DELETE` that a browser sends from there answers 403 before your guards run. The sites of `corsOrigins` may, with a cookie only under `corsCredentials`, and so may programs that are no browser. For an address that other sites must post to, such as a sign-in answer, write `group("/hook", anySite: true) { .. }` and check the message yourself.
+
+## Behind a proxy
+
+```sh
+./shop --serve --listen 127.0.0.1:8080 --trust-proxy 127.0.0.1
+```
+
+| `--trust-proxy` | Believes `X-Forwarded-For` and `X-Forwarded-Proto` of |
+| --- | --- |
+| `127.0.0.1` or `10.0.0.0/8` | A proxy at this address. Repeat it for more, up to 16 |
+| `env:PROXY_SECRET` | A proxy that sends the value of this variable as `X-Proxy-Secret` |
+
+| Then | Is |
+| --- | --- |
+| `request.ip` | The address of the visitor |
+| `request.scheme` | `https` when the visitor used it |
+| `request->origin()` | `https://shop.example`, from the scheme and `Host` |
+| `request.visitor` | What to count a visitor by: the address, or the /64 of an IPv6 one |
+
+Without the flag these headers count for nothing, because anybody can write them. `request.ip` is then the address of the connection.
+
 ## Split routes into files
 
 List route files in a `bootstrap` block in the entry file. Each file holds one `routes` block. `prefix:` and `use:` apply to that file only, so guard every file that serves a protected path.
@@ -253,11 +562,14 @@ For full control, call `http.receive()` and `http.respond(request, status, body)
 | --- | --- |
 | Grant | `"listen": true` on `kscript/routes` in `kscript.json`, then `kscript lock` |
 | Listener | Loopback by default. `--listen-public` exposes plain HTTP, so use a TLS proxy |
-| Request | 917,504 bytes of body. A form for a struct is at most 8,192 characters, not counting its files |
-| Files in a form | At most what their types allow, up to 1 GiB. Over 1 MiB needs `--write` |
+| Request | 896 KB of body. A form for a struct is at most 8,192 characters, not counting its files |
+| A smaller body | `"http": {"bodyLimit": "64KB"}` for the whole site, or `->bodyLimit(4096)` for one route. Larger is 413 |
+| Files in a form | At most what their types allow, up to 1 GiB, or `"uploadLimit": "20MB"`. Over 1 MiB needs `--write` |
+| More than 896 KB of JSON | Send it as a file of a form. One value of a program holds at most 1 MiB |
 | Not text | A body of another type arrives in `request.bytes` |
 | Workers | `--workers 1..32`, default 1. Each request starts with fresh state |
 | Time | Five seconds for each request |
-| CORS | Not built in. Serve the page and API from one origin, or add the headers in your proxy |
+| Order | Host limits, `OPTIONS` of other sites, the check of other sites, guards from the outside in, `->can`, the body, the handler, `after` from the inside out |
+| Other sites | They cannot read or change anything unless `corsOrigins` names them |
 
 See [serving HTTP](security.md#serving-http), [server sockets](security.md#server-sockets) and [sign-in](auth.md).

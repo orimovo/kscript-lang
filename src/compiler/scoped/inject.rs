@@ -10,7 +10,7 @@ const FILES: i64 = 16;
 impl Context<'_> {
     /// The most bytes of a file that this type takes, when it is the upload of
     /// the HTTP library or composes it.
-    fn largest_file(&self, kind: &str) -> Option<i64> {
+    pub(in crate::compiler) fn largest_file(&self, kind: &str) -> Option<i64> {
         let id = rule_id(kind)?;
         let gid = self.base_of(id);
         let upload = |t: &usize| {
@@ -96,7 +96,7 @@ impl Compiler<'_, '_> {
                     && *k != "handleHtml"
             })
             .collect();
-        names.sort_unstable();
+        maps::sort(&mut names);
         let (mut named, mut json) = (vec![], None);
         for name in names {
             let id = self.cx.names[c.owner][name];
@@ -166,6 +166,28 @@ impl Compiler<'_, '_> {
             && self.exported(c.owner, "input")
     }
 
+    /// The most bytes that the files of one posted value of this type hold.
+    pub(in crate::compiler) fn files_of(&self, ty: &str) -> Option<i64> {
+        let rules = &self.cx.program.rules;
+        let of = |kind: &str| rule_id(kind).map(|id| &rules[id]);
+        let body = of(ty)?;
+        // A union takes one of its types, so the largest of them counts.
+        let types: Vec<_> = match body.base {
+            UNION => body.fields.values().filter_map(|kind| of(kind)).collect(),
+            _ => vec![body],
+        };
+        let most = types.into_iter().filter_map(|ty| {
+            let files = ty.fields.values().filter_map(|kind| {
+                let kind = kind.trim_end_matches('?');
+                let many = kind.strip_suffix("[]").map(|k| k.trim_end_matches('?'));
+                let largest = self.cx.largest_file(many.unwrap_or(kind))?;
+                Some(largest.saturating_mul(if many.is_some() { FILES } else { 1 }))
+            });
+            files.reduce(i64::saturating_add)
+        });
+        Some(most.max()?.min(crate::bodies::LARGEST as i64))
+    }
+
     /// The hooks of a route whose handler takes files, before it is chosen and
     /// before its body is read, and the most bytes that those files may hold:
     /// the `rule size` lines of their types, or one value for a type without any.
@@ -184,29 +206,9 @@ impl Compiler<'_, '_> {
         let Some(body) = params.iter().find(|p| self.bodied(c, owner, p)) else {
             return Ok(None);
         };
-        let rules = &self.cx.program.rules;
-        let of = |kind: &str| rule_id(kind).map(|id| &rules[id]);
-        let Some(body) = of(&self.cx.resolve(owner, &body.ty)) else {
+        let Some(most) = self.files_of(&self.cx.resolve(owner, &body.ty)) else {
             return Ok(None);
         };
-        // A union takes one of its types, so the largest of them counts.
-        let types: Vec<_> = match body.base {
-            UNION => body.fields.values().filter_map(|kind| of(kind)).collect(),
-            _ => vec![body],
-        };
-        let most = types.into_iter().filter_map(|ty| {
-            let files = ty.fields.values().filter_map(|kind| {
-                let kind = kind.trim_end_matches('?');
-                let many = kind.strip_suffix("[]").map(|k| k.trim_end_matches('?'));
-                let largest = self.cx.largest_file(many.unwrap_or(kind))?;
-                Some(largest.saturating_mul(if many.is_some() { FILES } else { 1 }))
-            });
-            files.reduce(i64::saturating_add)
-        });
-        let Some(most) = most.max() else {
-            return Ok(None);
-        };
-        let most = most.min(crate::bodies::LARGEST as i64);
         let expect = self.fixed_hook(c, "expectFiles", 2)?;
         let take = self.fixed_hook(c, "takeFiles", 1)?;
         let f = self.cx.functions[expect - 1].1;
@@ -464,12 +466,9 @@ impl Compiler<'_, '_> {
     /// `form(self): map?`: the fields of a posted form, or null for another
     /// kind of body. A child of the block may have that name too, and so may a
     /// function of the library that takes more than the block.
-    fn form_hook(&self, c: &Contract) -> Result<Option<usize>> {
+    pub(super) fn form_hook(&self, c: &Contract) -> Result<Option<usize>> {
         let named = self.cx.names[c.owner].get("form").copied();
-        let hook = named.filter(|&id| {
-            let f = self.cx.functions[id - 1].1;
-            receiver_hook(c.block, f) && f.params.len() == 1 && f.result != c.block.result
-        });
+        let hook = named.filter(|&id| form_receiver(c.block, self.cx.functions[id - 1].1));
         let Some(id) = hook else {
             return Ok(None);
         };
@@ -582,15 +581,18 @@ impl Compiler<'_, '_> {
         self.patch(have);
         // `&` reads a form and `%` is strict. `~` converts the text of either
         // for a library that cannot tell them apart.
+        // A mapping's rule names the struct, and says how alone.
+        let mapped = c.reads.take().map(|id| format!("={id}"));
         let read = |this: &mut Self, how: char| {
+            let mapped = mapped.as_deref().filter(|_| how == '%');
             if let Some(asked) = asked {
-                let key = this.key(&how.to_string());
+                let key = this.key(mapped.unwrap_or(&how.to_string()));
                 this.emit(Op::Store(asked.sent));
                 this.emit(Op::String(key));
                 this.emit(Op::Store(asked.how));
                 this.emit(Op::Load(asked.sent));
             }
-            let key = this.key(&format!("{how}{base}"));
+            let key = this.key(mapped.unwrap_or(&format!("{how}{base}")));
             let boundary = this.emit(Op::Boundary(key));
             this.spans[boundary] = at;
         };
@@ -608,12 +610,9 @@ impl Compiler<'_, '_> {
         let mut ok = match asked {
             None => self.emit(Op::Jump(0)),
             Some(asked) => {
-                let checked = self.key("");
                 self.emit(Op::Store(slot));
                 self.emit(Op::Load(slot));
                 self.emit(Op::Store(asked.sent));
-                self.emit(Op::String(checked));
-                self.emit(Op::Store(asked.how));
                 self.emit(Op::Null);
                 self.emit(Op::Jump(0))
             }

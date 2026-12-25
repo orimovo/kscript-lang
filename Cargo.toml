@@ -64,6 +64,14 @@ overflow-checks = true
 
 [lints.rust]
 unsafe_code = "forbid"
+# Only `image/` has it: the runtime of a built program with windows.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("own"))'] }
+
+[lints.clippy]
+# With the test in the pattern, what fails it goes on to the next arm.
+collapsible_match = "allow"
+# `cfg!` says which parts this build has.
+assertions_on_constants = "allow"
 
 [features]
 default = []
@@ -72,11 +80,12 @@ parallel-exec = []
 fast-build = []
 fmt = []
 css = []
-mcp = ["dep:ed25519-dalek"]
+mcp = ["docs", "fmt"]
 stats_alloc = ["dep:stats_alloc"]
 lsp = ["dep:ed25519-dalek"]
 host = ["dep:socket2", "dep:ed25519-dalek"]
 debug = ["lsp"]
-docs = ["lsp", "host"]
+# Describes every library, also the one that only tests may use.
+docs = ["lsp", "host", "testing"]
 testing = []
 ide = ["lsp", "docs", "fmt", "css", "testing", "dep:ctrlc", "dep:rawzip"]

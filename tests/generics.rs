@@ -750,3 +750,40 @@ fn a_fallback_is_a_parameter_of_the_same_free_type() {
         "KS_TYPE",
     );
 }
+
+// What was kept or sent as untyped data. The place says what it should be.
+const READ: &str = r#"
+struct Cart { items: list<int>, note?: string }
+fn read<T>(text: string): T? => text->parseJson()
+"#;
+
+#[test]
+fn a_result_no_argument_fixes_takes_the_type_of_its_place() {
+    parity(
+        &format!(
+            r#"{READ}
+fn same<T>(item: T): T? => item
+fn cart(text: string): Cart => read(text) ?? {{items: [0]}}
+fn size(cart: Cart?): int => cart == null ? -1 : cart.items.length
+let full = {{items: [1, 2]}}->toJson()
+let one: Cart? = read({{items: [7], other: 1}}->toJson())
+let old: Cart? = read({{items: "seven"}}->toJson())
+let none: Cart? = read("null")
+let count: int = read("3") ?? 1
+let wrong: int = read("true") ?? 1
+let names: list<string>? = read("[1]")
+let plain = read("4.5")
+// An argument says what this one is, so another type stays a mistake.
+let fixed: int? = same("a") catch Type => 9
+echo "{{size(one)}} {{old == null}} {{none == null}} {{count}} {{wrong}} {{names == null}} {{plain}} {{fixed}}"
+echo "{{cart(full).items.length}} {{cart("5").items[0]}} {{size(read(full))}} {{size(read("1"))}}"
+"#
+        ),
+        "1 true true 3 1 true 4.5 9\n2 0 2 -1",
+    );
+    // A literal beside it is checked as the type of the place.
+    fails(
+        &format!("{READ}let c: Cart = read(\"1\") ?? {{item: []}}\n"),
+        "KS_FIELD",
+    );
+}

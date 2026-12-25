@@ -60,7 +60,7 @@ export fn invalid(self: State, err: map): string => "{self.denied > 0 ? self.den
     ROUTES.replace(old, limited)
 }
 
-const APP: &str = r#"import './http.kscript' as http
+pub(crate) const APP: &str = r#"import './http.kscript' as http
 import './orm.kscript' as orm
 import './auth.kscript' as auth
 import './routes.kscript' as routes
@@ -87,7 +87,7 @@ fn sent(form: map): string => routes("/users", sent: form, browser: false) { pos
 fn json(body: map): string => routes("/users", json: body, browser: false) { post("/users", signup)->asks(budget) }
 "#;
 
-fn application() -> Project {
+pub(crate) fn application() -> Project {
     let p = Project::new();
     p.put("http.kscript", HTTP);
     p.put("orm.kscript", ORM);
@@ -902,4 +902,62 @@ fn describe_lists_what_a_body_asks() {
         ])
     );
     assert_eq!(asks("Team"), Value::Null);
+}
+
+/// The code and the place of each mistake that `check` lists.
+fn mistakes(p: &Project, source: &str) -> Vec<(String, String)> {
+    p.put("main.test.kscript", source);
+    let (status, data) = p.run(&["check", "main.test.kscript"]);
+    assert_eq!(status, Some(3), "{data}");
+    let mut all = data["diagnostics"].as_array().unwrap().clone();
+    all.sort_by_key(|e| e["start"].as_u64());
+    let text = |e: &Value| {
+        let at = |key: &str| e[key].as_u64().unwrap() as usize;
+        (
+            e["code"].as_str().unwrap().to_owned(),
+            source[at("start")..at("end")].to_owned(),
+        )
+    };
+    all.iter().map(text).collect()
+}
+
+#[test]
+fn wrong_ask_lines_and_wrong_routes_are_listed_together() {
+    let p = application();
+    let source = format!(
+        r#"{APP}
+struct Join {{
+    email: email
+    team: models.Team.Id
+    ask email free in models.User.mail
+    ask team exists in models.Nobody
+    ask email free in models.User.email
+}}
+fn join(input: Join): string => input.email
+fn plain(): string => "x"
+fn page(form: map): string => "x"
+echo routes("/users") {{
+    post("/a", signup)
+    post("/b", signup)->asks(plain)
+    post("/c", signup)->asks(budget)->asks(budget)
+    post("/d", signup)->asks(budget)->refused(page, page)
+    post("/e", signup)->asks(budget)
+}}
+fn made(): Join => Join(email: "a@example.test", team: false)
+echo totl
+"#
+    );
+    let found = mistakes(&p, &source);
+    let expected = [
+        ("KS_FIELD", "mail"),
+        ("KS_NAME", "models.Nobody"),
+        ("KS_MISSING", "signup"),
+        ("KS_TYPE", "plain"),
+        ("KS_DUPLICATE", "asks"),
+        ("KS_ARGUMENT", "page"),
+        ("KS_TYPE", "false"),
+        ("KS_NAME", "totl"),
+    ];
+    let expected = expected.map(|(code, at)| (code.to_owned(), at.to_owned()));
+    assert_eq!(found, expected);
 }

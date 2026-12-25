@@ -37,7 +37,7 @@ Each entry in the [manifest](../examples/compatibility/cases.json) identifies it
 
 ## Milestone 1 prototype
 
-With rustup installed, the repository pins Rust 1.91.1. Run the same checks as CI.
+With rustup installed, the repository pins Rust 1.95.0. Run the same checks as CI.
 
 ```sh
 cargo fmt --all --check
@@ -61,15 +61,15 @@ The [language example](../examples/language.kscript) exercises functions, recurs
 | --- | --- |
 | `run FILE [WORDS]` | Resolve and compile, then execute the in-memory instruction stream. The words go to the script's [`main`](language.md#script-arguments) |
 | `run FILE --gc-stats` | Report list and map lifetimes on success and checked runtime failures. [Collection guide](compiler.md#automatic-memory-reclamation) |
-| `check FILE` | Parse and check every reachable module without executing it. Dynamically resolved operations still require runtime checks. |
+| `check FILE` | Parse and check every reachable module without executing it, and [list every mistake](formatting.md#find-mistakes). Dynamically resolved operations still require runtime checks. |
 | `build FILE --out PATH` | Generate direct Rust functions, then invoke rustc on this host. Choose a fresh output path. |
 | `bytecode FILE` | Show the instructions, source ranges, call layouts and string pool. Treat this output as source code for privacy. |
 | `emit-rust FILE` | Inspect generated Rust without invoking the toolchain |
 | `describe FILE`, `explain FILE`, `tree FILE` | Inspect symbols or the module graph. `describe` without a file returns the catalogue. |
 | `complete FILE OFFSET` | Suggest fields, methods, exports and arguments. Simple receivers follow parameters, prior locals, branches and shadowing. General expression inference remains open. |
-| `fmt FILE --env ci` | Dispatch the separately installed `kscript-fmt` executable. Also available in dev and local environments. |
+| `fmt [--check] [PATH]` | [Format files in place](formatting.md) with the separately installed `kscript-fmt` executable. Not in prod. |
 | `css [PATH] --out DIR --var name=value` | Dispatch the separately installed `kscript-css` executable to compile [`.ks.css` and `.ks.scss`](language.md#stylesheets-kscript-css). Not in prod. |
-| `mcp --env dev` | Serve the offline catalogue with the optional [MCP library](llm.md#use-the-offline-catalogue). |
+| `mcp --env dev` | Serve the docs, checks and runs to assistants with the optional [MCP library](mcp.md). |
 | `make app DIR`, `lib get --omit=local` | Generate an app with labelled tools or select libraries for this directory. See [package profiles](packages.md#choose-libraries-by-label). |
 | `env FILE`, `env FILE --env staging` | List the environments, the one that runs and why, and [where each setting comes from](settings.md#see-every-setting). |
 | `make route Status`, `make env Staging` | Generate a [standalone route or a deployment target](scaffolding.md#generate-routes-and-environments). |
@@ -158,7 +158,7 @@ The comparisons below are pinned to their original commits. Use this table for t
 | Generation | [38 checked templates](../tests/make.rs) including guards and middleware, dry runs, batch generation, project overrides and [four working starters](../tests/projects.rs) | Interactive CLI wizard, project-wide template packs and automatic route registration |
 | Application code | [Source audit](#migration-size-check) measures 21 pairs with a 110% ceiling. [Typed blocks](../tests/typed_blocks.rs) call a library export with the usual argument checks. | Remaining samples, exact large integers, equivalent whole-site behaviour and measured cost of shared helpers |
 | Host access | [Local package delegations](../tests/package_authority.rs) cover six operation groups, lock drift and denied transitive calls. [HTTP serving](security.md#serving-http) starts on loopback without a certificate. | Per-package runtime resources, separate provider operations and externally audited deployment policies |
-| Tooling | [Test filter](../tests/test_runner.rs), [CLI updates and uninstall](install.md) and [first app](guide.md) | Earlier preview releases do not include every command |
+| Tooling | [Test filter](../tests/test_runner.rs), [CLI updates and uninstall](install.md) and [first app](guide.md) | |
 | Publishing | [Static documentation from native components](../site/README.md), locked graph, tested rendering, original theme and local search | Translation coverage and production cutover |
 | Coding agents | [Project guides](llm.md#generate-a-project-guide), entry and package exports, generated command and type references, preview and CI drift checks | Automatic refresh and route or call graphs |
 | Editor | [Project navigation](llm.md#connect-an-ide) in extension 0.4.1 and the preview host adds trusted folder selection, closed-file definitions, references and checked renames. Tests exercise unsaved buffers, imports, changed locks and trust loss. 0.4.0 covered the original 23 commands, snippets, importer, Docs and Make in the packaged extension. | Argument-specific suggestions, automatic import fixes, field and extension-method renames, background indexing, full GUI and debugger acceptance |

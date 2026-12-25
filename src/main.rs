@@ -2,14 +2,22 @@
 mod agents;
 #[cfg(feature = "host")]
 mod ahead;
+#[cfg(all(feature = "host", feature = "fast-build"))]
+mod app_build;
+#[cfg(feature = "host")]
+mod app_folders;
 #[cfg(any(feature = "host", feature = "parallel-exec"))]
 mod arm;
 #[cfg(feature = "host")]
 mod asking;
 mod assign;
+#[cfg(feature = "mcp")]
+mod assistant;
 mod backend;
 #[cfg(feature = "host")]
 mod bodies;
+#[cfg(feature = "host")]
+mod built_files;
 #[cfg(any(feature = "lsp", feature = "mcp", feature = "host"))]
 mod catalogue;
 mod checked;
@@ -22,9 +30,11 @@ mod compiler;
 mod connect;
 #[cfg(feature = "debug")]
 mod debug;
+#[cfg(all(feature = "host", feature = "ide"))]
+mod details;
 #[cfg(feature = "host")]
 mod disk;
-#[cfg(any(feature = "lsp", feature = "testing"))]
+#[cfg_attr(not(feature = "lsp"), allow(dead_code))]
 mod doc;
 #[cfg(feature = "docs")]
 mod docs;
@@ -38,7 +48,10 @@ mod embedded;
 #[cfg(feature = "host")]
 mod entry;
 #[cfg(feature = "host")]
+mod failures;
+#[cfg(feature = "host")]
 mod files;
+mod fixes;
 mod form;
 mod frontend;
 mod gc;
@@ -51,40 +64,62 @@ mod image;
 #[cfg(feature = "fast-build")]
 mod image_codec;
 // Plan step 11 prototype. No build can read or write one yet.
+#[cfg(feature = "lsp")]
+mod in_place;
 #[cfg(test)]
 mod ir;
 #[cfg(feature = "host")]
 mod issues_starter;
 mod json;
+#[cfg(feature = "host")]
+mod lines;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod local_service;
 #[cfg(feature = "lsp")]
 mod lsp;
 #[cfg(feature = "host")]
 mod make;
+mod mapped;
 mod maps;
 mod memory;
-mod migrate;
+#[cfg(feature = "lsp")]
+mod mend;
 mod modules;
 mod naming;
 mod native;
+#[cfg(feature = "host")]
+mod own;
 mod pack_codec;
 #[cfg(any(feature = "host", feature = "parallel-exec"))]
 mod packed;
+mod problems;
 #[cfg(feature = "host")]
 mod process;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod program_command;
+#[cfg(feature = "host")]
+mod programs;
+#[cfg(feature = "host")]
+mod proxy;
 mod prune;
 mod refinement;
+mod regex;
+#[cfg(feature = "host")]
+mod releases;
+#[cfg(all(feature = "host", feature = "ide"))]
+mod reload;
 mod runtime;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod schedule;
+#[cfg(feature = "host")]
+mod seal;
 #[cfg(feature = "host")]
 mod service;
 #[cfg(feature = "host")]
 mod settings;
 mod sha256;
+#[cfg(all(feature = "host", feature = "ide"))]
+mod shell;
 mod slots;
 #[cfg(feature = "host")]
 mod sockets;
@@ -102,6 +137,7 @@ mod test_app;
 mod test_data;
 #[cfg(feature = "testing")]
 mod test_runner;
+mod title;
 mod update;
 mod values;
 mod version;
@@ -128,6 +164,15 @@ static HEAP: meter::Meter = meter::Meter;
 #[global_allocator]
 static HEAP: &stats_alloc::StatsAlloc<std::alloc::System> = &stats_alloc::INSTRUMENTED_SYSTEM;
 
+/// A text constant of a program. The compiler adds them one at a time.
+type Constant = std::rc::Rc<str>;
+/// A text of a rule.
+type Name = String;
+type Names = std::collections::BTreeSet<Name>;
+type Fields = std::collections::BTreeMap<Name, Name>;
+/// The locals that a call fills or a function value keeps, one list for each.
+type Layouts = Vec<Vec<usize>>;
+
 const COMMANDS: &[&str] = &[
     "help",
     "update",
@@ -148,17 +193,18 @@ const COMMANDS: &[&str] = &[
     "run",
     #[cfg(feature = "host")]
     "serve",
-    #[cfg(feature = "host")]
-    "env",
     #[cfg(all(feature = "host", feature = "ide"))]
     "schedule",
     #[cfg(all(feature = "host", feature = "ide"))]
     "worker",
+    #[cfg(all(feature = "host", feature = "ide"))]
+    "shell",
+    #[cfg(feature = "host")]
+    "env",
     "emit-rust",
     "build",
     "bench",
     "tree",
-    "migrate",
     "lock",
     "lib",
     "make",
@@ -203,6 +249,13 @@ fn web_entry(modules: &[modules::Module]) -> bool {
             .imports
             .values()
             .any(|&id| modules.get(id).is_some_and(modules::Module::may_listen))
+}
+
+/// Long work inside one operation asks this, in every backend.
+fn check_deadline() -> std::result::Result<(), &'static str> {
+    #[cfg(feature = "host")]
+    system::check_deadline()?;
+    Ok(())
 }
 
 /// Whether the program waits for an incoming connection.
@@ -268,6 +321,10 @@ fn command(
         if file != "get" {
             return Err(usage());
         }
+        #[cfg(feature = "ide")]
+        if !extra.iter().any(|flag| flag == "--global") {
+            modules::commands::recover()?;
+        }
         let mut omit = Vec::new();
         let mut global = false;
         for flag in extra {
@@ -283,7 +340,12 @@ fn command(
         return modules::lib_get(&root, &omit);
     }
     if action == "make" && file == "app" {
-        let known = |f: &str| matches!(f, "--web" | "--api" | "--fullstack" | "--issues");
+        let known = |f: &str| {
+            matches!(
+                f,
+                "--web" | "--api" | "--fullstack" | "--desktop" | "--issues"
+            )
+        };
         let dry = extra.len() == 3 && extra[2] == "--dry-run";
         let (directory, profile) = match &extra[..extra.len() - usize::from(dry)] {
             [dir] => (dir, "app"),
@@ -342,13 +404,6 @@ fn command(
             dev,
         );
     }
-    if action == "migrate" {
-        // Only the preview exists. Applying a reviewed report comes later.
-        return match extra {
-            [flag] if flag == "--dry-run" => migrate::preview(path, dev),
-            _ => Err(usage()),
-        };
-    }
     let locked = extra.last().is_some_and(|s| s == "--locked");
     let extra = if locked {
         &extra[..extra.len() - 1]
@@ -365,7 +420,7 @@ fn command(
     if !runnable && !extra.is_empty() {
         return Err(usage());
     }
-    let modules = modules::load(path, dev)?;
+    let modules = modules::mistakes::of(modules::load(path, dev), path, dev)?;
     #[cfg(feature = "host")]
     if runnable {
         use modules::environment;
@@ -376,10 +431,10 @@ fn command(
         if locked {
             return Err(usage());
         }
-        compiler::compile(&modules)?;
+        modules::mistakes::of(compiler::compile(&modules), path, dev)?;
         return modules::lock_program(&modules);
     }
-    let _graph = modules::lock_auto(&modules, locked)?;
+    let _ = modules::mistakes::of(modules::lock_auto(&modules, locked), path, dev)?;
     let module_info = || {
         modules
             .iter()
@@ -417,7 +472,11 @@ fn command(
             _ => Err(usage()),
         };
     }
-    let mut compiled = compiler::compile(&modules)?;
+    let mut compiled = modules::mistakes::of(compiler::compile(&modules), path, dev)?;
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if runnable {
+        development()?;
+    }
     #[cfg(feature = "parallel-exec")]
     if action == "run" {
         compiled.program.arm();
@@ -427,15 +486,22 @@ fn command(
         compiled.program.arm_reads();
         compiled.program.lend();
     }
-    if action == "emit-rust" {
-        compiled.trace(&modules[0].path, false);
+    #[cfg(feature = "host")]
+    let service = matches!(action, "run" | "serve") && receives(&compiled.program);
+    #[cfg(not(feature = "host"))]
+    let service = false;
+    if action == "emit-rust" || service {
+        compiled.trace(&modules[0], false);
     }
-    #[cfg(feature = "lsp")]
+    #[cfg(feature = "host")]
+    failures::watch(&compiled.program.rules);
     if matches!(action, "check" | "explain" | "describe")
-        && let Some(error) = doc::errors(&modules[0], &modules).into_iter().next()
+        && let Some(error) = modules::mistakes::joined(doc::errors(&modules[0], &modules))
     {
         return Err(error);
     }
+    #[cfg(feature = "host")]
+    let still = action == "serve" && extra.iter().any(|flag| flag == "--no-reload");
     // The port kscript.json gives, where no flag says another.
     #[cfg(feature = "host")]
     let placed: Vec<String> = {
@@ -445,8 +511,18 @@ fn command(
         let own = extra.iter().any(|flag| flags.contains(&flag.as_str()));
         let port = modules[0].port(chosen).filter(|_| !own);
         let port = port.into_iter();
+        // Somebody who watches a terminal develops, unless they run production.
+        let shown = modules::environment::developing(modules[0].root());
+        let watched = std::io::IsTerminal::is_terminal(&std::io::stderr());
+        let dev = shown && (watched || extra.iter().any(|flag| flag == "--dev"));
         port.flat_map(|port| ["--port".to_owned(), port.to_string()])
-            .chain(extra.iter().cloned())
+            .chain(
+                extra
+                    .iter()
+                    .filter(|flag| *flag != "--dev" && !(still && *flag == "--no-reload"))
+                    .cloned(),
+            )
+            .chain(dev.then(|| "--dev".to_owned()))
             .collect()
     };
     if action == "run" && extra.iter().any(|flag| flag == "--help" || flag == "-h") {
@@ -476,7 +552,7 @@ fn command(
         && !extra
             .iter()
             .any(|s| s == "--serve" || s.starts_with("--listen") || s == "--gc-stats")
-        && receives(&compiled.program)
+        && service
         && web_entry(&modules);
     #[cfg(all(feature = "host", feature = "ide"))]
     if serves && modules::at_once() {
@@ -485,6 +561,19 @@ fn command(
             "A web program does not take --jobs now",
         ));
     }
+    #[cfg(feature = "host")]
+    let compiled = std::rc::Rc::new(compiled);
+    // A program with a window needs the window program, and no flag for it.
+    #[cfg(feature = "host")]
+    let with_program;
+    #[cfg(feature = "host")]
+    let extra = if action == "run" && compiled.program.owns() {
+        programs::explain(&compiled);
+        with_program = programs::with_program(&compiled, extra)?;
+        &with_program[..]
+    } else {
+        extra
+    };
     #[cfg(feature = "host")]
     let extra = if action == "run"
         && extra != ["--gc-stats"]
@@ -526,6 +615,10 @@ fn command(
     let omitted = std::cell::Cell::new(0);
     let run = || {
         let execute = || {
+            #[cfg(all(feature = "host", feature = "ide"))]
+            if let Some(ran) = reload::run() {
+                return ran;
+            }
             let (text, missing) = compiled.program.run_all()?;
             omitted.set(missing);
             Ok(text)
@@ -556,7 +649,13 @@ fn command(
                         strings: literals.iter().map(|s| (*s).into()).collect(),
                         ahead: ahead.clone(),
                     };
-                    move || program.run()
+                    move || {
+                        #[cfg(feature = "ide")]
+                        if let Some(ran) = reload::run() {
+                            return ran;
+                        }
+                        program.run()
+                    }
                 },
                 |fault| &fault.code,
             )
@@ -601,6 +700,12 @@ fn command(
                     "Check the listener and permissions with 'kscript help serve'.",
                 )
             })?;
+            // The page shows lines of the project. `--locked` is how a site in
+            // use starts, so it never has one.
+            #[cfg(feature = "ide")]
+            if !locked {
+                details::show(path);
+            }
             // Avoid starting an unrelated entry. Even when a receive exists
             // in the graph, the application can exit before calling it.
             let program = &compiled.program;
@@ -608,28 +713,32 @@ fn command(
                 |op| matches!(*op, vm::Op::Host(k) if matches!(program.strings[k].as_ref(), "hostReceive" | "hostSocket")),
             ) {
                 #[cfg(feature = "ide")]
-                if let Some(plan) = &lifecycle {
-                    if system::parallel() {
-                        return Err(diagnostic(
-                            "KS_ENVIRONMENT",
-                            "Managed sites require one worker",
-                        ));
+                {
+                    let plan = lifecycle.as_ref();
+                    let ours = system::local() && modules::environment::developing(modules[0].root());
+                    let saves = match plan {
+                        Some(plan) => plan.reload,
+                        None => system::developing() && !locked,
+                    };
+                    let site = reload::Site {
+                        path,
+                        dev,
+                        locked,
+                        reload: ours && saves && !still,
+                        modules: &modules,
+                        rules: &compiled.program.rules,
+                        stopped: plan.map(|_| modules::commands::Lifecycle::stopped as fn() -> bool),
+                    };
+                    if site.reload || plan.is_some() {
+                        reload::watch(site)?;
                     }
-                    compiled.check_settings()?;
-                    return plan
-                        .execute(|| {
-                            managed_site(
-                                path,
-                                dev,
-                                plan.reload,
-                                locked,
-                                &compiled,
-                                fingerprint(&modules),
-                                _graph,
-                            )
-                        })
-                        .map(Value::String);
+                    let ended = run();
+                    if plan.is_some() && modules::commands::Lifecycle::stopped() {
+                        return Ok(Value::String(String::new()));
+                    }
+                    ended?;
                 }
+                #[cfg(not(feature = "ide"))]
                 run()?;
             }
             Err(diagnostic(
@@ -724,7 +833,7 @@ fn command(
                     return Err(failure("KS_NONDETERMINISTIC"));
                 }
             }
-            samples.sort_unstable();
+            maps::sort(&mut samples);
             // The program's own code is not what became of the benchmark.
             runtime::exit(None).map_err(|code| failure(&code))?;
             Ok(
@@ -756,14 +865,22 @@ fn build_session(
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
             .ok_or_else(usage)?;
-        let modules = modules::load(Path::new(file), environment != "prod")?;
+        let dev = environment != "prod";
+        let all = |first| modules::mistakes::program(first, Path::new(file), dev);
+        let modules = modules::load(Path::new(file), dev).map_err(all)?;
         modules::lock_auto(&modules, locked)?;
         let error = |message: String| diagnostic("KS_BUILD", &message);
         let target = Path::new(out);
+        #[cfg_attr(not(feature = "fast-build"), allow(unused_mut))]
+        let mut result = json!({"executable":out});
+        #[cfg(feature = "host")]
+        if !fast {
+            built_files::none(&modules[0].project.root)?;
+        }
         let reused = if fast {
             #[cfg(feature = "fast-build")]
             {
-                fast_build(&modules, target, musl, &mut runtime)?
+                fast_build(&modules, target, musl, &mut runtime, &all, &mut result)?
             }
             #[cfg(not(feature = "fast-build"))]
             return Err(usage());
@@ -772,14 +889,15 @@ fn build_session(
             backend::build(&source, target, musl, false).map_err(error)?;
             false
         } else {
-            let mut compiled = compiler::compile(&modules)?;
+            let mut compiled = compiler::compile(&modules).map_err(all)?;
             #[cfg(feature = "host")]
             compiled.program.arm_reads();
-            compiled.trace(&modules[0].path, false);
+            compiled.trace(&modules[0], false);
             let (image, entry) = native::split(&compiled.program)?;
             session.build(&image, &entry, target).map_err(error)?
         };
-        Ok(json!({"executable":out,"reused":reused}))
+        result["reused"] = reused.into();
+        Ok(result)
     };
     let mut input = std::io::stdin().lock();
     let mut stdout = std::io::stdout().lock();
@@ -799,10 +917,7 @@ fn build_session(
         }
         let reply = match request(&line) {
             Ok(data) => json!({"schemaVersion":1,"result":data}),
-            Err(mut diag) => {
-                codes::enrich(&mut diag);
-                json!({"schemaVersion":1,"diagnostics":[diag]})
-            }
+            Err(first) => report(first),
         };
         writeln!(stdout, "{reply}")
             .and_then(|_| stdout.flush())
@@ -811,33 +926,53 @@ fn build_session(
 }
 
 #[cfg(feature = "fast-build")]
-fn fast_build(
+fn image(
     modules: &[modules::Module],
-    target: &Path,
-    musl: bool,
-    runtime: &mut backend::Fast,
-) -> Result<bool> {
-    let source = if host_call(&modules[0]) {
+    all: &dyn Fn(Value) -> Value,
+    beside: usize,
+) -> Result<image::Image> {
+    Ok(if host_call(&modules[0]) {
         let copy = frontend::parse(&modules[0].source)?.lower()?;
         image::Image {
             kind: image::Kind::Copy,
             bytes: vec![copy.recursive.into()],
         }
     } else {
-        let mut compiled = compiler::compile(modules)?;
+        let mut compiled = compiler::compile(modules).map_err(all)?;
         #[cfg(all(feature = "host", feature = "ide"))]
         if worker::made(modules) {
-            words::repeat(&mut compiled.program.rules);
+            repeat(&mut compiled.program.rules);
         }
-        compiled.trace(&modules[0].path, true);
+        compiled.trace(&modules[0], true);
         let mut program = compiled.program;
         program.prune();
         #[cfg(feature = "host")]
         program.arm_reads();
-        image::emit(&program)?
-    };
+        image::emit(&program, beside)?
+    })
+}
+
+#[cfg(feature = "fast-build")]
+fn fast_build(
+    modules: &[modules::Module],
+    target: &Path,
+    musl: bool,
+    runtime: &mut backend::Fast,
+    all: &dyn Fn(Value) -> Value,
+    #[cfg_attr(not(feature = "host"), allow(unused_variables))] result: &mut Value,
+) -> Result<bool> {
+    #[cfg(feature = "host")]
+    let carried = built_files::carried(&modules[0].project.root)?;
+    #[cfg(feature = "host")]
+    carried.tell(result);
+    #[cfg(feature = "host")]
+    let files = &carried.pack[..];
+    // Without host calls kscript.json has no `build`.
+    #[cfg(not(feature = "host"))]
+    let files: &[u8] = &[];
+    let source = image(modules, all, files.len())?;
     runtime
-        .link(&source, target, musl)
+        .link(&source, files, target, musl)
         .map_err(|message| diagnostic("KS_BUILD", &message))
 }
 
@@ -881,6 +1016,14 @@ fn tool_root() -> Result<std::path::PathBuf> {
 }
 
 fn environment(args: &mut Vec<String>) -> Result<&'static str> {
+    // The rights of a debugger may stand around its environment.
+    #[cfg(feature = "debug")]
+    if args.first().is_some_and(|first| first == "debug")
+        && let Some(at) = args.iter().position(|arg| arg == "--env")
+        && at + 2 < args.len()
+    {
+        args[at..].rotate_left(2);
+    }
     let invalid = || {
         diagnostic(
             "KS_ENVIRONMENT",
@@ -917,10 +1060,14 @@ fn environment(args: &mut Vec<String>) -> Result<&'static str> {
     ) {
         return Ok("prod");
     }
+    // A debugger ships nothing, and only works while developing.
+    if ambient.is_none() && args.first().is_some_and(|first| first == "debug") {
+        return Ok("dev");
+    }
     Ok(ambient.unwrap_or("prod"))
 }
 
-fn formatter(file: &str, json_mode: bool) -> Result<ExitCode> {
+fn formatter(args: &[String], environment: Option<&str>, json_mode: bool) -> Result<ExitCode> {
     modules::check_fmt(&tool_root()?)?;
     let unavailable = || {
         diagnostic(
@@ -930,18 +1077,23 @@ fn formatter(file: &str, json_mode: bool) -> Result<ExitCode> {
     };
     #[cfg(feature = "fmt")]
     {
-        sibling("kscript-fmt", &[file.to_owned()], json_mode).ok_or_else(unavailable)
+        sibling("kscript-fmt", args, environment, json_mode).ok_or_else(unavailable)
     }
     #[cfg(not(feature = "fmt"))]
     {
-        let _ = (file, json_mode);
+        let _ = (args, environment, json_mode);
         Err(unavailable())
     }
 }
 
 /// Run a tool installed beside this CLI, or nothing when it is missing.
 #[cfg(any(feature = "fmt", feature = "css"))]
-fn sibling(name: &str, args: &[String], json_mode: bool) -> Option<ExitCode> {
+fn sibling(
+    name: &str,
+    args: &[String],
+    environment: Option<&str>,
+    json_mode: bool,
+) -> Option<ExitCode> {
     // Never search the working directory, package paths or PATH for executable code.
     let cli = env::current_exe().ok()?;
     let helper = cli.with_file_name(format!("{name}{}", env::consts::EXE_SUFFIX));
@@ -951,6 +1103,7 @@ fn sibling(name: &str, args: &[String], json_mode: bool) -> Option<ExitCode> {
     let status = std::process::Command::new(helper)
         .args(args)
         .args(json_mode.then_some("--json"))
+        .envs(environment.map(|name| ("KSCRIPT_ENV", name)))
         .status()
         .ok()?;
     Some(ExitCode::from(
@@ -967,7 +1120,7 @@ fn stylesheets(args: &[String], json_mode: bool) -> Result<ExitCode> {
     };
     #[cfg(feature = "css")]
     {
-        sibling("kscript-css", args, json_mode).ok_or_else(unavailable)
+        sibling("kscript-css", args, None, json_mode).ok_or_else(unavailable)
     }
     #[cfg(not(feature = "css"))]
     {
@@ -979,10 +1132,7 @@ fn stylesheets(args: &[String], json_mode: bool) -> Result<ExitCode> {
 fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     #[cfg(feature = "ide")]
     if args == ["--install-default-tools"] && env::var("KSCRIPT_ENV").as_deref() == Ok("dev") {
-        let libraries = catalogue::Catalogue::load()?;
-        if libraries.file("kscript-chrome/kscript.json").is_ok() {
-            modules::commands::add("kscript/chrome", true)?;
-        }
+        modules::commands::add("kscript/chrome", true, &[])?;
         return Ok(ExitCode::SUCCESS);
     }
     #[cfg(feature = "ide")]
@@ -1085,6 +1235,12 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     {
         return worker::run(rest, json_mode, human);
     }
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if let [name, rest @ ..] = args.as_slice()
+        && name == "shell"
+    {
+        return shell::run(rest, human);
+    }
     if let [name, rest @ ..] = args.as_slice()
         && name == "update"
     {
@@ -1132,6 +1288,10 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         environment(&mut args)?
     };
     #[cfg(feature = "host")]
+    if environment == "prod" && !implicit {
+        programs::offline();
+    }
+    #[cfg(feature = "host")]
     if let [name, rest @ ..] = args.as_slice()
         && matches!(name.as_str(), "make" | "agents")
         && !(name == "make"
@@ -1166,6 +1326,11 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     {
         #[cfg(feature = "host")]
         modules::environment::mode(modules::environment::Mode::Build);
+        #[cfg(all(feature = "host", feature = "fast-build"))]
+        if options.iter().any(|option| option == "--app") {
+            app_build::run(file, options, environment != "prod", human)?;
+            return Ok(ExitCode::SUCCESS);
+        }
         let locked = options.last().is_some_and(|s| s == "--locked");
         let (flags, musl) = build_target(&options[..options.len() - usize::from(locked)]);
         // Only the final executable of a one-shot native build.
@@ -1196,18 +1361,23 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         if flags == ["--session"] {
             return build_session(file, environment, locked, musl, fast);
         }
+        let dev = environment != "prod";
         #[cfg(all(feature = "host", feature = "ide"))]
         let made = file == "worker";
         #[cfg(not(all(feature = "host", feature = "ide")))]
         let made = false;
+        let all = |first| match made {
+            true => first,
+            false => modules::mistakes::program(first, Path::new(file), dev),
+        };
         let loaded = if made {
             #[cfg(all(feature = "host", feature = "ide"))]
-            let graph = worker::graph(environment != "prod", locked)?;
+            let graph = worker::graph(dev, locked)?;
             #[cfg(not(all(feature = "host", feature = "ide")))]
             let graph = vec![];
             graph
         } else {
-            let loaded = modules::load(Path::new(file), environment != "prod")?;
+            let loaded = modules::load(Path::new(file), dev).map_err(all)?;
             modules::lock_auto(&loaded, locked)?;
             loaded
         };
@@ -1216,21 +1386,26 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         {
             #[cfg(feature = "fast-build")]
             if fast {
-                fast_build(&loaded, Path::new(out), musl, &mut backend::Fast::default())?;
-                terminal::result(&args, &json!({"executable":out}), human);
+                let mut runtime = backend::Fast::default();
+                let mut result = json!({"executable":out});
+                let out = Path::new(out);
+                fast_build(&loaded, out, musl, &mut runtime, &all, &mut result)?;
+                terminal::result(&args, &result, human);
                 return Ok(ExitCode::SUCCESS);
             }
+            #[cfg(feature = "host")]
+            built_files::none(&loaded[0].project.root)?;
             let code = if host_call(&loaded[0]) {
                 frontend::parse(&loaded[0].source)?.lower()?.rust_source()
             } else {
                 {
-                    let mut compiled = compiler::compile(&loaded)?;
+                    let mut compiled = compiler::compile(&loaded).map_err(all)?;
                     if made {
-                        words::repeat(&mut compiled.program.rules);
+                        repeat(&mut compiled.program.rules);
                     }
                     #[cfg(feature = "host")]
                     compiled.program.arm_reads();
-                    compiled.trace(&loaded[0].path, false);
+                    compiled.trace(&loaded[0], false);
                     native::emit(&compiled.program)?
                 }
             };
@@ -1267,16 +1442,14 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         if args[0] == "fmt" {
             modules::commands::ensure_formatter()?;
         }
-        let [_, file] = args.as_slice() else {
-            return Err(usage());
-        };
-        if environment == "prod" {
+        if environment == "prod" && !implicit {
             return Err(diagnostic(
                 "KS_FMT_ENVIRONMENT",
                 "Formatting is available in dev, local and ci.",
             ));
         }
-        return formatter(file, json_mode);
+        let chosen = (!implicit).then_some(environment);
+        return formatter(&args[1..], chosen, json_mode);
     }
     if let [name, rest @ ..] = args.as_slice()
         && name == "css"
@@ -1305,7 +1478,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         }
     }
     if args.first().is_some_and(|s| s == "debug") {
-        if args.len() != 1 {
+        if args.len() != 1 && !cfg!(feature = "debug") {
             return Err(usage());
         }
         if !matches!(environment, "dev" | "local") {
@@ -1316,13 +1489,52 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         }
         modules::check_tool(&tool_root()?, "kscript/debug", "KS_DEBUG_OMITTED")?;
         #[cfg(feature = "debug")]
-        return debug::serve(std::io::stdin().lock(), std::io::stdout().lock()).map_or_else(
-            |_| {
+        {
+            let file = args.get(1).filter(|file| !file.starts_with('-'));
+            let mut flags = args[1 + usize::from(file.is_some())..].to_vec();
+            let mut stops = vec![];
+            while let Some(at) = flags.iter().position(|flag| flag == "--break")
+                && file.is_some()
+                && at + 1 < flags.len()
+            {
+                stops.push(flags.remove(at + 1));
+                flags.remove(at);
+            }
+            let count = flags.len();
+            if file.is_some() {
+                flags.retain(|flag| flag != "--locked");
+            }
+            let locked = flags.len() < count;
+            let flags = &flags[..];
+            debug::rights(flags).map_err(|code| {
+                let mut error = failure(&code);
+                error["help"] = json!("The debugger takes the rights of 'kscript run' and a listener on this machine, for one worker. See 'kscript help debug'.");
+                error
+            })?;
+            let given = debug::Given { flags, environment };
+            let broken = |_| {
                 eprintln!("KS_DEBUG_IO");
-                Ok(ExitCode::from(3))
-            },
-            |_| Ok(ExitCode::SUCCESS),
-        );
+                ExitCode::from(3)
+            };
+            if let Some(file) = file {
+                let path = Path::new(file).canonicalize().map_err(|_| {
+                    diagnostic("KS_INPUT", "Cannot read this file. Name a .kscript file.")
+                })?;
+                // As for `kscript run`, every mistake of the program is told.
+                let modules = modules::mistakes::of(modules::load(&path, true), &path, true)?;
+                modules::mistakes::of(compiler::compile(&modules), &path, true)?;
+                // Without it the server stops, and says so to an editor only.
+                catalogue::Catalogue::load()?.package("kscript/debug")?;
+                let done = debug::talk::run(given, &path, words::given(), locked, stops);
+                return Ok(done.map_or_else(broken, ExitCode::from));
+            }
+            return Ok(debug::serve(
+                given,
+                std::io::BufReader::new(std::io::stdin()),
+                std::io::stdout(),
+            )
+            .map_or_else(broken, |()| ExitCode::SUCCESS));
+        }
         #[cfg(not(feature = "debug"))]
         return Err(diagnostic(
             "KS_DEBUG_UNAVAILABLE",
@@ -1330,11 +1542,21 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         ));
     }
     if args.first().is_some_and(|s| s == "lsp") {
-        let workspace = match args.as_slice() {
-            [_] => None,
-            [_, flag, dir] if flag == "--workspace" && !dir.is_empty() => Some(Path::new(dir)),
-            _ => return Err(usage()),
-        };
+        #[cfg(not(feature = "lsp"))]
+        if !matches!(args.len(), 1 | 3) {
+            return Err(usage());
+        }
+        #[cfg(feature = "lsp")]
+        let mut folders = vec![];
+        #[cfg(feature = "lsp")]
+        for pair in args[1..].chunks(2) {
+            match pair {
+                [flag, dir] if flag == "--workspace" && !dir.is_empty() => {
+                    folders.push(std::path::PathBuf::from(dir));
+                }
+                _ => return Err(usage()),
+            }
+        }
         if !matches!(environment, "dev" | "local") {
             return Err(diagnostic(
                 "KS_LSP_ENVIRONMENT",
@@ -1342,13 +1564,19 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             ));
         }
         modules::check_tool(&tool_root()?, "kscript/lsp", "KS_LSP_OMITTED")?;
-        #[cfg(not(feature = "lsp"))]
-        let _ = workspace;
         #[cfg(feature = "lsp")]
-        let workspace = lsp::Workspace::load(workspace)?;
+        if folders.len() > lsp::FOLDERS {
+            return Err(usage());
+        }
+        #[cfg(feature = "lsp")]
+        let workspace = lsp::Workspace::load(&folders)?;
         #[cfg(feature = "lsp")]
         return Ok(
-            match lsp::serve(std::io::stdin().lock(), std::io::stdout().lock(), workspace) {
+            match lsp::serve(
+                std::io::BufReader::new(std::io::stdin()),
+                std::io::stdout().lock(),
+                workspace,
+            ) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(_) => {
                     eprintln!("KS_LSP_IO");
@@ -1363,7 +1591,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         ));
     }
     if args.first().is_some_and(|s| s == "mcp") {
-        if args.len() != 1 {
+        if !cfg!(feature = "mcp") && args.len() != 1 {
             return Err(usage());
         }
         if !matches!(environment, "dev" | "local") {
@@ -1372,33 +1600,10 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
                 "MCP requires the dev or local environment.",
             ));
         }
-        modules::require_mcp(&tool_root()?)?;
         #[cfg(feature = "mcp")]
-        {
-            use values::Val;
-            let handler = embedded::Handler::compile(
-                catalogue::Catalogue::load()?.package("kscript/mcp")?.1,
-                "reply",
-            )
-            .map_err(|code| failure(&code))?;
-            let catalog = Val::Str(catalog().to_string().into());
-            let version = Val::Str(env!("CARGO_PKG_VERSION").into());
-            stdio::serve(
-                std::io::stdin().lock(),
-                std::io::stdout().lock(),
-                |request| {
-                    let invalid = request.is_none();
-                    handler.call(vec![
-                        request.unwrap_or(Val::Null),
-                        Val::Bool(invalid),
-                        catalog.clone(),
-                        version.clone(),
-                    ])
-                },
-            )
-            .map_err(|_| failure("KS_MCP_IO"))?;
-            return Ok(ExitCode::SUCCESS);
-        }
+        return assistant::run(&args[1..]);
+        #[cfg(not(feature = "mcp"))]
+        modules::require_mcp(&tool_root()?)?;
         #[cfg(not(feature = "mcp"))]
         return Err(diagnostic(
             "KS_MCP_UNAVAILABLE",
@@ -1411,7 +1616,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         let library = first == "lib"
             && rest
                 .first()
-                .is_some_and(|s| matches!(s.as_str(), "add" | "remove" | "why"));
+                .is_some_and(|s| matches!(s.as_str(), "add" | "remove" | "why" | "update"));
         if library || !COMMANDS.contains(&first.as_str()) && modules::commands::candidate(first) {
             if environment == "prod" && !implicit {
                 return Err(failure("KS_TOOL_ENVIRONMENT"));
@@ -1422,9 +1627,21 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
                         modules::commands::remove(ids)?
                     }
                     [verb, name] if verb == "why" => modules::commands::why(name)?,
-                    [verb, name] if verb == "add" => modules::commands::add(name, false)?,
-                    [verb, name, flag] if verb == "add" && flag == "--global" => {
-                        modules::commands::add(name, true)?
+                    [verb, more @ ..] if verb == "add" => {
+                        let (name, global, allow) = added(more)?;
+                        modules::commands::add(name, global, &allow)?
+                    }
+                    [verb, more @ ..] if verb == "update" => {
+                        let has = |flag: &str| more.iter().any(|arg| arg == flag);
+                        let names: Vec<_> = more
+                            .iter()
+                            .filter(|arg| !matches!(arg.as_str(), "--dry-run" | "--anyway"))
+                            .cloned()
+                            .collect();
+                        if names.iter().any(|name| name.starts_with('-')) {
+                            return Err(usage());
+                        }
+                        modules::commands::update(&names, has("--dry-run"), has("--anyway"))?
                     }
                     _ => return Err(usage()),
                 }
@@ -1443,13 +1660,41 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             runtime::Printing::Live
         });
     }
-    let data = command(
-        &args,
-        environment,
-        script && !json_mode || human,
-        #[cfg(all(feature = "host", feature = "ide"))]
-        lifecycle,
-    )?;
+    let mut fix = false;
+    if args.first().is_some_and(|action| action == "check") {
+        let count = args.len();
+        args.retain(|flag| flag != "--fix");
+        fix = args.len() < count;
+    }
+    if fix && !implicit && environment == "prod" {
+        return Err(diagnostic(
+            "KS_TOOL_ENVIRONMENT",
+            "Fix mistakes with --env dev, before the program is released.",
+        ));
+    }
+    #[allow(unused_mut)] // Without tools there is nothing to take.
+    let mut run = || {
+        command(
+            &args,
+            environment,
+            script && !json_mode || human,
+            #[cfg(all(feature = "host", feature = "ide"))]
+            lifecycle.take(),
+        )
+    };
+    #[cfg(feature = "lsp")]
+    let data = match args.get(1) {
+        Some(file) if fix => mend::run(Path::new(file), &mut run),
+        _ => run(),
+    }?;
+    #[cfg(not(feature = "lsp"))]
+    let data = match fix {
+        true => Err(diagnostic(
+            "KS_FIX_UNAVAILABLE",
+            "Fix mistakes with the developer CLI. This one lists them.",
+        )),
+        false => run(),
+    }?;
     if let Value::String(output) = &data {
         // With nothing to add it does not wait for whoever reads the rest.
         if !output.is_empty() && !runtime::stuck() {
@@ -1459,6 +1704,34 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         terminal::result(&args, &data, human);
     }
     Ok(ExitCode::from(runtime::exit_code()))
+}
+
+/// What follows `lib add`: a package, `--global`, and rights to allow.
+#[cfg(feature = "ide")]
+fn added(words: &[String]) -> Result<(&str, bool, Vec<String>)> {
+    let (mut name, mut global, mut allow) = (None, false, vec![]);
+    let mut words = words.iter();
+    while let Some(word) = words.next() {
+        match word.as_str() {
+            "--global" if !global => global = true,
+            "--allow" => {
+                let rights = words.next().ok_or_else(usage)?;
+                for right in rights.split(',') {
+                    if !matches!(right, "service" | "listen" | "write" | "edit") {
+                        return Err(
+                            json!({"code":"KS_USAGE","message":"--allow takes service, listen, write or edit","argument":right}),
+                        );
+                    }
+                    if !allow.iter().any(|known| known == right) {
+                        allow.push(right.to_owned());
+                    }
+                }
+            }
+            word if name.is_none() && !word.starts_with('-') => name = Some(word),
+            _ => return Err(usage()),
+        }
+    }
+    Ok((name.ok_or_else(usage)?, global, allow))
 }
 
 // A description never shows a hidden field, or the values a hidden type lists.
@@ -1502,7 +1775,6 @@ fn misfit(problem: words::Problem) -> Value {
 #[cfg(all(feature = "host", feature = "ide"))]
 fn runs_jobs(args: &[String]) -> Result<()> {
     let first = args.first().map_or("", String::as_str);
-    let chosen = env::var_os("KSCRIPT_ENV").is_some() || args.iter().any(|arg| arg == "--env");
     let program = matches!(first, "run" | "test") || first.ends_with(".kscript");
     let error = if !modules::at_once() {
         // Another command says itself what it takes.
@@ -1516,33 +1788,114 @@ fn runs_jobs(args: &[String]) -> Result<()> {
             "KS_JOBS_NOW",
             "Only kscript run and kscript test take --jobs now",
         )
-    } else if chosen && environment(&mut args.to_vec())? == "prod" {
-        diagnostic(
-            "KS_JOBS_NOW",
-            "A production program does not run jobs at once",
-        )
+    } else if modules::environment::heads_for_production(args)? {
+        jobs_in_production()
     } else {
         return Ok(());
     };
     Err(error)
 }
 
+/// Refuses a developer command in production, with what to do there.
+#[cfg(all(feature = "host", feature = "ide"))]
+fn while_developing(args: &[String], elsewhere: &str) -> Result<()> {
+    if !modules::environment::heads_for_production(args)? {
+        return Ok(());
+    }
+    let mut error = diagnostic(
+        "KS_TOOL_ENVIRONMENT",
+        "Developer commands are disabled in production",
+    );
+    error["help"] = json!(elsewhere);
+    Err(error)
+}
+
+/// Takes the environment out of the words of a developer command and chooses
+/// it as `kscript run` of the main program does, without its steps and
+/// services. The answer is the words that named it, and whether packages for
+/// development may be there.
+#[cfg(all(feature = "host", feature = "ide"))]
+fn chosen(args: &mut Vec<String>, elsewhere: &str) -> Result<(Vec<String>, bool)> {
+    let mut named = vec![];
+    // Wherever it stands among the rights. Behind `--` it is only a word.
+    let mut options = args.iter().take_while(|arg| *arg != "--");
+    if let Some(at) = options.position(|arg| arg == "--env") {
+        if at + 1 == args.len() {
+            return Err(usage());
+        }
+        named = args.drain(at..at + 2).collect();
+    }
+    while_developing(&named, elsewhere)?;
+    let main = ["run", "main.kscript"].map(str::to_owned);
+    let mut run = [&main[..], &named].concat();
+    let mut taken = false;
+    modules::commands::launch(&mut run, &mut taken, &mut None)?;
+    modules::environment::ask(&mut run, &mut taken)?;
+    let dev = !taken && environment(&mut run)? != "prod";
+    Ok((named, dev))
+}
+
+/// Refuses such a command once its program is compiled: a `.env` file can
+/// choose production too, and is read when the program needs it.
+#[cfg(all(feature = "host", feature = "ide"))]
+fn not_in_production() -> Result<()> {
+    match modules::environment::production() {
+        true => Err(diagnostic(
+            "KS_TOOL_ENVIRONMENT",
+            "Developer commands are disabled in production",
+        )),
+        false => Ok(()),
+    }
+}
+
+#[cfg(all(feature = "host", feature = "ide"))]
+fn jobs_in_production() -> Value {
+    diagnostic(
+        "KS_JOBS_NOW",
+        "A production program does not run jobs at once",
+    )
+}
+
+/// Asked once the environment is known, which a `.env` file can choose: what
+/// is for development only does not run in production.
+#[cfg(all(feature = "host", feature = "ide"))]
+fn development() -> Result<()> {
+    if modules::at_once() && modules::environment::production() {
+        return Err(jobs_in_production());
+    }
+    local_service::check()
+}
+
 /// Puts the words of a script aside, so that all that follows sees only
-/// options of KScript: `kscript FILE` and `kscript run FILE` take them.
+/// options of KScript: `kscript FILE`, `kscript run FILE` and `kscript debug
+/// FILE` take them.
 fn script_words(mut args: Vec<String>) -> std::result::Result<Vec<String>, words::Problem> {
-    let run = args.first().is_some_and(|first| first == "run");
+    let debug = args.first().is_some_and(|first| first == "debug");
+    let run = debug || args.first().is_some_and(|first| first == "run");
     // `kscript run --env NAME FILE` is the same as with the file first.
     let env = run && args.get(1).is_some_and(|flag| flag == "--env");
     let at = if env { 3 } else { usize::from(run) };
     let named = |file: &String| !file.starts_with('-') && (run || file.ends_with(".kscript"));
     let file = args.get(at).is_some_and(named);
-    if !run && !file {
+    if !file && (debug || !run) {
         return Ok(args);
     }
     if file {
         args[usize::from(run)..=at].rotate_right(1);
     }
-    let rest = args.split_off(usize::from(run) + usize::from(file));
+    #[allow(unused_mut)]
+    let mut rest = args.split_off(usize::from(run) + usize::from(file));
+    // Only the debugger knows this option, so other scripts can have their own.
+    #[cfg(feature = "debug")]
+    while debug
+        && let Some(at) = rest
+            .iter()
+            .take_while(|arg| *arg != "--")
+            .position(|arg| arg == "--break")
+        && at + 1 < rest.len()
+    {
+        args.extend(rest.splice(at..at + 2, None));
+    }
     let (options, words) = words::split(rest)?;
     if !file && !words.is_empty() {
         return Err(words::Problem {
@@ -1553,6 +1906,34 @@ fn script_words(mut args: Vec<String>) -> std::result::Result<Vec<String>, words
     words::give(words);
     args.extend(options);
     Ok(args)
+}
+
+/// The document of a failure, with everything else that is wrong.
+fn report(first: Value) -> Value {
+    let (mut mistakes, more) = modules::mistakes::split(first);
+    let fixed = mistakes[0].as_object_mut().and_then(|e| e.remove("fixed"));
+    mistakes.iter_mut().for_each(codes::enrich);
+    let mut report = json!({"schemaVersion":1,"diagnostics":mistakes});
+    if !more.is_null() {
+        report["more"] = more;
+    }
+    if let Some(fixed) = fixed {
+        report["fixed"] = fixed;
+    }
+    report
+}
+
+/// Makes a program one that is run again. Its parameters get the names that a
+/// person types, which in the source could be those of an import. Only a build
+/// does this: a native program has its rules as data and cannot.
+#[allow(dead_code)]
+fn repeat(rules: &mut [refinement::Rule]) {
+    for rule in rules.iter_mut().filter(|rule| rule.base == words::MAIN) {
+        rule.name = words::TURNS.into();
+        let kinds = std::mem::take(&mut rule.fields).into_values();
+        rule.fields = kinds.map(|kind| ("log".into(), kind)).collect();
+        rule.text = ["command", "queue", "log"].map(Into::into).to_vec();
+    }
 }
 
 fn main() -> ExitCode {
@@ -1576,18 +1957,17 @@ fn main() -> ExitCode {
     });
     match result {
         Ok(status) => status,
-        Err(mut error) => {
-            codes::enrich(&mut error);
+        Err(error) => {
             let status = if matches!(error["code"].as_str(), Some("KS_INPUT" | "KS_USAGE")) {
                 2
             } else {
                 3
             };
+            let report = report(error);
             if human {
-                terminal::diagnostic(&error);
+                terminal::diagnostics(&report);
             } else {
                 // Whoever read the output may be gone, which can be the error.
-                let report = json!({"schemaVersion":1,"diagnostics":[error]});
                 let line = format!("{report}\n");
                 // What a program printed is not cut short by a document.
                 let _ = if runtime::printed() {
@@ -1599,83 +1979,4 @@ fn main() -> ExitCode {
             ExitCode::from(status)
         }
     }
-}
-
-/// Every source in the graph, so an edit to any app file reloads.
-#[cfg(all(feature = "host", feature = "ide"))]
-fn fingerprint(graph: &[modules::Module]) -> String {
-    let sources = graph.iter().map(|m| modules::digest(&m.source));
-    sources
-        .chain([modules::environment::stamp(&graph[0])])
-        .collect()
-}
-
-#[cfg(all(feature = "host", feature = "ide"))]
-fn managed_site(
-    path: &Path,
-    dev: bool,
-    reload: bool,
-    locked: bool,
-    initial: &compiler::Compiled,
-    mut current: String,
-    mut graph: Value,
-) -> Result<String> {
-    use modules::commands::Lifecycle;
-    let mut replacement = None;
-    let mut last = None;
-    system::managed(Lifecycle::stopped, || {
-        if reload
-            && last.is_none_or(|t: std::time::Instant| {
-                t.elapsed() >= std::time::Duration::from_millis(100)
-            })
-        {
-            last = Some(std::time::Instant::now());
-            let update = || -> Result<_> {
-                let next = modules::load(path, dev)?;
-                // The lock covers manifests, package imports and package sources.
-                // The app's own files are editable without updating the lock.
-                let mode = if locked {
-                    modules::Mode::Locked
-                } else {
-                    modules::Mode::Check
-                };
-                let lock = modules::verify(&next, false, mode, modules::Demand::Always)?;
-                if lock == graph && current == fingerprint(&next) {
-                    return Ok(None);
-                }
-                let mut candidate = compiler::compile(&next)?;
-                candidate.check_settings()?;
-                candidate.program.arm_reads();
-                candidate.program.lend();
-                let p = &candidate.program;
-                if !p.bodies.iter().flat_map(|b| &b.ops).any(
-                        |op| matches!(*op,vm::Op::Host(k) if matches!(p.strings[k].as_ref(), "hostReceive" | "hostSocket")),
-                    ) {
-                        return Err(diagnostic("KS_SERVE", "Missing listener"));
-                    }
-                Ok(Some((candidate, fingerprint(&next), lock)))
-            };
-            let held = settings::hold();
-            match update() {
-                Ok(Some((candidate, source, lock))) => {
-                    replacement = Some(candidate);
-                    slots::clear();
-                    current = source;
-                    graph = lock;
-                    runtime::report(format_args!("Reloaded application"));
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    settings::restore(held);
-                    let text = e["message"].as_str().filter(|_| e["code"] == "KS_SETTING");
-                    for line in text.unwrap_or_default().lines() {
-                        runtime::report(format_args!("{line}"));
-                    }
-                    runtime::report(format_args!("Reload rejected: {}", e["code"]))
-                }
-            }
-        }
-        let app = replacement.as_ref().unwrap_or(initial);
-        app.program.run().map_err(|fault| app.diagnostic(fault))
-    })
 }

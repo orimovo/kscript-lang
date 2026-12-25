@@ -32,7 +32,7 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
     let Some(spec) = selected.values().next() else {
         return Ok(None);
     };
-    if env::var_os("KSCRIPT_ENV").is_some() && crate::environment(&mut vec![])? == "prod" {
+    if environment::asks_production() {
         return Err(error(
             "KS_TOOL_ENVIRONMENT",
             "Developer commands are disabled in production",
@@ -154,7 +154,8 @@ pub(crate) fn programs() -> Vec<(String, String)> {
         let mut budget = MAX_BYTES;
         let mut found = vec![];
         for (library, dep) in &app.dependencies {
-            let Some(path) = &dep.path else {
+            // One from GitHub adds no command.
+            let Some(path) = dep.path.as_ref().filter(|_| dep.published.is_none()) else {
                 continue;
             };
             let manifest = resolve_path(&app, root, path, true)?.join(MANIFEST);
@@ -195,7 +196,7 @@ pub(crate) fn program(command: &str) -> Result<Option<Program>> {
     let Some((library, function)) = program else {
         return Ok(None);
     };
-    if env::var_os("KSCRIPT_ENV").is_some() && crate::environment(&mut vec![])? == "prod" {
+    if environment::heads_for_production(&[])? {
         return Err(error(
             "KS_TOOL_ENVIRONMENT",
             "Developer commands are disabled in production",
@@ -306,8 +307,7 @@ const STEP_SECONDS: u64 = 300;
 const MAX_STEP_SECONDS: u64 = 900;
 
 /// The programs a plan runs, in order: its `steps`, or the plan itself. None
-/// when the list, or a step, is not in the closed shape. A CLI that predates
-/// `steps` finds no program in such a plan and refuses it.
+/// when the list, or a step, is not in the closed shape.
 #[cfg(feature = "host")]
 fn steps(plan: &Value) -> Option<Vec<&Value>> {
     let Some(steps) = plan.get("steps") else {
@@ -576,7 +576,9 @@ fn providers(app: &Package, omit: &Labels, command: &str) -> Result<BTreeMap<Str
     let mut selected = BTreeMap::new();
     let mut budget = MAX_BYTES;
     for (name, dep) in &app.dependencies {
-        let Some(path) = &dep.path else {
+        // One from GitHub adds no command. It has no pin either, so it would
+        // pass for the project's own folder below.
+        let Some(path) = dep.path.as_ref().filter(|_| dep.published.is_none()) else {
             continue;
         };
         if !dep.labels.is_disjoint(omit) || command.contains('/') && command != name {
@@ -656,42 +658,10 @@ pub(crate) fn launch(
     Ok(result)
 }
 
+/// The project whose launch setups `kscript run` knows, and who reads them.
 #[cfg(feature = "host")]
-fn prepare(
-    args: &mut Vec<String>,
-    named: &mut bool,
-    lifecycle: &mut Option<Lifecycle>,
-) -> Result<Option<Value>> {
-    let first = args.first().map_or("", String::as_str);
-    let shorthand = first.ends_with(".kscript") && !first.starts_with('-');
-    if (!shorthand && !matches!(first, "" | "run" | "serve" | "build" | "env" | "--env"))
-        || args.iter().any(|s| matches!(s.as_str(), "--help" | "-h"))
-        || env::var("KSCRIPT_ENV").as_deref() == Ok("prod")
-    {
-        return Ok(None);
-    }
-    let explicit = if shorthand {
-        Some(first)
-    } else {
-        args.get(1)
-            .map(String::as_str)
-            .filter(|s| !s.starts_with('-') && first != "--env")
-    };
-    let root = env::current_dir().map_err(|_| denied())?;
-    if let Some(file) = explicit {
-        let path = Path::new(file);
-        let nested = path
-            .parent()
-            .is_some_and(|p| !p.as_os_str().is_empty() && p != Path::new("."));
-        // A script in a folder has the environments of its project.
-        let ours = || {
-            let root = root.canonicalize().ok()?;
-            in_project(&root, path).ok()
-        };
-        if !file.ends_with(".kscript") || nested && ours() != Some(true) {
-            return Ok(None);
-        }
-    }
+#[allow(clippy::type_complexity)]
+fn launches(root: PathBuf) -> Result<Option<(Rc<Package>, Labels, BTreeMap<String, Value>)>> {
     if !has_manifest(&root)?
         || !(lock_exists(&root.join("kscript.command-deploy.lock"))?
             || root
@@ -714,6 +684,67 @@ fn prepare(
     if !specs.contains_key("kscript/run") {
         return Ok(None);
     }
+    Ok(Some((app, omit, specs)))
+}
+
+/// The launch setups of a project as `kscript run --list` has them, for the
+/// commands that start nothing from them, and the one that runs without a name.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn launch_setups(root: &Path) -> Result<(Value, Option<String>)> {
+    let Some((app, omit, specs)) = launches(root.to_owned())? else {
+        return Ok((Value::Null, None));
+    };
+    let registry = registry::Registry::discover(&app, &omit, &specs)?;
+    let first = match registry.dotenv_target() {
+        Ok(None) => registry.select(None, "--env").ok().map(|(n, _)| n.into()),
+        here => here.ok().flatten(),
+    };
+    // Nobody lands in production by leaving out a name.
+    let first = first.filter(|name: &String| !environment::guarded(name));
+    Ok((registry.list("run"), first))
+}
+
+#[cfg(feature = "host")]
+fn prepare(
+    args: &mut Vec<String>,
+    named: &mut bool,
+    lifecycle: &mut Option<Lifecycle>,
+) -> Result<Option<Value>> {
+    let first = args.first().map_or("", String::as_str);
+    let shorthand = first.ends_with(".kscript") && !first.starts_with('-');
+    if (!shorthand && !matches!(first, "" | "run" | "serve" | "build" | "env" | "--env"))
+        || args.iter().any(|s| matches!(s.as_str(), "--help" | "-h"))
+        || env::var("KSCRIPT_ENV").as_deref() == Ok("prod")
+    {
+        return Ok(None);
+    }
+    let explicit = if shorthand {
+        Some(first)
+    } else {
+        args.get(1)
+            .map(String::as_str)
+            .filter(|s| !s.starts_with('-') && first != "--env")
+            // `kscript build worker` is the main program too.
+            .filter(|s| (first, *s) != ("build", "worker"))
+    };
+    let root = env::current_dir().map_err(|_| denied())?;
+    if let Some(file) = explicit {
+        let path = Path::new(file);
+        let nested = path
+            .parent()
+            .is_some_and(|p| !p.as_os_str().is_empty() && p != Path::new("."));
+        // A script in a folder has the environments of its project.
+        let ours = || {
+            let root = root.canonicalize().ok()?;
+            in_project(&root, path).ok()
+        };
+        if !file.ends_with(".kscript") || nested && ours() != Some(true) {
+            return Ok(None);
+        }
+    }
+    let Some((app, omit, specs)) = launches(root)? else {
+        return Ok(None);
+    };
     if shorthand || matches!(first, "" | "--env") {
         args.insert(0, "run".into());
     }
@@ -946,4 +977,27 @@ fn prepare(
         }
     }
     Ok(None)
+}
+
+#[cfg(all(test, feature = "host"))]
+mod tests {
+    use super::*;
+
+    // Commands are read from the manifest of a folder without loading it.
+    #[test]
+    fn a_package_from_github_adds_no_command() {
+        let root = env::temp_dir().join(format!("kscript-provider-{}", std::process::id()));
+        fs::create_dir_all(root.join("libraries/acme.slugs")).unwrap();
+        let line = json!({"version":"1.0.0","commit":"a".repeat(40),"sha256":"b".repeat(64)});
+        let app = json!({"schemaVersion":1,"dependencies":{"acme/slugs":line}});
+        fs::write(root.join(MANIFEST), app.to_string()).unwrap();
+        let library = json!({"schemaVersion":1,"name":"acme/slugs","kind":"library",
+            "version":"1.0.0","commands":{"x":{"program":"run"}}});
+        let folder = root.join("libraries/acme.slugs");
+        fs::write(folder.join(MANIFEST), library.to_string()).unwrap();
+        let app = Rc::new(Package::load(root.clone(), None, PathBuf::new()).unwrap());
+        let found = providers(&app, &Labels::new(), "x");
+        fs::remove_dir_all(&root).unwrap();
+        assert!(found.unwrap().is_empty());
+    }
 }

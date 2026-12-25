@@ -514,7 +514,7 @@ impl<'a> Context<'a> {
                 continue;
             };
             if field.hidden() {
-                return Err(here(self.secret(field, "env(set:)")));
+                return Err(here(self.misplaced(field, "env(set:)")));
             }
             let parsed = crate::runtime::parse(
                 Val::Str(value.as_str().into()),
@@ -576,7 +576,7 @@ impl<'a> Context<'a> {
         ))
     }
 
-    fn secret(&self, field: &Field, from: &str) -> Value {
+    fn misplaced(&self, field: &Field, from: &str) -> Value {
         let how = match &field.variable {
             Some(name) => format!("is hidden. Put {name} in .env.NAME or the server's environment"),
             None => "holds a hidden value. Give that one a setting of its own".to_owned(),
@@ -651,7 +651,7 @@ impl<'a> Context<'a> {
                             Some(_) => "kscript.json",
                             None => "config({..})",
                         };
-                        self.secret(field, from)
+                        self.misplaced(field, from)
                     } else {
                         let extra = match &checked {
                             Ok(Ok(kept)) => extra(value, kept),
@@ -697,7 +697,7 @@ pub(crate) fn settings_lock(modules: &[crate::modules::Module]) -> Result<Value>
     if !modules.iter().any(|m| m.settings_library()) {
         return Ok(Value::Null);
     }
-    let names = Context::new(modules, 0)?.settings_names()?;
+    let names = Context::new(modules, 0, false)?.settings_names()?;
     Ok(if names == json!([]) {
         Value::Null
     } else {
@@ -722,7 +722,7 @@ fn layered(block: &Block, field: &Field, sources: &Sources) -> Option<(String, V
 #[cfg(feature = "ide")]
 pub(crate) fn settings_plan(modules: &[crate::modules::Module]) -> Result<Value> {
     use crate::maps::BTreeSet;
-    let mut cx = Context::new(modules, 0)?;
+    let mut cx = Context::new(modules, 0, false)?;
     cx.settings_functions()?;
     if cx.settings.blocks.is_empty() {
         return Ok(Value::Null);
@@ -780,7 +780,7 @@ pub(crate) fn settings_report(
             _ => return Err(crate::usage()),
         }
     }
-    let mut cx = Context::new(modules, 0)?;
+    let mut cx = Context::new(modules, 0, false)?;
     cx.settings_functions()?;
     let sources = environment::sources(&modules[0])?;
     let mut settings = vec![];

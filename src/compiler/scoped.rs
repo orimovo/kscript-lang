@@ -9,9 +9,13 @@ const HAS_DEFAULT: &str = "hasDefault";
 const REFERENCES: &str = "references";
 const FILLED: &str = "filled";
 #[cfg(feature = "host")]
+mod after;
+#[cfg(feature = "host")]
 mod asks;
 #[cfg(feature = "host")]
 mod inject;
+#[cfg(feature = "host")]
+mod reads;
 #[cfg(feature = "host")]
 mod refused;
 
@@ -85,6 +89,17 @@ pub(crate) fn receiver_hook(block: &Function, child: &Function) -> bool {
 /// `->refused(page)` of a leaf calls this hook. No library writes a modifier.
 pub(crate) const PAGE_HOOK: &str = "handleRefused";
 pub(crate) const PAGE_MODIFIER: &str = "refused";
+/// `->reads(Name)` of a leaf names the mapping of its JSON body.
+pub(crate) const READS_MODIFIER: &str = "reads";
+
+/// Whether this block tells a form from JSON, so that a mapping may read the
+/// JSON alone.
+pub(crate) fn form_receiver(block: &Function, hook: &Function) -> bool {
+    hook.name == "form"
+        && hook.params.len() == 1
+        && hook.result != block.result
+        && receiver_hook(block, hook)
+}
 
 /// Whether this block shows a refused form with a page of the application.
 pub(crate) fn page_hook(block: &Function, hook: &Function) -> bool {
@@ -171,6 +186,9 @@ struct Contract<'a> {
     // `->refused(page)` of the current leaf.
     #[cfg(feature = "host")]
     page: Option<refused::Page>,
+    // `->reads(Mapping)` of the current leaf, as the mapping's rule.
+    #[cfg(feature = "host")]
+    reads: Option<String>,
     // `asks: check` of the enclosing groups, outermost first.
     #[cfg(feature = "host")]
     budgets: Vec<asks::Budget>,
@@ -180,6 +198,14 @@ struct Contract<'a> {
     budget: Option<asks::Budget>,
     #[cfg(feature = "host")]
     edited: Vec<asks::Edited>,
+    // Every child of the block and the module that has it, for `to: signIn`.
+    #[cfg(feature = "host")]
+    tree: &'a [Child],
+    #[cfg(feature = "host")]
+    home: usize,
+    // The declared function of the current leaf.
+    #[cfg(feature = "host")]
+    handler: Option<(usize, usize)>,
 }
 
 #[derive(Clone, Copy)]
@@ -190,6 +216,9 @@ struct Selection {
     text: Option<usize>,
     miss: usize,
     fail: Option<usize>,
+    // The optional `send(self, answer)` hook, which ends every answer.
+    #[cfg(feature = "host")]
+    send: Option<usize>,
     slot: usize,
     one: usize,
     two: usize,
@@ -259,6 +288,10 @@ pub(super) struct Handler {
     text: bool,
     // The block's `handleX(self, value: T)` hooks by the exact type `T`.
     named: Vec<(String, usize)>,
+    // A caller may catch a result of the wrong type.
+    raises: bool,
+    // The check of a result that a `try` of the body itself must not catch.
+    late: Option<(Op, Span)>,
 }
 
 /// What a refusal says. Also how a compiled guard is told from other code.
@@ -355,6 +388,22 @@ impl Compiler<'_, '_> {
             _ => {}
         }
         self.exposure_flag(owner, args)?;
+        // `routes(after: stamp) { .. }` covers every answer, a 404 too.
+        #[cfg(feature = "host")]
+        let (mut afters, mut own) = (vec![], args.to_vec());
+        #[cfg(feature = "host")]
+        own.retain(|arg| {
+            let after = arg
+                .label
+                .as_deref()
+                .is_some_and(|l| self.is_after(owner, l));
+            if after {
+                afters.push(self.after(&arg.value));
+            }
+            !after
+        });
+        #[cfg(feature = "host")]
+        let args = own.as_slice();
         let state = match self.default_table(owner, block, args)? {
             Some(table) => {
                 let args: Vec<Arg> = args.iter().cloned().chain([table]).collect();
@@ -398,11 +447,19 @@ impl Compiler<'_, '_> {
             #[cfg(feature = "host")]
             page: None,
             #[cfg(feature = "host")]
+            reads: None,
+            #[cfg(feature = "host")]
             budgets: vec![],
             #[cfg(feature = "host")]
             budget: None,
             #[cfg(feature = "host")]
             edited: vec![],
+            #[cfg(feature = "host")]
+            tree: children,
+            #[cfg(feature = "host")]
+            home: self.module,
+            #[cfg(feature = "host")]
+            handler: None,
             record: args
                 .first()
                 .and_then(|arg| arg.implicit_name())
@@ -563,16 +620,34 @@ impl Compiler<'_, '_> {
                     "Selection blocks cannot store methods",
                 ));
             }
+            #[cfg(feature = "host")]
+            if s.send.is_some() {
+                self.emit(Op::Store(s.slot));
+                self.emit(Op::Load(s.slot));
+            }
             self.emit(Op::Call(s.miss, s.one));
-            for i in contract.exits {
+            for i in std::mem::take(&mut contract.exits) {
                 self.patch(i)
+            }
+            #[cfg(feature = "host")]
+            if let Some(send) = s.send {
+                self.run_after(&contract, &afters)?;
+                let answer = self.slot()?;
+                self.emit(Op::Store(answer));
+                self.emit(Op::Load(s.slot));
+                self.emit(Op::Load(answer));
+                self.emit(Op::Call(send, s.two));
             }
             self.live = self.live.max(contract.top);
             self.clear_from(s.slot);
             self.live = s.slot;
+            #[cfg(feature = "host")]
+            let last = s.send.unwrap_or(s.miss);
+            #[cfg(not(feature = "host"))]
+            let last = s.miss;
             return Ok(self.cx.resolve(
                 owner,
-                self.cx.functions[s.miss - 1].1.result.as_deref().unwrap(),
+                self.cx.functions[last - 1].1.result.as_deref().unwrap(),
             ));
         }
         for callback in callbacks {
@@ -752,6 +827,20 @@ impl Compiler<'_, '_> {
         };
         let value = match default {
             Some(arg) if nullable && matches!(arg.value.kind, E::Null) => arg.value.clone(),
+            // `tags: list<string> = []`: the component's own function fills it in
+            // and checks it there.
+            #[cfg(feature = "host")]
+            Some(arg)
+                if matches!(arg.value.kind, E::List(_) | E::Map(..))
+                    && crate::modules::draws_live(&self.cx.modules[owner].stmts) =>
+            {
+                expr(E::Null)
+            }
+            // A component keeps a list or a map. A column of a model does not.
+            Some(arg) if self.exported(owner, "member") && empties::empty(&arg.value).is_some() => {
+                self.cx.check_default(self.module, &arg.value, &resolved)?;
+                arg.value.clone()
+            }
             // Its block already held every default to its type.
             #[cfg(feature = "host")]
             Some(_) if self.cx.modules[owner].settings_library() => expr(E::Null),
@@ -762,6 +851,13 @@ impl Compiler<'_, '_> {
             }
             None => composed.unwrap_or_else(|| expr(E::Null)),
         };
+        if empties::empty(&value).is_some() && !self.exported(owner, "member") {
+            let text = format!(
+                "A column cannot start with an empty list or map: {}",
+                child.name
+            );
+            return Err(err("KS_CONST", self.at, &text));
+        }
         let refinement = match rule_id(&resolved) {
             // An inline field rule is named `Struct.field`, never its rule ID.
             Some(id) if self.cx.declarations[id].name.contains('#') => {
@@ -840,7 +936,15 @@ impl Compiler<'_, '_> {
                 int(r.max),
                 expr(E::Bool(r.one_of || !r.variants.is_empty())),
                 int(Some(r.fold.into())),
-                expr(r.pattern.as_ref().map_or(E::Null, |p| E::Str(p.0.clone()))),
+                // With flags as `/pattern/flags`, so none is lost.
+                expr(
+                    r.pattern
+                        .as_ref()
+                        .map_or(E::Null, |p| match p.flags.as_str() {
+                            "" => E::Str(p.pattern.clone()),
+                            _ => E::Str(p.text()),
+                        }),
+                ),
             ];
             rule.extend(r.numbers.iter().map(|&n| int(Some(n))));
             rule.extend(
@@ -1017,9 +1121,11 @@ impl Compiler<'_, '_> {
             spans: vec![],
             wanted: None,
             reads: None,
+            placed: None,
             dropped: Default::default(),
             updating: None,
             returned: (usize::MAX, updates::Back::Other),
+            kept: None,
         };
         child.declare("self", c.state.clone(), false)?;
         let mut checked = vec![];
@@ -1157,6 +1263,13 @@ impl Compiler<'_, '_> {
         let mut lazy: Vec<(usize, Arg, Vec<Arg>)> = vec![];
         #[cfg(feature = "host")]
         let budgets = c.budgets.len();
+        // What an `after` of this child covers starts here.
+        #[cfg(feature = "host")]
+        let mut afters = if group || !selection {
+            vec![]
+        } else {
+            self.leaf_after(c, child)?
+        };
         let filtered: Vec<Arg>;
         let mut args = child.args.as_slice();
         if group {
@@ -1197,6 +1310,15 @@ impl Compiler<'_, '_> {
                     ));
                 }
                 #[cfg(feature = "host")]
+                if self.is_after(c.owner, label) {
+                    if !afters.is_empty() {
+                        let at = (arg.start, arg.end);
+                        return Err(err("KS_DUPLICATE", at, "List the functions: after: [a, b]"));
+                    }
+                    afters.push(self.after(&arg.value));
+                    continue;
+                }
+                #[cfg(feature = "host")]
                 if self.is_budget(c, label) {
                     if c.budgets.len() > budgets {
                         let at = (arg.start, arg.end);
@@ -1224,6 +1346,13 @@ impl Compiler<'_, '_> {
             filtered = kept;
             args = &filtered;
         }
+        #[cfg(feature = "host")]
+        let covered = if afters.is_empty() {
+            None
+        } else {
+            self.selection_hooks(c, member)?;
+            Some((c.exits.len(), self.before_covered(c)?))
+        };
         let mut reference = None;
         if selection
             && !group
@@ -1311,6 +1440,10 @@ impl Compiler<'_, '_> {
             c.typed.truncate(outer);
             self.at = member;
             self.bind_call(c.owner, end, &[], Some((&c.state, c.alias)))?;
+            #[cfg(feature = "host")]
+            if let Some((mark, past)) = covered {
+                self.after_covered(c, mark, past, &afters)?;
+            }
             return Ok(());
         }
         #[cfg(feature = "host")]
@@ -1328,6 +1461,10 @@ impl Compiler<'_, '_> {
         }
         if selection {
             self.selection_hooks(c, member)?;
+        }
+        #[cfg(feature = "host")]
+        {
+            c.handler = reference.and_then(|target| self.declared_function(target));
         }
         // F16: one shared slot per model the guards bind, null until bound.
         let base = self.live;
@@ -1373,6 +1510,7 @@ impl Compiler<'_, '_> {
                 binding.1.push(self.module);
             }
             c.budget = self.leaf_budget(c, child, reference)?;
+            c.reads = self.body_mapping(c, child, reference)?;
             if let Some((check, module)) = &c.budget {
                 binding.0.push(check.clone());
                 binding.1.push(*module);
@@ -1415,7 +1553,11 @@ impl Compiler<'_, '_> {
                 continue;
             }
             #[cfg(feature = "host")]
-            if c.page.is_some() && self.shows_again(c, m) || self.is_budget(c, &m.name) {
+            if c.page.is_some() && self.shows_again(c, m)
+                || self.is_budget(c, &m.name)
+                || self.is_after(c.owner, &m.name)
+                || c.reads.is_some() && self.is_reads(c, &m.name)
+            {
                 continue;
             }
             let id =
@@ -1483,6 +1625,8 @@ impl Compiler<'_, '_> {
         let first = self.live;
         let guard = s.fail.map(|_| self.emit(Op::Guard(0)));
         let open = s.text.is_some();
+        #[cfg(feature = "host")]
+        let begin = self.body.ops.len();
         let hook = if let Some(target) = reference {
             self.handler_reference(c, target, &value, s)?
         } else {
@@ -1511,9 +1655,31 @@ impl Compiler<'_, '_> {
             #[cfg(not(feature = "host"))]
             let named = vec![];
             let body = child.body.as_ref().unwrap();
-            self.handler_hook(body, value, open, Some(named))?
+            self.handler_hook(body, value, open, Some(named), false)?
         };
         self.at = member;
+        // A page that changed something while it was drawn is drawn once more,
+        // with fresh data: the library's `redraws(self): bool` says so.
+        #[cfg(feature = "host")]
+        let page = match hook {
+            Hook::Named(id) => self.cx.names[c.owner].get("handleHtml") == Some(&id),
+            // `routes.html(…)->withHeader(…)` may hold a page as well.
+            Hook::Value => true,
+            _ => false,
+        };
+        #[cfg(feature = "host")]
+        if page && self.exported(c.owner, "redraws") {
+            let again = self.fixed_hook(c, "redraws", 1)?;
+            if self.cx.functions[again - 1].1.result.as_deref() != Some("bool") {
+                return Err(err("KS_SIGNATURE", member, "Expected redraws(self): bool"));
+            }
+            self.emit(Op::Load(s.slot));
+            self.emit(Op::Call(again, s.one));
+            let drawn = self.emit(Op::BranchFalse(0));
+            self.emit(Op::Pop);
+            self.emit(Op::Jump(begin));
+            self.patch(drawn);
+        }
         if guard.is_some() {
             self.emit(Op::Unguard);
         }
@@ -1533,6 +1699,7 @@ impl Compiler<'_, '_> {
             }
             #[cfg(feature = "host")]
             self.thrown_validation(c, s);
+            self.say_answer();
             self.emit(Op::Call(fail, s.two));
             c.exits.push(self.emit(Op::Jump(0)));
         }
@@ -1555,6 +1722,10 @@ impl Compiler<'_, '_> {
         #[cfg(feature = "host")]
         if let Some(take) = c.take.take() {
             self.emit(Op::Call(take, s.one));
+        }
+        #[cfg(feature = "host")]
+        if let Some((mark, past)) = covered {
+            self.after_covered(c, mark, past, &afters)?;
         }
         Ok(())
     }
@@ -1604,6 +1775,8 @@ impl Compiler<'_, '_> {
                 None
             };
             c.selection = Some(Selection {
+                #[cfg(feature = "host")]
+                send: self.send_hook(c, miss)?,
                 test,
                 hit,
                 text,
@@ -2112,16 +2285,40 @@ impl Compiler<'_, '_> {
         self.emit(Op::Load(state));
         self.emit(Op::Call(test, one));
         let skip = self.emit(Op::BranchFalse(0));
+        // Whoever sends or changes the answer finds the state here.
+        #[cfg(feature = "host")]
+        if let Some(s) = c.selection.filter(|s| s.send.is_some()) {
+            self.emit(Op::Load(state));
+            self.emit(Op::Store(s.slot));
+        }
+        // A guard that throws is answered like a handler that throws. The
+        // handler and the guards after it never run.
+        let fail = c.selection.and_then(|s| s.fail);
         let site = Site {
             hook: "pathParam",
             slot: state,
             loaded: false,
-            guarded: false,
+            guarded: fail.is_some(),
             one,
             two: self.layout(vec![0, 1]),
             hit: self.fixed_hook(c, "handle", 2)?,
         };
+        let guard = fail.map(|_| self.emit(Op::Guard(0)));
         self.decision(c, check, site, first)?;
+        if let (Some(guard), Some(fail)) = (guard, fail) {
+            self.emit(Op::Unguard);
+            let decided = self.emit(Op::Jump(0));
+            self.patch(guard);
+            let failure = self.slot()?;
+            self.emit(Op::Store(failure));
+            self.emit(Op::Load(state));
+            self.emit(Op::Load(failure));
+            self.emit(Op::Clear(first, self.body.slots));
+            self.say_answer();
+            self.emit(Op::Call(fail, site.two));
+            c.exits.push(self.emit(Op::Jump(0)));
+            self.patch(decided);
+        }
         let at = span(check);
         let allowed = self.declare("#allowed", "bool".into(), false)?;
         self.emit(Op::Store(allowed));
@@ -2136,6 +2333,9 @@ impl Compiler<'_, '_> {
                 end: at.1,
             },
         }];
+        #[cfg(feature = "host")]
+        args.extend(self.send_to(c, hook, check, rest)?);
+        #[cfg(not(feature = "host"))]
         args.extend(rest.iter().cloned());
         self.bind_call(c.owner, hook, &args, Some((&c.state, c.alias)))?;
         self.emit(Op::Store(state));
@@ -3150,7 +3350,15 @@ impl Compiler<'_, '_> {
 
     pub(super) fn handler_body(&mut self, stmts: &[Stmt], result: String) -> Result<()> {
         // A block method answers its library, not a client.
-        self.handler_hook(stmts, result, false, None).map(|_| ())
+        self.handler_hook(stmts, result, false, None, false)
+            .map(|_| ())
+    }
+
+    /// As `handler_body`, for a function value: whoever calls it can catch a
+    /// result that is not of its type.
+    pub(super) fn raising_body(&mut self, stmts: &[Stmt], result: String) -> Result<()> {
+        self.handler_hook(stmts, result, false, None, true)
+            .map(|_| ())
     }
 
     /// Compile a handler body and report which hook its returns feed. `named`
@@ -3161,6 +3369,7 @@ impl Compiler<'_, '_> {
         result: String,
         text: bool,
         named: Option<Vec<(String, usize)>>,
+        raises: bool,
     ) -> Result<Hook> {
         if !result.is_empty() && !returns(stmts) {
             return Err(err(
@@ -3181,6 +3390,8 @@ impl Compiler<'_, '_> {
             data: named.is_some(),
             text,
             named: named.unwrap_or_default(),
+            raises,
+            late: None,
         }));
         let loops = std::mem::take(&mut self.loops);
         let regions = std::mem::take(&mut self.regions);
@@ -3193,6 +3404,10 @@ impl Compiler<'_, '_> {
         }
         for i in handler.exits {
             self.patch(i)
+        }
+        if let Some((check, at)) = handler.late {
+            let pc = self.emit(check);
+            self.spans[pc] = at;
         }
         if handler.result.is_empty() {
             self.emit(Op::Pop);
@@ -3210,7 +3425,16 @@ impl Compiler<'_, '_> {
         }
         let value = value.ok_or_else(|| err("KS_RETURN", self.at, "Expected a handler result"))?;
         let expected = self.handler.as_ref().unwrap().result.clone();
-        let actual = self.expr_for(value, &expected)?;
+        let raises = self.handler.as_ref().unwrap().raises;
+        let actual = match &value.kind {
+            // Checked as one value, so a field fails at that check too.
+            E::Map(..) | E::List(_) if raises && self.checked_whole(value, &expected) => {
+                self.plain_fields(value, &expected)?;
+                self.literal(value, &expected, false)?;
+                self.with_ids(value, &expected)?
+            }
+            _ => self.expr_for(value, &expected)?,
+        };
         if self.handler.as_ref().unwrap().data {
             self.returnable(&actual, &expected, span(value))?;
         }
@@ -3231,7 +3455,18 @@ impl Compiler<'_, '_> {
             return self.finish_exit(Exit::Return);
         }
         match (*hook, text) {
-            (Hook::Value, _) => self.cast(&actual, &expected, Some(value))?,
+            (Hook::Value, _) => {
+                let before = self.body.ops.len();
+                self.cast(&actual, &expected, Some(value))?;
+                if raises && self.body.ops.len() == before + 1 {
+                    self.catchable(before, &expected);
+                    if !self.regions.is_empty() && matches!(self.body.ops[before], Op::Boundary(_))
+                    {
+                        let check = self.body.ops.pop().zip(self.spans.pop());
+                        self.handler.as_mut().unwrap().late = check;
+                    }
+                }
+            }
             (Hook::Open | Hook::Text, true) => *hook = Hook::Text,
             (Hook::Open | Hook::Typed, false) => {
                 *hook = Hook::Typed;
@@ -3264,6 +3499,8 @@ pub(super) struct Lambda {
     pub(super) writes: std::cell::OnceCell<HashSet<(String, bool)>>,
     pub(super) size: usize,
     pub(super) declared: Option<(usize, usize)>,
+    // Its result type stands in the source, not only in the slot it fills.
+    pub(super) typed: bool,
 }
 
 impl Lambda {
@@ -3282,6 +3519,7 @@ impl Lambda {
             writes: Default::default(),
             size: 0,
             declared: Some((owner, id)),
+            typed: false,
         }
     }
 }
@@ -3314,6 +3552,7 @@ impl Compiler<'_, '_> {
             writes: Default::default(),
             size,
             declared: None,
+            typed: f.result.is_some(),
         })
     }
 
@@ -3554,6 +3793,112 @@ impl Context<'_> {
         Ok(needed)
     }
 
+    /// The body of `autoFiles` in `kscript/routes`, when a path that no route
+    /// has may be answered with the file of the `--public` folder. That would
+    /// pass by the check of a program that sends such a file itself, so nothing
+    /// outside this library and the reviewed adapter may lead to sending one,
+    /// used or not. The finished program says so: names and exports do not.
+    pub(super) fn auto_files(&self, sources: &[(String, Vec<Span>)]) -> Option<usize> {
+        let mut routes = (0..self.modules.len()).filter(|&m| self.modules[m].chosen_routes());
+        let routes = routes.next().filter(|_| routes.next().is_none())?;
+        let named = |name: &str| self.names[routes].get(name).copied();
+        let answer = named("autoFiles")?;
+        // Only the placeholder is ever replaced.
+        if !matches!(self.program.bodies[answer].ops[..], [Op::Bool(false), ..]) {
+            return None;
+        }
+        let bodies = self.bodies(sources);
+        let own = crate::modules::index::FILES.into_iter().filter_map(named);
+        let mut sending: HashSet<usize> = own.collect();
+        let sends = |op: &Op| {
+            matches!(*op, Op::Host(k)
+                if matches!(&*self.program.strings[k], "hostSendFile" | "hostSendPublic"))
+        };
+        loop {
+            let known = sending.len();
+            for (id, (module, body, _)) in bodies.iter().enumerate() {
+                let next = self.next.get(&id).map(|next| next.id);
+                let mut leads = body.ops.iter().filter_map(reached).chain(next);
+                if *module == routes
+                    || !(body.ops.iter().any(sends) || leads.any(|id| sending.contains(&id)))
+                {
+                    continue;
+                }
+                if !self.modules[*module].http_adapter() {
+                    return None;
+                }
+                sending.insert(id);
+            }
+            if sending.len() == known {
+                break;
+            }
+        }
+        (!crate::modules::index::names_files(self.modules, routes)).then_some(answer)
+    }
+
+    /// The bodies of packages that a call of the host can come from, whatever
+    /// function a value in them holds. The application's are not among them: a
+    /// package that runs one answers for it.
+    fn uses_host(
+        &self,
+        bodies: &[(usize, &Body, &Vec<Span>)],
+        implementations: &HashMap<usize, Vec<usize>>,
+    ) -> HashSet<usize> {
+        let mut found = HashSet::new();
+        loop {
+            let known = found.len();
+            for (id, &(module, body, _)) in bodies.iter().enumerate() {
+                if self.application(module) || found.contains(&id) {
+                    continue;
+                }
+                let any = |signature| {
+                    let ids = implementations.get(&signature).into_iter().flatten();
+                    ids.into_iter().any(|id| found.contains(id))
+                };
+                let uses = |op: &Op| match *op {
+                    Op::Host(_) => true,
+                    Op::Apply(_) => any(FUNCTIONS),
+                    Op::Invoke(signature, _, _) => any(signature),
+                    _ => false,
+                };
+                let calls = body.ops.iter().filter_map(reached);
+                let next = self.next.get(&id).map(|next| next.id);
+                if body.ops.iter().any(uses) || calls.chain(next).any(|id| found.contains(&id)) {
+                    found.insert(id);
+                }
+            }
+            if found.len() == known {
+                return found;
+            }
+        }
+    }
+
+    /// The bodies of `kscript/terminal` that call a function they were given,
+    /// as a question for a type of the script's own does. It is reviewed and
+    /// calls no other function, so whoever calls it answers for that one.
+    fn passed_functions(&self, bodies: &[(usize, &Body, &Vec<Span>)]) -> HashSet<usize> {
+        let mut passed = HashSet::new();
+        let reviewed =
+            |module: &Module| module.package() == Some("kscript/terminal") && module.host_adapter();
+        let reviewed: Vec<bool> = self.modules.iter().map(reviewed).collect();
+        loop {
+            let known = passed.len();
+            for (id, (module, body, _)) in bodies.iter().enumerate() {
+                let calls = |op: &Op| match op {
+                    Op::Apply(_) => true,
+                    Op::Call(id, _) => passed.contains(id),
+                    _ => false,
+                };
+                if reviewed[*module] && body.ops.iter().any(calls) {
+                    passed.insert(id);
+                }
+            }
+            if passed.len() == known {
+                return passed;
+            }
+        }
+    }
+
     // A library can invoke any implementation of a signature that flows
     // through a value. Check every possible edge, including indirect calls
     // through private application helpers. Never rely on a runtime branch.
@@ -3569,11 +3914,21 @@ impl Context<'_> {
         // Only library code that this application can run borrows a right. An
         // application that queues a job never runs the part that handles one.
         let live = self.live(&bodies);
+        let passed = self.passed_functions(&bodies);
+        let applies = |op: &Op| match op {
+            Op::Apply(_) => true,
+            Op::Call(id, _) => passed.contains(id),
+            _ => false,
+        };
         let mut implementations: HashMap<usize, Vec<usize>> = HashMap::new();
         let mut invocations = maps::BTreeMap::new();
         for (id, &(module, body, spans)) in bodies.iter().enumerate() {
             let live = live.contains(&id);
+            let own = self.application(module) || passed.contains(&id);
             for (&op, &at) in body.ops.iter().zip(spans) {
+                if live && applies(&op) && !own {
+                    invocations.entry((module, FUNCTIONS)).or_insert(at);
+                }
                 match op {
                     Op::Attach(signature, id, _) => {
                         implementations.entry(signature).or_default().push(id)
@@ -3583,13 +3938,19 @@ impl Context<'_> {
                     Op::Invoke(signature, _, _) if live && !self.application(module) => {
                         invocations.entry((module, signature)).or_insert(at);
                     }
-                    Op::Apply(_) if live && !self.application(module) => {
+                    // `hostGuard` calls the function that it is given.
+                    Op::Host(k)
+                        if &*self.program.strings[k] == "hostGuard"
+                            && !self.application(module) =>
+                    {
                         invocations.entry((module, FUNCTIONS)).or_insert(at);
                     }
                     _ => {}
                 }
             }
         }
+        // Only a package that runs handlers looks closer than whole packages.
+        let mut uses = None;
         let mut visited = HashSet::new();
         // A recursive invocation can reach the entire implementation set.
         // Queue that set once per caller, even when the graph contains cycles.
@@ -3598,21 +3959,52 @@ impl Context<'_> {
             if !expanded.insert((caller, signature)) {
                 continue;
             }
-            let mut pending = implementations.get(&signature).cloned().unwrap_or_default();
-            while let Some(id) = pending.pop() {
+            // Each with whether a function of the application leads to it.
+            let given = |ids: Option<&Vec<usize>>, by| {
+                let ids = ids.into_iter().flatten();
+                ids.map(|&id| (id, by)).collect::<Vec<_>>()
+            };
+            let mut pending = given(implementations.get(&signature), false);
+            while let Some((id, by)) = pending.pop() {
                 if !visited.insert((caller, id)) {
                     continue;
                 }
                 // An add-on's own grants say nothing about the function it
                 // wraps, so the invoker answers for that one too.
-                pending.extend(self.next.get(&id).map(|next| next.id));
+                pending.extend(self.next.get(&id).map(|next| (next.id, by)));
                 let (owner, body, _) = bodies[id];
-                self.check_grants(caller, owner, at)
-                    .map_err(|e| in_module(&self.modules[caller], e))?;
+                let by = by || self.application(owner);
                 let invoker = &self.modules[caller];
+                // Such as a button's handler: the application wrote it and gave
+                // it to the library to call, so it can do what the application
+                // can. A function of another package never can.
+                // Nor is any other function a way to a right it does not use.
+                if invoker.runs_handlers()
+                    && (self.application(owner)
+                        || !uses
+                            .get_or_insert_with(|| self.uses_host(&bodies, &implementations))
+                            .contains(&id))
+                {
+                    continue;
+                }
+                let refuse = |refusal| {
+                    // To let it call the application is less than the right.
+                    let refusal = if by {
+                        invoker.lacks_handlers(at)
+                    } else {
+                        refusal
+                    };
+                    in_module(invoker, refusal)
+                };
+                self.check_grants(caller, owner, at).map_err(refuse)?;
                 for (right, needing) in RIGHTS.iter().zip(needed) {
+                    // A function of the package that shows the window does with
+                    // that window what the package decided, whoever calls it.
+                    if right.name == "ask" && self.modules[owner].program().is_some() {
+                        continue;
+                    }
                     if needing.contains(&id) && !(right.held)(invoker) {
-                        return Err(in_module(invoker, right.refused(invoker, at)));
+                        return Err(refuse(right.refused(invoker, at)));
                     }
                 }
                 // Non-root libraries have already checked their callees
@@ -3620,21 +4012,15 @@ impl Context<'_> {
                 // restriction, so inspect its calls on the invoker's behalf.
                 if self.application(owner) {
                     for op in &body.ops {
+                        if applies(op) && expanded.insert((caller, FUNCTIONS)) {
+                            pending.extend(given(implementations.get(&FUNCTIONS), by));
+                        }
                         match *op {
-                            Op::Call(target, _) => pending.push(target),
-                            Op::Apply(_) => {
-                                if expanded.insert((caller, FUNCTIONS))
-                                    && let Some(ids) = implementations.get(&FUNCTIONS)
-                                {
-                                    pending.extend(ids);
-                                }
-                            }
+                            Op::Call(target, _) => pending.push((target, by)),
                             Op::Invoke(target, _, _) => {
-                                pending.push(target);
-                                if expanded.insert((caller, target))
-                                    && let Some(ids) = implementations.get(&target)
-                                {
-                                    pending.extend(ids);
+                                pending.push((target, by));
+                                if expanded.insert((caller, target)) {
+                                    pending.extend(given(implementations.get(&target), by));
                                 }
                             }
                             _ => {}
@@ -3647,6 +4033,10 @@ impl Context<'_> {
     }
 }
 
+/// No manifest can give this one.
+#[cfg(feature = "host")]
+const APP_DATA: &str = "app-data";
+
 /// Calls of a reviewed adapter that need a right of their own.
 #[cfg(feature = "host")]
 struct Right {
@@ -3657,13 +4047,15 @@ struct Right {
 }
 
 #[cfg(feature = "host")]
-const RIGHTS: [Right; 4] = [
+const RIGHTS: [Right; 5] = [
     // A question in somebody else's name could be for a password.
     Right {
         name: "ask",
-        calls: &["hostAsk", "hostAskHidden"],
-        held: |module| module.grants.asks(),
-        refused: "Only the application may ask the person who runs it. Its manifest can allow a package to",
+        // So could a window, which is also a question.
+        calls: &["hostAsk", "hostAskHidden", "hostOwn", "hostOwnWait"],
+        // The owner of the program shows the window.
+        held: |module| module.grants.asks() || module.program().is_some(),
+        refused: "Only the application may ask the person who runs it, or open a window. Its manifest can allow a package to",
     },
     // Whoever may answer requests could send a visitor any file that the
     // program reads, so choosing one is not part of that.
@@ -3686,6 +4078,13 @@ const RIGHTS: [Right; 4] = [
         held: |module| module.may_edit(),
         refused: "Only the application may replace a file. Its manifest can allow a package to edit",
     },
+    // Its settings and records are nothing for a package.
+    Right {
+        name: APP_DATA,
+        calls: &["hostApp"],
+        held: |_| false,
+        refused: "Only the application may use its own folders",
+    },
 ];
 
 /// The bodies that need each of `RIGHTS`.
@@ -3699,6 +4098,7 @@ impl Right {
         match self.name {
             // The declaration has a field for these, which gives nothing else.
             "write" | "edit" => caller.wants(&mut refusal, vec![], &[(self.name, true)]),
+            APP_DATA => {}
             name => caller.wants(&mut refusal, vec![name.into()], &[]),
         }
         refusal
@@ -3711,6 +4111,10 @@ fn a_refused_right_says_what_to_add_to_the_manifest() {
     let module = crate::modules::memory_source("", false).unwrap();
     for right in &RIGHTS {
         let refusal = right.refused(&module, Span::default());
+        if right.name == APP_DATA {
+            assert!(refusal["needs"].is_null() && refusal["allow"].is_null());
+            continue;
+        }
         assert_eq!(refusal["needs"], json!([right.name]));
         // Saving through an adapter must not suggest the raw file operations.
         let allow = match right.name {
@@ -3737,7 +4141,8 @@ fn reached(op: &Op) -> Option<usize> {
 /// a child without arguments and `None` when the path is computed or
 /// labelled, which leaves the segment check to run time.
 fn literal_path(args: &[Arg]) -> Option<String> {
-    if args.iter().any(|a| a.label.is_some()) {
+    let flag = |a: &Arg| matches!(a.value.kind, E::Bool(_));
+    if args.iter().any(|a| a.label.is_some() && !flag(a)) {
         return None;
     }
     match args.first() {

@@ -265,7 +265,6 @@ export interface Comp { members: int }
 export fn block(name: string): Comp => {members: 0}
 export fn field(self: Comp, name: string, type: FieldType): Comp => self
 export fn member(self: Comp, name: string): Comp => {members: self.members + 1}
-export fn view(self: Comp, source: string, refs: list): Comp => self
 "#;
 
 #[cfg(feature = "host")]
@@ -1044,7 +1043,7 @@ mod commands {
     #[test]
     fn any_library_brings_the_packages_it_shares() {
         let app = App::new(offline());
-        app.fails(&["lib", "add", PAGE], "KS_PACKAGE_VERSION");
+        app.fails(&["lib", "add", "kscript/page@stable"], "KS_PACKAGE_VERSION");
         let reply = app.ok(&["lib", "add", "kscript/page@rc"]);
         assert_eq!(reply["members"], json!([]));
         assert_eq!(app.declared(), [PAGE, WIRE]);
@@ -1514,4 +1513,24 @@ fn a_route_literal_names_a_member() {
     p.prints(source, "plain, reject n");
     let wrong = source.replace("web.ids", "web.idx");
     p.refused(&wrong, "KS_IMPORT", "idx");
+}
+
+/// A plain `html` can be a variable that was never declared.
+#[cfg(feature = "lsp")]
+#[test]
+fn only_a_call_of_a_member_is_corrected_without_asking() {
+    let p = Project::site();
+    let fixed = |line: &str| {
+        p.main(&format!("import \"acme/site\" as web\n{line}\n"));
+        p.cli(&["check", MAIN, "--fix"]);
+        let text = fs::read_to_string(p.root.join(MAIN)).unwrap();
+        text.lines().nth(1).unwrap().to_owned()
+    };
+    for line in ["echo html", "echo html.length", "echo html->upper()"] {
+        assert_eq!(fixed(line), line);
+    }
+    assert_eq!(
+        fixed("echo html.tag(\"b\").name"),
+        "echo web.html.tag(\"b\").name"
+    );
 }

@@ -399,6 +399,8 @@ impl Drop for Run {
         pool.running -= usize::from(own.guaranteed);
         pool.promised -= own.share;
         pool.lent -= own.lent;
+        // Any other state than this can be asleep.
+        let asleep = pool.turns.iter().any(|other| other.1 != State::Runs);
         if let Some((turn, _)) = own.turn {
             pool.turns.retain(|other| other.0 != turn);
             pool.wake();
@@ -413,7 +415,9 @@ impl Drop for Run {
             }
         }
         drop(pool);
-        FREED.notify_all();
+        if asleep {
+            FREED.notify_all();
+        }
         (own.lent, own.lane, own.turn) = (0, 0, None);
         (own.entered, own.failed) = (false, false);
         OWN.set(own);
@@ -425,6 +429,15 @@ impl Drop for Run {
 #[cold]
 pub fn cause(code: String) -> String {
     if OWN.get().failed { CODE.into() } else { code }
+}
+
+/// Whether what is kept between two runs leaves room for the next.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub fn room_left() -> bool {
+    let mut pool = pool();
+    pool.look_up();
+    pool.look();
+    crate::meter::held().0 + pool.slack < pool.room(0)
 }
 
 /// Asked after every operation of a program, and inside those that build many
@@ -692,7 +705,8 @@ pub fn arguments(options: &[String]) -> Result<(), &'static str> {
 }
 
 /// How many of `wanted` workers the budget has room for, each with a program
-/// of its own the size of this thread's.
+/// of its own the size of this thread's. A built program is there only once, so
+/// for its workers this keeps more free than they need.
 #[allow(dead_code)]
 pub fn workers(wanted: usize) -> usize {
     let mut pool = pool();

@@ -10,6 +10,80 @@ impl<'a> Compiler<'a, '_> {
         self.literal(e, expected, true)
     }
 
+    /// Checks each plain value in a literal that is built as untyped data, so a
+    /// mistake that can be seen here is still one while compiling.
+    pub(super) fn plain_fields(&mut self, e: &Expr, expected: &str) -> Result<()> {
+        let expected = expected.strip_prefix("hidden ").unwrap_or(expected);
+        match &e.kind {
+            E::Map(items, _) => {
+                let Some(id) = rule_id(expected.trim_end_matches('?')) else {
+                    return Ok(());
+                };
+                for (key, value) in items {
+                    let kind = self.cx.program.rules[id].fields.get(key).cloned();
+                    if let Some(kind) = kind.filter(|_| !key.starts_with('#')) {
+                        self.plain_fields(value, &kind)?;
+                    }
+                }
+                Ok(())
+            }
+            E::Int(_) | E::Str(_) | E::Float(_) | E::Bool(_) | E::Null | E::Name(_) => {
+                let before = self.body.ops.len();
+                let actual = self.expr_for(e, expected)?;
+                self.cast(&actual, expected, Some(e))?;
+                self.body.ops.truncate(before);
+                self.spans.truncate(before);
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether a literal can be built first and checked as one value after. Not
+    /// where the type of a field gives its value a meaning: a private or hidden
+    /// field, a function, or the bare word of an enum.
+    pub(super) fn checked_whole(&self, e: &Expr, expected: &str) -> bool {
+        if is_hidden(expected) {
+            return false;
+        }
+        let expected = expected.trim_end_matches('?');
+        let rule = rule_id(expected).map(|id| (id, &self.cx.program.rules[id]));
+        if rule.is_some_and(|(_, rule)| rule.base == closures::FUNCTION) {
+            return false;
+        }
+        match (&e.kind, rule) {
+            (E::Map(items, _), Some((_, rule))) if rule.base == UNION => self
+                .labelled(rule, items)
+                .is_none_or(|member| self.checked_whole(e, member)),
+            (E::Map(items, _), Some((id, rule))) => {
+                let mut fields = rule.fields.keys().filter(|name| !name.starts_with('#'));
+                fields.all(|name| self.cx.private_field(id, name).is_none())
+                    && items.iter().all(|(name, value)| {
+                        let kind = rule.fields.get(name);
+                        kind.is_none_or(|kind| self.checked_whole(value, kind))
+                    })
+            }
+            (E::List(items), _) => self
+                .declared_item(expected)
+                .is_none_or(|item| items.iter().all(|value| self.checked_whole(value, &item))),
+            (E::Name(word), Some((_, rule))) => {
+                rule.variants.binary_search(word).is_err() || self.bound_word(word)
+            }
+            _ => true,
+        }
+    }
+
+    /// The kind of each item, when that is a declared type.
+    fn declared_item(&self, expected: &str) -> Option<String> {
+        let id = item_rule(expected)?;
+        let rule = &self.cx.program.rules[id];
+        // A list of lists names its own item type in a rule.
+        Some(match rule.fields.get("#item") {
+            Some(inner) if rule.base == "list" => format!("{inner}[]"),
+            _ => format!("#{id}"),
+        })
+    }
+
     /// `own` is false in a list or a branch, where the check that runs later
     /// refuses a private field even in the file that declares it.
     pub(super) fn literal(&self, e: &Expr, expected: &str, own: bool) -> Result<()> {
@@ -40,14 +114,8 @@ impl<'a> Compiler<'a, '_> {
                 self.literal(fallback, expected, false)
             }
             E::List(items) => {
-                let Some(id) = item_rule(expected) else {
+                let Some(item) = self.declared_item(expected) else {
                     return Ok(());
-                };
-                let rule = &self.cx.program.rules[id];
-                // A list of lists names its own item type in a rule.
-                let item = match rule.fields.get("#item") {
-                    Some(inner) if rule.base == "list" => format!("{inner}[]"),
-                    _ => format!("#{id}"),
                 };
                 items.iter().try_for_each(|v| self.literal(v, &item, false))
             }
@@ -167,7 +235,13 @@ impl<'a> Compiler<'a, '_> {
             return vec![];
         };
         let owner = self.cx.owner_of(id);
-        let Some(&made) = self.cx.names[owner].get(decl.name.as_str()) else {
+        let named = self.cx.names[owner].get(decl.name.as_str());
+        // Calling a live component draws it. Its fields are in its block.
+        #[cfg(feature = "host")]
+        let block = self.cx.names[owner].get(format!("{}.@block", decl.name).as_str());
+        #[cfg(feature = "host")]
+        let named = block.or(named);
+        let Some(&made) = named else {
             return vec![];
         };
         let f = self.cx.functions[made - 1].1;
@@ -212,7 +286,11 @@ impl<'a> Compiler<'a, '_> {
 /// A field, the file that wrote its default and the default.
 type Filled<'a> = (&'a String, usize, &'a Expr);
 
-fn unknown_field<'a>(at: Span, key: &str, fields: impl Iterator<Item = &'a String>) -> Value {
+pub(super) fn unknown_field<'a>(
+    at: Span,
+    key: &str,
+    fields: impl Iterator<Item = &'a String>,
+) -> Value {
     let mut message = "Unknown field".to_owned();
     if key.len() > 64 {
         return err("KS_FIELD", at, &message);

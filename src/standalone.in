@@ -1,16 +1,10 @@
 use values::Val;
+use name::{Fields, Name, Names};
 use runtime::{LIMIT,boolean};
 
 // Data the program never changes, so requests, workers and helper threads read
 // one copy.
 static RULES: std::sync::OnceLock<Vec<refinement::Rule>> = std::sync::OnceLock::new();
-
-// Without the sort that `collect` brings.
-fn names(list: Vec<String>) -> std::collections::BTreeSet<String> {
-    let mut names = std::collections::BTreeSet::new();
-    names.extend(list);
-    names
-}
 
 struct State {
     methods: runtime::MethodScope,
@@ -29,10 +23,23 @@ struct State {
     floor: usize,
 }
 
+// Rust writes down the place of each call that can panic, and the start pays for
+// every one. Through these the calls of a whole program have one place.
+#[inline(always)]
+fn local(locals: &[Val], base: usize, slot: usize) -> &Val {
+    &locals[base + slot]
+}
+
+#[inline(always)]
+fn local_mut(locals: &mut [Val], base: usize, slot: usize) -> &mut Val {
+    &mut locals[base + slot]
+}
+
 impl State {
     const DEADLINE_INTERVAL: usize = 1024;
 
     fn new(locals: Vec<Val>) -> Self {
+        regex::spent();
         State {
             methods: runtime::MethodScope::default(),
             thrown: None,
@@ -50,6 +57,11 @@ impl State {
     // poll, a partial iteration and any exact fuel exhaustion location.
     fn batch_steps(&self) -> usize {
         self.remaining.saturating_sub(self.next_check).saturating_sub(1)
+    }
+
+    #[inline(always)]
+    fn push(&mut self, value: Val) {
+        self.stack.push(value)
     }
 
     fn pop(&mut self) -> Result<Val, String> {
@@ -117,8 +129,9 @@ impl State {
 }
 
 type Execution = Result<(), Stopped>;
-// The code, where the program stood, and what an uncaught exception says.
-type Stopped = (String, (usize, usize), Option<(String, Vec<runtime::Place>)>);
+// The code, where the program stood, what an uncaught exception says, and what
+// a failure of a document found wrong.
+type Stopped = (String, (usize, usize), Option<(String, Vec<runtime::Place>)>, problems::Listed);
 
 fn execute(slots: usize) -> Execution {
     // Before the run begins: they stay when it ends.
@@ -130,37 +143,41 @@ fn execute(slots: usize) -> Execution {
         state.output = runtime::Output::new();
         let result = f0(&mut state, 0).and_then(|()| runtime::exit(state.stack.pop()));
         at = state.location;
+        if LISTS && let (Err(code), Some(failure)) = (&result, &state.thrown) { problems::note(failure, code) }
         // Also what it printed before it failed.
         let sent = state.output.send();
         result.map_err(memory::cause).and(sent)
     });
+    if SERVES && let Err(code) = &result { runtime::ended(code, at) }
     // Also when it ends well: a caught exception does not outlive its run.
-    let thrown = if THROWS { runtime::uncaught(result.as_ref().err().map_or("", String::as_str)) } else { None };
+    let ended = result.as_ref().err().map_or("", String::as_str);
+    let thrown = if THROWS { runtime::uncaught(ended) } else { None };
+    let found = if LISTS { runtime::problems(ended) } else { Default::default() };
     let result = result.and_then(|()| check_run().map_err(String::from));
-    result.map_err(|code| (code, at, thrown))
+    result.map_err(|code| (code, at, thrown, found))
 }
 
 fn launch(slots: usize, options: &[String]) {
     runtime::printing(runtime::Printing::Live);
     let result = if options.first().is_some_and(|flag| flag == "--gc-stats") {
         let (result, stats) = gc::measure(|| dispatch(slots, options));
-        eprintln!(
+        runtime::last(format_args!(
             r#"{{"gc":{{"strategy":"referenceCounting","created":{},"reclaimed":{},"peakLive":{},"live":{}}}}}"#,
             stats.created, stats.reclaimed, stats.peak_live, stats.live()
-        );
+        ));
         result
     } else {
         dispatch(slots, options)
     };
     let code = match result {
         Ok(()) => runtime::exit_code().into(),
-        Err((code, at, thrown)) => {
+        Err((code, at, thrown, found)) => {
             let text = if THROWS && let Some((message, places)) = thrown {
-                words::uncaught(RULES.get_or_init(rules), &message, &places)
+                words::uncaught(RULES.get_or_init(rules), &message, &places, &found)
             } else {
-                words::stopped(&code, at)
+                words::stopped(&code, at, &found)
             };
-            eprintln!("{text}");
+            runtime::last(format_args!("{text}"));
             3
         }
     };

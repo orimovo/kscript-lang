@@ -56,6 +56,25 @@ The [follow-up data](https://github.com/orimovo/kscript-lang/tree/624c124/eviden
 
 Both KScript modes led on throughput and p95 in the two EPYC runs. Go had lower median latency there, 321 and 332 µs against standalone's 346 and 349 µs. The one-worker comparison reversed on the i9. The EPYC host had substantial variability. During development some closely spaced probes timed out. We spaced the final pairs to allow older connections to drain. These short HTTP/1.1 probes cover a health check. They do not measure HTTPS, keep-alive, database workloads or sustained capacity.
 
+**Since 25 December** threads of the host wake each other only when one waits. The [measurements](../progress/2026-12-25-health-against-go.md) have Go in the same job, on six kinds of processor. A body or a reply of 900 KB takes 22% to 51% less time:
+
+| Requests/s against Go | Built app | `kscript run` |
+| --- | ---: | ---: |
+| One worker, one client | +8% to +34% | +7% to +28% |
+| One worker, eight clients, AMD | −6% to +14% | −12% to +9% |
+| One worker, eight clients, Intel and ARM | −10% to −4% | −13% to −8% |
+
+**One load is slower.** A request is sent in two pieces 6 ms apart, beside eight busy `/health` clients. Its slowest 5% takes longer than on [9d2ec0e](https://github.com/orimovo/kscript-lang/commit/9d2ec0e45252852f3abe9424772dc236e9feaef6), the main before this change:
+
+| Workers, built app | Before | Now |
+| --- | ---: | ---: |
+| One | 0.2–0.9 ms | 1.0–1.5 ms |
+| Four | 0.3–0.9 ms | 0.7–1.2 ms |
+
+These are the lowest and highest p95 of the trials in GitHub runs 51758966210 and 51764905886, on Linux x64 and ARM64. The time runs from the second piece to the end of the reply. `kscript run` was not measured with this load.
+
+The measuring step is on the branch `perf/health-vs-go` ([d56225f](https://github.com/orimovo/kscript-lang/commit/d56225f78d17f5886c7f0cddacadd2a572fe6b9c), [7efbe19](https://github.com/orimovo/kscript-lang/commit/7efbe19aec821303cd5baa0b5dca63f85df306bc)), which is never merged. To repeat it, name the commits to compare in `REFS` in `.github/workflows/vs-go.yml` there and push that branch. Its step "Attacks on a running server" runs the case `gsplit` of `attacks/attack.py`: 300 such requests. Read the lines `split head 6 ms, 8 on /health`.
+
 The [stream host](../src/system.rs) can coalesce single-frame writes on Linux and flush on write shutdown. The optional socket dependency is used in the developer VM and Linux host templates. The source-emitted Rust path remains independent. The HTTP library parses a content length once and defers constructing error results. Five pure templates remained byte-identical. The GNU web executable grew by 20,600 bytes to 1,230,512 bytes. Its median sampled RSS was 3,534 and 3,530 KiB on EPYC, against 14,408 and 14,144 KiB for Go.
 
 The measured development snapshot used CLI `28f4925f`, catalogue `09e77a2d`, HTTP source `202c0894` and web executable `a901ddfc`. The same web executable and lock ran on both systems. Later editor and live component checks changed the development kit. The [offline verifier](https://github.com/orimovo/kscript-lang/blob/624c124/evidence/2026-12-16/verify.py) checks complete hashes, inputs and calculated results.
@@ -131,9 +150,9 @@ The `package` job builds [one application](../benchmarks/growth/cases.py) with `
 
 Pull requests measure the default `--fast` build. The [nightly run](../.github/workflows/competition.yml) measures `--native`. `kscript run` shares the interpreter with `--fast` and showed the same cases over the limit.
 
-[The deployed check](../tools/deployed.py) builds the web starter and the [issues benchmark](../benchmarks/application/issues.kscript), serves them as in production and compares startup instructions, instructions for each request and peak memory with [baseline.json](../benchmarks/growth/baseline.json). Over 10% more of any fails. It also reports size, startup time, p50, p95 and p99 without failing on them. After an intended change, copy the figures the job prints into the baseline.
+[The deployed check](../tools/deployed.py) builds the web starter and the [issues benchmark](../benchmarks/application/issues.kscript), serves them as in production and compares startup instructions, instructions for each request, the peak of the program's own memory and the size of the file with [baseline.json](../benchmarks/growth/baseline.json). Over 10% more of any fails. It also reports resident memory, startup time, p50, p95 and p99 without failing on them. After an intended change, copy the figures the job prints into the baseline.
 
-The peak counts the pages of the program file that the system has read. The check therefore compares the smallest of seven starts.
+The resident peak also counts pages of the program file and of shared libraries that the system has read ahead. One commit had 4,020 KiB on one machine and 4,180 KiB on another. The check therefore leaves the pages of files out, takes the smallest of seven starts and limits the size of the program file by itself. It does not limit a new shared library or a file that the program maps: only the reported resident peak shows those.
 
 | Peak of the `--fast` starter | KiB |
 | --- | ---: |
@@ -142,6 +161,23 @@ The peak counts the pages of the program file that the system has read. The chec
 | With 112 KB more code in the program | about 100 more |
 
 Until 24 December CI built the runtime of these programs with 16 code generation units, and a release with one. The programs in CI were 112 KB larger than released ones, and their peak came within 3% of the limit. `profile.image` in [Cargo.toml](../Cargo.toml) now sets one unit for both. The memory that the starter allocates did not grow: 388 KiB before and after.
+
+**The start.** The runtime reads a `--fast` program once, before it runs. Until 24 December it copied each text and each list of locals into memory of its own, and every worker and helper thread read the program again. Now they share one program, and its text stays in the executable. Libraries of catalog/576.1, one worker, x86-64 musl on GitHub:
+
+| `--fast` | Startup | With one request |
+| --- | ---: | ---: |
+| Starter, before → after | 1,090,574 → 742,053 | 1,282,786 → 926,953 |
+| Issues, before → after | 1,073,869 → 725,636 | 1,409,304 → 1,046,044 |
+
+The peak of one worker stayed the same within the spread above. The deployed check starts one worker, the default, whatever the machine has. With more, macOS arm64 shows the memory of the starter: 2,608 → 1,968 KB with four workers and 3,600 → 2,160 KB with eight.
+
+The same on Linux x64 (GitHub, run 51722467452): peak of the starter, and in brackets without the pages of files.
+
+| Workers | `--fast`, before → after, KiB | `--native`, before → after, KiB |
+| ---: | ---: | ---: |
+| 1 | 3,940 (384) → 3,968 (392) | 4,168 (300) → 4,160 (320) |
+| 4 | 4,520 (960) → 4,168 (596) | 4,376 (516) → 4,392 (540) |
+| 8 | 5,296 (1,720) → 4,448 (892) | 4,720 (812) → 4,700 (840) |
 
 ```sh
 cargo build --release --locked --features host,mcp,fmt,lsp,debug,ide,fast-build --bins
@@ -245,8 +281,24 @@ Timing uses the normal release build with counters disabled. Confirm a first mis
 | 24 December | [Forms read by their types](language.md#read-a-form) | 2,730,304 to 2,742,592 (+12,288 bytes) | The form reader, `T.fromForm` and the list of fields that may be shown. `->refused(page)` is in host builds only | Unchanged | None needed |
 | 24 December | [Forms that ask the database](language.md#ask-a-model-about-a-field), with the row above | 2,839,216 to 2,892,208 (+52,992 bytes; 2,895,888 before trimming), local builds | Reading and checking the lines, completion, `describe` and two steps of the runtime, with no single hotspot. Three sorts now use `distinct`. ⚠️ The glibc build of CI is over: 3,053,200 bytes at `4bd9dade`, and main has 2,996,584. It needs `perf/smaller-command` first. Both together have 2,596,040 with musl | Unchanged | None asked for |
 | 24 December | Trim: one copy of the same code | 2,845,088 to 2,565,488 (−279,600 bytes; glibc 2,997,480 to 2,521,368, −476,112) | See [below](#one-copy-of-the-same-code) | Unchanged | None needed |
+| 24 December | [Every mistake in the production command](#what-a-list-of-every-mistake-costs) | 2,624,224 to 2,711,680 (+87,456 bytes), local builds | The search for every mistake 48,384, mistakes in doc comments 27,520, the rest edits and suggestions | Unchanged | None needed |
+| 24 December | [Everyday gaps](../progress/2026-12-24-everyday-gaps.md): JSON mappings with paths, the status of an error, problems of an uncaught failure, `title()`, empty defaults | macOS arm64, local builds: 2,411,216 to 2,444,368 (+33,152 bytes). musl: read it in CI | The mapping parser, checks and reader are the largest part. Spread, with no single hotspot | Unchanged | None needed |
 
 `cli_bytes` is fixed at 3,000,000 (approved by the user, 21 December). Step PRs do not raise it. Step 13 reviews the size before 1.0: duplicate generic code and a `cargo bloat` pass on musl.
+
+### What a list of every mistake costs
+
+Only a program with a mistake pays for it. Best of four runs of `kscript check FILE --json`, 24 December, optimised developer build on Apple silicon without link-time optimisation. Before, the program was compiled again for each mistake.
+
+| Program | Mistakes | Before | Now |
+| --- | ---: | ---: | ---: |
+| 6,000 lines of functions | 50 | 1.72 s | 0.07 s |
+| The same | 333 | 7.07 s | 0.09 s |
+| 6,000 lines with records | 50 | 1.45 s | 0.09 s |
+| A script of 3,900 lines | 35 | 0.50 s | 0.06 s |
+| 6,000 lines of functions | 0 | 0.03 s | 0.03 s |
+
+[A test](../tests/mistakes.rs) fails when 50 mistakes take six times as long as one. With thousands of mistakes the search stops after a fixed amount of work: 5,000 wrong signatures took 18 seconds, and take 0.2.
 
 ### Trimming the CLI without slowing it
 
@@ -292,9 +344,18 @@ Use `ordered` for a new map from an iterator of pairs. Both keep the last value 
 
 [Script arguments, exit codes and uncaught messages](language.md#script-arguments) use about 52,000 of these bytes. On main at `2d5735e5` the CLI goes from 2,992,152 to 2,985,784. Sort with [`maps::sort`](#one-copy-of-the-same-code).
 
+25 December, main `f1d25429`, production command for `x86_64-unknown-linux-musl`, built on GitHub ([run](https://github.com/orimovo/kscript-lang/actions/runs/51725811858)):
+
+| Rust | Long addresses | Short addresses (`-z pack-relative-relocs`) |
+| --- | ---: | ---: |
+| 1.91.1 | 2,875,440 | 2,734,496, crashes at the start |
+| 1.95.0 | 2,758,080 | **2,655,984** |
+
+`build.rs` asks for short addresses in musl builds. The musl of Rust 1.93 and later reads them. [On one machine, in turns](https://github.com/orimovo/kscript-lang/actions/runs/51729582864), 1.95.0 with long addresses takes the same time as 1.91.1: −0.6% on glibc and −0.7% on musl over 12 timings.
+
 | Not adopted | Bytes | Reason |
 | --- | ---: | --- |
-| Packed relocations (`--pack-dyn-relocs=relr`) | −114,880 | The musl 1.2.3 in Rust 1.91.1 cannot apply them: the binary crashes at start. Retry when the pinned Rust ships musl 1.2.4 or later |
+| `-Cllvm-args=-enable-machine-outliner` | −4.1% | Programs that `kscript` runs take 14 to 18% longer over 12 timings, single ones up to 73% |
 
 #### One copy of the same code
 
@@ -315,6 +376,28 @@ Use `ordered` for a new map from an iterator of pairs. Both keep the last value 
 | In the compiler, the editor and the loader, take maps and sets from `crate::maps` and `json!` from `crate::json` | One more type costs some 500 bytes instead of 3 to 5 KB |
 | Keep the maps of the standard library in values and in everything a built program carries | One insertion into the middle of a `maps::BTreeMap` moves what comes after it |
 | Fill a `maps::BTreeMap` with `collect`, `extend` or `ordered` when a file or a package decides how many names come in. Fill a `HashMap` first where a loop looks names up | They sort once. In a loop of `insert`, names in falling order each move all the others |
+
+25 December, base `7805aa90`, 2,867,688 bytes. The same local musl builds, each row on top of the rows before it.
+
+| Change | musl | Why it was there |
+| --- | ---: | --- |
+| `arrange` in [values.rs](../src/values.rs) sorts the numbers of the items, and `maps::sort` puts the items in their places | −23,072 | Six more sorts had come in, about 5 KB each |
+| A link in a `///` comment looks for its name directly | −3,488 | It made a map of all names of the file for each link |
+| `table!` in [values.rs](../src/values.rs) for the methods, the fields and the words from other languages | −22,592 | Each text in a table costs 40 bytes besides its letters: place, length and the address to correct at startup |
+| One hasher in [maps.rs](../src/maps.rs), one `Token::error` | −5,184 | Both were copied into their callers |
+| `made` in values.rs for `keys`, `entries`, `zip`, `split` and the parts of a map or a text | −4,064 | Each copied the loop of `list`. An iterator that only copies items still has its own |
+| `{data:#}` in place of `to_string_pretty` in production | −2,112 | The command has the first writer anyway |
+| Together | −60,512 | 2,807,176 bytes |
+
+A native Linux program that calls a method is 21,152 to 23,040 bytes smaller (four programs). One that calls none stays the same.
+
+| Rule | Reason |
+| --- | --- |
+| Sort with `maps::sort` or `maps::arrange`, also one short list. In values and everything a built program carries, `values::arrange` | `sort`, `sort_by` and `sort_unstable` each bring about 5 KB for a new kind of item |
+| Carry a constant table of short texts with `table!`. Write its rows as before | 40 bytes for each text. The plain table takes no room when only `table!` reads it |
+| Do not search a `table!` in a loop that runs for each item | A row is cut out of the text when it is read. Checking a file of method calls takes up to 21% more instructions than with plain tables |
+
+One function for every `format!` saved 190 bytes, so it is not there: the bytes are the arguments of each place, not the work.
 
 | Checked against main at `1c3323ea` on GitHub | Result |
 | --- | --- |
@@ -339,6 +422,7 @@ The review of this change found long lists in falling order that took much longe
 | --- | ---: | --- |
 | Packed relocations on glibc (`-z pack-relative-relocs`) | −121,734 | Only glibc 2.36 and later start such a program. The developer command starts on 2.34 today, so on Ubuntu 22.04 too. The [platform contract](compiler.md#platform-contract) would allow it |
 | Packed relocations on musl | about −115,000 | See above: the loader of musl 1.2.3 cannot read them |
+| Fields of a rule from `maps.rs` in the compiler | about −12,000 | Four branches change `refinement.rs`. Built programs keep the maps of the standard library, so each crate needs a name for its own |
 | A boxed error in the compiler (`Result<T, Value>`) | up to −80,000 | Changes most functions of the compiler |
 | One function that makes a `String` from a literal | about −40,000 | Changes about 1,150 places |
 | The same link settings on Linux ARM64 | not measured | `rustc` does not use its LLD there by default |

@@ -270,15 +270,20 @@ fn service(label: &str, source: &str) -> Project {
     project
 }
 
-/// `kscript serve`, then each kind of standalone build.
 #[cfg(feature = "host")]
 fn services(project: &Project) -> Vec<Command> {
+    services_at(project, "127.0.0.1:0")
+}
+
+/// `kscript serve`, then each kind of standalone build.
+#[cfg(feature = "host")]
+fn services_at(project: &Project, address: &str) -> Vec<Command> {
     let mut serve = cli();
     serve
         .current_dir(&project.0)
-        .args(["serve", "main.kscript", "--listen", "127.0.0.1:0"]);
+        .args(["serve", "main.kscript", "--listen", address]);
     let builds = project.ways().into_iter().skip(1).map(|mut way| {
-        way.args(["--listen", "127.0.0.1:0", "--serve"]);
+        way.args(["--listen", address, "--serve"]);
         way
     });
     std::iter::once(serve).chain(builds).collect()
@@ -486,6 +491,142 @@ fn a_service_goes_on_when_nobody_reads_its_log() {
         }
         drop(log);
         assert!(filler.join().unwrap().is_err());
+    }
+}
+
+/// Others can have filled it before the service writes its first line.
+#[cfg(all(feature = "host", unix))]
+#[test]
+fn a_service_starts_when_nobody_reads_its_log() {
+    use std::io::Write;
+    let project = service("started", "let none: list<int> = []\necho none[3]");
+    // It cannot say where it listens. The system gives none of these ports to
+    // whoever asks for any.
+    let address = (std::process::id()..)
+        .map(|n| format!("127.0.0.1:{}", 20_000 + n % 12_000))
+        .find(|address| std::net::TcpListener::bind(address).is_ok())
+        .unwrap();
+    for mut way in services_at(&project, &address) {
+        let (_log, full) = full_log();
+        let child = way.stdout(Stdio::null()).stderr(full);
+        let child = child.spawn().unwrap();
+        let address = address.clone();
+        let mut service = Service { child, address };
+        let mut client = loop {
+            if let Ok(client) = std::net::TcpStream::connect(&service.address) {
+                break client;
+            }
+            assert!(service.child.try_wait().unwrap().is_none());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        // Only a service that stands still takes this long.
+        let limit = std::time::Duration::from_secs(60);
+        client.set_read_timeout(Some(limit)).unwrap();
+        client.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+        let mut reply = Vec::new();
+        client.read_to_end(&mut reply).unwrap();
+        assert!(reply.starts_with(b"HTTP/1.1 500"));
+    }
+}
+
+/// A pipe that others have filled, and its reader.
+#[cfg(all(feature = "host", unix))]
+fn full_log() -> (std::os::unix::net::UnixStream, std::os::fd::OwnedFd) {
+    use std::{io::Write, os::unix::net::UnixStream};
+    let (log, mut full) = UnixStream::pair().unwrap();
+    full.set_nonblocking(true).unwrap();
+    for size in [4096, 1] {
+        while full.write(&vec![b'.'; size]).is_ok() {}
+    }
+    full.set_nonblocking(false).unwrap();
+    (log, full.into())
+}
+
+/// Its port is taken, or its options are wrong.
+#[cfg(all(feature = "host", unix))]
+#[test]
+fn a_service_that_cannot_start_ends_when_nobody_reads_its_log() {
+    let project = service("refused", "");
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = taken.local_addr().unwrap().to_string();
+    // `kscript serve` has other options and codes.
+    for way in services_at(&project, &address).split_off(1) {
+        for (first, last, status) in [
+            (&[][..], &[][..], 3),
+            (&["--gc-stats"], &[], 3),
+            (&[], &["--memory", "1MB"], 3),
+            (&[], &["no-such-word"], 2),
+        ] {
+            let (_log, full) = full_log();
+            let mut service = Command::new(way.get_program());
+            service.args(first).args(way.get_args()).args(last);
+            let child = service.stdout(Stdio::null()).stderr(full).spawn().unwrap();
+            drop(service);
+            let address = address.clone();
+            let mut service = Service { child, address };
+            let started = std::time::Instant::now();
+            let ended = loop {
+                if let Some(ended) = service.child.try_wait().unwrap() {
+                    break ended;
+                }
+                // Only a service that stands still takes this long.
+                assert!(
+                    started.elapsed().as_secs() < 60,
+                    "{way:?} {first:?} {last:?}"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            };
+            assert_eq!(ended.code(), Some(status), "{way:?} {first:?} {last:?}");
+        }
+    }
+}
+
+/// Only a service leaves without its reader. The word alone makes none.
+#[cfg(all(feature = "host", unix))]
+#[test]
+fn a_program_that_is_no_service_waits_for_its_reader() {
+    use std::io::Read;
+    let project = Project::new("no-service", "echo 1\n");
+    for way in project.ways().split_off(1) {
+        let start = |log: Stdio| {
+            let mut program = Command::new(way.get_program());
+            program.args(["--serve", "no-such-word"]);
+            program.stdout(Stdio::null()).stderr(log).spawn().unwrap()
+        };
+        let (mut log, full) = full_log();
+        let mut child = start(full.into());
+        // A service would be gone after one second.
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        let mut told = Vec::new();
+        log.read_to_end(&mut told).unwrap();
+        assert_eq!(child.wait().unwrap().code(), Some(2), "{way:?}");
+        assert_ne!(told.last(), Some(&b'.'), "{way:?}");
+        // Nobody is there at all.
+        let (reader, closed) = std::os::unix::net::UnixStream::pair().unwrap();
+        drop(reader);
+        let mut child = start(std::os::fd::OwnedFd::from(closed).into());
+        assert_eq!(child.wait().unwrap().code(), Some(2), "{way:?}");
+    }
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn a_service_that_cannot_start_says_why_after_all_it_printed() {
+    let project = service("why", "");
+    let source = fs::read_to_string(project.0.join("main.kscript")).unwrap();
+    let (import, rest) = source.split_once('\n').unwrap();
+    let lines = "for i in 0..2000 { echo 'x'->repeat(99) }";
+    let source = format!("{import}\n{lines}\n{rest}");
+    fs::write(project.0.join("main.kscript"), source).unwrap();
+    assert!(project.cli(&["lock", "main.kscript"]).status.success());
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = taken.local_addr().unwrap().to_string();
+    for mut way in services_at(&project, &address).split_off(1) {
+        let output = way.output().unwrap();
+        assert_eq!(output.status.code(), Some(3), "{way:?}");
+        assert_eq!(output.stdout.len(), 2000 * 100, "{way:?}");
+        assert!(output.stderr.starts_with(b"KS_IO"), "{way:?}");
+        assert!(output.stderr.ends_with(b"\n"), "{way:?}");
     }
 }
 

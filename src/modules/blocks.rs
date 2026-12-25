@@ -90,6 +90,12 @@ impl Graph<'_> {
                     continue;
                 };
                 let what = what.to_owned();
+                // Nothing on its line lets one from GitHub look through the
+                // project.
+                if self.published(&package) {
+                    let path = &self.modules[id].path;
+                    return Err(at_span(super::publisher::refused(), path, Some(span)));
+                }
                 // What a library's own blocks are is for its command. No other
                 // program carries them for it.
                 let own = package.name.as_deref() == Some(what.as_str());
@@ -169,7 +175,7 @@ impl Graph<'_> {
                 };
                 found.push((id, name.clone(), file(module)));
             }
-            found.sort_by(|a, b| a.2.cmp(&b.2));
+            crate::maps::arrange(&mut found, &mut |a, b| a.2.cmp(&b.2));
             return Ok(found);
         }
         let own = package.name.as_deref() == Some(what);

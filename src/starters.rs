@@ -49,118 +49,107 @@ pub(crate) fn create(kind: &str, root: &Path, dry: bool) -> Result<Value> {
         ]),
         "api" | "fullstack" => {
             catalogue = Catalogue::load()?;
-            let mut packages = vec!["http", "router", "query"];
-            // Earlier catalogues only include the table-based router.
-            let blocks = catalogue.file("kscript-routes/kscript.json").is_ok();
+            let mut packages = vec![
+                "http",
+                "router",
+                "query",
+                "web",
+                "middleware",
+                "routes",
+                "policy",
+                "json",
+            ];
             files.extend([
                 template!("models/invoice.kscript", "api/invoice.kscript"),
                 template!("controllers/invoices.kscript", "api/invoices.kscript"),
+                template!("routes/site.kscript", "api/site.kscript"),
+                template!("routes/api.kscript", "api/api.kscript"),
+                template!("invoice.test.kscript", "api/checks.test.kscript"),
             ]);
+            let mut web = "";
             if kind == "fullstack" {
                 packages.push("html");
-                files.push(template!(
-                    "_components/invoice.kscript",
-                    "fullstack/invoice.kscript"
-                ));
+                web = "    routes(\"routes/web.kscript\")\n";
+                files.extend([
+                    template!("_components/invoice.kscript", "fullstack/invoice.kscript"),
+                    template!("routes/web.kscript", "fullstack/web.kscript"),
+                    template!("web.test.kscript", "fullstack/checks.test.kscript"),
+                    template!("README.md", "fullstack/README.md"),
+                ]);
+            } else {
+                files.push(template!("README.md", "api/README.md"));
             }
-            let mut readme = if kind == "api" {
-                include_str!("starters/api/README.md").to_owned()
-            } else {
-                include_str!("starters/fullstack/README.md").to_owned()
-            };
-            if blocks {
-                packages.extend(["web", "middleware", "routes"]);
-                if catalogue.file("kscript-policy/kscript.json").is_ok() {
-                    packages.push("policy");
-                }
-                // Routes imports json from its 0.4 line on; earlier catalogues have none.
-                if catalogue.file("kscript-json/kscript.json").is_ok() {
-                    packages.push("json");
-                }
-                let web = if kind == "fullstack" {
-                    "    routes(\"routes/web.kscript\")\n"
-                } else {
-                    ""
-                };
-                files.extend([
-                    (
-                        "main.kscript".into(),
-                        include_str!("starters/api/app.kscript")
-                            .replace("{{web}}", web)
-                            .into(),
-                    ),
-                    template!("routes/site.kscript", "api/blocks_site.kscript"),
-                    template!("routes/api.kscript", "api/blocks_api.kscript"),
-                ]);
-                if kind == "fullstack" {
-                    files.extend([
-                        template!("routes/web.kscript", "fullstack/blocks_web.kscript"),
-                        template!("web.test.kscript", "fullstack/blocks.test.kscript"),
-                    ]);
-                }
-                files.push(template!("invoice.test.kscript", "api/blocks.test.kscript"));
-                readme.push_str(include_str!("starters/api/blocks.md"));
-            } else {
-                files.extend([
-                    template!("routes/api.kscript", "api/api.kscript"),
-                    template!("invoice.test.kscript", "api/checks.test.kscript"),
-                ]);
-                if kind == "fullstack" {
-                    files.extend([
-                        template!("routes/web.kscript", "fullstack/web.kscript"),
-                        template!("web.test.kscript", "fullstack/checks.test.kscript"),
-                    ]);
-                }
-                if kind == "api" {
-                    files.push(template!("main.kscript", "api/main.kscript"));
-                } else {
-                    files.push(template!("main.kscript", "fullstack/main.kscript"));
+            // Routes draws live components from its 0.6 line on.
+            let live = |manifest: &str| manifest.contains("\"kscript/component\"");
+            if (catalogue.file("kscript-routes/kscript.json")).is_ok_and(live) {
+                packages.extend(["component", "view"]);
+                if kind != "fullstack" {
+                    packages.push("html");
                 }
             }
-            files.push(("README.md".into(), readme.into()));
+            let main = include_str!("starters/api/main.kscript").replace("{{web}}", web);
+            files.push(("main.kscript".into(), main.into()));
             for name in packages {
                 let path = format!("libraries/kscript-{name}");
                 library(&catalogue, name, &path, &mut files)?;
                 manifest["dependencies"][format!("kscript/{name}")] = json!({"path":path});
             }
-            if blocks {
-                manifest["dependencies"]["kscript/routes"]["listen"] = json!(true);
+            manifest["dependencies"]["kscript/routes"]["listen"] = json!(true);
+        }
+        "desktop" => {
+            catalogue = Catalogue::load()?;
+            let index = catalogue.file("kscript-desktop/src/index.kscript");
+            if !index.is_ok_and(|source| source.contains("\nexport fn menu(")) {
+                return Err(crate::diagnostic(
+                    "KS_CATALOG",
+                    "The installed libraries have no windows yet. Run kscript update",
+                ));
             }
-            if !files
-                .iter()
-                .any(|(path, _)| path == "libraries/kscript-http/src/status.kscript")
-            {
-                legacy_statuses(&mut files);
+            library(
+                &catalogue,
+                "desktop",
+                "libraries/kscript-desktop",
+                &mut files,
+            )?;
+            manifest["dependencies"]["kscript/desktop"] =
+                json!({"path":"libraries/kscript-desktop"});
+            let (name, id) = named(root);
+            manifest["app"] =
+                json!({"name":name,"version":"1.0.0","id":format!("app.kscript.{id}")});
+            for (file, text) in [
+                (
+                    "main.kscript",
+                    include_str!("starters/desktop/main.kscript"),
+                ),
+                ("README.md", include_str!("starters/desktop/README.md")),
+            ] {
+                files.push((file.into(), text.replace("{{Name}}", &name).into()));
             }
         }
         _ => return Err(crate::usage()),
     }
     manifest["main"] = json!(entry);
+    files.extend(assistant(&manifest));
     let manifest = serde_json::to_string_pretty(&manifest).unwrap() + "\n";
     files.push(("kscript.json".into(), manifest.into()));
     write(root, files, entry)
 }
 
-// Only adapt our own application templates. Leave installed package bytes
-// intact so their reviewed hashes and the resulting lock still match.
-fn legacy_statuses(files: &mut Files<'_>) {
-    for (path, template) in files.iter_mut() {
-        if !path.starts_with("routes/") && !path.ends_with(".test.kscript") {
-            continue;
-        }
-        let base = if path.starts_with("routes/") {
-            ".."
-        } else {
-            "."
-        };
-        let mut text =
-            format!("import \"{base}/constants/status.kscript\" as statusCodes\n{template}");
-        for name in ["ok", "notFound", "methodNotAllowed", "unprocessableContent"] {
-            text = text.replace(&format!("http.{name}"), &format!("statusCodes.{name}"));
-        }
-        *template = text.into();
+/// What the app is called, and the last part of its id: from its folder.
+fn named(root: &Path) -> (String, String) {
+    let folder = root.file_name().and_then(|name| name.to_str());
+    let words: Vec<_> = folder
+        .unwrap_or("")
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let mut name = words.join(" ");
+    if !name.starts_with(|c: char| c.is_ascii_alphabetic()) || name.len() > 40 {
+        return ("Counter".into(), "counter".into());
     }
-    files.push(template!("constants/status.kscript", "api/status.kscript"));
+    let id = words.join("-").to_ascii_lowercase();
+    name[..1].make_ascii_uppercase();
+    (name, id)
 }
 
 // Package names and destinations are fixed by the starter. Only the
@@ -187,6 +176,12 @@ pub(crate) fn library<'a>(
         files.push((format!("{destination}/{part}"), text.into()));
     }
     Ok(())
+}
+
+/// `.mcp.json` and its line in `AGENTS.md`, when the project selects kscript/mcp.
+pub(crate) fn assistant<'a>(manifest: &Value) -> Files<'a> {
+    let files = crate::agents::starter(manifest).into_iter();
+    files.map(|(name, text)| (name, text.into())).collect()
 }
 
 pub(crate) fn occupied() -> Value {

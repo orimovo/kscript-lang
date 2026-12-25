@@ -1,9 +1,7 @@
 // Shared value and effect checks for both execution backends.
 use crate::gc::Shared;
-use crate::values::{
-    JOIN_BYTES, MAX_BYTES, Text, TextOutput, Val, copy_fragment, distinct, ordered,
-};
-use std::collections::{BTreeMap, BTreeSet};
+use crate::values::{JOIN_BYTES, MAX_BYTES, Text, TextOutput, Val, copy_fragment, ordered};
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -98,6 +96,31 @@ pub fn printing(how: Printing) {
 #[allow(dead_code)]
 pub fn live() -> bool {
     *PRINTING.lock().unwrap_or_else(PoisonError::into_inner) == Printing::Live
+}
+
+/// Whether another program may write to the streams of this one, and that it
+/// does. Not where they carry something else, such as a result as JSON, what
+/// a debugger speaks, the calls to the window that opened an app, or what a
+/// service prints without waiting for its reader.
+#[allow(dead_code)]
+pub fn lend() -> bool {
+    #[cfg(feature = "debug")]
+    if LISTENER
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_some()
+    {
+        return false;
+    }
+    #[cfg(feature = "own")]
+    if crate::own::parent() {
+        return false;
+    }
+    let own = live() && !LOG.lock().on;
+    if own {
+        PRINTED.store(true, Ordering::Relaxed);
+    }
+    own
 }
 
 /// How much is written at once, and for how long a line can wait for others.
@@ -238,8 +261,7 @@ impl Log {
             let _ = if self.errors {
                 std::io::stderr().lock().write_all(text.as_bytes())
             } else {
-                let mut out = std::io::stdout().lock();
-                out.write_all(text.as_bytes()).and_then(|()| out.flush())
+                show(&text)
             };
             state = self.lock();
             // A reader of 4 MiB a second or more is never too slow.
@@ -289,13 +311,65 @@ pub fn printed() -> bool {
 
 static PRINTED: AtomicBool = AtomicBool::new(false);
 
+/// Writes what the program says where a person reads it.
+fn show(text: &str) -> std::io::Result<()> {
+    #[cfg(feature = "own")]
+    if crate::own::parent() {
+        return std::io::stderr().lock().write_all(text.as_bytes());
+    }
+    let mut out = std::io::stdout().lock();
+    out.write_all(text.as_bytes()).and_then(|()| out.flush())
+}
+
+/// Takes a kind of output and its text.
+#[cfg(feature = "debug")]
+pub type Listener = Box<dyn Fn(&'static str, &str) + Send>;
+#[cfg(feature = "debug")]
+static LISTENER: Mutex<Option<Listener>> = Mutex::new(None);
+
+/// A debugger speaks its protocol on the standard streams, so all that a
+/// program and its host print goes to the debugger instead.
+#[cfg(feature = "debug")]
+pub fn listen(listener: Listener) {
+    *LISTENER.lock().unwrap_or_else(PoisonError::into_inner) = Some(listener);
+}
+
+#[cfg(feature = "debug")]
+pub fn told(kind: &'static str, text: &str) -> bool {
+    let listener = LISTENER.lock().unwrap_or_else(PoisonError::into_inner);
+    listener.as_ref().inspect(|to| to(kind, text)).is_some()
+}
+
 /// A line for whoever runs the service. Nobody has to read it.
 #[allow(dead_code)]
 pub fn report(line: std::fmt::Arguments) {
     let line = format!("{line}\n");
+    #[cfg(feature = "debug")]
+    if told("stderr", &line) {
+        return;
+    }
     if !ERRORS.take(&line) {
         let _ = std::io::stderr().write_all(line.as_bytes());
     }
+}
+
+/// The last line of a program that stops. A service does not wait for ever for
+/// whoever reads its log.
+#[allow(dead_code)]
+pub fn last(line: std::fmt::Arguments) {
+    report(line);
+    served();
+}
+
+/// Ends a program that cannot start with the options it got. Of one that can be
+/// a service only its words say whether it is.
+#[allow(dead_code)]
+pub fn refuse(serves: bool, status: i32, line: std::fmt::Arguments) -> ! {
+    if serves && std::env::args_os().any(|word| word == "--serve") {
+        serving();
+    }
+    last(line);
+    std::process::exit(status)
 }
 
 pub struct Output {
@@ -322,6 +396,15 @@ impl Output {
     pub fn new() -> Self {
         Output {
             how: *PRINTING.lock().unwrap_or_else(PoisonError::into_inner),
+            ..Output::held()
+        }
+    }
+
+    /// As a person reads it, line by line, also when the process holds it.
+    #[cfg(feature = "debug")]
+    pub fn live() -> Self {
+        Output {
+            how: Printing::Live,
             ..Output::held()
         }
     }
@@ -362,13 +445,10 @@ impl Output {
             return Ok(());
         }
         PRINTED.store(true, Ordering::Relaxed);
-        let sent = if LOG.take(&self.text) {
-            Ok(())
-        } else {
-            let mut out = std::io::stdout().lock();
-            out.write_all(self.text.as_bytes())
-                .and_then(|()| out.flush())
-        };
+        let taken = LOG.take(&self.text);
+        #[cfg(feature = "debug")]
+        let taken = taken || told("stdout", &self.text);
+        let sent = if taken { Ok(()) } else { show(&self.text) };
         self.text.clear();
         self.at = Some(Instant::now());
         sent.map_err(|_| "KS_IO".into())
@@ -504,7 +584,7 @@ pub fn cast(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Result<V
     cast_in(value, ty, rules, false)
 }
 // `decode` reads a tagged enum's wire shape wherever the type nests one.
-fn cast_in(
+pub fn cast_in(
     value: Val,
     ty: &str,
     rules: &[crate::refinement::Rule],
@@ -672,6 +752,81 @@ thread_local! {
     static RAISED: Cell<bool> = const { Cell::new(false) };
     /// How deep the last caller was that generated Rust noted.
     static DEPTH: Cell<usize> = const { Cell::new(0) };
+    /// The last failure that a service answers for.
+    static FAILED: RefCell<Option<Failed>> = const { RefCell::new(None) };
+}
+
+/// What a service knows of a failure. The message is for its developer alone.
+#[cfg_attr(not(feature = "host"), allow(dead_code))]
+pub struct Failed {
+    pub kind: String,
+    pub message: String,
+    /// The error itself says that a visitor may read it.
+    pub exposed: bool,
+    pub places: Vec<Place>,
+}
+
+/// The failure that a service answers for, once.
+#[allow(dead_code)]
+pub fn failed() -> Option<Failed> {
+    FAILED.take()
+}
+
+/// Keeps an exception for the log of a service. Its type is free text too.
+fn keep(value: &Val, exposed: bool, places: Vec<Place>) {
+    let text = |key| text_of(value, key).ok().flatten().map(|text| &**text);
+    let name = |text: &&str| {
+        let letter = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.');
+        text.len() <= 64 && text.chars().all(letter)
+    };
+    // A failed check says more by its code.
+    let code = text("code").filter(|_| text("type") == Some("Type"));
+    let kind = code.or(text("type")).filter(name).unwrap_or("Error");
+    FAILED.set(Some(Failed {
+        kind: kind.to_owned(),
+        message: shown(text("message").unwrap_or_default(), MESSAGE),
+        exposed,
+        places,
+    }));
+}
+
+/// Keeps a failure that no handler can catch, and where the program stood.
+pub fn fatal(code: &str, here: Place, callers: impl Iterator<Item = Place>) {
+    let known = code == "KS_THROW" && FAILED.with_borrow(Option::is_some);
+    if known || !LOG.lock().on {
+        return;
+    }
+    let mut places = vec![here];
+    places.extend(callers.take(CALLERS));
+    FAILED.set(Some(Failed {
+        kind: code.to_owned(),
+        message: String::new(),
+        exposed: false,
+        places,
+    }));
+}
+
+/// As `called` in a service, which also names the callers of a failure that is
+/// no exception.
+#[allow(dead_code)]
+#[cold]
+pub fn passed(code: String, place: Place, depth: usize, thrown: bool) -> String {
+    THROWN.with_borrow_mut(|held| {
+        if !thrown && !matches!(held, Some((Val::Null, _))) {
+            RAISED.set(true);
+            DEPTH.set(usize::MAX);
+            *held = Some((Val::Null, vec![]));
+        }
+    });
+    called(code, place, depth)
+}
+
+/// `fatal` for generated Rust, with the callers that `passed` noted.
+#[allow(dead_code)]
+pub fn ended(code: &str, here: Place) {
+    let noted = THROWN.with_borrow_mut(|held| held.take_if(|(value, _)| *value == Val::Null));
+    let callers = noted.map(|(_, places)| places).unwrap_or_default();
+    fatal(code, here, callers.into_iter());
 }
 
 /// What `throw` raises. An exception that a handler passes on keeps its place.
@@ -715,10 +870,40 @@ pub fn uncaught(code: &str) -> Option<(String, Vec<Place>)> {
     }
     let (value, places) = THROWN.take()?;
     match text_of(&value, "message") {
-        Ok(Some(text)) if code == "KS_THROW" && !LOG.lock().on => {
+        Ok(Some(text)) if code == "KS_THROW" => {
+            if LOG.lock().on {
+                keep(&value, false, places);
+                return None;
+            }
             Some((shown(text, MESSAGE), places))
         }
         _ => None,
+    }
+}
+
+/// Runs what a debugger asks while an exception of the program is on its way.
+#[cfg(feature = "debug")]
+pub(crate) fn beside<T>(ask: impl FnOnce() -> T) -> T {
+    let (thrown, raised, depth) = (THROWN.take(), RAISED.get(), DEPTH.get());
+    let answer = ask();
+    THROWN.set(thrown);
+    RAISED.set(raised);
+    DEPTH.set(depth);
+    answer
+}
+
+/// Turns the direction of a text around, or marks it, and shows nothing.
+pub fn turns(c: char) -> bool {
+    matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// What the failure that ended a run found wrong, unless a service ran it.
+pub fn problems(code: &str) -> crate::problems::Listed {
+    let found = crate::problems::take(code);
+    if LOG.lock().on {
+        Default::default()
+    } else {
+        found
     }
 }
 
@@ -729,12 +914,7 @@ pub fn shown(text: &str, most: usize) -> String {
         .take(most)
         .map(|c| match c {
             '\n' | '\r' | '\t' | '\u{2028}' | '\u{2029}' => ' ',
-            '\u{61c}'
-            | '\u{200e}'
-            | '\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2066}'..='\u{2069}' => '\u{fffd}',
-            c if c.is_control() => '\u{fffd}',
+            c if c.is_control() || turns(c) => '\u{fffd}',
             c => c,
         })
         .collect();
@@ -789,10 +969,10 @@ pub fn boundary(
 ) -> Result<Result<Val, Val>, String> {
     // `=` and `+` name a `json` mapping's table: read by its keys, or write.
     if let Some(table) = ty.strip_prefix('+') {
-        return written(value, table, rules).map(Ok);
+        return crate::mapped::written(value, table, rules).map(Ok);
     }
     if let Some(table) = ty.strip_prefix('=') {
-        return read(value, table, rules);
+        return crate::mapped::read(value, table, rules);
     }
     // A leading `&` reads a form: see `form`.
     if let Some(ty) = ty.strip_prefix('&') {
@@ -805,6 +985,9 @@ pub fn boundary(
     }
     if let Some(spec) = ty.strip_prefix('!') {
         return crate::form::answered(value, spec, rules).map(Ok);
+    }
+    if let Some(ty) = ty.strip_prefix('^') {
+        return Ok(Ok(answer(value, ty, rules)));
     }
     // A leading `~` marks decoded request text: each field of the interface
     // is converted from text to its declared scalar type first (F22).
@@ -835,6 +1018,51 @@ pub fn boundary(
     }
 }
 
+/// `^#4` marks a thrown failure as the declared error it was checked as. `^`
+/// writes the status that the mark allows as `#answer`, or null. The mark is no
+/// part of the data, so no failure can claim one.
+fn answer(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
+    if ty.is_empty() && LOG.lock().on {
+        let places = THROWN.with_borrow(|thrown| {
+            let same = thrown.as_ref().filter(|(last, _)| last.same_object(&value));
+            same.map(|(_, places)| places.clone())
+        });
+        let exposed = matches!(&value, Val::Map(failure) if failure.mark() > 1
+            && rules.get(failure.mark() as usize - 2).is_some_and(|rule| rule.one_of));
+        keep(&value, exposed, places.unwrap_or_default());
+    }
+    let Val::Map(mut failure) = value else {
+        return value;
+    };
+    if let Some(id) = crate::refinement::rule_id(ty) {
+        return Val::Map(failure.with_mark(id as u32 + 2));
+    }
+    let id = failure.mark().checked_sub(2);
+    let rule = id
+        .and_then(|id| rules.get(id as usize))
+        .filter(|r| r.base == "map");
+    let answer = rule.and_then(|rule| {
+        let fields = [
+            ("status", Val::Int(rule.min?)),
+            ("exposed", Val::Bool(rule.one_of)),
+        ];
+        Some(Val::Map(Shared::new(ordered(
+            fields.map(|(key, value)| (key.to_owned(), value)),
+        ))))
+    });
+    let fields = failure.make_mut();
+    // Not even that a hidden field is null may be sent.
+    if let Some(rule) = rule {
+        let covered = |field: &str| {
+            let kind = rule.fields.get(field);
+            kind.is_some_and(|kind| kind.starts_with("hidden "))
+        };
+        fields.retain(|field, _| !covered(field));
+    }
+    fields.insert("#answer".into(), answer.unwrap_or(Val::Null));
+    Val::Map(failure)
+}
+
 /// Each field of a decoded request that is text, as its declared scalar type.
 pub fn texts(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
     // A union body is converted as the struct its literal field names.
@@ -850,7 +1078,10 @@ pub fn texts(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
     };
     // Undeclared fields are dropped, so a spread never carries `role=admin`.
     let converted = |(k, v): (&String, &Val)| {
-        let parsed = rules[id].fields.get(k).filter(|_| matches!(v, Val::Str(_)));
+        let parsed = rules[id]
+            .fields
+            .get(k.as_str())
+            .filter(|_| matches!(v, Val::Str(_)));
         let parsed = parsed.map(|t| parse(v.clone(), t.trim_end_matches('?'), rules));
         (
             k.clone(),
@@ -861,7 +1092,7 @@ pub fn texts(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
     };
     let declared = fields
         .iter()
-        .filter(|(k, _)| rules[id].fields.contains_key(*k));
+        .filter(|(k, _)| rules[id].fields.contains_key(k.as_str()));
     Val::Map(Shared::new(ordered(declared.map(converted))))
 }
 
@@ -893,86 +1124,6 @@ fn filled(
     }
     Ok(Err(failure))
 }
-
-fn mapping<'a>(
-    table: &str,
-    rules: &'a [crate::refinement::Rule],
-) -> Result<&'a crate::refinement::Rule, String> {
-    crate::refinement::rule_id(table)
-        .and_then(|id| rules.get(id))
-        .ok_or_else(|| "KS_TYPE".into())
-}
-
-/// The wire keys a mapping's table names.
-fn wire_keys(map: &crate::refinement::Rule) -> BTreeSet<&str> {
-    let mapped = map
-        .fields
-        .iter()
-        .filter(|(field, _)| !field.starts_with('#'));
-    distinct(mapped.map(|(_, key)| key.as_str()))
-}
-
-/// Whether `key` may sit in the `...field` map `rest`: not a mapped key, and
-/// not the name of another declared field, so it can never pose as one.
-fn kept(key: &str, rest: &str, wire: &BTreeSet<&str>, owner: &crate::refinement::Rule) -> bool {
-    !wire.contains(key) && (key == rest || !owner.fields.contains_key(key))
-}
-
-/// Each declared field under its key. Other keys are dropped, kept in the
-/// `...field` map or, when `strict`, reported. The struct's own check decides
-/// the rest.
-fn read(
-    value: Val,
-    table: &str,
-    rules: &[crate::refinement::Rule],
-) -> Result<Result<Val, Val>, String> {
-    let map = mapping(table, rules)?;
-    let target = map.fields.get("#json").ok_or("KS_TYPE")?;
-    let owner = mapping(target, rules)?;
-    let mut unknown = vec![];
-    let value = match value {
-        Val::Map(data) => {
-            let declared = map.fields.iter().filter(|(f, _)| !f.starts_with('#'));
-            let mut fields = ordered(declared.filter_map(|(field, key)| {
-                // A supplied private field is refused, never dropped.
-                let own = owner.private(field).and_then(|_| data.get(field));
-                Some((field.clone(), own.or_else(|| data.get(key))?.clone()))
-            }));
-            let wire = wire_keys(map);
-            if let Some(rest) = map.fields.get("#rest") {
-                let extra = data.iter().filter(|(key, _)| kept(key, rest, &wire, owner));
-                let extra = ordered(extra.map(|(key, value)| (key.clone(), value.clone())));
-                fields.insert(rest.clone(), Val::Map(Shared::new(extra)));
-            }
-            if map.fields.contains_key("#strict") {
-                // A private field's name is already refused as `KS_PRIVATE`.
-                unknown = data
-                    .keys()
-                    .filter(|key| !wire.contains(key.as_str()) && owner.private(key).is_none())
-                    .take(crate::refinement::MAX_FAILURES)
-                    .map(|key| crate::refinement::Failure {
-                        path: key.chars().take(MAX_KEY_SHOWN).collect(),
-                        expected: owner.name.clone(),
-                        code: "KS_FIELD".into(),
-                        fields: vec![],
-                    })
-                    .collect();
-            }
-            Val::Map(Shared::new(fields))
-        }
-        other => other,
-    };
-    let checked =
-        boundary(value, &format!("%{target}"), rules)?.map_err(|failure| keyed(failure, map));
-    Ok(match checked {
-        _ if unknown.is_empty() => checked,
-        Ok(_) => Err(type_failure("KS_FIELD", &unknown)),
-        Err(failure) => Err(with_failures(failure, &unknown)),
-    })
-}
-
-/// An unknown key is named in a failure up to this many characters.
-const MAX_KEY_SHOWN: usize = 128;
 
 fn failure_record(failure: &crate::refinement::Failure) -> BTreeMap<String, Val> {
     let mut record: BTreeMap<String, Val> = [
@@ -1023,82 +1174,6 @@ pub fn with_failures(failure: Val, more: &[crate::refinement::Failure]) -> Val {
         fields.insert("errors".into(), Val::List(Shared::new(all)));
     }
     Val::Map(Shared::new(fields))
-}
-
-/// A failure names fields by the sender's keys.
-fn keyed(failure: Val, map: &crate::refinement::Rule) -> Val {
-    let rename = |record: &Val| {
-        let Val::Map(fields) = record else {
-            return record.clone();
-        };
-        let mut fields = (**fields).clone();
-        // A rule of the mapped struct itself names its fields by its keys.
-        if matches!(fields.get("path"), Some(Val::Str(path)) if path.is_empty())
-            && let Some(Val::List(names)) = fields.get("fields")
-        {
-            let names = names.iter().map(|name| match name {
-                Val::Str(field) => match map.fields.get(&**field) {
-                    Some(key) => Val::Str(key.as_str().into()),
-                    None => name.clone(),
-                },
-                _ => name.clone(),
-            });
-            let names = Val::List(Shared::new(names.collect()));
-            fields.insert("fields".into(), names);
-        }
-        if let Some(Val::Str(path)) = fields.get("path") {
-            let at = path.find(['.', '[']).unwrap_or(path.len());
-            if let Some(key) = map.fields.get(&path[..at]) {
-                let path = format!("{key}{}", &path[at..]);
-                fields.insert("path".into(), Val::Str(path.into()));
-            }
-        }
-        Val::Map(Shared::new(fields))
-    };
-    let mut failure = rename(&failure);
-    if let Val::Map(fields) = &mut failure {
-        let mut copy = (**fields).clone();
-        if let Some(Val::List(all)) = copy.get("errors") {
-            let all = all.iter().map(rename).collect();
-            copy.insert("errors".into(), Val::List(Shared::new(all)));
-        }
-        *fields = Shared::new(copy);
-    }
-    failure
-}
-
-/// The declared fields of a checked struct under their keys, without the
-/// hidden and private ones.
-fn written(value: Val, table: &str, rules: &[crate::refinement::Rule]) -> Result<Val, String> {
-    let map = mapping(table, rules)?;
-    let data = match value {
-        Val::Map(data) => data,
-        Val::Hidden(_) => return Err("KS_HIDDEN".into()),
-        _ => return Err("KS_TYPE".into()),
-    };
-    let declared = map
-        .fields
-        .iter()
-        .filter(|(field, _)| !field.starts_with('#') && !map.optional.contains(*field));
-    let mut out = ordered(declared.filter_map(|(field, key)| {
-        let value = data.get(field).filter(|v| !v.is_private())?;
-        Some((key.clone(), value.clone()))
-    }));
-    // Kept keys go back beside the declared ones and never replace one,
-    // whatever code put in the map. A hidden map is not opened.
-    if let Some(rest) = map.fields.get("#rest")
-        && let Some(Val::Map(extra)) = data.get(rest)
-    {
-        let owner = mapping(map.fields.get("#json").ok_or("KS_TYPE")?, rules)?;
-        let wire = wire_keys(map);
-        out.extend(
-            extra
-                .iter()
-                .filter(|(key, value)| kept(key, rest, &wire, owner) && !value.is_private())
-                .map(|(key, value)| (key.clone(), value.clone())),
-        );
-    }
-    Ok(Val::Map(Shared::new(out)))
 }
 
 // Methods are private metadata on a map handle. Reading, rendering and

@@ -83,32 +83,18 @@ fn developers_can_check_test_build_and_run_every_starter_offline() {
         let readme = fs::read_to_string(root.join("README.md")).unwrap();
         assert!(readme.contains("kscript test") && readme.contains("--locked"));
         if matches!(kind, "api" | "fullstack") {
-            if root.join("libraries/kscript-routes").exists() {
-                // The entry lists route files; each holds one `routes` block.
-                let app = fs::read_to_string(root.join(entry)).unwrap();
-                assert!(app.contains("bootstrap {") && !root.join("app.kscript").exists());
-                for file in ["routes/site.kscript", "routes/api.kscript"] {
-                    assert!(app.contains(file), "{file}");
-                    let routes = fs::read_to_string(root.join(file)).unwrap();
-                    assert!(routes.contains("routes {"), "{file}");
-                }
-                assert_eq!(app.contains("routes/web.kscript"), kind == "fullstack");
-                let config: Value =
-                    serde_json::from_slice(&fs::read(root.join("kscript.json")).unwrap()).unwrap();
-                assert_eq!(config["main"], entry);
+            // The entry lists route files; each holds one `routes` block.
+            let app = fs::read_to_string(root.join(entry)).unwrap();
+            assert!(app.contains("bootstrap {"));
+            for file in ["routes/site.kscript", "routes/api.kscript"] {
+                assert!(app.contains(file), "{file}");
+                let routes = fs::read_to_string(root.join(file)).unwrap();
+                assert!(routes.contains("routes {"), "{file}");
             }
-            let named = root
-                .join("libraries/kscript-http/src/status.kscript")
-                .is_file();
-            let routes = fs::read_to_string(root.join("routes/api.kscript")).unwrap();
-            if root.join("libraries/kscript-routes").exists() {
-                assert!(routes.contains("unprocessableContent"));
-            } else {
-                let owner = if named { "http" } else { "statusCodes" };
-                assert!(routes.contains(&format!("request.status != {owner}.ok")));
-                assert!(routes.contains(&format!("reply({owner}.unprocessableContent,")));
-                assert_eq!(root.join("constants/status.kscript").exists(), !named);
-            }
+            assert_eq!(app.contains("routes/web.kscript"), kind == "fullstack");
+            let config: Value =
+                serde_json::from_slice(&fs::read(root.join("kscript.json")).unwrap()).unwrap();
+            assert_eq!(config["main"], entry);
         }
         let run = |args: &[&str], error| {
             invoke(
@@ -271,13 +257,11 @@ fn exercise_server(root: &Path, kind: &str, cmd: &mut Command, vm: bool) {
         let (headers, body) = request("GET /health", 200);
         assert!(headers.contains("Content-Type: application/json"));
         assert_eq!(body, r#"{"ok":true}"#);
-        if root.join("libraries/kscript-routes").exists() {
-            let (headers, body) = request("GET /ping", 200);
-            assert!(headers.contains("Content-Type: text/plain"));
-            assert_eq!(body, "pong");
-            request("HEAD /ping", 200);
-            request("POST /ping", 405);
-        }
+        let (headers, body) = request("GET /ping", 200);
+        assert!(headers.contains("Content-Type: text/plain"));
+        assert_eq!(body, "pong");
+        request("HEAD /ping", 200);
+        request("POST /ping", 405);
         let (headers, body) = request("GET /api/invoices/1?seats=4", 200);
         assert!(headers.contains("Content-Type: application/json"));
         assert_eq!(
@@ -350,12 +334,7 @@ fn generated_blocks_serve_and_register_without_implicit_permissions() {
         None,
     );
     let run = |args: &[&str], error| invoke(Command::new(CLI).current_dir(&root).args(args), error);
-    let docker = run(&["lib", "add", "kscript/docker"], None);
-    if docker["version"] == "0.1.0" {
-        // Catalogues prior to typed handlers only ship the original router.
-        assert!(!root.join("libraries/kscript-routes").exists());
-        return;
-    }
+    run(&["lib", "add", "kscript/docker"], None);
     let manifest = fs::read(root.join("kscript.json")).unwrap();
     let app: Value = serde_json::from_slice(&manifest).unwrap();
     assert_eq!(app["dependencies"]["kscript/routes"]["listen"], true);
@@ -615,6 +594,8 @@ fn managed_site_swaps_valid_edits_and_stops_once() {
         client.read_to_string(&mut response).unwrap();
         response
     };
+    // A saved change is taken over soon after, by itself.
+    let fresh = || (0..40).any(|_| get().contains("fresh"));
     // Block routes keep `/ping` in a listed file, which the lock covers: only
     // the entry is editable without relocking.
     let entry = root.join(entry_of(&root));
@@ -631,7 +612,7 @@ fn managed_site_swaps_valid_edits_and_stops_once() {
     } else {
         fs::write(&entry, src.replace("pong", "fresh")).unwrap();
     }
-    assert!(get().contains("fresh"));
+    assert!(fresh());
     // Nobody reads what it prints. Neither a request nor its end waits.
     let src = fs::read_to_string(&entry).unwrap();
     let much = "for i in 0..10 { echo 'x'->repeat(80000) }";

@@ -1,6 +1,6 @@
 //! Explicit developer command. No project manifest, package hook or browser profile.
 use crate::json::json;
-use crate::{Result, catalogue::Catalogue, diagnostic, global_root};
+use crate::{Result, catalogue::Catalogue, diagnostic, global_root, releases::File};
 use rawzip::{CompressionMethod, ZipArchive};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -9,10 +9,10 @@ use std::{
     fs,
     io::{Read, Write},
     path::Path,
-    process::{Command, Stdio},
 };
 
-const BUNDLED_VERSION: &str = "0.1.0";
+const NAME: &str = "library-chrome.zip";
+const SECONDS: u32 = 60;
 const LIMIT: usize = 1024 * 1024;
 const FILES: [&str; 6] = [
     "manifest.json",
@@ -45,82 +45,26 @@ struct Release<'a> {
 }
 
 impl<'a> Release<'a> {
-    fn pin(asset: Option<&'a Value>) -> Result<Self> {
-        // Offline builds containing exactly this Chrome version omit the release index.
-        let Some(asset) = asset else {
-            return Ok(Self {
-                tag: "catalog/30.1",
-                version: BUNDLED_VERSION,
-                size: 11149,
-                hash: "68eb2a03b8acd80f7c64246308f65d6c541133a7a7a27e8b98c4e93bdbeb415b",
-            });
-        };
-        let tag = asset["tag"].as_str().ok_or_else(invalid)?;
-        let hash = asset["sha256"].as_str().ok_or_else(invalid)?;
-        let size = asset["size"].as_u64().ok_or_else(invalid)?;
+    fn pin(asset: &'a Value) -> Result<Self> {
+        let file = File::named(asset, LIMIT)
+            .filter(|file| file.name == NAME)
+            .ok_or_else(invalid)?;
         let version = asset["version"].as_str().ok_or_else(invalid)?;
-        let number =
-            |s: &str| !s.is_empty() && !s.starts_with('0') && s.bytes().all(|b| b.is_ascii_digit());
-        if asset["name"] != "library-chrome.zip"
-            || tag.len() > 64
-            || !tag
-                .strip_prefix("catalog/")
-                .and_then(|t| t.split_once('.'))
-                .is_some_and(|(a, b)| number(a) && number(b))
-            || !(1..=LIMIT as u64).contains(&size)
-            || hash.len() != 64
-            || !hash
-                .bytes()
-                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-        {
-            return Err(invalid());
-        }
         Ok(Self {
-            tag,
-            hash,
-            size: size as usize,
+            tag: file.tag,
+            hash: file.hash,
+            size: file.size,
             version,
         })
     }
 
-    /// The system's own curl with nothing of the caller's environment, held to
-    /// HTTPS through every redirect.
-    fn request(&self) -> Result<Command> {
-        #[cfg(unix)]
-        let mut curl = Command::new("/usr/bin/curl");
-        #[cfg(windows)]
-        let mut curl = {
-            let root = std::env::var_os("SystemRoot")
-                .map(std::path::PathBuf::from)
-                .filter(|dir| dir.is_absolute())
-                .ok_or_else(failed)?;
-            let mut cmd = Command::new(root.join(r"System32\curl.exe"));
-            cmd.current_dir(&root);
-            cmd
-        };
-        curl.env_clear().args(["-q", "-fsL", "--proto", "=https", "--proto-redir", "=https",
-            "--max-redirs", "5", "--max-time", "60", "--max-filesize", &self.size.to_string()])
-            .arg(format!("https://github.com/orimovo/kscript-libraries/releases/download/{}/library-chrome.zip", self.tag))
-            .stdin(Stdio::null()).stdout(Stdio::piped());
-        Ok(curl)
-    }
-
-    fn download(&self) -> Result<Vec<u8>> {
-        let mut child = self.request()?.spawn().map_err(|_| failed())?;
-        let mut bytes = Vec::new();
-        let read = child
-            .stdout
-            .take()
-            .unwrap()
-            .take(self.size as u64 + 1)
-            .read_to_end(&mut bytes);
-        if read.is_err() || bytes.len() > self.size {
-            let _ = child.kill();
+    fn file(&self) -> File<'_> {
+        File {
+            tag: self.tag,
+            name: NAME,
+            hash: self.hash,
+            size: self.size,
         }
-        if !child.wait().is_ok_and(|status| status.success()) || read.is_err() {
-            return Err(failed());
-        }
-        Ok(bytes)
     }
 
     fn files(&self, bytes: &[u8]) -> Result<BTreeMap<&'static str, Vec<u8>>> {
@@ -245,7 +189,7 @@ pub fn install(stored: &Value) -> Result<Value> {
             "Refresh kscript/chrome with lib add",
         ));
     }
-    let release = Release::pin(catalogue.chrome(BUNDLED_VERSION)?)?;
+    let release = Release::pin(catalogue.chrome()?)?;
     if stored["version"] != release.version {
         return Err(diagnostic(
             "KS_LOCK_DRIFT",
@@ -253,12 +197,23 @@ pub fn install(stored: &Value) -> Result<Value> {
         ));
     }
     let home = global_root()?;
-    release.write(&home, &release.download()?)
+    let bytes = release.file().download(SECONDS).ok_or_else(failed)?;
+    release.write(&home, &bytes)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A release of these bytes with this digest.
+    fn release<'a>(bytes: &[u8], hash: &'a str) -> Release<'a> {
+        Release {
+            tag: "catalog/30.1",
+            version: "0.1.0",
+            size: bytes.len(),
+            hash,
+        }
+    }
 
     fn fixture(names: &[&str]) -> Vec<u8> {
         let mut zip = rawzip::ZipArchiveWriter::new(Vec::new());
@@ -274,11 +229,16 @@ mod tests {
         zip.finish().unwrap()
     }
 
+    /// The entry of a catalogue index.
+    fn asset() -> Value {
+        json!({"name":"library-chrome.zip","tag":"catalog/30.1",
+            "size":11149,"version":"0.1.0","sha256":"a".repeat(64)})
+    }
+
     #[test]
     fn rejects_redirects_and_bad_pins() {
-        let mut asset = json!({"name":"library-chrome.zip","tag":"catalog/30.1",
-            "size":11149,"version":"0.1.0","sha256":"a".repeat(64)});
-        assert!(Release::pin(Some(&asset)).is_ok());
+        let mut asset = asset();
+        assert!(Release::pin(&asset).is_ok());
         for (field, bad) in [
             ("name", json!("other.zip")),
             ("size", json!(LIMIT + 1)),
@@ -290,7 +250,7 @@ mod tests {
         ] {
             let previous = asset[field].take();
             asset[field] = bad;
-            assert!(Release::pin(Some(&asset)).is_err());
+            assert!(Release::pin(&asset).is_err());
             asset[field] = previous;
         }
     }
@@ -302,12 +262,17 @@ mod tests {
         let root = std::env::temp_dir().join(format!("kscript-chrome-get-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("library-chrome.zip"), "archive").unwrap();
-        let request = Release::pin(None).unwrap().request().unwrap();
+        let asset = asset();
+        let request = Release::pin(&asset)
+            .unwrap()
+            .file()
+            .request(SECONDS)
+            .unwrap();
         let words = std::iter::once(request.get_program()).chain(request.get_args());
         let words: Vec<_> = words.map(|word| word.to_str().unwrap()).collect();
         let run = |downgrade: bool| -> Value {
             let plan = json!({"command":words, "folder":root, "env":{}, "downgrade":downgrade});
-            let output = Command::new("python3")
+            let output = std::process::Command::new("python3")
                 .args([
                     "-B",
                     concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/releases.py"),
@@ -331,11 +296,10 @@ mod tests {
         let root = std::env::temp_dir().join(format!("kscript-chrome-{}", std::process::id()));
         let bytes = fixture(&FILES);
         let hash = format!("{:x}", Sha256::digest(&bytes));
-        let mut release = Release::pin(None).unwrap();
-        release.size = bytes.len();
-        assert!(release.write(&root, &bytes).is_err());
+        let other = "0".repeat(64);
+        assert!(release(&bytes, &other).write(&root, &bytes).is_err());
         assert!(!root.exists());
-        release.hash = &hash;
+        let release = release(&bytes, &hash);
         #[cfg(unix)]
         {
             use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
@@ -373,12 +337,7 @@ mod tests {
             b"invalid".to_vec(),
         ] {
             let hash = format!("{:x}", Sha256::digest(&bytes));
-            let release = Release {
-                hash: &hash,
-                size: bytes.len(),
-                ..Release::pin(None).unwrap()
-            };
-            assert!(release.files(&bytes).is_err());
+            assert!(release(&bytes, &hash).files(&bytes).is_err());
         }
     }
 }

@@ -77,7 +77,8 @@ impl Compiler<'_, '_> {
             let mut flags = p.group.map_or(0, |g| (g as i64 + 1) * words::GROUP);
             if let Some(default) = &p.default {
                 flags |= words::DEFAULT;
-                if !is_hidden(&ty)
+                if empties::empty(default).is_none()
+                    && !is_hidden(&ty)
                     && id.is_none_or(|id| !self.cx.program.rules[id].hidden)
                     && let Ok(value) = self.cx.default_value(self.module, default, open)?
                 {
@@ -119,6 +120,23 @@ impl Compiler<'_, '_> {
     }
 }
 
+/// One problem of the failure that ended a program. Only the texts that it has.
+fn told(problem: &crate::problems::Problem) -> Value {
+    let mut entry = json!({"path": problem.path, "code": problem.code});
+    for (name, text) in [
+        ("expected", &problem.expected),
+        ("message", &problem.message),
+    ] {
+        if !text.is_empty() {
+            entry[name] = json!(text);
+        }
+    }
+    if !problem.fields.is_empty() {
+        entry["fields"] = json!(problem.fields);
+    }
+    entry
+}
+
 impl Compiled {
     /// The name a person knows a function by, or nothing for the script
     /// itself and for functions without one.
@@ -140,6 +158,7 @@ impl Compiled {
     /// uncaught exception says and what called the function that failed.
     pub fn report(&self, mut fault: Fault) -> Value {
         let message = fault.message.take();
+        let (found, all) = std::mem::take(&mut fault.problems);
         let calls = fault.callers.iter().rev().copied();
         let calls: Vec<_> = calls.filter(|&at| !self.implicit(at)).take(16).collect();
         let mut error = self.diagnostic(fault);
@@ -153,23 +172,30 @@ impl Compiled {
         if let Some(message) = message {
             error["message"] = json!(message);
         }
+        if all > 0 {
+            error["problems"] = found.iter().map(told).collect();
+            if all > found.len() {
+                error["problemsLeftOut"] = json!(all - found.len());
+            }
+        }
         error
     }
 
     /// Gives a program that can throw the lines to name when it stops.
     /// Without a function that `prune` drops the rest have other numbers. A
-    /// service tells nobody, so it carries none.
-    pub fn trace(&mut self, root: &std::path::Path, pruned: bool) {
+    /// service has the line of every instruction, for its log.
+    pub fn trace(&mut self, entry: &crate::modules::Module, pruned: bool) {
+        let root = entry.path.as_path();
         let kept = self.program.reachable();
         let ops = || {
             let bodies = self.program.bodies.iter().zip(&kept);
             bodies.filter(|(_, kept)| **kept).flat_map(|(b, _)| &b.ops)
         };
         #[cfg(feature = "host")]
-        if crate::receives(&self.program) {
-            return;
-        }
-        if !ops().any(|op| matches!(op, Op::Raise)) {
+        let service = crate::receives(&self.program);
+        #[cfg(not(feature = "host"))]
+        let service = false;
+        if !service && !ops().any(|op| matches!(op, Op::Raise)) {
             return;
         }
         let root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
@@ -196,18 +222,21 @@ impl Compiled {
                 ));
                 files.len() - 1
             });
+            let mut last = 0;
             let places: Vec<_> = body
                 .ops
                 .iter()
                 .zip(spans)
                 .enumerate()
                 .filter(|(pc, (op, _))| {
-                    matches!(op, Op::Raise | Op::Call(..) | Op::Apply(_) | Op::Invoke(..))
-                        && !self.implicit((id, *pc))
+                    service
+                        || matches!(op, Op::Raise | Op::Call(..) | Op::Apply(_) | Op::Invoke(..))
+                            && !self.implicit((id, *pc))
                 })
-                .map(|(pc, (_, &(start, _)))| {
+                .filter_map(|(pc, (_, &(start, _)))| {
                     let line = files[file].2.partition_point(|&at| at < start) + 1;
-                    format!("{pc} {line}")
+                    let same = service && line == std::mem::replace(&mut last, line);
+                    (!same).then(|| format!("{pc} {line}"))
                 })
                 .collect();
             if !places.is_empty() {
@@ -218,6 +247,12 @@ impl Compiled {
         }
         let names: Vec<_> = files.into_iter().map(|(_, name, _)| name).collect();
         let table = names.join("\t") + &table;
-        self.program.rules.push(note(words::TRACE, table));
+        #[cfg_attr(not(feature = "host"), allow(unused_mut))]
+        let mut rule = note(words::TRACE, table);
+        #[cfg(feature = "host")]
+        {
+            rule.one_of = service && entry.logs_requests();
+        }
+        self.program.rules.push(rule);
     }
 }

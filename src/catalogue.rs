@@ -18,7 +18,7 @@ const INDEX: &str = "kscript-registry-v1.json";
 const SIGNATURE: &str = "kscript-registry-v1.sig";
 const REGISTRY: &str = "orimovo/kscript-libraries";
 /// The release build fixes the publisher's Ed25519 key. A build without one
-/// accepts an unsigned catalogue, as every release before signing did.
+/// accepts an unsigned catalogue.
 /// An empty value, as Actions passes for an unset variable, means no key.
 const PUBLISHER: Option<&str> = match option_env!("KSCRIPT_CATALOGUE_PUBLIC_KEY") {
     Some(key) if !key.is_empty() => Some(key),
@@ -236,19 +236,26 @@ impl Catalogue {
         ))
     }
 
+    /// The file of a library's own program for one system: see `programs.rs`.
+    #[cfg(feature = "host")]
+    pub(crate) fn program(&self, name: &str, target: &str) -> Option<&Value> {
+        self.0.get("programs")?.get(name)?.get(target)
+    }
+
+    #[cfg(all(test, feature = "host"))]
+    pub(crate) fn with(programs: Value) -> Self {
+        Self(json!({"programs": programs}), None)
+    }
+
     #[cfg(feature = "ide")]
-    pub(crate) fn chrome(&self, bundled_version: &str) -> Result<Option<&Value>> {
-        let index = self.0.get("artifacts");
+    pub(crate) fn chrome(&self) -> Result<&Value> {
+        let asset = &self.0["artifacts"]["chrome"];
         let (manifest, _) = self.package("kscript/chrome")?;
         let info: Value = serde_json::from_str(manifest).map_err(|_| invalid())?;
-        match index {
-            Some(assets) if assets["chrome"]["version"] == info["version"] => {
-                Ok(Some(&assets["chrome"]))
-            }
-            // Offline catalogue builds have source packages but no release index.
-            None if info["version"] == bundled_version => Ok(None),
-            _ => Err(invalid()),
+        if asset["version"] != info["version"] {
+            return Err(invalid());
         }
+        Ok(asset)
     }
 
     #[cfg(feature = "ide")]
@@ -287,13 +294,6 @@ impl Catalogue {
         }
         #[cfg(feature = "host")]
         for name in ["http", "io", "net", "process", "redis", "service"] {
-            if name == "service"
-                && !self.0["files"]
-                    .as_object()
-                    .is_some_and(|files| files.keys().any(|k| k.starts_with("kscript-service/")))
-            {
-                continue; // Pre-service catalogue.
-            }
             let id = format!("kscript/{name}");
             let (raw, entry) = self.package(&id)?;
             if name == "redis" && !connects(entry) {

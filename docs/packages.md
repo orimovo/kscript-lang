@@ -139,15 +139,11 @@ A `kscript/` package never takes that list. What it may do through a reviewed ad
 | `"listen": true` | Take requests and answer them |
 | `"write": true` | [Keep files](security.md#files-from-outside) that a visitor or another server sent, below `--write` |
 | `"edit": true` | The same over a file that is there, below `--edit` |
+| `"handlers": true` | Call functions of the application [with the rights of the application](security.md#a-librarys-own-program). `kscript/desktop` may without it |
 
 The same list delegates the [clock and named environment variables](security.md#clock-and-environment), as in `"host":["clock","env:API_KEY"]`. Adding a name needs `kscript lock` again. Put the value in `.env`, or allow the one of your shell with `--read-env API_KEY`.
 
-Import it in `main.kscript`.
-
-```kscript fragment
-import "acme/config" as config
-echo config.greeting()
-```
+In `main.kscript`, write `import "acme/config" as config` and then `echo config.greeting()`.
 
 Place a UTF-8 `welcome.txt` inside a private directory named `messages`. Review the dependency source before generating the lock.
 
@@ -158,6 +154,36 @@ kscript run main.kscript --read messages --locked
 ```
 
 Removing the runtime grant produces `KS_GRANT`. Editing the library invalidates the lock. The adapter could read **any permitted file** under the granted root, so keep unrelated files elsewhere. See [operation scope](security.md#third-party-host-operations) and [the regression suite](../tests/package_authority.rs).
+
+## A package from GitHub
+
+The compiler reads such a line and checks the folder against it. **Nothing fetches yet**: `lib add`, `restore` and `update` for these packages are planned.
+
+```text
+"acme/slugs": {"version": "1.2.0", "commit": "<40 hex>", "sha256": "<64 hex>", "host": ["clock"]}
+```
+
+| Rule | Detail |
+| --- | --- |
+| Name | `acme/slugs` is GitHub account `acme`, repository `slugs`. Lower-case letters, digits and hyphens; at most 39 and 100 |
+| Refused names | `kscript`, names that start with it or read like it, and `con`, `nul` and the other Windows device names as the account |
+| Folder | `libraries/acme.slugs`, committed with the project. A dot, so no two names share a folder |
+| `sha256` | Of the hex SHA-256 of `kscript.json` followed by the code digest: that of the entry, or with `parts` that of the hex digests of the entry and each part. Lower-case. `LICENSE` and any other file are not covered: the compiler reads none of them |
+| `commit` | Checked for its form only, until `restore` uses it |
+| Another byte or version | `KS_LOCK_DRIFT` |
+| Rights | Only those beside the line. A call into a package that has a right needs that right too |
+| It may hold | Its entry and `parts`, and `{"shared": true}` packages that are `kscript/` ones or from GitHub |
+| It may not | Add `commands` or `folders`, bring a copy of a package, find blocks of the project, import another file beside it, or share the project's own libraries |
+
+`kscript fmt`, `check --fix` and the editor do not rewrite the folder, and its tests are not the project's. Without its line the folder is the project's own code, so `kscript lib remove` deletes the locked files with the line, and names a folder that was changed or holds more. Cases: [`src/modules/publisher/tests.rs`](../src/modules/publisher/tests.rs) and [`tests/publishers.rs`](../tests/publishers.rs).
+
+## Settings of a desktop app
+
+`app` in the `kscript.json` of an application holds the name, version, id, icon, files and rights of a [packaged app](desktop.md#make-an-app-to-open-with-a-double-click). A library cannot have it. The command checks only that it is an object: the window program knows its settings and says which one is wrong.
+
+## Files inside a program
+
+`build` in the `kscript.json` of an application holds `files`, the [files that a built program carries](security.md#files-inside-a-built-program). A library cannot have it.
 
 ## Choose libraries by label
 
@@ -172,10 +198,41 @@ Neither list command creates a directory, modifies a lock or executes a command.
 | Command | What it does |
 | --- | --- |
 | `kscript lib add PACKAGE` | Installs the package and every shared package it declares, all or nothing. A package you already have is never changed: it is listed as kept. A copy whose folder is gone comes back as `kscript.json` pins it. Prints what still needs your permission and grants nothing |
+| `kscript lib add PACKAGE --allow service` | Also gives the rights you type (`service`, `listen`, `write`, `edit`, with commas between them) to the packages that ask for them, and prints which. A right that none of them asks for is refused |
+| `kscript lib update [PACKAGE...]` | [Moves libraries up](#move-libraries-up) to the versions of your KScript release |
 | `kscript lib remove PACKAGE...` | Removes the declaration, the pin and the folder. A folder that was changed or is broken is left and named. Refused with `KS_PACKAGE_CONFLICT` while another installed library needs the package. Prints the grants that went with it and the packages nothing needs any more |
 | `kscript lib why PACKAGE` | Version, grants, the libraries that need it and the [bundles](#decision-one-import-for-several-libraries) that offer it |
 
 After a change to a grant in `kscript.json`, run `kscript lib get` and `kscript lock FILE`.
+
+A copy that your project keeps can be too old for a new library. Then `lib add` changes nothing, shows what does not compile, and names the command that helps: `kscript lib update kscript/sql`.
+
+### Move libraries up
+
+```
+$ kscript lib update --dry-run
+  kscript/orm                  0.1.0-rc.18 -> 0.1.0-rc.20
+  kscript/html                 kept: you changed this folder
+
+Nothing was changed.
+
+$ kscript lib update
+$ kscript lock
+```
+
+| Rule | Detail |
+| --- | --- |
+| Where the versions come from | The installed release. The command uses no network. `kscript update` installs a newer release |
+| What it changes | Folders of `kscript/` libraries that hold exactly what they were installed with, and their pins. A version goes up, never down |
+| Shared packages that are new | Come along, and are listed |
+| One library that needs a newer other one | `KS_PACKAGE_CONFLICT` with the whole command, such as `kscript lib update kscript/orm kscript/sql`. Nothing changes |
+| Labels and rights | Stay. A right that a new version asks for is listed and not given |
+| A folder you changed, a package of your own | Stays. Name it, and the command is refused and changes nothing |
+| Your program | The main program is compiled with the new versions first. If that fails, nothing changes and you see the errors. `--anyway` takes the versions, so that you can change your code after it |
+| `kscript.lock` | Is not written. Review the change, then run `kscript lock` |
+| All or nothing | A failure puts everything back. If the command is killed, the next `kscript lib get`, `add`, `why` or `update` repairs the folders |
+
+Tests: [library_updates.rs](../tests/library_updates.rs).
 
 ### Select labels
 
@@ -270,9 +327,8 @@ Add `--env dev` for the development lock of a program. The result names what eac
 | No main program | `kscript lock FILE` of the first program in the lock does what `kscript lock` does |
 | A project further down | Has its own lock. `kscript lock --tests` leaves its tests out, installed or not |
 | A test file | Is never added as a program by a run. `kscript lock price.test.kscript` still locks one that you start by itself |
-| A lock in a folder further down | Not read. `KS_LOCK_STRAY` names it once |
 
-A lock with one program and no tests is byte for byte what it was, schema version 1. The second list makes it version 2, with `programs` and `tests`. An older `kscript` stops at that with `KS_LOCK_DRIFT` and does not change the file. Tests: [project_locks.rs](../tests/project_locks.rs).
+A lock with one program and no tests has schema version 1. The second list makes it version 2, with `programs` and `tests`. Tests: [project_locks.rs](../tests/project_locks.rs).
 
 ### Install and select tools
 
@@ -282,8 +338,8 @@ An absolute `KSCRIPT_HOME` overrides the user configuration directory. The CLI u
 
 | Command | Where it runs |
 | --- | --- |
-| `kscript mcp --env local` | The development CLI needs the optional MCP library and its exact project or user declaration. The read-only service is available in local and dev. |
-| `kscript fmt main.kscript --env ci` | The CLI invokes its installed sibling `kscript-fmt`. Formatting is available in dev, local and CI. The compiler never searches a package for an executable. |
+| `kscript mcp --env local` | The development CLI needs the optional MCP library and its exact project or user declaration. The [assistant server](mcp.md) is available in local and dev. |
+| `kscript fmt --check` | The CLI invokes its installed sibling `kscript-fmt`. Formatting is available in dev, local and CI. The compiler never searches a package for an executable. |
 | `kscript css styles --out public` | The CLI invokes its installed sibling `kscript-css` to compile [stylesheets](language.md#stylesheets-kscript-css). Dev, local and CI. |
 | `kscript context` | Show the selected environment, registered commands and installed build features. A registered command may be unavailable. |
 
@@ -342,7 +398,7 @@ Proposed commands share a resolver and policy engine.
 | `kscript restore --locked --offline` | Use verified cached artifacts, fail on missing input or drift, never run hooks |
 | `kscript tree --why acme/reports` | Explain dependency edges, selected version, origin, digest and effective grants |
 | `kscript audit` | Report advisories and affected symbols, unknown coverage and remediation |
-| `kscript update acme/reports` | Show API, provenance and permission differences before acceptance |
+| `kscript lib update acme/reports` | Show API, provenance and permission differences of a package from a registry before acceptance. [Built for `kscript/` libraries](#move-libraries-up), without the API differences |
 | `kscript pack --dry-run` | Show allowlisted files, licence, export diff, size and deterministic digest |
 | `kscript publish` | Require separate publisher authority, verified provenance and immutable versions |
 
@@ -404,7 +460,8 @@ export fn command(words: list<string>): map {
 | Rights | None without a flag: `--service`, `--connect`, `--read`, `--read-env`, `--exec`. Also `--deadline` and `--memory`. Every word after `--` goes to the library |
 | Time | One call may take as long as the run, 15 minutes or `--deadline` |
 | Labels | None. `kscript lib add` keeps it an ordinary library, because programs import it too |
-| Production | Refused when `KSCRIPT_ENV` is `prod`. The production CLI has no such commands |
+| Production | Refused in [production](settings.md#choose-an-environment), also when `.env` names it. The production CLI has no such commands |
+| Environment | The one that `kscript run` [chooses](settings.md#choose-an-environment). In `KSCRIPT_ENV` only `local`, `dev` and `ci` are taken here. `--env` is a word for the library |
 
 `kscript help` lists them. A library in the project's own folder needs no pin for this. Tests: [project_blocks.rs](../tests/project_blocks.rs).
 
@@ -485,7 +542,7 @@ kscript lock main.kscript
 kscript run --step-exec /opt/tools/record --locked
 ```
 
-The local site runs `record` once before launch and once on shutdown. Edit the response to `/ping` and request it again. With `reload: true` a single worker checks the source graph on incoming requests, at most once every 100 ms. A failed compile or lock check keeps the previous program serving. Refresh the application lock after reviewing changes to locked imports. Restart for setup changes. Stop with Ctrl+C or SIGTERM.
+The local site runs `record` once before launch and once on shutdown. Edit the response to `/ping` and request it again. `reload: true` is the [reload of `kscript serve`](http.md#save-and-the-page-follows), also without a terminal and with `--locked`. Restart for changed packages, rights and setups. Stop with Ctrl+C or SIGTERM.
 
 Use a separate `--step-exec` for each executable basename. Steps run in the project directory with a cleared environment. String commands split on whitespace. Use argument lists for spaces. Steps receive declared setup variables and required names only with a matching `--pass-env KEY` for each. Values come from the setup, process, selected file and base `.env`, in that order.
 
@@ -514,7 +571,7 @@ kscript deploy --lock
 kscript deploy --env production --plan
 ```
 
-The [provider source tree](https://github.com/orimovo/kscript-libraries/tree/main/providers) contains command providers such as Fly and Docker. Import names and application installation paths stay the same. The [Docker manifest](https://github.com/orimovo/kscript-libraries/blob/main/providers/kscript-docker/kscript.json) declares the command, input file, selector option and handler. The CLI also looks in `environments/*.kscript` directly under the project root. A bare top-level block from a directly imported command provider registers one unique literal `name`. You choose the alias. Keep assignments, assertions and calls to `deploy` out of the top level. Use functions for shared values or [inherit a setup](https://github.com/orimovo/kscript-libraries/tree/main/examples/deploy). A project using the [older selector function](../examples/deploy/legacy.kscript) must migrate all targets together before adding registrations.
+The [provider source tree](https://github.com/orimovo/kscript-libraries/tree/main/providers) contains command providers such as Fly and Docker. Import names and application installation paths stay the same. The [Docker manifest](https://github.com/orimovo/kscript-libraries/blob/main/providers/kscript-docker/kscript.json) declares the command, input file, selector option and handler. The CLI also looks in `environments/*.kscript` directly under the project root. A bare top-level block from a directly imported command provider registers one unique literal `name`. You choose the alias. Keep assignments, assertions and calls to `deploy` out of the top level. Use functions for shared values or [inherit a setup](https://github.com/orimovo/kscript-libraries/tree/main/examples/deploy). A [selector function](../examples/deploy/selector.kscript) chooses among targets in code instead. A project cannot mix it with registered blocks.
 
 `--list` reads the names, files and providers without running a plan. A sole registered target can be selected implicitly. With several targets specify `--env NAME`. This chooses a target even when the name is `production`. The calling profile remains unchanged. An explicit `KSCRIPT_ENV=prod` or omission of the development packages disables deployment.
 
@@ -522,11 +579,11 @@ Planning invokes the selected provider in a graph without host effects. Inspect 
 
 Execution requires a matching lock, an exact trusted executable via `--exec` and a `--pass-env NAME` grant for each required variable. Replace placeholder digests and verify target configuration first. See [command and process grants](security.md#command-and-process-grants) and [the 17 provider guides](https://github.com/orimovo/kscript-libraries#deploy-an-environment). The examples cover offline planning and mock dispatch. They do not certify a live deployment, registry publishing, custom hooks or cross-provider recovery.
 
-A plan can name a value without holding it. The marker `${env:NAME}` in an argument or in the JSON input, and `${file:NAME}` for a value that a program reads from a file (a key, a known-hosts line), are replaced only when `--exec` starts the process. Each name needs its own `--pass-env`, so a plan that uses a name you did not grant fails with `KS_GRANT`. A missing or empty value fails with `KS_ENV_MISSING` before anything starts. Values appear in no plan, log or error, and not in the child environment. An `env` value is escaped inside JSON, may not contain a line break and may not turn an argument into an option. A `file` value is written to a private file (mode 0600, in a private directory) that is removed when the command ends. Use `${host:NAME}` for a value that a program parses as a host: it must be a DNS name or IPv4 address (letters, digits, `.` and `-`, at most 253), so it cannot carry a `:`, a path or an option. Use `${folder:NAME}` for a local folder: it must start with `/` (so no Windows drive paths, which `rsync` reads as a host), not be `/` itself, with no `.`, `..`, empty or control-character parts. Any other shape fails with `KS_GRANT` before anything starts. A CLI that predates these two refuses the plan. A plan may also list `files`, absolute paths that must each be a regular, non-empty file before the program starts, such as `${folder:ROOT}/site/index.html`. A link, folder, empty or missing file fails with `KS_IO` and nothing runs. Use it to stop a command that deletes from running on an incomplete build. At most 16 names, 16 KiB each. The plan lists every name it uses in `values`, and `--plan` shows them in `passEnv`, so the lock review shows the whole grant. A name is a plan value or a child variable (`required`), never both. Granting a name lets the locked plan send that value anywhere the granted executable can reach, so use a variable made for the deploy (`DEPLOY_SSH_KEY`), not a general credential, and put a secret in a `file` or in the JSON input, since arguments are visible to other local users. A `file` value gets a final line break if it has none. A literal `${env:`, `${file:`, `${host:` or `${folder:` in a plan cannot be written, so a shell default for a variable named `host` or `folder` is refused. A folder left by a killed run is removed by the next run after twenty minutes. Scripts and plans never read the environment: only the library that builds the plan writes the marker.
+A plan can name a value without holding it. The marker `${env:NAME}` in an argument or in the JSON input, and `${file:NAME}` for a value that a program reads from a file (a key, a known-hosts line), are replaced only when `--exec` starts the process. Each name needs its own `--pass-env`, so a plan that uses a name you did not grant fails with `KS_GRANT`. A missing or empty value fails with `KS_ENV_MISSING` before anything starts. Values appear in no plan, log or error, and not in the child environment. An `env` value is escaped inside JSON, may not contain a line break and may not turn an argument into an option. A `file` value is written to a private file (mode 0600, in a private directory) that is removed when the command ends. Use `${host:NAME}` for a value that a program parses as a host: it must be a DNS name or IPv4 address (letters, digits, `.` and `-`, at most 253), so it cannot carry a `:`, a path or an option. Use `${folder:NAME}` for a local folder: it must start with `/` (so no Windows drive paths, which `rsync` reads as a host), not be `/` itself, with no `.`, `..`, empty or control-character parts. Any other shape fails with `KS_GRANT` before anything starts. A plan may also list `files`, absolute paths that must each be a regular, non-empty file before the program starts, such as `${folder:ROOT}/site/index.html`. A link, folder, empty or missing file fails with `KS_IO` and nothing runs. Use it to stop a command that deletes from running on an incomplete build. At most 16 names, 16 KiB each. The plan lists every name it uses in `values`, and `--plan` shows them in `passEnv`, so the lock review shows the whole grant. A name is a plan value or a child variable (`required`), never both. Granting a name lets the locked plan send that value anywhere the granted executable can reach, so use a variable made for the deploy (`DEPLOY_SSH_KEY`), not a general credential, and put a secret in a `file` or in the JSON input, since arguments are visible to other local users. A `file` value gets a final line break if it has none. A literal `${env:`, `${file:`, `${host:` or `${folder:` in a plan cannot be written, so a shell default for a variable named `host` or `folder` is refused. A folder left by a killed run is removed by the next run after twenty minutes. Scripts and plans never read the environment: only the library that builds the plan writes the marker.
 
 ### Plans with several steps
 
-A provider that builds, pushes or uploads first gives `{steps: [...]}` instead of one command. It needs the compiler release after 0.13.0; an older one refuses to run it.
+A provider that builds, pushes or uploads first gives `{steps: [...]}` instead of one command.
 
 ```json
 {"steps": [
@@ -561,7 +618,7 @@ environment staging(extends: production) {
 
 ## Select a package version
 
-`kscript lib add kscript/graph@latest` selects the stable version from your installed catalogue. Update the catalogue by running the installer again. The offline catalogue contains one version of each included library. `stable` is an alias for `latest`. Use `alpha`, `beta`, `rc` or `preview` to opt into the corresponding prereleases. A missing version fails. Exact versions, caret and tilde ranges, wildcard components, comparisons and alternatives such as `'>=0.2.0 <0.3.0 || ^1.0.0'` are supported. A range only admits a prerelease when its matching branch names a prerelease of that same major, minor and patch. Metadata has no precedence. Exact package pins include metadata.
+`kscript lib add kscript/graph` takes the stable version from your installed catalogue. If there is none, it takes the one there is and says so. `kscript lib add kscript/graph@latest` fails instead, and names the version that exists. `kscript update` brings a newer catalogue. The offline catalogue contains one version of each included library. `stable` is an alias for `latest`. Use `alpha`, `beta`, `rc` or `preview` to opt into the corresponding prereleases. A missing version fails. Exact versions, caret and tilde ranges, wildcard components, comparisons and alternatives such as `'>=0.2.0 <0.3.0 || ^1.0.0'` are supported. A range only admits a prerelease when its matching branch names a prerelease of that same major, minor and patch. Metadata has no precedence. Exact package pins include metadata.
 
 The CLI records the selected version, manifest digest and entry source digest in the application and `kscript.libs.lock`. A modified pinned file fails selection and loading. Existing local files and user declarations are preserved. Use `kscript lib add kscript/mcp`, `kscript/lsp`, `kscript/fmt` or `kscript/debug` for declarations that select tools supplied with the distribution. Adding a library never runs a build script. A [package-specific CI build](https://github.com/orimovo/kscript-libraries#custom-ci-builds) prepares extra artifacts on the publisher's builder.
 
@@ -585,7 +642,7 @@ A library can keep its types, enums, constants and interfaces in named files. De
 
 For example, put `export enum Status { open, paid }` and `export const defaultStatus: Status = Status.open` in `src/status.kscript`. Clients can write `let state: orders.Status = orders.defaultStatus`. The compiler resolves a default argument in the defining module. The editor offers constants in value positions and navigates to the declaring file.
 
-Each part has its own parser and shares the package namespace. Consumers import one package and use its public names, such as `orders.Status.paid`. Mark each public declaration with `export`. Keep internal declarations private. The manifest lists direct children of `src` in order. Duplicate paths, traversal, extra entry points and statements in a declaration file fail during checking. The catalogue, installed source pin and application lock cover every listed part. Older packages with just one source file keep their original hashes.
+Each part has its own parser and shares the package namespace. Consumers import one package and use its public names, such as `orders.Status.paid`. Mark each public declaration with `export`. Keep internal declarations private. The manifest lists direct children of `src` in order. Duplicate paths, traversal, extra entry points and statements in a declaration file fail during checking. The catalogue, installed source pin and application lock cover every listed part. A package with one source file has the hash of that file.
 
 A library can declare `"kscript/sql": {"shared": true}` under `dependencies`. The application chooses that dependency once, by path and pin, and determines its environment labels. `kscript lib add` installs the shared dependencies of a catalogue package. Declare a local package that shares others by its `path` in `kscript.json`, with the packages it shares, and run `kscript lib get`. A missing or omitted shared library causes resolution to fail. Libraries cannot choose a path outside their package using this feature.
 

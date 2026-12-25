@@ -29,7 +29,12 @@ pub fn run(command: &str, args: &[String], human: bool) -> Result<Option<ExitCod
     // The command has the packages of the program, checked by the same lock.
     modules::lock_auto(&modules::load(&entry, true)?, false)?;
     let graph = modules::load_call(&entry, &program.library, &program.function, &words)?;
+    // The settings of the project are checked first, with the values a run has.
+    modules::environment::mode(modules::environment::Mode::Run);
+    modules::environment::ask(&mut vec![], &mut false)?;
+    graph[0].start_environment()?;
     let mut compiled = compiler::compile(&graph)?;
+    crate::not_in_production()?;
     compiled.program.arm_reads();
     compiled.program.lend();
     system::configure(&options).map_err(|code| failure(&code))?;

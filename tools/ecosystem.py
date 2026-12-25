@@ -7,7 +7,12 @@ that they gain runs here too. On its own each list stops at the first failure. H
 one run names each broken package or example with the failing check and the first
 diagnostic code. It never installs packages, fetches code or widens any grant.
 
-    python3 -B tools/ecosystem.py run --libraries DIR --kscript BIN --output DIR
+Each check is named when it starts, and again with its time when it ends, and the
+run ends with the ten slowest. CI runs the parts side by side with `--part`:
+`packages` is the packages list, and the others are parts of the services list, which
+the libraries choose themselves (tools/test_list.sh there).
+
+    python3 -B tools/ecosystem.py run --libraries DIR --kscript BIN --output DIR [--part NAME]
 """
 import argparse
 import json
@@ -16,6 +21,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -24,6 +30,10 @@ import time
 PASS, FAIL, SKIP = "pass", "fail", "skip"
 TIMEOUT, MISSING, UNSTABLE = "timeout", "missing", "passed when it was repeated"
 SECONDS = 600
+# A check that takes longer than this is a warning, before it stops somebody.
+SLOW = 120
+# The part that is the packages list. Every other one is of the services list.
+LISTED = "packages"
 # Some library tests race with programs that they kill. So a failed check runs once
 # more, but only until this many have failed: a change that breaks much is not unstable.
 REPEATS = 3
@@ -89,6 +99,14 @@ def library_results(stdout, exit_code, check="kscript test libraries"):
     return found
 
 
+def stop(running):
+    """End a check and all that it started, so that none of it runs beside the next one."""
+    if hasattr(os, "killpg"):
+        os.killpg(running.pid, signal.SIGKILL)
+    else:
+        running.kill()
+
+
 def check(args, output, seconds=SECONDS):
     """What `python3 ARGS` does in a list. A failed check is kept and does not end the list."""
     if args[:1] != ["-B"] or not args[1:2] or not args[1].endswith(".py"):
@@ -99,42 +117,79 @@ def check(args, output, seconds=SECONDS):
     log = output / "logs" / (re.sub(r"[^\w.-]+", "_", name) + ".log")
     kept = output / "results.jsonl"
     earlier = [json.loads(line) for line in kept.read_text(encoding="utf-8").splitlines()] if kept.exists() else []
+    def say(*words):
+        with open(output / "progress.txt", "a", encoding="utf-8") as progress:
+            print(*words, sep="  ", file=progress)
+
+    say("start", name)
     started = time.monotonic()
     # A file and not a pipe: a program that a check leaves behind holds a pipe open.
     with open(log, "wb") as file:
         def once():
-            try:
-                code = subprocess.run([sys.executable, *args], stdout=file, stderr=file, timeout=seconds).returncode
-                return f"exit {code}" if code else None
-            except subprocess.TimeoutExpired:
-                return TIMEOUT
+            # A group of its own: a test is often a program of the one started here.
+            with subprocess.Popen([sys.executable, *args], stdout=file, stderr=file, start_new_session=True) as running:
+                try:
+                    code = running.wait(timeout=seconds)
+                    return f"exit {code}" if code else None
+                except BaseException as stopped:
+                    stop(running)
+                    if isinstance(stopped, subprocess.TimeoutExpired):
+                        return TIMEOUT
+                    raise
         status, detail = PASS, once()
-        if detail and (detail == TIMEOUT or len(broken(earlier)) >= REPEATS or once()):
-            status = FAIL
+        if detail:
+            if detail == TIMEOUT or len(broken(earlier)) >= REPEATS:
+                status = FAIL
+            else:
+                say("again", f"{time.monotonic() - started:.0f} s", name)
+                status = FAIL if once() else PASS
     found = first_code(log.read_text(encoding="utf-8", errors="replace")) if detail else None
     if status == PASS and detail:
         detail = UNSTABLE
     row = result(*describe(path), name, status, found, detail, time.monotonic() - started)
     with open(kept, "a", encoding="utf-8") as file:
         file.write(json.dumps({**row, "log": log.name}) + "\n")
+    say(row["status"], f"{row['seconds']:.0f} s", name)
     return 0
 
 
-def run_list(path, args, libraries, output):
+def follow(process, progress):
+    """Print what the checks say as they say it, until the list ends."""
+    with open(progress, encoding="utf-8") as heard:
+        while True:
+            try:
+                process.wait(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                pass
+            while line := heard.readline():
+                print(line, end="", flush=True)
+            if process.returncode is not None:
+                return process.returncode
+
+
+def run_list(path, args, libraries, output, part=None):
     """Every result of one of the libraries' lists."""
     kept, log = output / "results.jsonl", output / "logs" / (path.replace("/", "_") + ".log")
     kept.unlink(missing_ok=True)
+    progress = output / "progress.txt"
+    progress.write_text("", encoding="utf-8")
     printed = log.with_suffix(".json")
+    print(f"start  {path}", flush=True)
+    started = time.monotonic()
     with tempfile.TemporaryDirectory() as folder, open(printed, "wb") as out, open(log, "wb") as errors:
         shell = Path(folder) / "shell.sh"
         shell.write_text(SHELL, encoding="utf-8", newline="\n")
         system = {"Darwin": "macOS"}.get(platform.system(), platform.system())
         env = {"RUNNER_OS": system, **os.environ, "PYTHONUTF8": "1", "BASH_ENV": shell.as_posix(),
                "ECOSYSTEM_PYTHON": sys.executable, "ECOSYSTEM_TOOL": str(Path(__file__).resolve()),
-               "ECOSYSTEM_OUTPUT": str(output)}
+               "ECOSYSTEM_OUTPUT": str(output), "KSCRIPT_TEST_PART": part or "",
+               # The log of a check that is stopped has what it had printed.
+               "PYTHONUNBUFFERED": "1"}
         # On Windows a bare `bash` is the one of WSL, whatever PATH says.
-        code = subprocess.run([shutil.which("bash") or "bash", path, *args], cwd=libraries, env=env,
-                              stdin=subprocess.DEVNULL, stdout=out, stderr=errors).returncode
+        process = subprocess.Popen([shutil.which("bash") or "bash", path, *args], cwd=libraries, env=env,
+                                   stdin=subprocess.DEVNULL, stdout=out, stderr=errors)
+        code = follow(process, progress)
+    print(f"ended  {time.monotonic() - started:.0f} s  {path}", flush=True)
     printed, said = (file.read_text(encoding="utf-8", errors="replace") for file in (printed, log))
     rows = [json.loads(line) for line in kept.read_text(encoding="utf-8").splitlines()] if kept.exists() else []
     # Only the last command of the packages list, `kscript test libraries`, prints this.
@@ -146,11 +201,15 @@ def run_list(path, args, libraries, output):
     return rows
 
 
-def run_all(libraries, kscript, output, service=None):
+def run_all(libraries, kscript, output, service=None, part=None):
+    results = []
     # The packages list adds the .exe itself.
-    results = run_list(PACKAGES, [str(kscript).removesuffix(".exe")], libraries, output)
+    if part in (None, LISTED):
+        results = run_list(PACKAGES, [str(kscript).removesuffix(".exe")], libraries, output)
+    if part == LISTED:
+        return results
     if service:
-        return results + run_list(SERVICES, [str(kscript), str(service)], libraries, output)
+        return results + run_list(SERVICES, [str(kscript), str(service)], libraries, output, part)
     return [*results, result(SERVICES, "test", SERVICES, SKIP, detail=MISSING)]
 
 
@@ -195,11 +254,17 @@ def cell(value):
     return str(value or "").replace("|", "\\|").replace("\n", " ")[:200]
 
 
+def slowest(results):
+    """The ten checks that took longest."""
+    return sorted(results, key=lambda r: -r["seconds"])[:10]
+
+
 def annotations(results):
-    """One GitHub error per broken package or example, and a warning per unstable one."""
+    """One GitHub error per broken package or example, a warning per unstable one and per slow check."""
     return [f"::{level} title=Library tests::{name}"
             for level, rows in (("error", broken(results)), ("warning", unstable(results)))
-            for name in sorted({r["subject"] for r in rows})]
+            for name in sorted({r["subject"] for r in rows})] + [
+        f"::warning title=Slow test::{r['check']} took {r['seconds']:.0f} s" for r in results if r["seconds"] > SLOW]
 
 
 def git_revision(folder):
@@ -222,15 +287,18 @@ def main(argv=None):
     run.add_argument("--output", type=Path, required=True)
     run.add_argument("--catalog", type=Path, default=os.environ.get("KSCRIPT_CATALOG"))
     run.add_argument("--service", type=Path, help="The native service. Without it the service checks are left out")
+    run.add_argument("--part", help=f"`{LISTED}`, or a part of the services list. Without it, all")
     args = parser.parse_args(argv)
 
+    if args.part not in (None, LISTED) and not args.service:
+        parser.error(f"--part {args.part} needs --service")
     if not args.catalog:
         parser.error("--catalog or KSCRIPT_CATALOG is needed")
     os.environ["KSCRIPT_CATALOG"] = str(args.catalog.resolve())
     libraries, output = args.libraries.resolve(), args.output.resolve()
     shutil.rmtree(output, ignore_errors=True)
     (output / "logs").mkdir(parents=True)
-    results = run_all(libraries, args.kscript.resolve(), output, args.service and args.service.resolve())
+    results = run_all(libraries, args.kscript.resolve(), output, args.service and args.service.resolve(), args.part)
     meta = {"compiler": git_revision(Path(__file__).resolve().parents[1]), "libraries": git_revision(libraries),
             "platform": platform.system()}
     (output / "ecosystem.json").write_text(
@@ -248,6 +316,7 @@ def main(argv=None):
         text = (output / "logs" / name).read_text(encoding="utf-8", errors="replace")
         print(f"\n--- {name}", *text.splitlines()[-SHOWN:], sep="\n")
     print(report)
+    print("The slowest checks:", *(f"{r['seconds']:.0f} s  {r['check']}" for r in slowest(results)), sep="\n")
     if os.environ.get("GITHUB_ACTIONS"):
         print(*annotations(results), sep="\n")
     return 1 if broken(results) else 0

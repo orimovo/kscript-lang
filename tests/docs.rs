@@ -96,6 +96,45 @@ export fn page(site: map, path: string, text: string): string => path == "/quick
         fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Coloured, the examples of all these libraries are too much for one value.
+    #[test]
+    fn each_page_gets_the_colours_of_its_own_examples() {
+        let source = r#"
+export fn grammar(): map => {scopeName: "source.kscript", patterns: [{match: "a", name: "x"->repeat(2000)}]}
+export fn routes(site: map): list {
+    var all = [{path: "/lib/", chapter: ""}, {path: "/quickstart/", chapter: "quickstart"}]
+    for library in site.libraries { all = all->push({path: "/lib/" + library.name->after("/") + "/", chapter: ""}) }
+    return all
+}
+export fn page(site: map, path: string, text: string): string => site.highlight->keys()->join("|")
+"#;
+        let (dir, path) = stub("colours", source);
+        let mut catalogue: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let example = |n: usize| format!("a{n}{}", " a".repeat(99));
+        for n in 0..8 {
+            let manifest = json!({"schemaVersion":1,"name":format!("kscript/lib{n}"),"kind":"library","version":"0.1.0",
+                "exports":{".":"src/index.kscript"},"dependencies":{},"capabilities":[]});
+            let library = format!(
+                "/// One.\n/// ```kscript\n/// {}\n/// ```\nexport fn one(): int => 1\n",
+                example(n)
+            );
+            catalogue["files"][format!("kscript-lib{n}/kscript.json")] =
+                json!(manifest.to_string());
+            catalogue["files"][format!("kscript-lib{n}/src/index.kscript")] = json!(library);
+        }
+        fs::write(&path, catalogue.to_string()).unwrap();
+        let out = dir.join("site");
+        let output = docs(&path, &["--export", out.to_str().unwrap()]);
+        assert!(output.status.success(), "{output:?}");
+        let page = |name: &str| fs::read_to_string(out.join(name).join("index.html")).unwrap();
+        for n in 0..8 {
+            assert_eq!(page(&format!("lib/lib{n}")), example(n));
+        }
+        assert_eq!(page("lib"), "");
+        assert!(!page("quickstart").is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn renderer_routes_cannot_escape_or_name_unknown_chapters() {
         for (name, routes) in [
@@ -547,6 +586,31 @@ export fn page(site: map, path: string, text: string): string => path == "/quick
         fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Only a test may ask the app, and its library still has a page.
+    #[test]
+    fn describe_reads_a_library_that_only_tests_may_use() {
+        let manifest = json!({"schemaVersion":1,"name":"kscript/test-app","kind":"library",
+            "version":"0.1.0","exports":{".":"src/index.kscript"},"dependencies":{},
+            "capabilities":[]})
+        .to_string();
+        let catalogue = json!({"schemaVersion":1,"files":{
+            "kscript-test-app/kscript.json": manifest,
+            "kscript-test-app/src/index.kscript":
+                "export fn ask(request: map): map => hostTestRequest(request)\n",
+        }});
+        let dir = scratch("describe-test-app");
+        let path = dir.join("kscript-libraries-v1.json");
+        fs::write(&path, catalogue.to_string()).unwrap();
+        let output = cli()
+            .args(["describe", "kscript/test-app", "--json"])
+            .env("KSCRIPT_CATALOG", &path)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(json_out(&output)["result"]["functions"][0]["name"], "ask");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     /// `describe` lowers `view` blocks the way a normal load does.
     #[test]
     fn describe_lowers_view_declarations() {
@@ -555,12 +619,12 @@ export fn page(site: map, path: string, text: string): string => path == "/quick
                 "exports":{".":"src/index.kscript"},"dependencies":dependencies,"capabilities":[]})
             .to_string()
         };
-        let view = "export interface View { source: string, refs: list, values: map }\n\
-            export fn declare(source: string, refs: list, values: map): View => {source: source, refs: refs, values: values}\n";
+        let view = "export sealed type Html with [string] {}\n\
+            export fn escapeValue(value: any): string => \"{value}\"\n";
         let page = "import \"kscript/view\" as view\n\
             view Hidden(title: string) {\n    ```html\n<p>{title}</p>\n    ```\n}\n\
             export view Card(title: string) {\n    ```html\n<b>{title}</b>\n    ```\n}\n\
-            export fn show(title: string): view.View => Hidden(title)\n";
+            export fn show(title: string): view.Html => Hidden(title)\n";
         let catalogue = json!({"schemaVersion":1,"files":{
             "kscript-view/kscript.json": manifest("kscript/view", json!({})),
             "kscript-view/src/index.kscript": view,
@@ -584,7 +648,7 @@ export fn page(site: map, path: string, text: string): string => path == "/quick
             .collect();
         assert_eq!(names, ["Card", "show"]);
         for function in functions {
-            assert_eq!(function["result"], "view.View");
+            assert_eq!(function["result"], "view.Html");
             assert_eq!(function["requires"], json!([]));
         }
         fs::remove_dir_all(dir).unwrap();
@@ -636,11 +700,6 @@ export fn page(site: map, path: string, text: string): string => path == "/quick
         let Some((path, data)) = support::catalogue() else {
             return;
         };
-        if data["files"]["kscript-docs/kscript.json"].is_null() {
-            // Catalogues before kscript/docs; the pin that adds it runs this.
-            eprintln!("skipped: the catalogue predates kscript/docs");
-            return;
-        }
         let dir = scratch("real");
         let out = dir.join("site");
         let output = docs(&path, &["--export", out.to_str().unwrap()]);

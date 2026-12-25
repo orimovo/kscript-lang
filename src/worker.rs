@@ -2,10 +2,10 @@
 //! job, so that every job has a step budget of its own. Ctrl-C is looked at
 //! between two jobs.
 use crate::{
-    Result, codes, compiler, diagnostic, failure, misfit, modules, runtime, service, system,
-    terminal, words,
+    Result, compiler, diagnostic, failure, misfit, modules, runtime, service, system, terminal,
+    words,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     env,
     io::{Read, Write},
@@ -44,7 +44,8 @@ fn entry() -> Result<PathBuf> {
 fn load(dev: bool, locked: bool) -> Result<modules::Worker> {
     let entry = entry()?;
     // The worker has the packages of the program, checked by the same lock.
-    modules::lock_auto(&modules::load(&entry, dev)?, locked)?;
+    let graph = modules::mistakes::of(modules::load(&entry, dev), &entry, dev)?;
+    modules::lock_auto(&graph, locked)?;
     modules::load_worker(&entry, dev)
 }
 
@@ -77,7 +78,7 @@ fn processes(options: &mut Vec<String>) -> Result<usize> {
 struct Helpers(Vec<Child>);
 
 impl Helpers {
-    fn start(count: usize, args: &[String], json: bool) -> Result<Self> {
+    fn start(count: usize, args: &[String], named: &[String], json: bool) -> Result<Self> {
         let mut args = args.to_vec();
         if let Some(at) = args.iter().position(|arg| arg == "--workers") {
             args.drain(at..at + 2);
@@ -89,7 +90,8 @@ impl Helpers {
             command
                 .arg("worker")
                 .args(&args)
-                .args(json.then_some("--json"));
+                .args(json.then_some("--json"))
+                .args(named);
             command.env(HELPER, "1").stdin(Stdio::piped());
             helpers.0.push(command.spawn().map_err(failed)?);
         }
@@ -179,33 +181,31 @@ fn lines(text: &str) {
     }
 }
 
-fn say(mut error: Value, human: bool) {
-    codes::enrich(&mut error);
+fn say(error: Value, human: bool) {
+    let report = crate::report(error);
     if human {
-        terminal::diagnostic(&error);
+        terminal::diagnostics(&report);
     } else {
-        eprintln!("{}", json!({"schemaVersion":1,"diagnostics":[error]}));
+        eprintln!("{report}");
     }
 }
 
 pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> {
-    let environment = crate::environment(&mut vec![])?;
-    if env::var_os("KSCRIPT_ENV").is_some() && environment == "prod" {
-        let mut error = diagnostic(
-            "KS_TOOL_ENVIRONMENT",
-            "Developer commands are disabled in production",
-        );
-        error["help"] =
-            "Build the worker with kscript build worker --out FILE, and run that file.".into();
-        return Err(error);
-    }
-    let modules::Worker { graph, jobs } = load(environment != "prod", false)?;
+    let mut args = args.to_vec();
+    let (named, dev) = crate::chosen(
+        &mut args,
+        "Build the worker with kscript build worker --out FILE, and run that file.",
+    )?;
+    // The handlers have the settings that `kscript run` of the main program has.
+    modules::environment::mode(modules::environment::Mode::Run);
+    let modules::Worker { graph, jobs } = load(dev, false)?;
+    graph[0].start_environment()?;
     let mut compiled = compiler::compile(&graph)?;
-    words::repeat(&mut compiled.program.rules);
+    crate::not_in_production()?;
+    crate::repeat(&mut compiled.program.rules);
     compiled.program.arm_reads();
     compiled.program.lend();
-    let all = args.to_vec();
-    let (mut options, mut given) = words::split(all).map_err(misfit)?;
+    let (mut options, mut given) = words::split(args.clone()).map_err(misfit)?;
     // Wherever it stands, unlike in a command that ends with one document.
     let json = json || options.iter().any(|flag| flag == "--json");
     options.retain(|flag| flag != "--json");
@@ -227,8 +227,9 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
     });
     let mut helpers = Helpers(vec![]);
     if !listing && !helper {
-        helpers = Helpers::start(count, args, json)?;
+        helpers = Helpers::start(count, &args, &named, json)?;
         if human {
+            modules::environment::announce();
             println!("Working on {}. Stop with Ctrl-C.", jobs.join(", "));
         }
     }
@@ -244,7 +245,10 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
         );
         match turn {
             Ok((text, _)) => {
-                if json {
+                // A list is one document, as in the other commands.
+                if json && listing && runtime::exit_code() == 0 {
+                    println!("{}", text.trim_end_matches('\n'));
+                } else if json {
                     lines(&text);
                 }
                 match runtime::exit_code() {

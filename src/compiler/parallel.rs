@@ -15,10 +15,11 @@ const HOST: &str = "A parallel entry can only read through the host";
 /// operation or Redis command the host itself knows is a read. Anything not listed is refused,
 /// so a new operation stays out until it is added here.
 #[cfg(feature = "host")]
-const READS: [&str; 9] = [
+const READS: [&str; 10] = [
     "hostRead",
     "hostReadBytes",
     "hostByteLength",
+    "hostInRequest",
     "hostServiceRead",
     "hostRedisRead",
     // Every thread finds the values the program started with.
@@ -121,7 +122,7 @@ impl Compiler<'_, '_> {
 
 impl Context<'_> {
     // A record type for the result, so each field keeps its own kind.
-    fn record(&mut self, fields: BTreeMap<String, String>) -> usize {
+    pub(super) fn record(&mut self, fields: BTreeMap<String, String>) -> usize {
         if let Some(&id) = self.record_ids.get(&fields) {
             return id;
         }
@@ -140,6 +141,13 @@ impl Context<'_> {
             let _ = write!(spelled, "{name}: {kind}");
         }
         spelled.push_str(" }");
+        let id = self.push_record(fields.clone(), spelled);
+        self.record_ids.insert(fields, id);
+        id
+    }
+
+    /// A record type that no declaration names.
+    pub(super) fn push_record(&mut self, fields: BTreeMap<String, String>, name: String) -> usize {
         // IDs name declarations and rules alike, so pad as signatures do.
         while self.declarations.len() < self.program.rules.len() {
             self.declarations.push(&SIGNATURE);
@@ -157,12 +165,11 @@ impl Context<'_> {
             text: vec![],
             variants: vec![],
             checks: vec![],
-            fields: fields.clone(),
+            fields,
             optional: Default::default(),
-            name: spelled,
+            name,
             hidden: false,
         });
-        self.record_ids.insert(fields, id);
         id
     }
 

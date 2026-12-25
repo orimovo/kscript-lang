@@ -19,6 +19,56 @@ Observation and reproduction command
 Evidence, remaining checks and next owner
 ```
 
+### DESKTOP-1 · Windows and handler rights · Reviewed, Windows run owed
+
+24 December, reviewed 25 December · Desktop apps · `feat/desktop-apps`. Files: `src/own.rs`, `src/programs.rs`, `src/service.rs`, `src/compiler/scoped.rs` (`check_deferred_grants`, `uses_host`, `RIGHTS`), `src/modules/locks.rs`.
+
+| Change to review | Rule it must keep |
+| --- | --- |
+| `kscript/desktop` starts its program without a flag | Only that package, only the program with the digest in the catalogue, never a download in production |
+| Functions of the application keep their rights when a package with `handlers` calls them | No other package gets a right through a function value |
+| Functions of the window's package need no right from a library that calls them | They reach the window only |
+| A packaged app: `src/app_build.rs`, `desktop=-` in `src/own.rs`, `Service::own` without a child, and `desktop/src/{app,opened,pack}.rs` in kscript-libraries | Rights come only from `app.rights`, never count for `kscript FILE`, and every program is checked before it starts |
+| `kscript build --app --target` gets a runtime from the KScript release | Only the version of this command, and only with the digest in its `SHA256SUMS`. That list has no signature yet |
+| `hostGuard` turns a failure into a value | Memory, the deadline and a lost program still end the run |
+
+Executed on macOS: 15 ways to hand a library's file right to the window package, each refused at `kscript lock`. Guards in a service. Odd names, icons and paths with `codesign`. A lost window program, a cut download, 100,000 events in one window. Fixes and tests are in the [progress file](progress/2026-12-24-desktop-apps.md).
+
+Read again after main went in, by somebody who made none of the choices: [what was attacked and repaired](progress/2026-12-25-desktop-merge-review.md).
+
+Read only: `release.yml`, `libraries.yml`, everything for Windows. Not tried: a hostile `app.json` on Windows, where `%APPDATA%` is a link, and a real download.
+
+| Left open | Effect |
+| --- | --- |
+| An `id` can be that of another program | The app shares its data folder. The build cannot know |
+| Old window programs stay in `~/.kscript/programs` | Disk space only |
+| A cut `app.pack` can leave a `.kscript-PID` folder beside the output | Disk space only |
+
+Open: a function of another package that reaches a service, as in `kscript/queue`, `kscript/job` and `kscript/schedule`, makes the build ask for `"service": true` on `kscript/desktop`. That gives the window package more than it needs.
+
+### OLD-1 · Code for earlier native versions · Reviewed
+
+24 December · Compiler maintainers · `perf/drop-old-version-code`. Files: `src/modules.rs` (`REVIEWED`, `session_policy`, `view_plan`), `src/views.rs`, `src/view_html.rs`.
+
+| Change to review | Rule it must keep |
+| --- | --- |
+| Reviewed adapters are one table: package, entry digest, digests of the other files | An adapter passes only with exactly the files of its row |
+| `http.sessionSameSite` needs the reviewed `kscript/http` | Any other one is refused |
+| One scan of the markup: the scan for views kept as data is gone | Everything that a compiled view refused is still refused, and in a component too |
+
+| For another branch | What to do |
+| --- | --- |
+| `feat/settings`, `feat/binary-data` | Add a row to `REVIEWED` for each new adapter, in place of the lists that conflict |
+| `feat/typed-forms` | Once it is merged, remove the `context` hook of a block library: only local tests export one |
+
+| Kept on purpose | Why |
+| --- | --- |
+| The row of `kscript/io` 0.1.1 | `orimovo/orimovo` builds its native site with it. Raise that site first |
+
+The review read the three rules above and changed each on purpose: a test now fails for every such change. A project made with 0.16.0 has `kscript/http` 0.3.0-rc.3 and is refused by name until it takes the current one.
+
+Reproduce with `cargo test --locked --all-features --bin kscript -- views:: modules::`.
+
 ### RECORDS-1 · Records for a model library · Reviewed, one decision owed
 
 24 December · Compiler maintainers · `feat/model-records`. Files: `src/compiler/records.rs`, `src/compiler/queries.rs`, `src/compiler/relations.rs` (`returned_instance`), `src/refinement.rs` (`broken`).
@@ -751,3 +801,89 @@ Not run: Windows and Linux.
 | A start that hangs in `spawn` holds every other start on macOS | Read | Accepted or a deadline |
 | `written` in `src/runtime.rs` and lists of lists in `src/compiler/exposure.rs` have no test that fails | Run: both wrong changes pass the whole suite | A program that reaches them, or remove the second check |
 
+### MCP-1 · The assistant server, security and correctness review · Reviewed
+
+24 December · Independent reviewer of `feat/assistant-server`, both repositories, with main (343, libraries 162) merged in. Files: `src/assistant.rs`, `src/assistant/`, the `.mcp.json` part of `src/agents.rs`, `src/stdio.rs`, `kscript/mcp` 0.2.0, the Cursor part of `kscript/ide` 0.5.12.
+
+| Found and fixed | Test |
+| --- | --- |
+| A batch of 32 runs could keep the server busy for 160 seconds, 32 times 5 | `one_message_cannot_keep_the_server_busy_for_long` |
+| `kscript agents --check` failed in CI after `lib get --omit=dev,local`, because `AGENTS.md` followed the selection of the computer | `a_selection_of_this_computer_changes_no_guide` |
+| A run that was refused told the assistant to add the right to `kscript.json`, which opens the project and does not help the run | `the_code_tools_reach_the_host` |
+| A header value with a bare line feed or NUL was accepted, and a head could be 8 KiB too long | `web_pages_foreign_names_and_wrong_tokens_are_refused` |
+| A client with the token that reads slowly kept its place without end | `a_slow_reader_does_not_keep_its_place` |
+| `lookup` of `->replace` gave functions of libraries, and `compose()` gave nothing | `the_host_answers_docs_asks_from_its_own_list_only` |
+| An empty line got a parse error. The old server skipped it | `invalid_inputs_do_not_expose_resources_or_interrupt_the_session` |
+| `read_doc` past the end told the assistant to update the docs library | `mcp.test.kscript` |
+| `list_make_commands` left out how to start a project | `mcp.test.kscript` |
+| Cursor got the link when a folder was opened through one, and the CLI refuses it | `tests/ide/check.js` |
+
+| Attacked, nothing found | How |
+| --- | --- |
+| Files, folders, network, environment, programs, service, imports and host calls from `run_code`, endless loops, memory, output, protocol text on its output | Run, macOS |
+| 24 names for `file`, links to a file and a folder, `..`, imports through a link, packages outside the project, broken manifests | Run, macOS. No file changed |
+| Code nested to 5,000 levels, 64 KiB of one shape, 1 MiB files, JSON nested to 60,000 levels, wrong types, duplicate keys and IDs | Run, macOS, over both transports |
+| Web pages: `Origin`, `Host`, `GET`, simple content types, `OPTIONS`, no token, half a request, a client that leaves | Run with a client of our own, and a page in Chromium on another port, also with the real token: 401 for an image, 403 for every `fetch`, preflight and beacon |
+| The token: not in the process list, a variable or a file | Run, macOS |
+| `.mcp.json`: 18 odd files, links, a folder, a FIFO, a hard link, modes 600 and 400 | Run, macOS |
+| The token on Windows | Read in the source of Rust 1.91.1: `ProcessPrng`, 128 bits for each new thread. [Good enough, with a condition](docs/security.md#the-assistant-server) |
+
+The production command has 2,361,536 bytes on this Mac with and without this branch.
+
+Left: a server that is killed during a run leaves its folder in the temporary folder, and the script ends after 5 seconds. Not run: Windows and Linux by hand, Cursor, VS Code and Claude Code.
+
+### EDITOR-1 · Folders of a trusted window, and formatting in place · Reviewed, other platforms owed
+
+24 December · Compiler maintainers, branch `feat/editor-tools` here and in kscript-libraries, base `45845f40`. [What changed](progress/2026-12-24-editor-tools.md). Tests: [projects.rs](tests/lsp/protocol/projects.rs), [formatter.rs](tests/formatter.rs), `tests/ide/check.js` in kscript-libraries.
+
+| Rule to review | Where |
+| --- | --- |
+| Only `--workspace DIR`, up to 8 times, lets the server read. No message, setting of a workspace, import, link or event adds a folder | `path`, `readable`, `project`, `refresh` in `src/lsp/workspace.rs`, `stays_inside` in `src/modules/buffers.rs` |
+| An editor check loads through the real loader, with the text of open files in place of the file on disk. It writes nothing, runs nothing and never writes a lock | `check` in `src/lsp/checks.rs`, `Reads` in `src/modules/buffers.rs` |
+| The extension reads a window only when it is trusted, and `kscript.project.auto` counts in user settings only | `folders`, `folderOf` in `project.js` |
+| The client answers one request of the server, which names patterns and no folder | `receive` in `lsp.js`, `watchFiles` in `project.js` |
+| `kscript fmt` never writes through a link, into a library, or over a file that changed since it was read. The new file gets the permissions of the old one | `src/bin/kscript-fmt.rs`, `src/in_place.rs` |
+| `kscript check --fix` writes only edits marked `certain`, only in the project of the program, and never in a pinned library or through a link | `src/mend.rs`, `src/fixes.rs`, each `certain` in `src/` |
+| Mistakes come from compiling a smaller program. Nothing is ever built, locked or run from it | `src/modules/mistakes.rs` |
+
+[Independent review](progress/2026-12-24-editor-tools.md#independent-review), 24 December: no way to more rights or to a file outside the folders. Fixed: a named link to a folder was followed, any named file was rewritten, and each key in a file with many mistakes was checked by itself.
+
+[Second independent review](progress/2026-12-24-editor-tools.md#second-independent-review), 24 December: no write outside the project but through a named link, now refused. Fixed: `kscript fmt` rewrote installed libraries when a `kscript.json` could not be read, and four kinds of edit were called certain and were not.
+
+Not run: Windows, Linux, a real VS Code window, the library tests with this branch.
+
+### EDITOR-2 · Rights and questions of the debugger · Reviewed, other platforms owed
+
+24 December · Compiler maintainers, branch `feat/editor-tools` here and in kscript-libraries. [What changed](progress/2026-12-24-editor-tools.md#the-debugger). Tests: [debug.rs](tests/debug.rs), `debugRights` in `tests/ide/check.js` in kscript-libraries.
+
+| Rule to review | Where |
+| --- | --- |
+| Rights come from the command line of `kscript debug` only. A `launch` with one is refused | `Launch::read`, `rights` in `src/debug.rs`, `configure_debug` in `src/system.rs` |
+| A launch configuration only asks. A person answers in a modal dialog with full paths. A remembered answer fits one folder, program and list of rights | `rights`, `agree`, `prepare` in `debugger.js` |
+| `env` reaches `hostEnv` after its check, and no started program | `given` in `src/system.rs` |
+| A question reaches no host and changes nothing. It calls a function of the program only when no body it can reach acts | `parse`, `pure`, `acts` in `src/compiler/inspect.rs`, `run` in `src/debug/ask.rs`, `function` in `src/runtime.rs` |
+| `kscript debug FILE` is a client of the same server. Its rights are those of the command line | `src/debug/talk.rs`, `script_words` in `src/main.rs` |
+| Nothing hidden is shown, compared or measured, also behind `any` | `tests` in `src/debug/ask.rs`, `variable` in `src/debug/view.rs` |
+| Paused time moves the deadlines and nothing else | `Clocks` in `src/system.rs` |
+| An editor that leaves ends the program, at the latest after two seconds | `give` in `src/debug/wire.rs` |
+| None of it is in the production command | `#[cfg(feature = "debug")]` in `src/vm.rs`, `src/runtime.rs`, `src/system.rs` |
+
+[Independent review](progress/2026-12-24-editor-tools.md#independent-review), 24 December: no question acted or showed a hidden value, and no launch got a right. Fixed: a program that prints outlived an editor that had stopped reading.
+
+[Second independent review](progress/2026-12-24-editor-tools.md#second-independent-review), 24 December: no function called by a question acted, showed a hidden value or changed one. Fixed: a question that threw replaced the error that the program was stopped at.
+
+### SCRIPTS-FILES-1 · Questions, files and programs for scripts · Reviewed
+
+25 December · Compiler maintainers, branch `feat/script-files` here and in kscript-libraries. [What changed](progress/2026-12-24-script-files.md).
+
+| Rule to review | Where |
+| --- | --- |
+| A package gets a function of the application called through `terminal.askAs` only with every right that the function needs. The application itself needs none | `passed_functions`, `check_deferred_grants` in `src/compiler/scoped.rs`, `packages` in `tests/terminal.py` of kscript-libraries |
+| `--exec` can name eight programs, `keep:` passes a variable only with `--read-env`, and a package cannot say how a program runs | `named`, `chosen`, `run` in `src/process.rs`, `hostProcess` in `src/compiler.rs` and in `src/system.rs` |
+| `--app-data` gives the folders of one application and nothing else, never to a package. A folder of another program is not taken over | `src/app_folders.rs`, `app` in `src/system.rs`, `app_name` in `src/modules.rs`, `APP_DATA` in `src/compiler/scoped.rs` |
+| A name below a granted folder is a `Place`: on Linux and macOS its folder is open and its path starts there. Work with the `Place`, never with a path put together again from names. Inside `settled` use `look`, not `metadata`, so that one second stays one second | `Place`, `resolve`, `look` in `src/system.rs`, `a_folder_that_is_swapped_for_a_link_leads_nowhere_else` in `src/disk/tests.rs` |
+| `hostReadLines` checks and opens the name at each call and gives `KS_FILE_CHANGED` when it belongs to another file now | `src/lines.rs`, `src/lines/tests.rs` |
+| A `for` calls the `part()` of the file that declares the struct with the checks of a written call | `part_method`, `each_part` in `src/compiler/iteration.rs` |
+| Only the result of a `fn` with a written type can be caught. Any other check stays fatal | `typed` of `Lambda`, `late` of `Handler` in `src/compiler/scoped.rs` |
+
+Reviewed on 25 December by somebody who built none of it: [what was attacked and repaired](progress/2026-12-25-script-files-review.md). `--app-data` had [a reading of its own](progress/2026-12-25-app-folders-review.md) on the same day. Open: `askAs` cannot ask again when `toInt()` meets a number that is too large, until such a failure has a name on `feat/scripts`.

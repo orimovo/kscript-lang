@@ -48,7 +48,7 @@ Treat migrations as explicit application projects. Inventory current behaviour a
 | Query predicates: `Book->where(.owner == user and .pages > 100)` lowered to a closed data tree (F8 E), `in` lists | Next after the C, D and G forms. Needs a grammar change, security review and size check |
 | Implicit enum members for any enum-typed parameter (`mode(as: .site)`) | Language-wide follow-up to the leading-dot field word |
 | Unquoted route paths such as `/people/:id` | Open grammar decision |
-| Generic interfaces (`Page<T>`), `map<K, V>`, `is`, derived types (`with [User] { omit }`) and ORM results typed by model | In progress (F20 later phases). `T[]` becomes `KS_RENAMED` after the libraries move to `list<T>` |
+| Generic interfaces (`Page<T>`), `map<K, V>`, `is`, derived types (`with [User] { omit }`) and ORM results typed by model | In progress (F20 later phases). |
 | `view Name(params) { … }` declarations and `Page<T>` | Follow the `component` view checker and generics |
 | `routes` and `policies` loaded through the library folder hook instead of the loader | Needs a library-side registration form |
 | ORM `UNIQUE` and `CHECK` mapping from value rules | Libraries change |
@@ -82,5 +82,5 @@ Agreed by the user, 22 December.
 | 1 · Listed reads, still in order ([rules](security.md#reads-in-parallel-blocks)) | Built, unreleased |
 | 2 · Providers run a marked read read-only ([kscript-libraries#110](https://github.com/orimovo/kscript-libraries/pull/110)) | Built. Needs KScript 0.12.0 |
 | 3 · A running provider read can be stopped ([rules](security.md#stopping-a-provider-read)) | Built, unreleased. The deadline stops one, and in a block the causes [listed here](security.md#reading-ahead) |
-| 4 · Redis reads: the host checks the command and writes the request, `kscript/redis` still reads the reply ([rules](security.md#redis-reads)) | Built, unreleased. `kscript/redis` 0.1.3 needs the release that has it |
+| 4 · Redis reads: the host checks the command and writes the request, `kscript/redis` still reads the reply ([rules](security.md#redis-reads)) | Built, unreleased. `kscript/redis` 0.1.3 needs the release that has it. 0.2.0 goes through `kscript-services` and does not use it |
 | 5 · Concurrent reads with cancellation, every `host` build ([rules](security.md#reading-ahead)) | Built, unreleased. A client that disconnects does not stop a block yet |

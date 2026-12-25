@@ -2,7 +2,7 @@
 //! kscript.json, or under the environment that runs. It decides whose session
 //! cookies count, so it is reviewed with the program: the lock lists it, the
 //! compiler writes it into the program and no request or variable changes it.
-use super::{Module, environment, http_policy};
+use super::{Module, environment};
 use crate::{
     json::json,
     vm::{Op, Program},
@@ -13,15 +13,23 @@ const KEY: &str = "origin";
 /// What `kscript/auth` asks its service for a new visitor.
 const BEGINS: &str = "auth.beginBrowser";
 
-/// Move each origin to where the lock lists what the application allows:
-/// `origin` for the project and `origin.staging` for an environment.
-pub(super) fn listed(policy: &mut Value, environments: Option<&Value>) -> bool {
-    let Some(policy) = policy.as_object_mut() else {
-        return false;
-    };
+/// Takes each origin out of the policy, as the lock lists what the application
+/// allows: `origin` for the project and `origin.staging` for an environment.
+/// The error is the key of one that is no https address.
+pub(super) fn taken(
+    policy: &mut Value,
+    environments: Option<&Value>,
+) -> Result<Map<String, Value>, String> {
     let mut found = Map::new();
-    if let Some(own) = policy.remove(KEY) {
-        found.insert(KEY.into(), json!([own]));
+    let mut keep = |key: String, own: &Value, at: String| {
+        if !origin(own) {
+            return Err(at);
+        }
+        found.insert(key, json!([own]));
+        Ok(())
+    };
+    if let Some(own) = policy.as_object_mut().and_then(|p| p.remove(KEY)) {
+        keep(KEY.into(), &own, ["/http/", KEY].concat())?;
     }
     for (name, fields) in environments
         .and_then(Value::as_object)
@@ -29,20 +37,17 @@ pub(super) fn listed(policy: &mut Value, environments: Option<&Value>) -> bool {
         .flatten()
     {
         if let Some(own) = fields.get(KEY) {
-            found.insert([KEY, ".", name].concat(), json!([own]));
+            let name_in = super::manifest::escaped(name);
+            let at = ["/environments/", &name_in, "/", KEY].concat();
+            keep([KEY, ".", name].concat(), own, at)?;
         }
     }
-    let right = |list: &Value| origin(&list[0]);
-    if !found.values().all(right) || !http_policy(&Value::Object(policy.clone())) {
-        return false;
-    }
-    policy.append(&mut found);
-    true
+    Ok(found)
 }
 
 /// One https address without a path.
 pub(super) fn origin(value: &Value) -> bool {
-    value.as_str().is_some_and(super::https_origin)
+    value.as_str().is_some_and(super::http::https_origin)
 }
 
 /// Whether the lines of `hostPolicy` leave this key out.

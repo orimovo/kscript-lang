@@ -295,16 +295,34 @@ const KNOWN_PROSE: &[&str] = &[
 
 /// Examples that illustrate a design or a planned form are tagged
 /// `kscript fragment` and are not checked. The count may only fall.
-const FRAGMENT_CEILING: usize = 43;
+const FRAGMENT_CEILING: usize = 31;
 /// Libraries that reach a service program, which a project grants by name.
 const SERVICES: &[&str] = &[
-    "ai", "auth", "cache", "client", "desktop", "job", "mail", "oidc", "orm", "queue", "shared",
-    "sql", "worker",
+    "ai", "auth", "cache", "client", "database", "desktop", "job", "mail", "oidc", "orm", "queue",
+    "redis", "session", "shared", "sql", "worker",
 ];
 
 /// Libraries the pinned catalogue does not hold yet. Their examples are
 /// checked from the first catalogue that does. Then take the name out.
-const NEXT: &[&str] = &["settings"];
+const NEXT: &[&str] = &["session"];
+/// Versions that a `kscript next` example needs. It is checked from the first
+/// catalogue that holds them. Then change its tag and take the line out.
+const NEWER: &[(&str, &str)] = &[
+    ("client", "0.1.0-rc.8"),
+    ("http", "0.3.0-rc.10"),
+    ("routes", "0.6.0-rc.18"),
+    ("test-app", "0.1.4"),
+];
+
+/// `0.6.0-rc.10` in the order of versions. The catalogue has no other form.
+fn order(version: &str) -> Vec<u64> {
+    let parts = version.split(|c: char| !c.is_ascii_digit());
+    let mut parts: Vec<u64> = parts.filter_map(|part| part.parse().ok()).collect();
+    if parts.len() == 3 {
+        parts.push(u64::MAX);
+    }
+    parts
+}
 
 struct Block {
     chapter: String,
@@ -370,7 +388,7 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
         assert!(
             matches!(
                 block.tag.as_str(),
-                "" | "fragment" | "error" | "service" | "test" | "more"
+                "" | "fragment" | "error" | "service" | "test" | "more" | "next"
             ),
             "{} block {}: unknown tag",
             block.chapter,
@@ -378,6 +396,10 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
         );
     }
     let catalogue = support::catalogue();
+    let live = catalogue.as_ref().is_some_and(|(_, data)| {
+        let library = data["files"]["kscript-component/src/index.kscript"].as_str();
+        library.is_some_and(|text| text.contains("export fn begin("))
+    });
     let mut failures = Vec::new();
     // A `more` example continues the ones above it, so it is checked with them.
     let mut above = (String::new(), String::new());
@@ -393,7 +415,7 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
         let mut imports = import_names(&source);
         // `service` and `test` examples use libraries with their own imports and
         // the grants a reader has to give them.
-        let granted = matches!(block.tag.as_str(), "service" | "test" | "more");
+        let granted = matches!(block.tag.as_str(), "service" | "test" | "more" | "next");
         if granted && let Some((_, data)) = &catalogue {
             let mut waiting: Vec<String> = imports.iter().cloned().collect();
             while let Some(name) = waiting.pop() {
@@ -417,9 +439,22 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
             let files = catalogue.as_ref().map(|(_, data)| &data["files"]);
             files.is_none_or(|files| files[format!("kscript-{name}/kscript.json")].is_null())
         };
-        if NEXT
-            .iter()
-            .any(|name| imports.contains(*name) && waits(name))
+        let older = |(name, needs): &(&str, &str)| {
+            let manifest = catalogue.as_ref().and_then(|(_, data)| {
+                data["files"][format!("kscript-{name}/kscript.json")].as_str()
+            });
+            let manifest: Value = serde_json::from_str(manifest.unwrap_or("")).unwrap_or_default();
+            let has = manifest["version"].as_str().unwrap_or("0");
+            imports.contains(*name) && order(has) < order(needs)
+        };
+        if block.tag == "next" && NEWER.iter().any(older) {
+            continue;
+        }
+        // The pinned component package is from before components kept their own state.
+        if imports.contains("component") && !live
+            || NEXT
+                .iter()
+                .any(|name| imports.contains(*name) && waits(name))
         {
             continue;
         }
@@ -448,10 +483,15 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
                 }
             }
             let mut record = serde_json::json!({"path": name});
-            if granted && name == "routes" {
+            if granted && ["routes", "session"].contains(&name.as_str()) {
                 record["listen"] = true.into();
-            } else if granted && SERVICES.contains(&name.as_str()) {
+            }
+            if granted && SERVICES.contains(&name.as_str()) {
                 record["service"] = true.into();
+                // A download also needs the right to write files.
+                if name == "client" && source.contains("client.download(") {
+                    record["write"] = true.into();
+                }
             }
             dependencies.insert(format!("kscript/{name}"), record);
         }
@@ -474,7 +514,7 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
                 .output()
                 .unwrap()
         };
-        if granted && imports.contains("routes") {
+        if granted {
             run(&["lock", entry]);
         }
         let output = run(&["check", entry, "--json"]);
@@ -508,16 +548,9 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
 /// coloured token means the grammar was not applied.
 #[test]
 fn kscript_blocks_are_coloured_from_the_editor_grammar() {
-    let Some((path, data)) = support::catalogue() else {
+    let Some((path, _)) = support::catalogue() else {
         return;
     };
-    let library = data["files"]["kscript-docs/src/index.kscript"]
-        .as_str()
-        .unwrap_or("");
-    if !library.contains("export fn grammar") {
-        eprintln!("skipped: the catalogue predates the docs grammar");
-        return;
-    }
     let dir = std::env::temp_dir().join(format!("kscript-drift-colour-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     let output = cli()

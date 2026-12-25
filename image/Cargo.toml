@@ -12,6 +12,7 @@ doctest = false
 
 [features]
 host = ["dep:socket2"]
+own = ["host"]
 
 [dependencies]
 kscript-meter = { path = "../meter" }
@@ -22,3 +23,7 @@ socket2 = { workspace = true, optional = true }
 [lints.rust]
 unsafe_code = "forbid"
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("debug", "mcp", "lsp", "ide", "testing", "parallel-exec"))'] }
+
+[lints.clippy]
+# With the test in the pattern, what fails it goes on to the next arm.
+collapsible_match = "allow"

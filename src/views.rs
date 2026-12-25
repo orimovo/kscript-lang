@@ -1,16 +1,14 @@
-//! The one tokenizer for fenced html views. A `view` whose library exports
-//! `sealed type Html with [string]` is compiled to code: the compiler
-//! concatenates the literal text with escaped values ([`typed`]). A
-//! `component` view and a library with `declare` keep the source as data and
-//! get its references ([`check`]). Anything that could move the browser into
-//! another state is refused for both.
+//! The one tokenizer for fenced html views. The compiler concatenates the
+//! literal text with escaped values ([`check`]) for a view library that exports
+//! `sealed type Html with [string]`. Anything that could move the browser into
+//! another state is refused.
 //!
 //! | Rule | Why |
 //! | --- | --- |
 //! | A slot sits in text, `title`/`textarea`, a quoted allowlisted attribute, a URL attribute, or is a whole unquoted boolean or allowlisted attribute (`on=` for a method) | The library knows how to escape there |
 //! | No slot after `<`, `</`, `<!` or a part of `</textarea` | A value or a branch could finish a tag |
 //! | No text slot or integration point inside `svg` or `math` | Browsers parse them by other rules |
-//! | In a typed view, svg attributes take only the slots of [`NUMBERS`], [`PAINTS`], [`REFERENCES`], [`SHAPES`] and the plain allowlist | None of them can hold a URL, a script or an animated attribute's value |
+//! | Svg attributes take only the slots of [`NUMBERS`], [`PAINTS`], [`REFERENCES`], [`SHAPES`] and the plain allowlist | None of them can hold a URL, a script or an animated attribute's value |
 //! | A `style` that holds a slot is a list of declarations made of [`styled`] characters and [`FUNCTIONS`] | One inert token can then never open a URL, a string or another declaration |
 //! | A `link href` or `meta content` slot follows a literal `rel`, `name` or `property` from [`PAGES`], [`LOADERS`] or [`Scan::describes`] | What the browser does with the value depends on that word |
 //! | A URL that loads code or styles starts with a literal `/`, and each slot in it is one plain name | No value can choose the host or the folder |
@@ -30,7 +28,6 @@ use crate::syntax::{closing_angle, closing_brace};
 pub(crate) const MAX_SOURCE: usize = 1 << 20;
 const MAX_ATTRIBUTE: usize = 64;
 const MAX_REFERENCES: usize = 4096;
-const MAX_PATH: usize = 16;
 const MAX_EXPRESSION: usize = 1024;
 const MAX_NESTING: usize = 32;
 const MAX_FOREIGN: usize = 16;
@@ -58,36 +55,17 @@ fn allowed(attribute: &str) -> bool {
         })
 }
 
+/// Whether a slot in this attribute is plain text to a browser.
+fn names(attribute: &str) -> bool {
+    allowed(attribute) || attribute == "hreflang"
+}
+
 fn name_start(c: char) -> bool {
     c.is_ascii_alphabetic() || c == '_'
 }
 
-fn name_part(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
-}
-
 fn blank(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
-}
-
-/// The end of the `{name.field}` that starts at `at`, or where its `}` was
-/// expected.
-fn reference(source: &str, at: usize) -> Result<usize, usize> {
-    let mut end = at + 1;
-    loop {
-        let tail = &source[end..];
-        end += tail.find(|c: char| !name_part(c)).unwrap_or(tail.len());
-        if source[end..].starts_with('.') && source[end + 1..].starts_with(name_start) {
-            end += 1;
-            continue;
-        }
-        break;
-    }
-    if source[end..].starts_with('}') {
-        Ok(end + 1)
-    } else {
-        Err(end)
-    }
 }
 
 /// Where a slot sits.
@@ -95,7 +73,7 @@ fn reference(source: &str, at: usize) -> Result<usize, usize> {
 pub(crate) enum Site {
     /// Element text.
     Text,
-    /// `title` and `textarea` in a typed view, which escapes them as attributes.
+    /// `title` and `textarea`, which are escaped as attributes.
     Rcdata,
     /// A quoted attribute value, with the attribute name in lower case.
     Attribute(String),
@@ -108,27 +86,12 @@ pub(crate) enum Site {
     Path(String),
     /// One name in a literal same-origin path that loads a script or a style.
     Asset,
-    /// The value of `on=` or `on:submit=`.
-    Handler,
-    /// An `int` or a `float`. This, [`Site::Asset`] and the next two are in typed
-    /// views only.
+    /// An `int` or a `float`.
     Number,
     /// One number, colour or word in a CSS value.
     Css,
     /// The whole body of a JSON script.
     Json,
-}
-
-/// One checked `{…}` reference of a view kept as source.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Reference {
-    /// The root name: a slot, or a handler at `Site::Handler`.
-    pub name: String,
-    /// The `.field` accesses after the root, unchecked here.
-    pub path: Vec<String>,
-    /// Byte span of the whole `{…}` in the file, from `base`.
-    pub span: (usize, usize),
-    pub site: Site,
 }
 
 /// A rejected view: a diagnostic code, a fixed message and a span.
@@ -145,6 +108,8 @@ pub(crate) type Range = (usize, usize);
 
 /// One part of a checked fence. A `code` range holds the source between the
 /// braces (after the keyword), `at` covers the braces.
+#[cfg_attr(test, derive(Debug))]
+#[cfg_attr(not(feature = "host"), allow(dead_code))]
 pub(crate) enum Piece {
     Static(String),
     Slot(Range, Site),
@@ -152,11 +117,29 @@ pub(crate) enum Piece {
     Bool(String, Range),
     /// `title={note}`: omitted when the value is null.
     Nullable(String, Range),
-    /// `on={close}` in a component: the action's name.
+    /// `on={close}` in a component whose library draws no live page: the
+    /// action's name.
     Control(Range),
-    /// The end of `<form on:submit={rename}>`: the form's hidden fields and
-    /// the action's name.
-    Submit(Range),
+    /// The end of `<button on:click={remove(item.id)}`: the call, whether the
+    /// button is disabled, and the words after `on:click.`.
+    Press(Range, Option<Given>, String),
+    /// The end of a tag with other events, such as `on:keydown.escape={close}`.
+    On(Vec<Heard>),
+    /// `drag.card={card.id}`: what is dragged, and its value.
+    Drag(Option<String>, Range),
+    /// `<form on:submit={rename}`, with the inputs that its controls bind,
+    /// whether one of them sends files, and the event that saves by itself.
+    Open(Range, Vec<String>, bool, String),
+    /// The hidden fields of that form, after its start tag.
+    Hidden,
+    /// `</form>` of that form.
+    Close,
+    /// The end of the tag of a control with `bind={title}`.
+    Field(Box<Field>),
+    /// The content of `<textarea bind={notes}>`.
+    Area(Range),
+    /// `{error(title)}`.
+    Problem(Range),
     Block(Directive, Range, Range),
     Else,
     End,
@@ -167,6 +150,45 @@ pub(crate) enum Piece {
     Body,
 }
 
+/// What an attribute beside `bind` holds.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Given {
+    Text(String),
+    Code(Range),
+}
+
+/// A control with `bind={title}`, or an option of such a select.
+#[cfg_attr(test, derive(Debug))]
+pub(crate) struct Field {
+    /// The input of the action, or the field of the component.
+    pub input: Range,
+    /// `text`, `secret`, `area`, `flag`, `many`, `one`, `select`, `selects`,
+    /// `option`, `file` or `files`.
+    pub kind: &'static str,
+    /// The value that a tick box of several, a radio button or an option sends.
+    pub choice: Option<Given>,
+    pub disabled: Option<Given>,
+    /// When to send it: the words after `bind.`, each after a space.
+    pub words: String,
+}
+
+/// One event of an element, and the action that it runs.
+#[cfg_attr(test, derive(Debug))]
+#[cfg_attr(not(feature = "host"), allow(dead_code))]
+#[derive(Clone)]
+pub(crate) struct Heard {
+    /// The event and its words, such as `keydown.ctrl.k`.
+    pub event: String,
+    pub call: Range,
+    /// The inputs that the event itself fills.
+    pub fills: Vec<String>,
+    /// What `sort` and `drop` take.
+    pub kind: Option<String>,
+    /// `on:done.Row.more`: where the component and its action are named.
+    pub done: Option<(Range, Range)>,
+}
+
+#[cfg_attr(test, derive(Debug))]
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Directive {
     If,
@@ -211,7 +233,7 @@ struct Block {
     at: Range,
 }
 
-/// Attributes that take numbers, in a typed view. Written for svg, and safe on
+/// Attributes that take numbers. Written for svg, and safe on
 /// any element: the compiler accepts only an `int` or a `float`.
 const NUMBERS: &str = "x y x1 y1 x2 y2 cx cy r rx ry fx fy width height viewbox transform offset opacity fill-opacity stroke-opacity stop-opacity stroke-width stroke-dasharray stroke-dashoffset pathlength dur begin";
 /// Attributes that hold one colour or `url(#id)`.
@@ -298,16 +320,19 @@ fn holds_brace(text: &str) -> bool {
 /// What a component gives its view beside its fields.
 #[derive(Default)]
 pub(crate) struct Component<'a> {
-    /// Each action and its declared inputs.
-    pub actions: Vec<(&'a str, Vec<&'a str>)>,
+    pub name: &'a str,
+    pub fields: Vec<&'a str>,
+    /// Each action and its declared inputs, and whether one must be given.
+    pub actions: Vec<(&'a str, Vec<(&'a str, bool)>)>,
     /// Values the markup reads as `{name()}`.
     pub computed: Vec<&'a str>,
-    /// The library that writes the hidden fields of a form.
-    pub forms: Option<&'a str>,
+    /// The library that draws live pages, the words it knows after `bind.` and
+    /// the events that it knows after `on:`.
+    pub live: Option<(&'a str, &'a str, &'a str)>,
 }
 
 impl Component<'_> {
-    fn action(&self, name: &str) -> Option<&[&str]> {
+    pub(crate) fn action(&self, name: &str) -> Option<&[(&'_ str, bool)]> {
         let found = self.actions.iter().find(|(action, _)| *action == name)?;
         Some(&found.1)
     }
@@ -318,10 +343,15 @@ impl Component<'_> {
 struct Form {
     /// Open blocks when it started.
     depth: usize,
-    /// How much of `bound` and `named` came before it.
+    /// How much of `bound` came before it.
     bound: usize,
-    named: usize,
+    /// Its [`Piece::Open`].
+    piece: usize,
 }
+
+/// A control that was bound: its input, whether it is one of several choices,
+/// and whether it is always drawn.
+struct Bound(Range, bool, bool);
 
 /// What the literal attributes of a `link`, `meta` or `script` say its address
 /// or content is. A later attribute only ever makes it stricter.
@@ -341,19 +371,25 @@ enum Sink {
 /// The attributes of a control that say how its value is sent.
 #[derive(Default)]
 struct Sent {
+    press: Option<Range>,
+    /// The words after `on:click.`.
+    presses: String,
+    heard: Vec<Heard>,
+    drag: Option<(Option<String>, Range)>,
     bind: Option<Range>,
+    words: String,
     name: Option<Range>,
     kind: Option<Range>,
-    /// `form`, `multiple` or `disabled`.
+    value: Option<Range>,
+    disabled: Option<Range>,
+    multiple: Option<Range>,
+    /// `form`, `checked` or `selected`, which `bind` writes.
     odd: Option<Range>,
 }
 
 struct Scan<'a> {
     source: &'a str,
     base: usize,
-    /// A typed view takes expressions and directives. Otherwise a slot is a
-    /// name with fields, and `on=` takes one of `handlers`.
-    typed: bool,
     /// `None` in a plain view.
     component: Option<&'a Component<'a>>,
     /// Parameters and every `let` and `for` name, which a script or style body
@@ -375,15 +411,19 @@ struct Scan<'a> {
     open: Form,
     /// The body of a `k:raw`, which is copied as written.
     raw: bool,
-    /// The inputs written `bind={…}` and the names written by hand.
-    bound: Vec<Range>,
-    named: Vec<Range>,
+    bound: Vec<Bound>,
+    /// The input of the open `<select bind={…}>`, and of a `<textarea>` whose
+    /// tag has just been read.
+    chosen: Option<Range>,
+    area: Option<Range>,
     sent: Sent,
     /// Whether the first `type` of the tag being read is one of [`DATA`].
     data: Option<bool>,
     /// Of the tag being read, and whether a slot already relied on it.
     sink: Sink,
     relied: bool,
+    /// The one thing that this component drags without a name for it.
+    dragged: bool,
     page: Document,
     /// Only blank text and comments may stand between here and the next
     /// `<head>`, `<body>` or `</k:page>` of the page.
@@ -391,7 +431,7 @@ struct Scan<'a> {
     blocks: Vec<Block>,
 }
 
-impl Scan<'_> {
+impl<'a> Scan<'a> {
     #[inline(never)]
     fn reject(&self, message: &'static str, from: usize, to: usize) -> Bad {
         Box::new(Rejection {
@@ -404,12 +444,6 @@ impl Scan<'_> {
     /// The offset of the `}` closing the brace at `at`.
     #[inline(never)]
     fn close(&self, at: usize) -> Result<usize, Bad> {
-        if !self.typed {
-            return match reference(self.source, at) {
-                Ok(end) => Ok(end - 1),
-                Err(end) => Err(self.reject("Expected } to close this reference", at, end)),
-            };
-        }
         // The limit also bounds the work an unclosed brace can cost.
         let mut limit = self.source.len().min(at + MAX_EXPRESSION + 2);
         while !self.source.is_char_boundary(limit) {
@@ -444,134 +478,566 @@ impl Scan<'_> {
         Ok(())
     }
 
-    /// Check the `{name.field}` at `at` against the declared names.
-    fn name(&self, at: usize, close: usize, site: &Site) -> Result<(), Bad> {
-        let end = close + 1;
-        let mut parts = self.source[at + 1..close].split('.');
-        let root = parts.next().unwrap_or_default();
-        let fields = parts.count();
-        if fields >= MAX_PATH {
-            return Err(self.reject("A reference path is too long", at, end));
+    /// Checks that the braces at `at` hold the name of an action.
+    fn handler(&self, at: usize, close: usize) -> Result<(), Bad> {
+        let name = &self.source[at + 1..close];
+        let root = name.split('.').next().unwrap_or_default();
+        if self.acts(name) {
+            Ok(())
+        } else if root != name || self.names.iter().any(|n| n == root) {
+            Err(self.reject("on= takes a declared method", at, close + 1))
+        } else {
+            Err(self.unknown("Unknown method", at, close + 1))
         }
-        let slot = self.names.iter().any(|n| n == root);
-        let handler = self.acts(root);
-        let message = match site {
-            Site::Handler if fields == 0 && handler => return Ok(()),
-            Site::Handler if fields > 0 || slot => "on= takes a declared method",
-            Site::Handler => return Err(self.unknown("Unknown method", at, end)),
-            _ if slot => return Ok(()),
-            _ if handler => "A method belongs in on=",
-            _ => return Err(self.unknown("Unknown name", at, end)),
-        };
-        Err(self.reject(message, at, end))
+    }
+
+    /// `{remove}` or `{remove(item.id)}`, whose brace is at `at`.
+    fn call(&self, at: usize, close: usize) -> Result<(), Bad> {
+        let code = &self.source[at + 1..close];
+        let name = word(code);
+        let rest = &code[name.len()..];
+        // `draw` changes nothing but the fields that inputs bind.
+        if !(self.acts(name) || name == "draw") {
+            let mut rejection = self.unknown("The component has no such action", at, close + 1);
+            let actions = self.component().into_iter().flat_map(|c| &c.actions);
+            let names: Vec<&str> = actions.map(|(name, _)| *name).collect();
+            if !names.is_empty() {
+                let names = names.join(", ");
+                rejection.message = format!("No such action. The component has {names}").into();
+            }
+            return Err(rejection);
+        }
+        if rest.is_empty() || rest.starts_with('(') && rest.ends_with(')') {
+            return Ok(());
+        }
+        Err(self.reject(
+            "Write an action, as in {add} or {remove(item.id)}",
+            at,
+            close + 1,
+        ))
+    }
+
+    /// The component of this markup.
+    fn component(&self) -> Option<&'a Component<'a>> {
+        self.component.filter(|_| crate::view_html::HOST)
     }
 
     /// Whether the component declares this action.
     fn acts(&self, name: &str) -> bool {
-        self.component.is_some_and(|c| c.action(name).is_some())
+        self.component().is_some_and(|c| c.action(name).is_some())
     }
 
-    /// A control with `bind={title}` sends one value under that input's name.
-    fn control(&mut self, tag: &str) -> Result<(), Bad> {
+    /// The library that draws live pages, in a typed view.
+    fn live(&self) -> Option<&str> {
+        let live = self.component().filter(|_| !self.raw)?.live?;
+        Some(live.1)
+    }
+
+    /// The events that this library knows.
+    fn triggers(&self) -> &'a str {
+        let live = self.component().and_then(|component| component.live);
+        live.map_or("", |live| live.2)
+    }
+
+    /// Whether this attribute is an event or a drag of a live component.
+    fn acting(&self, attribute: &str) -> bool {
+        self.live().is_some()
+            && (attribute.starts_with("on:") && !listed("on:click on:submit", attribute)
+                || attribute == "drag"
+                || attribute.starts_with("drag."))
+    }
+
+    /// An attribute beside `bind`: one text, or one slot.
+    fn given(&self, (from, to): Range) -> Result<Given, Bad> {
+        let text = &self.source[from..to];
+        if opens(self.source, from) && self.close(from)? + 1 == to {
+            return Ok(Given::Code((from + 1, to - 1)));
+        }
+        if holds_brace(text) || text.contains('&') {
+            return Err(self.reject("Write this value as one text or one {value}", from, to));
+        }
+        Ok(Given::Text(text.replace("\\{", "{")))
+    }
+
+    fn flagged(&self, flag: Option<Range>) -> Result<Option<Given>, Bad> {
+        flag.map(|at| match opens(self.source, at.0) {
+            true => self.given(at),
+            false => Ok(Given::Text(String::new())),
+        })
+        .transpose()
+    }
+
+    /// The end of a start tag, whose last attribute ends at `at`.
+    fn control(&mut self, tag: &str, at: usize) -> Result<(), Bad> {
         let sent = std::mem::take(&mut self.sent);
-        if self.submit.is_none() || !listed("input textarea select button", tag) {
+        if self.component().is_none() {
             return Ok(());
         }
         let source = self.source;
+        let disabled = self.flagged(sent.disabled)?;
+        if let Some(call) = sent.press {
+            self.flush(at);
+            self.push(Piece::Press(call, disabled.clone(), sent.presses), at, at)?;
+        }
+        if let Some((kind, code)) = sent.drag {
+            self.flush(at);
+            self.push(Piece::Drag(kind, code), at, at)?;
+        }
+        if !sent.heard.is_empty() {
+            self.flush(at);
+            self.push(Piece::On(sent.heard), at, at)?;
+        }
+        if tag == "option"
+            && let Some(input) = self.chosen
+        {
+            let Some(value) = sent.value else {
+                return Err(self.reject("Give each option of a bound select a value", at, at));
+            };
+            if let Some((from, to)) = sent.odd {
+                return Err(self.reject("bind on the select writes this", from, to));
+            }
+            let choice = Some(self.given(value)?);
+            return self.field(input, "option", choice, disabled, String::new(), at);
+        }
         let Some(bind) = sent.bind else {
-            self.named.extend(sent.name);
+            if !sent.words.is_empty() {
+                return Err(self.reject("This word follows a bind={name}", at, at));
+            }
+            // What the form sends is what its controls bind.
+            if self.submit.is_some()
+                && listed("input textarea select button", tag)
+                && let Some((from, to)) = sent.name
+                && self.component().is_some_and(|c| c.live.is_some())
+            {
+                return Err(self.reject("Write bind={name} here, not name", from, to));
+            }
             return Ok(());
         };
-        if let Some((from, to)) = sent.name
-            && source[from..to] != source[bind.0..bind.1]
-        {
-            return Err(self.reject("bind writes the name of its input", from, to));
-        }
-        if let Some((from, to)) = sent.kind
-            && !listed(
-                "date datetime-local email hidden month number password search tel text time url week",
-                &source[from..to].to_ascii_lowercase(),
-            )
-        {
-            return Err(self.reject("bind needs an input that sends its text", from, to));
+        if let Some((from, to)) = sent.name {
+            return Err(self.reject("bind writes the name", from, to));
         }
         if let Some((from, to)) = sent.odd {
-            return Err(self.reject("bind needs an input that sends one value here", from, to));
+            return Err(self.reject("bind writes this", from, to));
         }
-        self.bound.push(bind);
+        let several = sent.multiple.is_some();
+        if let Some((from, to)) = sent.multiple.filter(|m| opens(source, m.0)) {
+            return Err(self.reject("Write multiple without a value here", from, to));
+        }
+        let typed = sent.kind.map_or("text", |(a, b)| &source[a..b]);
+        let kind = match (tag, &*typed.to_ascii_lowercase()) {
+            ("textarea", _) => "area",
+            ("select", _) if several => "selects",
+            ("select", _) => "select",
+            (_, "checkbox") if sent.value.is_some() => "many",
+            (_, "checkbox") => "flag",
+            (_, "radio") if sent.value.is_some() => "one",
+            (_, "radio") => {
+                return Err(self.reject("Give each radio button a value", bind.0, bind.1));
+            }
+            (_, "file") if self.submit.is_none() => {
+                return Err(self.reject(
+                    "A file is sent by a form: put this in a <form on:submit={name}>",
+                    bind.0,
+                    bind.1,
+                ));
+            }
+            (_, "file") if several => "files",
+            (_, "file") => "file",
+            (_, "password") => "secret",
+            (_, kind)
+                if listed(
+                    "color date datetime-local email hidden month number range search tel text time url week",
+                    kind,
+                ) =>
+            {
+                "text"
+            }
+            _ => {
+                let (from, to) = sent.kind.unwrap_or(bind);
+                return Err(self.reject("bind needs an input that sends a value", from, to));
+            }
+        };
+        let choice = matches!(kind, "many" | "one");
+        if let Some((from, to)) = sent.value
+            && !choice
+        {
+            return Err(self.reject(
+                "bind writes the value. Give the component a field of this name to start with one",
+                from,
+                to,
+            ));
+        }
+        if matches!(kind, "secret" | "file" | "files")
+            && sent
+                .words
+                .split(' ')
+                .any(|w| w != "change" && w != "blur" && !w.is_empty())
+        {
+            return Err(self.reject("This input is sent with its form alone", bind.0, bind.1));
+        }
+        // Inside a block it can be left out or drawn again.
+        let always = self.blocks.len()
+            == if self.submit.is_some() {
+                self.open.depth
+            } else {
+                0
+            };
+        let first = if self.submit.is_some() {
+            self.open.bound
+        } else {
+            0
+        };
+        let name = &source[bind.0..bind.1];
+        if self.bound[first..]
+            .iter()
+            .any(|b| &source[b.0.0..b.0.1] == name && (b.1 != choice || !choice && b.2 && always))
+        {
+            return Err(self.reject("This input is already bound", bind.0 - 1, bind.1 + 1));
+        }
+        self.bound.push(Bound(bind, choice, always));
+        if (kind == "file" || kind == "files")
+            && let Some(Piece::Open(_, _, files, _)) = self.pieces.get_mut(self.open.piece)
+        {
+            *files = true;
+        }
+        match tag {
+            "select" => self.chosen = Some(bind),
+            "textarea" => self.area = Some(bind),
+            _ => {}
+        }
+        let choice = sent.value.map(|value| self.given(value)).transpose()?;
+        self.field(bind, kind, choice, disabled, sent.words, at)
+    }
+
+    fn field(
+        &mut self,
+        input: Range,
+        kind: &'static str,
+        choice: Option<Given>,
+        disabled: Option<Given>,
+        words: String,
+        at: usize,
+    ) -> Result<(), Bad> {
+        self.flush(at);
+        let field = Field {
+            input,
+            kind,
+            choice,
+            disabled,
+            words,
+        };
+        self.push(Piece::Field(Box::new(field)), at, at)
+    }
+
+    /// Whether the open form's action, or else the component, has this input.
+    fn declares(&self, from: usize, to: usize) -> Result<(), Bad> {
+        let input = &self.source[from..to];
+        let component = self.component().into_iter();
+        let (what, names): (_, Vec<&str>) = match self.submit {
+            Some((from, to)) => {
+                let action = word(&self.source[from..to]);
+                let inputs = component.filter_map(|c| c.action(action)).flatten();
+                (
+                    "The action has no such input",
+                    inputs.map(|(name, _)| *name).collect(),
+                )
+            }
+            None => {
+                let fields = component.flat_map(|c| &c.fields);
+                ("The component has no such field", fields.copied().collect())
+            }
+        };
+        if names.contains(&input) {
+            return Ok(());
+        }
+        let mut rejection = self.unknown(what, from - 1, to + 1);
+        if !names.is_empty() {
+            rejection.message = format!("{what}. It has {}", names.join(", ")).into();
+        }
+        Err(rejection)
+    }
+
+    /// The words of `bind.live.address`.
+    fn words(&mut self, attribute: &str, from: usize, to: usize) -> Result<(), Bad> {
+        let known = self.live().unwrap_or_default().to_owned();
+        for word in attribute.split('.').skip(1) {
+            let digits = word.bytes().take_while(u8::is_ascii_digit).count();
+            let wait = (1..=5).contains(&digits) && matches!(&word[digits..], "ms" | "s");
+            if !wait && !known.split(' ').any(|k| k == word && !k.is_empty()) {
+                let mut rejection = self.reject("Unknown word after bind", from, to);
+                rejection.message = format!(
+                    "Unknown word after bind. Use {} or a wait such as 500ms",
+                    known.replace(' ', ", ")
+                )
+                .into();
+                return Err(rejection);
+            }
+            self.sent.words.push(' ');
+            self.sent.words.push_str(word);
+        }
         Ok(())
     }
 
-    /// `bind={title}`, whose brace is at `at`: the name is written here unless
-    /// the tag already has it.
-    fn bind(&mut self, tag: &str, name: usize, at: usize, close: usize) -> Result<usize, Bad> {
+    /// `on:keydown.escape={close}` or `drag.card={card.id}`, whose brace is at
+    /// `at`. The library names the events and says what may follow each.
+    fn heard(&mut self, tag: &str, name: usize, at: usize, close: usize) -> Result<usize, Bad> {
         let source = self.source;
-        let (input, end) = (&source[at + 1..close], close + 1);
-        let Some((from, to)) = self.submit else {
-            return Err(self.reject("bind needs a <form on:submit={name}> around it", name, end));
+        let end = close + 1;
+        let written = source[name..at].trim_end_matches(|c: char| c == '=' || c.is_whitespace());
+        if self.select || !self.foreign.is_empty() {
+            return Err(self.reject("An event cannot be inside a select, svg or math", name, end));
+        }
+        let code = (at + 1, close);
+        let plain = |word: &str| {
+            word.starts_with(|c: char| c.is_ascii_lowercase())
+                && word.len() <= 32
+                && word.bytes().all(|b| b.is_ascii_alphanumeric())
         };
+        let mut words = written.split('.');
+        let first = words.next().unwrap_or_default();
+        if first.eq_ignore_ascii_case("drag") {
+            let kind = words.next().map(str::to_owned);
+            if words.next().is_some() || kind.as_deref().is_some_and(|kind| !plain(kind)) {
+                return Err(self.reject("Write drag.card={card.id}", name, end));
+            }
+            if self.sent.drag.is_some() {
+                return Err(self.reject("This element is dragged already", name, end));
+            }
+            if kind.is_none() && std::mem::replace(&mut self.dragged, true) {
+                return Err(self.reject(
+                    "This component drags two things. Name each, as in drag.card={card.id}",
+                    name,
+                    end,
+                ));
+            }
+            self.flush(name);
+            self.from = end;
+            self.sent.drag = Some((kind, code));
+            return Ok(end);
+        }
+        self.call(at, close)?;
+        let event = first.get(3..).unwrap_or_default().to_ascii_lowercase();
+        let mut heard = Heard {
+            event: event.clone(),
+            call: code,
+            fills: vec![],
+            kind: None,
+            done: None,
+        };
+        if event == "done" {
+            // `on:done.Row.more` or `on:done.parts.Row.more`, and `.page`.
+            let from = name + first.len() + 1;
+            let named = written.get(first.len() + 1..).unwrap_or_default();
+            let (named, page) = match named.strip_suffix(".page") {
+                Some(named) => (named, true),
+                None => (named, false),
+            };
+            let Some((component, action)) = named.rsplit_once('.').filter(|(component, action)| {
+                let last = component.rsplit('.').next().unwrap_or_default();
+                last.starts_with(|c: char| c.is_ascii_uppercase()) && plain(action)
+            }) else {
+                return Err(self.reject(
+                    "Name the component and its action, as in on:done.Row.remove={changed}",
+                    name,
+                    end,
+                ));
+            };
+            let to = from + component.len();
+            heard.done = Some(((from, to), (to + 1, to + 1 + action.len())));
+            if page {
+                heard.event = "done.page".into();
+            }
+        } else {
+            let known = self.triggers();
+            let of = |entry: &str| entry.split('(').next() == Some(event.as_str());
+            let Some(entry) = known.split(' ').find(|entry| of(entry)) else {
+                let names = known.split(' ').filter_map(|entry| entry.split('(').next());
+                let names: Vec<&str> = names.filter(|name| !name.is_empty()).collect();
+                let mut rejection = self.reject("", name, end);
+                rejection.message = format!(
+                    "Unknown event. Use {} or done.Component.action",
+                    names.join(", ")
+                )
+                .into();
+                return Err(rejection);
+            };
+            let (fills, takes) = entry[event.len() + 1..]
+                .split_once("):")
+                .unwrap_or_default();
+            let takes: Vec<&str> = takes.split(',').filter(|word| !word.is_empty()).collect();
+            let fills = fills.split(',').filter(|name| !name.is_empty());
+            heard.fills = fills.map(str::to_owned).collect();
+            let mut limited = false;
+            let mut every = false;
+            for word in words {
+                let digits = word.bytes().take_while(u8::is_ascii_digit).count();
+                let time = match &word[digits..] {
+                    "ms" => word[..digits].parse::<u32>().ok(),
+                    "s" => word[..digits]
+                        .parse::<u32>()
+                        .ok()
+                        .map(|n| n.saturating_mul(1000)),
+                    _ => None,
+                };
+                let time = time.filter(|_| (1..=5).contains(&digits));
+                let allowed = match time {
+                    Some(time) if takes.contains(&"every1000") => {
+                        every = true;
+                        time >= 1000
+                    }
+                    Some(_) => std::mem::take(&mut limited) || takes.contains(&"wait"),
+                    None if limited => false,
+                    None if takes.contains(&"kind") => {
+                        plain(word) && heard.kind.replace(word.to_owned()).is_none()
+                    }
+                    None => {
+                        limited = word == "limit";
+                        takes.contains(&word) && word != "wait" && word != "every1000"
+                    }
+                };
+                if !allowed {
+                    return Err(self.word(&event, &takes, name, at));
+                }
+                if heard.kind.is_none() {
+                    heard.event.push('.');
+                    heard.event.push_str(word);
+                }
+            }
+            if limited || takes.contains(&"every1000") && !every {
+                return Err(self.word(&event, &takes, name, at));
+            }
+        }
+        if event == "click" {
+            if tag != "button" {
+                return Err(self.reject("Only a button takes on:click", name, end));
+            }
+            if self.sent.press.is_some() {
+                return Err(self.reject("A button has one action", name, end));
+            }
+            self.sent.press = Some(code);
+            self.sent.presses = heard.event.split_once('.').map_or("", |e| e.1).to_owned();
+        } else if tag == "form" && matches!(event.as_str(), "input" | "change") {
+            // A form saves itself with the action that it submits.
+            let same = self
+                .submit
+                .is_some_and(|(from, to)| source[from..to] == source[code.0..code.1]);
+            if !same {
+                return Err(self.reject(
+                    "On a form, on:input and on:change run the action of its on:submit, so that it saves by itself. Put another action on an element around the form",
+                    name,
+                    end,
+                ));
+            }
+            if let Some(Piece::Open(.., saves)) = self.pieces.get_mut(self.open.piece) {
+                *saves = heard.event;
+            }
+        } else {
+            if self
+                .sent
+                .heard
+                .iter()
+                .any(|h| h.event == heard.event && h.done.is_none() && h.kind == heard.kind)
+            {
+                return Err(self.reject("This element has that event already", name, end));
+            }
+            self.sent.heard.push(heard);
+        }
+        self.flush(name);
+        self.from = end;
+        Ok(end)
+    }
+
+    /// What may follow `on:keydown.`.
+    fn word(&self, event: &str, takes: &[&str], from: usize, to: usize) -> Bad {
+        let mut words: Vec<&str> = takes
+            .iter()
+            .map(|word| match *word {
+                "wait" => "a wait such as 300ms",
+                "limit" => "limit.1s",
+                "every1000" => "a time of at least 1s, as in on:every.5s",
+                "kind" => "one name for what is dragged",
+                word => word,
+            })
+            .filter(|word| word.len() > 1)
+            .collect();
+        if takes.contains(&"k") {
+            words.push("a letter or digit");
+        }
+        let mut rejection = self.reject("", from, to);
+        rejection.message = match words.is_empty() {
+            true => format!("Nothing follows on:{event}"),
+            false => format!("After on:{event} write {}", words.join(", ")),
+        }
+        .into();
+        rejection
+    }
+
+    /// `bind={title}`, whose brace is at `at`. The library writes what it needs
+    /// at the end of the tag.
+    fn bind(
+        &mut self,
+        tag: &str,
+        attribute: &str,
+        name: usize,
+        at: usize,
+        close: usize,
+    ) -> Result<usize, Bad> {
+        let end = close + 1;
+        if self.live().is_none() {
+            return Err(self.reject(
+                "bind needs a component library that draws live pages",
+                name,
+                end,
+            ));
+        }
         if !listed("input textarea select", tag) {
             return Err(self.reject("Only input, textarea and select take bind=", name, end));
         }
         if self.select || !self.foreign.is_empty() {
             return Err(self.reject("bind cannot be inside a select, svg or math", name, end));
         }
-        // Inside a block the input could be absent or repeated.
-        if self.blocks.len() != self.open.depth {
-            return Err(self.reject("bind cannot be inside a k: block of its form", name, end));
-        }
-        let inputs = self.component.and_then(|c| c.action(&source[from..to]));
-        if !inputs.is_some_and(|inputs| inputs.contains(&input)) {
-            return Err(self.unknown("The action declares no such input", at, end));
-        }
-        let mut before = self.bound[self.open.bound..].iter();
-        if self.sent.bind.is_some() || before.any(|&(a, b)| &source[a..b] == input) {
+        self.declares(at + 1, close)?;
+        if self.sent.bind.is_some() {
             return Err(self.reject("This input is already bound", at, end));
         }
+        self.words(attribute, name, at)?;
         self.flush(name);
-        if self.sent.name.is_none() {
-            self.pieces.push(Piece::Static(format!("name=\"{input}\"")));
-            // A name after this one would be a second.
-            self.sent.name = Some((at + 1, close));
-        }
         self.from = end;
         self.sent.bind = Some((at + 1, close));
         Ok(end)
     }
 
-    /// The end of `<form on:submit={…}>`. A form that binds one input binds
-    /// them all, so none is forgotten or sent twice.
-    fn complete(&self, action: Range) -> Result<(), Bad> {
+    /// The end of `<form on:submit={…}>`.
+    fn complete(&mut self) {
         let source = self.source;
-        let text = |&(a, b): &Range| &source[a..b];
-        let bound = &self.bound[self.open.bound..];
-        if bound.is_empty() {
-            return Ok(());
+        let inputs = self.bound.drain(self.open.bound..);
+        let names = inputs.map(|b| source[b.0.0..b.0.1].to_owned()).collect();
+        if let Some(Piece::Open(_, bound, ..)) = self.pieces.get_mut(self.open.piece) {
+            *bound = names;
         }
-        let given = &self.named[self.open.named..];
-        // What these spell is only known to a browser or once it runs.
-        if let Some(&(from, to)) = given.iter().find(|n| text(n).contains(['&', '{'])) {
-            return Err(self.reject("Write this name in full beside bind", from, to));
+    }
+
+    /// `{error(title)}` at `at`, unless the component computes its own.
+    fn problem(&mut self, at: usize) -> Result<Option<usize>, Bad> {
+        if self.live().is_none() || self.names.iter().any(|n| n == "error") {
+            return Ok(None);
         }
-        if let Some(&(from, to)) = given
-            .iter()
-            .find(|n| bound.iter().any(|b| text(b) == text(n)))
-        {
-            return Err(self.reject("This input is already bound", from, to));
+        let close = self.close(at)?;
+        let code = &self.source[at + 1..close];
+        let Some(name) = code
+            .strip_prefix("error(")
+            .and_then(|c| c.strip_suffix(')'))
+        else {
+            return Ok(None);
+        };
+        let from = at + 1 + "error(".len();
+        self.declares(from, from + name.len())?;
+        if !self.foreign.is_empty() {
+            return Err(self.reject("A slot cannot appear inside svg or math", at, close + 1));
         }
-        let inputs = self.component.and_then(|c| c.action(text(&action)));
-        if inputs
-            .into_iter()
-            .flatten()
-            .any(|input| !bound.iter().any(|b| text(b) == *input))
-        {
-            return Err(self.reject(
-                "Bind every input of the action, or none",
-                action.0 - 1,
-                action.1 + 1,
-            ));
-        }
-        Ok(())
+        self.flush(at);
+        self.push(Piece::Problem((from, from + name.len())), at, close + 1)?;
+        Ok(Some(close + 1))
     }
 
     fn unknown(&self, message: &'static str, from: usize, to: usize) -> Bad {
@@ -583,9 +1049,7 @@ impl Scan<'_> {
     fn slot(&mut self, at: usize, context: Site) -> Result<usize, Bad> {
         let close = self.close(at)?;
         let end = close + 1;
-        if self.typed
-            && let Some(fix) = retired(&self.source[at + 1..close])
-        {
+        if let Some(fix) = retired(&self.source[at + 1..close]) {
             return Err(self.reject(fix, at, end));
         }
         if partial(&self.source[..at]) {
@@ -600,9 +1064,6 @@ impl Scan<'_> {
         };
         if !(self.foreign.is_empty() || attribute && self.vector()) {
             return Err(self.reject("A slot cannot appear inside svg or math", at, end));
-        }
-        if !self.typed {
-            self.name(at, close, &context)?;
         }
         self.flush(at);
         self.push(Piece::Slot((at + 1, close), context), at, end)?;
@@ -648,14 +1109,19 @@ impl Scan<'_> {
         }
     }
 
-    /// Inside `svg` alone, in a typed view.
+    /// Inside `svg` alone.
     fn vector(&self) -> bool {
-        self.typed && !self.foreign.is_empty() && self.foreign.iter().all(|name| name == "svg")
+        !self.foreign.is_empty() && self.foreign.iter().all(|name| name == "svg")
     }
 
     /// A slot in element text.
     fn unit(&mut self, at: usize) -> Result<usize, Bad> {
         self.head_text(at, at + 1)?;
+        if !self.select
+            && let Some(end) = self.problem(at)?
+        {
+            return Ok(end);
+        }
         // Markup built elsewhere could hold what a select refuses, so here a
         // slot is escaped and `Html` is a type error.
         let site = if self.select {
@@ -671,9 +1137,6 @@ impl Scan<'_> {
         let source = self.source;
         let closing = source[at + 1..].starts_with('/');
         let start = at + if closing { 4 } else { 3 };
-        if !self.typed {
-            return Err(self.reject("k: tags need a view that returns Html", at, start));
-        }
         if !source[at..start].ends_with("k:") {
             return Err(self.reject("Write k: tags in lower case", at, start));
         }
@@ -827,7 +1290,7 @@ impl Scan<'_> {
                 }
             }
             "page" => {
-                if self.component.is_some() {
+                if self.component().is_some() {
                     return Err(self.reject("A component is part of a page", at, end));
                 }
                 if self.count != 0 || !source[..at].trim().is_empty() {
@@ -893,7 +1356,6 @@ impl Scan<'_> {
         let mut body = Scan {
             source: &masked,
             base: self.base + from,
-            typed: true,
             component: self.component,
             names: vec![],
             pieces: vec![],
@@ -907,11 +1369,13 @@ impl Scan<'_> {
             open: Form::default(),
             raw: true,
             bound: vec![],
-            named: vec![],
+            chosen: None,
+            area: None,
             sent: Sent::default(),
             data: None,
             sink: Sink::Unknown,
             relied: false,
+            dragged: false,
             page: self.page,
             page_from: 0,
             blocks: vec![],
@@ -930,8 +1394,6 @@ impl Scan<'_> {
             return Err(self.reject("k:raw holds complete markup", at, to));
         }
         self.form = body.form;
-        let outer = |(a, b): Range| (from + a, from + b);
-        self.named.extend(body.named.into_iter().map(outer));
         // The empty text on each side takes the trimming of the outer text.
         for text in ["", &source[from..to], ""] {
             self.pieces.push(Piece::Static(text.to_owned()));
@@ -983,8 +1445,7 @@ impl Scan<'_> {
         let Some(n) = rest.find('>') else {
             return Err(self.reject("This markup is not closed", at, at + 2));
         };
-        let named = rest[2..].starts_with(|c: char| c.is_ascii_alphabetic());
-        if (self.typed || !named) && holds_brace(&rest[..n]) {
+        if holds_brace(&rest[..n]) {
             return Err(self.reject("A slot cannot appear here", at, at + n + 1));
         }
         Ok(at + n + 1)
@@ -1054,10 +1515,13 @@ impl Scan<'_> {
                 }
                 if closes(source, at, "select") {
                     self.select = false;
+                    self.chosen = None;
                 }
                 if closes(source, at, "form") {
-                    if let Some(action) = self.submit.take() {
-                        self.complete(action)?;
+                    if self.submit.take().is_some() && self.live().is_some() {
+                        self.complete();
+                        self.flush(next);
+                        self.push(Piece::Close, next, next)?;
                     }
                     self.form = false;
                 }
@@ -1079,11 +1543,9 @@ impl Scan<'_> {
         if name == "template" && outer.is_some() {
             return Err(self.reject("An on:submit form holds no template", at, next));
         }
-        if outer.is_none()
-            && let Some(action) = self.submit
-        {
+        if outer.is_none() && self.submit.is_some() {
             self.flush(next);
-            self.push(Piece::Submit(action), next, next)?;
+            self.push(Piece::Hidden, next, next)?;
         }
         if !self.foreign.is_empty() {
             // An svg icon's description: literal text with no markup or slot.
@@ -1128,6 +1590,13 @@ impl Scan<'_> {
             "textarea" | "title" => {
                 let end = self.rcdata(next, &name)?;
                 self.foreign_body(next, end)?;
+                if let Some(input) = self.area.take() {
+                    if !source[next..end].trim().is_empty() {
+                        return Err(self.reject("bind writes this text", next, end));
+                    }
+                    self.flush(next);
+                    self.push(Piece::Area(input), next, end)?;
+                }
                 Ok(end)
             }
             _ => Ok(next),
@@ -1278,7 +1747,7 @@ impl Scan<'_> {
         let source = self.source;
         let space = |at: usize| at + source[at..].bytes().take_while(|b| blank(*b)).count();
         let at = space(from);
-        let data = self.typed && !self.raw && self.data == Some(true);
+        let data = !self.raw && self.data == Some(true);
         if !data || !self.foreign.is_empty() || self.select || !opens(source, at) {
             return Ok(None);
         }
@@ -1354,7 +1823,7 @@ impl Scan<'_> {
             return Err(self.reject("A slot cannot name a tag", start, at));
         }
         let name = source[start + 1..at].to_ascii_lowercase();
-        if name == "base" && self.component.is_some() {
+        if name == "base" && self.component().is_some() {
             return Err(self.reject("A component holds no base element", start, at));
         }
         if name == "form" && self.submit.is_some() {
@@ -1367,6 +1836,7 @@ impl Scan<'_> {
             return Err(self.reject("k:page writes this", start, at));
         }
         self.sent = Sent::default();
+        let mut last = at;
         self.data = None;
         self.relied = false;
         self.sink = if name == "script" {
@@ -1382,7 +1852,7 @@ impl Scan<'_> {
                 return Err(self.reject("A tag is not closed", start, start + 1));
             }
             if bytes[at] == b'>' {
-                self.control(&name)?;
+                self.control(&name, last)?;
                 return Ok((at + 1, name));
             }
             let from = at;
@@ -1404,15 +1874,18 @@ impl Scan<'_> {
                 return Err(self.reject("Write this attribute before the slot", from, at));
             }
             // `on:submit` comes first, so it is known here.
-            if name == "form" && attribute == "method" && self.submit.is_some() {
-                return Err(self.reject("on:submit writes the method", from, at));
+            if name == "form"
+                && self.submit.is_some()
+                && listed("method action enctype", &attribute)
+            {
+                return Err(self.reject("on:submit writes this", from, at));
             }
             // A component's forms carry a token, which these send elsewhere or
             // put in the address.
-            if self.component.is_some() && listed("formaction formmethod", &attribute) {
+            if self.component().is_some() && listed("formaction formmethod", &attribute) {
                 return Err(self.reject("The form decides where it posts", from, at));
             }
-            if listed("form multiple disabled", &attribute) {
+            if listed("form checked selected", &attribute) {
                 self.sent.odd.get_or_insert((from, at));
             }
             let mut value = (from, at);
@@ -1421,10 +1894,24 @@ impl Scan<'_> {
             }
             // As text these would leave a control that does nothing.
             let named = !self.raw
-                && self.typed
-                && self.component.is_some()
-                && listed("on:click bind", &attribute);
+                && self.component().is_some()
+                && (listed("on:click bind", &attribute)
+                    || attribute.starts_with("bind.")
+                    || self.acting(&attribute));
             if bytes.get(at) != Some(&b'=') {
+                last = value.1;
+                match attribute.as_str() {
+                    "disabled" => self.sent.disabled = Some(value),
+                    "multiple" => self.sent.multiple = Some(value),
+                    _ => {}
+                }
+                // A word of the `bind` beside it.
+                if named && attribute.starts_with("bind.") && self.live().is_some() {
+                    self.words(&attribute, value.0, value.1)?;
+                    self.flush(value.0);
+                    self.from = value.1;
+                    continue;
+                }
                 if named {
                     return Err(self.reject("Write the name in braces", from, value.1));
                 }
@@ -1451,10 +1938,9 @@ impl Scan<'_> {
                     while at < bytes.len() && bytes[at] != quote {
                         if bytes[at] == b'\\' && bytes.get(at + 1) == Some(&b'{') {
                             at += 2;
-                        } else if self.typed && attribute == "style" && opens(source, at) {
+                        } else if attribute == "style" && opens(source, at) {
                             at = self.style(value.0, quote)?;
-                        } else if self.typed
-                            && opens(source, at)
+                        } else if opens(source, at)
                             && (listed(PAINTS, &attribute) || listed(REFERENCES, &attribute))
                         {
                             at = self.paint(&attribute, value.0, at, quote)?;
@@ -1492,6 +1978,7 @@ impl Scan<'_> {
                 }
                 None => {}
             }
+            last = at;
             // A browser would read a reference as the character it names.
             if self.page != Document::Absent
                 && (name == "meta" && listed("name property http-equiv", &attribute)
@@ -1508,17 +1995,10 @@ impl Scan<'_> {
                 self.sink = sink;
             }
             match attribute.as_str() {
-                "name" if self.sent.name.is_none() || self.sent.bind.is_some() => {
-                    // After `bind` this is a second name, whatever it says.
-                    if self.sent.bind.is_some() {
-                        return Err(self.reject(
-                            "Write name before bind, or leave it out",
-                            from,
-                            at,
-                        ));
-                    }
-                    self.sent.name = Some(value);
-                }
+                "name" => self.sent.name = self.sent.name.or(Some(value)),
+                "value" => self.sent.value = self.sent.value.or(Some(value)),
+                "disabled" => self.sent.disabled = self.sent.disabled.or(Some(value)),
+                "multiple" => self.sent.multiple = self.sent.multiple.or(Some(value)),
                 "type" => {
                     self.sent.kind = self.sent.kind.or(Some(value));
                     self.data
@@ -1571,11 +2051,6 @@ impl Scan<'_> {
         Ok(true)
     }
 
-    /// Whether a slot in this attribute is plain text to a browser.
-    fn names(&self, attribute: &str) -> bool {
-        allowed(attribute) || self.typed && attribute == "hreflang"
-    }
-
     /// `attribute={value}` of `tag`, which starts at `name` and whose brace is
     /// at `at`.
     fn bare(&mut self, tag: &str, attribute: &str, name: usize, at: usize) -> Result<usize, Bad> {
@@ -1584,34 +2059,43 @@ impl Scan<'_> {
         let tail = &self.source[end..];
         let ends =
             tail.starts_with("/>") || tail.bytes().next().is_some_and(|b| blank(b) || b == b'>');
-        let flag = self.typed && listed(BOOLEAN, attribute);
+        let flag = listed(BOOLEAN, attribute);
         // Only a component declares actions.
-        if self.typed && self.component.is_some() && attribute == "bind" {
-            return self.bind(tag, name, at, close);
+        if self.component().is_some() && (attribute == "bind" || attribute.starts_with("bind.")) {
+            return self.bind(tag, attribute, name, at, close);
+        }
+        if ends && self.acting(attribute) {
+            return self.heard(tag, name, at, close);
         }
         let submit = attribute == "on:submit";
         // `on:click` names the event of the only control a page has: a button.
-        let control = self.typed
-            && (submit || listed("on on:click", attribute))
-            && self.component.is_some_and(|c| !c.actions.is_empty());
-        let takes = if self.typed {
-            (flag || control || self.names(attribute))
-                && retired(&self.source[at + 1..close]).is_none()
-        } else {
-            attribute == "on"
-        };
+        let control = (submit || listed("on on:click", attribute))
+            && self
+                .component()
+                .is_some_and(|c| c.live.is_some() || !c.actions.is_empty());
+        let takes =
+            (flag || control || names(attribute)) && retired(&self.source[at + 1..close]).is_none();
         if !ends || !takes {
             return Err(self.reject("Quote an attribute value that holds a slot", at, end));
         }
-        if !self.typed {
-            return self.slot(at, Site::Handler);
-        }
-        if !(self.foreign.is_empty() || self.vector() && self.names(attribute)) {
+        if !(self.foreign.is_empty() || self.vector() && names(attribute)) {
             return Err(self.reject("A slot cannot appear inside svg or math", at, end));
         }
         if control {
-            self.name(at, close, &Site::Handler)?;
+            let live = self.live().is_some();
+            if live {
+                self.call(at, close)?;
+            } else {
+                self.handler(at, close)?;
+            }
             if submit {
+                if !live {
+                    return Err(self.reject(
+                        "on:submit needs a component library that draws live pages",
+                        name,
+                        end,
+                    ));
+                }
                 // The library reads the start of the tag, so this comes first.
                 let start = self.source[..name].trim_end();
                 if tag != "form" || !start.ends_with("<form") {
@@ -1629,22 +2113,27 @@ impl Scan<'_> {
                     ));
                 }
                 self.flush(start.len());
-                self.pieces
-                    .push(Piece::Static(" method=\"post\"".to_owned()));
-                self.from = end;
-                self.submit = Some((at + 1, close));
+                let call = (at + 1, close);
+                self.push(Piece::Open(call, vec![], false, String::new()), at, end)?;
+                self.submit = Some(call);
                 self.open = Form {
                     depth: self.blocks.len(),
                     bound: self.bound.len(),
-                    named: self.named.len(),
+                    piece: self.pieces.len() - 1,
                 };
                 return Ok(end);
             }
             if tag != "button" {
                 return Err(self.reject("Only a button takes on=", at, end));
             }
-            if self.submit.is_some() {
-                return Err(self.reject("The form already names its action", at, end));
+            if live {
+                if self.sent.press.is_some() {
+                    return Err(self.reject("A button has one action", at, end));
+                }
+                self.flush(name);
+                self.from = end;
+                self.sent.press = Some((at + 1, close));
+                return Ok(end);
             }
         }
         self.flush(name);
@@ -1780,10 +2269,10 @@ impl Scan<'_> {
         at: usize,
         quote: u8,
     ) -> Result<Site, Bad> {
-        if self.names(attribute) {
+        if names(attribute) {
             return Ok(Site::Attribute(attribute.to_owned()));
         }
-        if self.typed && listed(NUMBERS, attribute) {
+        if listed(NUMBERS, attribute) {
             return Ok(Site::Number);
         }
         if self.vector() && listed(SHAPES, attribute) {
@@ -1808,7 +2297,7 @@ impl Scan<'_> {
                 (tag, attribute),
                 ("link", "href") | ("meta", "content") | ("script", "src")
             );
-            if !head || !self.typed || !self.foreign.is_empty() {
+            if !head || !self.foreign.is_empty() {
                 return Err(refused());
             }
             match self.sink {
@@ -1912,23 +2401,21 @@ impl Scan<'_> {
     }
 }
 
-/// Split and check `source`, which starts at byte `base` of its file. The
-/// outer literal text is trimmed.
-fn scan(
+/// Split and check a view's `source`, which starts at byte `base` of its file.
+/// The outer literal text is trimmed.
+pub(crate) fn check(
     source: &str,
     base: usize,
-    typed: bool,
     params: &[&str],
     component: Option<&Component<'_>>,
 ) -> Result<Vec<Piece>, Rejection> {
     let mut scan = Scan {
         source,
         base,
-        typed,
         component,
         names: params
             .iter()
-            .chain(component.iter().filter(|_| typed).flat_map(|c| &c.computed))
+            .chain(component.iter().flat_map(|c| &c.computed))
             .map(|p| (*p).to_owned())
             .collect(),
         pieces: vec![],
@@ -1941,11 +2428,13 @@ fn scan(
         open: Form::default(),
         raw: false,
         bound: vec![],
-        named: vec![],
+        chosen: None,
+        area: None,
         sent: Sent::default(),
         data: None,
         sink: Sink::Unknown,
         relied: false,
+        dragged: false,
         page: Document::Absent,
         page_from: 0,
         blocks: vec![],
@@ -1954,18 +2443,7 @@ fn scan(
         return Err(*scan.reject("The view is too large", 0, 1));
     }
     scan.run().map_err(|rejection| *rejection)?;
-    Ok(scan.pieces)
-}
-
-/// Split and check a typed view's `source`, which starts at byte `base` of its
-/// file. The outer literal text is trimmed.
-pub(crate) fn typed(
-    source: &str,
-    base: usize,
-    params: &[&str],
-    component: Option<&Component<'_>>,
-) -> Result<Vec<Piece>, Rejection> {
-    let mut pieces = scan(source, base, true, params, component)?;
+    let mut pieces = scan.pieces;
     let space = |c: char| c.is_ascii_whitespace();
     if let Some(Piece::Static(text)) = pieces.first_mut() {
         *text = text.trim_start_matches(space).to_owned();
@@ -2030,36 +2508,6 @@ fn comment_len(body: &str) -> usize {
     body.len()
 }
 
-/// Check every reference in `source`, which starts at byte `base` of its
-/// file. `slots` and the component's actions are the declared names. Returns the
-/// references in source order.
-pub(crate) fn check(
-    source: &str,
-    base: usize,
-    slots: &[&str],
-    component: Option<&Component<'_>>,
-) -> Result<Vec<Reference>, Rejection> {
-    let mut found = vec![];
-    for piece in scan(source, base, false, slots, component)? {
-        let Piece::Slot((from, to), site) = piece else {
-            continue;
-        };
-        let mut parts = source[from..to].split('.');
-        found.push(Reference {
-            name: parts.next().unwrap_or_default().to_owned(),
-            path: parts.map(str::to_owned).collect(),
-            span: (base + from - 1, base + to + 1),
-            // A view kept as source has one kind of text.
-            site: if site == Site::Rcdata {
-                Site::Text
-            } else {
-                site
-            },
-        });
-    }
-    Ok(found)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2067,13 +2515,29 @@ mod tests {
     const SLOTS: &[&str] = &["count", "label", "book"];
     fn handlers() -> Component<'static> {
         Component {
-            actions: vec![("increment", vec![]), ("rename", vec!["title", "count"])],
+            actions: vec![
+                ("increment", vec![]),
+                ("rename", vec![("title", true), ("count", true)]),
+            ],
             ..Component::default()
         }
     }
 
-    fn ok(source: &str) -> Vec<Reference> {
-        check(source, 0, SLOTS, Some(&handlers())).unwrap()
+    /// The text of each slot, and the place it sits in. An action has none.
+    fn found(pieces: Vec<Piece>, source: &str) -> Vec<(String, Option<Site>)> {
+        let text = |(from, to): Range| source[from..to].to_owned();
+        pieces
+            .into_iter()
+            .filter_map(|piece| match piece {
+                Piece::Slot(range, site) => Some((text(range), Some(site))),
+                Piece::Control(range) => Some((text(range), None)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn ok(source: &str) -> Vec<(String, Option<Site>)> {
+        found(check(source, 0, SLOTS, Some(&handlers())).unwrap(), source)
     }
 
     fn code(source: &str) -> &'static str {
@@ -2083,40 +2547,30 @@ mod tests {
     #[test]
     fn slots_and_handlers_are_found_in_source_order() {
         let found = ok("<h2>{label}</h2><p>{count}</p><button on={increment}>+1</button>");
-        let names: Vec<&str> = found.iter().map(|r| r.name.as_str()).collect();
-        assert_eq!(names, ["label", "count", "increment"]);
-        assert_eq!(found[2].site, Site::Handler);
-        assert_eq!(found[0].site, Site::Text);
+        let found: Vec<_> = found.iter().map(|(name, site)| (&**name, site)).collect();
+        assert_eq!(
+            found,
+            [
+                ("label", &Some(Site::Text)),
+                ("count", &Some(Site::Text)),
+                ("increment", &None)
+            ]
+        );
     }
 
     #[test]
-    fn a_path_keeps_its_root_and_fields() {
-        let found = ok("<p>{book.title.text}</p>");
-        assert_eq!(found[0].name, "book");
-        assert_eq!(found[0].path, ["title", "text"]);
-    }
-
-    #[test]
-    fn spans_start_at_the_base_offset() {
-        let found = check("<p>{count}</p>", 100, SLOTS, Some(&handlers())).unwrap();
-        assert_eq!(found[0].span, (103, 110));
-    }
-
-    #[test]
-    fn unknown_names_are_name_errors() {
-        assert_eq!(code("<p>{cnt}</p>"), "KS_NAME");
+    fn an_unknown_action_is_a_name_error() {
         assert_eq!(code("<button on={incrment}>+</button>"), "KS_NAME");
     }
 
     #[test]
-    fn a_handler_outside_on_and_a_slot_inside_it_are_view_errors() {
-        assert_eq!(code("<p>{increment}</p>"), "KS_VIEW");
+    fn a_slot_inside_on_is_a_view_error() {
         assert_eq!(code("<button on={count}>+</button>"), "KS_VIEW");
         assert_eq!(code("<button on={increment.x}>+</button>"), "KS_VIEW");
     }
 
     #[test]
-    fn urls_scripts_events_and_unquoted_values_refuse_slots() {
+    fn urls_scripts_and_events_refuse_slots() {
         for source in [
             "<a href=\"x{label}\">x</a>",
             "<a href=\"javascript:{label}\">x</a>",
@@ -2131,8 +2585,6 @@ mod tests {
             "<img srcset=\"{label}\">",
             "<button formaction=\"{label}\">x</button>",
             "<p onclick=\"{label}\">x</p>",
-            "<p style=\"color: {label}\">x</p>",
-            "<input value={label}>",
         ] {
             assert_eq!(code(source), "KS_VIEW", "{source}");
         }
@@ -2142,7 +2594,7 @@ mod tests {
     #[test]
     fn a_url_slot_is_a_url_first_and_a_path_part_after_a_literal_root() {
         let sites =
-            |source: &str| -> Vec<Site> { ok(source).into_iter().map(|r| r.site).collect() };
+            |source: &str| -> Vec<Site> { ok(source).into_iter().filter_map(|r| r.1).collect() };
         let url = |a: &str, next: &str| Site::Url(a.into(), next.into());
         let path = |a: &str| Site::Path(a.into());
         assert_eq!(sites("<a href=\"{label}\">x</a>"), [url("href", "")]);
@@ -2212,23 +2664,18 @@ mod tests {
             "<style>.a { color: red } {nope}</style><script>if (x) { y }</script><!-- {gone} -->\\{count} {label}",
         );
         assert_eq!(found.len(), 1);
-        assert_eq!(found[0].name, "label");
+        assert_eq!(found[0].0, "label");
     }
 
     #[test]
     fn a_brace_without_a_name_is_literal_and_a_half_reference_is_refused() {
         assert!(ok("<p>{ } {1} {\"a\": 1}</p>").is_empty());
         assert_eq!(code("<p>{count</p>"), "KS_VIEW");
-        assert_eq!(code("<p>{count + 1}</p>"), "KS_VIEW");
     }
 
     #[test]
     fn non_ascii_text_keeps_spans_on_byte_boundaries() {
-        let found = check("<p>café {count}</p>", 0, SLOTS, Some(&handlers())).unwrap();
-        assert_eq!(
-            &"<p>café {count}</p>"[found[0].span.0..found[0].span.1],
-            "{count}"
-        );
+        assert_eq!(ok("<p>café {count}</p>")[0].0, "count");
     }
 
     #[test]
@@ -2291,14 +2738,6 @@ mod tests {
         assert_eq!(found.span, (5, 9));
         assert_eq!(ok("<svg></svg><title>{label}</title>").len(), 1);
     }
-
-    #[test]
-    fn a_long_path_is_refused_without_recursing() {
-        let long = format!("<p>{{book{}}}</p>", ".a".repeat(MAX_PATH + 1));
-        assert_eq!(code(&long), "KS_VIEW");
-        let fine = format!("<p>{{book{}}}</p>", ".a".repeat(MAX_PATH - 1));
-        assert_eq!(ok(&fine).len(), 1);
-    }
 }
 
 #[cfg(test)]
@@ -2321,16 +2760,24 @@ mod review {
         .map(|r| r.code)
     }
 
-    /// The same refusal from both checkers.
-    fn both_refuse(source: &str) {
-        assert_eq!(code(source), Some("KS_VIEW"), "{source}");
-        let typed = typed(source, 0, SLOTS, None).err().map(|r| r.code);
-        assert_eq!(typed, Some("KS_VIEW"), "typed {source}");
+    fn sites(source: &str) -> Vec<Site> {
+        let pieces = check(source, 0, SLOTS, None).unwrap();
+        let sites = pieces.into_iter().filter_map(|piece| match piece {
+            Piece::Slot(_, site) => Some(site),
+            _ => None,
+        });
+        sites.collect()
     }
 
-    /// A typed view also accepts what a browser reads safely.
+    /// The same refusal in a component and in a view.
+    fn refuse(source: &str) {
+        assert_eq!(code(source), Some("KS_VIEW"), "{source}");
+        let view = check(source, 0, SLOTS, None).err().map(|r| r.code);
+        assert_eq!(view, Some("KS_VIEW"), "view {source}");
+    }
+
     #[test]
-    fn a_typed_view_accepts_the_same_safe_markup() {
+    fn markup_that_a_browser_reads_safely_is_accepted() {
         for source in [
             "<textarea>a < {x} </b>{x} </ {x}</textarea><p>{x}</p>",
             "<title>{x} - {x}</title>",
@@ -2340,9 +2787,9 @@ mod review {
             "<noscript><img src=\"/pixel.gif\" alt=\"a > b\"> 1 < 2</noscript>{x}",
             "<svg><title>Close</title><style>a{fill:red}</style></svg><p>{x}</p>",
         ] {
-            assert!(typed(source, 0, SLOTS, None).is_ok(), "{source}");
+            assert!(check(source, 0, SLOTS, None).is_ok(), "{source}");
         }
-        both_refuse("<k:if x><select></k:if><title><p></title>");
+        refuse("<k:if x><select></k:if><title><p></title>");
     }
 
     #[test]
@@ -2354,7 +2801,7 @@ mod review {
                 let tail = &format!("</{name}")[..cut];
                 let rest = &format!("</{lower}")[cut..];
                 let source = format!("<{lower}>{tail}{{x}}{rest}><a href=\"{{x}}\">");
-                both_refuse(&source);
+                refuse(&source);
             }
         }
         for source in [
@@ -2362,15 +2809,13 @@ mod review {
             "<title></Title{x}>",
             "<textarea></textarea{x} >",
             "<textarea></textarea{x}/>",
-        ] {
-            both_refuse(source);
-        }
-        // Whitespace or `/` already ends the name, so the element is closed
-        // for the checker and the browser alike.
-        for source in [
             "<textarea></textarea {x}>",
             "<textarea></textarea\t{x}></textarea>",
             "<textarea></textarea/{x}>",
+        ] {
+            refuse(source);
+        }
+        for source in [
             "<textarea>a < {x} </b>{x} </ {x}</textarea><p>{x}</p>",
             "<title>{x} - {x}</title>",
         ] {
@@ -2383,9 +2828,9 @@ mod review {
         for name in ["xmp", "iframe", "noembed", "noframes", "noscript", "XMP"] {
             // The `</name>` in the attribute value closes the element.
             let source = format!("<{name}><p title=\"</{name}><a href={{x}}>\">");
-            both_refuse(&source);
+            refuse(&source);
             let source = format!("<{name}><p title=\"{{x}}\"></{name}>");
-            both_refuse(&source);
+            refuse(&source);
             let source = format!("<{name}><p>words</p></{name}><p>{{x}}</p>");
             assert_eq!(code(&source), None, "{source}");
         }
@@ -2402,7 +2847,7 @@ mod review {
             "<select><title></select><a href=\"{x}\">q</a></title>",
             "<select><style><a></style></select>",
         ] {
-            both_refuse(source);
+            refuse(source);
         }
         assert_eq!(
             code("<select><option>a</option></select><title>a < {x}</title>"),
@@ -2422,7 +2867,7 @@ mod review {
             "<math><textarea><a></textarea></math>",
             "<svg><script><g></script></svg>",
         ] {
-            both_refuse(source);
+            refuse(source);
         }
         assert_eq!(
             code("<svg><title>Close</title><style>a{fill:red}</style></svg><p>{x}</p>"),
@@ -2456,18 +2901,9 @@ mod review {
             "<a/href=\"{x}\">",
             "<A HREF=\"{x}\">",
         ] {
-            let found = check(
-                source,
-                0,
-                SLOTS,
-                Some(&Component {
-                    actions: vec![("go", vec![])],
-                    ..Component::default()
-                }),
-            )
-            .unwrap();
+            let found = sites(source);
             assert!(
-                matches!(&found[0].site, Site::Url(a, _) if a == "href"),
+                matches!(&found[0], Site::Url(a, _) if a == "href"),
                 "{source}"
             );
         }
@@ -2481,16 +2917,7 @@ mod review {
         assert_eq!(code("<SCRIPT>{y}</SCRIPT >{x}"), None);
         // `--!>` ends a comment, so the href after it is real.
         for source in ["<!-- c --!><a href=\"{x}\">", "<!--> <a href=\"{x}\">"] {
-            let found = check(
-                source,
-                0,
-                SLOTS,
-                Some(&Component {
-                    actions: vec![("go", vec![])],
-                    ..Component::default()
-                }),
-            )
-            .unwrap();
+            let found = sites(source);
             assert_eq!(found.len(), 1, "{source}");
         }
         assert_eq!(code("<!-- c --!><a href=\"x{x}\">"), Some("KS_VIEW"));
@@ -2504,9 +2931,9 @@ mod review {
     fn hostile_k_tags_stay_linear() {
         let start = std::time::Instant::now();
         let many = "<k:raw></k:raw>".repeat(60_000);
-        assert!(typed(&many, 0, SLOTS, None).is_err());
+        assert!(check(&many, 0, SLOTS, None).is_err());
         let quoted = format!("<k:if x>{}</k:if>", "\"\"".repeat(400_000));
-        assert!(typed(&quoted, 0, SLOTS, None).is_ok());
+        assert!(check(&quoted, 0, SLOTS, None).is_ok());
         assert!(start.elapsed() < std::time::Duration::from_secs(5));
     }
 

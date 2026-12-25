@@ -257,11 +257,25 @@ fn it_is_for_development_and_out_of_reach_of_an_edit() {
         .unwrap();
     let data: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(data["diagnostics"][0]["code"], "KS_LOCAL_SERVICE", "{data}");
+    place.refused(&["run", "main.kscript", "--env", "production"]);
+    // Before anything is prepared, and also for a program that another one starts.
+    for name in ["prod", "production"] {
+        fs::write(place.at("app/.env"), format!("KSCRIPT_ENV={name}\n")).unwrap();
+        place.refused(&RUN);
+        place.refused(&["schedule"]);
+        // A word of the scheduled program is no environment.
+        place.refused(&["schedule", "--service", "local", "--", "--env", "x"]);
+    }
+    fs::remove_file(place.at("app/.env")).unwrap();
     place.refused(&["build", "main.kscript", "--out", "x"]);
     for folder in ["app", "."] {
         let folder = place.at(folder);
         place.refused(&["run", "main.kscript", "--edit", folder.to_str().unwrap()]);
     }
+    assert!(!place.at("app/.kscript").exists());
+    // Behind `--` it is a word of the script, which takes none.
+    let output = place.run("app", &["run", "main.kscript", "--"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
     assert!(!place.at("app/.kscript").exists());
     let deep = place.at("app/deep");
     let output = place.run(
@@ -298,8 +312,10 @@ fn a_project_with_accounts_gets_a_private_store_and_outbox_for_them() {
     assert_eq!(settings["identity"], json!(made.join("identity.sqlite")));
     assert_eq!(settings["recoveryOutbox"], json!(made.join("outbox")));
     // It mails nobody, and its links open on this computer.
-    assert_eq!(settings["mail"]["site"], "http://localhost");
-    assert!(settings["mail"].get("sendgrid").is_none());
+    assert_eq!(settings["accountMail"]["site"], "http://localhost");
+    assert!(settings["accountMail"].get("mailer").is_none());
+    // Without servers of its own the provider only shows the other letters.
+    assert!(settings.get("mail").is_none());
     assert_eq!(settings["passkeys"], json!({ "recoveryHours": 0 }));
     assert_eq!(mode(&made.join("outbox")), 0o700);
     fs::set_permissions(made.join("outbox"), fs::Permissions::from_mode(0o755)).unwrap();
@@ -344,4 +360,60 @@ fn production_gets_none_wherever_its_name_stands() {
     assert!(lock.status.success(), "{lock:?}");
     let output = place.run("app", &["run", "main.kscript", "--env", "local"]);
     assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn an_environment_that_extends_production_is_production() {
+    crate::support::needs_released_catalogue!();
+    let place = Place::new("extends");
+    place.put(
+        "app/environments.kscript",
+        r#"import "kscript/run" as environment
+environment here(default) { run(as: script) }
+environment production { run(as: script) }
+environment live(extends: production) { run(as: script) }
+environment later(extends: live) { run(as: script) }"#,
+    );
+    for words in [
+        &["lib", "add", "kscript/run"][..],
+        &["deploy", "--lock"],
+        &["lock", "main.kscript"],
+    ] {
+        // The one of the test has the real packages.
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kscript"));
+        let output = command.current_dir(place.at("app")).args(words).output();
+        assert!(output.as_ref().unwrap().status.success(), "{output:?}");
+    }
+    // `schedule` hands the file to another program, and reads no launch setup.
+    for words in [&RUN[..], &["schedule"], &["schedule", "main.kscript"]] {
+        for name in ["live", "later"] {
+            place.refused(&[words, &["--env", name]].concat());
+            place.put("app/.env", &format!("KSCRIPT_ENV={name}\n"));
+            place.refused(words);
+            fs::remove_file(place.at("app/.env")).unwrap();
+            assert!(!place.at("app/.kscript").exists(), "{words:?} {name}");
+        }
+    }
+    place.put("app/.env", "KSCRIPT_ENV=here\n");
+    place.ok();
+    fs::remove_file(place.at("app/.env")).unwrap();
+    fs::remove_dir_all(place.at("app/.kscript")).unwrap();
+    let all = [&["schedule"][..], &["shell"], &["worker"], &RUN];
+    // The shell of a production host cannot be talked into another one.
+    for words in all {
+        let output = Command::new(place.at("bin/kscript"))
+            .current_dir(place.at("app"))
+            .env("KSCRIPT_ENV", "live")
+            .args([words, &["--service", "local", "--env", "here"]].concat())
+            .output()
+            .unwrap();
+        let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(data["diagnostics"][0]["code"], "KS_LOCAL_SERVICE", "{data}");
+    }
+    // Its file is here, so it runs without being named.
+    place.put("app/.env.live", "");
+    for words in all {
+        place.refused(words);
+    }
+    assert!(!place.at("app/.kscript").exists());
 }

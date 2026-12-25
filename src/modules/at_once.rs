@@ -200,6 +200,7 @@ pub(super) fn link(graph: &mut [Module]) {
             clash: None,
             views: None,
             jobs: Some(&jobs),
+            mask: None,
         };
         for stmt in &mut module.stmts {
             walk.stmt(stmt);
