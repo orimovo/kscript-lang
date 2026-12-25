@@ -77,7 +77,7 @@ A change to the language can break every library while all tests here pass. The 
 
 ### What the merge queue tests
 
-Mergify tests one PR at a time on the PR's own branch. When main has moved, it merges main into the branch and waits for the new `ci-ok`. A PR whose branch already holds the tip of main merges at once on the run that it has. Main therefore becomes exactly the tree that was tested, also when several PRs wait. A manual run of `ci.yml` cannot stand in for a PR's failed run: Mergify reads a required check [per workflow and event](https://docs.mergify.com/configuration/conditions/checks).
+A PR lands once it has the label `ready-to-land`, or after `@mergifyio queue`. Whoever read it sets the label. Mergify tests one PR at a time on the PR's own branch. When main has moved, it merges main into the branch and waits for the new `ci-ok`. A PR whose branch already holds the tip of main merges at once on the run that it has. Main therefore becomes exactly the tree that was tested, also when several PRs wait. A manual run of `ci.yml` cannot stand in for a PR's failed run: Mergify reads a required check [per workflow and event](https://docs.mergify.com/configuration/conditions/checks).
 
 | PR branch | Can the queue merge it as it is | Its CI run |
 | --- | --- | --- |
