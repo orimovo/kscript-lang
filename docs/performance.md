@@ -64,6 +64,17 @@ Both KScript modes led on throughput and p95 in the two EPYC runs. Go had lower 
 | One worker, eight clients, AMD | −6% to +14% | −12% to +9% |
 | One worker, eight clients, Intel and ARM | −10% to −4% | −13% to −8% |
 
+**One load is slower.** A request is sent in two pieces 6 ms apart, beside eight busy `/health` clients. Its slowest 5% takes longer than on [9d2ec0e](https://github.com/orimovo/kscript-lang/commit/9d2ec0e45252852f3abe9424772dc236e9feaef6), the main before this change:
+
+| Workers, built app | Before | Now |
+| --- | ---: | ---: |
+| One | 0.2–0.9 ms | 1.0–1.5 ms |
+| Four | 0.3–0.9 ms | 0.7–1.2 ms |
+
+These are the lowest and highest p95 of the trials in GitHub runs 51758966210 and 51764905886, on Linux x64 and ARM64. The time runs from the second piece to the end of the reply. `kscript run` was not measured with this load.
+
+The measuring step is on the branch `perf/health-vs-go` ([d56225f](https://github.com/orimovo/kscript-lang/commit/d56225f78d17f5886c7f0cddacadd2a572fe6b9c), [7efbe19](https://github.com/orimovo/kscript-lang/commit/7efbe19aec821303cd5baa0b5dca63f85df306bc)), which is never merged. To repeat it, name the commits to compare in `REFS` in `.github/workflows/vs-go.yml` there and push that branch. Its step "Attacks on a running server" runs the case `gsplit` of `attacks/attack.py`: 300 such requests. Read the lines `split head 6 ms, 8 on /health`.
+
 The [stream host](../src/system.rs) can coalesce single-frame writes on Linux and flush on write shutdown. The optional socket dependency is used in the developer VM and Linux host templates. The source-emitted Rust path remains independent. The HTTP library parses a content length once and defers constructing error results. Five pure templates remained byte-identical. The GNU web executable grew by 20,600 bytes to 1,230,512 bytes. Its median sampled RSS was 3,534 and 3,530 KiB on EPYC, against 14,408 and 14,144 KiB for Go.
 
 The measured development snapshot used CLI `28f4925f`, catalogue `09e77a2d`, HTTP source `202c0894` and web executable `a901ddfc`. The same web executable and lock ran on both systems. Later editor and live component checks changed the development kit. The [offline verifier](https://github.com/orimovo/kscript-lang/blob/624c124/evidence/2026-12-16/verify.py) checks complete hashes, inputs and calculated results.
