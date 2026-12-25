@@ -15,6 +15,8 @@ use std::{
 
 /// `schedule.run` of kscript/schedule returns this when its round is over.
 const AGAIN: i32 = 75;
+/// The same after a task of `once` failed.
+const FAILED: i32 = 76;
 /// Set for a round: its steps are bounded without `--steps`, and it ends with
 /// `RAN_OUT` when it has none left.
 pub(crate) const RAN_OUT: u8 = 77;
@@ -93,6 +95,7 @@ pub(crate) fn run(words: &[String], json: bool) -> Result<ExitCode> {
     let (by_hand, once) = (given("run"), given("once"));
     let mut first = true;
     let mut ran_out = 0;
+    let mut failures = false;
     loop {
         let round = Command::new(&program)
             .arg(&file)
@@ -106,13 +109,15 @@ pub(crate) fn run(words: &[String], json: bool) -> Result<ExitCode> {
         };
         match status.code() {
             Some(AGAIN) => ran_out = 0,
-            // Its task failed, though the rounds after it did the others.
-            Some(0) if once && ran_out > 0 => return Ok(ExitCode::from(1)),
+            Some(FAILED) if once => (ran_out, failures) = (0, true),
+            // A task failed, though the rounds after it did the others.
+            Some(0) if once && failures => return Ok(ExitCode::from(1)),
             Some(0) => return Ok(ExitCode::SUCCESS),
             // The task that ran out is still held, so the next round does the
             // others first. A pause could outlast the hold.
             Some(code) if code == i32::from(RAN_OUT) => {
                 ran_out += 1;
+                failures = true;
                 if by_hand || once && ran_out > RERUNS {
                     return Ok(ExitCode::from(3));
                 }

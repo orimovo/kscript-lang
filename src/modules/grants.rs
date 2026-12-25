@@ -161,7 +161,8 @@ impl Grants {
             "hostSetting" | "hostSettings" | "hostSettingKept" | "hostSettingOverride" => {
                 self.has("settings")
             }
-            "hostByteLength" | "hostInRequest" | "hostTerminal" | "hostPrintError" => self.any(),
+            "hostByteLength" | "hostInRequest" | "hostTerminal" | "hostPrintError"
+            | "hostRunning" => self.any(),
             // A line for whoever runs the program, with nothing hidden in it.
             "hostLog" | "hostLogs" | "hostLogged" => true,
             _ => !Self::rights(primitive).is_empty() && self.short(primitive).is_empty(),

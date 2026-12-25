@@ -232,3 +232,42 @@ fn a_built_schedule_has_a_step_budget() {
         assert!(said.contains("KS_STEP_LIMIT"), "{backend:?} {output:?}");
     }
 }
+
+#[test]
+fn a_task_of_once_that_failed_stays_failed_over_the_next_rounds() {
+    let project = Scheduled::new("failed", Some(&counting("return round == 1 ? 76 : 0")));
+    let output = project.start(&["once"]).wait_with_output().unwrap();
+    assert_eq!(
+        (output.status.code(), project.rounds()),
+        (Some(1), 2),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn a_built_schedule_begins_its_next_round_itself() {
+    let source = counting("return round < 3 ? 75 : (round == 3 ? 76 : 0)");
+    let project = Scheduled::new("next", Some(&source));
+    let root = project.path("");
+    let root = root.to_str().unwrap();
+    for backend in [None, Some("--native")] {
+        let name = backend.unwrap_or("default");
+        let app = project.path(&format!("app{name}{}", std::env::consts::EXE_SUFFIX));
+        let built = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&project.0.0)
+            .args(["build", "schedule.kscript", "--out"])
+            .arg(&app)
+            .args(backend)
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "{built:?}");
+        fs::write(project.path("rounds"), "").unwrap();
+        let output = Command::new(&app)
+            .current_dir(&project.0.0)
+            .args(["--read", root, "--edit", root])
+            .output()
+            .unwrap();
+        let seen = (output.status.code(), project.rounds());
+        assert_eq!(seen, (Some(1), 4), "{backend:?} {output:?}");
+    }
+}

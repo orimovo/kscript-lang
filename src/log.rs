@@ -123,6 +123,15 @@ pub struct Request<'a> {
     pub said: &'a str,
 }
 
+/// What a scheduler's run was doing when it had no steps left.
+pub fn ran_out(task: &str) {
+    if written(3) {
+        let task = Str(task.into());
+        let fields = std::iter::once((Cow::Borrowed("task"), &task));
+        write(3, "schedule", "task ran out of steps", fields);
+    }
+}
+
 /// The one line that a request gets.
 pub fn request(request: &Request) {
     let level = if request.failed { 3 } else { 1 };

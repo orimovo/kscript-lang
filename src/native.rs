@@ -536,7 +536,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
     // A service writes a line for a request that fails.
     #[cfg(feature = "host")]
     let logs = crate::receives(program)
-        || ["hostLog", "hostLogs"]
+        || ["hostLog", "hostLogs", "hostRunning"]
             .iter()
             .any(|name| calls(program, name));
     #[cfg(feature = "host")]
@@ -790,6 +790,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             #[derive(Default)]
             pub struct Request<'a>{pub failed:bool,pub error:&'a str,pub places:&'a [String],pub ms:Option<u64>}
             pub fn ready(){}
+            pub fn ran_out(_:&str){}
             pub fn request(_:&Request){}
             pub fn places(_:&[crate::runtime::Place],_:&str)->Vec<String>{Vec::new()}"#
         };

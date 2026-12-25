@@ -187,6 +187,8 @@ impl Drop for Start {
 
 #[derive(Default)]
 struct Host {
+    /// What `hostRunning` last said.
+    running: String,
     connect: Option<std::net::SocketAddr>,
     exec: crate::process::Programs,
     provider: Option<PathBuf>,
@@ -325,6 +327,11 @@ pub(crate) fn told(
     said: Option<String>,
     places: &[crate::runtime::Place],
 ) -> Option<String> {
+    // Taken, so that a later failure on this thread names no earlier task.
+    let task = HOST.with_borrow_mut(|host| std::mem::take(&mut host.running));
+    if code == "KS_STEP_LIMIT" && !task.is_empty() {
+        crate::log::ran_out(&task);
+    }
     if crate::runtime::logged() {
         crate::runtime::fatal(code, places);
         return None;
@@ -1217,7 +1224,9 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostSettingKept" | "hostSettingFailed" => 1,
         "hostSetting" | "hostSettingKeep" | "hostSettingOverride" => 2,
         "hostService" | "hostServiceRead" | "hostRedisRead" | "hostRead" | "hostReceive"
-        | "hostReceiveBytes" | "hostByteLength" | "hostFileInfo" | "hostSocket" => 1,
+        | "hostReceiveBytes" | "hostByteLength" | "hostFileInfo" | "hostSocket" | "hostRunning" => {
+            1
+        }
         "hostProcess" | "hostSendFile" | "hostReadBytes" | "hostBodyBytes" | "hostServiceSave"
         | "hostServiceReplace" => 3,
         "hostSendRange" | "hostSendPublic" => 6,
@@ -1519,6 +1528,11 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         }
         // Whether the few seconds of a request are all there is.
         ("hostInRequest", []) => Ok(Val::Bool(host.deadline.is_some())),
+        // The task of a scheduler that runs now, or nothing: see `told`.
+        ("hostRunning", [Val::Str(task)]) => {
+            host.running = task.to_string();
+            Ok(Val::Null)
+        }
         ("hostByteLength", [Val::Str(text)]) => Ok(Val::Int(text.len() as i64)),
         ("hostFileInfo", [Val::Str(file)]) => {
             // `?` asks for a path that no route answers. Without a folder of

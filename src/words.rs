@@ -47,7 +47,7 @@ pub fn turns<T, E>(rules: &[Rule], run: impl Fn() -> Result<T, E>) -> Result<T, 
     loop {
         let result = run()?;
         let code = crate::runtime::exit_code();
-        if !matches!(code, AGAIN | FAILED) || !jobs {
+        if !matches!(code, AGAIN | FAILED) || !(jobs || rounds) {
             if failed && code == 0 {
                 let _ = crate::runtime::exit(Some(Val::Int(1)));
             }

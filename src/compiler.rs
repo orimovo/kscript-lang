@@ -5292,6 +5292,8 @@ impl Compiler<'_, '_> {
                     && n.starts_with("host")
                     && (self.cx.modules[self.module].grants.any()
                         || n.starts_with("hostLog")
+                        // A label for the log, which needs no right.
+                        || n == "hostRunning"
                         || self.cx.modules[self.module].host_adapter()) =>
             {
                 // The root application's HTTP policy, fixed at compile time
@@ -5347,6 +5349,7 @@ impl Compiler<'_, '_> {
                     "hostReceiveBytes" => (1, "string?"),
                     "hostByteLength" => (1, "int"),
                     "hostInRequest" => (0, "bool"),
+                    "hostRunning" => (1, "null"),
                     "hostClock" => (0, "int"),
                     "hostEntropy" => (1, "bytes"),
                     "hostRandom" => (2, "int"),

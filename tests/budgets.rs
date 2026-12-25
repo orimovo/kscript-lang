@@ -369,3 +369,62 @@ fn the_steps_of_a_check_inside_a_check_count_for_the_run() {
     let output = project.run(&["--steps", "200000"]);
     assert!(reports(&output, "KS_STEP_LIMIT"), "{output:?}");
 }
+
+// A scheduler's library says which task runs, so the log can name it.
+#[test]
+fn a_run_out_of_steps_names_the_task_that_ran() {
+    let project = Project::new(
+        "named",
+        "import \"acme/tasks\" as tasks\ntasks.running(\"nightly\")\nvar n = 0\nwhile true { n = (n + 1) % 1000 }\n",
+    );
+    fs::create_dir(project.0.join("tasks")).unwrap();
+    let write = |file: &str, contents: &str| fs::write(project.0.join(file), contents).unwrap();
+    write(
+        "kscript.json",
+        r#"{"schemaVersion":1,"dependencies":{"acme/tasks":{"path":"tasks"}}}"#,
+    );
+    write(
+        "tasks/kscript.json",
+        r#"{"schemaVersion":1,"name":"acme/tasks","kind":"library","version":"1.0.0",
+        "exports":{".":"index.kscript"},"capabilities":[],"dependencies":{}}"#,
+    );
+    write(
+        "tasks/index.kscript",
+        "export fn running(task: string) { hostRunning(task) }",
+    );
+    let named = |output: &Output| {
+        String::from_utf8_lossy(&output.stderr)
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .any(|line| line["task"] == "nightly")
+    };
+    let cli = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&project.0)
+            .env_remove("KSCRIPT_ENV")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert!(cli(&["lock", "main.kscript"]).status.success());
+    let output = cli(&["run", "main.kscript", "--steps", "10000"]);
+    assert!(named(&output), "{output:?}");
+    for backend in ["--native", "--fast"] {
+        let app = project
+            .0
+            .join(format!("app{backend}{}", std::env::consts::EXE_SUFFIX));
+        let built = cli(&[
+            "build",
+            "main.kscript",
+            "--out",
+            app.to_str().unwrap(),
+            backend,
+        ]);
+        assert!(built.status.success(), "{backend} {built:?}");
+        let output = Command::new(&app)
+            .args(["--steps", "10000"])
+            .output()
+            .unwrap();
+        assert!(named(&output), "{backend} {output:?}");
+    }
+}
