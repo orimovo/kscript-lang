@@ -44,6 +44,8 @@ New projects and deployment files, also `feat/starters`: `src/make/app.rs`, `src
 | `server.Services`: a tag, sum, folder or store with other characters | Refused before a Dockerfile is written. No address can be a store |
 | `docker(build:)` with `$` in the recipe | Compose fills in nothing |
 
+New projects reviewed on 25 December, with programs of its own: [what changed](progress/2026-12-24-starters.md#second-review-of-new-projects-25-december). Next owner: Starters.
+
 Reproduce with the two commands in [the progress note](progress/2026-12-24-starters.md#checks). Executed on macOS with SQLite and PostgreSQL 17. Windows and Linux run in CI only.
 ### OLD-1 · Code for earlier native versions · Reviewed
 
