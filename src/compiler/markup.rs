@@ -149,24 +149,16 @@ impl Compiler<'_, '_> {
         Ok("string".into())
     }
 
-    /// A form sends text. Canonical decimal text for an `int` input, or a type
-    /// over one, becomes the number. Anything else stays as sent, so the typed
-    /// boundary after this names the input that failed.
+    /// A form sends text, so each input of the record `ty` is read by its own
+    /// type. What cannot be read stays as sent, so the typed boundary after
+    /// this names the input that failed.
     #[cfg(feature = "host")]
     fn posted(&mut self, ty: &str, value: &Expr) -> Result<String> {
         let ty = self.cx.checked_type(self.module, ty, self.at)?;
-        let plain = ty.trim_end_matches('?');
-        let plain = plain.strip_prefix("hidden ").unwrap_or(plain);
-        let base = rule_id(plain).map_or(plain, |id| self.cx.program.rules[id].base);
         self.expr(value)?;
-        if base == "int" {
-            let key = self.key("int");
-            self.emit(Op::Parse(key));
-            let read = self.emit(Op::KeepValue(0));
-            self.expr(value)?;
-            self.patch(read);
-        }
-        Ok("any".into())
+        let key = self.key(&format!("&{ty}"));
+        self.emit(Op::Parse(key));
+        Ok("map".into())
     }
 }
 

@@ -2,6 +2,8 @@
 // `fn dispatch(self: Spec, payload: Self)` for every field of the model,
 // `fn where(self: Query, match: Self.Partial)` for some of them, `column:
 // Self.Field` for one name and `list<Self.Path>` for relations of relations.
+// `Self.New` is `Self` without the fields the library fills in, and
+// `Self.Filter` a condition such as `.pages > 300`.
 // The compiler binds each to the block-declared model that started the chain.
 use super::*;
 
@@ -10,6 +12,10 @@ pub(super) type Model = (usize, usize);
 
 /// Some of the model's fields. Only a parameter takes it.
 pub(super) const PARTIAL: &str = "Self.Partial";
+
+/// Every field but those the library fills in, such as a numbered ID. Only a
+/// parameter takes it.
+pub(super) const NEW: &str = "Self.New";
 
 /// One relation after another, `.books.notes`. Only a parameter takes it.
 pub(super) const PATH: &str = "Self.Path";
@@ -20,12 +26,20 @@ const MAX_PATH: usize = 8;
 
 /// A form that stands for what a caller writes, so no result is one.
 pub(super) fn written_form(ty: &str) -> bool {
-    matches!(ty.trim_end_matches('?'), PARTIAL | PATH | PATHS)
+    matches!(
+        ty.trim_end_matches('?'),
+        PARTIAL | NEW | PATH | PATHS | filters::FILTER
+    )
 }
 
 /// A parameter that collects the named arguments that are model fields.
 pub(super) fn collects(ty: &str) -> bool {
-    matches!(ty, "Self" | PARTIAL)
+    whole(ty) || ty == PARTIAL
+}
+
+/// A parameter that takes every field, less those the library fills in.
+pub(super) fn whole(ty: &str) -> bool {
+    matches!(ty, "Self" | NEW)
 }
 
 /// `Paged<Self>` with `item` for each `Self`, the result of a verb that puts
@@ -47,7 +61,15 @@ pub(super) fn holding(ty: &str, item: &str) -> Option<String> {
 pub(crate) fn self_form(ty: &str) -> bool {
     matches!(
         ty.trim_end_matches('?'),
-        "Self" | PARTIAL | "Self[]" | "Self.Field" | "Self.Field[]" | PATH | PATHS
+        "Self"
+            | PARTIAL
+            | NEW
+            | "Self[]"
+            | "Self.Field"
+            | "Self.Field[]"
+            | PATH
+            | PATHS
+            | filters::FILTER
     ) || header_form(ty)
 }
 
@@ -108,7 +130,7 @@ impl Compiler<'_, '_> {
         }
         let nullable = if ty.ends_with('?') { "?" } else { "" };
         let base = match ty.trim_end_matches('?') {
-            "Self" | PARTIAL => "map",
+            "Self" | PARTIAL | NEW | filters::FILTER => "map",
             "Self.Field" => "string",
             _ if header_form(ty) => "string",
             _ => "list",
@@ -214,7 +236,7 @@ impl Compiler<'_, '_> {
         let nullable = if ty.ends_with('?') { "?" } else { "" };
         Ok(match ty.trim_end_matches('?') {
             "Self" => format!("#{record}{nullable}"),
-            PARTIAL => format!("map{nullable}"),
+            PARTIAL | NEW | filters::FILTER => format!("map{nullable}"),
             "Self.Field" => format!("#{fields}{nullable}"),
             label if header_form(label) => {
                 let Some(id) = self.header_enum(record, &label["Self.".len()..]) else {
@@ -496,7 +518,7 @@ impl Compiler<'_, '_> {
     pub(super) fn field_run(
         &mut self,
         f: &Function,
-        partial: bool,
+        form: records::View,
         (record, _): Model,
         args: &[Arg],
         index: usize,
@@ -544,7 +566,7 @@ impl Compiler<'_, '_> {
             let at = (arg.start, arg.end);
             fields.extend(arg.label.as_ref().map(|name| (name, at, &arg.value)));
         }
-        let view = self.written_fields(record, partial, &fields, self.at)?;
+        let view = self.written_fields(record, form, &fields, self.at)?;
         Ok(Some((end, view)))
     }
 }

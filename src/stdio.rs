@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::io::{self, BufRead, Read, Write};
 
 #[cfg(any(feature = "mcp", test))]
-const REQUEST_BYTES: usize = 64 * 1024;
+pub(crate) const REQUEST_BYTES: usize = 256 * 1024;
 
 pub(crate) fn from_json(value: Value) -> Result<Val, String> {
     fn decode(value: Value, depth: usize) -> Result<Val, String> {
@@ -99,7 +99,7 @@ pub(crate) fn to_json(value: &Val) -> Result<Value, String> {
 }
 
 /// Pass malformed frames as None and JSON null as Some(Val::Null).
-/// A null return suppresses the reply. Both byte limits include the newline.
+/// An empty line is no frame. A null return suppresses the reply. Both byte limits include the newline.
 #[cfg(any(feature = "mcp", test))]
 pub(crate) fn serve(
     mut input: impl BufRead,
@@ -119,6 +119,9 @@ pub(crate) fn serve(
         }
         if size > REQUEST_BYTES {
             return Err(io::ErrorKind::InvalidData.into());
+        }
+        if line.trim_ascii().is_empty() {
+            continue;
         }
         let request = serde_json::from_slice(&line)
             .ok()
@@ -217,7 +220,7 @@ mod tests {
 
     #[test]
     fn oversized_line_stops_before_dispatch_and_before_reading_its_tail() {
-        let line = format!("{:width$}\n", 1, width = REQUEST_BYTES - 1);
+        let line = format!("{}1\n", " ".repeat(REQUEST_BYTES - 2));
         let input = format!("{line}  {line}2\n");
         let mut rest = input.as_bytes();
         let mut output = vec![];

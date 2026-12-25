@@ -1,3 +1,4 @@
+use crate::support;
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
 
@@ -5,6 +6,7 @@ fn run(home: &Path, dir: &Path, args: &[&str], status: i32) -> Value {
     let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
         .current_dir(dir)
         .env("KSCRIPT_HOME", home.join(".kscript"))
+        .env("KSCRIPT_CATALOG", support::mcp_catalogue().0)
         .env_remove("KSCRIPT_ENV")
         .args(args)
         .output()
