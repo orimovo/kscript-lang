@@ -1595,8 +1595,6 @@ struct Parser<'a> {
     // function parsed had none.
     bodyless_ok: bool,
     bodyless: bool,
-    // Every record declaration parsed, for `kscript migrate`.
-    sites: Vec<RecordSite>,
     // Payload records a tagged enum lowers to, appended after the enum.
     variants: Vec<Stmt>,
     // Token index just past the braced body of the latest statement or
@@ -1680,7 +1678,6 @@ impl<'a> Parser<'a> {
             plain_records: Vec::new(),
             bodyless_ok: false,
             bodyless: false,
-            sites: Vec::new(),
             variants: Vec::new(),
             braced: usize::MAX,
             faults,
@@ -2058,7 +2055,6 @@ impl<'a> Parser<'a> {
             return Err(error);
         }
         let start = keyword.start;
-        let keyword_site = (keyword.text.to_owned(), keyword.start, keyword.end);
         let mut name = self.type_name()?;
         if let Some((parent, _)) = parent {
             name = format!("{parent}.{name}");
@@ -2128,7 +2124,7 @@ impl<'a> Parser<'a> {
             }
             let token = self.peek();
             if derive::nested_ahead(self) {
-                if keyword_site.0 != "struct" || parent.is_some() || !type_params.is_empty() {
+                if keyword.text != "struct" || parent.is_some() || !type_params.is_empty() {
                     return Err(token.error("A nested struct sits directly in a plain struct"));
                 }
                 let short = self.ahead(1).to_owned();
@@ -2162,7 +2158,7 @@ impl<'a> Parser<'a> {
                 let ty = self.ty()?;
                 requires.push((key, ty, token.start, self.end()));
             } else if self.text() == "rule" && !matches!(self.ahead(1), ":" | "?") {
-                if keyword_site.0 != "struct" || !type_params.is_empty() {
+                if keyword.text != "struct" || !type_params.is_empty() {
                     return Err(token.error("Only a struct without type parameters takes a rule"));
                 }
                 self.bump();
@@ -2176,12 +2172,12 @@ impl<'a> Parser<'a> {
                 }
                 rules.push(rules::rule(self)?);
             } else if rules::ask_ahead(self) {
-                if keyword_site.0 != "struct" || !type_params.is_empty() {
+                if keyword.text != "struct" || !type_params.is_empty() {
                     return Err(token.error("Only a struct without type parameters takes an ask"));
                 }
                 asks.push(rules::ask(self)?);
             } else if self.text() == "fn" {
-                self.bodyless_ok = keyword_site.0 == "interface";
+                self.bodyless_ok = keyword.text == "interface";
                 self.bodyless = false;
                 let method = self.function();
                 self.bodyless_ok = false;
@@ -2289,7 +2285,7 @@ impl<'a> Parser<'a> {
                     self.tokens[self.at - 1].left = true;
                     optional.push(field.clone());
                 }
-                if keyword_site.0 == "struct" && derive::from_ahead(self) {
+                if keyword.text == "struct" && derive::from_ahead(self) {
                     if !type_params.is_empty() {
                         return Err(self.peek().error("A generic struct cannot derive fields"));
                     }
@@ -2325,8 +2321,7 @@ impl<'a> Parser<'a> {
                 }
                 self.need(":")?;
                 let access = self.access()?;
-                let literal = if keyword_site.0 == "struct" && self.text().starts_with(['\'', '"'])
-                {
+                let literal = if keyword.text == "struct" && self.text().starts_with(['\'', '"']) {
                     let id = format!("{name}#{field}");
                     let (rule, value) = derive::literal(self, id, marked || access.is_some())?;
                     inline.push(Stmt {
@@ -2349,7 +2344,7 @@ impl<'a> Parser<'a> {
                         ty = format!("hidden {ty}");
                     }
                 }
-                if keyword_site.0 == "struct"
+                if keyword.text == "struct"
                     && literal.is_none()
                     && self.text() == "with"
                     && !self.peek().newline
@@ -2445,24 +2440,6 @@ impl<'a> Parser<'a> {
         self.tokens[self.at].block = true;
         self.need("}")?;
         let end = self.end();
-        // Only a top-level record is a migration site.
-        let site = RecordSite {
-            // `interface` is the final spelling of a contract, so it never
-            // migrates.
-            keyword: if contract.is_empty() {
-                keyword_site.0
-            } else {
-                "contract".into()
-            },
-            start: keyword_site.1,
-            end: keyword_site.2,
-            name: name.clone(),
-            own_members: fields.len() + methods.len() + requires.len(),
-            composed: !with.is_empty(),
-        };
-        if parent.is_none() {
-            self.sites.push(site);
-        }
         // A plain data shape exports only its type. A record with behaviour
         // also exports the constructor.
         let behaviour = defaults || !methods.is_empty();
@@ -5654,25 +5631,6 @@ pub(crate) fn let_fragment(source: &str, from: usize) -> Result<(String, Expr)> 
 
 pub fn parse(source: &str) -> Result<Vec<Stmt>> {
     parse_source(source, true)
-}
-
-/// A record declaration and the span of its keyword.
-#[derive(Clone, Debug, PartialEq)]
-pub struct RecordSite {
-    pub keyword: String,
-    pub start: usize,
-    pub end: usize,
-    pub name: String,
-    /// Fields, methods and requirements the declaration writes itself.
-    pub own_members: usize,
-    pub composed: bool,
-}
-
-/// Every record declaration of a file, in source order, without compiling.
-pub fn record_sites(source: &str) -> Result<Vec<RecordSite>> {
-    let mut parser = Parser::new(source, 0, 0)?;
-    parser.statements(true)?;
-    Ok(parser.sites)
 }
 
 pub(crate) fn assertion_error(start: usize, end: usize) -> Value {

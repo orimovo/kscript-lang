@@ -145,7 +145,7 @@ fn an_existing_path_is_never_replaced() {
 #[test]
 fn a_catalogue_cannot_choose_another_place_or_package() {
     let work = Work::new("hostile");
-    // An older catalogue has no such starter.
+    // A catalogue without the starter.
     assert_eq!(
         work.make(&[], &["tracker", "--issues"]).unwrap_err(),
         "KS_CATALOG"
@@ -227,11 +227,7 @@ fn only_this_starter_has_a_dry_run() {
 #[test]
 fn the_released_issue_tracker_checks_and_tests_offline() {
     support::needs_released_catalogue!();
-    let (path, data) = support::catalogue().unwrap();
-    if !data["files"]["_starter/issues/main.kscript"].is_string() {
-        eprintln!("skipped: this catalogue has no issue tracker yet");
-        return;
-    }
+    let (path, _) = support::catalogue().unwrap();
     let work = Work::new("released");
     let made = run(&work.0, &path, &["make", "app", "tracker", "--issues"]).unwrap();
     assert_eq!(made["grants"], json!(["--service", "--public"]));

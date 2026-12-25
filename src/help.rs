@@ -26,7 +26,6 @@ Development
 Libraries
   lib         Add, list or select libraries
   tree        Show imports and explain a dependency
-  migrate     Preview edits that move interface records to struct
   lock        Record the checked dependency graph
 
 Developer tools
@@ -286,9 +285,6 @@ Write the dependency lock beside kscript.json. Use --locked on later checks.
 Without FILE     Every program of the project
 FILE             This program only
 --tests          The tests, in the development lock only"#
-        }
-        "migrate" => {
-            "kscript migrate FILE --dry-run\n\nList the edits that rename legacy `interface` records to `struct`, with each file's SHA-256, and the declarations that need manual review. Nothing is written."
         }
         "tree" => "kscript tree FILE [--why PACKAGE] [--locked]",
         #[cfg(feature = "host")]

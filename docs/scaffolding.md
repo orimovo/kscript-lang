@@ -29,7 +29,7 @@ Open [the page](http://127.0.0.1:8080/) or [the invoice API](http://127.0.0.1:80
 
 ### The issue tracker
 
-⚠️ Unreleased. The files come from the [library example](https://github.com/orimovo/kscript-libraries/tree/main/examples/issues-web), so it also needs a catalogue that has them. An older one answers `KS_CATALOG`.
+⚠️ Unreleased. The files come from the [library example](https://github.com/orimovo/kscript-libraries/tree/main/examples/issues-web).
 
 ```sh
 kscript make app tracker --issues --dry-run
@@ -90,7 +90,7 @@ The guard checks whether a verified subject owns a record. The middleware turns 
 
 ## Generate routes and environments
 
-Use a development build and matching catalogue. New API and full-stack projects with `kscript/routes` include a public [text route](packages.md#text-routes) at `/ping`. The entry receives each request once. It passes the request into the block for `/ping` and uses the existing dispatcher for HTML and JSON. Older catalogues omit the extra endpoint.
+Use a development build and matching catalogue. New API and full-stack projects include a public [text route](packages.md#text-routes) at `/ping`. The entry receives each request once. It passes the request into the block for `/ping` and uses the existing dispatcher for HTML and JSON.
 
 In one of these projects, generate a **separate entry** for a public status endpoint.
 
@@ -99,7 +99,7 @@ kscript make route Status
 kscript serve status.routes.kscript
 ```
 
-Visit [the status endpoint](http://127.0.0.1:8000/status) for `Hello Status`. The entry gets its own list in the [lock of the project](packages.md#one-lock-for-a-project). To add the endpoint to the application, copy the handler into its block and include `/status` in the path check that selects the block.
+Visit [the status endpoint](http://127.0.0.1:8000/status) for `Hello Status`. The entry gets its own list in the [lock of the project](packages.md#one-lock-for-a-project). To add the endpoint to the application, copy the handler and its route into `routes/site.kscript`.
 
 To generate a [Docker target](packages.md#environment-and-deployment-commands), start in a project without a staging target.
 

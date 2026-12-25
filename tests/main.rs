@@ -162,7 +162,6 @@ mod uncaught_problems;
 mod update;
 mod value_rules;
 mod value_tables;
-mod view_decl;
 mod view_handler;
 mod view_html;
 mod vm_loop;

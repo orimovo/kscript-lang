@@ -113,19 +113,15 @@ pub(crate) fn add(spec: &str, global: bool) -> Result<Value> {
             "No matching version in this KScript release",
         )
     };
-    if matches!(name, MCP | FMT | "kscript/lsp" | "kscript/debug") {
-        let version = if name == "kscript/lsp" {
+    if matches!(name, MCP | FMT | LSP | "kscript/debug") {
+        let version = if name == LSP {
             let libraries = Catalogue::load()?;
             let (raw, _) = libraries.package(name)?;
             let manifest: Value = serde_json::from_str(raw).map_err(|_| manifest_error())?;
-            match manifest["version"].as_str() {
-                Some("0.3.2") => "0.3.2",
-                Some("0.3.1") => "0.3.1",
-                Some("0.3.0") => "0.3.0",
-                Some("0.2.0") => "0.2.0",
-                Some(TOOL_VERSION) => TOOL_VERSION,
-                _ => return Err(unavailable()),
+            if manifest["version"] != LSP_VERSION {
+                return Err(unavailable());
             }
+            LSP_VERSION
         } else {
             TOOL_VERSION
         };
@@ -202,7 +198,7 @@ pub(crate) fn add(spec: &str, global: bool) -> Result<Value> {
         );
     } else if id == CHROME || local || data["commands"].is_object() {
         let (command, export) = if id == CHROME {
-            // The published 0.1.0 package predates the command declaration.
+            // The package declares no command: this one is part of the CLI.
             ("chrome", "extension")
         } else {
             let entries = data["commands"]

@@ -281,10 +281,7 @@ fn developer_tool_declarations_use_the_installed_host_and_respect_labels() {
             .add(support::stand_in::mcp()),
     );
     let lsp = p.invoke(&["lib", "add", "kscript/lsp"], true);
-    assert!(matches!(
-        lsp["version"].as_str(),
-        Some("0.1.0" | "0.2.0" | "0.3.0" | "0.3.1" | "0.3.2")
-    ));
+    assert_eq!(lsp["version"], "0.3.2");
     for id in ["fmt", "debug", "mcp"] {
         let spec = format!("kscript/{id}@^0.1.0");
         assert_eq!(p.invoke(&["lib", "add", &spec], true)["version"], "0.1.0");
@@ -337,7 +334,7 @@ fn documented_deploy_blocks_register_and_plan_without_execution() {
     }
 }
 
-const TARGETS: &str = include_str!("../examples/deploy/legacy.kscript");
+const TARGETS: &str = include_str!("../examples/deploy/selector.kscript");
 
 fn deployment(name: &str) -> Project {
     let p = Project::new(name);
@@ -1418,6 +1415,12 @@ fn global_and_project_subcommands_are_scoped_and_qualified() {
         "kscript/fmt"
     );
     install("alice", "greet", true);
+    // The file name holds the package. Only the editor library's does not.
+    let tools = p.0.join("home/tools");
+    let named = tools.join("greet+alice+tool.json");
+    fs::rename(&named, tools.join("greet.json")).unwrap();
+    assert_eq!(p.invoke(&["greet", "user", "one"], false), "KS_LOCK_DRIFT");
+    fs::rename(tools.join("greet.json"), &named).unwrap();
     install("bob", "greet", false);
     let visible = p.invoke(&["context"], true);
     let list = visible["libraryCommands"].as_array().unwrap();

@@ -221,6 +221,22 @@ impl Compiler<'_, '_> {
             return err("KS_CALL", span(target), "Unknown function");
         }
         let plain = matches!(target.kind, E::Name(_));
+        // An adapter of another release is refused here, in a file that the
+        // reader did not write.
+        #[cfg(feature = "host")]
+        if plain
+            && name.starts_with("host")
+            && let Some(package) = self.cx.modules[self.module].unreviewed()
+        {
+            let text = format!("This compiler has not reviewed this copy of {package}");
+            let mut error = err("KS_CALL", span(target), &text);
+            error["function"] = json!(name);
+            error["package"] = json!(package);
+            error["help"] = json!(format!(
+                "Replace it with the {package} of this release's catalogue, then run kscript lock."
+            ));
+            return error;
+        }
         let mut text = format!("Unknown function {name}");
         // Offer only what this file may call.
         let near = self.cx.names[owner]
