@@ -1,6 +1,6 @@
 # Commands and projects: old KScript against native
 
-[All areas](README.md). 96 of 198 work.
+[All areas](README.md). 99 of 198 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -43,7 +43,7 @@
 | 15-037 | steps(before:, after:) around a run | 🔨 Partly | low | steps(before: [[..]], after: [..]) with one --step-exec grant for each program | Steps are programs only, never a KScript function, get an empty environment, and need a flag each on every run |  |
 | 15-038 | check(): the health check a deploy waits for | ✅ Works |  | check(path, every:, timeout:, tries:) Test: tests/deploy_steps.rs |  |  |
 | 15-039 | Show what a run would do before doing it (run --plan) | ✅ Works |  | kscript run --plan Test: tests/environments.rs |  |  |
-| 15-040 | The site reloads after a save when an environment asks for it | 🔨 Partly | high | run(as: site, reload: true) recompiles on the next request | Only inside a kscript/run environment after deploy --lock, and the browser page is never refreshed |  |
+| 15-040 | The site reloads after a save when an environment asks for it | ✅ Works | high | run(as: site, reload: true) takes over a saved change and the page in the browser reloads, as `kscript serve` does (pull request 380). Without a terminal, `kscript run --locked` takes the change but the page in the browser is not refreshed Test: src/reload/page.rs |  |  |
 | 15-041 | kscript deploy: put the project where its environment says | ✅ Works |  | deploy(to: docker\|server\|fly\|kubernetes\|systemd(..)) and kscript deploy --env NAME --exec PATH Test: tests/deploy_steps.rs |  |  |
 | 15-042 | deploy --plan lists the steps without taking them | 🔨 Partly | low | The program, its arguments and its input as JSON, indented at a terminal | The Compose file inside is one escaped line, and the steps have no numbers or names, so it is hard for a person to review |  |
 | 15-043 | Name the environment to deploy as a word (kscript deploy stage) | ✅ Works |  | kscript deploy production, or --env production |  |  |
@@ -86,7 +86,7 @@
 | 15-080 | HTTPS: a development certificate, your own certificate, its port, password and redirect | ❌ Missing | medium | Plain HTTP only. Public HTTPS goes through a proxy on purpose (docs/security.md, HTTPS and certificate failures; docs/status.md:172) | No HTTPS while developing: secure cookies, passkeys and camera pages cannot be tried on a phone or another computer | A proxy for public HTTPS is settled. Should kscript serve offer a development certificate? |
 | 15-081 | Start the site again after a crash (serve.restart, the supervisor) | ✅ Works, written differently |  | Left to a process supervisor on purpose: libs/libraries/kscript-http/README.md, Deploy behind a reverse proxy (area 06-076). Docker and systemd plans carry a restart policy |  |  |
 | 15-082 | Docs beside the site while you work (--with-docs) | 🔨 Partly | low | kscript docs in a second terminal. docs/docs-parity.md records it as a follow-up (decided 17 December) | No page about the project's own routes and functions |  |
-| 15-083 | See a saved change without restarting, with browser reload | 🔨 Partly | high | run(as: site, reload: true) in a kscript/run environment compiles again on the next request (areas 06-081 and 15-040) | kscript serve itself compiles once, so an edit needs a stop and a start until an environment file, a library and a lock are added. The browser is always refreshed by hand |  |
+| 15-083 | See a saved change without restarting, with browser reload | ✅ Works, written differently | high | `kscript serve` takes over a saved change and the page in the browser reloads (06-081, pull request 380) Test: src/reload/page.rs |  |  |
 | 15-084 | Apply migrations as the server starts (--migrate, KSCRIPT_SERVE_MIGRATE) | 🔨 Partly | medium | steps(before: [["kscript", "run", "db/main.kscript", ..]]) in a kscript/run environment, with the migration as a small project of its own in db/ | No switch or variable for kscript serve, so a container with a fixed command cannot do it, and the migration keeps its own copy of the libraries |  |
 | 15-085 | Run a worker and the schedule inside the server (--with-worker, --with-scheduler) | 🔨 Partly | medium | Put the worker block after http.respond in the page's file: it runs what is waiting after each answer (area 10-067). Or a second terminal | No switch. Jobs and schedules run only when a page is asked for, and each entry file needs the lines (10-081) |  |
 | 15-086 | Event loops switch for the server (KSCRIPT_SERVE_LOOPS) | ✅ Works, written differently |  | --workers 1..32 sets handler threads (docs/performance.md) |  |  |
@@ -148,7 +148,7 @@
 | 15-142 | Leave secrets out of the program | ✅ Works |  | .env files are never read by build |  |  |
 | 15-143 | Programs for macOS, Windows and Linux from one computer (--target, --runtime) | ❌ Missing | high | Only this computer; on Linux x64 also a static musl program with --native | A program for Windows needs a Windows computer with KScript, or a build server for each system. docs/compiler.md:127 proposes build --target |  |
 | 15-144 | Carry the project's data, pages and pictures inside the program | 🔨 Partly | high | Text and data kept in another .kscript file travel inside the program. Files on disk are read from a folder given with --read when it starts | Pictures, pages in files and a database cannot be carried, and the program stops with KS_GRANT until the person passes the flags and the folder | May a build embed files and fix its own grants? |
-| 15-145 | Name, icon, version and bundle id of a program; a Mac .app and a Windows .exe with details | ❌ Missing | medium | None | No icon, name or version, and no .app folder, so a desktop app looks like a bare file |  |
+| 15-145 | Name, icon, version and bundle id of a program; a Mac .app and a Windows .exe with details | ✅ Works, written differently | medium | `app` in kscript.json and `kscript build --app`: name, icon, version and bundle id, a Mac .app and a Windows .exe with details Test: tests/app_program.py in kscript-libraries |  |  |
 | 15-146 | A site as one program | 🔨 Partly | medium | kscript build main.kscript, then ./app --serve --listen 127.0.0.1:8080 | Started without flags it prints only KS_GRANT and a function number: no usage, no --help and no default port |  |
 | 15-147 | Choose what compile makes (--to exe) | ✅ Works, written differently |  | kscript build makes a program, kscript emit-rust prints Rust and kscript bytecode prints the program (src/main.rs COMMANDS; docs/compiler.md) |  |  |
 | 15-148 | Generate a file of a kind, in its own folder | ✅ Works |  | kscript make TYPE NAME, 38 kinds Test: tests/make.rs |  |  |

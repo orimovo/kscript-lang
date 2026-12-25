@@ -1,6 +1,6 @@
 # Terminal, files and network: old KScript against native
 
-[All areas](README.md). 45 of 76 work.
+[All areas](README.md). 46 of 76 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -78,5 +78,5 @@
 | 05-072 | Send log entries to a web service or Sentry | 🔨 Partly | medium | No logger to attach it to (area 01). A script can write a function that posts the entry as JSON with kscript/client | No log providers, no batches, no Sentry format, and uncaught failures are never sent (01-078, 06-074) | Follows the logger decision in area 01 |
 | 05-073 | Reference page headings and the methods every value has | ✅ Works, written differently |  | Page heading. path->type() and path->toString() work as on every native value |  |  |
 | 05-074 | Read a text file that starts with a byte order mark or is saved as UTF-16, as Excel and Windows tools do | 🔨 Partly | medium | `csv.decode` skips the UTF-8 byte order mark. Run on main. | `io.readText` keeps the mark, and a UTF-16 file needs a system program |  |
-| 05-075 | A default User-Agent on outgoing web calls | 🔨 Partly | medium | headers: [["User-Agent", "..."]] on client.request and client.post. client.get takes no headers | Nothing is sent by default, and services that require the header (GitHub does) refuse a plain client.get |  |
+| 05-075 | A default User-Agent on outgoing web calls | ✅ Works | medium | A request without a `User-Agent` header is sent with `User-Agent: KScript` (kscript-services 0.1.0-rc.19). One of the caller wins Test: tests/client_tls.rs (run by tests/client_tls.py) in kscript-libraries |  |  |
 | 05-076 | Go through the system or company proxy for web calls | ❌ Missing | low | The provider ignores proxies on purpose (libraries/kscript-client/README.md:36). curl through --exec takes -x | On a network that only allows a proxy, kscript/client reaches nothing outside | A proxy address in kscript-services.json, set by the operator? |
