@@ -65,9 +65,14 @@ if (!(Test-KScriptDirectory $directory)) { Write-Output 'KScript is already abse
 
 # Share the native setup lock. CreateNew fails if setup left a directory or
 # another remover holds the file. Never clean a previous installation backup.
-$lock = [IO.FileStream]::new([IO.Path]::Combine($Root, '.kscript-setup'),
-    [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None,
-    4096, [IO.FileOptions]::DeleteOnClose)
+$lockPath = [IO.Path]::Combine($Root, '.kscript-setup')
+try {
+    $lock = [IO.FileStream]::new($lockPath,
+        [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None,
+        4096, [IO.FileOptions]::DeleteOnClose)
+} catch {
+    throw "Cannot acquire setup lock $lockPath. After an interrupted setup it can hold your own files: look inside and move them out before you delete it. ($($_.Exception.Message))"
+}
 try {
     $bin = [IO.Path]::Combine($Root, 'bin')
     if (!(Test-KScriptDirectory $bin)) { Write-Output 'KScript is already absent.'; return }

@@ -127,18 +127,18 @@ fn carry(from: &Path, to: &Path, moved: &mut Vec<OsString>) -> io::Result<()> {
     Ok(())
 }
 
-/// Delete the old installation, and only that.
+/// Delete an installation that was set aside: the files that setup installs, one
+/// by one, and then the folder. Anything else stays on disk, also what arrives
+/// meanwhile, because nothing here deletes a folder with what is in it.
 fn remove_previous(previous: &Path) -> io::Result<()> {
-    for entry in fs::read_dir(previous)? {
-        let name = entry?.file_name();
-        if !OURS.iter().any(|n| name.eq_ignore_ascii_case(n)) {
-            return Err(io::Error::other(format!(
-                "it holds {}",
-                name.to_string_lossy()
-            )));
+    for name in OURS {
+        let file = previous.join(name);
+        match waiting(&file, || fs::remove_file(&file)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
         }
     }
-    fs::remove_dir_all(previous)
+    waiting(previous, || fs::remove_dir(previous))
 }
 
 // An exclusive directory under the install root keeps renames on one volume
@@ -157,7 +157,7 @@ impl Work {
             builder
         };
         builder.create(&path).map_err(|e| {
-            format!("Cannot create {} ({e}). If setup was interrupted, check for a previous installation in this directory before retrying.", path.display())
+            format!("Cannot create {} ({e}). After an interrupted setup it can hold your own files beside the previous installation. Look inside and move them out before you delete it.", path.display())
         })?;
         Ok(Self(path))
     }
@@ -304,18 +304,18 @@ fn verify(stage: &Path) -> Result<Option<String>> {
     Ok((!tag.is_empty()).then(|| tag.to_owned()))
 }
 
-/// Windows refuses to move a file, or a directory holding one, while another
-/// process has it open. Scanners do that briefly to a just-run executable, so
-/// wait for them. A lock that stays still fails the install.
-fn rename(from: &Path, to: &Path) -> io::Result<()> {
+/// Windows refuses to move or delete a file, or a directory holding one, while
+/// another process has it open. Scanners do that briefly to a just-run
+/// executable, so wait for them. A lock that stays still fails the install.
+fn waiting(path: &Path, mut step: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     let start = Instant::now();
     let mut delay = Duration::from_millis(10);
     loop {
-        match fs::rename(from, to) {
-            // Access denied and sharing violation.
+        match step() {
+            // Access denied, sharing violation and a deletion still pending.
             Err(e)
                 if cfg!(windows)
-                    && matches!(e.raw_os_error(), Some(5 | 32))
+                    && matches!(e.raw_os_error(), Some(5 | 32 | 145))
                     && start.elapsed() < Duration::from_secs(10) =>
             {
                 // Say so before waiting: stopping mid-swap leaves a manual restore.
@@ -324,7 +324,7 @@ fn rename(from: &Path, to: &Path) -> io::Result<()> {
                     let _ = writeln!(
                         io::stderr(),
                         "Waiting for another process to release {}. Do not stop setup.",
-                        from.display()
+                        path.display()
                     );
                 }
                 std::thread::sleep(delay);
@@ -333,6 +333,10 @@ fn rename(from: &Path, to: &Path) -> io::Result<()> {
             result => return result,
         }
     }
+}
+
+fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    waiting(from, || fs::rename(from, to))
 }
 
 fn replace(bin: &Path, stage: &Path) -> Result<()> {
@@ -370,26 +374,38 @@ fn replace(bin: &Path, stage: &Path) -> Result<()> {
     if upgrading {
         let mut moved = Vec::new();
         if let Err(error) = carry(&previous, bin, &mut moved) {
+            // The new folder held files that others could reach. It goes
+            // aside, never back into the staging folder that gets deleted.
+            let failed = stage.with_file_name("failed");
             moved
                 .iter()
                 .try_for_each(|name| rename(&bin.join(name), &previous.join(name)))
-                .and_then(|()| rename(bin, stage))
+                .and_then(|()| rename(bin, &failed))
                 .and_then(|()| rename(&previous, bin))
                 .map_err(|restore| {
                     format!(
-                        "Upgrade failed ({error}). Rollback failed ({restore}). Move the files in {} to {}.",
-                        previous.display(),
+                        "Upgrade failed ({error}). Rollback failed ({restore}). {} holds your own files and KScript. Move them back to {} before you delete it.",
+                        previous.parent().unwrap_or(&previous).display(),
                         bin.display()
                     )
                 })?;
-            return Err(
-                format!("Cannot keep the other files in {} ({error})", bin.display()).into(),
+            let mut message = format!(
+                "Cannot keep the other files in {} ({error}).",
+                bin.display()
             );
+            if remove_previous(&failed).is_err() {
+                message += &format!(
+                    " Your files that arrived during setup are in {}. Move them out before you delete it.",
+                    failed.display()
+                );
+            }
+            return Err(message.into());
         }
         remove_previous(&previous).map_err(|e| {
             format!(
-                "KScript was installed. Could not remove {} ({e}).",
-                previous.display()
+                "KScript was installed. Could not remove {} ({e}). Your own files can be in it. Move them to {} before you delete it.",
+                previous.display(),
+                bin.display()
             )
         })?;
     }
@@ -1139,12 +1155,46 @@ mod tests {
                 fs::write(stage.join(CLI), "new")?;
                 fs::write(stage.join("kscript-services.json"), "staged")?;
             }
-            assert!(replace(&bin, &stage).is_err());
+            let failure = replace(&bin, &stage).unwrap_err().to_string();
             assert_eq!(fs::read_to_string(bin.join(CLI))?, "old");
             check_foreign(&bin)?;
             assert_eq!(fs::read_dir(&bin)?.count(), 4);
             assert!(!work.0.join("previous").exists());
+            drop(work);
+            // What stood in the new folder reached it during the swap. It stays
+            // on disk, and the failure says where.
+            let kept = root.0.join(".kscript-setup/failed/kscript-services.json");
+            assert_eq!(kept.is_file(), claimed);
+            if claimed {
+                assert_eq!(fs::read_to_string(&kept)?, "staged");
+                assert!(failure.contains(".kscript-setup"), "{failure}");
+                assert!(!kept.with_file_name(CLI).exists());
+            } else {
+                assert!(!root.0.join(".kscript-setup").exists());
+            }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn deleting_the_old_installation_spares_everything_else() -> Result<()> {
+        let root = Root::new();
+        let previous = root.0.join("previous");
+        fs::create_dir(&previous)?;
+        remove_previous(&previous)?;
+        assert!(!previous.exists());
+        // A folder that took one of our names after the check, and a new file.
+        let folder = previous.join(STYLES);
+        fs::create_dir_all(&folder)?;
+        fs::write(folder.join("mine"), "keep")?;
+        assert!(remove_previous(&previous).is_err());
+        assert_eq!(fs::read_to_string(folder.join("mine"))?, "keep");
+        fs::remove_dir_all(&folder)?;
+        fs::write(previous.join(CLI), "old")?;
+        fs::write(previous.join("mine"), "keep")?;
+        assert!(remove_previous(&previous).is_err());
+        assert_eq!(fs::read_to_string(previous.join("mine"))?, "keep");
+        assert!(!previous.join(CLI).exists());
         Ok(())
     }
 

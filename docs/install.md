@@ -36,6 +36,8 @@ The default root is `~/.kscript`. Pass `--root DIR` or `-Root DIR` to override i
 | A file with a name that the installer uses | Replaced | Removed |
 | A link, junction or folder of your own | Refused, with its name. Move it out | Left and named |
 
+Setup deletes only the files that it installs, never a folder with something else in it. After an interrupted or failed upgrade, `.kscript-setup` in the root can hold your files. Move them out before you delete it.
+
 ## Pin a release and library catalogue
 
 The default commands install the catalogue pinned by the release, the one [catalogue.json](../catalogue.json) named when it was cut. To pin a compiler release with a specific catalogue, use the release tag in the script URL and `--libraries-tag` (`-LibrariesTag` on Windows). The tags are listed on the [compiler](https://github.com/orimovo/kscript-lang/releases) and [libraries](https://github.com/orimovo/kscript-libraries/releases) release pages. A preview catalogue can include prerelease packages. If a newer signed catalogue is already installed, the installer refuses to replace it with an older one, so pass its tag or a later one.

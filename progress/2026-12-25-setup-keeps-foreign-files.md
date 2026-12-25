@@ -12,6 +12,8 @@ Line for the change list:
 | Failure in the middle and rollback | `a_failure_in_the_middle_keeps_files_of_others` |
 | Link, junction or folder beside | `links_and_folders_beside_are_refused_by_name` |
 | No marker | `unmanaged_files_are_never_replaced` |
+| A file that arrives during the swap, then a rollback: kept in `.kscript-setup/failed` | `a_failure_in_the_middle_keeps_files_of_others` |
+| Deleting the old installation spares everything else | `deleting_the_old_installation_spares_everything_else` |
 | Removal | `test_removal_names_what_it_leaves` in [uninstall.py](../tests/installer/uninstall.py) |
 | A program running from the folder | `test_upgrade_keeps_files_of_others_and_a_running_program` in [smoke.py](../tests/installer/smoke.py) |
 
