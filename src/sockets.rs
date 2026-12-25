@@ -92,8 +92,9 @@ const PASS: Duration = Duration::from_millis(100);
 // How long the host may leave a client's bytes unread at no cost to it.
 const HELD: Duration = Duration::from_secs(30);
 // What shows that a client which lost its turn goes on: a quarter of the least
-// that the system takes for one. It may have no room to send more.
-const GOES_ON: usize = 4 * 1024;
+// that the system takes for one. It may have no room to send more. Windows shows
+// only the first piece that came, which is small from a distant client.
+const GOES_ON: usize = if cfg!(windows) { 512 } else { 4 * 1024 };
 const CHUNK: usize = 64 * 1024;
 // The most one read takes of a request.
 const PIECE: usize = 8 * 1024;
@@ -673,27 +674,37 @@ enum Parsed {
 }
 
 /// Whether `more` holds the end of the message that `input` begins or goes on
-/// with.
+/// with. Other frames can come before its last one.
 fn ends(input: &[u8], more: &[u8]) -> bool {
-    let start: Vec<u8> = input.iter().chain(more).copied().take(10).collect();
-    let [first, second, rest @ ..] = &start[..] else {
-        return false;
-    };
-    let wide = match second & 0x7f {
-        126 => 2,
-        127 => 8,
-        _ => 0,
-    };
-    let Some(wide) = rest.get(..wide) else {
-        return false;
-    };
-    let length = match wide {
-        [] => u64::from(second & 0x7f),
-        _ => wide.iter().fold(0, |n, byte| n << 8 | u64::from(*byte)),
-    };
-    // With its key.
-    let whole = length.saturating_add(6 + wide.len() as u64);
-    first & 0x88 == 0x80 && (input.len() + more.len()) as u64 >= whole
+    let size = input.len() + more.len();
+    let byte = |i: usize| input.get(i).or_else(|| more.get(i - input.len()));
+    let mut at = 0;
+    loop {
+        let (Some(first), Some(second)) = (byte(at), byte(at + 1)) else {
+            return false;
+        };
+        let (wide, short) = match second & 0x7f {
+            126 => (2, 0),
+            127 => (8, 0),
+            short => (0, u64::from(short)),
+        };
+        let mut length = short;
+        for i in 0..wide {
+            let Some(next) = byte(at + 2 + i) else {
+                return false;
+            };
+            length = length << 8 | u64::from(*next);
+        }
+        // With its key.
+        let whole = length.saturating_add((6 + wide) as u64);
+        if whole > (size - at) as u64 {
+            return false;
+        }
+        if first & 0x88 == 0x80 {
+            return true;
+        }
+        at += whole as usize;
+    }
 }
 
 /// Reads one client frame from `input`. A header that breaks a rule fails
@@ -1270,7 +1281,13 @@ impl Table {
                 .pace
                 .held(self.packed(), &head.stream, |more| match head.head {
                     Some(_) => more.len() >= head.left(),
-                    None => crate::system::find(more, &self.delimiter).is_some(),
+                    None => {
+                        // A part of it can have been read.
+                        let end = &self.delimiter;
+                        let from = (head.bytes.len() + 1).saturating_sub(end.len());
+                        let seam = [&head.bytes[from.min(head.bytes.len())..], more].concat();
+                        crate::system::find(&seam, end).is_some()
+                    }
                 });
         head.since += head.pace.look(self.now, held);
         // Whatever came by now came too late.

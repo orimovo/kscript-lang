@@ -9,7 +9,7 @@ Unreleased, every profile that serves; runtime change, security-relevant. Two te
 
 The run on GitHub does not show why a client was silent on Windows. The rest was made to happen with a clock that the test moves.
 
-**What still ends a client.** After a lost turn, bytes count as waiting only when there are 4 KiB of them or when they end the request or message. A few bytes do not keep a place, and nothing does once the room for turns is full. The 30 s, the 5 s for a body and all totals are as before.
+**What still ends a client.** After a lost turn, bytes count as waiting only when there are 4 KiB of them (512 bytes on Windows) or when they end the request or message. A few bytes do not keep a place, and nothing does once the room for turns is full. The 30 s, the 5 s for a body and all totals are as before.
 
 | Also repaired, the same fault | Check in `src/sockets/tests/heads.rs` |
 | --- | --- |
@@ -39,4 +39,16 @@ cargo test --locked --features host,debug,ide,mcp,fast-build --bin kscript socke
 cargo test --locked --features host,debug,ide,mcp,fast-build --test it -- echo::
 ```
 
-Run on macOS arm64. Linux and Windows only in CI. An independent security review is owed.
+Run on macOS arm64. Linux and Windows only in CI.
+
+## Security review, 25 December
+
+Each repair was taken out again by the reviewer, and its test failed. The old start lines answered nobody when the log was full. Clients that are silent, slow, send a byte at a time or leave, and unfinished WebSocket messages, ran against the server before and after: the same memory within what differs from run to run, and no request of others lost to the change.
+
+| Found in the repair | Who lost what | Now | Check |
+| --- | --- | --- | --- |
+| The end of a request head did not count when the host had read a part of its last four bytes | A visitor with a large head who was late once: 408 | The part that was read counts | `a_head_that_was_late_once_does_not_pay_for_the_workers` |
+| The end of a WebSocket message did not count when another frame came before it, such as a ping | A message in several frames: close code 1013 | All frames that wait are looked at | `the_end_of_a_message_is_seen_before_it_is_read` |
+| Windows may show only the first piece that came, which is about 1,400 bytes from a distant client. Microsoft documented it (Q192599). `unverified` on a present Windows, 2026-12-25 | There the repair would not have helped a distant client | 512 bytes are enough on Windows. A first piece of which most was read already can still be less | `a_client_goes_on_whatever_pieces_its_bytes_come_in`, which can only fail on Windows |
+
+Left: a built service that cannot start while its log is full still does not end (tried again with `--native` and `--fast`). A pause of the host while a file is read from disk still counts towards the total time of that reply (read only).

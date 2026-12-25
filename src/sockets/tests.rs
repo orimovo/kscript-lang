@@ -145,6 +145,15 @@ fn the_end_of_a_message_is_seen_before_it_is_read() {
     }
     // The longest length there is.
     assert!(!ends(&[0x82, 0xff], &[0xff; 100]));
+    // Other frames can come before the last one.
+    let frames = [masked(false, 0, &[b'a'; 300]), masked(true, 9, b"ping")];
+    let last = masked(true, 0, b"end");
+    let all = [frames.concat(), last].concat();
+    for at in 0..all.len() {
+        let (read, more) = all.split_at(at);
+        assert!(ends(read, more));
+        assert!(!ends(read, &more[..more.len() - 1]));
+    }
 }
 
 #[test]

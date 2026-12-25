@@ -779,6 +779,50 @@ fn a_client_that_was_late_once_does_not_pay_for_the_workers() {
     }
 }
 
+/// The host can have read a part of what ends the head.
+#[test]
+fn a_head_that_was_late_once_does_not_pay_for_the_workers() {
+    for there in 1..=5 {
+        let sockets = Sockets::default();
+        let (mut client, host) = by_hand(&sockets);
+        let look = host.try_clone().unwrap();
+        sockets.lock().limits.share = 1000;
+        let text = format!("GET / HTTP/1.1\r\nX: {}\r\n\r\n", "a".repeat(2000));
+        let (read, more) = text.split_at(text.len() - there);
+        client.write_all(read.as_bytes()).unwrap();
+        arrived(&look);
+        sockets.lock().admit(host, HERE);
+        while sockets.lock().heads[0].bytes.len() < read.len() {
+            sockets.lock().tick(true);
+        }
+        sockets.lock().heads[0].first = true;
+        pass(&sockets, TURN + Duration::from_millis(20));
+        assert!(sockets.lock().heads[0].pace.passed);
+        client.write_all(more.as_bytes()).unwrap();
+        arrived(&look);
+        busy_workers(&sockets, BEHIND * 3);
+        assert_eq!(sockets.lock().heads.len(), 1);
+        sockets.lock().tick(true);
+        assert_eq!(sockets.lock().ready.len(), 1);
+    }
+}
+
+/// A distant client's bytes come in pieces, and a system may show the first only.
+#[test]
+fn a_client_goes_on_whatever_pieces_its_bytes_come_in() {
+    let sockets = Sockets::default();
+    let (mut client, look) = late_once(&sockets, 300_000);
+    client.set_nodelay(true).unwrap();
+    for _ in 0..5 {
+        client.write_all(&[b'a'; 1200]).unwrap();
+    }
+    while look.ahead(&mut [0; GOES_ON]) < GOES_ON {
+        std::thread::yield_now();
+    }
+    busy_workers(&sockets, BEHIND * 3);
+    assert_eq!(sockets.lock().heads.len(), 1);
+}
+
 #[test]
 fn a_client_that_sends_next_to_nothing_pays_for_its_wait() {
     // Too little to say that it goes on, and enough while there is no room.
