@@ -10,6 +10,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(crate) type Migration = Box<dyn Fn() -> Result<()>>;
+
 const LOCAL: &str = "local";
 const FOLDER: [&str; 2] = [".kscript", "services"];
 const SETTINGS: &str = "kscript-services.json";
@@ -56,12 +58,14 @@ fn asset() -> String {
 }
 
 /// Puts the program that starts in the place of `--service local`.
-pub(crate) fn expand(args: &mut Vec<String>) -> Result<()> {
+/// The migrations that wait are for the caller, because the database may be
+/// one of the services that it starts first.
+pub(crate) fn expand(args: &mut Vec<String>) -> Result<Option<Migration>> {
     let Some(at) = args
         .windows(2)
         .position(|pair| pair == ["--service", LOCAL])
     else {
-        return Ok(());
+        return Ok(None);
     };
     if args[0] == "build" {
         return Err(refused(
@@ -84,17 +88,15 @@ pub(crate) fn expand(args: &mut Vec<String>) -> Result<()> {
         args.insert(at, "--temp-data".into());
         let path = beside()?;
         args[at + 2] = text(&path)?;
-        return Ok(());
+        return Ok(None);
     } else {
         folder(args)?
     };
     let packages = packages(&folder)?;
     let program = text(&prepare(&folder, &packages, &bytes)?)?;
-    if args[0] == "serve" && packages.contains_key("kscript/database") {
-        migrate(&folder, &program)?;
-    }
-    args[at + 1] = program;
-    Ok(())
+    let waits = args[0] == "serve" && packages.contains_key("kscript/database");
+    args[at + 1] = program.clone();
+    Ok(waits.then(|| Box::new(move || migrate(&folder, &program)) as Migration))
 }
 
 /// The packages that the project names.

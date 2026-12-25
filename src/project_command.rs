@@ -5,7 +5,7 @@ use crate::{compiler, values::Val};
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(any(feature = "host", test))]
 #[path = "command_env.rs"]
-mod command_env;
+pub(super) mod command_env;
 #[path = "command_registry.rs"]
 mod registry;
 
@@ -859,12 +859,15 @@ fn prepare(
         let services = setup["services"].as_object().ok_or_else(invalid)?;
         let mut keys = BTreeSet::new();
         for spec in services.values() {
-            if let Some(names) = spec.get("required") {
-                for v in names.as_array().ok_or_else(invalid)? {
+            if let Some(names) = spec.get("secretFiles") {
+                for v in names.as_object().ok_or_else(invalid)?.values() {
                     keys.insert(v.as_str().filter(|s| variable(s)).ok_or_else(invalid)?);
                 }
             }
         }
+        // Each one runs only when Docker does not have the image yet.
+        let images = services.values().filter_map(|spec| spec["image"].as_str());
+        let pull: Vec<_> = images.map(|image| format!("docker pull {image}")).collect();
         let before = setup["before"].as_array().ok_or_else(invalid)?.len();
         let after = setup["after"].as_array().ok_or_else(invalid)?.len();
         let mut pass = keys.clone();
@@ -885,7 +888,7 @@ fn prepare(
             "name":name,"reason":reason,"entry":entry,"kind":setup["kind"],"runtime":setup["runtime"],
             "port":setup["port"],"providers":setup["providers"],"required":keys,
             "reload":setup["reload"],"before":before,"after":after,"passEnv":pass,
-            "services":services.keys().collect::<Vec<_>>()
+            "services":services.keys().collect::<Vec<_>>(),"pull":pull
         })));
     }
     if matches!(args[0].as_str(), "build" | "env") {

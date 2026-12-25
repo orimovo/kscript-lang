@@ -1,5 +1,6 @@
 // Revalidate the provider's data at the effect boundary, including hand-built setups.
 use crate::json::json;
+use super::project::command_env::Files;
 use crate::{Result, diagnostic, process, stdio};
 use serde_json::Value;
 use std::{
@@ -19,8 +20,29 @@ fn grant() -> Value {
         "Review the setup and grant each --step-exec, --docker and --pass-env explicitly",
     )
 }
+/// The options that the setup asks for, ready to copy after reading the plan.
+fn wanted(services: &[&String], secrets: &BTreeSet<&str>) -> Value {
+    let mut error = grant();
+    let names: Vec<_> = services.iter().map(|name| name.as_str()).collect();
+    let mut help = format!(
+        "It starts {} in Docker. Read kscript run --plan, then add --docker \"$(realpath \"$(command -v docker)\")\"",
+        names.join(", ")
+    );
+    for name in secrets {
+        help.push_str(&format!(" --pass-env {name}"));
+    }
+    error["help"] = json!(help);
+    error
+}
 fn failed() -> Value {
     diagnostic("KS_LAUNCH", "An environment step or service failed")
+}
+/// `name` is the service, and never a value.
+fn broke(name: &str, message: &str, help: &str) -> Value {
+    let mut error = diagnostic("KS_LAUNCH", message);
+    error["service"] = json!(name);
+    error["help"] = json!(help.replace("{name}", name));
+    error
 }
 fn list(v: &Value, max: usize) -> Result<&[Value]> {
     v.as_array()
@@ -84,12 +106,31 @@ fn bound(argv: &[String]) -> Result<()> {
     }
     Ok(())
 }
+/// Where a container finds its secrets.
+const SECRETS: &str = "/run/secrets/";
+fn folder(v: &Value) -> Result<&str> {
+    let plain = |s: &str| {
+        !matches!(s, "" | "." | "..")
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    };
+    text(v).and_then(|path| {
+        let parts = path.strip_prefix('/').ok_or_else(invalid)?;
+        let known = path.len() <= 240 && parts.split('/').all(plain);
+        known.then_some(path).ok_or_else(invalid)
+    })
+}
 type Vars = BTreeMap<String, String>;
 struct Step {
     path: PathBuf,
     args: Vec<String>,
 }
 struct Service {
+    name: String,
+    image: String,
+    /// The first of its ports on this machine.
+    port: Option<u16>,
+    volume: Option<String>,
     args: Vec<String>,
     input: String,
     ready: Vec<String>,
@@ -101,6 +142,10 @@ pub(crate) struct Lifecycle {
     variables: Vars,
     docker: Option<PathBuf>,
     services: Vec<Service>,
+    /// The secrets, until the containers have stopped.
+    files: std::sync::Arc<Files>,
+    /// Runs when the services are there, before the first step.
+    pub(crate) migrate: Option<Box<dyn Fn() -> Result<()>>>,
     pub(crate) reload: bool,
 }
 fn call(
@@ -142,8 +187,20 @@ impl Lifecycle {
         while index < args.len() {
             match args[index].as_str() {
                 "--step-exec" | "--docker" => {
-                    let path = process::grant(args.get(index + 1).ok_or_else(grant)?)
-                        .map_err(|_| grant())?;
+                    let given = args.get(index + 1).ok_or_else(grant)?;
+                    let path = process::grant(given).map_err(|_| {
+                        let mut error = grant();
+                        let real = Path::new(given).canonicalize().ok();
+                        error["help"] = json!(match real.filter(|p| p.is_absolute()) {
+                            Some(real) => format!(
+                                "Give the program itself and not a link: {} {}",
+                                args[index],
+                                real.display()
+                            ),
+                            None => format!("{} takes the full path of a program", args[index]),
+                        });
+                        error
+                    })?;
                     let name = path
                         .file_name()
                         .and_then(|s| s.to_str())
@@ -194,6 +251,15 @@ impl Lifecycle {
             .as_object()
             .filter(|m| m.len() <= 32)
             .ok_or_else(invalid)?;
+        let secrets: BTreeSet<&str> = specs
+            .values()
+            .filter_map(|spec| spec["secretFiles"].as_object())
+            .flat_map(|files| files.values().filter_map(Value::as_str))
+            .filter(|name| variable(name))
+            .collect();
+        if !specs.is_empty() && (docker.is_none() || secrets.iter().any(|s| !pass.contains(*s))) {
+            return Err(wanted(&specs.keys().collect::<Vec<_>>(), &secrets));
+        }
         if used.len() != programs.len() || docker.is_some() == specs.is_empty() {
             return Err(grant());
         }
@@ -209,7 +275,12 @@ impl Lifecycle {
                 let value = resolve(k)
                     .filter(|s| !s.is_empty() && !s.contains('\0'))
                     .ok_or_else(|| {
-                        diagnostic("KS_ENV_MISSING", "Missing service or step variable")
+                        let mut error =
+                            diagnostic("KS_ENV_MISSING", "Missing service or step variable");
+                        error["help"] = json!(format!(
+                            "Write {k}= and its value in .env. For a new password: openssl rand -hex 32"
+                        ));
+                        error
                     })?;
                 if vars.insert(k.into(), value).is_some() {
                     return Err(invalid());
@@ -219,12 +290,45 @@ impl Lifecycle {
         };
         let mut ports = BTreeSet::from([setup["port"].as_u64().ok_or_else(invalid)? as u16]);
         let mut services = vec![];
+        let mut files = Files::none();
         for (name, spec) in specs {
-            let mut vars = if let Some(keys) = spec.get("required") {
-                required(keys)?
-            } else {
-                Vars::new()
-            };
+            let mut vars = Vars::new();
+            let mut mounts = vec![];
+            if let Some(given) = spec.get("secretFiles") {
+                let given = given
+                    .as_object()
+                    .filter(|m| m.len() <= 64 && label(name))
+                    .ok_or_else(invalid)?;
+                let names: BTreeSet<_> = given.values().filter_map(Value::as_str).collect();
+                for (secret, value) in required(&json!(names))? {
+                    if value.contains(['\n', '\r']) {
+                        return Err(invalid());
+                    }
+                    let path = files
+                        .mounted(&format!("{name}.{secret}"), &value)
+                        .ok()
+                        .and_then(|path| path.into_os_string().into_string().ok())
+                        .filter(|path| !path.contains([',', '"']))
+                        .ok_or_else(|| {
+                            broke(
+                                name,
+                                "Cannot write the secrets of a service",
+                                "Check that you may write to the temporary folder, and that its path has no comma",
+                            )
+                        })?;
+                    let source = path.trim_start_matches(r"\\?\");
+                    mounts.extend([
+                        "--mount".to_owned(),
+                        format!("type=bind,source={source},target={SECRETS}{secret},readonly"),
+                    ]);
+                }
+                for (key, secret) in given {
+                    if !variable(key) {
+                        return Err(invalid());
+                    }
+                    vars.insert(key.clone(), format!("{SECRETS}{}", text(secret)?));
+                }
+            }
             if let Some(values) = spec.get("variables") {
                 for (key, val) in values
                     .as_object()
@@ -241,7 +345,7 @@ impl Lifecycle {
                 text(&setup["name"])?,
                 name,
                 spec,
-                vars,
+                (vars, mounts),
                 &mut ports,
             )?);
         }
@@ -276,6 +380,8 @@ impl Lifecycle {
             variables,
             docker,
             services,
+            files: files.into(),
+            migrate: None,
             reload,
         }))
     }
@@ -310,25 +416,62 @@ impl Lifecycle {
                 until,
             )
         };
+        let within = |seconds| Instant::now() + Duration::from_secs(seconds);
+        // Another command clears folders like this one after twenty minutes.
+        let files = std::sync::Arc::downgrade(&self.files);
+        std::thread::spawn(move || {
+            while let Some(files) = files.upgrade() {
+                files.touch();
+                drop(files);
+                std::thread::sleep(Duration::from_secs(300));
+            }
+        });
         let result = (|| {
             for service in &self.services {
                 if Self::stopped() {
                     return Err(failed());
                 }
-                let id = docker(&service.args, Some(service.input.clone()), deadline())?;
-                if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
-                    return Err(failed());
+                let broke = |message, help: &str| broke(&service.name, message, help);
+                let here = ["image", "inspect", "--format", "{{.Id}}", &service.image];
+                if docker(&here.map(str::to_owned), None, deadline()).is_err() {
+                    eprintln!("Downloading {}: docker pull {}", service.name, service.image);
+                    let pull = ["pull", "--quiet", &service.image];
+                    docker(&pull.map(str::to_owned), None, within(900)).map_err(|_| {
+                        let help = format!(
+                            "Check that Docker runs, then: docker pull {}",
+                            service.image
+                        );
+                        broke("The image of a service is not here", &help)
+                    })?;
                 }
+                let id = docker(&service.args, Some(service.input.clone()), deadline())
+                    .ok()
+                    .filter(|id| id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+                    .ok_or_else(|| {
+                        let help = service.port.map_or(String::new(), |port| {
+                            format!("Stop what uses 127.0.0.1:{port} now, or write external: true if that is your {{name}}")
+                        });
+                        broke("A service did not start", &help)
+                    })?;
                 ids.push(id.clone());
-                let until = deadline();
+                let until = within(90);
                 let mut probe = vec!["exec".into(), id];
                 probe.extend_from_slice(&service.ready);
                 while !service.ready.is_empty() && docker(&probe, None, until).is_err() {
-                    if Self::stopped() || Instant::now() >= until {
+                    if Self::stopped() {
                         return Err(failed());
+                    }
+                    if Instant::now() >= until {
+                        let help = service.volume.as_ref().map_or(String::new(), |volume| {
+                            format!("Data of another version stops {{name}} too. To start without data: docker volume rm {volume}")
+                        });
+                        return Err(broke("A service did not become ready", &help));
                     }
                     std::thread::sleep(Duration::from_millis(200));
                 }
+            }
+            if let Some(migrate) = &self.migrate {
+                migrate()?;
             }
             self.steps(&self.before)?;
             let result = if Self::stopped() {
@@ -354,7 +497,7 @@ impl Service {
         env: &str,
         name: &str,
         spec: &Value,
-        vars: Vars,
+        (vars, mounts): (Vars, Vec<String>),
         ports: &mut BTreeSet<u16>,
     ) -> Result<Self> {
         use sha2::{Digest, Sha256};
@@ -368,7 +511,9 @@ impl Service {
                     "image"
                         | "ports"
                         | "variables"
-                        | "required"
+                        | "secretFiles"
+                        | "user"
+                        | "temp"
                         | "command"
                         | "ready"
                         | "data"
@@ -379,7 +524,10 @@ impl Service {
         {
             return Err(invalid());
         }
-        let mut args = vec!["run".into(), "--rm".into(), "--detach".into()];
+        let mut args: Vec<String> = ["run", "--rm", "--detach", "--pull", "never"]
+            .map(str::to_owned)
+            .into();
+        let mut first = None;
         if let Some(items) = spec.get("ports") {
             for item in list(items, 32)? {
                 let pair = text(item)?;
@@ -394,24 +542,34 @@ impl Service {
                 if !ports.insert(port(host)?) {
                     return Err(invalid());
                 }
+                first = first.or(Some(port(host)?));
                 args.extend(["--publish".into(), format!("127.0.0.1:{pair}")]);
             }
         }
+        let mut volume = None;
         if let Some(data) = spec.get("data") {
-            let data = text(data)?;
-            if data.len() > 240
-                || !data.starts_with('/')
-                || data[1..].split('/').any(|s| {
-                    matches!(s, "" | "." | "..")
-                        || !s
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-                })
-            {
+            let data = folder(data)?;
+            let hash = Sha256::digest(format!("{}\0{env}\0{name}", root.display()));
+            let made = format!("kscript-{hash:x}");
+            args.extend(["--volume".into(), format!("{made}:{data}")]);
+            volume = Some(made);
+        }
+        if let Some(user) = spec.get("user") {
+            let user = text(user)?;
+            let id = |s: &str| (1..=6).contains(&s.len()) && s.parse::<u32>().is_ok_and(|n| n > 0);
+            if !user.split_once(':').is_some_and(|(u, g)| id(u) && id(g)) {
                 return Err(invalid());
             }
-            let hash = Sha256::digest(format!("{}\0{env}\0{name}", root.display()));
-            args.extend(["--volume".into(), format!("kscript-{hash:x}:{data}")]);
+            // Who is not root has no use for the rights of root either.
+            args.extend(
+                ["--user", user, "--cap-drop", "ALL", "--security-opt"].map(str::to_owned),
+            );
+            args.push("no-new-privileges:true".into());
+        }
+        if let Some(items) = spec.get("temp") {
+            for item in list(items, 16)? {
+                args.extend(["--tmpfs".into(), folder(item)?.to_owned()]);
+            }
         }
         if let Some(memory) = spec.get("memory") {
             let m = text(memory)?;
@@ -441,6 +599,7 @@ impl Service {
         if !input.is_empty() {
             args.extend(["--env-file".into(), "/dev/stdin".into()])
         }
+        args.extend(mounts);
         args.push(image.into());
         if let Some(command) = spec.get("command") {
             args.extend(words(command)?)
@@ -454,6 +613,14 @@ impl Service {
         if ready.len() > 62 || ready.iter().map(String::len).sum::<usize>() > 16316 {
             return Err(invalid());
         }
-        Ok(Self { args, input, ready })
+        Ok(Self {
+            name: name.to_owned(),
+            image: image.to_owned(),
+            port: first,
+            volume,
+            args,
+            input,
+            ready,
+        })
     }
 }

@@ -1086,7 +1086,12 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         if modules::at_once() || args.iter().any(|arg| arg == "--jobs") {
             runs_jobs(&args)?;
         }
-        local_service::expand(&mut args)?;
+        if let Some(migrate) = local_service::expand(&mut args)? {
+            match &mut lifecycle {
+                Some(plan) => plan.migrate = Some(migrate),
+                None => migrate()?,
+            }
+        }
     }
     #[cfg(all(feature = "host", feature = "ide"))]
     if let [name, rest @ ..] = args.as_slice()
