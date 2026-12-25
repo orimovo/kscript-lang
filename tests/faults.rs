@@ -227,3 +227,109 @@ try { throw Late(message: "now") } catch Late as e { echo "{e.minutes} {e.messag
         );
     }
 }
+
+#[test]
+fn a_catch_of_a_parent_takes_its_children() {
+    Script::new(
+        r#"error Storage { path: string = "?" }
+error Missing extends Storage { retries: int = 1 }
+error Gone extends Missing
+error Full extends IO { left: int }
+fn fail(n: int) {
+    if n == 0 => throw Storage "s" { path: "a" }
+    if n == 1 => throw Missing "m"
+    if n == 2 => throw Gone "g" { path: "c" }
+    throw Full "f" { left: 2 }
+}
+for n in 0..3 {
+    try { fail(n) } catch Storage as e { echo "{e.type} {e.path}" }
+}
+try { fail(2) } catch Missing as e { echo "{e.type} {e.retries}" }
+try {
+    try { fail(1) } catch Storage { throw }
+} catch Missing as e { echo "{e.retries}" }
+try { fail(3) } catch IO as e { echo "{e.type} {e.left}" }
+try {
+    try { fail(0) } catch Missing { echo "no" }
+} catch err { echo "passed {err.type}" }
+echo fail(2) catch Storage => "short"
+try { fail(1) } catch Gone { echo "no" } catch Missing { echo "child first" } catch Storage { echo "no" }
+"#,
+    )
+    .parity(Ok(&[
+        "Storage a",
+        "Missing ?",
+        "Gone c",
+        "Gone 1",
+        "1",
+        "Full 2",
+        "passed Storage",
+        "short",
+        "child first",
+    ]));
+    for (source, code) in [
+        (
+            "error A {}\nerror B extends A\ntry { throw B \"b\" } catch A { echo 1 } catch B { echo 2 }\n",
+            "KS_UNREACHABLE",
+        ),
+        ("error A extends B\nerror B extends A\n", "KS_TYPE"),
+        ("error A extends A\n", "KS_TYPE"),
+        ("error A extends Nothing\n", "KS_TYPE"),
+        ("error A extends Forbidden\n", "KS_TYPE"),
+        ("struct S { a: int }\nerror A extends S\n", "KS_TYPE"),
+        ("error A { n: int }\nerror B extends A { n: string }\n", "KS_DUPLICATE"),
+    ] {
+        assert_eq!(Script::new(source).invoke("check", &[], 3)["code"], code, "{source}");
+    }
+}
+
+#[test]
+fn a_child_answers_with_its_parents_status() {
+    let program = Script::new(
+        r#"error Missing extends NotFound { id: int }
+error Deleted extends Missing
+error Taken(status: 409, exposed) { seat: string }
+error Held extends Taken { until: int }
+error Late(status: 503) extends Taken { seat: string }
+error Plain extends IO
+echo 1
+"#,
+    );
+    let described = program.invoke("describe", &[], 0);
+    let of = |name: &str| {
+        let types = described["types"].as_array().unwrap();
+        let found = types.iter().find(|t| t["name"] == name).unwrap();
+        (found["status"].as_i64(), found["exposed"].as_bool())
+    };
+    assert_eq!(of("Missing").0, Some(404));
+    assert_eq!(of("Deleted").0, Some(404));
+    assert_eq!(of("Held"), (Some(409), Some(true)));
+    assert_eq!(of("Late").0, Some(503));
+    assert_eq!(of("Plain").0, None);
+    // What an exposed parent sends, a child sends too.
+    let hidden = "error Taken(status: 409, exposed) { seat: string }\nerror Held extends Taken { by: any }\n";
+    assert_eq!(
+        Script::new(hidden).invoke("check", &[], 3)["code"],
+        "KS_EXPOSE"
+    );
+}
+
+#[test]
+fn a_child_caught_by_its_parent_is_checked_as_itself() {
+    Script::new(
+        r#"error Storage { at: duration }
+error Missing extends Storage { seen: duration }
+fn give(kind: string) {
+    let sent: map = {type: kind, message: "m", at: "2s", seen: "3s"}
+    throw sent
+}
+for kind in ["Storage", "Missing"] {
+    try { give(kind) } catch Storage as e { echo "{e.at + 1s} {e->has('seen')}" }
+}
+try {
+    try { give("Missing") } catch Storage { throw }
+} catch Missing as e { echo e.seen + 1s }
+"#,
+    )
+    .parity(Ok(&["3s false", "3s true", "4s"]));
+}

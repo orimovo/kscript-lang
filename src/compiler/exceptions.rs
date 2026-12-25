@@ -127,6 +127,15 @@ impl Compiler<'_, '_> {
         self.emit(Op::Load(slot));
         Ok(())
     }
+    /// A `catch` after that of its parent never runs.
+    fn not_taken(&self, kind: &str, below: &[&str], at: Span) -> Result<()> {
+        let taken = |part: &str| below.contains(&part.rsplit('.').next().unwrap_or(part));
+        if kind.split('|').all(taken) {
+            let text = "An earlier catch of the parent takes this error";
+            return Err(err("KS_UNREACHABLE", at, text));
+        }
+        Ok(())
+    }
     /// The type a declared `error` gives a handler's binding, when the clause
     /// names exactly one.
     fn declared_error(&self, kind: &str) -> Option<String> {
@@ -155,9 +164,22 @@ impl Compiler<'_, '_> {
         let Some(ty) = kind.and_then(|k| self.declared_error(k)) else {
             return Ok(false);
         };
+        // A child is checked as itself, so it keeps its own fields.
+        let mut checked = vec![];
+        for (child, id) in self.cx.checked_below(kind.unwrap_or_default()) {
+            let other = self.filter_error(slot, child);
+            self.emit(Op::Load(slot));
+            self.cast("any", &format!("#{id}"), None)?;
+            self.emit(Op::Store(slot));
+            checked.push(self.emit(Op::Jump(0)));
+            self.patch(other);
+        }
         self.emit(Op::Load(slot));
         self.cast("any", &ty, None)?;
         self.emit(Op::Store(slot));
+        for jump in checked {
+            self.patch(jump);
+        }
         if let Some(binding) = self.scopes.last_mut().and_then(|scope| scope.get_mut(name)) {
             binding.kind = ty;
         }
@@ -197,9 +219,9 @@ impl Compiler<'_, '_> {
         };
         // A payload names only declared fields, so a misspelling is not
         // dropped silently when the value is checked.
-        if let Some(decl) = crate::compiler::declaration(self.cx.modules, self.module, name) {
+        if let Some(declared) = rule_id(&ty) {
             for (i, (key, field)) in fields.iter().enumerate() {
-                if !decl.members.iter().any(|(declared, _)| declared == key) {
+                if !self.cx.program.rules[declared].fields.contains_key(key) {
                     let at = keys.get(i).copied().unwrap_or_else(|| span(field));
                     return Err(err("KS_FIELD", at, "Unknown error field"));
                 }
@@ -207,8 +229,14 @@ impl Compiler<'_, '_> {
         }
         let mut checked = value.clone();
         if let E::Map(fields, keys) = &mut checked.kind {
-            let decl = crate::compiler::declaration(self.cx.modules, self.module, name);
-            for (key, default) in decl.iter().flat_map(|decl| &decl.defaults) {
+            let declarations = &self.cx.declarations;
+            let id = self.cx.lookup(self.module, name);
+            let above = match id {
+                Some(id) => self.cx.traits(id, (*start, *end))?,
+                None => vec![],
+            };
+            let family = id.into_iter().chain(above);
+            for (key, default) in family.flat_map(|id| &declarations[id].defaults) {
                 if !fields.iter().any(|(written, _)| written == key) {
                     let mut default = default.clone();
                     (default.start, default.end) = (value.start, value.end);
@@ -390,7 +418,7 @@ impl Compiler<'_, '_> {
         let slot = self.declare("err", "map".into(), false)?;
         self.emit(Op::Store(slot));
         self.pass_refusal(slot);
-        let skip = kind.map(|k| self.filter_error(slot, k));
+        let skip = kind.map(|k| self.filter_error(slot, &self.family(k)));
         // The type sits between `catch` and the `=>` before the fallback.
         let at = kind
             .and_then(|k| {
@@ -475,6 +503,8 @@ impl Compiler<'_, '_> {
         if !catches.is_empty() {
             self.pass_refusal(payload);
         }
+        // The errors that an earlier `catch` of their parent takes.
+        let mut below = vec![];
         for catch in catches {
             self.refusal_filter(catch.kind.as_deref(), catch.kind_at)?;
             if let Some(kind) = &catch.kind {
@@ -485,9 +515,15 @@ impl Compiler<'_, '_> {
             let slot = self.declare(&catch.name, "map".into(), false)?;
             self.emit(Op::Load(payload));
             self.emit(Op::Store(slot));
-            let skip = catch.kind.as_ref().map(|k| self.filter_error(slot, k));
-            let typed =
-                self.typed_failure(slot, &catch.name, catch.kind.as_deref(), catch.kind_at)?;
+            if let Some(kind) = &catch.kind {
+                self.not_taken(kind, &below, catch.kind_at)?;
+                if catch.filter.is_none() {
+                    below.extend(self.cx.below(kind));
+                }
+            }
+            let kind = catch.kind.as_deref();
+            let skip = kind.map(|k| self.filter_error(slot, &self.family(k)));
+            let typed = self.typed_failure(slot, &catch.name, kind, catch.kind_at)?;
             // A bare `throw` in a typed handler rethrows the checked copy, so
             // nothing outside the declaration travels on.
             self.caught.push(if typed { slot } else { payload });

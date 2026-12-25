@@ -3039,16 +3039,17 @@ impl<'a> Parser<'a> {
             "export"
                 if top
                     && (matches!(self.ahead(1), "type" | "interface" | "enum")
-                        || self.ahead(1) == "error" && matches!(self.ahead(3), "{" | "(")
+                        || self.ahead(1) == "error" && matches!(self.ahead(3), "{" | "(" | "extends")
                         || self.ahead(1) == "sealed" && self.ahead(2) == "type"
                         || self.ahead(1) == "json" && self.ahead(3) == "for") =>
             {
                 self.bump();
                 S::Type(self.refinement(true)?)
             }
-            // `error` stays an ordinary name unless a name and a bracket follow.
+            // `error` stays an ordinary name unless a name and a bracket or
+            // `extends` follow.
             "error"
-                if matches!(self.ahead(2), "{" | "(")
+                if matches!(self.ahead(2), "{" | "(" | "extends")
                     && self.tokens.get(self.at + 1).is_some_and(|next| {
                         next.word()
                             && !next.newline
@@ -3282,8 +3283,28 @@ impl<'a> Parser<'a> {
             ));
         }
         let (choices, one_of, mut defaults) = errors::answer(self)?;
-        // The braces may be left out when the brackets already make it one.
-        let fields = choices.is_empty() && defaults.is_empty() || self.text() == "{";
+        let mut with = vec![];
+        if self.take("extends") {
+            let word = self.peek();
+            // `alias.Name` names an exported error of another file.
+            let parent = if self.ahead(1) == "." {
+                let alias = self.name()?;
+                self.need(".")?;
+                format!("{alias}.{}", self.type_name()?)
+            } else {
+                self.type_name()?
+            };
+            // An add-on passes on a refusal by its name alone.
+            if parent.rsplit('.').next() == Some("Forbidden") {
+                let text = "An error cannot extend Forbidden";
+                return Err(diagnostic_at("KS_TYPE", text, word.start, self.end()));
+            }
+            with.push(parent);
+        }
+        // The braces may be left out when the brackets or a parent already make
+        // it one.
+        let fields =
+            choices.is_empty() && defaults.is_empty() && with.is_empty() || self.text() == "{";
         if fields {
             self.tokens[self.at].block = true;
             self.need("{")?;
@@ -3334,6 +3355,7 @@ impl<'a> Parser<'a> {
             error: true,
             spans,
             defaults,
+            with,
             ..Refinement::default()
         })
     }

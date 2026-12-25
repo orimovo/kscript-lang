@@ -29,6 +29,32 @@ impl Context<'_> {
                 (rule.min, rule.one_of) = (Some(status), decl.one_of);
             }
         }
+        // After every status that is written, whose errors may stand below.
+        for (owner, module) in modules.iter().enumerate().skip(first) {
+            for (index, stmt) in module.stmts.iter().enumerate() {
+                let S::Type(decl) = &stmt.kind else { continue };
+                if !decl.error || !decl.choices.is_empty() || decl.with.is_empty() {
+                    continue;
+                }
+                let id = self.type_ids[owner][decl.name.as_str()];
+                let (status, exposed) = self.inherited_status(id);
+                if exposed {
+                    self.sendable_fields(id, decl)
+                        .map_err(|e| in_declaration(module, index, e))?;
+                }
+                let rule = &mut self.program.rules[id];
+                (rule.min, rule.one_of) = (status, exposed);
+            }
+        }
+        Ok(())
+    }
+
+    /// A child of an exposed error shows its own fields too.
+    fn sendable_fields(&self, id: usize, decl: &Refinement) -> Result<()> {
+        let fields = &self.program.rules[id].fields;
+        for ((name, _), &at) in decl.members.iter().zip(&decl.spans).skip(OWN) {
+            self.sendable(fields.get(name).map_or("", String::as_str), at)?;
+        }
         Ok(())
     }
 
