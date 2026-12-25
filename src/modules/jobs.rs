@@ -100,9 +100,9 @@ impl Graph<'_> {
                      try {{ return w.answered({place}->handle(item)) }} catch err {{ return w.threw(err) }}\n}}\n"
                 )
                 .unwrap();
-                write!(
+                writeln!(
                     turns,
-                    "if turn.job == \"{name}\" => return w.settle(turn, call{n}(turn.data), log)\n"
+                    "if turn.job == \"{name}\" => return w.settle(turn, call{n}(turn.data), log)"
                 )
                 .unwrap();
                 aliases.insert(format!("m{id}"), id);

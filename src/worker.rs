@@ -204,7 +204,8 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
     words::repeat(&mut compiled.program.rules);
     compiled.program.arm_reads();
     compiled.program.lend();
-    let (mut options, mut given) = words::split(args.to_vec()).map_err(misfit)?;
+    let all = args.to_vec();
+    let (mut options, mut given) = words::split(all).map_err(misfit)?;
     // Wherever it stands, unlike in a command that ends with one document.
     let json = json || options.iter().any(|flag| flag == "--json");
     options.retain(|flag| flag != "--json");
