@@ -131,8 +131,9 @@ On a server the queue has a place that you choose. Put `kscript-services` in a p
 | Works with | `run`, `serve`, `worker`, `schedule` and `queue`. With `test`, each test file gets data of its own that is gone afterwards |
 | Program | Only the `kscript-services` beside `kscript`, and only when it is the one of the installed library release. Nothing is downloaded, and nothing in the project can replace it |
 | Data | `.kscript/services/jobs.sqlite` in the project folder. Only you can read it, and Git ignores it. Delete the folder to start again |
-| Has only | A queue. For a database, mail and the rest write [your own configuration](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md) |
-| Refused | With `KSCRIPT_ENV=prod`, in `build`, and with an `--edit` folder that contains it |
+| Accounts | A project with `kscript/auth` gets them too, in `identity.sqlite`. [`kscript serve` shows their mail](auth.md#sign-in-on-your-own-computer) |
+| Has only | A queue and accounts. For a database, mail and the rest write [your own configuration](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md) |
+| Refused | In `prod` and `production`, in `build`, and with an `--edit` folder that contains it. With accounts also `--listen-public` |
 
 It gives a right only because you write it. Leave out `--service`, and a program has no queue.
 

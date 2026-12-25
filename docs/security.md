@@ -986,19 +986,21 @@ A handler of a job is the application's code. It runs with the application's rig
 
 ## The local service
 
-`--service local` starts the `kscript-services` beside `kscript`, with settings and a queue in `.kscript/services` of the project.
+`--service local` starts the `kscript-services` beside `kscript`, with settings and a queue in `.kscript/services` of the project, and accounts when it uses `kscript/auth`.
 
 | Threat | Guard |
 | --- | --- |
 | Another program in its place | Its SHA-256 must be the one that the installed library release lists. A project, `PATH` and the network are never asked |
 | A project that brings a changed copy | The copy and its settings are written again at each start when they differ |
-| Settings that point elsewhere | They name one file, the queue of this project. There is no database, mail or key in them |
+| Settings that point elsewhere | They name the queue of this project, and its accounts and outbox. There is no database, mail service or key in them |
+| A mailed link in a log | `kscript serve` shows it only when its error output is a terminal, once, without control characters. Otherwise it stays in the outbox (mode 0700) |
+| A link that leads to somebody else | It always starts with `http://localhost` and the port of this server. With accounts, `--listen-public` is refused |
 | A link, a hard link or a folder of somebody else at one of these paths | Refused, also for `.kscript` itself |
 | Another user of the machine | The folder has mode 0700 and its files 0600. On Windows it has the rights of the project folder |
 | A program that changes the service it uses | Refused when a folder of `--edit` contains it |
-| Use on a server | Refused with `KSCRIPT_ENV=prod` and in `kscript build` |
+| Use on a server | Refused in the environments `prod` and `production`, named by `--env` or `KSCRIPT_ENV`, and in `kscript build` |
 
-Tests: [worker.rs](../tests/worker.rs), [local_service.rs](../tests/local_service.rs) and, in kscript-libraries, `worker_command.py`.
+Tests: [worker.rs](../tests/worker.rs), [local_service.rs](../tests/local_service.rs) and, in kscript-libraries, `worker_command.py` and `signed_in.py`.
 
 ## Plain runs of a web entry
 

@@ -1580,7 +1580,12 @@ impl Host {
                 let address = listener.local_addr().map_err(|_| "KS_IO")?;
                 let _ = writeln!(io::stderr(), "LISTENING {address}");
                 if self.announce_http {
-                    let _ = writeln!(io::stderr(), "Serving http://{address}/");
+                    #[cfg(feature = "ide")]
+                    let local = crate::local_service::listening(address);
+                    #[cfg(not(feature = "ide"))]
+                    let local: Option<String> = None;
+                    let site = local.unwrap_or_else(|| format!("http://{address}"));
+                    let _ = writeln!(io::stderr(), "Serving {site}/");
                     if self.public {
                         let _ = writeln!(io::stderr(), "Warning  --listen-public exposes plain HTTP. Use a TLS reverse proxy for public HTTPS.");
                     }

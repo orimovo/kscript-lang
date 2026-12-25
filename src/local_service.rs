@@ -1,19 +1,36 @@
 //! `--service local`: the `kscript-services` beside `kscript`, with a store of
 //! its own for the project in `.kscript/services`. The program runs from a
-//! private copy, because it reads its settings from the file beside it.
-use crate::{Result, catalogue, diagnostic, environment, modules};
+//! private copy, because it reads its settings from the file beside it. A
+//! project with `kscript/auth` gets accounts too, whose mail goes to nobody:
+//! `kscript serve` shows it in the terminal.
+use crate::{Result, catalogue, diagnostic, modules};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     env, fs,
-    io::{ErrorKind, Write},
+    io::{self, ErrorKind, IsTerminal, Read, Write},
+    net::SocketAddr,
     path::{Path, PathBuf},
+    sync::OnceLock,
+    thread,
+    time::Duration,
 };
 
 const LOCAL: &str = "local";
 const FOLDER: [&str; 2] = [".kscript", "services"];
 const SETTINGS: &str = "kscript-services.json";
 const STORE: &str = "jobs.sqlite";
+const AUTH: &str = "kscript/auth";
+const ACCOUNTS: &str = "identity.sqlite";
+const OUTBOX: &str = "outbox";
+/// The site of the mails. `kscript serve` adds the port that it listens on.
+const SITE: &str = "http://localhost";
+/// No mail of the service is as large.
+const MESSAGE: u64 = 64 * 1024;
+/// How often the outbox is read.
+const POLL: Duration = Duration::from_millis(300);
+/// Where the mails of this project wait, once a command has accounts.
+static MAIL: OnceLock<PathBuf> = OnceLock::new();
 const RELEASES: &str = "https://github.com/orimovo/kscript-libraries/releases";
 /// No provider is as large. One that is, is not read.
 const MOST: u64 = 128 * 1024 * 1024;
@@ -61,10 +78,13 @@ pub(crate) fn expand(args: &mut Vec<String>) -> Result<()> {
             "Start it with --service and the full path of kscript-services on that machine.".into(),
         ));
     }
-    // Only a chosen production environment, as for the other tools.
-    if (env::var_os("KSCRIPT_ENV").is_some() || args.iter().any(|arg| arg == "--env"))
-        && environment(&mut args.clone())? == "prod"
-    {
+    // Whoever chose production gets none, wherever the flag stands. Another
+    // environment cannot be talked into it: the shell of a server counts too.
+    let flag = args.iter().position(|arg| arg == "--env");
+    let flag = flag.and_then(|at| args.get(at + 1).cloned());
+    let chosen = modules::environment::chosen().map(|(name, _)| name);
+    let names = [env::var("KSCRIPT_ENV").ok(), flag, chosen];
+    if (names.iter().flatten()).any(|name| modules::environment::guarded(name)) {
         return Err(refused(
             "The local service is for development",
             r#"Put kscript-services in a private folder with a kscript-services.json beside it, such as {"jobs":"/srv/app/data/jobs.sqlite"}. Then use --service /srv/app/bin/kscript-services."#.into(),
@@ -80,7 +100,15 @@ pub(crate) fn expand(args: &mut Vec<String>) -> Result<()> {
     } else {
         folder(args)?
     };
-    let program = prepare(&folder, &bytes)?;
+    let accounts = accounts(&folder);
+    // The store is for one person, and its links open on this computer only.
+    if accounts && args.iter().any(|arg| arg == "--listen-public") {
+        return Err(refused(
+            "Accounts of the local service are for this computer only",
+            "Leave out --listen-public, or name a service with settings of its own: --service /path/to/kscript-services.".into(),
+        ));
+    }
+    let program = prepare(&folder, &bytes, accounts)?;
     args[at + 1] = text(&program)?;
     Ok(())
 }
@@ -161,6 +189,77 @@ fn folder(args: &[String]) -> Result<PathBuf> {
         ));
     }
     Ok(root)
+}
+
+/// Whether the project itself uses accounts. A manifest that cannot be read
+/// is said by whoever loads the program.
+fn accounts(root: &Path) -> bool {
+    fs::read(root.join("kscript.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .is_some_and(|manifest| manifest["dependencies"].get(AUTH).is_some())
+}
+
+/// `kscript serve` listens now. With local accounts it gives the address to
+/// show, and shows the mails from here on. A link opens a session, so it goes
+/// to a terminal and never to a file or a program that reads this output.
+pub(crate) fn listening(address: SocketAddr) -> Option<String> {
+    let outbox = MAIL.get().filter(|_| address.ip().is_loopback())?;
+    let site = format!("{SITE}:{}", address.port());
+    if io::stderr().is_terminal() {
+        let site = site.clone();
+        let show = move || {
+            loop {
+                for mail in taken(outbox, &site) {
+                    let _ = write!(io::stderr(), "{mail}");
+                }
+                thread::sleep(POLL);
+            }
+        };
+        let _ = thread::Builder::new().spawn(show);
+    } else {
+        eprintln!(
+            "NOTE  Account mail is shown in a terminal only. It stays in {}/{}/{OUTBOX}",
+            FOLDER[0], FOLDER[1]
+        );
+    }
+    Some(site)
+}
+
+/// Takes the finished mails out of the outbox, as lines for the terminal.
+fn taken(outbox: &Path, site: &str) -> Vec<String> {
+    let entries = fs::read_dir(outbox).into_iter().flatten().flatten();
+    let shown = entries.filter_map(|entry| {
+        let path = entry.path();
+        let name = path.file_name()?.to_str()?;
+        if !(name.starts_with("ks-")
+            && name.ends_with(".json")
+            && entry.file_type().ok()?.is_file())
+        {
+            return None;
+        }
+        let mut bytes = vec![];
+        let file = fs::File::open(&path).ok()?;
+        file.take(MESSAGE).read_to_end(&mut bytes).ok()?;
+        let mail: Value = serde_json::from_slice(&bytes).ok()?;
+        // Of two servers in one project, the one that removes it shows it.
+        fs::remove_file(&path).ok()?;
+        let plain = |key: &str| -> String {
+            let text = mail[key].as_str().unwrap_or_default();
+            text.chars().filter(|c| !c.is_control()).collect()
+        };
+        let link = plain("link");
+        let link = match link.strip_prefix(SITE) {
+            Some(page) if page.starts_with('/') => format!("      {site}{page}\n"),
+            _ => String::new(),
+        };
+        Some(format!(
+            "MAIL  {}  {}\n{link}",
+            plain("address"),
+            plain("subject")
+        ))
+    });
+    shown.collect()
 }
 
 /// Who owns a file, where the system says so.
@@ -268,7 +367,7 @@ impl Folder {
 }
 
 /// Writes what the service needs, and nothing that is there already.
-fn prepare(root: &Path, program: &[u8]) -> Result<PathBuf> {
+fn prepare(root: &Path, program: &[u8], accounts: bool) -> Result<PathBuf> {
     let outer = root.join(FOLDER[0]);
     let path = outer.join(FOLDER[1]);
     directory(&outer)?;
@@ -315,18 +414,87 @@ fn prepare(root: &Path, program: &[u8]) -> Result<PathBuf> {
             }
         }
     }
-    let store = text(&folder.path.join(STORE))?;
     // SQLite takes no path with this prefix of Windows.
-    let store = store.trim_start_matches(r"\\?\");
-    let settings = json!({ "jobs": store }).to_string();
-    folder.put(SETTINGS, settings.as_bytes(), 0o600)?;
+    let inside = |name: &str| -> Result<Value> {
+        let path = text(&folder.path.join(name))?;
+        Ok(json!(path.trim_start_matches(r"\\?\")))
+    };
+    let mut settings = json!({ "jobs": inside(STORE)? });
+    if accounts {
+        folder.has(ACCOUNTS)?;
+        let outbox = folder.path.join(OUTBOX);
+        directory(&outbox)?;
+        if fs::symlink_metadata(&outbox)
+            .map(|meta| owner(&meta))
+            .map_err(&fail)?
+            != user
+        {
+            return Err(foreign(&outbox));
+        }
+        private(&outbox, 0o700).map_err(&fail)?;
+        settings["identity"] = inside(ACCOUNTS)?;
+        settings["recoveryOutbox"] = inside(OUTBOX)?;
+        settings["mail"] = json!({ "site": SITE, "from": "site@example.test" });
+        let _ = MAIL.set(outbox);
+    }
+    folder.put(SETTINGS, settings.to_string().as_bytes(), 0o600)?;
     let name = format!("kscript-services{}", env::consts::EXE_SUFFIX);
     folder.put(&name, program, 0o700)?;
     if new {
         eprintln!(
-            "Made a queue for this project in {}/{}",
-            FOLDER[0], FOLDER[1]
+            "Made {} for this project in {}/{}",
+            if accounts {
+                "a queue and accounts"
+            } else {
+                "a queue"
+            },
+            FOLDER[0],
+            FOLDER[1]
         );
     }
     Ok(folder.path.join(name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mail_is_shown_once_and_only_as_plain_text() {
+        let outbox = env::temp_dir().join(format!("ks-shown-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&outbox);
+        fs::create_dir(&outbox).unwrap();
+        let put = |name: &str, text: &str| fs::write(outbox.join(name), text).unwrap();
+        let mail = |link: &str| {
+            json!({"address":"a\u{1b}[2J@b.test","subject":"Hi\nthere","link":link,"code":"kept"})
+                .to_string()
+        };
+        put(
+            "ks-sign-in-1.json",
+            &mail("http://localhost/sign-in?code=x"),
+        );
+        // Unfinished, being sent, damaged, or of somebody else.
+        for name in [
+            "ks-sign-in-2.pending",
+            "ks-sign-in-3.json.7.claim",
+            "other.json",
+        ] {
+            put(name, &mail("http://localhost/in"));
+        }
+        put("ks-sign-in-4.json", "{");
+        let shown = taken(&outbox, "http://localhost:8080");
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].lines().count(), 2);
+        assert!(shown[0].contains(" http://localhost:8080/sign-in?code=x\n"));
+        assert!(!shown[0].contains('\u{1b}') && !shown[0].contains("kept"));
+        assert!(taken(&outbox, SITE).is_empty());
+        assert_eq!(fs::read_dir(&outbox).unwrap().count(), 4);
+        // A link that leads somewhere else is not one of this service.
+        for link in ["http://localhost.example/x", "https://shop.example/x", ""] {
+            put("ks-sign-in-5.json", &mail(link));
+            assert_eq!(taken(&outbox, SITE)[0].lines().count(), 1, "{link}");
+        }
+        fs::remove_dir_all(&outbox).unwrap();
+        assert!(taken(&outbox, SITE).is_empty());
+    }
 }

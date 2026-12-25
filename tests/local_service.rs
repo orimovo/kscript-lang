@@ -270,3 +270,77 @@ fn it_is_for_development_and_out_of_reach_of_an_edit() {
     );
     assert!(output.status.success(), "{output:?}");
 }
+
+#[test]
+fn a_project_with_accounts_gets_a_private_store_and_outbox_for_them() {
+    let place = Place::new("accounts");
+    fs::create_dir(place.at("app/auth")).unwrap();
+    place.put(
+        "app/auth/kscript.json",
+        r#"{"schemaVersion":1,"name":"kscript/auth","kind":"library","version":"1.0.0","exports":{".":"index.kscript"}}"#,
+    );
+    place.put("app/auth/index.kscript", "export fn on(): bool => true\n");
+    place.put(
+        "app/kscript.json",
+        r#"{"schemaVersion":1,"dependencies":{"acme/clock":{"path":"clock","host":["clock"]},"kscript/auth":{"path":"auth"}}}"#,
+    );
+    let lock = Command::new(place.at("bin/kscript"))
+        .current_dir(place.at("app"))
+        .env_remove("KSCRIPT_ENV")
+        .args(["lock", "main.kscript"])
+        .output()
+        .unwrap();
+    assert!(lock.status.success(), "{lock:?}");
+    place.ok();
+    let made = place.made();
+    let settings = fs::read(made.join("kscript-services.json")).unwrap();
+    let settings: Value = serde_json::from_slice(&settings).unwrap();
+    assert_eq!(settings["identity"], json!(made.join("identity.sqlite")));
+    assert_eq!(settings["recoveryOutbox"], json!(made.join("outbox")));
+    // It mails nobody, and its links open on this computer.
+    assert_eq!(settings["mail"]["site"], "http://localhost");
+    assert!(settings["mail"].get("sendgrid").is_none());
+    assert_eq!(mode(&made.join("outbox")), 0o700);
+    fs::set_permissions(made.join("outbox"), fs::Permissions::from_mode(0o755)).unwrap();
+    place.ok();
+    assert_eq!(mode(&made.join("outbox")), 0o700);
+    // Whoever is not on this computer has no use of them.
+    place.refused(&["serve", "main.kscript", "--listen-public", "0.0.0.0:0"]);
+    // A folder or a store of somebody else's choice.
+    let aside = place.at("aside");
+    fs::create_dir(&aside).unwrap();
+    fs::remove_dir(made.join("outbox")).unwrap();
+    symlink(&aside, made.join("outbox")).unwrap();
+    place.refused(&RUN);
+    fs::remove_file(made.join("outbox")).unwrap();
+    symlink(aside.join("store"), made.join("identity.sqlite")).unwrap();
+    place.refused(&RUN);
+    fs::remove_file(made.join("identity.sqlite")).unwrap();
+    place.ok();
+}
+
+#[test]
+fn production_gets_none_wherever_its_name_stands() {
+    let place = Place::new("production");
+    for name in ["prod", "production"] {
+        place.refused(&["run", "main.kscript", "--env", name]);
+        let output = Command::new(place.at("bin/kscript"))
+            .current_dir(place.at("app"))
+            .env("KSCRIPT_ENV", name)
+            .args(["run", "main.kscript", "--service", "local", "--env", "dev"])
+            .output()
+            .unwrap();
+        let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(data["diagnostics"][0]["code"], "KS_LOCAL_SERVICE", "{data}");
+    }
+    // The flag may stand before the service or behind it.
+    let lock = Command::new(place.at("bin/kscript"))
+        .current_dir(place.at("app"))
+        .env_remove("KSCRIPT_ENV")
+        .args(["lock", "main.kscript", "--env", "local"])
+        .output()
+        .unwrap();
+    assert!(lock.status.success(), "{lock:?}");
+    let output = place.run("app", &["run", "main.kscript", "--env", "local"]);
+    assert!(output.status.success(), "{output:?}");
+}

@@ -111,7 +111,24 @@ routes {
 
 ### Sign in on your own computer
 
-`kscript serve main.kscript --env local` lets sign-in work on `http://localhost`, `127.0.0.1` and `[::1]` with any port, also in Safari. All of these must hold:
+```sh
+kscript lock main.kscript --env local
+kscript serve main.kscript --env local --service local
+```
+
+There is nothing to configure. `--service local` keeps accounts in [`.kscript/services`](queues.md#the-local-queue) of the project and mails nobody. When a page asks for a mailed link, your terminal shows it:
+
+```
+Serving http://localhost:8000/
+MAIL  ada@example.com  Sign in to localhost
+      http://localhost:8000/sign-in?code=...
+```
+
+- Open the address that is shown there. A cookie of `localhost` does not count on `127.0.0.1`.
+- A link opens a session, so it goes to a terminal only. Otherwise the mail stays in `.kscript/services/outbox`, and the program says so.
+- The links lead to `/sign-in`, `/verify-address`, `/change-address` and `/reset-password`.
+
+`--env local` lets sign-in work on `http://localhost`, `127.0.0.1` and `[::1]` with any port, also in Safari. All of these must hold:
 
 - The program runs from its source. A built program never accepts `http`, whatever a setting says.
 - The environment is `local` or `dev`.
