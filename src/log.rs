@@ -250,12 +250,15 @@ fn words(value: &Val) -> String {
     match value {
         Hidden(_) => "<hidden>".into(),
         Val::Function(_) => "<function>".into(),
+        Val::Duration(0) => "0s".into(),
         // As a person writes one.
         Val::Duration(ms) => {
             let units = [("h", 3_600_000), ("m", 60_000), ("s", 1000), ("ms", 1)];
             let whole = units.into_iter().find(|(_, size)| ms % size == 0);
             whole.map_or(String::new(), |(unit, size)| format!("{}{unit}", ms / size))
         }
+        // Never text. A debugger says it the same way.
+        Val::Bytes(bytes) => format!("bytes ({})", bytes.len()),
         value => value.checked_text().unwrap_or_default(),
     }
 }

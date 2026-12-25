@@ -314,7 +314,7 @@ echo first == uuid.new()    // false
 echo third > second         // true
 ```
 
-Take `uuid.v7()` for the key of a table: new rows go to the end of the index. Each is greater than the one before it, also inside one millisecond. A [test](testing.md#fix-the-time-and-the-numbers) can make both repeat. Random numbers, picks and tokens are in [kscript/random](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-random).
+Take `uuid.v7()` for the key of a table: new rows go to the end of the index. Within one run, each is greater than the one before it, also inside one millisecond. Two workers of a server agree to the millisecond. A [test](testing.md#fix-the-time-and-the-numbers) can make both repeat. Random numbers, picks and tokens are in [kscript/random](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-random).
 
 ## Dates and times
 
@@ -377,14 +377,14 @@ echo page->join("../about")            // https://example.com/about
 | Members | `scheme`, `host`, `port`, `path`, `query`, `fragment`, `origin`. `query` is a map, where a name that comes twice has a list |
 | `with(path:, query:, fragment:)` | Changes what you name. In `query`, `null` drops a name and a list writes it more than once |
 | `join(link)` | What a link on that page points to. It stays on the same origin unless you give a whole address |
-| `KS_URL` | A name or password in the address, a space, no host, another scheme, `//other.example` in `join`, over 8 KiB, a host such as `127.1` that only looks like a name |
+| `KS_URL` | A name or password in the address, a space, no host, another scheme, `//other.example` in `join`, over 8 KiB, a host such as `127.1` that only looks like a name. `join` with a link that a visitor sent fails as [`Type`](errors.md), so `catch` takes it |
 | A host with other letters | Write its `xn--` form |
 
 The error does not repeat the address, because it can hold a password. A `url` gives no right to connect.
 
 ### A link that a visitor sent
 
-It can lead to another site, also through `join`. Compare the `origin` before you follow it or redirect to it:
+It can lead to another site, also through `join`. Compare the `origin` before you follow it or redirect to it, and redirect to the whole address. A `path` can begin with `//`, and a browser reads that alone as another site:
 
 ```kscript
 error Elsewhere { }

@@ -23,6 +23,7 @@ echo page == "https://example.com:443/books?sort=title&tag=a&tag=b%20c&x#top"
 struct Link { to: url }
 fn read(data: any): Link => data
 echo read({to: "ws://a.test"})->toJson()
+echo local->toJson()
 fn text(value: string): int => value.length
 echo text(local)
 echo page->startsWith("https://example.com/")"#,
@@ -43,6 +44,7 @@ true
 0
 true
 {"to":"ws://a.test/"}
+"http://[::1]:8080/"
 18
 true"#,
     );

@@ -212,7 +212,7 @@ echo parse({title: "Dune", pages: 0})
 | Can be caught | Stops the program |
 | --- | --- |
 | Your own `throw` | A type or refinement failure outside a typed boundary |
-| A failed method conversion, such as `"x"->toInt()`, as `Type` | A limit: `KS_MEMORY`, `KS_STACK`, `KS_STEP_LIMIT`, `KS_TIMEOUT` |
+| A failed method conversion, such as `"x"->toInt()`, as `Type` | A limit: `KS_MEMORY`, `KS_RESOURCE_LIMIT`, `KS_STEP_LIMIT`, `KS_TIMEOUT` |
 | A typed binding with a `catch` | A right that was not given, `KS_GRANT` |
 | [A mistake in a value](#catch-a-mistake-in-a-value), by its name | A stream or a request that ended, `KS_STREAM`, `KS_CANCELLED` |
 | [A file or a program that failed](#catch-what-goes-wrong-outside) | |

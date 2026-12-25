@@ -775,7 +775,7 @@ Not run: Windows and Linux.
 | `written` in `src/runtime.rs` and lists of lists in `src/compiler/exposure.rs` have no test that fails | Run: both wrong changes pass the whole suite | A program that reaches them, or remove the second check |
 
 
-### VALUES-1 · Clock, random values and functions of a type, security review · Open
+### VALUES-1 · Clock, random values and functions of a type, security review · Reviewed
 
 24 December · Scripts, values part · `feat/scripts`. Files: `src/entropy.rs`, `src/fixed.rs`, `src/vetting.rs`, `src/compiler/vets.rs`, `src/compiler/moments.rs`, `src/compiler/scoped.rs` (`RIGHTS`, `check_value`), `src/refinement.rs` (`scalar`, `fault`), `src/web_address.rs`.
 
@@ -791,7 +791,9 @@ Not run: Windows and Linux.
 
 Executed: `tests/moments.rs`, `tests/web_addresses.rs`, `tests/clock_and_random.rs`, `tests/type_messages.rs` on the VM and as built programs on macOS. Read only: the Windows source in `meter/src/system.rs`.
 
-### ERRORS-1 · Caught mistakes, large values, the log, security review · Open
+Reviewed 25 December by somebody who wrote none of it: each rule was attacked with programs of its own, run by the VM and as `--fast` and `--native` builds on macOS, and served with one worker on macOS and Linux. The [faults and their tests](progress/2026-12-24-scripts.md#security-review-25-december). Still read only: Windows.
+
+### ERRORS-1 · Caught mistakes, large values, the log, security review · Reviewed
 
 25 December · Scripts, errors part · `feat/scripts`. Files: `src/faults.rs`, `src/room.rs`, `src/log.rs`, `src/memory.rs` (`ask`, `said`), `src/system.rs` (`steps`, `answering`, `call`, `told`, `worker`), `src/words.rs` (`stopped`, `written`), `src/native.rs` (`dispatch`), `src/compiler/exceptions.rs`, `src/compiler/entry.rs`, `src/modules/grants.rs`.
 
@@ -809,6 +811,8 @@ Executed: `tests/moments.rs`, `tests/web_addresses.rs`, `tests/clock_and_random.
 | `hostLog` without a right | A package learns nothing from it and writes nowhere else. `hostLogged` is `KS_TEST_ONLY` |
 
 Executed on macOS, in the VM and as built programs: the tests named in [the progress file](progress/2026-12-24-scripts.md#errors-limits-and-the-log). Not run: Windows, a real collector of log lines.
+
+Reviewed 25 December by somebody who wrote none of it: each rule was attacked with programs of its own, run by the VM and as `--fast` and `--native` builds on macOS, and served with one worker on macOS and Linux. The [faults and their tests](progress/2026-12-24-scripts.md#security-review-25-december). Still open: Windows, a real collector of log lines.
 
 ### MCP-1 · The assistant server, security and correctness review · Reviewed
 

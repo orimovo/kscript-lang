@@ -59,6 +59,7 @@ fn each_entry_is_one_json_object_on_standard_error() {
 let mail: email = "ann@example.com"
 log.write("info", "book saved", null, {id: 4, took: 12ms, price: GBP19.50, who: mail, tags: ["a", "b"]})
 log.write("warn", "first\nsecond \u{1b}[31m\u{85}", "db", {account: Account(name: "Ann", key: "s3cret")})
+log.write("info", "file read", null, {body: "abc"->toBytes(), took: 0ms, all: ["d"->toBytes()], waited: 90m})
 log.write("debug", "not written", null)
 echo log.enabled("debug")
 echo log.enabled("error")
@@ -80,6 +81,8 @@ echo log.enabled("error")
                     "price": "GBP19.50", "who": "ann@example.com", "tags": ["a", "b"]}),
                 json!({"level": "warn", "message": "first\nsecond \u{1b}[31m\u{85}", "logger": "db",
                     "account": {"name": "Ann", "key": "<hidden>"}}),
+                json!({"level": "info", "message": "file read", "body": "bytes (3)", "took": "0s",
+                    "all": ["bytes (1)"], "waited": "90m"}),
             ]
         );
     }

@@ -421,7 +421,7 @@ kscript run worker.kscript --steps 200000000 --deadline 900
 
 | What runs | Steps | Time |
 | --- | --- | --- |
-| Your own run, a built program, a worker | No limit, or `--steps N` | No limit, or `--deadline SECONDS` |
+| Your own run, a built program with host calls, a worker | No limit, or `--steps N` | No limit, or `--deadline SECONDS` |
 | A request | 50,000,000 | 5 seconds, whichever comes first |
 | A test, a benchmark, a command plan | 50,000,000 | None, or `--deadline SECONDS` for a test |
 | A function that a type runs | 100,000 | That of the run |
@@ -431,7 +431,7 @@ kscript run worker.kscript --steps 200000000 --deadline 900
 - Only the command line sets a limit or leaves it out. Source, packages, libraries, `kscript.json` and the build cannot. A deployment command that you review is your command line: check it for these flags.
 - Each host call still gets at most five seconds, except a [process with a longer `timeout:`](#process-time-limit), which the deadline still ends, and a call of a [command that a person started](packages.md#a-command-that-works-in-the-project), such as `kscript db migrate`.
 - The clock is read at least every 1,024 steps. One long built-in operation can overrun it.
-- A built program without host calls takes only a leading `--memory SIZE`.
+- A built program without host calls takes only a leading `--memory SIZE`. `--steps` and `--deadline` are `KS_USAGE` there: without files, input and requests it does the same work each time.
 - A command that was built without host calls has no clock, so it takes `--steps N` and no `--deadline`. Ctrl+C also ends an endless loop there.
 
 See the [regressions](../tests/budgets.rs).

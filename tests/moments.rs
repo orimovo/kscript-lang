@@ -28,7 +28,9 @@ echo due->type()
 echo "due {due}"
 echo due->toString().length
 let loose: any = due
-echo loose + 1d"#,
+echo loose + 1d
+echo due->toJson()
+echo loose->toJson()"#,
     )
     .prints(
         r#"5w3d
@@ -47,7 +49,9 @@ true
 date
 due 2027-01-31
 10
-2027-02-01"#,
+2027-02-01
+"2027-01-31"
+"2027-01-31""#,
     );
 }
 

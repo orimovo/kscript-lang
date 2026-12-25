@@ -421,7 +421,7 @@ pub fn call(receiver: Val, name: &str, args: &[Val]) -> ValueResult {
         return Ok(receiver);
     }
     let result = match receiver {
-        Native(value) => value.invoke(name, args),
+        Native(value) if name != "toJson" => value.invoke(name, args),
         value => value.method(name, args),
     }?;
     // Method calls can build nested values without going through a literal.
