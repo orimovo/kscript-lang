@@ -8,7 +8,7 @@
 use crate::{
     gc::Shared,
     sha256,
-    system::{Found, MOVED, changed, opened, settled},
+    system::{Found, changed, opened, settled},
     values::Val,
 };
 use std::{
@@ -69,7 +69,7 @@ fn open(root: &Option<PathBuf>, name: &str, deadline: Instant) -> Option<(fs::Fi
         // A new file still loses the host's name for it, which changes its time.
         #[cfg(unix)]
         if std::os::unix::fs::MetadataExt::nlink(&*found) != 1 {
-            return Err(MOVED);
+            return Err(crate::system::MOVED);
         }
         Ok((file, found))
     })
