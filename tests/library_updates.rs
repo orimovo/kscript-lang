@@ -461,6 +461,88 @@ fn an_update_keeps_a_folder_of_your_own_where_a_new_library_goes() {
     keeps(&app, &["lib", "update"]);
 }
 
+/// A second way into a folder. On Windows a junction, which anyone can make.
+fn link(at: &Path, target: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, at).unwrap();
+    #[cfg(windows)]
+    {
+        // `cmd` cannot take the `\\?\` form.
+        let plain = |path: &Path| path.to_str().unwrap().replace(r"\\?\", "");
+        let made = Command::new("cmd")
+            .args(["/d", "/c", "mklink", "/J", &plain(at), &plain(target)])
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+}
+
+/// Every way of asking for an update stops at what stands in `libraries/`, a
+/// dry run too, and names it.
+fn every_update_keeps(app: &App, id: &str) {
+    let folder = format!("libraries/{}", id.replace('/', "-"));
+    for args in [
+        &["lib", "update"][..],
+        &["lib", "update", "--anyway"],
+        &["lib", "update", "--dry-run"],
+        &["lib", "update", WIRE],
+        &["lib", "update", WIRE, "--anyway"],
+        &["lib", "update", WIRE, "--dry-run"],
+    ] {
+        let state = app.state();
+        let error = app.fails(args, "KS_PACKAGE_CONFLICT");
+        assert_eq!(error[0]["package"], id, "{args:?}");
+        assert_eq!(error[0]["file"], folder.as_str(), "{args:?}");
+        assert_eq!(app.state(), state, "{args:?}");
+    }
+}
+
+/// The place of a library that the update would bring, then of one that it
+/// would move.
+#[test]
+fn an_update_keeps_a_repository_of_your_own() {
+    for id in [TINT, WIRE] {
+        let app = App::behind();
+        let folder = app.root.join("libraries").join(id.replace('/', "-"));
+        fs::create_dir_all(folder.join(".git")).unwrap();
+        fs::write(folder.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        every_update_keeps(&app, id);
+    }
+}
+
+#[test]
+fn an_update_keeps_a_file_of_your_own() {
+    for id in [TINT, WIRE] {
+        let app = App::behind();
+        let place = app.root.join("libraries").join(id.replace('/', "-"));
+        if place.exists() {
+            fs::remove_dir_all(&place).unwrap();
+        }
+        fs::write(&place, "mine").unwrap();
+        every_update_keeps(&app, id);
+        assert_eq!(fs::read_to_string(&place).unwrap(), "mine");
+    }
+}
+
+/// What it leads to is left alone too, also when that is what was installed.
+#[test]
+fn an_update_keeps_a_link_of_your_own() {
+    for id in [TINT, WIRE] {
+        let app = App::behind();
+        let place = app.root.join("libraries").join(id.replace('/', "-"));
+        let target = app.root.join("elsewhere");
+        if place.exists() {
+            fs::rename(&place, &target).unwrap();
+        } else {
+            fs::create_dir(&target).unwrap();
+            fs::write(target.join("notes.txt"), "mine").unwrap();
+        }
+        link(&place, &target);
+        every_update_keeps(&app, id);
+        assert!(place.symlink_metadata().unwrap().file_type().is_symlink());
+    }
+}
+
 #[test]
 fn an_add_keeps_a_folder_of_your_own_where_a_library_goes() {
     let app = App::new(after());
