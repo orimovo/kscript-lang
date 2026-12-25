@@ -195,6 +195,51 @@ echo sent("add", {}, {count: "abc"}, {})
     assert_eq!(said[4], json!({"count": "1"}));
 }
 
+/// The same as in any other form: an input left blank is no value.
+#[test]
+fn a_blank_input_is_null_only_where_its_type_allows_it() {
+    let p = Project::new("blank");
+    let source = r#"type Name with [string] { min: 2 }
+component Form {
+    note: string? = "old"
+    kept: string = ""
+    action save(name: Name, note: string?, count: int?, more?: string, words: list<string>, sizes: list<int>) {
+        return {kept: "{note == null} {count == null} {more == null} {words->toJson()} {sizes->toJson()}"}
+    }
+    ```html
+<input bind={note}><form on:submit={save}><input bind={name}><input bind={note}><input type="number" bind={count}><input bind={more}><input type="checkbox" value="a" bind={words}><input type="checkbox" value="1" bind={sizes}></form>
+    ```
+}
+fn sent(call: string, inputs: map, fields: map): string {
+    component.send(call, inputs, fields, {})
+    let _: string = Form()
+    return component.said()
+}
+"#;
+    let printed = p.both(
+        &(source.to_owned()
+            + r#"echo sent("save", {name: "Tea", note: "", count: " ", more: "", words: ["a", "b"], sizes: "1"}, {})
+echo sent("save", {name: "Tea", note: "x", count: "0", more: "y"}, {})
+echo sent("save", {name: "", note: "", count: "", words: "a", sizes: ["1", ""]}, {})
+echo sent("save", {note: "", count: ""}, {})
+echo sent("", {}, {note: ""})
+"#),
+    );
+    let said: Vec<Value> = printed
+        .iter()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let kept = |at: usize| said[at]["kept"].as_str().unwrap().replace('\\', "");
+    assert_eq!(kept(0), r#""true true true ["a","b"] [1]""#);
+    assert_eq!(kept(1), r#""false false false [] []""#);
+    // A required one has a problem beside it, and so has a blank item of a list.
+    let paths = |at: usize| said[at]["paths"].clone();
+    assert_eq!(paths(2), json!(["name:KS_REFINEMENT", "sizes[1]:KS_TYPE"]));
+    assert_eq!(paths(3), json!(["name:KS_FIELD"]));
+    // The same for a field that the page itself changes.
+    assert_eq!(said[4], json!({"note": "null"}));
+}
+
 #[test]
 fn the_markup_carries_the_calls_and_kinds_that_the_library_writes() {
     let p = Project::new("markup");
