@@ -21,11 +21,16 @@ mod blocks;
 #[cfg(feature = "lsp")]
 pub(crate) mod buffers;
 #[cfg(feature = "host")]
+pub(crate) mod environment;
+#[cfg(feature = "host")]
 mod grants;
 pub(crate) mod index;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod jobs;
 mod locks;
+mod manifest;
+#[cfg(feature = "host")]
+pub(crate) use manifest::{escaped, nearest};
 mod members;
 pub(crate) mod mistakes;
 mod named;
@@ -173,6 +178,53 @@ impl Module {
         digest(&format!("{source} {}", manifest.unwrap_or_default()))
     }
 
+    /// What a lock records of the manifest. Its digest covers the settings, so
+    /// no lock repeats a value.
+    fn pinned_manifest(&self) -> Option<Value> {
+        let mut manifest = self.manifest.as_deref()?.clone();
+        if let Some(fields) = manifest.as_object_mut() {
+            for key in ["settings", "environments", "port"] {
+                fields.remove(key);
+            }
+        }
+        Some(manifest)
+    }
+
+    /// Choose the environment this program runs in, when the project has any.
+    #[cfg(feature = "host")]
+    pub(crate) fn start_environment(&self) -> Result<()> {
+        let manifest = self.manifest.as_deref();
+        if manifest.is_some_and(|m| m.get("environments").is_some()) {
+            environment::start(&self.project.root, manifest)?;
+        }
+        Ok(())
+    }
+
+    /// Say where in kscript.json, or in the launch setup, a setting is wrong.
+    #[cfg(feature = "host")]
+    pub(crate) fn in_manifest(&self, mut found: Value, layer: Option<&str>) -> Value {
+        let path = self.project.root.join(MANIFEST);
+        let Some(layer) = layer else {
+            return at(found, &path.with_file_name("environments.kscript"), None);
+        };
+        let key = found["key"].as_str().unwrap_or_default();
+        let pointer = format!("{layer}{key}");
+        if let Ok(text) = read(&path, &mut (64 * 1024)) {
+            let value = found["reason"] != "unknownKey";
+            found = manifest::locate(found, &text, &pointer, value);
+        }
+        found["file"] = json!(path.to_string_lossy());
+        found
+    }
+
+    /// The port kscript.json gives the chosen environment, or the project.
+    #[cfg(feature = "host")]
+    pub(crate) fn port(&self, environment: Option<&str>) -> Option<u64> {
+        let manifest = self.manifest.as_ref()?;
+        let own = environment.and_then(|name| manifest["environments"][name]["port"].as_u64());
+        own.or_else(|| manifest["port"].as_u64())
+    }
+
     /// The application's own file, not a package's.
     pub(crate) fn is_local(&self) -> bool {
         self.local
@@ -293,6 +345,18 @@ impl Module {
                 .is_some_and(|m| m["name"] == "kscript/http")
     }
 
+    /// The one library that reads the application's settings, or a package the
+    /// application delegates `settings` to.
+    pub(crate) fn settings_library(&self) -> bool {
+        self.grants.settings() || self.names_settings() && self.host_adapter()
+    }
+
+    /// The package has the name of that library, whatever it holds.
+    pub(crate) fn names_settings(&self) -> bool {
+        let manifest = self.manifest.as_ref();
+        manifest.is_some_and(|m| m["name"] == "kscript/settings")
+    }
+
     /// A file of the one package that may ask the program of a project. A name
     /// is enough here: the call gives nothing that the test does not have.
     #[cfg(feature = "testing")]
@@ -307,6 +371,14 @@ impl Module {
                 .as_str()
                 .is_some_and(|name| reviewed(name, &self.source, m.get("parts")))
         })
+    }
+
+    /// The name of an adapter whose files are not the reviewed ones: another
+    /// version of it, or a changed copy.
+    pub(crate) fn unreviewed(&self) -> Option<&str> {
+        let name = self.package()?;
+        let known = REVIEWED.iter().any(|(package, ..)| *package == name);
+        (known && !self.host_adapter()).then_some(name)
     }
 }
 
@@ -407,18 +479,8 @@ pub(crate) fn policy_lines(root: &Module) -> String {
     lines.join("\n")
 }
 
-// Adapters that apply `http.sessionSameSite`. An older one would ignore the
-// key and send Lax cookies, so the application is refused instead.
-#[cfg(feature = "host")]
-const SESSION_POLICY_ADAPTERS: [&str; 3] = [
-    // 0.3.0-rc.3
-    "d7746bc847c72dbb25fccc2880dc87dcbbf8cd9cb494966cf042dc43256f2f4e",
-    // 0.3.0-rc.4
-    "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505",
-    // 0.3.0-rc.5
-    "3d6f9b0745858dc1fc5db2984d1f8018e985724d905ef0568e07e1e54a7efc5d",
-];
-
+// Only the reviewed adapter is known to apply `http.sessionSameSite`. Another
+// one could ignore it and send Lax cookies, so the application is refused.
 #[cfg(feature = "host")]
 fn session_policy(modules: &[Module]) -> Result<()> {
     let declared = modules[0]
@@ -426,110 +488,93 @@ fn session_policy(modules: &[Module]) -> Result<()> {
         .as_ref()
         .is_some_and(|m| m["httpPolicy"].get("sessionSameSite").is_some());
     let ignored = modules.iter().any(|module| {
-        module.manifest.as_ref().is_some_and(|m| {
-            m["name"] == "kscript/http"
-                && !SESSION_POLICY_ADAPTERS.contains(&digest(&module.source).as_str())
-        })
+        let manifest = module.manifest.as_ref();
+        manifest.is_some_and(|m| m["name"] == "kscript/http") && !module.host_adapter()
     });
     if declared && ignored {
         return Err(error(
             "KS_MANIFEST",
-            "http.sessionSameSite needs kscript/http 0.3.0-rc.3 or later",
+            "http.sessionSameSite needs a reviewed kscript/http",
         ));
     }
     Ok(())
 }
 
+/// A package, the digest of its entry file, and its other files with theirs.
+#[cfg(feature = "host")]
+type Adapter = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+);
+
 // Authority belongs to the compiler. Installing a new catalogue cannot
 // whitelist an altered host adapter, even if it reuses a package name.
+// The files of an adapter are reviewed together, since a declaration can
+// change validation just as an implementation can.
+#[cfg(feature = "host")]
+#[rustfmt::skip]
+const REVIEWED: [Adapter; 14] = [
+    ("kscript/http", "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505", &[
+        ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
+        ("types.kscript", "adad1408254bd6bd9f74cfdb959345c57a262e72c9502fe8845bb8527e9f246d"),
+    ]),
+    // 0.3.0-rc.5 sends and takes files.
+    ("kscript/http", "3d6f9b0745858dc1fc5db2984d1f8018e985724d905ef0568e07e1e54a7efc5d", &[
+        ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
+        ("types.kscript", "bfc54f9f5c317794e0efaf346bc85d363edf0e7e1e8d0ab94099e606ff1d2ef7"),
+    ]),
+    // 0.3.0-rc.6 answers with any status from 400.
+    ("kscript/http", "546b629209e851e3e58df87509c838232d7c2c82ebd1379a1a204db56102b936", &[
+        ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
+        ("types.kscript", "bfc54f9f5c317794e0efaf346bc85d363edf0e7e1e8d0ab94099e606ff1d2ef7"),
+    ]),
+    ("kscript/service", "5ba1af08e1a66169a7018b85107eb9378baa0c70b73c87b8b699eb402ac54f6e", &[
+        ("types.kscript", "c0878b349a0c4025197a0a1344dcdb78ae8fd9d3053328c7890d96190ad6024c"),
+    ]),
+    // 0.1.0-rc.4 carries bytes.
+    ("kscript/service", "4847959d7c2752f93ec971aafc26fc0a554fb06b32814bba4e91aef2b344f9b7", &[
+        ("types.kscript", "a7588c26065cf1a83ad2bab20408b451d6ae960804a0d3949238c0b044d93c2c"),
+    ]),
+    // orimovo.co.uk is built with 0.1.1. Catalogue 542.1 has 0.2.0.
+    ("kscript/io", "dcc7f7df6518a2bb2eb853d1b62ca09441eeabf8c9c9324f03818c07dfa153a7", &[]),
+    ("kscript/io", "94076a7220ef74fc26a48cb7adf5c86eb7f3e37269102b09de94e656331d157a", &[]),
+    // 0.3.0 reads and writes bytes.
+    ("kscript/io", "24296f8b7e39a85e4f5558ad08f97c13f1d3955997551afcaa8aa3798bf43cba", &[]),
+    // 0.1.0-rc.1 has no host operation, so it needs no review.
+    ("kscript/terminal", "09f40e10a387d7dd463f01cb376605c37e03087900b8c36ce104eded51baf8dd", &[]),
+    ("kscript/settings", "7f29634129d5e2abe2e5de7cad678dc7b3d1f8d5150f5b976a2b382bdaa1cde9", &[]),
+    ("kscript/net", "0432916e55530f2d2fcbc4442c4181127078f38b9290ee9f2e4805757afed7af", &[]),
+    ("kscript/redis", "e2e5e7ed7ba490f4d2b95e693228fdc33195f29ef5ee02f02c44c0194eb83a60", &[]),
+    ("kscript/socket", "26786860ef6b66c6463d46deebadad5a978ed8c378c073e71bf926ecfe5001ca", &[]),
+    ("kscript/process", "df80f6b458eb16cee1dae7370df23c15d037e4f7cd8f0c07aca186e754028f66", &[]),
+];
+
+/// Whether this is a reviewed adapter. `parts` holds the digest of each file
+/// beside the entry file.
 #[cfg(feature = "host")]
 pub(crate) fn reviewed(name: &str, source: &str, parts: Option<&Value>) -> bool {
-    // A declaration can change validation just as an implementation can.
-    // Older adapters had no separate contracts.
-    if let Some(parts) = parts {
-        if name == "kscript/http" && parts.get("status.kscript").is_some() {
-            return parts.as_object().is_some_and(|o| o.len() == 2)
-                && http_set(
-                    parts["types.kscript"].as_str().unwrap_or(""),
-                    parts["status.kscript"].as_str().unwrap_or(""),
-                    &digest(source),
-                );
-        }
-        // Types and the adapter are reviewed as a pair.
-        let types = parts["types.kscript"].as_str().unwrap_or("");
-        let (entries, types): (&[&str], _) = match name {
-            "kscript/service"
-                if types == "a7588c26065cf1a83ad2bab20408b451d6ae960804a0d3949238c0b044d93c2c" =>
-            {
-                (
-                    // 0.1.0-rc.4 carries bytes.
-                    &["4847959d7c2752f93ec971aafc26fc0a554fb06b32814bba4e91aef2b344f9b7"],
-                    types,
-                )
-            }
-            "kscript/service" => (
-                &[
-                    "53f51991cbfd33f810dc3cf212dfe71553fc7328e5321d5da221a32aebfdc9d0",
-                    // 0.1.0-rc.3 adds `read` over `hostServiceRead`.
-                    "5ba1af08e1a66169a7018b85107eb9378baa0c70b73c87b8b699eb402ac54f6e",
-                ],
-                "c0878b349a0c4025197a0a1344dcdb78ae8fd9d3053328c7890d96190ad6024c",
-            ),
-            "kscript/http" => (
-                &["804729d6e5d9cdc47ea4f326abb93b132c616a9e0f8ffe12320467ac8fc160a9"],
-                "1feaeadb87f30c5bf549cb4cf233ce9806339175afb7cee5e8eda60635e561bf",
-            ),
-            _ => return false,
-        };
-        return parts
-            .as_object()
-            .is_some_and(|o| o.len() == 1 && parts["types.kscript"] == types)
-            && entries.contains(&digest(source).as_str());
-    }
-    let expected = match name {
-        // Preserve 0.1.1 project locks beside 0.2.0, which also lists and edits.
-        "kscript/io" => {
-            return matches!(
-                digest(source).as_str(),
-                "dcc7f7df6518a2bb2eb853d1b62ca09441eeabf8c9c9324f03818c07dfa153a7"
-                    | "94076a7220ef74fc26a48cb7adf5c86eb7f3e37269102b09de94e656331d157a"
-                    // 0.3.0 reads and writes bytes.
-                    | "24296f8b7e39a85e4f5558ad08f97c13f1d3955997551afcaa8aa3798bf43cba"
-            );
-        }
-        // 0.1.0-rc.1 has no host operation, so it needs no review.
-        "kscript/terminal" => "09f40e10a387d7dd463f01cb376605c37e03087900b8c36ce104eded51baf8dd",
-        "kscript/net" => "0432916e55530f2d2fcbc4442c4181127078f38b9290ee9f2e4805757afed7af",
-        "kscript/redis" => {
-            return matches!(
-                digest(source).as_str(),
-                "1f9cfd6ea0b1e80f0cbae55d6b23e6b59383765d3cc36c5de75b3a0555806b27"
-                    // 0.1.3 reads over `hostRedisRead`.
-                    | "e2e5e7ed7ba490f4d2b95e693228fdc33195f29ef5ee02f02c44c0194eb83a60"
-            );
-        }
-        // Reviewed with plan step 22, timer wrappers and joined list headers added in step 23. Change this pin with the library.
-        "kscript/socket" => "26786860ef6b66c6463d46deebadad5a978ed8c378c073e71bf926ecfe5001ca",
-        // Preserve existing 0.2.0 project locks alongside the reviewed
-        // character validation changes in 0.2.1-rc.1.
-        "kscript/http" => {
-            return matches!(
-                digest(source).as_str(),
-                "33a3d5081edbda16e9cca1a675a9ce3a20c8b536da41824f0dab6eb7d793a27d"
-                    | "12c80d5500346b0618fa1d90c97fa38d7535b2f22a3120e63a4876d1576b10a4"
-            );
-        }
-        // Preserve 0.1.2 project locks beside 0.1.3, which adds `timeout`.
-        "kscript/process" => {
-            return matches!(
-                digest(source).as_str(),
-                "f6cf0508d14f329db0e210b42fe89fae6123ce05565a0d08450ca1586fccb62a"
-                    | "df80f6b458eb16cee1dae7370df23c15d037e4f7cd8f0c07aca186e754028f66"
-            );
-        }
-        _ => return false,
+    entries(name, parts).any(|entry| digest(source) == entry)
+}
+
+/// The digests of the entry files that make a package with these other files
+/// a reviewed adapter.
+#[cfg(feature = "host")]
+fn entries(name: &str, parts: Option<&Value>) -> impl Iterator<Item = &'static str> {
+    let rows = REVIEWED.iter();
+    let rows = rows.filter(move |(package, _, files)| *package == name && same_files(files, parts));
+    rows.map(|(_, entry, _)| *entry)
+}
+
+/// Exactly these files with these digests, and no `parts` at all without one.
+#[cfg(feature = "host")]
+fn same_files(files: &[(&str, &str)], parts: Option<&Value>) -> bool {
+    let Some(parts) = parts else {
+        return files.is_empty();
     };
-    digest(source) == expected
+    !files.is_empty()
+        && parts.as_object().is_some_and(|o| o.len() == files.len())
+        && files.iter().all(|(file, digest)| parts[*file] == *digest)
 }
 
 // The root manifest's `http` object. Every entry is an exact value the
@@ -616,61 +661,6 @@ fn https_origin(value: &str) -> bool {
     }
 }
 
-// The adapter, its types and its status constants are reviewed together.
-// 0.3.0-rc.1 adds checked headers, typed cookies, declared redirect origins,
-// an explicit failure body and the `Cookie` type. 0.3.0-rc.2 adds
-// `serveFile` over the two public file calls.
-#[cfg(feature = "host")]
-fn http_set(types: &str, status: &str, source: &str) -> bool {
-    match types {
-        "1feaeadb87f30c5bf549cb4cf233ce9806339175afb7cee5e8eda60635e561bf" => {
-            http_pair(status, source)
-        }
-        "adad1408254bd6bd9f74cfdb959345c57a262e72c9502fe8845bb8527e9f246d" => {
-            status == "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"
-                && matches!(
-                    source,
-                    "966cd3c4e9b849ed5dbf805cb776174f4a1173a7e0696ef3c6e5091d3db924f0"
-                        | "cd97561eb60fd2ceec8abac945d9f54bbef829fdb186807e7ea321dfe2e444cf"
-                    // 0.3.0-rc.3 allows a Lax or Strict session cookie.
-                    | "d7746bc847c72dbb25fccc2880dc87dcbbf8cd9cb494966cf042dc43256f2f4e"
-                    // 0.3.0-rc.4 serves `.webmanifest` files.
-                    | "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505"
-                )
-        }
-        // 0.3.0-rc.5 sends and takes files.
-        "bfc54f9f5c317794e0efaf346bc85d363edf0e7e1e8d0ab94099e606ff1d2ef7" => {
-            status == "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"
-                && source == "3d6f9b0745858dc1fc5db2984d1f8018e985724d905ef0568e07e1e54a7efc5d"
-        }
-        _ => false,
-    }
-}
-
-// Status constants and the adapter are reviewed as a pair, so an old
-// status file cannot pass with a newer adapter or the reverse.
-// 0.2.1-rc.7 adds redirects with a same-origin Location.
-#[cfg(feature = "host")]
-fn http_pair(status: &str, source: &str) -> bool {
-    match status {
-        "b0ef6eb15e4f3985aae0c9290ca699a1b04cf46b109a04e76f291a2251722420" => matches!(
-            source,
-            "98b424b800f07805c5b737f61021a4ca015579252f39b7f5e40eeec21a7f10a4"
-                | "202c089435648ec8d4cacd62af0a167ef4333bb6cb15bdc3f87c2bec885e44f1"
-                | "3a394079cd8781ebce271e442540f79d12d867b8cc83e3658a51286fa2cdac45"
-                | "30b8faaf95cefe69d87e4cf4521280526d80b01aa47a66014cee22a5efbe958a"
-        ),
-        "f531c01dc6b6339402f22aaa22607a23874c9ea2c8fb8f3fa482e2801b93919f" => {
-            source == "4eb63890444697ab6f0d22aad80b23e41efa38d177ff7bf4e9b7e412eb0e2df4"
-        }
-        // 0.2.1-rc.8 adds `unauthorized` (401 with `WWW-Authenticate: Bearer`).
-        "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50" => {
-            source == "d89d7c80d6b5a628353fd13f9c01ef50df4ee1a5b68f33164e33fd806ddedef7"
-        }
-        _ => false,
-    }
-}
-
 #[cfg(all(test, feature = "host"))]
 #[test]
 fn an_altered_service_adapter_is_not_reviewed() {
@@ -709,52 +699,40 @@ fn an_altered_socket_adapter_is_not_reviewed() {
 
 #[cfg(all(test, feature = "host"))]
 #[test]
-fn http_adapter_status_and_source_are_reviewed_together() {
-    let (old_status, old_source) = (
-        "b0ef6eb15e4f3985aae0c9290ca699a1b04cf46b109a04e76f291a2251722420",
-        "30b8faaf95cefe69d87e4cf4521280526d80b01aa47a66014cee22a5efbe958a",
-    );
-    let (new_status, new_source) = (
-        "f531c01dc6b6339402f22aaa22607a23874c9ea2c8fb8f3fa482e2801b93919f",
-        "4eb63890444697ab6f0d22aad80b23e41efa38d177ff7bf4e9b7e412eb0e2df4",
-    );
-    assert!(http_pair(old_status, old_source));
-    assert!(http_pair(new_status, new_source));
-    assert!(!http_pair(old_status, new_source));
-    assert!(!http_pair(new_status, old_source));
-    let (auth_status, auth_source) = (
-        "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50",
-        "d89d7c80d6b5a628353fd13f9c01ef50df4ee1a5b68f33164e33fd806ddedef7",
-    );
-    assert!(http_pair(auth_status, auth_source));
-    assert!(!http_pair(auth_status, new_source));
-    assert!(!http_pair(new_status, auth_source));
-    assert!(!http_pair("", new_source));
-    let old_types = "1feaeadb87f30c5bf549cb4cf233ce9806339175afb7cee5e8eda60635e561bf";
-    let (types, source) = (
-        "adad1408254bd6bd9f74cfdb959345c57a262e72c9502fe8845bb8527e9f246d",
-        "966cd3c4e9b849ed5dbf805cb776174f4a1173a7e0696ef3c6e5091d3db924f0",
-    );
-    assert!(http_set(old_types, auth_status, auth_source));
-    assert!(http_set(types, auth_status, source));
-    assert!(http_set(
-        types,
-        auth_status,
-        "d7746bc847c72dbb25fccc2880dc87dcbbf8cd9cb494966cf042dc43256f2f4e"
-    ));
-    assert!(http_set(
-        types,
-        auth_status,
-        "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505"
-    ));
-    assert!(!http_set(old_types, auth_status, source));
-    assert!(!http_set(types, auth_status, auth_source));
-    assert!(!http_set(types, new_status, source));
+fn an_adapter_passes_only_with_exactly_the_files_of_its_row() {
+    for (package, entry, files) in REVIEWED {
+        let found = |name: &str, parts: Option<&Value>| entries(name, parts).any(|e| e == entry);
+        let refused = |parts: &Value| assert!(!found(package, Some(parts)), "{package} {parts}");
+        let mut whole = json!({});
+        for (file, digest) in files {
+            whole[*file] = json!(digest);
+        }
+        let own = (!files.is_empty()).then_some(&whole);
+        assert!(found(package, own), "{package}");
+        assert!(!found("acme/http", own), "{package}");
+        // A changed, missing or further file, each beside the others unchanged.
+        for (file, _) in files {
+            let mut parts = whole.clone();
+            parts[*file] = json!("0".repeat(64));
+            refused(&parts);
+            parts.as_object_mut().unwrap().remove(*file);
+            refused(&parts);
+            assert!(!found(package, None), "{package}");
+        }
+        let mut more = whole.clone();
+        more["more.kscript"] = json!("0".repeat(64));
+        refused(&more);
+        if files.is_empty() {
+            refused(&whole);
+        }
+    }
 }
 
 type Result<T> = std::result::Result<T, Value>;
 const MANIFEST: &str = "kscript.json";
 const TOOL_VERSION: &str = "0.1.0";
+const LSP: &str = "kscript/lsp";
+const LSP_VERSION: &str = "0.3.2";
 #[path = "inventory.rs"]
 mod inventory;
 pub use inventory::lib_list;
@@ -846,7 +824,12 @@ pub(crate) fn code_in(declarations: &[Stmt]) -> Option<&Stmt> {
             .any(|d| matches!(&d.kind, S::Type(t) if t.name == f.name))
             && f.params.iter().all(|p| {
                 p.default.as_ref().is_none_or(|d| {
-                    matches!(d.kind, E::Null | E::Bool(_) | E::Int(_) | E::Float(_) | E::Str(_))
+                    match &d.kind {
+                        E::Null | E::Bool(_) | E::Int(_) | E::Float(_) | E::Str(_) => true,
+                        E::List(items) => items.is_empty(),
+                        E::Map(items, _) => items.is_empty(),
+                        _ => false,
+                    }
                 })
             })
             && matches!(f.body.as_slice(), [Stmt { kind: S::Return(Some(syntax::Expr { kind: E::Map(items, _), .. })), .. }]
@@ -980,7 +963,7 @@ fn catalogue_visit(
     }
     let dependencies = manifest["dependencies"]
         .as_object()
-        .map(|o| o.keys().cloned().collect::<BTreeSet<_>>())
+        .map(|o| distinct(o.keys().cloned()))
         .unwrap_or_default();
     let shared = |id: &str| dependencies.contains(id);
     let entry = part_starts.first().map_or(stmts.len(), |p| p.0);
@@ -1141,7 +1124,7 @@ fn read(path: &Path, budget: &mut u64) -> Result<String> {
 // Manifest paths always descend. A source can also use ../ up to its
 // own package root. Reject Windows drive prefixes and alternate streams
 // on every host so an accepted import stays portable.
-/// The manifest key that `main` and `paths` replaced.
+/// The C# manifest key that `main` and `paths` replace.
 const RENAMED_ENTRY_KEY: &str = "app";
 
 pub(crate) fn local_path(path: &str) -> bool {
@@ -1297,20 +1280,11 @@ impl Dependency {
             None
         } else if (matches!(id, MCP | FMT) && !source_mcp)
             || (application
-                && matches!(
-                    id,
-                    "kscript/lsp" | "kscript/debug" | "kscript/ide" | "kscript/test"
-                )
+                && matches!(id, LSP | "kscript/debug")
                 && fields.contains_key("version"))
         {
-            if !application
-                || (value["version"] != TOOL_VERSION
-                    && !(matches!(id, "kscript/lsp" | "kscript/ide")
-                        && matches!(
-                            value["version"].as_str(),
-                            Some("0.2.0" | "0.3.0" | "0.3.1" | "0.3.2")
-                        )))
-            {
+            let version = if id == LSP { LSP_VERSION } else { TOOL_VERSION };
+            if !application || value["version"] != version {
                 return Err(manifest_error());
             }
             if explicit.is_none() {
@@ -1500,8 +1474,8 @@ fn package_digest(entry: &str, parts: &[String]) -> String {
 }
 
 impl Package {
-    fn load(root: PathBuf, expected: Option<&str>, entry: PathBuf) -> Result<Self> {
-        let mut package = Self {
+    fn empty(root: PathBuf, entry: PathBuf) -> Self {
+        Self {
             manifest: None,
             name: None,
             root,
@@ -1513,7 +1487,11 @@ impl Package {
             paths: BTreeMap::new(),
             folders: Vec::new(),
             parts: Vec::new(),
-        };
+        }
+    }
+
+    fn load(root: PathBuf, expected: Option<&str>, entry: PathBuf) -> Result<Self> {
+        let mut package = Self::empty(root, entry);
         if expected.is_none() {
             // The user-wide installation can be absent. Never follow a link
             // in place of the project directory to read or publish a selection.
@@ -1530,6 +1508,14 @@ impl Package {
         let text = read(&path, &mut (64 * 1024)).map_err(|e| at(e, &path, None))?;
         package
             .validate(&text, expected)
+            .map_err(|e| match e.get("start") {
+                None if e["code"] == "KS_MANIFEST" && e.get("reason").is_none() => {
+                    let again = || Self::empty(package.root.clone(), package.entry.clone());
+                    let check = |text: &str| again().validate(text, expected);
+                    manifest::explain(&text, expected.is_some(), &check)
+                }
+                _ => e,
+            })
             .map_err(|e| at(e, &path, None))?;
         Ok(package)
     }
@@ -1537,7 +1523,7 @@ impl Package {
     fn validate(&mut self, text: &str, expected: Option<&str>) -> Result<()> {
         let data: Value = serde_json::from_str(text).map_err(|_| manifest_error())?;
         let fields = data.as_object().ok_or_else(manifest_error)?;
-        // The older entry key is renamed, never half-supported.
+        // A C# project names its program here.
         if fields.contains_key(RENAMED_ENTRY_KEY) {
             return Err(error(
                 "KS_RENAMED",
@@ -1545,28 +1531,11 @@ impl Package {
             ));
         }
         if data["schemaVersion"] != 1
-            || fields.keys().any(|k| {
-                !matches!(
-                    k.as_str(),
-                    "schemaVersion"
-                        | "name"
-                        | "version"
-                        | "kind"
-                        | "main"
-                        | "paths"
-                        | "folders"
-                        | "exports"
-                        | "parts"
-                        | "dependencies"
-                        | "devDependencies"
-                        | "capabilities"
-                        | "commands"
-                        | "http"
-                        | "kscript"
-                )
-            })
+            || !fields.keys().all(|key| manifest::known(key))
             || member_count(text) != member_count(&data.to_string())
-            || (!cfg!(feature = "host") && fields.contains_key("http"))
+            || ["http", "settings", "environments"]
+                .iter()
+                .any(|k| fields.contains_key(*k) && (!cfg!(feature = "host") || expected.is_some()))
             || (expected.is_some() && fields.contains_key("devDependencies"))
             || fields.get("capabilities").is_some_and(|v| v != &json!([]))
         {
@@ -1655,16 +1624,37 @@ impl Package {
         }
         self.name = name.map(str::to_owned);
         #[cfg_attr(not(feature = "host"), allow(unused_mut))]
-        let mut info = json!({"name":name,"version":data["version"],"sha256":digest(text)});
+        let mut info = json!({"name":name,"version":data["version"],"sha256":digest(&manifest::pinned(text, &data))});
         // A build without `host` refuses `http` above as an unknown field.
         #[cfg(feature = "host")]
         if let Some(policy) = fields.get("http") {
             // Only the root application may loosen HTTP policy. A dependency
-            // manifest that declares it is refused, never ignored.
-            if expected.is_some() || !http_policy(policy) {
+            // manifest that declares it is refused above, never ignored.
+            let mut policy = policy.clone();
+            if let Some(port) = policy.as_object_mut().and_then(|p| p.remove("port")) {
+                if !environment::port(&port) {
+                    return Err(manifest_error());
+                }
+                info["port"] = port;
+            }
+            if !http_policy(&policy) {
                 return Err(manifest_error());
             }
-            info["httpPolicy"] = policy.clone();
+            if policy.as_object().is_some_and(|p| !p.is_empty()) || info.get("port").is_none() {
+                info["httpPolicy"] = policy;
+            }
+        }
+        #[cfg(feature = "host")]
+        for (key, valid) in [
+            ("settings", Value::is_object as fn(&Value) -> bool),
+            ("environments", environment::declared),
+        ] {
+            if let Some(value) = fields.get(key) {
+                if !valid(value) {
+                    return Err(manifest_error());
+                }
+                info[key] = value.clone();
+            }
         }
         self.manifest = Some(Rc::new(info));
         if expected.is_some() || fields.contains_key("version") {
@@ -2500,7 +2490,7 @@ impl<'a> Graph<'a> {
     }
 
     /// F17 (`host` builds, which can serve): the files an entry's
-    /// `app { … }` block lists join the program
+    /// `bootstrap { … }` block lists join the program
     /// as hidden imports `#app0`, `#use1`, … in order. Paths are literal and
     /// resolve like `./` imports, so they stay inside the project. The block
     /// is rewritten into one `#routes { … }` block whose children compile in
@@ -2522,23 +2512,6 @@ impl<'a> Graph<'a> {
                 if matches!(&t.kind, E::Name(n) if n == "bootstrap")))
                 && !imports.contains_key("bootstrap")
         };
-        // The older name is renamed, never half-supported.
-        let is_old = |s: &Stmt| {
-            matches!(&s.kind, S::Expr(e) if matches!(&e.kind, E::Scope(t, ..)
-                if matches!(&t.kind, E::Name(n) if n == "app")))
-                && !imports.contains_key("app")
-        };
-        if let Some(old) = stmts.iter().find(|s| is_old(s)) {
-            // The span is the name, so the editor fix replaces only `app`.
-            let mut e = at_span(
-                error("KS_RENAMED", "The app block is now bootstrap"),
-                path,
-                Some((old.start, old.start + "app".len())),
-            );
-            e["fix"] = json!("bootstrap");
-            e["certain"] = json!(true);
-            return Err(e);
-        }
         let Some(pos) = stmts.iter().position(is_app) else {
             return Ok(());
         };
@@ -2894,7 +2867,7 @@ fn library_environment(owner: &Path, manifest: &Value, entry: &Path) -> Result<O
             .map(|d| d.keys().cloned().collect())
             .unwrap_or_default()
     };
-    let mut allowed: BTreeSet<String> = declared(manifest).into_iter().collect();
+    let mut allowed = distinct(declared(manifest));
     if allowed.len() >= LIMIT {
         return Err(error("KS_MODULE_LIMIT", "Too many example dependencies"));
     }
@@ -3492,7 +3465,6 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 .collect()
         })
         .collect();
-    let declares = view_libraries(graph);
     let html: Vec<bool> = graph.iter().map(|m| exports_html(&m.stmts)).collect();
     let keys: Vec<Option<String>> = graph.iter().map(|m| form_key(&m.stmts)).collect();
     let looks: Vec<Option<LookHook>> = graph.iter().map(|m| look_hook(&m.stmts)).collect();
@@ -3506,7 +3478,6 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
         let mut lifted = vec![];
         let mut refused = None;
         let mut unknown = None;
-        let mut views: Vec<(usize, String)> = vec![];
         let component = |alias: &str| {
             let owner = *imports.get(alias)?;
             (open[owner] && typed[owner]).then_some(hooks[owner].as_slice())
@@ -3687,22 +3658,18 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                         unknown = Some((at, span, "KS_FIELD", "Unknown component field"));
                     }
                 }
-                if children.iter().any(|c| c.name == "#html") {
-                    views.push((at, name.to_string()));
-                }
                 let forms = keys[imports[alias]]
                     .as_ref()
                     .map(|key| (alias.as_str(), key));
-                let plan =
-                    match view_plan(name, children, imports, &declares, &html, forms, stmt.start) {
-                        Ok(plan) => plan,
-                        // The markup may only fail because of the name.
-                        Err(_) if misnamed => None,
-                        Err(rejection) => {
-                            refused = refused.or(Some((at, rejection)));
-                            None
-                        }
-                    };
+                let plan = match view_plan(name, children, imports, &html, forms, stmt.start) {
+                    Ok(plan) => plan,
+                    // The markup may only fail because of the name.
+                    Err(_) if misnamed => None,
+                    Err(rejection) => {
+                        refused = refused.or(Some((at, rejection)));
+                        None
+                    }
+                };
                 let acts = methods.iter().any(|m| m.action);
                 if let Some(m) = methods.iter().find(|m| match m.name.as_str() {
                     "apply" => acts,
@@ -3758,8 +3725,8 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 Some(rejection.span),
             ));
         }
-        // The library never learns of a computed value or a look: neither is
-        // stored, and no page can ask for it.
+        // The library never learns of a computed value, a look or the markup:
+        // none is stored, and no page can ask for it.
         for stmt in module.stmts.iter_mut() {
             let value = match &mut stmt.kind {
                 S::Expr(e) | S::Bind { value: e, .. } => e,
@@ -3781,49 +3748,13 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 && matches!(&target.kind, E::Name(alias)
                     if imports.get(alias).is_some_and(|&owner| open[owner] && typed[owner]))
             {
-                // `component card` lifts nothing, so its look is an error.
+                // `component card` lifts nothing, so its look or its markup is
+                // an error.
                 let lifts = args
                     .first()
                     .and_then(syntax::Arg::implicit_name)
                     .is_some_and(|name| name.starts_with(|c: char| c.is_ascii_uppercase()));
-                children.retain(|c| !(c.computed || c.look && lifts));
-            }
-        }
-        // The checked view becomes the library's `view(self, source, refs)`
-        // hook. A view library with `Html` has compiled it to code instead.
-        let compiled = word(imports, "view").is_some_and(|(_, owner)| html[owner]);
-        for (at, block) in &views {
-            let at = *at;
-            // The private factory of a `let` block holds a copy of the value.
-            for stmt in module.stmts.iter_mut() {
-                if let S::Fn(f) = &mut stmt.kind
-                    && f.name == *block
-                    && f.result.as_deref() == Some(MODEL_FACTORY)
-                    && let [
-                        Stmt {
-                            kind: S::Return(Some(value)),
-                            ..
-                        },
-                    ] = f.body.as_mut_slice()
-                {
-                    let _ = lower_view(value, compiled);
-                }
-            }
-            let stmt = &mut module.stmts[at];
-            let (S::Expr(scope) | S::Bind { value: scope, .. }) = &mut stmt.kind else {
-                continue;
-            };
-            if let Err(rejection) = lower_view(scope, compiled) {
-                unknown = unknown.or(Some((
-                    at,
-                    rejection.span,
-                    rejection.code,
-                    // A component view parses no expression, so this is fixed text.
-                    match rejection.message {
-                        std::borrow::Cow::Borrowed(message) => message,
-                        std::borrow::Cow::Owned(_) => "Invalid component view",
-                    },
-                )));
+                children.retain(|c| !(c.computed || lifts && (c.look || c.name == "#html")));
             }
         }
         if let Some((at, span, code, message)) = unknown {
@@ -3880,36 +3811,9 @@ pub(crate) fn declares_block(kind: &S, imports: &BTreeMap<String, usize>, open: 
                 .is_some_and(|name| name.starts_with(|c: char| c.is_ascii_uppercase())))
 }
 
-/// A view library exports `declare(source, refs, values)`. Its result type
-/// names the value a `view Name(params) { … }` declaration builds.
-fn view_libraries(graph: &[Module]) -> Vec<Option<String>> {
-    graph
-        .iter()
-        .map(|m| {
-            // A library that also exports `block` owns named blocks, so its
-            // `declare` is not taken for a view library's.
-            let blocks = m
-                .stmts
-                .iter()
-                .any(|s| matches!(&s.kind, S::Fn(f) if f.export && f.name == "block"));
-            if blocks {
-                return None;
-            }
-            m.stmts.iter().find_map(|s| match &s.kind {
-                S::Fn(f) if f.export && f.name == "declare" && f.params.len() == 3 => {
-                    f.result.clone()
-                }
-                _ => None,
-            })
-        })
-        .collect()
-}
-
 /// Turn every `view` declaration into a function.
 fn link_views(graph: &mut [Module]) -> Result<()> {
-    let declares = view_libraries(graph);
-    // A view library that exports `sealed type Html with [string]` has its
-    // views compiled to code.
+    // A view library exports `sealed type Html with [string]`.
     let html: Vec<bool> = graph.iter().map(|m| exports_html(&m.stmts)).collect();
     let mut layouts = Layouts::new();
     for (number, module) in graph.iter_mut().enumerate() {
@@ -3944,7 +3848,7 @@ fn link_views(graph: &mut [Module]) -> Result<()> {
                     refused = refused.or(Some((at, rejection)));
                 }
             }
-            match lower_view_declaration(stmt, imports, &declares, &html) {
+            match lower_view_declaration(stmt, imports, &html) {
                 Some(Ok((function, layout))) => {
                     if let Some(layout) = layout {
                         wrapped.push((function.name.clone(), layout, at));
@@ -4122,16 +4026,11 @@ impl Fences<'_> {
 }
 
 /// `view BookPage(book: Book) { ```html … ``` }` in a file that imports a view
-/// library (one exporting `declare(source, refs, values)`) as `view`. It
-/// becomes `fn BookPage(book: Book): view.View` that returns
-/// `view.declare(source, refs, {book: book})`. The checker sees the
-/// parameters as slots and no handlers, and every `{book.title}` becomes a
-/// field access with the reference's span, so the compiler checks the path
-/// against the parameter's type.
+/// library as `view`. It becomes `fn BookPage(book: Book): view.Html` that
+/// returns the markup with each slot escaped for its place.
 fn lower_view_declaration(
     stmt: &Stmt,
     imports: &BTreeMap<String, usize>,
-    declares: &[Option<String>],
     html: &[bool],
 ) -> Option<
     std::result::Result<
@@ -4168,13 +4067,9 @@ fn lower_view_declaration(
     let E::Name(alias) = &target.kind else {
         return None;
     };
-    let owner = *imports.get(alias)?;
-    let typed = html[owner];
-    let result = if typed {
-        "Html"
-    } else {
-        declares.get(owner)?.as_deref()?
-    };
+    if !html[*imports.get(alias)?] {
+        return None;
+    }
     let name = args.first().and_then(Arg::implicit_name)?;
     let (start, end) = (scope.start, scope.end);
     let reject = |code, message: &'static str, span| {
@@ -4241,26 +4136,17 @@ fn lower_view_declaration(
             (start, end),
         );
     };
-    if let Some(other) = children.iter().find(|c| match c.name.as_str() {
-        "#html" | "#optional" | "#default" => false,
-        // A view kept as source reads only its parameters.
-        "#let" => !typed,
-        _ => true,
-    }) {
+    if let Some(other) = children
+        .iter()
+        .find(|c| !matches!(c.name.as_str(), "#html" | "#optional" | "#default" | "#let"))
+    {
         return reject(
             "KS_VIEW",
             "A view holds only its html fence, and let lines before it",
             (other.start, other.end),
         );
     }
-    let (mut offset, mut source) = (0, String::new());
-    for arg in &fence.args {
-        match (&arg.label.as_deref(), &arg.value.kind) {
-            (Some("offset"), E::Int(n)) => offset = *n as usize,
-            (Some("source"), E::Str(text)) => source = text.clone(),
-            _ => {}
-        }
-    }
+    let (offset, source) = fence_text(fence);
     let mut locals: Vec<Stmt> = children
         .iter()
         .filter(|c| c.name == "#let")
@@ -4272,12 +4158,7 @@ fn lower_view_declaration(
         .chain(locals.iter().filter_map(syntax::local))
         .collect();
     let at = (start, end);
-    let lowered = if typed {
-        crate::view_html::lower(&source, offset, &slots, None, alias, at)
-    } else {
-        crate::view_html::declared(source, offset, &slots, alias, at)
-            .map(|body| (body, None, false))
-    };
+    let lowered = crate::view_html::lower(&source, offset, &slots, None, alias, at);
     Some(lowered.map(|(body, layout, _)| {
         locals.extend(body);
         let function = syntax::Function {
@@ -4285,7 +4166,7 @@ fn lower_view_declaration(
             name: name.to_string(),
             export,
             params,
-            result: Some(format!("{alias}.{result}")),
+            result: Some(format!("{alias}.Html")),
             body: locals,
             generic: None,
         };
@@ -4293,66 +4174,7 @@ fn lower_view_declaration(
     }))
 }
 
-/// Replace a component's `html` fence child with the hook call
-/// `view(source, refs)`. Every `{slot}` must be a field and every `on={m}` an
-/// action (`KS_NAME`, `KS_VIEW`). The library receives the source and the
-/// checked references as data and never the markup's meaning.
-#[cfg(feature = "host")]
-fn lower_view(
-    scope: &mut syntax::Expr,
-    compiled: bool,
-) -> std::result::Result<(), crate::views::Rejection> {
-    use crate::views::check;
-    use syntax::{Arg, E, Expr};
-    let E::Scope(_, _, children) = &mut scope.kind else {
-        return Ok(());
-    };
-    let fields: Vec<String> = children
-        .iter()
-        .filter(|c| c.property.is_some())
-        .map(|c| c.name.clone())
-        .collect();
-    let component = view_component(children, None);
-    let Some(at) = children.iter().position(|c| c.name == "#html") else {
-        return Ok(());
-    };
-    let mut others = children.iter().enumerate().filter(|(i, _)| *i != at);
-    if let Some((_, second)) = others.find(|(_, c)| matches!(&*c.name, "#html" | "#let")) {
-        return Err(crate::views::Rejection {
-            code: "KS_VIEW",
-            message: "A component has one html view, and computed values, not let lines".into(),
-            span: (second.start, second.end),
-        });
-    }
-    if compiled {
-        children.remove(at);
-        return Ok(());
-    }
-    let (offset, source) = fence_text(&children[at]);
-    let slots: Vec<&str> = fields.iter().map(String::as_str).collect();
-    let refs = check(&source, offset, &slots, Some(&component))
-        .map_err(|rejection| helper_control(rejection, &source, offset, children))?;
-    let (start, end) = (children[at].start, children[at].end);
-    let literal = |kind| Expr { kind, start, end };
-    let entry =
-        |r: &crate::views::Reference| crate::view_html::reference(r, &source, offset, (start, end));
-    let arg = |value| Arg {
-        label: None,
-        value,
-        start,
-        end,
-    };
-    let child = &mut children[at];
-    child.name = "view".into();
-    child.args = vec![
-        arg(literal(E::Str(source.clone()))),
-        arg(literal(E::List(refs.iter().map(entry).collect()))),
-    ];
-    Ok(())
-}
-
 /// The byte offset and the text of an html fence child.
-#[cfg(feature = "host")]
 fn fence_text(fence: &syntax::Child) -> (usize, String) {
     use syntax::E;
     let (mut offset, mut source) = (0, String::new());
@@ -5000,27 +4822,38 @@ struct ViewPlan {
     body: Vec<Stmt>,
 }
 
-/// The checked fence of a component when the file imports a view library as
-/// `view`. One with a sealed `Html` compiles the fence to code, as for a
-/// `view` declaration. One with only `declare` receives it as data. A fence
-/// the `declare` checker refuses plans nothing: the `view` hook lowering
-/// reports it at its span.
+/// The fence of a component, compiled to code as for a `view` declaration.
 #[cfg(feature = "host")]
 fn view_plan(
     name: &str,
     children: &[syntax::Child],
     imports: &BTreeMap<String, usize>,
-    declares: &[Option<String>],
     html: &[bool],
     forms: Option<(&str, &String)>,
     start: usize,
 ) -> std::result::Result<Option<ViewPlan>, crate::views::Rejection> {
-    use syntax::{Arg, E, Expr};
-    let Some((alias, owner)) = word(imports, "view") else {
-        return Ok(None);
-    };
     let Some(fence) = children.iter().find(|c| c.name == "#html") else {
         return Ok(None);
+    };
+    let reject = |message: &'static str, span| crate::views::Rejection {
+        code: "KS_VIEW",
+        message: message.into(),
+        span,
+    };
+    let mut lines = children
+        .iter()
+        .filter(|c| matches!(&*c.name, "#html" | "#let"));
+    if let Some(second) = lines.find(|c| !std::ptr::eq(*c, fence)) {
+        return Err(reject(
+            "A component has one html view, and computed values, not let lines",
+            (second.start, second.end),
+        ));
+    }
+    let Some((alias, _)) = word(imports, "view").filter(|&(_, owner)| html[owner]) else {
+        return Err(reject(
+            "Import a view library as view to write html in a component",
+            (fence.start, fence.end),
+        ));
     };
     let (offset, source) = fence_text(fence);
     let fields: Vec<&str> = children
@@ -5030,94 +4863,22 @@ fn view_plan(
         .collect();
     let component = view_component(children, forms.map(|(library, _)| library));
     let at = (start, fence.end);
-    let expr = |kind| Expr {
-        kind,
-        start: at.0,
-        end: at.1,
-    };
-    let stmt = |kind| Stmt {
-        kind,
-        start: at.0,
-        end: at.1,
-    };
-    let property = |base: &str, field: &str| {
-        let base = Box::new(expr(E::Name(base.into())));
-        expr(E::Property(base, field.into(), false, at.0))
-    };
-    let mut body = vec![];
-    if html[owner] {
-        let (built, layout, keyed) =
-            crate::view_html::lower(&source, offset, &fields, Some(&component), alias, at)
-                .map_err(|rejection| helper_control(rejection, &source, offset, children))?;
-        if let Some(layout) = layout {
-            return Err(crate::views::Rejection {
-                code: "KS_VIEW",
-                message: "A component has no layout. Give its view to a page".into(),
-                span: layout.span,
-            });
-        }
-        body.extend(component_locals(name, children, at.0, at.1));
-        body.extend(built);
-        return Ok(Some(ViewPlan {
-            result: format!("{alias}.Html"),
-            key: forms
-                .filter(|_| keyed)
-                .map(|(library, key)| format!("{library}.{key}")),
-            body,
-        }));
+    let (built, layout, keyed) =
+        crate::view_html::lower(&source, offset, &fields, Some(&component), alias, at)
+            .map_err(|rejection| helper_control(rejection, &source, offset, children))?;
+    if let Some(layout) = layout {
+        return Err(reject(
+            "A component has no layout. Give its view to a page",
+            layout.span,
+        ));
     }
-    let Some(result) = declares[owner].as_ref() else {
-        return Ok(None);
-    };
-    let Ok(refs) = crate::views::check(&source, offset, &fields, Some(&component)) else {
-        return Ok(None);
-    };
-    // The field reads check every `{a.b}` path.
-    for r in refs.iter().filter(|r| !r.path.is_empty()) {
-        let mut access = property("this", &r.name);
-        for field in &r.path {
-            access = expr(E::Property(
-                Box::new(access),
-                field.clone(),
-                false,
-                r.span.0,
-            ));
-            (access.start, access.end) = r.span;
-        }
-        body.push(Stmt {
-            kind: S::Expr(access),
-            start: r.span.0,
-            end: r.span.1,
-        });
-    }
-    let entries = refs
-        .iter()
-        .map(|r| crate::view_html::reference(r, &source, offset, at))
-        .collect();
-    // Only the fields the markup names.
-    let values = fields
-        .iter()
-        .filter(|f| refs.iter().any(|r| &r.name == *f))
-        .map(|f| ((*f).into(), property("this", f)))
-        .collect();
-    let arg = |kind| Arg {
-        label: None,
-        value: expr(kind),
-        start: at.0,
-        end: at.1,
-    };
-    let declare = expr(E::Call(
-        Box::new(property(alias, "declare")),
-        vec![
-            arg(E::Str(source.clone())),
-            arg(E::List(entries)),
-            arg(E::Map(values, vec![])),
-        ],
-    ));
-    body.push(stmt(S::Return(Some(declare))));
+    let mut body = component_locals(name, children, at.0, at.1);
+    body.extend(built);
     Ok(Some(ViewPlan {
-        result: format!("{alias}.{result}"),
-        key: None,
+        result: format!("{alias}.Html"),
+        key: forms
+            .filter(|_| keyed)
+            .map(|(library, key)| format!("{library}.{key}")),
         body,
     }))
 }

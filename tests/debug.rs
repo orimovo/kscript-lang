@@ -644,6 +644,94 @@ mod protocol {
         client.request("disconnect", json!({}));
     }
 
+    /// Gives the program a settings library, these lines of `.env` and a lock.
+    #[cfg(feature = "host")]
+    fn with_settings(client: &Client, values: String) {
+        let root = client.file.parent().unwrap();
+        fs::create_dir(root.join("settings")).unwrap();
+        for (file, text) in [
+            (
+                "settings/index.kscript",
+                include_str!("support/stand_ins/settings.kscript").to_owned(),
+            ),
+            (
+                "settings/kscript.json",
+                json!({"schemaVersion":1,"name":"acme/settings","kind":"library",
+                    "version":"1.0.0","exports":{".":"index.kscript"}})
+                .to_string(),
+            ),
+            (
+                "kscript.json",
+                json!({"schemaVersion":1,"dependencies":{
+                    "acme/settings":{"path":"settings","host":["settings"]}}})
+                .to_string(),
+            ),
+            (".env", values),
+        ] {
+            fs::write(root.join(file), text).unwrap();
+        }
+        let lock = cli()
+            .arg("lock")
+            .arg(&client.file)
+            .args(["--env", "dev"])
+            .output()
+            .unwrap();
+        assert!(lock.status.success(), "{lock:?}");
+    }
+
+    #[cfg(feature = "host")]
+    #[test]
+    fn a_program_has_its_settings_and_no_step_shows_a_secret() {
+        const SECRET: &str = "zq-made-up-9";
+        let mut client = Client::start(
+            "import \"acme/settings\" as settings\nsettings App {\n    port: int = 1\n    \
+             token: hidden string\n}\nlet port = App.port\nlet token = App.token\n\
+             echo [port, token->reveal().length, token]\n",
+        );
+        with_settings(&client, format!("PORT=7\nTOKEN={SECRET}\n"));
+        client.launch(true);
+        client.request("configurationDone", json!({}));
+        let mut frames = client.stack("entry");
+        assert_eq!(frames[0]["line"], 2);
+        // Every step, also into the library.
+        loop {
+            for frame in frames.as_array().unwrap().clone() {
+                let locals = client.locals(&frame).to_string();
+                assert!(!locals.contains(SECRET), "{locals}");
+            }
+            client.request("stepIn", json!({"threadId":1}));
+            let event = client.receive();
+            if event["event"] == "output" {
+                assert_eq!(event["body"]["output"], "[7, 12, <hidden>]\n");
+                break;
+            }
+            assert_eq!(event["event"], "stopped", "{event}");
+            frames = client.request("stackTrace", json!({"threadId":1}))["stackFrames"].take();
+        }
+    }
+
+    #[cfg(feature = "host")]
+    #[test]
+    fn a_setting_takes_a_value_of_the_launch_only_with_the_right_to_read_it() {
+        for (flags, output) in [
+            (&["--read-env", "PORT"][..], "[8, launch]\n"),
+            (&[], "[7, file]\n"),
+        ] {
+            let mut client = Client::with(
+                "import \"acme/settings\" as settings\nsettings App {\n    port: int\n    \
+                 host: string\n}\necho [App.port, App.port == 8 ? \"launch\" : App.host]\n",
+                |_| {},
+                flags,
+            );
+            with_settings(&client, "PORT=7\nHOST=file\n".into());
+            let launch = json!({"program":client.file,"env":{"PORT":"8","HOST":"no"}});
+            client.send("launch", launch, true);
+            client.event("initialized");
+            client.go();
+            client.prints(output);
+        }
+    }
+
     #[test]
     fn malformed_or_oversized_transport_fails_without_protocol_pollution() {
         for bad in [
@@ -1944,6 +2032,23 @@ fn main(count: int = 2) {
         assert!(plain[0].contains("main.kscript:4"), "{plain:?}");
         assert_eq!(words(&["print other()"]), plain);
         assert_eq!(words(&["print caught()"]), plain);
+    }
+
+    /// Nor what a refused value has wrong, which is told when the program ends.
+    #[test]
+    fn a_question_leaves_the_problems_of_the_program_alone() {
+        let source = "fn bad(path: string): int => throw {type: \"Validation\", message: \"no\", errors: [{path: path, code: \"unique\"}]}\nbad(\"email\")\n";
+        let folder = Folder::new(&[("main.kscript", source)]);
+        let words = |asked: &[&str]| {
+            let words = [&["continue"][..], asked, &["continue"]].concat();
+            let output = folder.debug(&["main.kscript"], &words);
+            assert_eq!(output.status.code(), Some(3), "{output:?}");
+            text(&output.stderr)
+        };
+        let plain = words(&[]);
+        let listed = |line: &String| line.starts_with("  = ") && line.contains("email");
+        assert!(plain.iter().any(listed), "{plain:?}");
+        assert_eq!(words(&["print bad(\"other\")"]), plain);
     }
 
     #[test]

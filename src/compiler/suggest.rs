@@ -16,20 +16,31 @@ const WORDS: &[(&str, &str)] = &[
     ("float", "toNumber"),
     ("includes", "contains"),
     ("int", "toInt"),
+    ("isMatch", "matches"),
     ("len", ".length"),
     ("length", ".length"),
     ("lowercase", "lower"),
+    ("match", "find"),
+    ("matchAll", "findAll"),
+    ("match_all", "findAll"),
     ("number", "toNumber"),
     ("parseInt", "toInt"),
     ("put", "set"),
+    ("replaceAll", "replace"),
+    ("search", "find"),
     ("size", ".length"),
     ("sort", "sortBy"),
     ("str", "toString"),
     ("string", "toString"),
     ("strip", "trim"),
     ("substring", "slice"),
+    ("test", "matches"),
     ("toLowerCase", "lower"),
+    ("titleCase", "title"),
+    ("title_case", "title"),
+    ("toTitleCase", "title"),
     ("toUpperCase", "upper"),
+    ("ucwords", "title"),
     ("unshift", "prepend"),
     ("uppercase", "upper"),
 ];
@@ -127,6 +138,11 @@ impl Compiler<'_, '_> {
         }
         let named = || crate::domain::methods().filter(|m| accepts_receiver(m.0, base));
         let shown = self.cx.spell_kind(t);
+        if base == "regex"
+            && let Some(text) = self.on_pattern(target, name, args)
+        {
+            return err("KS_METHOD", place, &text);
+        }
         if named().any(|m| m.1 == name) {
             let mut counts: Vec<_> = named().filter(|m| m.1 == name).map(|m| m.2).collect();
             maps::sort(&mut counts);
@@ -211,6 +227,22 @@ impl Compiler<'_, '_> {
             return err("KS_CALL", span(target), "Unknown function");
         }
         let plain = matches!(target.kind, E::Name(_));
+        // An adapter of another release is refused here, in a file that the
+        // reader did not write.
+        #[cfg(feature = "host")]
+        if plain
+            && name.starts_with("host")
+            && let Some(package) = self.cx.modules[self.module].unreviewed()
+        {
+            let text = format!("This compiler has not reviewed this copy of {package}");
+            let mut error = err("KS_CALL", span(target), &text);
+            error["function"] = json!(name);
+            error["package"] = json!(package);
+            error["help"] = json!(format!(
+                "Replace it with the {package} of this release's catalogue, then run kscript lock."
+            ));
+            return error;
+        }
         let mut text = format!("Unknown function {name}");
         // Offer only what this file may call.
         let near = self.cx.names[owner]

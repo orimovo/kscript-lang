@@ -16,12 +16,12 @@ A way round does not close a row (decided 24 December). When a library cannot do
 
 | Area | Features | Works | Partly | Missing | Dropped | High priority left |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [Language](language.md) | 129 | 72 | 44 | 11 | 2 | 12 |
+| [Language](language.md) | 129 | 77 | 39 | 11 | 2 | 8 |
 | [Types and values](types-values.md) | 122 | 76 | 33 | 12 | 1 | 9 |
 | [Text and lists](text-collections.md) | 109 | 77 | 23 | 9 | 0 | 5 |
 | [Graphs and maths](graphs-math.md) | 70 | 54 | 9 | 7 | 0 | 2 |
 | [Terminal, files and network](terminal-io-net.md) | 76 | 36 | 31 | 9 | 0 | 5 |
-| [Web server and pages](http-web.md) | 134 | 56 | 66 | 12 | 0 | 20 |
+| [Web server and pages](http-web.md) | 134 | 58 | 64 | 12 | 0 | 19 |
 | [Components and styles](components-style.md) | 86 | 37 | 28 | 20 | 1 | 5 |
 | [Sign-in](auth.md) | 85 | 55 | 19 | 11 | 0 | 8 |
 | [Databases and search](data-search.md) | 131 | 70 | 55 | 6 | 0 | 2 |
@@ -29,12 +29,12 @@ A way round does not close a row (decided 24 December). When a library cannot do
 | [Mail, AI and MCP](mail-ai-mcp.md) | 56 | 31 | 23 | 1 | 1 | 6 |
 | [Documents](documents.md) | 81 | 31 | 42 | 7 | 1 | 6 |
 | [Desktop](desktop.md) | 74 | 0 | 43 | 31 | 0 | 25 |
-| [Tests, debugging and errors](devtools.md) | 150 | 70 | 56 | 23 | 1 | 6 |
-| [Commands and projects](cli-projects.md) | 198 | 71 | 91 | 35 | 1 | 38 |
+| [Tests, debugging and errors](devtools.md) | 150 | 72 | 54 | 23 | 1 | 6 |
+| [Commands and projects](cli-projects.md) | 198 | 82 | 81 | 34 | 1 | 30 |
 | [Found at the end](critic.md) | 23 | 9 | 6 | 8 | 0 | 3 |
-| **Total** | **1627** | **797** | **617** | **205** | **8** | **168** |
+| **Total** | **1627** | **817** | **598** | **204** | **8** | **155** |
 
-Rows for saving, filtering and joining records, dates, numbers and money, desktop windows, component looks, defaults in typed literals, files, questions in a terminal, CSV and YAML, sorting and counting records, transactions, migrations, queues, Markdown, and tests and second programs of a project already include what merged on 24 December, after 0.16.0. They need the next release of the compiler and of the libraries.
+Rows for saving, filtering and joining records, dates, numbers and money, desktop windows, component looks, defaults in typed literals, files, questions in a terminal, CSV and YAML, sorting and counting records, transactions, migrations, queues, Markdown, tests and second programs of a project, and settings and environments already include what merged on 24 December, after 0.16.0. They need the next release of the compiler and of the libraries.
 
 ## Keep it true
 

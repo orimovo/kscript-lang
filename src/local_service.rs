@@ -164,7 +164,15 @@ fn chosen(root: &Path, user: u32) -> Result<Option<String>> {
     if !meta.is_file() || meta.len() > 65536 {
         return Ok(None);
     }
-    let mut values = modules::commands::dotenv(root, VALUES)?;
+    // The one reader of these files, so a program and its service agree.
+    let (mut values, broken) = modules::environment::lines(root, VALUES, &Default::default())?;
+    let ours = |name: &str| ["DATABASE_URL", "DATABASE_PASSWORD"].contains(&name);
+    if broken.iter().any(|(name, _)| ours(name)) {
+        return Err(refused(
+            "Cannot read DATABASE_URL of .env",
+            "Write it on one line, with quotes around a value that has spaces.".into(),
+        ));
+    }
     let Some(url) = values.remove("DATABASE_URL").filter(|url| !url.is_empty()) else {
         return Ok(None);
     };

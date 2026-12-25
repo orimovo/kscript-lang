@@ -179,11 +179,7 @@ impl Choices {
 
     /// The command that starts the project.
     fn serve(&self) -> String {
-        let mut line = "kscript serve".to_owned();
-        if self.port != PORT {
-            line.push_str(&format!(" --port {}", self.port));
-        }
-        line + self.service()
+        format!("kscript serve{}", self.service())
     }
 
     /// Only a project with a store needs the program that keeps it.
@@ -289,6 +285,9 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
         let mut manifest: Value =
             serde_json::from_str(&stage.read("kscript.json")?).map_err(|_| conflict())?;
         manifest["main"] = json!("main.kscript");
+        if choices.port != PORT {
+            manifest["http"] = json!({"port": choices.port});
+        }
         let text = serde_json::to_string_pretty(&manifest).map_err(|_| conflict())? + "\n";
         stage.put("kscript.json", &text)?;
         called(&["lib", "get"])
@@ -366,7 +365,7 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
     for (name, text) in crate::agents::starter(&manifest) {
         stage.put(&name, &text)?;
     }
-    stage.put(".gitignore", project!("gitignore"))?;
+    stage.put(".gitignore", include_str!("../starters/gitignore"))?;
     stage.put("README.md", &readme(root, choices))?;
     // A person reviews the project as a whole, so it starts with its locks.
     for args in [

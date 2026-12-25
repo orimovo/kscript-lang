@@ -96,6 +96,10 @@ fn developers_can_check_test_build_and_run_every_starter_offline() {
             for lock in ["kscript.lock", "kscript.dev.lock"] {
                 assert!(root.join(lock).is_file(), "{lock}");
             }
+            assert_eq!(app.contains("routes/web.kscript"), kind == "fullstack");
+            let config: Value =
+                serde_json::from_slice(&fs::read(root.join("kscript.json")).unwrap()).unwrap();
+            assert_eq!(config["main"], entry);
         }
         if kind != "web" {
             let config: Value =
@@ -332,12 +336,7 @@ fn generated_blocks_serve_and_register_without_implicit_permissions() {
         None,
     );
     let run = |args: &[&str], error| invoke(Command::new(CLI).current_dir(&root).args(args), error);
-    let docker = run(&["lib", "add", "kscript/docker"], None);
-    if docker["version"] == "0.1.0" {
-        // Catalogues prior to typed handlers only ship the original router.
-        assert!(!root.join("libraries/kscript-routes").exists());
-        return;
-    }
+    run(&["lib", "add", "kscript/docker"], None);
     let manifest = fs::read(root.join("kscript.json")).unwrap();
     let app: Value = serde_json::from_slice(&manifest).unwrap();
     assert_eq!(app["dependencies"]["kscript/routes"]["listen"], true);
@@ -499,7 +498,7 @@ environment local(default) {
     assert!(!preview.to_string().contains("fixture"));
     run(&["deploy", "--lock"], None);
     run(&["run"], Some("KS_GRANT"));
-    run(&["main.kscript"], None);
+    run(&["main.kscript", "--json"], None);
     run(&["run", "--env", "local", "main.kscript"], None);
     let args = [
         "run",
