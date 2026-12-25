@@ -5,6 +5,20 @@ use crate::support;
 use serde_json::Value;
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, process::Command};
 
+/// Writes down what lies in each mounted file, and who may read it.
+const DOCKER: &str = r#"
+case "$1 $2" in
+    "image inspect") [ ! -e "${0%/*}/missing" ];;
+    "run "*)
+        for word in "$@"; do
+            case "$word" in type=bind,source=*)
+                file=${word#type=bind,source=}; file=${file%%,target=*}
+                printf '%s\t%s\t%s\t%s\n' "$word" "$(cat "$file")" "$(ls -l "$file" | cut -c1-10)" "$(ls -ld "${file%/*}" | cut -c1-10)" >>"${0%/*}/files";;
+            esac
+        done
+        printf '%064d\n' 1;;
+esac"#;
+
 struct Project(PathBuf);
 
 impl Drop for Project {
@@ -23,13 +37,7 @@ impl Project {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir(&root).unwrap();
         let project = Self(root);
-        for (name, extra) in [
-            (
-                "docker",
-                "if [ \"$1\" = run ]; then printf '%064d\\n' 1; fi",
-            ),
-            ("record", ""),
-        ] {
+        for (name, extra) in [("docker", DOCKER), ("record", "")] {
             let path = project.0.join(name);
             // Words stay apart: a start is one line, its arguments have a tab between them.
             let script = format!(
@@ -135,5 +143,99 @@ fn a_read_only_service_starts_with_a_read_only_file_system() {
         let (options, service) = start.split_at(image.unwrap());
         let locked = options.iter().any(|word| word == "--read-only");
         assert_eq!(locked, service[1] == "locked", "{start:?}");
+    }
+}
+
+/// A container that takes its password from a file.
+fn with_secret(more: &str) -> String {
+    format!(
+        "setup->env(require: [\"APP_KEY\"])->set(\"services\", {{store: {{image: image, ports: [\"15432:5432\"], secretFiles: {{STORE_FILE: \"APP_KEY\"}}{more}}}}})"
+    )
+}
+
+#[test]
+fn a_secret_reaches_a_service_as_a_file_and_in_no_other_way() {
+    support::needs_released_catalogue!();
+    let project = Project::new(
+        "secret",
+        &with_secret(", user: \"70:70\", temp: [\"/run/store\"]"),
+    );
+    // Neither the grant for Docker nor the one for the value alone is enough.
+    let docker = ("--docker", "docker");
+    assert_eq!(project.managed(docker, &[]), Err("KS_GRANT".to_owned()));
+    assert_eq!(
+        project.run(&["run", "--pass-env", "APP_KEY"]),
+        Err("KS_GRANT".to_owned())
+    );
+    assert!(project.trace().is_empty());
+
+    let plan = project.run(&["run", "--plan"]).unwrap();
+    assert_eq!(plan["passEnv"], serde_json::json!(["APP_KEY"]));
+    assert_eq!(plan["pull"].as_array().unwrap().len(), 1);
+    assert!(!plan.to_string().contains("fixture"));
+
+    project.managed(docker, &["APP_KEY"]).unwrap();
+    let trace = project.trace();
+    assert!(!format!("{trace:?}").contains("fixture"), "{trace:?}");
+    let start = trace.iter().find(|line| line[3] == "run").unwrap();
+    let at = |word: &str| start.iter().position(|w| w == word);
+    for word in ["--cap-drop", "no-new-privileges:true", "70:70", "never"] {
+        assert!(at(word).is_some(), "{word} {start:?}");
+    }
+    assert_eq!(start[at("--tmpfs").unwrap() + 1], "/run/store");
+    let files = fs::read_to_string(project.0.join("files")).unwrap();
+    let fields: Vec<_> = files.trim_end().split('\t').collect();
+    assert_eq!(fields[1..], ["fixture", "-r--r--r--", "drwx------"]);
+    assert!(fields[0].ends_with("target=/run/secrets/APP_KEY,readonly"));
+    // The file goes with the container.
+    let source = fields[0].strip_prefix("type=bind,source=").unwrap();
+    let source = PathBuf::from(source.split(',').next().unwrap());
+    assert!(!source.exists() && !source.parent().unwrap().exists());
+}
+
+#[test]
+fn an_image_is_fetched_once_and_only_when_it_is_missing() {
+    support::needs_released_catalogue!();
+    let project = Project::new("pull", &with_secret(""));
+    let steps = || -> Vec<String> {
+        let mut trace = project.trace();
+        let _ = fs::remove_file(project.0.join("trace"));
+        trace.iter_mut().map(|line| line.remove(3)).collect()
+    };
+    let docker = ("--docker", "docker");
+    project.managed(docker, &["APP_KEY"]).unwrap();
+    assert_eq!(steps(), ["image", "run", "stop"]);
+    fs::write(project.0.join("missing"), "").unwrap();
+    project.managed(docker, &["APP_KEY"]).unwrap();
+    assert_eq!(steps(), ["image", "pull", "run", "stop"]);
+}
+
+#[test]
+fn a_service_with_a_wrong_secret_user_or_folder_never_starts() {
+    support::needs_released_catalogue!();
+    for (label, more, code) in [
+        ("root", ", user: \"0:0\"", "KS_ENVIRONMENT"),
+        ("group", ", user: \"70:0\"", "KS_ENVIRONMENT"),
+        ("climbs", ", temp: [\"/run/../etc\"]", "KS_ENVIRONMENT"),
+        ("options", ", temp: [\"/run:exec\"]", "KS_ENVIRONMENT"),
+        (
+            "twice",
+            ", variables: {STORE_FILE: \"/x\"}",
+            "KS_ENVIRONMENT",
+        ),
+        ("old", ", required: [\"APP_KEY\"]", "KS_ENVIRONMENT"),
+    ] {
+        let project = Project::new(label, &with_secret(more));
+        let result = project.managed(("--docker", "docker"), &["APP_KEY"]);
+        assert_eq!(result, Err(code.to_owned()), "{label}");
+        assert!(project.trace().is_empty(), "{label}");
+    }
+    // Two lines would be two settings for some programs.
+    for value in ["", "\"one\\ntwo\""] {
+        let project = Project::new("value", &with_secret(""));
+        fs::write(project.0.join(".env.local"), format!("APP_KEY={value}\n")).unwrap();
+        let result = project.managed(("--docker", "docker"), &["APP_KEY"]);
+        assert!(result.is_err());
+        assert!(project.trace().is_empty());
     }
 }

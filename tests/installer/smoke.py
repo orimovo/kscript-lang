@@ -117,7 +117,7 @@ class InstallSmoke(unittest.TestCase):
             self.assertEqual(extension["version"], json.loads(files["kscript-ide/kscript.json"])["version"])
             commands = {item["command"] for item in extension["contributes"]["commands"]}
             self.assertTrue({"kscript.import", "kscript.make", "kscript.docs.popup"} <= commands)
-        self.invoke(self.cli, "make", "app", "--fullstack", "site")
+        self.invoke(self.cli, "make", "app", "site", "--fullstack", "--database", "none")
         self.invoke(self.cli, "check", "--locked", cwd=self.home / "site")
         self.invoke(self.asset(True), "--root", self.root)
         for name in (dist.VSIX, dist.CATALOG.name, dist.FORMATTER, dist.STYLES):
@@ -147,7 +147,7 @@ class InstallSmoke(unittest.TestCase):
         self.assertIn(b"textDocument/definition", developer)
         with ZipFile(DIST / dist.archive_name(True)) as archive:
             production = archive.read(dist.CLI)
-        self.invoke(self.cli, "make", "app", "--fullstack", "site")
+        self.invoke(self.cli, "make", "app", "site", "--fullstack", "--database", "none")
         app = self.home / ("site-app" + dist.EXE)
         self.invoke(self.cli, "build", "main.kscript", "--out", app, "--locked",
                     cwd=self.home / "site")

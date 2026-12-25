@@ -1,0 +1,12 @@
+import "kscript/run" as environment
+import "kscript/kubernetes" as kubernetes
+
+environment production {
+    run(as: site, entry: "{{entry}}", port: {{port}})
+    deploy(to: kubernetes(
+        // A context of your kubeconfig, and the name that people type.
+        context: "production", app: "{{slug}}", host: "shop.example.org", tlsSecret: "{{slug}}-tls",
+        // The digest of an image that you have pushed.
+        image: "ghcr.io/owner/{{slug}}@sha256:{{none}}"{{health}}
+    ))
+}

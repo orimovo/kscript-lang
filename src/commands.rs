@@ -33,6 +33,10 @@ mod update;
 pub(crate) use install::{remove, why};
 pub(crate) use update::update;
 
+#[cfg(feature = "host")]
+#[path = "auth_starter.rs"]
+pub(crate) mod auth;
+
 const IDE: &str = "kscript/ide";
 use crate::catalogue::Catalogue;
 

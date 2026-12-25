@@ -288,6 +288,25 @@ impl Files {
         Ok(())
     }
 
+    /// A file that a container of another user reads. Its folder lets nobody
+    /// of this machine in.
+    pub(crate) fn mounted(&mut self, name: &str, value: &str) -> Result<PathBuf, &'static str> {
+        use std::io::Write;
+        let path = self.folder()?.join(name);
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o444);
+        let mut file = options.open(&path).map_err(|_| "KS_IO")?;
+        // The mode above passes through the umask of the shell.
+        #[cfg(unix)]
+        file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o444))
+            .map_err(|_| "KS_IO")?;
+        file.write_all(value.as_bytes()).map_err(|_| "KS_IO")?;
+        // Docker takes no link in the path of a mount on a Mac.
+        path.canonicalize().map_err(|_| "KS_IO")
+    }
+
     fn write(&mut self, name: &str, value: &str) -> Result<(), &'static str> {
         use std::io::Write;
         if self.paths.contains_key(name) {

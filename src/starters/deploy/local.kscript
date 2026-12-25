@@ -1,0 +1,5 @@
+import "kscript/run" as environment
+
+{{about}}environment local(default) {
+    run(as: site, entry: "{{entry}}", port: {{port}}){{beside}}
+}

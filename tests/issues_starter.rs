@@ -211,17 +211,20 @@ fn a_catalogue_cannot_choose_another_place_or_package() {
 }
 
 #[test]
-fn only_this_starter_has_a_dry_run() {
+fn a_dry_run_has_a_starter_that_lists_its_files() {
     let work = Work::new("usage");
-    for args in [
-        &["site", "--web", "--dry-run"][..],
-        &["site", "--dry-run"],
-        &["--issues", "--dry-run", "site"],
-        &["site", "--issues", "--web"],
+    for (args, code) in [
+        (&["site", "--web", "--dry-run"][..], "KS_USAGE"),
+        (&["site", "--dry-run"], "KS_USAGE"),
+        (&["site", "--issues", "--web"], "KS_MAKE"),
     ] {
-        assert_eq!(work.make(&starter(), args).unwrap_err(), "KS_USAGE");
+        assert_eq!(work.make(&starter(), args).unwrap_err(), code);
         assert_eq!(work.entries(), 0);
     }
+    // The flags may stand in front of the directory.
+    let shown = work.make(&starter(), &["--issues", "--dry-run", "site"]);
+    assert_eq!(shown.unwrap()["dryRun"], true);
+    assert_eq!(work.entries(), 0);
 }
 
 #[test]
