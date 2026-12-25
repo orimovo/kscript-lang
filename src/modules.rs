@@ -625,6 +625,26 @@ pub(crate) fn policy_lines(root: &Module) -> String {
     lines.join("\n")
 }
 
+/// What the policy that kscript.json gives every answer does to the live
+/// components of this program, in the bits of `system::SCRIPT` and
+/// `system::CONNECT`. A handler's own header is its own matter.
+#[cfg(feature = "host")]
+pub(crate) fn live_policy(modules: &[Module]) -> u8 {
+    let policy = modules[0].manifest.as_ref();
+    let lines = policy.and_then(|m| m["httpPolicy"]["headers"].as_array());
+    let line = lines.into_iter().flatten().filter_map(Value::as_str);
+    let mut values = line.filter_map(|line| line.split_once(": "));
+    let found = values.find(|(name, _)| name.eq_ignore_ascii_case("content-security-policy"));
+    // Only a live component brings a function of this name.
+    let live = |s: &Stmt| matches!(&s.kind, S::Fn(f) if f.name.ends_with(".@keep"));
+    match found {
+        Some((_, policy)) if modules.iter().any(|m| m.stmts.iter().any(live)) => {
+            http::blocks_live(policy)
+        }
+        _ => 0,
+    }
+}
+
 /// The name of the folders that the system keeps for an application: that of
 /// its project, or `kscript/FILE` for a script of its own. Empty when neither
 /// tells it from another application.

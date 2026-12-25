@@ -11,7 +11,11 @@ use std::{
     io::{self, Read, Seek, SeekFrom, Write},
     net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, OnceLock, mpsc},
+    sync::{
+        Arc, Condvar, Mutex, OnceLock,
+        atomic::{AtomicU8, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -710,6 +714,48 @@ fn turn() -> Checked<Duration> {
         };
     }
     Ok(TIMEOUT)
+}
+
+/// What the compiler saw in the program, for [`notices`]: that paths without a
+/// route get files of the `--public` folder, and what the policy of the site
+/// does to the script and to the requests of live components. Each of those two
+/// is a number in two bits: 0 allowed, 1 may not be, 2 not.
+pub(crate) const FILES: u8 = 1;
+pub(crate) const SCRIPT: u8 = 2;
+pub(crate) const CONNECT: u8 = 8;
+static AT_START: AtomicU8 = AtomicU8::new(0);
+
+/// Takes what the compiler saw in the program that is about to run.
+pub fn at_start(notices: u8) {
+    AT_START.store(notices, Ordering::Relaxed);
+}
+
+/// What would quietly not work in a service that starts now. A line has the
+/// same words every time, and what differs is in its fields.
+fn notices(public: Option<&Path>, read: Option<&Path>) {
+    let seen = AT_START.load(Ordering::Relaxed);
+    if seen & FILES != 0
+        && let (Some(public), Some(read)) = (public, read)
+        && public.starts_with(read)
+    {
+        announce(format_args!(
+            "Public files are not sent without a route, because --read holds the --public folder. Give --read another folder public=\"{}\" read=\"{}\"",
+            public.display(),
+            read.display()
+        ));
+    }
+    let (script, connect) = (seen / SCRIPT % 4, seen / CONNECT % 4);
+    let message = match script.max(connect) {
+        0 => return,
+        1 => "The Content-Security-Policy of kscript.json may stop live components",
+        _ => "The Content-Security-Policy of kscript.json stops live components",
+    };
+    let level = |level: u8| ["allowed", "may", "stops"][usize::from(level.min(2))];
+    announce(format_args!(
+        "{message}: it must allow script-src 'self' and connect-src 'self' setting=http.headers script={} connect={}",
+        level(script),
+        level(connect)
+    ));
 }
 
 /// What a person who starts a service needs to know. It is no log.
@@ -2504,6 +2550,9 @@ impl Host {
                     if self.public {
                         announce(format_args!("Warning  --listen-public exposes plain HTTP. Use a TLS reverse proxy for public HTTPS."));
                     }
+                }
+                if serve {
+                    notices(self.assets.as_deref(), self.read.as_deref());
                 }
                 Ok(listener)
             })
