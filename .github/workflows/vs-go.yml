@@ -14,14 +14,12 @@ jobs:
           - { on: ubuntu-24.04, copy: 2 }
           - { on: ubuntu-24.04, copy: 3 }
           - { on: ubuntu-24.04-arm, copy: 1 }
-          # Peak memory of the starter before and after pull request 349.
-          - { on: ubuntu-24.04, copy: memory, memory: '--memory', refs: 'before=1682e93a0338c12f81eb467ee11c2a4aebb6c468 after=962c530dcb3c02a104db8e0a78309f8cc0e74572' }
     name: ${{ matrix.on }} ${{ matrix.copy }}
     runs-on: ${{ matrix.on }}
     timeout-minutes: 45
     env:
       # NAME=COMMIT each. All of them and Go run in the same job.
-      REFS: ${{ matrix.refs || 'main=7805aa904e8e059afb81c5236d2d7ec61d03bd8d one=fefcb9f0d234328a8386fe95a4bd90400c7229b1' }}
+      REFS: ${{ matrix.refs || 'main=7805aa904e8e059afb81c5236d2d7ec61d03bd8d two=42d788029372556a49fde8d023b5dbcec30ed202 three=b27114f0e512cf46eb5bde95c75753d6a5bc5546 four=caf4e3f0dc11f7f90b15a7cac2447e31c7bfa95a five=fdb725a92f0400fe623f2cacef87d15471d0e068' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -50,3 +48,4 @@ jobs:
         run: |
           sudo apt-get install -y --no-install-recommends bpftrace > /dev/null 2>&1 || true
           cd "$RUNNER_TEMP/work"; python3 -B measure.py --calls $REFS
+          python3 -B measure.py --time $REFS

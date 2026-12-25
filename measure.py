@@ -188,6 +188,36 @@ def calls():
                     print(f"CALLS clients {clients} {name:<10} {comm}: {shown}", flush=True)
 
 
+def spent():
+    """The time inside each system call, waits included. Tracing makes all of it slower."""
+    count = 4096
+    for name in COMMANDS:
+        info = {}
+        with server(name, info) as addr:
+            script = ("tracepoint:raw_syscalls:sys_enter /pid == %d/ { @s[tid] = nsecs; @n[tid] = args.id; } "
+                      "tracepoint:raw_syscalls:sys_exit /pid == %d && @s[tid]/ { @t[comm, @n[tid]] = sum(nsecs - @s[tid]); delete(@s[tid]); } "
+                      "BEGIN { printf(\"go\\n\"); } END { clear(@s); clear(@n); }") % (info["pid"], info["pid"])
+            with sp.Popen(["sudo", "bpftrace", "-f", "json", "-e", script], stdout=sp.PIPE, stderr=sp.STDOUT, text=True) as trace:
+                while '"go' not in (line := trace.stdout.readline()):
+                    if not line:
+                        raise SystemExit("bpftrace did not start")
+                before = threads(info["pid"])
+                sp.run(["./client", "%s:%d" % addr, "8", str(count)], stdout=sp.DEVNULL, check=True)
+                after = threads(info["pid"])
+                sp.run(["sudo", "pkill", "-INT", "bpftrace"], check=True)
+                lines = trace.stdout.read().splitlines()
+        found = {}
+        for line in lines:
+            if line.startswith("{") and '"@t"' in line:
+                for key, n in json.loads(line)["data"]["@t"].items():
+                    comm, number = key.rsplit(",", 1)
+                    found.setdefault(comm, {})[CALLS.get(int(number), number)] = n / count / 1000
+        for comm, rows in sorted(found.items()):
+            cpu = (after.get(comm, (0, 0))[0] - before.get(comm, (0, 0))[0]) / count / 1000
+            shown = ", ".join(f"{k} {v:.1f}" for k, v in sorted(rows.items(), key=lambda r: -r[1]) if v >= .05)
+            print(f"CALLS us {name:<10} {comm} (cpu {cpu:.1f}): {shown}", flush=True)
+
+
 def ask(addr):
     with socket.create_connection(addr, timeout=10) as s:
         s.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
@@ -201,6 +231,9 @@ def ask(addr):
 if __name__ == "__main__":
     if MEMORY:
         memory()
+    elif "--time" in sys.argv:
+        prepare()
+        spent()
     elif "--calls" in sys.argv:
         prepare()
         calls()
