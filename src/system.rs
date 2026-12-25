@@ -262,6 +262,8 @@ struct Connection {
     claim: Option<crate::sockets::Claim>,
     // The client sends a body that nobody has read.
     unread: bool,
+    // Reads and writes wait, unlike those of a connection as the host has it.
+    waits: bool,
 }
 
 fn http(head: &str) -> bool {
@@ -280,7 +282,9 @@ fn failed(stream: &TcpStream, short: bool) {
         b"HTTP/1.1 500 Internal Server Error\r\n\
             Content-Length: 0\r\nConnection: close\r\n\r\n"
     };
-    if send(TimedSocket(stream, until), reply, until).is_ok() {
+    if stream.set_nonblocking(false).is_ok()
+        && send(TimedSocket(stream, until), reply, until).is_ok()
+    {
         let _ = end(stream);
     }
 }
@@ -2143,9 +2147,13 @@ pub(crate) fn plain(part: &str) -> bool {
 
 /// Sends what the client takes right now.
 pub(crate) fn push(mut stream: &TcpStream, bytes: &[u8]) -> Checked<usize> {
+    push_with(bytes, &mut |part| stream.write(part))
+}
+
+fn push_with(bytes: &[u8], write: &mut dyn FnMut(&[u8]) -> io::Result<usize>) -> Checked<usize> {
     let mut sent = 0;
     while sent < bytes.len() {
-        match stream.write(&bytes[sent..bytes.len().min(sent + FRAME)]) {
+        match write(&bytes[sent..bytes.len().min(sent + FRAME)]) {
             Ok(0) => return Err("KS_IO"),
             Ok(n) => sent += n,
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
@@ -2156,14 +2164,26 @@ pub(crate) fn push(mut stream: &TcpStream, bytes: &[u8]) -> Checked<usize> {
     Ok(sent)
 }
 
-// Linux can join the tail of a reply and the FIN in one TCP segment.
+/// The same for a part of a reply, of which another part or the end follows.
+/// Linux can join the last one and the FIN in one TCP segment.
 #[cfg(all(target_os = "linux", feature = "host"))]
-fn cork(stream: &TcpStream, on: bool) {
-    let _ = socket2::SockRef::from(stream).set_tcp_cork(on);
+fn push_part(stream: &TcpStream, bytes: &[u8]) -> Checked<usize> {
+    // No signal when the client has gone, and more to come.
+    const FLAGS: i32 = 0x4000 | 0x8000;
+    let socket = socket2::SockRef::from(stream);
+    push_with(bytes, &mut |part| socket.send_with_flags(part, FLAGS))
 }
 
 #[cfg(not(all(target_os = "linux", feature = "host")))]
-fn cork(_: &TcpStream, _: bool) {}
+fn push_part(stream: &TcpStream, bytes: &[u8]) -> Checked<usize> {
+    push(stream, bytes)
+}
+
+/// Sends what the last part left behind, for others who send the rest.
+fn flush(_stream: &TcpStream) {
+    #[cfg(all(target_os = "linux", feature = "host"))]
+    let _ = socket2::SockRef::from(_stream).set_tcp_cork(false);
+}
 
 impl Host {
     /// Sends a reply and closes the connection. In a service this worker only
@@ -2180,6 +2200,7 @@ impl Host {
             socket: stream,
             claim,
             unread,
+            waits,
             ..
         } = connection;
         if !self.sockets.attached() {
@@ -2196,13 +2217,14 @@ impl Host {
             }
             return end(&stream);
         }
-        stream.set_nonblocking(true).map_err(|_| "KS_IO")?;
-        cork(&stream, true);
+        if waits {
+            stream.set_nonblocking(true).map_err(|_| "KS_IO")?;
+        }
         let mut left = Vec::new();
         for bytes in parts {
             // After what the client did not take there is no use in trying.
             let sent = if left.is_empty() {
-                push(&stream, bytes)?
+                push_part(&stream, bytes)?
             } else {
                 0
             };
@@ -2210,7 +2232,7 @@ impl Host {
         }
         let sockets = self.sockets.clone();
         let done = |stream: TcpStream| {
-            end(&stream)?;
+            hang_up(&stream)?;
             // This place among the replies is free while the rest goes by.
             if unread {
                 sockets.linger(stream);
@@ -2228,10 +2250,10 @@ impl Host {
             if !file.next(&mut left)? {
                 return done(stream);
             }
-            let sent = push(&stream, &left)?;
+            let sent = push_part(&stream, &left)?;
             left.drain(..sent);
         }
-        cork(&stream, false);
+        flush(&stream);
         // Without room it stays here until those furthest behind give way. When
         // all keep up this one is cut, so its worker serves others again.
         let until = Instant::now() + ROOM;
@@ -2373,6 +2395,7 @@ impl Host {
             head: head.clone(),
             replay: head,
             unread: false,
+            waits: true,
         });
         Ok(value)
     }
@@ -2461,7 +2484,6 @@ impl Host {
             body,
             ..
         } = ready;
-        stream.set_nonblocking(false).map_err(|_| "KS_IO")?;
         self.begin();
         BODY.set(body.map(Into::into));
         let again = next.then(|| head.clone());
@@ -2474,6 +2496,7 @@ impl Host {
             replay: again,
             claim,
             unread,
+            waits: false,
         });
         let head = Val::Str(head.into());
         Ok(if next {
@@ -2562,6 +2585,10 @@ impl Host {
         let bytes = if pending.len() == size {
             pending
         } else {
+            let socket = &stream.socket;
+            // One that the host accepted never waits by itself.
+            socket.set_nonblocking(false).map_err(|_| "KS_IO")?;
+            stream.waits = true;
             let input = pending
                 .as_slice()
                 .chain(TimedSocket(&stream.socket, deadline));
@@ -2626,6 +2653,7 @@ impl Host {
             http: true,
             claim: back.claim,
             unread: true,
+            waits: true,
         });
         Ok(Val::Null)
     }
@@ -2764,11 +2792,16 @@ pub(crate) fn find(bytes: &[u8], delimiter: &[u8]) -> Option<usize> {
 // A close with unread input can reset the connection on macOS and discard
 // a queued reply. Half-close first, then discard only bytes already available.
 // Never wait for a peer to close or let a sender occupy a worker indefinitely.
-pub(crate) fn end(mut stream: &TcpStream) -> Checked<()> {
+pub(crate) fn end(stream: &TcpStream) -> Checked<()> {
+    stream.set_nonblocking(true).map_err(|_| "KS_IO")?;
+    hang_up(stream)
+}
+
+/// The same for one that never waits.
+fn hang_up(mut stream: &TcpStream) -> Checked<()> {
     stream
         .shutdown(std::net::Shutdown::Write)
         .map_err(|_| "KS_IO")?;
-    stream.set_nonblocking(true).map_err(|_| "KS_IO")?;
     // Hardly any client has sent more, so only those who did cost a large buffer.
     if !matches!(stream.read(&mut [0; 64]), Ok(1..)) {
         return Ok(());

@@ -536,7 +536,7 @@ pub fn help<const WANTS: u8>(rules: &[Rule], command: &str) -> String {
 /// Starts a standalone program: help and wrong words end it here. What is
 /// left are options of KScript.
 #[allow(dead_code)]
-pub fn begin<const WANTS: u8>(rules: &[Rule]) -> Vec<String> {
+pub fn begin<const WANTS: u8>(rules: &[Rule], serves: bool) -> Vec<String> {
     let problem = match typed().and_then(split) {
         Ok((options, words)) => {
             if options.iter().any(|flag| flag == "--help" || flag == "-h") {
@@ -555,6 +555,7 @@ pub fn begin<const WANTS: u8>(rules: &[Rule]) -> Vec<String> {
         Err(problem) => problem,
     };
     crate::runtime::refuse(
+        serves,
         2,
         format_args!("KS_USAGE {problem}\n  = help: Add --help to see what this program takes"),
     )
