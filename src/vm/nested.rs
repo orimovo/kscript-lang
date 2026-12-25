@@ -387,7 +387,7 @@ mod tests {
             let module = crate::modules::memory_source(&src, true).unwrap();
             let program = crate::compiler::compile(&[module]).unwrap().program;
             let mut observed = crate::runtime::Output::held();
-            let slow = program.run_to(&mut observed, Some(&mut |_, _, _, _| true));
+            let slow = program.run_to(&mut observed, Some(&mut |_| true));
             let fast = program.run();
             match (slow, fast) {
                 (Ok(()), Ok(value)) => assert_eq!(observed.text, value),

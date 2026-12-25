@@ -107,6 +107,32 @@ impl Compiler<'_, '_> {
         self.claim(table, user, at)
     }
 
+    /// The table of the model `name`, declared in `module` with the block of
+    /// the library `owner`. A header's own choice is text or a constant.
+    pub(super) fn table_of(&self, owner: usize, module: usize, name: &str) -> Option<String> {
+        let (alias, args, _) = exposure::declared(&self.cx.modules[module], name)?;
+        let same = self.cx.modules[module].imports.get(alias) == Some(&owner);
+        let id = *self.cx.names[owner].get("block").filter(|_| same)?;
+        let block = self.cx.functions[id - 1].1;
+        let Some(value) = written(block, args) else {
+            return names_tables(block).then(|| plural(relations::column(name)));
+        };
+        let index = match &value.kind {
+            E::Str(text) => return Some(text.clone()),
+            E::Name(name) => {
+                let local = self.cx.local_constants[module].get(name.as_str());
+                self.cx
+                    .exported_constant(module, value)
+                    .or(local.copied().flatten())
+            }
+            _ => self.cx.exported_constant(module, value),
+        };
+        match &self.cx.constant_values[index?].value {
+            Val::Str(text) => Some(text.to_string()),
+            _ => None,
+        }
+    }
+
     /// The `table:` argument to add to a model that leaves it out, after
     /// refusing a table that two would share by accident.
     #[inline(never)]

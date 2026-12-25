@@ -341,7 +341,7 @@ A library that delegates HTTP calls to the reviewed adapter needs `"listen": tru
 
 Run `kscript serve` in a generated full-stack or API project. It serves plain HTTP on `127.0.0.1:8000`. No certificate, directory, process, provider or outbound connection is required. The file-backed web starter needs `kscript serve --read data`. Supply a file explicitly or use the project entry. To require a current lock append `--locked`. Use `--port 0` for an available port, or explicitly choose one listener. The server prints its URL after binding. The developer command warns when you opt in to public HTTP. Network observers can read or change plaintext traffic. Keep credentials off public HTTP and leave secure cookies and outbound certificate checks enabled.
 
-**Budgets for trusted workers.** The operator can bound a whole run with `kscript run worker.kscript --deadline SECONDS`, or with the same flag on a built program that has host calls. The value is 1 to 900. `--steps N` replaces the 50,000,000-step budget with up to 4,000,000,000. It needs `--deadline`, and each worker process has one budget for all the jobs it runs. The run fails with `KS_TIMEOUT` when it expires, and each host call still gets at most five seconds, except a [process with a longer `timeout:`](#process-time-limit), which the deadline still ends. Only the command line can set a budget: source, packages, libraries, `kscript.json` and the build cannot. `--serve`, `--workers` and listeners refuse it, so request handling keeps its five-second deadline. The clock is read between instructions, so one long built-in operation can overrun it. A run that finishes late still fails. A deployment command that you review, such as a container command, is your command line: check it for budget flags. A built program without host calls reads only a leading `--memory SIZE` and ignores its other arguments. See the [budget regressions](../tests/budgets.rs).
+**Budgets for trusted workers.** The operator can bound a whole run with `kscript run worker.kscript --deadline SECONDS`, or with the same flag on a built program that has host calls. The value is 1 to 900. `--steps N` replaces the 50,000,000-step budget with up to 4,000,000,000. It needs `--deadline`, and each worker process has one budget for all the jobs it runs. The run fails with `KS_TIMEOUT` when it expires, and each host call still gets at most five seconds, except a [process with a longer `timeout:`](#process-time-limit), which the deadline still ends, and a call of a [command that a person started](packages.md#a-command-that-works-in-the-project), such as `kscript db migrate`. Only the command line can set a budget: source, packages, libraries, `kscript.json` and the build cannot. `--serve`, `--workers` and listeners refuse it, so request handling keeps its five-second deadline. The clock is read between instructions, so one long built-in operation can overrun it. A run that finishes late still fails. A deployment command that you review, such as a container command, is your command line: check it for budget flags. A built program without host calls reads only a leading `--memory SIZE` and ignores its other arguments. See the [budget regressions](../tests/budgets.rs).
 
 Use `--listen 127.0.0.1:PORT` behind a reverse proxy. The separate `--listen-public IPV4:PORT` grant permits binding one explicit unicast address, or `0.0.0.0` for every IPv4 interface, including any added later. It serves plain HTTP, so use `0.0.0.0` only where the network limits who can connect, such as a container with no published port. It also accepts `NAME:PORT`, such as a Docker network alias: the name is resolved once at startup and must point at exactly one unicast IPv4 address of this machine, otherwise the server does not start. A name that resolves on two local networks is refused, so use an alias that exists on one. A handler receives an HTTP/1.1 request with bounded UTF-8 headers and a length-delimited body. A connection closes after its response. With `--serve`, idle time waiting for clients does not consume the five-second request deadline. Each connection gets fresh VM state and limits. One worker is the default. With `--serve --workers N`, 1 to 32 workers share one listener. Each worker has its own state, the same explicit grants and a separate per-request budget. With multiple workers, file, network and process effects require an accepted connection. All workers share one [memory budget](#memory-budget) and can exercise the same grants at once. Limit worker count, terminate TLS and throttle clients at the proxy. Grant only a directory containing intended public data.
 
@@ -477,6 +477,27 @@ A struct's `rule` lines compile to a term list that the check evaluates over tha
 
 A `rule match` is the same term list with three more terms, evaluated line by line and still one pass. A test with a literal the field can never hold is refused at build time, since the `refuse` behind it would never run. It fails closed: no line applying, an unknown test result or forged terms all fail the check. A failure names fields only. `describe` omits it when a line tests a `hidden` field, but may list a hidden field as required. The build's coverage check stops at a fixed number of steps (`KS_LIMIT`), since source is untrusted. Regression: [`tests/rule_match.rs`](../tests/rule_match.rs).
 
+## Forms that ask the database
+
+An [`ask` line](language.md#ask-a-model-about-a-field) lets a request start a query before the handler runs, often before any sign-in.
+
+| Threat | Rule |
+| --- | --- |
+| Someone lists the emails that are taken | A route that asks does not compile without a budget. It is asked before the first question, and a request over it gets 429 without any query |
+| ⚠️ One guest with many addresses | The compiler cannot see it. A budget should count each address and then everyone, as the [example](http.md#ask-the-database-about-a-form) does: `take` for the address first, so that one without tries takes none from the others |
+| A path that does not fit its declared types | Refused before the first question, also for a segment that only the budget reads or nothing reads |
+| A library that hands over a hidden value | `KS_HIDDEN` for that field. A question that cannot be asked is never a pass |
+| A flood of queries | At most 8 lines for a struct, one query each, at most 100 values in a list. Only for a field that passed its own rules, so broken input costs none |
+| A reply that says more than taken or missing | `errors` has the word, the path and the declared type, never a value. A hidden or private field cannot be asked about, on either side. The library makes the same query for a taken and a free value |
+| A form that names the record to leave out | `free` leaves out the key of the record the handler holds, from a literal path segment or a provider. A record from the query is refused at build |
+| ⚠️ A route without a guard on that record | Whoever may send the form learns whether the value belongs to the record in the path. Put `->use` or `->can` on it, as for the change itself |
+| A database that is down, slow or not granted | A failure of the server. It never passes and never says "taken" |
+| A caller the policy refuses | Asks nothing, and spends no try |
+| A library that gets more access | The application calls the model. `kscript/routes` learns only that the budget said no |
+| Two requests at once | Both may find a value free. The unique index decides when the record is saved |
+
+The budget sees what a guard sees. `X-Real-IP` is only true behind a proxy that sets it, so count by something the client cannot choose. Regression: [`tests/asks.rs`](../tests/asks.rs), and `tests/form_asks.py` of kscript-libraries over HTTP.
+
 ## Private fields are set by their own file
 
 `balance: private set int` is read anywhere and written only by the file that declares it. `secret: private string` is neither read nor written elsewhere and is never written to JSON ([rules](language.md#private-fields)).
@@ -505,6 +526,24 @@ Regression: [`tests/private_fields.rs`](../tests/private_fields.rs) and [`tests/
 [`json Name for Type`](language.md#json-mappings) renames keys and chooses what happens to unknown ones. `parseJson(Name)` builds a new map of declared fields and hands it to the struct's ordinary data check, so it adds no way to build a value: a supplied private field is still `KS_PRIVATE`, and failures carry keys, types and codes, never values. Like a typed request body it decodes nested tagged enums. `toJson(Name)` writes declared fields only and leaves `hidden` and `private` ones out; it is refused for a struct whose own `toJson` could leave more out. Regression: [`tests/json_mapping.rs`](../tests/json_mapping.rs).
 
 `...field` keeps unknown keys inside one `map` field, never beside the declared fields, so none of them can set a field. A declared field's name or key is never kept, and `toJson(Name)` applies the same filter again, so a map filled by code cannot replace or pose as a declared, `hidden` or `private` field. Kept values are unchecked data: check them before use. A `#tag` among them is data like any other and does not make a tagged enum. `strict` failures carry the unknown key itself (cut at 128 characters, 64 entries), never its value, so treat `path` as untrusted text. Both are bounded by the ordinary `parseJson` limits.
+
+## Forms read by their type
+
+[`T.fromForm`](language.md#read-a-form), a typed handler and a component action read the text of a form by the declared types. Everything in the form is untrusted.
+
+| Threat | Rule |
+| --- | --- |
+| A field nobody declared, such as `role=admin` | Dropped. A `private` field that is sent is `KS_PRIVATE` |
+| Text that reads as another number or truth value | Only canonical decimals and six words for a tick box. JSON, queries and plain bindings convert nothing |
+| A secret that comes back in the page | `err.showable` lists the fields that may be shown. It is made from the declaration, after the failure, and holds no `hidden`, `private` or nested field, and no list of a hidden type. It overrides a list of the same name in a thrown failure |
+| A value in an error | `errors` has the path, the code and the declared type. A name that was not declared is not repeated |
+| A page that acts for someone else | A page of `->refused` runs after the guards, takes no body and is called once. The library decides whether to call it, and answers for it |
+| A post from another site | It reaches the page as it reaches a handler, before any check in the handler. The page shows its text escaped and nothing of an account, unless it checks the session proof itself |
+| Words in a thrown `Validation` | They are the application's. The library shows `message` only from an entry with an empty `code`, and at most 64 entries |
+
+⚠️ The map that a form library decodes holds passwords as plain text until the type is checked. Libraries drop it once the form is refused. An application must not log it.
+
+Tests: `typed_forms::`. Reviewed independently on 24 December. The [progress note](../progress/2026-12-24-typed-forms.md#independent-review) says what was run.
 
 ## Derived fields and nested structs
 
@@ -597,6 +636,24 @@ A `throw` that nothing catches shows its `message` to the person who started the
 
 ⚠️ Do not put a secret in a message as plain text: declare it `hidden`. Regression: [`tests/script_arguments.rs`](../tests/script_arguments.rs).
 
+## Rights while debugging
+
+A launch configuration is a file of the project. It can ask for a right, and only a person or a command line gives one.
+
+| Guard | Effect |
+| --- | --- |
+| `kscript debug` takes rights on its command line only | A `launch` request with a right is `KS_GRANT`. The parser and the checks are those of `kscript run`. `kscript debug FILE` is a client of the same server, so it can do no more |
+| The extension asks in a modal dialog | It names the program and each right with its full path. Control characters are refused, so a name cannot look like another line |
+| "Always" is kept outside the project | It holds for one folder, one program and exactly these rights. `--exec`, `--service` and `--edit` are asked for each time |
+| A folder outside the project | The dialog says so |
+| `${env:NAME}` in a launch configuration is refused | It would hand over a variable without `--read-env` |
+| `env` fills only what `hostEnv` reads | A program that the script starts never gets it |
+| Loopback, one worker | `--listen-public`, `--workers 2`, `prod` and `ci` are refused |
+| A question while paused only reads | It is compiled by the real compiler as a body of its own. Host calls and changes are refused before it runs. A function of the program is called only when nothing it can reach prints, asks the host, keeps a value, runs in parallel or reveals something. The VM runs no function value of another run, and no body that this check did not see |
+| A question leaves the program as it was | An error it throws is apart from the one that the program is stopped at |
+| A question ends | 1,024 bytes, 100,000 steps, one second, and 32 MB beside the memory of the program |
+| Hidden values | They print as `<hidden>`. Comparing, measuring or revealing one is refused, also in a condition, a log message or a function that a question calls |
+
 ## Records given to a model library
 
 A verb that takes [`Self`](language.md#query-fields) gets a record the compiler checked: the model's fields and nothing else, relations removed, hidden values still covered, every rule passed. The library's code does not run for a record that fails.
@@ -608,10 +665,12 @@ A verb that takes [`Self`](language.md#query-fields) gets a record the compiler 
 | Another struct's value given to `Self.Partial` | A field that is `private` or `private set` in the model is `KS_PRIVATE` while compiling, also in the file that declares it: that struct may hold data |
 | ⚠️ Fields by name, `Note->add(id: 1, balance: 3)` | Not guarded: any file can set the model's `private` and `private set` fields this way, as in 0.16.0. The record forms refuse it. Closing it breaks calls that work today, so it needs a decision |
 | `catch Type` | `err` names declared fields and types, never a value |
+| JSON or a `map` given whole to `create` (`Self.New`) | As `Self`, and the fields the library fills in are taken out: a sender cannot choose an ID |
+| A condition, `where(.pages > n)` (`Self.Filter`) | Written in the source and checked there. The library gets field names of the model and values, never text. Input can only be a value. A `hidden` field takes `==` and `!=` only, and another file's `private` field no test at all, because the matching rows would tell what it holds |
 | A path such as `.books.notes` | Written in the source, so input cannot choose what is loaded |
 | A change that names one side of a rule | ⚠️ Not checked against the stored row |
 
-Regressions: [`tests/model_records.rs`](../tests/model_records.rs) and [`tests/model_paths.rs`](../tests/model_paths.rs).
+Regressions: [`tests/model_records.rs`](../tests/model_records.rs), [`tests/model_paths.rs`](../tests/model_paths.rs) and [`tests/model_filters.rs`](../tests/model_filters.rs).
 
 ## Declared errors: the payload is checked at the handler
 
@@ -702,6 +761,25 @@ flowchart TD
 
 The [process adapter](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-process/src/index.kscript) accepts separate strings, clears the child environment, closes stdin and caps each UTF-8 stream at 1 MiB. Its [time limit](#process-time-limit) is five seconds unless the call sets another. Project command execution uses a five-minute deadline, passes the planned input over stdin and grants only explicitly named required variables. A plan may hold [several steps](packages.md#plans-with-several-steps), each at most fifteen minutes. `--exec` is then given once for each program, and a missing or unused grant stops the plan before any step. A granted program may run in several steps, with any arguments the locked plan gives it. The only output that a later step sees is one `sha256:` digest. Child streams are withheld from CLI results. The child and any tools it calls may still log or persist secrets. A timeout attempts to stop the direct child. Descendants and external changes may survive. On Windows, inherited handles can keep a caller’s capture pipe open after the CLI exits. Use process exit to measure the deadline and redirect output to files when testing that case.
 
+### The assistant server
+
+`kscript mcp` answers an assistant that may repeat text from anywhere. [What it can do](mcp.md#what-code-may-do) is fixed in the host.
+
+| Threat | Answer |
+| --- | --- |
+| The library or a message asks for more | The host knows seven asks. Any other is refused |
+| Code from the assistant reads files or connects | It runs in a process of its own without any grant, delegation or variable, in an empty folder |
+| A check starts something | Checks and formatting never run code. A `file` stays below the project folder and is no link |
+| `file` is used to find out what exists | Every refused name gets the same code, and no path is in the answer |
+| A web page calls the HTTP server | Loopback only, a new token at each start, an exact `Host`, no `Origin`, no bare line feed in a header and only `application/json` |
+| A batch keeps the server busy | Nothing starts later than 15 seconds after its message came |
+| A refused run makes the assistant open the project | The answer names the missing right, and not how to add it to `kscript.json` |
+| `.mcp.json` of a user is broken | Only the `kscript` entry is added. A link or other JSON is left alone |
+
+Other programs of the same user can read the token from the terminal, as they can read the project itself. It is in no argument, variable or file.
+
+The token is 256 bits. On Linux and macOS it comes from `/dev/urandom`. On Windows it is the SHA-256 of eight SipHash results under four keys of 128 bits, one for each new thread, which the Rust standard library takes from `ProcessPrng` of the system. Rust documents those keys as random, not as fit for secrets. They are, in the pinned toolchain. Read `hashmap_random_keys` again when the toolchain changes, or take the `getrandom` crate.
+
 ### Process time limit
 
 A program started by `p.run` is stopped after five seconds. Set `timeout:` to change that, from `1ms` to `15m`.
@@ -755,6 +833,18 @@ A service grant covers **every enabled operation** in the provider. Enable only 
 A protocol failure or timeout discards the channel without replaying a request. A write may already have committed. Check its outcome before retrying. Use a supervisor or container to bound OS resources and to clean up descendants. Service permissions are independent of file, network and process grants. The provider has its own policy for external resources.
 
 **Shared state.** A connection has a fresh VM, so a cache, a lock or a rate limit needs state outside it. The `kscript/shared` package in kscript-libraries keeps it in the provider's `shared` store, under the same `--service` and `"service": true` grants. It adds no runtime primitive. The provider owns the clock. Lock leases expire, because a fatal limit skips `finally`, and a write fenced by a lease is refused once another holder could have it. Waits and database timeouts stay inside the request deadline. Full lock and limit tables refuse new keys. Keys and lease tokens are stored as digests, values as plain text. Every service-enabled library shares the key space. The [provider documentation](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md) owns the limits.
+
+### A transaction that stays open
+
+A library function marked by `atomic` of `kscript/sql` reads, decides and writes as one change. The host makes sure that nothing of it stays by accident.
+
+| | |
+| --- | --- |
+| Who can begin one | A frame with the mark `held`. Only the host writes the mark, after it saw `sql.begin`, so it always knows that something is open |
+| When the run or request ends | The host sends `done` and the provider rolls back what is open, whatever ended it |
+| When the host is gone | The pipe closes, and the provider rolls back |
+| While it is open | The provider refuses a mail, a job and every other service, because those cannot be undone |
+| An older provider or host | `host_version`. Nothing begins |
 
 ### Reads in parallel blocks
 

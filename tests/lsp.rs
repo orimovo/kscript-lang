@@ -68,8 +68,13 @@ mod protocol {
         }
 
         fn launch_with(command: &mut Command, workspace: Option<&std::path::Path>) -> Self {
+            let folders: Vec<_> = workspace.into_iter().collect();
+            Self::launch_in(command, &folders)
+        }
+
+        fn launch_in(command: &mut Command, folders: &[&std::path::Path]) -> Self {
             command.arg("lsp");
-            if let Some(root) = workspace {
+            for root in folders {
                 command.arg("--workspace").arg(root);
             }
             let mut server = command
@@ -122,18 +127,37 @@ mod protocol {
             assert_eq!(reply["id"], 0);
             let capabilities = &reply["result"]["capabilities"];
             assert_eq!(capabilities["positionEncoding"], "utf-16");
-            assert_eq!(
-                capabilities["textDocumentSync"],
-                json!({"openClose":true,"change":2})
-            );
+            assert_eq!(capabilities["textDocumentSync"]["openClose"], true);
+            assert_eq!(capabilities["textDocumentSync"]["change"], 2);
             assert!(capabilities["completionProvider"].is_object());
             self.send(json!({"method":"initialized","params":{}}));
             capabilities.clone()
         }
 
+        /// The next answer. Another open file can change its problems first.
+        fn answer(&self) -> Value {
+            loop {
+                let reply = self.read();
+                if reply["method"] != "textDocument/publishDiagnostics" {
+                    return reply;
+                }
+            }
+        }
+
+        /// What is shown for a file from now on.
+        fn problems(&self, uri: &str) -> Value {
+            loop {
+                let reply = self.read();
+                assert_eq!(reply["method"], "textDocument/publishDiagnostics");
+                if reply["params"]["uri"] == uri {
+                    return reply["params"]["diagnostics"].clone();
+                }
+            }
+        }
+
         fn request(&mut self, method: &str, params: Value) -> Value {
             self.send(json!({"method":method,"id":11,"params":params}));
-            let reply = self.read();
+            let reply = self.answer();
             assert_eq!(reply["id"], 11);
             assert!(reply.get("error").is_none(), "{method}: {reply}");
             reply["result"].clone()
@@ -145,9 +169,7 @@ mod protocol {
                     "uri":uri,"version":1,"languageId":"kscript","text":text
                 }}}),
             );
-            let reply = self.read();
-            assert_eq!(reply["method"], "textDocument/publishDiagnostics");
-            reply["params"]["diagnostics"].clone()
+            self.problems(uri)
         }
 
         fn keywords(&mut self, uri: &str, source: &str) -> Vec<String> {
@@ -221,7 +243,7 @@ mod protocol {
 
         fn finish(mut self) {
             self.send(json!({"method":"shutdown","id":4}));
-            assert_eq!(self.read(), json!({"jsonrpc":"2.0","id":4,"result":null}));
+            assert_eq!(self.answer(), json!({"jsonrpc":"2.0","id":4,"result":null}));
             self.send(json!({"method":"exit"}));
             assert!(self.server.wait().unwrap().success());
             assert!(self.replies.recv().is_err());
@@ -984,7 +1006,11 @@ mod protocol {
             );
         }
         let second = "file:///folder/two.kscript";
-        assert_eq!(c.open(second,"import './one.test.kscript' as one\nimport '../outside.kscript' as other\nfn testSecond() {}")[0]["code"],"KS_IMPORT");
+        let found = c.open(second,"import './one.test.kscript' as one\nimport '../outside.kscript' as other\nfn testSecond() {}");
+        assert_eq!(found[0]["code"], "KS_TEST_ONLY");
+        // A closed file is not read, which is no mistake.
+        assert_eq!(found[1]["code"], "KS_IMPORT");
+        assert_eq!(found[1]["severity"], 3);
         let links = c.request("textDocument/documentLink", point(second, 0, 1));
         assert_eq!(links.as_array().unwrap().len(), 1);
         assert_eq!(links[0]["target"], uri);
@@ -1127,7 +1153,7 @@ mod protocol {
         let library = "export interface FieldType { name: string, nullable: bool, refinement: string?, default: any }\nexport interface Model { columns: map }\nexport fn block(name: string): Model => {columns: {}}\nexport fn field(self: Model, name: string, type: FieldType): Model => {columns: self.columns->set(name, type)}";
         assert_eq!(c.open(lib, library), json!([]));
         let source = "import './orm.kscript' as model\nmodel Book {\n    id: int,\n    title: string\n}\nfn show(book: Book): string => book.title\n";
-        assert_eq!(c.open(main, source)[0]["code"], "KS_IMPORT");
+        assert_eq!(c.open(main, source), json!([]));
         let p = point(main, 5, 15);
         assert_eq!(
             c.request("textDocument/definition", p.clone()),
@@ -1177,7 +1203,7 @@ mod protocol {
         let other = "file:///folder/elsewhere/three.kscript";
         assert_eq!(
             c.open(other, &main.replace("./two", "../two"))[0]["code"],
-            "KS_IMPORT"
+            "KS_PRIVATE"
         );
         assert_eq!(
             c.request("textDocument/definition", point(other, 1, 13)),
@@ -2525,26 +2551,27 @@ echo plain";
             rename["changes"][&second][0]["newText"],
             "./parts/new.kscript"
         );
-        let forbidden = format!("{base}/parts/unused.kscript");
-        assert_eq!(c.open(&forbidden, "export fn price(): int => 7"), json!([]));
+        // An open file joins the index, and so does what it imports from now on.
+        let other_file = format!("{base}/parts/unused.kscript");
+        assert_eq!(
+            c.open(&other_file, "export fn price(): int => 7"),
+            json!([])
+        );
         assert_eq!(
             c.request("workspace/symbol", json!({"query":"price"}))
                 .as_array()
                 .unwrap()
                 .len(),
-            1
+            2
+        );
+        assert_eq!(c.open(&entry, &main.replace("item", "unused")), json!([]));
+        assert_eq!(
+            c.request("textDocument/definition", call.clone())["uri"],
+            other_file
         );
         assert_eq!(
-            c.open(&entry, &main.replace("item", "unused"))[0]["code"],
-            "KS_IMPORT"
-        );
-        assert_eq!(
-            c.request("textDocument/definition", call.clone()),
-            Value::Null
-        );
-        assert_eq!(
-            c.request("textDocument/documentLink", call.clone()),
-            json!([])
+            c.request("textDocument/documentLink", call.clone())[0]["target"],
+            other_file
         );
         let mut from = point(&target, 0, 11);
         from["newName"] = json!("total");
@@ -2554,7 +2581,9 @@ echo plain";
             assert_eq!(response["error"]["code"], -32803);
             assert!(response.get("result").is_none());
         };
-        denied(&mut c);
+        let edits = c.request("textDocument/rename", from.clone());
+        assert!(edits["changes"].get(&entry).is_none());
+        assert!(edits["changes"][&second].is_array());
         c.send(json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":entry}}}));
         c.read();
         assert_eq!(c.open(&entry, &format!("// unsaved\n{main}")), json!([]));
@@ -3269,6 +3298,42 @@ echo plain";
         p.finish();
     }
 
+    #[cfg(feature = "host")]
+    #[test]
+    fn a_route_segment_links_to_the_page_of_a_refused_form() {
+        use crate::typed_forms::{HTTP, ROUTES, VIEW};
+        let source = "import './routes.kscript' as routes\nimport './view.kscript' as view\nstruct New { pages: int }\nview Shown(id: int) {\n    ```html\n<p>{id}</p>\n    ```\n}\nfn store(input: New, id: int): string => \"{id}\"\nfn page(form: routes.Form, id: int): view.Html => Shown(id)\nlet book = New.fromForm({pages: \"4\"})\necho routes('/books/7') {\n    post(/books/:id<int>, store)->refused(page)\n}\n";
+        let parts = [
+            ("routes.kscript", ROUTES),
+            ("http.kscript", HTTP),
+            ("view.kscript", VIEW),
+        ];
+        let Some(mut p) = Project::open("refused", source, &parts) else {
+            return;
+        };
+        let found = p.ask("textDocument/definition", "refused(page)", 0, 9);
+        assert_eq!(found["range"], word(source, "page(form", 0, 4));
+        let found = p.ask("textDocument/definition", "refused(page)", 0, 2);
+        assert_eq!(found["uri"], p.uri("routes.kscript"));
+        assert_eq!(
+            p.renamed("page(form", 0, 0, "again"),
+            Some(
+                source
+                    .replace("page(", "again(")
+                    .replace("(page)", "(again)")
+            )
+        );
+        // The page reads the segment, so a rename reaches its parameter too.
+        let renamed = p.renamed(":id<", 0, 1, "key").unwrap();
+        assert!(renamed.contains("form: routes.Form, key: int): view.Html => Shown(key)"));
+        // A struct is one name, also where it reads a form.
+        assert_eq!(
+            p.renamed("New {", 0, 0, "Added"),
+            Some(source.replace("New", "Added"))
+        );
+        p.finish();
+    }
+
     #[test]
     fn route_segments_link_to_handler_and_guard_parameters() {
         // The astral name makes UTF-16 and byte offsets differ on the line.
@@ -3333,6 +3398,20 @@ echo plain";
                 Some(source.replace(old, new)),
                 "{old}"
             );
+        }
+        p.finish();
+    }
+
+    #[test]
+    fn an_ask_line_navigates() {
+        let orm = "export type Id with [int] { min: 1 }\nexport interface FieldType { name: string, nullable: bool, refinement: string?, default: any }\nexport interface Model { name: string }\nexport fn block(name: string): Model => {name: name}\nexport fn field(self: Model, name: string, type: FieldType): Model => self\nexport fn askFree(self: Model, column: Self.Field?, values: list, except: any): bool => true\n";
+        let source = "import './orm.kscript' as orm\norm User { id: orm.Id, mail: string }\nstruct Signup {\n    address: string\n    ask address free in User.mail\n}\necho \"done\"\n";
+        let Some(mut p) = Project::open("ask", source, &[("orm.kscript", orm)]) else {
+            return;
+        };
+        for (needle, len) in [("address", 7), ("User", 4), ("mail", 4)] {
+            let found = p.ask("textDocument/definition", needle, 1, 1);
+            assert_eq!(found["range"], word(source, needle, 0, len), "{found}");
         }
         p.finish();
     }
@@ -3906,4 +3985,5 @@ echo plain";
         );
         c.finish();
     }
+    mod projects;
 }

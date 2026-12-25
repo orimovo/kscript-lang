@@ -42,6 +42,10 @@ pub(crate) fn create(root: &Path, dry: bool) -> Result<Value> {
         .map_err(|_| invalid())?;
     let packages = manifest["dependencies"].as_object().ok_or_else(invalid)?;
     for (name, dependency) in packages {
+        // A developer tool comes with the CLI, not as source.
+        if dependency.get("path").is_none() && dependency["labels"].is_array() {
+            continue;
+        }
         let slug = name
             .strip_prefix("kscript/")
             .filter(|s| plain(s) && !s.contains('/'))
@@ -52,6 +56,7 @@ pub(crate) fn create(root: &Path, dry: bool) -> Result<Value> {
         }
         starters::library(&libs, slug, &path, &mut files)?;
     }
+    files.extend(starters::assistant(&manifest));
     let delegated = |right: &str| {
         let given = packages.iter().filter(|(_, d)| d[right] == true);
         given.map(|(name, _)| name.clone()).collect::<Vec<_>>()

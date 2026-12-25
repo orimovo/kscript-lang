@@ -73,6 +73,7 @@ component Rename {
 | `<form on:submit={name}>` | A real POST form for one action, with its hidden fields |
 | `<input bind={title}>` | Names an input of that action. A form binds all of them or none |
 | `on={clear}` or `on:click={clear}` | A submit button for an action with no inputs |
+| `action add(by: int, live: bool, tags: list<string>)` | Inputs are read [like form fields](language.md#read-a-form). A blank `int` is refused |
 | `computed name(): Type` | A value worked out from fields, read as `{name()}` |
 | `->can(policy)` | Refuses an action unless the policy allows it |
 
