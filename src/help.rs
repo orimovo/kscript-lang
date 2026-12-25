@@ -249,6 +249,7 @@ Example
   kscript make TYPE NAME name:type... [--dry-run]
   kscript make model NAME name:type... [--all|--migration|--policy|--controller|--seeder|--component]
   kscript make enum NAME --values VALUE,VALUE...
+  kscript make type NAME --sample FILE
   kscript make module|extension|controller NAME --functions NAME,NAME...
   kscript make error NAME name:type... [--status 400-599]
   kscript make controller|policy|seeder|component NAME --model MODEL
@@ -270,6 +271,7 @@ Examples
   kscript make model Book title:string pages:int --all
   kscript make type Address street:string "city?:string"
   kscript make enum Size --values small,medium,large
+  kscript make type Repo --sample data/repo.json
   kscript make module Prices --functions subtotal,total
   kscript make route /books/:book/cover --to books.cover
   kscript make test Invoice

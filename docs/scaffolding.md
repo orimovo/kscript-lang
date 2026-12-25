@@ -177,6 +177,63 @@ export struct Address {
 
 `kscript make error CardRefused --status 402` gives the [status of the request](errors.md#tell-a-visitor-of-a-site) that ends with this error.
 
+## Make a type from JSON
+
+Another program sends JSON with its own names. Save one answer as a file in the project, such as `data/repo.json`:
+
+```json
+{
+    "name": "kscript",
+    "stargazers_count": 12,
+    "owner": { "login": "kyle", "site_admin": true },
+    "topics": ["language"]
+}
+```
+
+```sh
+kscript make type Repo --sample data/repo.json
+```
+
+This writes `types/repo.kscript`:
+
+```kscript
+export struct RepoOwner {
+    login: string
+    siteAdmin: bool
+}
+
+export json RepoOwnerApi for RepoOwner {
+    siteAdmin: "site_admin"
+}
+
+export struct Repo {
+    name: string
+    stargazersCount: int
+    owner: RepoOwner
+    topics: list<string>
+}
+
+export json RepoApi for Repo {
+    stargazersCount: "stargazers_count"
+    owner: RepoOwnerApi
+}
+```
+
+Read an answer with `text->parseJson(RepoApi)`, or [a request](http.md#json-with-other-names) with `->reads(RepoApi)`.
+
+| In the sample | Becomes |
+| --- | --- |
+| A list at the top | The type of one item. Read it with `parseJson([RepoApi])` |
+| A key that some items do not have | `note?: string` |
+| `null` in some items | `note: string?` |
+| Only `null`, an empty list, or a number here and a text there | `any`, and the command names the place. Write the type yourself |
+| An object with more than 256 keys, one for each customer for example | `map` |
+| Two keys with one name, such as `user_name` and `user-name` | `userName` and `userName2`, and the command says so |
+
+⚠️ The types say only what the sample shows. `12` gives `int`, so use a sample with `12.5` where fractions are possible.
+
+The sample is a file of the project, at most 1 MiB and 32 levels deep. No value of it is written or printed. Its keys are. The command does not use your own [template](#customise-a-template).
+
 ## A model with everything around it
 
 Unreleased. It needs the next library catalogue.

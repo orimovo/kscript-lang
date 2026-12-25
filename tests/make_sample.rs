@@ -239,3 +239,19 @@ fn the_sample_is_a_small_file_of_the_project() {
     work.refuse(&["type", "Repo", "--sample", "data/good.json"]);
     fs::remove_file(out).unwrap();
 }
+
+/// The sample, the command and the file of the guide.
+#[test]
+fn the_sample_of_the_guide_gives_its_file() {
+    let guide = include_str!("../docs/scaffolding.md").replace("\r\n", "\n");
+    let part = guide.split("## Make a type from JSON\n").nth(1).unwrap();
+    let block = |kind: &str| {
+        let text = part.split(&format!("```{kind}\n")).nth(1).unwrap();
+        text.split("```").next().unwrap()
+    };
+    let work = Work::new();
+    work.put("data/repo.json", block("json"));
+    let words: Vec<_> = block("sh").split_whitespace().skip(2).collect();
+    work.check(&work.make(&words));
+    assert_eq!(work.read("types/repo.kscript"), block("kscript"));
+}

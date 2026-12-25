@@ -651,8 +651,10 @@ A path has at most 16 steps and 256 bytes. An empty step, a first step that is a
 | Editor | Completion offers mapping names in `parseJson(`, `toJson(` and `->reads(`, those that fit after a field, struct names after `for` and unmapped fields inside the braces. Definition and rename follow every one of them |
 | Scope | A nested struct without a mapping keeps its own names. A field that names a mapping holds that struct, a list of it or an optional one. A mapping may name itself |
 | Sharing | `export json`, or `export { Name }`, then import it like a type |
-| A request body | `post("/repos", store)->reads(RepoApi)`. See [a mapped body](#a-mapped-body) |
+| A request body | `post("/repos", store)->reads(RepoApi)`, or `->reads([RepoApi])` for a list. See [a mapped body](#a-mapped-body) |
 | Not a type | A mapping is only an argument of these methods. A struct with its own `toJson` refuses `toJson(Name)` |
+
+`kscript make type Repo --sample data/repo.json` [writes the struct and the mapping](scaffolding.md#make-a-type-from-json) from an answer that you have.
 
 `json` stays an ordinary name anywhere else. Not built: a mapping of a union, and renaming a tagged enum's `#tag`. To accept more keys, declare them, with [`with`](#field-rules) to compose another struct.
 
@@ -2094,12 +2096,15 @@ See the [injection tests](../tests/handler_injection.rs).
 
 **`host` builds.** `->reads(Name)` reads the JSON body of a route through a [`json` mapping](#json-mappings) of its body type: `post("/repos", store)->reads(RepoApi)`. Problems name the sender's keys, also those of an `ask` line. A form keeps the names of the fields.
 
+`->reads([Name])` reads a JSON list: `post("/repos", saveAll)->reads([RepoApi])` with `fn saveAll(repos: list<Repo>)`. A problem names the item too, such as `[1].owner.login`. Without this line a handler takes no list.
+
 | Mistake | Code |
 | --- | --- |
-| The handler reads no struct body | `KS_ROUTE_PARAM` at `reads` |
-| No mapping, a list of one or one for another struct | `KS_TYPE` at the name |
+| The handler reads no struct body, or takes a list without `reads` | `KS_ROUTE_PARAM` |
+| No mapping, one for another struct, or brackets that do not fit the handler | `KS_TYPE` at the name |
+| A list of a struct with `ask` lines: they are for one body | `KS_TYPE` |
 | Two of them | `KS_DUPLICATE` |
-| A library that does not tell a form from JSON (no `form(self)`) | `KS_SIGNATURE` |
+| A library that does not tell a form from JSON (no `form(self)`), or reads no list (no `inputList(self): list?`) | `KS_SIGNATURE` |
 | `reads:` on a group | Refused like any unknown label |
 
 Tests: `body_mapping::`.
