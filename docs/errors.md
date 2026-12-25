@@ -186,7 +186,8 @@ error[KS_THROW]: No scores yet
 | A terminal | As above |
 | JSON (`--json`, or output that is not a terminal) | `message`, the place, and `calls`: up to 16 places with `file`, `function` and `span`, the nearest first |
 | A program from `kscript build` | The message, then `file:line in function` for the `throw` and each call |
-| A web visitor, and the log of a service | Never the message. The visitor gets a status only, as [HTTP errors](http.md) describes |
+| A web visitor | A status only, as [HTTP errors](http.md#errors) describes |
+| The log of a service | The type, the place and the calls, [never the message](http.md#see-what-failed) |
 | `kscript test` | The same as above, with [what the test printed](testing.md#when-a-test-fails) |
 | A [library command](packages.md#library-commands-and-imported-methods) | The code only |
 

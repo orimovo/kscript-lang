@@ -58,9 +58,17 @@ fn digest_matches_the_reference_at_every_block_boundary() {
 }
 
 #[test]
-fn only_plain_lowercase_names_are_served() {
-    for good in ["a.css", "brand/icon-1024.png", "a/b/c_d.woff2"] {
-        assert!(plain(good), "{good}");
+fn a_name_is_decoded_once_and_hides_nothing() {
+    for (good, name) in [
+        ("a.css", "a.css"),
+        ("brand/icon-1024.png", "brand/icon-1024.png"),
+        ("A.css", "A.css"),
+        ("progra~1", "progra~1"),
+        ("May%20report%20(2).pdf", "May report (2).pdf"),
+        ("%C3%A9t%c3%a9.pdf", "\u{e9}t\u{e9}.pdf"),
+        ("100%25.txt", "100%.txt"),
+    ] {
+        assert_eq!(named(good).as_deref(), Some(name), "{good}");
     }
     for bad in [
         "",
@@ -71,15 +79,26 @@ fn only_plain_lowercase_names_are_served() {
         "a/.git/x",
         "..",
         "a/../b",
-        "A.css",
         "a%2e.css",
+        "%2e%2e/b",
+        "a%2Fb",
+        "a%5Cb",
         "a\\b",
+        "%61.css",
+        "a%.css",
+        "a%2",
+        "a%+1.css",
+        "a%0A.css",
+        "a%C2%85.css",
+        "a%FF.css",
+        "a%00.css",
         "c:x",
-        "progra~1",
-        "a b",
+        "a.",
+        "a%20",
+        "con.css",
         "a/b/c/d/e/f/g/h/i",
     ] {
-        assert!(!plain(bad), "{bad}");
+        assert_eq!(named(bad), None, "{bad}");
     }
 }
 
@@ -104,7 +123,7 @@ fn a_file_rewritten_after_its_check_is_cut_short() {
     fs::write(&path, "first").unwrap();
     let deadline = Instant::now() + STALL;
     let mut files = Files::default();
-    let Ok(Val::Map(info)) = files.info(&root, "a.txt", deadline) else {
+    let Ok(Val::Map(info)) = files.info(&root, "a.txt", deadline, |_| {}) else {
         panic!("a plain file is described");
     };
     let Val::Str(hash) = &info["sha256"] else {

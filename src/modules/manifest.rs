@@ -14,7 +14,8 @@ const KEYS: &str = "n*schemaVersion s*name s*version s*kind samain oapaths llfol
     oaenvironments slkscript";
 const DEPENDENCY: &str = "s*path s*version l*labels o*pin b*service b*listen l*host blshared";
 const HTTP: &str = "l*contentSecurityPolicy l*cacheControl l*referrerPolicy l*openerPolicy \
-    l*permissionsPolicy l*cookieDomains l*redirectOrigins l*sessionSameSite n*port";
+    l*permissionsPolicy l*cookieDomains l*redirectOrigins l*sessionSameSite n*port \
+    o*headers l*corsOrigins l*corsHeaders l*corsPaths b*corsCredentials s*bodyLimit s*uploadLimit s*log";
 const ENVIRONMENT: &str = "o*settings n*port b*default";
 /// How often a wrong part is looked for by leaving some out.
 const TRIES: usize = 512;

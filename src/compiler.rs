@@ -2632,6 +2632,9 @@ struct Compiler<'a, 'b> {
     /// The slot kind a plain call is compiled for, read once by its binding
     /// so a generic record constructor can take its instance from it.
     wanted: Option<String>,
+    /// The same for the call at this place, for a result such as `T?` whose
+    /// `T` no argument fixes.
+    placed: Option<(Span, String)>,
     /// Calls in the current statement whose value nothing reads.
     dropped: updates::Drops,
     /// The slot a method call is updating.
@@ -2680,6 +2683,7 @@ impl<'a, 'b> Compiler<'a, 'b> {
             at: (0, 0),
             spans: vec![],
             wanted: None,
+            placed: None,
             dropped: Default::default(),
             updating: None,
             returned: (usize::MAX, updates::Back::Other),
@@ -3821,6 +3825,13 @@ impl Compiler<'_, '_> {
             let kind = self.expr(e);
             self.wanted = None;
             return kind;
+        }
+        let first = match &e.kind {
+            E::Binary(first, op, _) if op == "??" => first,
+            _ => e,
+        };
+        if matches!(first.kind, E::Call(..)) && expected != "any" {
+            self.placed = Some((span(first), expected.trim_end_matches('?').to_owned()));
         }
         self.expr(e)
     }
@@ -5349,17 +5360,22 @@ impl Compiler<'_, '_> {
                 let adapter = self.cx.modules[self.module].http_adapter();
                 let (count, result) = match n.as_str() {
                     "hostFileInfo" if adapter => (1, "map?"),
+                    "hostRoute" if adapter => (1, "bool"),
                     "hostSendFile" if adapter => (3, "bool"),
-                    "hostSendRange" if adapter => (6, "bool"),
+                    "hostSendRange" | "hostSendPublic" if adapter => (6, "bool"),
                     "hostReceiveRaw" if adapter => (1, "bytes?"),
                     "hostBodyAccept" if adapter => (2, "bool?"),
                     "hostBodyParts" if adapter => (1, "any"),
                     "hostBodyBytes" if adapter => (3, "bytes"),
                     "hostBodySave" if adapter => (2, "bool"),
+                    "hostPeer" if adapter => (0, "map?"),
+                    "hostTell" | "hostCookie" if adapter => (2, "bool"),
+                    "hostCookies" if adapter => (0, "string"),
                     "hostRead" | "hostReceive" => (1, "string"),
                     "hostReadBytes" => (3, "bytes"),
                     "hostReceiveBytes" => (1, "string?"),
                     "hostByteLength" => (1, "int"),
+                    "hostInRequest" => (0, "bool"),
                     "hostClock" => (0, "int"),
                     "hostEnv" => (1, "string?"),
                     "hostExchange" => (2, "string"),
@@ -5394,12 +5410,18 @@ impl Compiler<'_, '_> {
                         "hostFileInfo"
                             | "hostSendFile"
                             | "hostSendRange"
+                            | "hostSendPublic"
                             | "hostStat"
                             | "hostReceiveRaw"
                             | "hostBodyAccept"
                             | "hostBodyParts"
                             | "hostBodyBytes"
                             | "hostBodySave"
+                            | "hostPeer"
+                            | "hostTell"
+                            | "hostRoute"
+                            | "hostCookie"
+                            | "hostCookies"
                     );
                 if !files && (explicit || grants.any()) && !grants.allows(n) {
                     let mut refusal = err(
@@ -5610,6 +5632,7 @@ impl Compiler<'_, '_> {
         let f = self.cx.functions[id - 1].1;
         let model = self.receiver_model.take();
         let wanted = self.wanted.take();
+        let placed = self.placed.take().filter(|(at, _)| *at == self.at);
         let generic = f.generic.as_deref();
         let mut inferred: Vec<(String, String)> = vec![];
         if let (Some(g), Some(slot)) = (generic, &wanted)
@@ -5935,6 +5958,22 @@ impl Compiler<'_, '_> {
         if let Some(g) = generic {
             // A variable no argument fixed is `any`.
             self.hold_contracts(owner, g, &mut inferred);
+            // `fn read<T>(key: string): T?` gives what its caller asks for,
+            // and null for a value that is something else.
+            let open = g
+                .result
+                .as_deref()
+                .and_then(|result| result.strip_suffix('?'));
+            if let (Some(open), Some((_, place))) = (open, placed)
+                && !g.record
+                && g.vars.iter().any(|v| v == open)
+                && !inferred.iter().any(|(name, _)| name == open)
+            {
+                let found = format!("{place}?");
+                self.fits_or_null(&found)?;
+                self.returned = (self.body.ops.len(), back);
+                return Ok(found);
+            }
             let mut map = inferred;
             for v in &g.vars {
                 if !map.iter().any(|(n, _)| n == v) {

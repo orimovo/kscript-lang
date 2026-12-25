@@ -302,6 +302,7 @@ fn refused_upgrades_take_nothing_from_the_table() {
         let result = sockets
             .upgrade(
                 &server,
+                None,
                 vec![],
                 &head,
                 &options(&[("origins", origins.clone())]),
@@ -320,12 +321,12 @@ fn an_unlisted_origin_is_refused_without_any_list() {
     let (server, _client) = pair();
     let head = request("Origin: https://a.test\r\n");
     let result = sockets
-        .upgrade(&server, vec![], &head, &options(&[]))
+        .upgrade(&server, None, vec![], &head, &options(&[]))
         .unwrap();
     assert_eq!(status(&result), Some(FORBIDDEN));
     // A client that is not a browser sends no Origin.
     let result = sockets
-        .upgrade(&server, vec![], &request(""), &options(&[]))
+        .upgrade(&server, None, vec![], &request(""), &options(&[]))
         .unwrap();
     assert!(handle(&result).is_some());
 }
@@ -344,7 +345,7 @@ fn bad_options_are_errors_not_upgrades() {
     ] {
         assert!(
             sockets
-                .upgrade(&server, vec![], &request(""), &bad)
+                .upgrade(&server, None, vec![], &request(""), &bad)
                 .is_err()
         );
     }
@@ -358,6 +359,7 @@ fn a_socket_receives_sends_and_closes_over_real_tcp() {
     let opened = sockets
         .upgrade(
             &server,
+            None,
             vec![],
             &request(""),
             &options(&[("maxMessage", Val::Int(60 * 1024))]),
@@ -429,7 +431,7 @@ fn a_socket_receives_sends_and_closes_over_real_tcp() {
 fn open(sockets: &Sockets, extra: &[(&'static str, Val)]) -> (i64, TcpStream) {
     let (server, mut client) = pair();
     let result = sockets
-        .upgrade(&server, vec![], &request(""), &options(extra))
+        .upgrade(&server, None, vec![], &request(""), &options(extra))
         .unwrap();
     let Some(id) = handle(&result) else {
         return (-(status(&result).unwrap()), client);
@@ -784,7 +786,7 @@ fn a_failed_upgrading_request_closes_the_socket_and_drops_messages() {
     let sockets = Sockets::default();
     let (server, mut client) = pair();
     let opened = sockets
-        .upgrade(&server, vec![], &request(""), &options(&[]))
+        .upgrade(&server, None, vec![], &request(""), &options(&[]))
         .unwrap();
     let id = handle(&opened).unwrap() as u64;
     // A message arrives before the request ends.

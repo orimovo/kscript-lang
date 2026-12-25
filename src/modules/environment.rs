@@ -56,8 +56,8 @@ impl Chosen {
     }
 }
 
-#[derive(Default)]
-struct State {
+#[derive(Clone, Default)]
+pub(crate) struct State {
     mode: Mode,
     asked: Option<(String, &'static str)>,
     chosen: Option<(PathBuf, Chosen)>,
@@ -88,6 +88,17 @@ pub(crate) struct Sources {
     pub(crate) layers: Vec<Layer>,
     /// Layers of environments that do not run now. They are checked too.
     pub(crate) others: Vec<Layer>,
+}
+
+/// What this thread knows of the project, for `adopt` on another one.
+#[cfg(feature = "ide")]
+pub(crate) fn share() -> State {
+    STATE.with_borrow(State::clone)
+}
+
+#[cfg(feature = "ide")]
+pub(crate) fn adopt(state: State) {
+    STATE.set(state);
 }
 
 pub(crate) fn mode(mode: Mode) {
@@ -228,6 +239,17 @@ fn unusable(file: &str) -> Value {
 /// Whether an environment runs only when a person names it.
 pub(crate) fn guarded(name: &str) -> bool {
     GUARDED.contains(&name)
+}
+
+/// Whether nothing names production: no environment, flag or shell.
+pub(crate) fn developing() -> bool {
+    let shell = env::var("KSCRIPT_ENV").ok();
+    let (asked, chosen) = STATE.with_borrow(|s| {
+        let chosen = s.chosen.as_ref().and_then(|(_, c)| c.name.clone());
+        (s.asked.as_ref().map(|(name, _)| name.clone()), chosen)
+    });
+    let mut named = [shell, asked, chosen].into_iter().flatten();
+    named.all(|name| !guarded(&name))
 }
 
 /// Take `--env NAME`, or a `KSCRIPT_ENV` that is not one of the CLI's own
@@ -525,20 +547,26 @@ pub(crate) fn unreadable(name: &str) -> Option<(String, usize)> {
 }
 
 #[cfg(feature = "ide")]
-/// A digest of every local file the settings can come from, so that a site
-/// notices a change. Never written anywhere.
-pub(crate) fn stamp(entry: &Module) -> String {
-    let root = &entry.project.root;
-    let mut text = String::new();
+/// Every local file the settings can come from.
+pub(crate) fn files(entry: &Module) -> Vec<PathBuf> {
     let named = STATE.with_borrow(|s| {
         let (_, chosen) = s.chosen.as_ref()?;
         let file = |name: &String| format!(".env.{name}");
         chosen.file.clone().or(chosen.name.as_ref().map(file))
     });
     let shown = [".env".to_owned(), super::MANIFEST.to_owned()];
-    for file in named.into_iter().chain(shown) {
-        if let Ok(true) = lock_exists(&root.join(&file))
-            && let Ok(found) = read(&root.join(&file), &mut { MAX_FILE })
+    let all = named.into_iter().chain(shown);
+    all.map(|file| entry.project.root.join(file)).collect()
+}
+
+#[cfg(feature = "ide")]
+/// A digest of those files, so that a site notices a change. Never written
+/// anywhere.
+pub(crate) fn stamp(entry: &Module) -> String {
+    let mut text = String::new();
+    for file in files(entry) {
+        if let Ok(true) = lock_exists(&file)
+            && let Ok(found) = read(&file, &mut { MAX_FILE })
         {
             text += &found;
         }

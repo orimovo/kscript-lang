@@ -22,6 +22,8 @@ pub(crate) mod buffers;
 pub(crate) mod environment;
 #[cfg(feature = "host")]
 mod grants;
+#[cfg(feature = "host")]
+pub(crate) mod http;
 pub(crate) mod index;
 #[cfg(feature = "host")]
 mod live;
@@ -36,6 +38,8 @@ mod named;
 pub(crate) use blocks::load_call;
 #[cfg(feature = "host")]
 pub(crate) use grants::Grants;
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) use locks::file_name as lock_name;
 #[cfg(feature = "lsp")]
 pub(crate) use locks::recorded;
 pub(crate) use locks::{Demand, Mode, lock_auto, lock_program, verify, why};
@@ -192,6 +196,43 @@ impl Module {
             }
         }
         Some(manifest)
+    }
+
+    /// What a running site never takes over by itself: the port, what
+    /// kscript.json gives to packages, and the packages. Another one than
+    /// before means a restart.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    pub(crate) fn fixed(modules: &[Self]) -> (String, BTreeMap<PathBuf, (String, bool)>) {
+        let first = &modules[0];
+        let mut manifest = first.pinned_manifest().unwrap_or_default();
+        if let Some(fields) = manifest.as_object_mut() {
+            for key in ["http", "httpPolicy"] {
+                fields.remove(key);
+            }
+        }
+        let chosen = environment::chosen();
+        let port = first.port(chosen.as_ref().map(|(name, _)| name.as_str()));
+        let packages = modules.iter().filter(|m| m.package).map(|m| {
+            let rights = m.grants.any() || m.listen_access || m.write_access || m.edit_access;
+            (
+                m.path.clone(),
+                (m.fingerprint(), rights || m.service_access),
+            )
+        });
+        (digest(&format!("{port:?} {manifest}")), packages.collect())
+    }
+
+    /// Every file it was read from.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    pub(crate) fn files(&self) -> impl Iterator<Item = &Path> {
+        let parts = self.part_starts.iter().map(|(_, part)| part.as_path());
+        parts.chain([self.path.as_path()])
+    }
+
+    /// The folder of kscript.json.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    pub(crate) fn root(&self) -> &Path {
+        &self.project.root
     }
 
     /// Choose the environment this program runs in, when the project has any.
@@ -355,6 +396,13 @@ impl Module {
         self.grants.settings() || self.names_settings() && self.host_adapter()
     }
 
+    /// Whether a service of this application writes a line for every request.
+    #[cfg(feature = "host")]
+    pub(crate) fn logs_requests(&self) -> bool {
+        let manifest = self.manifest.as_ref();
+        manifest.is_some_and(|m| m["httpPolicy"]["log"].is_array())
+    }
+
     /// The package has the name of that library, whatever it holds.
     pub(crate) fn names_settings(&self) -> bool {
         let manifest = self.manifest.as_ref();
@@ -490,19 +538,33 @@ pub(crate) fn policy_lines(root: &Module) -> String {
     lines.join("\n")
 }
 
-// Only the reviewed adapter is known to apply `http.sessionSameSite`. Another
-// one could ignore it and send Lax cookies, so the application is refused.
+// 0.3.0-rc.10 has headers for every answer, other sites and body limits, and
+// says what an answer got wrong with `hostTell`.
+#[cfg(feature = "host")]
+const HTTP_ADAPTER: &str = "13bf3946f5eb7d5ad86dc3e5c0f9b504a9eeab34b1b77f366d9c1a9b5bfe1eee";
+
+// Only a reviewed adapter is known to apply the policy of an application.
+// Another one could ignore it and send Lax cookies, so it is refused.
 #[cfg(feature = "host")]
 fn session_policy(modules: &[Module]) -> Result<()> {
-    let declared = modules[0]
-        .manifest
-        .as_ref()
-        .is_some_and(|m| m["httpPolicy"].get("sessionSameSite").is_some());
-    let ignored = modules.iter().any(|module| {
-        let manifest = module.manifest.as_ref();
-        manifest.is_some_and(|m| m["name"] == "kscript/http") && !module.host_adapter()
-    });
-    if declared && ignored {
+    let policy = modules[0].manifest.as_ref().map(|m| &m["httpPolicy"]);
+    let declared = |key: &str| policy.is_some_and(|p| p.get(key).is_some());
+    let across = ["corsOrigins", "headers", "bodyLimit", "uploadLimit"];
+    let newest = across.into_iter().find(|key| declared(key));
+    let ignored = |known: fn(&Module) -> bool| {
+        modules.iter().any(|module| {
+            let manifest = module.manifest.as_ref();
+            manifest.is_some_and(|m| m["name"] == "kscript/http") && !known(module)
+        })
+    };
+    let newer = |module: &Module| module.host_adapter() && digest(&module.source) == HTTP_ADAPTER;
+    if let Some(key) = newest.filter(|_| ignored(newer)) {
+        return Err(error(
+            "KS_MANIFEST",
+            &format!("http.{key} needs kscript/http 0.3.0-rc.10 or later"),
+        ));
+    }
+    if declared("sessionSameSite") && ignored(Module::host_adapter) {
         return Err(error(
             "KS_MANIFEST",
             "http.sessionSameSite needs a reviewed kscript/http",
@@ -525,7 +587,7 @@ type Adapter = (
 // change validation just as an implementation can.
 #[cfg(feature = "host")]
 #[rustfmt::skip]
-const REVIEWED: [Adapter; 14] = [
+const REVIEWED: [Adapter; 16] = [
     ("kscript/http", "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505", &[
         ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
         ("types.kscript", "adad1408254bd6bd9f74cfdb959345c57a262e72c9502fe8845bb8527e9f246d"),
@@ -540,11 +602,19 @@ const REVIEWED: [Adapter; 14] = [
         ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
         ("types.kscript", "bfc54f9f5c317794e0efaf346bc85d363edf0e7e1e8d0ab94099e606ff1d2ef7"),
     ]),
+    ("kscript/http", HTTP_ADAPTER, &[
+        ("status.kscript", "09e4717632283a2e2f97f2fbc7f0084c3bdb376261d394c4592e02844121a837"),
+        ("types.kscript", "2ce598d22a617d3a41592e5ff47e94583409807e112b1454a044ab2bb21d7b1b"),
+    ]),
     ("kscript/service", "5ba1af08e1a66169a7018b85107eb9378baa0c70b73c87b8b699eb402ac54f6e", &[
         ("types.kscript", "c0878b349a0c4025197a0a1344dcdb78ae8fd9d3053328c7890d96190ad6024c"),
     ]),
     // 0.1.0-rc.4 carries bytes.
     ("kscript/service", "4847959d7c2752f93ec971aafc26fc0a554fb06b32814bba4e91aef2b344f9b7", &[
+        ("types.kscript", "a7588c26065cf1a83ad2bab20408b451d6ae960804a0d3949238c0b044d93c2c"),
+    ]),
+    // 0.1.0-rc.5 adds `inRequest`.
+    ("kscript/service", "1de79e5f26580eeccf6f5a41f23d59c0cd02a45968f4f466d33648bb3651f7e0", &[
         ("types.kscript", "a7588c26065cf1a83ad2bab20408b451d6ae960804a0d3949238c0b044d93c2c"),
     ]),
     // orimovo.co.uk is built with 0.1.1. Catalogue 542.1 has 0.2.0.
@@ -586,90 +656,6 @@ fn same_files(files: &[(&str, &str)], parts: Option<&Value>) -> bool {
     !files.is_empty()
         && parts.as_object().is_some_and(|o| o.len() == files.len())
         && files.iter().all(|(file, digest)| parts[*file] == *digest)
-}
-
-// The root manifest's `http` object. Every entry is an exact value the
-// reviewed HTTP adapter may emit beyond its strict defaults.
-#[cfg(feature = "host")]
-fn http_policy(policy: &Value) -> bool {
-    let Some(fields) = policy.as_object() else {
-        return false;
-    };
-    fields.iter().all(|(key, values)| {
-        let valid: fn(&str) -> bool = match key.as_str() {
-            "contentSecurityPolicy"
-            | "cacheControl"
-            | "referrerPolicy"
-            | "openerPolicy"
-            | "permissionsPolicy" => header_text,
-            "cookieDomains" => domain_name,
-            "redirectOrigins" => https_origin,
-            "sessionSameSite" => same_site,
-            _ => return false,
-        };
-        let Some(list) = values.as_array() else {
-            return false;
-        };
-        let mut seen = BTreeSet::new();
-        // One answer only, so a manifest can never hold both.
-        let limit = if key == "sessionSameSite" { 1 } else { 16 };
-        (1..=limit).contains(&list.len())
-            && list
-                .iter()
-                .all(|v| v.as_str().is_some_and(|v| valid(v) && seen.insert(v)))
-    })
-}
-
-#[cfg(feature = "host")]
-// The sign-in cookies' SameSite. `None` and other spellings are never accepted.
-fn same_site(value: &str) -> bool {
-    matches!(value, "Lax" | "Strict")
-}
-
-#[cfg(feature = "host")]
-// Printable ASCII only, so a value can never end a header or a policy line.
-fn header_text(value: &str) -> bool {
-    (1..=4096).contains(&value.len())
-        && value.bytes().all(|b| (b' '..=b'~').contains(&b))
-        && value.trim() == value
-}
-
-#[cfg(feature = "host")]
-// A lowercase DNS name with at least two labels. No IP address, wildcard,
-// leading dot or trailing dot.
-fn domain_name(value: &str) -> bool {
-    value.len() <= 253
-        && value.contains('.')
-        && value.split('.').all(|label| {
-            (1..=63).contains(&label.len())
-                && !label.starts_with('-')
-                && !label.ends_with('-')
-                && label
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        })
-        && value
-            .rsplit('.')
-            .next()
-            .is_some_and(|last| last.bytes().any(|b| b.is_ascii_lowercase()))
-}
-
-#[cfg(feature = "host")]
-// `https://host` or `https://host:port` in canonical form. No path, query,
-// user information or default port.
-fn https_origin(value: &str) -> bool {
-    let Some(authority) = value.strip_prefix("https://") else {
-        return false;
-    };
-    match authority.split_once(':') {
-        None => domain_name(authority),
-        Some((host, port)) => {
-            domain_name(host)
-                && port
-                    .parse::<u16>()
-                    .is_ok_and(|p| p != 0 && p != 443 && p.to_string() == port)
-        }
-    }
 }
 
 #[cfg(all(test, feature = "host"))]
@@ -1649,9 +1635,18 @@ impl Package {
                 }
                 info["port"] = port;
             }
-            if !http_policy(&policy) {
-                return Err(manifest_error());
-            }
+            let policy = http::policy(&policy).map_err(|(key, help)| {
+                let mut found = manifest::locate(manifest_error(), text, &key, true);
+                if !help.is_empty() {
+                    let name = key.trim_start_matches("/http/");
+                    found["reason"] = json!("value");
+                    found["message"] = json!(format!(
+                        "{name} in kscript.json has a value that is not allowed"
+                    ));
+                    found["help"] = json!(help);
+                }
+                found
+            })?;
             if policy.as_object().is_some_and(|p| !p.is_empty()) || info.get("port").is_none() {
                 info["httpPolicy"] = policy;
             }
@@ -2534,8 +2529,14 @@ impl<'a> Graph<'a> {
         else {
             unreachable!()
         };
-        if !args.is_empty() {
-            return Err(at_span(bad(), path, Some((start, end))));
+        // `after:` sees every answer. A guard covers every route.
+        let (mut after, mut guards) = (vec![], vec![]);
+        for arg in std::mem::take(args) {
+            match arg.label.as_deref() {
+                Some("after") => after.push(arg),
+                None | Some("prefix") => return Err(at_span(bad(), path, Some((start, end)))),
+                Some(_) => guards.push(arg),
+            }
         }
         let children = std::mem::take(children);
         let mut library = None;
@@ -2658,10 +2659,17 @@ impl<'a> Graph<'a> {
             return Ok(());
         };
         imports.insert("#routes".into(), lib);
+        if !guards.is_empty() {
+            let mut group = syntax::module_child(id, joined, (start, end));
+            group.name = "group".into();
+            group.args[0].value.kind = E::Str("/".into());
+            group.args.extend(guards);
+            joined = vec![syntax::module_child(id, vec![group], (start, end))];
+        }
         let at = |kind| syntax::Expr { kind, start, end };
         stmts[pos].kind = S::Expr(at(E::Scope(
             Box::new(at(E::Name("#routes".into()))),
-            vec![],
+            after,
             joined,
         )));
         Ok(())

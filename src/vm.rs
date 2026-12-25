@@ -331,6 +331,9 @@ impl Program {
         let ended = result.as_ref().err().map_or("", String::as_str);
         let (thrown, problems) = (runtime::uncaught(ended), runtime::problems(ended));
         result.map_err(|code| {
+            let callers = frames.iter().rev();
+            let callers = callers.map(|f| (f.body, f.pc.saturating_sub(1)));
+            runtime::fatal(&code, (here.body, here.pc.saturating_sub(1)), callers);
             let mut fault = Fault {
                 code,
                 body: here.body,
@@ -507,6 +510,15 @@ impl Program {
                     );
                 }
             };
+        }
+        // Where the program stands and each caller, the nearest first.
+        macro_rules! places {
+            () => {{
+                // The frame that a helper thread starts in has run nothing.
+                let callers = frames.iter().rev();
+                let callers = callers.map(|f| (f.body, f.pc.saturating_sub(1)));
+                std::iter::once((f.body, f.pc - 1)).chain(callers)
+            }};
         }
         macro_rules! raise {
             ($value:expr,$code:expr) => {{
@@ -746,13 +758,7 @@ impl Program {
                     guards.pop().ok_or("KS_STACK")?;
                     continue;
                 }
-                Raise => {
-                    // The frame that a helper thread starts in has run nothing.
-                    let callers = frames.iter().rev();
-                    let callers = callers.map(|f| (f.body, f.pc.saturating_sub(1)));
-                    let here = std::iter::once((f.body, f.pc - 1));
-                    raise!(runtime::raise(pop!(), here.chain(callers))?, "KS_THROW")
-                }
+                Raise => raise!(runtime::raise(pop!(), places!())?, "KS_THROW"),
                 Method(k, n) => {
                     // A debugger may show the variable before it is stored.
                     if !observed
@@ -767,7 +773,8 @@ impl Program {
                     }
                     match runtime::method(&mut stack, &strings[k], n) {
                         Err(code) if code == "KS_TYPE" => {
-                            raise!(runtime::type_error(), "KS_TYPE")
+                            let failure = runtime::type_error();
+                            raise!(runtime::raise(failure, places!())?, "KS_TYPE")
                         }
                         other => matched!(other?),
                     }
@@ -815,7 +822,7 @@ impl Program {
                     Ok(value) => matched!(value),
                     Err(failure) => {
                         let code = runtime::failure_code(&failure);
-                        raise!(failure, code)
+                        raise!(runtime::raise(failure, places!())?, code)
                     }
                 },
                 CastChoice(k) => runtime::choice(pop!(), &strings[k])?,

@@ -705,6 +705,81 @@ thread_local! {
     static RAISED: Cell<bool> = const { Cell::new(false) };
     /// How deep the last caller was that generated Rust noted.
     static DEPTH: Cell<usize> = const { Cell::new(0) };
+    /// The last failure that a service answers for.
+    static FAILED: RefCell<Option<Failed>> = const { RefCell::new(None) };
+}
+
+/// What a service knows of a failure. The message is for its developer alone.
+#[cfg_attr(not(feature = "host"), allow(dead_code))]
+pub struct Failed {
+    pub kind: String,
+    pub message: String,
+    /// The error itself says that a visitor may read it.
+    pub exposed: bool,
+    pub places: Vec<Place>,
+}
+
+/// The failure that a service answers for, once.
+#[allow(dead_code)]
+pub fn failed() -> Option<Failed> {
+    FAILED.take()
+}
+
+/// Keeps an exception for the log of a service. Its type is free text too.
+fn keep(value: &Val, exposed: bool, places: Vec<Place>) {
+    let text = |key| text_of(value, key).ok().flatten().map(|text| &**text);
+    let name = |text: &&str| {
+        let letter = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.');
+        text.len() <= 64 && text.chars().all(letter)
+    };
+    // A failed check says more by its code.
+    let code = text("code").filter(|_| text("type") == Some("Type"));
+    let kind = code.or(text("type")).filter(name).unwrap_or("Error");
+    FAILED.set(Some(Failed {
+        kind: kind.to_owned(),
+        message: shown(text("message").unwrap_or_default(), MESSAGE),
+        exposed,
+        places,
+    }));
+}
+
+/// Keeps a failure that no handler can catch, and where the program stood.
+pub fn fatal(code: &str, here: Place, callers: impl Iterator<Item = Place>) {
+    let known = code == "KS_THROW" && FAILED.with_borrow(Option::is_some);
+    if known || !LOG.lock().on {
+        return;
+    }
+    let mut places = vec![here];
+    places.extend(callers.take(CALLERS));
+    FAILED.set(Some(Failed {
+        kind: code.to_owned(),
+        message: String::new(),
+        exposed: false,
+        places,
+    }));
+}
+
+/// As `called` in a service, which also names the callers of a failure that is
+/// no exception.
+#[allow(dead_code)]
+#[cold]
+pub fn passed(code: String, place: Place, depth: usize, thrown: bool) -> String {
+    THROWN.with_borrow_mut(|held| {
+        if !thrown && !matches!(held, Some((Val::Null, _))) {
+            RAISED.set(true);
+            DEPTH.set(usize::MAX);
+            *held = Some((Val::Null, vec![]));
+        }
+    });
+    called(code, place, depth)
+}
+
+/// `fatal` for generated Rust, with the callers that `passed` noted.
+#[allow(dead_code)]
+pub fn ended(code: &str, here: Place) {
+    let noted = THROWN.with_borrow_mut(|held| held.take_if(|(value, _)| *value == Val::Null));
+    let callers = noted.map(|(_, places)| places).unwrap_or_default();
+    fatal(code, here, callers.into_iter());
 }
 
 /// What `throw` raises. An exception that a handler passes on keeps its place.
@@ -748,7 +823,11 @@ pub fn uncaught(code: &str) -> Option<(String, Vec<Place>)> {
     }
     let (value, places) = THROWN.take()?;
     match text_of(&value, "message") {
-        Ok(Some(text)) if code == "KS_THROW" && !LOG.lock().on => {
+        Ok(Some(text)) if code == "KS_THROW" => {
+            if LOG.lock().on {
+                keep(&value, false, places);
+                return None;
+            }
             Some((shown(text, MESSAGE), places))
         }
         _ => None,
@@ -896,6 +975,15 @@ pub fn boundary(
 /// writes the status that the mark allows as `#answer`, or null. The mark is no
 /// part of the data, so no failure can claim one.
 fn answer(value: Val, ty: &str, rules: &[crate::refinement::Rule]) -> Val {
+    if ty.is_empty() && LOG.lock().on {
+        let places = THROWN.with_borrow(|thrown| {
+            let same = thrown.as_ref().filter(|(last, _)| last.same_object(&value));
+            same.map(|(_, places)| places.clone())
+        });
+        let exposed = matches!(&value, Val::Map(failure) if failure.mark() > 1
+            && rules.get(failure.mark() as usize - 2).is_some_and(|rule| rule.one_of));
+        keep(&value, exposed, places.unwrap_or_default());
+    }
     let Val::Map(mut failure) = value else {
         return value;
     };

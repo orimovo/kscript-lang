@@ -174,6 +174,7 @@ KS_REGEX	Invalid pattern	A pattern is checked while compiling, and only what can
 KS_RELATION	Relation does not match its models	A relation needs an Id field on this model and one matching field on the other, or a link table of its own.	Add a field such as owner: User.Id, choose one with by:, or name a link model with through:.
 KS_RENAMED	Renamed setting or block	This syntax was renamed and the older spelling is no longer accepted.	Replace the old spelling with the one shown in the fix field (for example list<T> instead of T[]).
 KS_RESOURCE_LIMIT	Resource limit exceeded	Execution and value validation are capped on steps, depth and size.	Reduce the input size or nesting, or stop unbounded recursion and loops.
+KS_RESTART	Restart to use this change	A running site takes over changed source and settings. The port, the packages and their rights stay as they were when it started.	Stop kscript serve and start it again.
 KS_RETURN	Function ended without returning a value	A function with a return type must return a value on every path.	Add a return statement for every path through the function.
 KS_RETURN_TYPE	Redundant result type on a fence function	A function whose body returns an html, css or javascript fence gets its result type from the fence.	Remove the declared result type.
 KS_ROUTE_NAME	Route name needs literal arguments	A named route nested in groups needs literal arguments in every enclosing group so its path can be built.	Use literal path arguments in the named route and its groups.

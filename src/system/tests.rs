@@ -400,7 +400,7 @@ fn a_reply_after_the_deadline_is_not_begun() {
     assert_eq!(invoke("hostSend", &["late"]), Err("KS_TIMEOUT".into()));
     // Its worker still has the connection, to say so.
     let connection = HOST.with_borrow_mut(|h| h.stream.take()).unwrap();
-    failed(&connection.socket, false);
+    failed(&connection.socket, false, "");
     let mut reply = Vec::new();
     client.read_to_end(&mut reply).unwrap();
     assert!(reply.starts_with(b"HTTP/1.1 500"));
@@ -584,6 +584,8 @@ fn public_files_need_their_own_grant_and_reject_a_changed_file() {
         panic!("the hash is text");
     };
     assert_eq!(invoke("hostFileInfo", &["missing.css"]), Ok(Val::Null));
+    // Another disk may tell these names apart. Neither gives the file.
+    assert_eq!(invoke("hostFileInfo", &["A.css"]), Ok(Val::Null));
     fs::write(&file, "three").unwrap();
     // The reply socket is left alone, so no listener is needed to see this.
     assert_eq!(

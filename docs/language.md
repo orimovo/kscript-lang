@@ -1251,9 +1251,30 @@ fn first<T>(items: list<T>): T? => items[0]
 fn title<T: Named>(item: T): string => item.name
 ```
 
-The call site infers the variables from its arguments and receiver, then checks the returned value against the inferred type, so a refinement or record is never trusted unchecked. Type variables are erased: inside the body a variable is its bound, or `any`. A variable no argument fixes is `any`, and two different types for one variable are `KS_TYPE`. A list literal has no element type, so infer from typed variables.
+The call site infers the variables from its arguments and receiver, then checks the returned value against the inferred type, so a refinement or record is never trusted unchecked. Type variables are erased: inside the body a variable is its bound, or `any`. A variable no argument fixes is `any`, except in a result `T?` ([below](#a-result-of-the-type-you-ask-for)), and two different types for one variable are `KS_TYPE`. A list literal has no element type, so infer from typed variables.
 
 A callback parameter may name a type variable: `fn find<T>(self: list<T>, test: fn(T): bool): T?`. Each variable the arguments before it fixed becomes that type, so `fn(i) => i.closed` reads `Issue` fields and a callback for another type is `KS_TYPE` at the callback. A variable no earlier argument fixed is `any`, so a callback result variable is not inferred yet. Put the list first. A list method over any element type is written `self: list<T>` and applies to a typed list. A callback result variable is still not inferred. Tests: `callback` in `tests/generics.rs`.
+
+### A result of the type you ask for
+
+A function that reads untyped data can give it the type that its caller asks for.
+
+```kscript
+struct Cart { items: list<int> }
+fn read<T>(text: string): T? => text->parseJson()
+
+let cart: Cart = read('{"items": [7]}') ?? {items: []}
+let old: Cart? = read('{"items": "seven"}')
+echo "{cart.items.length} {old == null}"        // 1 true
+```
+
+| Rule | Detail |
+| --- | --- |
+| When | The result is `T?` and no argument says what `T` is. `T` is then the type of the place: a typed `let` or `var`, an argument, a field or a result, also with `?? other` behind the call |
+| A value of another type | `null`, never an error |
+| No typed place | `any`, as it is |
+
+Check: `cargo test --locked --all-features --test it -- generics::a_result_no_argument`.
 
 ### Generic records
 
@@ -1774,7 +1795,7 @@ bootstrap {
 | Listing | Literal project-relative `.kscript` paths, resolved like `./` imports. `..`, absolute paths, links, missing files, test modules and repeats are errors (`KS_IMPORT_PATH`, `KS_TEST_ONLY`, `KS_DUPLICATE_IMPORT`, `KS_BOOTSTRAP`). No globbing |
 | Route files | Imports, functions, types and exactly one `routes { }` block. Importing one elsewhere is `KS_MODULE_BODY` |
 | Joining | The loader moves every file's routes into one program `routes` block in listed order, each as `group(prefix, guards…)`. Names are program-wide (`KS_DUPLICATE` on repeats) |
-| Guard scope | `use:` and `prefix:` cover only the routes in their own file. Protect another file's routes in that file |
+| Guard scope | `use:`, `prefix:`, `to:` and `after:` cover only the routes in their own file. `bootstrap(use: guard, after: f) { }` covers all listed files |
 | Grants | The application's own files share its rights, whether listed or imported; packages do not ([which files](security.md#which-files-are-the-application)). A `policies` file or import may not import a listed routes file (`KS_BOOTSTRAP`) |
 | Folders | A library's `kscript.json` lists `"folders": ["jobs"]`. `bootstrap { jobs("jobs/send.kscript") }` or the default `jobs/` folder loads `.kscript` files in name order, at most 256, one top-level block each. `"paths": {"jobs": "…"}` moves a folder. A library may name one inside another, `"database/migrations"`: its last part is the name in `paths`. `routes`, `policies`, `bootstrap`, `tests`, `src` and `libraries` are reserved (`KS_MANIFEST`). Unknown or linked folders are `KS_FOLDER` |
 | Lock | Files are hidden imports of the entry (`#app0`, `#listed:<name>:<i>`, `#folder:<name>:<i>`) |
@@ -1992,7 +2013,8 @@ For a block returning an exported interface `S`, the library controls the availa
 | `optionalOnLazyLoad(self: S)` | Accept a void `fn onLazyLoad()`. The library function supplies the fallback when omitted. |
 | `group(self: S, prefix: string): S` and `leaveGroup(self: S): S` | Enter a nested group, process its children and restore the enclosing state when execution continues past the group. |
 | `modifyUse(self: S, guard: Guard): S` | Allow `->use(guard)` on a leaf. Apply modifiers in order before testing for a match. |
-| `guardUse(self: S, allowed: bool, …options): S` | Make `->use(check, …)` on a leaf and `use: check` on a group lazy guards. The application calls `check(context(self))` only once `matches(self)` holds and passes the decision. Group labels such as `failure:` bind to the preceding guard. Requires `matches` and `context`. A library cannot export both `modifyUse` and `guardUse` |
+| `guardUse(self: S, allowed: bool, …options): S` | Make `->use(check, …)` on a leaf and `use: check` on a group lazy guards. The application calls `check(context(self))` only once `matches(self)` holds and passes the decision. Group labels such as `failure:` bind to the preceding guard. `to: handler` passes the path of the route with that handler as `to: string`, and `back: false` on a route that others are sent to. A handler without a route of its own, or with a path that needs values, is `KS_ROUTE_PARAM`. Requires `matches` and `context`. A library cannot export both `modifyUse` and `guardUse` |
+| `settled(self: S): bool`, `send(self: S, answer: R): bool`, `request(self: S)` | Make `->after(f)`, `group(.., after: f)` and a block's `after:` available. `f(request, answer: R): R` runs for each answer of its routes, inner before outer, and `send` writes the last one. A function of another shape is `KS_TYPE` at its name |
 | `guardAsks(self: S, allowed: bool): S` | Make `->asks(check)` and `asks: check` the budget of the [`ask` lines](#ask-a-model-about-a-field) of a body. Called only with `false`, before `invalid` or `refusal` gets the entry `limit`. The questions run in the application, so the library needs no grant for them |
 | `ask<Word>(self: M, column: Self.Field?, values: list, except: any): bool` | On the library of a model: the word of an `ask` line, such as `askFree` for `free`. `column` is null for the key, `values` has one item for a scalar, and `except` is the key of the record that is being edited, or null. `true` passes. A throw is a failure of the server |
 | `context(self: S): Context` | Supply an argument to the selected handler when it accepts a context. |
