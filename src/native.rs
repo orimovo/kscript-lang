@@ -600,6 +600,15 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             pub fn replace_by(_:&Option<std::path::PathBuf>,_:&str,_:std::time::Instant,_:impl FnOnce(&std::fs::File)->Result<(),&'static str>)->Result<crate::values::Val,&'static str>{Err("KS_GRANT")}"#
         };
         writeln!(source, "mod disk {{\n{disk}\n}}").unwrap();
+        let seal = if uses("hostSeal") {
+            runtime_source(include_str!("seal.rs"))
+        } else {
+            r#"pub fn check()->Result<(),&'static str>{Ok(())}
+            pub fn sign(_:&str,_:u64)->String{String::new()}
+            pub fn name(_:&str)->String{String::new()}
+            pub fn holds(_:&str,_:&str,_:u64,_:i64)->bool{false}"#
+        };
+        writeln!(source, "mod seal {{\n{seal}\n}}").unwrap();
         let apps = if uses("hostApp") {
             runtime_source(include_str!("app_folders.rs"))
         } else {

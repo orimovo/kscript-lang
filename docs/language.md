@@ -2330,95 +2330,93 @@ Check: `cargo test --locked --all-features --test it -- model_relations:: defaul
 
 ### Component actions
 
-**Experiment, `host` builds.** A page can call only what a component declares as `action`. Everything else is private to the program.
+**Experiment, `host` builds.** A component keeps its own values between clicks. A page can call only what it declares as `action`. Everything else is private to the program.
 
 ````text
 import "kscript/component" as component
 import "kscript/view" as view
 
-component IssueCard {
-    issue: Issue
+component Cart {
+    owner: string
+    gone: list<int> = []
 
-    action close() => {issue: Issue(id: issue.id, title: issue.title, closed: true)}
-    fn reopen() => {issue: Issue(id: issue.id, title: issue.title, closed: false)}   // no page can call this
+    action remove(id: int) => {gone: gone->push(id)}
+    fn reset() => {gone: []}   // no page can call this
 
     ```html
-    <h1>{issue.title}</h1>
-    <button on={close}>Close issue</button>
+    <k:for item in left(owner, gone)><button on:click={remove(item.id)}>Remove {item.name}</button></k:for>
     ```
 }
 
-let next = IssueCard.apply(state, IssueCard.Action.close, {})   // store next.issue yourself
+fn home() => ```html
+    <h1>Cart</h1>{Cart(owner: "ann")}
+```
 ````
 
-An action has the same body as a component `fn`: it sees each field as a local and returns the fields it changes.
+An action has the same body as a component `fn`: it sees each field as a local and returns the fields it changes. Returning nothing changes nothing.
 
 | Generated | Meaning |
 |---|---|
-| `IssueCard.Action` | A closed enum of the declared actions. A `fn` is never in it. Not generated without an action |
-| `IssueCard.apply(this, action, input: map): IssueCard` | Runs the named action and returns the next state. It stores nothing |
-| `IssueCard.view(this)` | The markup, when the file imports a view library as `view`. It is a [typed view](#typed-views): `view.Html`, expressions and `<k:if>` included, no `<k:layout>` |
-| `IssueCard.dispatch(this, action, input)` | `view` of what `apply` returns |
+| `Cart(owner: "ann")` | The live component as `view.Html`. It takes each field by name, and a default may be left out. Only this one keeps its values and can be pressed |
+| `Cart.Action` | A closed enum of the declared actions. A `fn` is never in it. Not generated without an action |
+| `Cart.apply(this, action, input: map): Cart` | Runs the named action and returns the next state. It stores nothing |
+| `Cart.view(this)` | The markup of one state, for a test or a mail. It is a [typed view](#typed-views), with no `<k:layout>` |
+| `Cart.dispatch(this, action, input)` | `view` of what `apply` returns |
 
-#### Forms and inputs
+A state value is a literal with its type: `let now: Cart = {owner: "ann"}`.
 
-`<form on:submit={name}>` is a real POST form for one action:
+#### Calls
 
-````text
-component Counter {
-    label: string
-    count: int
+| Write | Detail |
+|---|---|
+| `on:click={remove(item.id)}`, `on={remove(item.id)}` | A button that runs the action with these values. They are checked like any call (`KS_TYPE`, `KS_ARGUMENT`). Without parameters, leave the brackets out |
+| `<form on:submit={save}>` | A real POST form. Each parameter needs one `bind={parameter}` or an `<input name="parameter">` in it (`KS_ARGUMENT`), and `on:submit={move(item.id)}` gives the first ones itself |
+| `on:click={draw}` | Draws again. An action that you name `draw` runs instead |
+| `on:EVENT.word={action}` | Any element. The library names its events, their words and the inputs that each fills. An unknown event or word is `KS_VIEW` with those that exist. `click` is for a `<button>` only |
+| `on:input.1s={save}`, `on:change={save}` on a form | Only with the action of its `on:submit`, which it sends by itself |
+| `on:done.NAME.ACTION={call}`, with `.page` | After that action of a component. What the call leaves open must be an input of it that is always there (`KS_ARGUMENT`), of the same type (`KS_TYPE`) and not hidden (`KS_HIDDEN`) |
+| `drag.kind={value}`, `on:sort.kind`, `on:drop.kind` | Without a kind, it is the name of the component in lower case |
+| `{Part(args, later: "text")}` | Draws the text, and the part once it is due. A field cannot be named `later` (`KS_DUPLICATE`) |
+| `disabled={expression}` | The press is not offered while it is true, and the server refuses it |
+| Where a form posts | ⚠️ No component's `html` fence can hold `formaction`, `formmethod` or `<base>` (`KS_VIEW`). Markup inserted from another view is not checked for them |
+| The library | `on:` and `bind` need a component library that draws live pages, `KS_VIEW` otherwise |
 
-    action add(by: int) => {count: count + by}
-
-    ```html
-    <form on:submit={add}><input name="by" value="1"><button>{label}: {count}</button></form>
-    ```
-}
-
-let shown = Counter.view(state, key)
-let next: Counter = Counter.apply(state, Counter.Action.add, input) catch Validation => return page->refused(component.inputErrors(err))
-````
+#### Bound inputs
 
 | Rule | Detail |
 |---|---|
-| What it writes | `method="post"`, the component library's `fields(key: Key)` and a hidden input with the view library's `control(name)` attributes. `fields` must return the view library's `Html` (`KS_SIGNATURE`). The library checks this markup like a hand-written form |
-| The key | A component with `on:submit` takes it last: `view(this, key)` and `dispatch(this, action, input, key)`. Leaving it out is `KS_MISSING` |
-| Placement | First in a lower-case `<form` tag of a component's typed view, outside `select` and any other form. The form closes in the same block. It holds no other form, `template`, `method` or `on=` button (`KS_VIEW`) |
-| Where a form posts | ⚠️ No component's `html` fence can hold `formaction`, `formmethod` or `<base>`, with or without actions (`KS_VIEW`). They would send the token elsewhere or put it in the address. Markup inserted from another view is not checked for them |
-| Failed inputs | The `Validation` has `errors`, a list of `{code, path, expected}`. `path` is the declared input. It is empty for an input the action does not declare, whose name is not repeated. No submitted value is included |
-| Inputs from a form | An input is read [as a form field](#read-a-form) of its type: `int`, `float`, `bool`, `list<T>` and text. A value that already has the type is taken as it is. A failing item is named, such as `ids[1]` |
-| Left blank | ⚠️ Unlike in a form, a blank `int?` or `by?: int` is `KS_TYPE`, and a text input is the empty text |
-| Not sent | `KS_FIELD`, except a `bool`, which is `false`, and a list, which is `[]` |
+| `bind={title}` in an `on:submit` form | The parameter `title` of that action. A name that the action does not declare is `KS_NAME` |
+| `bind={query}` anywhere else | The field `query` |
+| Words after `bind` | `bind.live`, `bind.live.500ms`, `bind.change`, `bind.blur`, and `bind.address` for a field. Another word is `KS_VIEW` |
+| It writes | `name`, and the value or the choice that is set. Do not write `name`, `value` of a text input, `checked` or `selected` beside it |
+| The control must send the type | One tick box is a `bool`, tick boxes with a `value` or `select multiple` are a list, `type="file"` is an `Upload`. A wrong one is `KS_TYPE` and names the right one |
+| `{error(title)}` | What is wrong with that input. A name without an input is `KS_NAME` |
+| Reading | An input is read [as a form field](#read-a-form) of its type. A blank `int?` is `null`. A `bool` or list that is not sent is `false` or `[]`, and anything else is `KS_FIELD` |
+| Failed inputs | The `Validation` has `errors`, a list of `{code, path, expected}`. A failing item is named, such as `ids[1]`. No submitted value is included |
 
-#### Bound inputs, clicks and computed values
-
-````text
-component Rename {
-    title: string
-    computed caption(): string => "Rename {title}"
-    action rename(title: Title) => {title: title->toString()}
-    action clear() => {title: "Untitled"}
-
-    ```html
-    <form on:submit={rename}>
-      <label>{caption()} <input bind={title} value="{title}"></label><button>Save</button>
-    </form>
-    <button on:click={clear}>Clear</button>
-    ```
-}
-````
+#### Computed values
 
 | Rule | Detail |
 |---|---|
-| `bind={title}` | Names an input of the action of the `on:submit` form around it, never a field. It writes `name="title"`, or accepts that same name written before it. It does not write the value. An input the action does not declare is `KS_NAME` |
-| Where `bind` fits | On `input`, `textarea` or `select` that sends one text value: no `checkbox`, `radio` or `file`, and no `form`, `multiple` or `disabled` (`KS_VIEW`). Not inside a `k:` block of the form, where it could be missing or repeated, nor in `svg`, `math` or another `select`. ⚠️ A disabled `fieldset` around it still leaves it out |
-| All or none | A form that binds one input binds each input of the action once (`KS_VIEW`). Beside a `bind`, write other names in full, without a slot or a character reference. A form without `bind` is as before |
-| `on:click={clear}` | The same as `on={clear}`: a real submit button. No script is involved. In a component, `on:click` or `bind` without braces is `KS_VIEW` outside `k:raw` |
 | `computed name(): Type` | Read as `{name()}` in the markup and in other computed values. It is not a field, an input or an action. An action, a `fn` and code outside the component cannot call it. It takes no parameters, guard or add-on, and its type is required (`KS_SIGNATURE`). Needs a [typed view](#typed-views) |
 | Pure | A computed value reads only the fields. Output, any host call such as the clock or a file, a call through a function value, an [add-on that keeps results](#keep-a-result), and a value that reaches itself are `KS_COMPUTED`. Everything it calls is checked too |
 
 `computed` is a word only before a name and `(` inside a named block.
+
+#### What a press may do
+
+The component library carries out a press. The compiler gives it one function for each component, which checks the press against the page that was just drawn.
+
+| Rule | Detail |
+|---|---|
+| Offered | The action and its values must equal one that the markup wrote for this visitor. A button inside a `k:if` that is not taken was not written |
+| Fields | Only a field that an action returns or a control binds is kept. The page passes the others in again |
+| Never kept | A `hidden`, `private` or `private set` field, and a model that is not exposed, at any depth. An action that returns one does not build (`KS_HIDDEN`, `KS_PRIVATE`, `KS_EXPOSE`) |
+| Passed in | The library gets each field, or property such as `row.id`, that an action reads. A press is refused when the page now passes another value. A field that only the markup reads may change |
+| Another package | May declare components. It may not call the library's page functions itself (`KS_GRANT`) |
+| A state that no longer fits its types | Starts again from what the page passes |
+
+What the library signs and refuses is in [security](security.md#live-components).
 
 #### Looks for windows and terminals
 
@@ -2487,8 +2485,8 @@ let html = cards.IssueCard.view(next)
 
 | Another file can use | It cannot use |
 |---|---|
-| The state type `cards.IssueCard` and its `Field` enum | A `fn` or `computed` of the component (`KS_PRIVATE`) |
-| `Action`, `apply`, `view`, `dispatch` and its [looks](#looks-for-windows-and-terminals) | `cards.IssueCard` as a value or a call. A component has no value |
+| The live component `cards.IssueCard(issue: issue)`, the state type and its `Field` enum | A `fn` or `computed` of the component (`KS_PRIVATE`, or `KS_FIELD` for a computed value) |
+| `Action`, `apply`, `view`, `dispatch` and its [looks](#looks-for-windows-and-terminals) | `cards.IssueCard` as a value |
 | An action called directly, with its `->can` guard | Anything of a component that is not exported |
 
 The markup, guards and imports are those of the file that declares the component. ⚠️ A field or input type that the file does not export stays unnameable elsewhere, as with an exported struct.
@@ -2504,13 +2502,13 @@ The markup, guards and imports are those of the file that declares the component
 | `action`, `computed` or `look` in any other block | `KS_SIGNATURE`, or `KS_VIEW` in a `view` |
 | An action called `apply`, or a member called `view` or `dispatch` beside a view library | `KS_DUPLICATE` |
 
-`kscript/component` runs this through its page lifecycle: `component.declared` checks the token, origin, instance, revision and allowed action before you call `apply` ([guide](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-component/README.md)).
+`kscript/component` and `kscript/routes` answer the presses ([guide](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-component/README.md)).
 
 `action` is a word only before a name and `(` inside a named block, so fields and variables may use it. A typed view asks its library for the button's attributes through `control(name: string): string`. A handler can return the view itself: `Html`, or a `declare` result when the block exports `handleHtml(self, value: string)`. A `declare` result without that hook is `KS_TYPE`, so it never falls through to `handleJson`.
 
-⚠️ Input is checked before an action's `->can`, so a refused caller with bad input gets `Validation`, not `Forbidden`. ⚠️ A policy on a `fn` that an action calls does see what the action passes it, so never pass client input to a permission check. ⚠️ An action that returns a `map` it was sent lets the client set any field. The application still checks the session, CSRF token, origin and permission, loads `this` from its own store and never from the request, and writes the result under a revision check. ⚠️ An action parameter with a default or `?` flag must be sent, a `bool` or a list excepted. ⚠️ Arithmetic overflow stays a fatal limit. ⚠️ A sealed field type such as `view.Html` is refused.
+⚠️ Input is checked before an action's `->can`, so a refused caller with bad input gets `Validation`, not `Forbidden`. ⚠️ A policy on a `fn` that an action calls does see what the action passes it, so never pass client input to a permission check. ⚠️ An action that returns a `map` it was sent lets the client set any field. ⚠️ Code that calls `apply` with a request of its own checks the session, origin and permission itself. ⚠️ Arithmetic overflow stays a fatal limit. ⚠️ A sealed field type such as `view.Html` is refused.
 
-Evidence: [`tests/component_actions.rs`](../tests/component_actions.rs), [`tests/component_dispatch.rs`](../tests/component_dispatch.rs), [`tests/view_handler.rs`](../tests/view_handler.rs).
+Evidence: [`tests/live_components.rs`](../tests/live_components.rs), [`tests/component_actions.rs`](../tests/component_actions.rs), [`tests/component_dispatch.rs`](../tests/component_dispatch.rs), [`tests/view_handler.rs`](../tests/view_handler.rs).
 
 ### View declarations
 

@@ -1,54 +1,16 @@
-import "kscript/component" as component
-import "kscript/http" as http
-import "kscript/io" as io
 import "kscript/routes" as routes
 import "kscript/view" as view
-import "kscript/web" as web
 import "./todos.kscript" { Todos }
 
-// Serves the list of todos.kscript and keeps it in a file:
-//   kscript serve todos-page.kscript --read data --edit data
-// It is for one person on their own computer. A page that others can reach
-// needs a sign-in and a token for each session.
+// Serves the list of todos.kscript:
+//   kscript serve todos-page.kscript
+// The page keeps the list until it is closed. To keep it longer, let the
+// action save it.
 
-struct Saved {
-    revision: int
-    todos: list<string>
-}
-
-fn load(): Saved {
-    let text = io.readTextOrNull("todos.json")
-    if text == null => return { revision: 0, todos: [] }
-    return text->parseJson()
-}
-
-fn present(saved: Saved): component.Snapshot {
-    let key = component.key("todos", "0123456789abcdef"->repeat(4), saved.revision)
-    let state: Todos = { todos: saved.todos }
-    return component.declared(key, state, ["add"], Todos.view(state, key))
-}
-
-fn page(request: http.Request): web.Response {
-    let saved = load()
-    var page = component.open(request, present(saved))
-    let change = page.change
-    if change != null {
-        let action: Todos.Action = change.action
-        try {
-            let next: Todos = Todos.apply({ todos: saved.todos }, action, change.values)
-            io.replaceText("todos.json", Saved(revision: saved.revision + 1, todos: next.todos)->toJson())
-        } catch Validation {
-            return page->refused(component.inputErrors(err))->reply(request)
-        }
-        page = page->saved({ ok: true, affected: 1 })
-    }
-    if page.reload {
-        page = page->refresh(present(load()))
-    }
-    return page->reply(request)
-}
+fn home() => ```html
+    <h1>To do</h1>{Todos()}
+```
 
 routes {
-    get("/", page)
-    post("/", page)
+    get("/", home)
 }

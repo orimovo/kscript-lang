@@ -49,6 +49,8 @@ mod refinement;
 mod regex;
 mod runtime;
 #[cfg(feature = "host")]
+mod seal;
+#[cfg(feature = "host")]
 mod service;
 #[cfg(feature = "host")]
 mod settings;

@@ -89,6 +89,7 @@ mod less_ceremony;
 mod library_bundles;
 mod library_updates;
 mod literal_defaults;
+mod live_components;
 mod local_service;
 mod lsp;
 mod make;

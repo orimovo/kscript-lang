@@ -31,6 +31,7 @@ const DENIED: &str = "KS_GRANT";
 const STOPPED: &str = "KS_CANCELLED";
 const LIMIT: &str = "KS_VALUE_LIMIT";
 const MISSING: &str = "KS_FILE_MISSING";
+const MAX_NOTES: usize = 10_000;
 const MAX_ENV: usize = 16;
 const MAX_ENV_BYTES: usize = 16 * 1024;
 pub(crate) type Checked<T> = Result<T, &'static str>;
@@ -293,6 +294,8 @@ thread_local! {
     static HOST: RefCell<Host> = RefCell::default();
     // What the request in hand brought, for as long as it runs.
     static BODY: RefCell<Option<crate::bodies::Body>> = const { RefCell::new(None) };
+    // What kscript/component remembers for as long as the request runs.
+    static NOTES: RefCell<BTreeMap<String, Val>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 #[cfg(feature = "ide")]
@@ -713,6 +716,8 @@ pub fn configure_serve(flags: &[String]) -> Result<(), String> {
 // A failed configuration must revoke all rights and close any old sockets.
 fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
     HOST.set(Host::default());
+    NOTES.take();
+    crate::seal::check()?;
     let mut host = Host {
         serve: serve_command,
         announce_http: serve_command,
@@ -1096,6 +1101,8 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         | "hostReadOrNull" => 2,
         "hostReadLines" | "hostApp" => 4,
         "hostClock" | "hostTerminal" => 0,
+        "hostNote" => 2,
+        "hostSeal" => 3,
         "hostOwn" | "hostOwnWait" if crate::own::HERE => 2,
         #[cfg(feature = "testing")]
         crate::test_app::CALL => 1,
@@ -1243,6 +1250,27 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             .and_then(|d| i64::try_from(d.as_millis()).ok())
             .map(Val::Int)
             .ok_or("KS_IO"),
+        ("hostNote", [Val::Str(name), value]) => NOTES.with_borrow_mut(|notes| {
+            let before = match value {
+                Val::Null => notes.get(&**name).cloned(),
+                _ if notes.len() >= MAX_NOTES => return Err(LIMIT),
+                _ => notes.insert(name.to_string(), value.clone()),
+            };
+            Ok(before.unwrap_or(Val::Null))
+        }),
+        ("hostSeal", [Val::Str(text), stamp, Val::Int(seconds)]) => {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH);
+            let now = now.map_err(|_| "KS_IO")?.as_secs();
+            match stamp {
+                // Never for a stamp, which a visitor sends.
+                Val::Null if *seconds < 0 => Ok(Val::Str(crate::seal::name(text).into())),
+                Val::Null => Ok(Val::Str(crate::seal::sign(text, now).into())),
+                Val::Str(stamp) if crate::seal::holds(text, stamp, now, *seconds) => {
+                    Ok(Val::Str(stamp.clone()))
+                }
+                _ => Ok(Val::Null),
+            }
+        }
         // Read at the call, never at build time. Errors carry codes only. A
         // `.env` file of the project needs no flag, the shell does.
         ("hostEnv", [Val::Str(name)]) => {
@@ -2520,6 +2548,7 @@ impl Host {
     fn release(&mut self) {
         self.upgraded = None;
         BODY.take();
+        NOTES.take();
         if let Some(id) = self.current.take() {
             self.sockets.release(id);
         }
