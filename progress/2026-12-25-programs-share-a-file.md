@@ -52,4 +52,27 @@ What each of two programs gets when both use one name at the same moment. The th
 - macOS: two programs that delete one folder at once can both get `true`.
 - A folder that is moved while another program creates a file in it can keep a `.kscript-*.tmp`. That program gets `KS_FILE_MISSING`.
 - A network disk was not tried.
-- Windows: the turns were written after the last run there, on 25 December, and need a run of CI by hand.
+- Windows: a program that is killed while it moves a file, or a folder that is moved at that moment, can keep the empty file that held the new name. It gives `KS_FILE_CHANGED` until somebody deletes it.
+
+## Security review
+
+By somebody who built none of it, with a thread that swaps things as fast as it can, 200 calls at a time.
+
+| Attack | Before | Now | Regression |
+| --- | --- | --- | --- |
+| A second name of a file outside, moved to and fro between the name and `.kscript-NUMBER.tmp` (new with this repair) | Linux: read, copied, moved and written to outside in 574 of 7,925 copies and 744 of 6,128 `append` | Refused. Two names count only when they are found with one time of change that is over | `a_second_name_that_moves_is_not_one_of_the_host` |
+| A pipe takes the place of a file between the look and the opening (also before this repair) | The call waits without an end, past every deadline, on Linux and macOS | Files are opened without waiting and without following a link | `a_pipe_that_takes_the_place_of_a_checked_file_stops_nobody` |
+| A folder on the way is swapped for a link (a known limit before) | Outside was read, changed, moved and deleted, up to 210 of 7,424 calls | Each folder below the granted one is opened, and the path starts there: `/proc/self/fd` on Linux, `/.vol` on macOS | `a_folder_that_is_swapped_for_a_link_leads_nowhere_else` |
+| Names that never settle | 2 seconds for a call, and 5 names stopped a listing with `KS_TIMEOUT` | 1 second for each, also for a listing in all | `many_names_that_never_settle_do_not_stop_a_listing` |
+| What a killed program left | Its second name stayed after `delete`, with the contents | It goes with the file | `a_name_that_a_killed_program_left_goes_with_the_file` |
+
+Run 51754665129 on `3f4ef319` was red in two jobs, and `ci-ok` because of them:
+
+| Job | Cause | Now | Regression |
+| --- | --- | --- | --- |
+| Windows 4 | `write` into a folder that is moved at that moment gave `KS_FILE_MISSING` and left an empty file in it. A hard link that failed for any reason was taken for a disk without them | Only a disk without them holds the name first | `a_file_whose_folder_is_gone_does_not_hold_its_name`, and the pairs on Windows |
+| macOS 8 | `write` into a folder that is being deleted gave `KS_IO`. Read, not seen here in 34,675 tries: macOS 15 gives a code that was not in the list | A code without a known reason is asked about three more times | `a_code_without_a_known_reason_is_not_the_last_word` |
+
+Windows, found by reading: a file could be opened while its name was held for another, and read as empty. Regression `a_name_that_is_held_after_the_look_is_not_read_as_empty`, which runs only there.
+
+After: 609,000 tries on Linux and 173,000 on macOS, nothing outside read or changed. Sixteen processes that replace, add, copy and read: every text whole by its own length and checksum, no line lost, the longest call 105 ms with them all at work.

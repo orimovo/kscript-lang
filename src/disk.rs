@@ -5,8 +5,8 @@ use crate::{
     gc::Shared,
     system::{
         Checked, Folders, Found, MOVED, Patience, Place, beside, changed, check, claim, clear,
-        contents, kept, look, open, opened, patient, place, plain, resolve, retry, send, settled,
-        since, single, take, temporary, unfinished, whole,
+        contents, entered, kept, look, open, opened, patient, place, plain, resolve, retry, send,
+        settled, since, single, take, temporary, unfinished, whole,
     },
     values::{MAX_BYTES, MAX_ITEMS, Val},
 };
@@ -88,30 +88,12 @@ fn entry(name: &str, meta: &fs::Metadata) -> Val {
 
 /// What is there under this name, or null.
 fn stat(root: &Root, name: &str, deadline: Instant) -> Checked<Val> {
-    match settled(|| look(&*resolve(root, name, deadline)?)) {
+    match settled(|| look(&resolve(root, name, deadline)?)) {
         Err(MISSING) => Ok(Val::Null),
         Ok(meta) if usable(&meta) => Ok(entry(name, &meta)),
         Ok(_) => Err(DENIED),
         Err(code) => Err(code),
     }
-}
-
-/// A folder to work in: the granted one, or one below it that was entered.
-pub(crate) fn entered(root: &Root, folder: &str, deadline: Instant) -> Checked<Place> {
-    settled(|| {
-        let mut path = match folder {
-            "" => Place::new(root.clone().ok_or(DENIED)?),
-            _ => resolve(root, folder, deadline)?,
-        };
-        let found = look(&path)?;
-        if !found.is_dir() {
-            return Err(if found.regular() { MISSING } else { DENIED });
-        }
-        if !folder.is_empty() {
-            path.enter()?;
-        }
-        Ok(path)
-    })
 }
 
 struct Listing {

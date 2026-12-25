@@ -1,8 +1,7 @@
 // Shared by the VM and standalone programs using the reviewed process adapter.
 use crate::{
-    disk::entered,
     gc::Shared,
-    system::{Place, metadata, root},
+    system::{Place, entered, metadata, root},
     values::{MAX_BYTES, Val},
 };
 use std::{

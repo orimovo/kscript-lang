@@ -1851,6 +1851,24 @@ pub(crate) fn resolve(root: &Option<PathBuf>, name: &str, deadline: Instant) -> 
     Ok(place)
 }
 
+/// A folder to work in: the granted one, or one below it that was entered.
+pub(crate) fn entered(root: &Option<PathBuf>, folder: &str, deadline: Instant) -> Checked<Place> {
+    settled(|| {
+        let mut path = match folder {
+            "" => Place::new(root.clone().ok_or(DENIED)?),
+            _ => resolve(root, folder, deadline)?,
+        };
+        let found = look(&path)?;
+        if !found.is_dir() {
+            return Err(if found.regular() { MISSING } else { DENIED });
+        }
+        if !folder.is_empty() {
+            path.enter()?;
+        }
+        Ok(path)
+    })
+}
+
 /// A name of the host's own for a file that is not finished.
 pub(crate) fn temporary() -> String {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

@@ -181,7 +181,7 @@ To choose who may have a file, answer from a handler with [`routes.file`](http.m
 - With `--edit` a script can change any file in the folder. Do not allow the folder that your scripts are in.
 - There is no cloud bucket support. [`client.download`](http.md#files-of-other-servers) fetches a file into the `--write` folder.
 - Links are refused.
-- Use folders that only your program and its operator can change. The checks [cannot stop](security.md#changing-files) another process swapping a folder during a call.
+- Use folders that only your program and its operator can change. The checks [cannot stop](security.md#changing-files) everything that another process can do during a call.
 
 For records you need to change or query, use a [database](database.md).
 
