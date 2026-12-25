@@ -1,6 +1,20 @@
 # Documents and LaTeX
 
-KScript can keep LaTeX fragments in your source and check their structure with `kscript/latex`. It does not lay out pages or make PDF or Word files; you compile the `.tex` text with a TeX tool of your own.
+KScript can keep LaTeX fragments in your source and check their structure with `kscript/latex`. It can also render LaTeX itself, with no TeX tool, through `kscript/document`.
+
+## PDF, Word, Markdown and HTML from LaTeX
+
+From `kscript/document` 0.2.0, `->latex(text)` reads LaTeX into a document. A `.tex` file is its text from `io.readText`.
+
+| To get | Call | Package |
+| --- | --- | --- |
+| HTML | `->toHtml()` | `kscript/document` |
+| Markdown | `->toMarkdown()` | `kscript/document` |
+| PDF, and its page count | `pdf.bytes(doc)`, `pdf.pages(doc)` | `kscript/pdf` |
+| Word | `word.bytes(doc)` | `kscript/word` |
+| Words without formulas and code | `->words()` | `kscript/document` |
+
+It reads the common commands of a paper. Any other command is a `DocumentError` with its line, so nothing is dropped without a word. The [package guide](https://kscript.orimovo.co.uk/docs/lib/document/) lists them. Save the bytes with `io.writeBytes`.
 
 ## Smallest example
 
