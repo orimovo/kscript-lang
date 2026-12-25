@@ -1,4 +1,5 @@
 # Values and data of this machine. Put the names to share in .env.example.
 .env*
 !.env.example
+.secrets/
 .kscript/

@@ -158,7 +158,7 @@ fn settings_of_a_project_come_with_their_names() {
     project.make(&["app", "demo"], true);
     let ignored = read("demo/.gitignore");
     let rules: Vec<_> = ignored.lines().filter(|l| !l.starts_with('#')).collect();
-    assert_eq!(rules, [".env*", "!.env.example", ".kscript/"]);
+    assert_eq!(rules, [".env*", "!.env.example", ".secrets/", ".kscript/"]);
 }
 #[test]
 #[cfg(unix)]
@@ -272,7 +272,6 @@ fn a_choice_that_does_not_exist_writes_nothing() {
         &["--api", "--port", "65536"],
         &["--api", "--port", "-1"],
         &["--api", "--auth"],
-        &["--api", "--docker", "--database", "postgres"],
         &["--cache"],
         &["--web", "--port", "8123"],
         &["--api", "--fullstack"],

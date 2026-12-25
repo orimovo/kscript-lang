@@ -1,9 +1,11 @@
-Start PostgreSQL first. This uses the password that is in `.env`:
-
 ```sh
-set -a; . ./.env; set +a
-POSTGRES_PASSWORD=$DATABASE_PASSWORD docker run -d --name {{slug}}-database \
-  -p 127.0.0.1:5432:5432 -v {{base}}:/var/lib/postgresql/data \
-  -e POSTGRES_USER=app -e POSTGRES_DB={{base}} -e POSTGRES_PASSWORD postgres:17-alpine
+kscript test --service local
+kscript serve --service local \
+  --docker "$(realpath "$(command -v docker)")" --pass-env DATABASE_PASSWORD
 ```
+
+The second command starts PostgreSQL in Docker, with the password that is in
+`.env`, and then the project. Both stop together and the data stays. For a
+PostgreSQL of your own write its address in `.env` and `external: true` in
+`environments/local.kscript`.
 

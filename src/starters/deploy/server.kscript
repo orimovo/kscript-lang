@@ -7,7 +7,7 @@ import "kscript/server" as server
 //         reverse_proxy 127.0.0.1:{{port}}
 //     }
 environment production {
-    run(as: site, entry: "{{entry}}", port: {{port}}){{check}}
+    run(as: site, entry: "{{entry}}", port: {{port}}){{check}}{{beside}}
     deploy(to: server(
         access: server.Access(), user: "deploy", folder: "/srv/{{slug}}", publish: true, {{kept}}
         registry: server.Registry(),

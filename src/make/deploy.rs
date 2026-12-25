@@ -6,8 +6,11 @@ use super::*;
 
 pub(super) const TARGETS: [&str; 4] = ["server", "fly", "kubernetes", "systemd"];
 pub(super) const MIGRATE: &str = "database/migrate.kscript";
-const IGNORED: &str =
-    "# What an image never needs, and what nobody should send to a build.\n.env*\n.git\n.kscript\n";
+const IGNORED: &str = "# What an image never needs, and what nobody should send to a build.\n.env*\n.secrets\n.git\n.kscript\n";
+pub(super) const LOCAL: &str = "environments/local.kscript";
+/// The folder with a file for each secret of a container.
+const SECRETS: &str = ".secrets";
+pub(super) const SECRET: &str = ".secrets/DATABASE_PASSWORD";
 /// Shown where only you know the digest. A build and a pull stop at it.
 const NONE: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 /// A library, the store that it needs, and how it is kept in the image.
@@ -44,10 +47,63 @@ fn text(root: &Path, file: &str) -> String {
     text.unwrap_or_default()
 }
 
-/// Whether the `.dockerignore` of the project lets `.env` into a build.
+/// Whether the `.dockerignore` of the project lets secrets into a build.
 fn sends_settings(root: &Path) -> bool {
     let text = text(root, ".dockerignore");
-    !text.lines().any(|line| line.trim().starts_with(".env"))
+    let named = |start: &str| text.lines().any(|line| line.trim().starts_with(start));
+    !named(".env") || !named(SECRETS)
+}
+
+/// Whether Git leaves the secrets of the project alone.
+fn ignored(root: &Path) -> bool {
+    let text = text(root, ".gitignore");
+    let mut lines = text.lines().map(|line| line.trim().trim_matches('/'));
+    lines.any(|line| line == SECRETS)
+}
+
+/// Makes the password of the database in Docker, once: one that is there fits
+/// the data that was made with it. The folder keeps other people out, and the
+/// database reads the file as a user of its own. The result has the file in
+/// its list, or says what to do.
+pub(super) fn secret(root: &Path, result: &mut Value) {
+    let path = root.join(SECRET);
+    if path.symlink_metadata().is_ok() {
+        return;
+    }
+    let dry = result["dryRun"] == true;
+    let (list, entry) = if ignored(root) && (dry || written(root, &path).is_some()) {
+        ("files", SECRET)
+    } else {
+        (
+            "notes",
+            "Add .secrets/ to .gitignore and make the password: mkdir -m 700 .secrets; openssl rand -hex 32 > .secrets/DATABASE_PASSWORD; chmod 444 .secrets/DATABASE_PASSWORD",
+        )
+    };
+    if let Some(list) = result[list].as_array_mut() {
+        list.push(json!(entry));
+    }
+}
+
+fn written(root: &Path, path: &Path) -> Option<()> {
+    let password = app::password()?;
+    let folder = root.join(SECRETS);
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut dir = fs::DirBuilder::new();
+    let mut file = fs::OpenOptions::new();
+    file.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::DirBuilderExt::mode(&mut dir, 0o700);
+        std::os::unix::fs::OpenOptionsExt::mode(&mut file, 0o444);
+    }
+    if folder.symlink_metadata().is_err() {
+        dir.create(&folder).ok()?;
+    }
+    modules::regular(&folder)
+        .ok()
+        .filter(|meta| meta.is_dir())?;
+    let mut file = file.open(path).ok()?;
+    file.write_all(password.as_bytes()).ok()
 }
 
 fn sources(root: &Path, dir: &str) -> Vec<String> {
@@ -110,6 +166,18 @@ impl Facts {
         })
     }
 
+    /// The stores that are files in the volume of the application.
+    fn kept(&self) -> impl Iterator<Item = &&'static str> {
+        let beside = self.postgres.then_some("database");
+        self.stores
+            .iter()
+            .filter(move |store| Some(**store) != beside)
+    }
+
+    fn base(&self) -> String {
+        self.slug.replace('-', "_")
+    }
+
     fn fill(&self, template: &str) -> String {
         let check = |line: &dyn Fn(&str) -> String| match &self.health {
             Some(path) => line(path),
@@ -128,10 +196,18 @@ impl Facts {
                 &check(&|path| format!(", health: \"{path}\"")),
             )
             .replace("{{none}}", NONE)
+            .replace(
+                "{{beside}}",
+                &if self.postgres {
+                    format!("\n    provide(postgres, database: \"{}\")", self.base())
+                } else {
+                    String::new()
+                },
+            )
     }
 
     /// The part that every image has in common.
-    fn build(&self, own: bool, plan: &mut Plan) -> Result<String> {
+    fn build(&self, docker: bool, plan: &mut Plan) -> Result<String> {
         let mut services = String::new();
         if !self.stores.is_empty() {
             let (release, sum) = provider()?;
@@ -140,9 +216,15 @@ impl Facts {
                 "release: \"{release}\", sha256: \"{}\"",
                 sum.as_deref().unwrap_or(NONE)
             );
-            if own {
-                let names: Vec<_> = self.stores.iter().map(|s| format!("\"{s}\"")).collect();
-                words.push_str(&format!(", stores: [{}]", names.join(", ")));
+            let kept: Vec<_> = self.kept().map(|store| format!("\"{store}\"")).collect();
+            if !kept.is_empty() {
+                words.push_str(&format!(", stores: [{}]", kept.join(", ")));
+            }
+            if self.postgres && docker {
+                let base = self.base();
+                words.push_str(&format!(
+                    ",\n            database: \"postgresql://app@postgres:5432/{base}\""
+                ));
             }
             services = format!(",\n        services: server.Services({words})");
             if !known {
@@ -181,6 +263,23 @@ fn provider() -> Result<(String, Option<String>)> {
     Ok(("catalog/0.0".to_owned(), None))
 }
 
+/// The environment of `kscript serve`, so that nobody has to name one as soon
+/// as there are others.
+pub(super) fn local(entry: &str, port: u64, base: Option<&str>) -> String {
+    let (about, beside) = match base {
+        Some(base) => (
+            "// PostgreSQL and then the application. The password is in .env, and the data\n// stays in a volume of Docker. With a server of your own: external: true.\n",
+            format!("\n    provide(postgres, database: \"{base}\")"),
+        ),
+        None => ("", String::new()),
+    };
+    template!("local.kscript")
+        .replace("{{about}}", about)
+        .replace("{{beside}}", &beside)
+        .replace("{{entry}}", entry)
+        .replace("{{port}}", &port.to_string())
+}
+
 /// A name for the block. Compose names its project after it, so it is the
 /// name of the application and not one that every project has.
 fn word(slug: &str) -> String {
@@ -194,23 +293,12 @@ fn word(slug: &str) -> String {
     }
 }
 
-pub(super) fn no_postgres() -> Value {
-    refused(
-        "No PostgreSQL runs beside the application in Docker yet",
-        "Use kscript make deploy with a database of your own, or a project with SQLite",
-    )
-}
-
 /// The files of one target. The caller checks and writes them.
 pub(super) fn plan(root: &Path, slug: String, target: &str) -> Result<Plan> {
     let facts = Facts::of(root, slug)?;
     let mut plan = Plan::default();
     let docker = target == "docker";
     let built = docker || target == "server";
-    if docker && facts.postgres {
-        return Err(no_postgres());
-    }
-    let own = !facts.postgres;
     let file = format!(
         "environments/{}.kscript",
         if docker { "docker" } else { "production" }
@@ -229,18 +317,16 @@ pub(super) fn plan(root: &Path, slug: String, target: &str) -> Result<Plan> {
         "production".to_owned()
     };
     if built {
-        let stored = !facts.stores.is_empty() && own;
-        let volume = format!("{}_data", facts.slug.replace('-', "_"));
+        let stored = facts.kept().next().is_some();
+        let volume = format!("{}_data", facts.base());
         let kept = if stored {
             "volumes: {data: \"/data\"},"
-        } else if !facts.stores.is_empty() {
-            "mounts: {\"/app/service/kscript-services.json\": \"kscript-services.json\"},"
         } else {
             ""
         };
         text = text
             .replace("{{word}}", &name)
-            .replace("{{build}}", &facts.build(own, &mut plan)?)
+            .replace("{{build}}", &facts.build(docker, &mut plan)?)
             .replace("{{kept}}", kept)
             .replace(
                 "{{volumes}}",
@@ -263,26 +349,37 @@ pub(super) fn plan(root: &Path, slug: String, target: &str) -> Result<Plan> {
                 .insert(".dockerignore".to_owned(), IGNORED.to_owned());
             plan.written.push(".dockerignore".to_owned());
         } else if sends_settings(root) {
-            plan.notes
-                .push("Check that .dockerignore names .env* and .git and .kscript".to_owned());
+            plan.notes.push(
+                "Check that .dockerignore names .env*, .secrets, .git and .kscript".to_owned(),
+            );
         }
+    }
+    let others = sources(root, "environments");
+    if others.is_empty() && !exists(&root.join("environments.kscript"))? {
+        let base = facts.postgres.then(|| facts.base());
+        let text = local(&facts.entry, facts.port, base.as_deref());
+        plan.new.insert(LOCAL.to_owned(), text);
     }
     plan.new.insert(file, text);
     match target {
-        "docker" => plan
-            .notes
-            .push("Set DEPLOY_ROOT to the full path of this project before you deploy".to_owned()),
+        "docker" => {
+            plan.password = facts.postgres;
+            plan.notes.push(
+                "Set DEPLOY_ROOT to the full path of this project before you deploy".to_owned(),
+            );
+        }
         "server" => {
             plan.notes.push(
                 "Set your registry in the file, and before you deploy: DEPLOY_HOST, DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS, DEPLOY_ROOT, DEPLOY_RELEASE, GHCR_USER, GHCR_TOKEN"
                     .to_owned(),
             );
-            if !own {
+            if facts.postgres {
                 plan.notes.push(format!(
-                    "The database is not a part of this. Write its address in /srv/{}/kscript-services.json on the server, for user 65532 with mode 0600",
+                    "PostgreSQL runs beside the application. The server makes its password once, in /srv/{}/.secrets",
                     facts.slug
                 ));
-            } else if !facts.stores.is_empty() {
+            }
+            if !facts.stores.is_empty() {
                 plan.notes
                     .push("No backup is made of the volume with the data".to_owned());
             }
@@ -339,5 +436,11 @@ pub(super) fn run(root: &Path, kind: &str, args: &[String], human: bool) -> Resu
         None => TARGETS[0].to_owned(),
     };
     let full = root.canonicalize().map_err(|_| conflict())?;
-    plan(root, app::slug(&full), &target)?.finish(root, &words, human)
+    let plan = plan(root, app::slug(&full), &target)?;
+    let password = plan.password;
+    let mut result = plan.finish(root, &words, human)?;
+    if password {
+        secret(root, &mut result);
+    }
+    Ok(result)
 }

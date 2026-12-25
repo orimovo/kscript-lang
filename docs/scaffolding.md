@@ -65,7 +65,12 @@ DATABASE_URL=postgresql://app@127.0.0.1:5432/shop?sslmode=disable
 DATABASE_PASSWORD=...
 ```
 
-`--service local` uses the database that `DATABASE_URL` of `.env` names, and says so when that changes. The README of the project has the command that starts PostgreSQL.
+```sh
+kscript serve --service local \
+  --docker "$(realpath "$(command -v docker)")" --pass-env DATABASE_PASSWORD
+```
+
+This starts [PostgreSQL in Docker](packages.md#databases-and-other-services) with the password in `.env`, runs new migrations and starts the project. With a server of your own, write its address in `.env` and `external: true` in `environments/local.kscript`. `--service local` uses the database that `DATABASE_URL` names, and says so when that changes.
 
 | Refused | Why |
 | --- | --- |
@@ -353,8 +358,8 @@ Next:
 
 | Target | What runs | The database |
 | --- | --- | --- |
-| `kscript make docker` | [Compose](https://github.com/orimovo/kscript-libraries/blob/main/providers/kscript-docker/README.md) builds the image on this machine and starts it | SQLite in a volume |
-| `--to server` | Builds and pushes the image, then your [server](https://github.com/orimovo/kscript-libraries/blob/main/providers/kscript-server/README.md) starts it over SSH | SQLite in a volume, or PostgreSQL of your own |
+| `kscript make docker` | [Compose](https://github.com/orimovo/kscript-libraries/blob/main/providers/kscript-docker/README.md) builds the image on this machine and starts it | SQLite in a volume, or PostgreSQL beside it |
+| `--to server` | Builds and pushes the image, then your [server](https://github.com/orimovo/kscript-libraries/blob/main/providers/kscript-server/README.md) starts it over SSH | SQLite in a volume, or PostgreSQL beside it |
 | `--to fly` | An image that you pushed, on Fly | Not a part of it |
 | `--to kubernetes` | An image that you pushed, in a cluster | Not a part of it |
 | `--to systemd` | A release that lies on your server | Not a part of it |
@@ -366,8 +371,9 @@ Next:
 - An environments file that exists is never changed.
 - ⚠️ Fill in the two SHA-256 sums that the command names. A build stops at a sum that does not fit.
 - ⚠️ The command names each policy that still lets anyone change the data.
-- PostgreSQL on a server: write its address in `kscript-services.json` in the folder of the deployment, for user 65532 with mode 0600. It is no part of the image.
-- Not written yet: PostgreSQL beside the application in Docker, backups, and Caddy as a container. The server file shows the lines for a Caddy of your own.
+- The first of these commands also writes `environments/local.kscript`, so that `kscript serve` still knows which environment you mean.
+- PostgreSQL beside the application has a password that nobody types. A server makes its own. For Docker on this machine `make docker` writes `.secrets/DATABASE_PASSWORD`, if `.gitignore` names `.secrets/`.
+- Not written yet: backups, and Caddy as a container. The server file shows the lines for a Caddy of your own.
 
 ## Generate settings
 

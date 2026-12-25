@@ -4,7 +4,7 @@ import "kscript/server" as server
 
 // Builds the image on this machine and runs it at http://127.0.0.1:{{port}}.
 environment {{word}} {
-    run(as: site, entry: "{{entry}}", port: {{port}}){{check}}
+    run(as: site, entry: "{{entry}}", port: {{port}}){{check}}{{beside}}
     deploy(to: docker({{volumes}}build: server.recipe(server.Build(
         repository: "docker.io/local/{{slug}}",
 {{build}}

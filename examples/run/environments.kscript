@@ -2,10 +2,13 @@ import "kscript/run" as environment
 
 environment local(default) {
     run(as: script, entry: "main.kscript")
-    provide([mailpit])
 }
 
-environment test(extends: local) {
-    without([mailpit])
+environment mail(extends: local) {
+    provide(mailpit)
+}
+
+environment test(extends: mail) {
+    without(mailpit)
     run(entry: "checks.kscript")
 }

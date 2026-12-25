@@ -462,8 +462,12 @@ fn managed_steps_validate_before_effects_and_clean_up() {
 test -z "${UNRELATED-}${DB_PASSWORD-}"
 echo "$*" >>trace
 if [ "$1" = run ]; then
-    read -r line
-    test "$line" = 'DB_PASSWORD=fixture'
+    for word in "$@"; do
+        case "$word" in type=bind,source=*)
+            file=${word#type=bind,source=}
+            test "$(cat "${file%%,target=*}")" = fixture;;
+        esac
+    done
     printf '%064d\n' 1
 fi"#,
     );
@@ -491,8 +495,8 @@ test "$1" != fail"#,
 environment local(default) {
     fn build(setup: Setup) {
         let image = "registry.example.org/team/db@sha256:" + "a"->repeat(64)
-        let db = setup->service(name: "db", image: image, ports: ["15432:5432"], required: ["DB_PASSWORD"], ready: ["probe"], data: "/data")
-        return db->steps(before: [["record","two words"]], after: ["record after"])
+        let db = {image: image, ports: ["15432:5432"], secretFiles: {DB_PASSWORD_FILE: "DB_PASSWORD"}, ready: ["probe"], data: "/data"}
+        return setup->steps(before: [["record","two words"]], after: ["record after"])->set("services", {db: db})
     }
 }"#;
     fs::write(&env, source).unwrap();
@@ -534,6 +538,7 @@ environment local(default) {
     assert!(
         trace.contains("--publish 127.0.0.1:15432:5432")
             && trace.contains("--volume kscript-")
+            && trace.contains("target=/run/secrets/DB_PASSWORD,readonly")
             && !trace.contains("fixture")
     );
     assert!(trace.contains(" probe\nstep:two words:1\nstep:after:1\nstop "));

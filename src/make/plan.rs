@@ -61,6 +61,8 @@ pub(super) struct Plan {
     pub sample: Option<Value>,
     pub notes: Vec<String>,
     pub next: Vec<String>,
+    /// The database in Docker needs a password in `.secrets`.
+    pub password: bool,
     /// Only these files are checked, and not the whole project.
     pub alone: bool,
     /// The program reaches every new file, and a controller may name a route.

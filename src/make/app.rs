@@ -128,9 +128,6 @@ impl Choices {
         if words.has("--auth") {
             return Err(no_sign_in());
         }
-        if choices.docker && choices.database == "postgres" {
-            return Err(super::deploy::no_postgres());
-        }
         Ok(choices)
     }
 
@@ -164,9 +161,7 @@ impl Choices {
                 Err(e) => println!("{}", terminal::clean(e["help"].as_str().unwrap_or(""))),
             }
         }
-        if choices.database != "postgres" {
-            choices.docker = yes("Run it in Docker?")?;
-        }
+        choices.docker = yes("Run it in Docker?")?;
         let mut targets = vec!["no"];
         targets.extend(TARGETS);
         let target = pick("Deploy it to", &targets)?;
@@ -196,6 +191,10 @@ impl Choices {
         }
     }
 }
+
+/// Starts PostgreSQL and then the project. Docker is given by its real path,
+/// because a link could lead to another program tomorrow.
+const SERVE: &str = "kscript serve --service local --docker \"$(realpath \"$(command -v docker)\")\" --pass-env DATABASE_PASSWORD";
 
 /// The name of the project in a container, a database and a server: its
 /// folder, in the letters that all of them take.
@@ -369,6 +368,9 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
     }
     if choices.database == "postgres" {
         stage.put(".env.example", &values(root, ""))?;
+        let base = slug(root).replace('-', "_");
+        let text = super::deploy::local("main.kscript", choices.port.into(), Some(&base));
+        add(&dir, &[(super::deploy::LOCAL, &text)], None)?;
     }
     for target in &targets {
         let mut plan = super::deploy::plan(&dir, slug(root), target)?;
@@ -393,10 +395,10 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
     ] {
         called(args)?;
     }
-    if !targets.is_empty() {
-        if dir.join(super::deploy::MIGRATE).is_file() {
-            called(&["lock", super::deploy::MIGRATE])?;
-        }
+    if !targets.is_empty() && dir.join(super::deploy::MIGRATE).is_file() {
+        called(&["lock", super::deploy::MIGRATE])?;
+    }
+    if !targets.is_empty() || choices.database == "postgres" {
         called(&["deploy", "--lock"])?;
     }
     let mut files = BTreeMap::new();
@@ -417,12 +419,15 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
             notes.push("Copy .env.example to .env and write a password in it".to_owned());
         }
         shown.sort();
-        notes.push("README.md says how to start PostgreSQL".to_owned());
     }
     let mut next = vec![
         format!("cd {}", root.display()),
         format!("kscript test{}", choices.service()),
-        choices.serve(),
+        if postgres {
+            SERVE.to_owned()
+        } else {
+            choices.serve()
+        },
     ];
     next.extend(later);
     let mut result = json!({
@@ -435,10 +440,19 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
             .filter(|(f, _)| shown.contains(f) && !f.ends_with(".lock") && *f != ".env")
             .collect();
         result["preview"] = json!(texts);
+        if postgres
+            && choices.docker
+            && let Some(files) = result["files"].as_array_mut()
+        {
+            files.push(json!(super::deploy::SECRET));
+        }
         return Ok(result);
     }
     let files = files.into_iter().map(|(f, text)| (f, Cow::Owned(text)));
     crate::starters::place(root, files.collect(), || Ok(()))?;
+    if postgres && choices.docker {
+        super::deploy::secret(root, &mut result);
+    }
     Ok(result)
 }
 
@@ -451,7 +465,7 @@ fn values(root: &Path, password: &str) -> String {
 }
 
 /// A new secret from the system, where it can be read as a file.
-fn password() -> Option<String> {
+pub(super) fn password() -> Option<String> {
     use std::io::Read;
     let mut bytes = [0; 24];
     let mut source = fs::File::open("/dev/urandom").ok()?;
@@ -464,15 +478,14 @@ fn readme(root: &Path, choices: &Choices) -> String {
     let site = format!("http://127.0.0.1:{}", choices.port);
     let mut text = format!("# {name}\n\n");
     if choices.database == "postgres" {
-        let slug = slug(root);
-        let start = project!("postgres.md").replace("{{base}}", &slug.replace('-', "_"));
-        text.push_str(&start.replace("{{slug}}", &slug));
+        text.push_str(project!("postgres.md"));
+    } else {
+        text.push_str(&format!(
+            "```sh\nkscript test{}\n{}\n```\n\n",
+            choices.service(),
+            choices.serve()
+        ));
     }
-    text.push_str(&format!(
-        "```sh\nkscript test{}\n{}\n```\n\n",
-        choices.service(),
-        choices.serve()
-    ));
     if choices.kind == "fullstack" {
         text.push_str(&format!("Open <{site}/>.\n\n"));
     }
