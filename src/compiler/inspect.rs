@@ -49,7 +49,7 @@ impl Context<'_> {
             .chain(shared)
             .map(|(name, i)| (name.to_string(), self.constant_values[i].value.clone()))
             .collect();
-        maps::arrange(&mut all, &|a, b| a.0.cmp(&b.0));
+        maps::arrange(&mut all, &mut |a, b| a.0.cmp(&b.0));
         all.dedup_by(|a, b| a.0 == b.0);
         all
     }

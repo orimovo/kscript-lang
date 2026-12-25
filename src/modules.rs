@@ -1059,7 +1059,7 @@ fn test_only(from: &Path, to: &Path) -> Result<()> {
 #[inline(never)]
 pub(crate) fn sort_values(
     items: &mut [Value],
-    compare: &dyn Fn(&Value, &Value) -> std::cmp::Ordering,
+    compare: &mut dyn FnMut(&Value, &Value) -> std::cmp::Ordering,
 ) {
     crate::maps::arrange(items, compare);
 }

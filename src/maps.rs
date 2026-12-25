@@ -568,7 +568,7 @@ impl<K: Ord, V> BTreeMap<K, V> {
         if (sorted.max(1)..items.len()).all(|at| items[at - 1].0 < items[at].0) {
             return;
         }
-        arrange(items, &|a, b| a.0.cmp(&b.0));
+        arrange(items, &mut |a, b| a.0.cmp(&b.0));
         items.dedup_by(|later, first| {
             let again = later.0 == first.0;
             if again {
@@ -597,12 +597,12 @@ pub fn distinct<K: Ord>(items: impl IntoIterator<Item = K>) -> BTreeSet<K> {
 /// Sorts a list. The sort of the standard library has about 4 KB of machine
 /// code for every type of item.
 pub fn sort<T: Ord>(items: &mut [T]) {
-    arrange(items, &|a, b| a.cmp(b));
+    arrange(items, &mut |a, b| a.cmp(b));
 }
 
 /// Puts the items in order. Equal ones keep theirs.
-pub fn arrange<T>(items: &mut [T], order: &dyn Fn(&T, &T) -> Ordering) {
-    let mut places = places(items.len(), &|a, b| order(&items[a], &items[b]));
+pub fn arrange<T>(items: &mut [T], order: &mut dyn FnMut(&T, &T) -> Ordering) {
+    let mut places = places(items.len(), &mut |a, b| order(&items[a], &items[b]));
     for at in 0..places.len() {
         // Every swap puts one item in its last place.
         while places[at] != at {
@@ -615,12 +615,12 @@ pub fn arrange<T>(items: &mut [T], order: &dyn Fn(&T, &T) -> Ordering) {
 
 /// The place that each item goes to, or nothing when they are in order.
 #[inline(never)]
-fn places(len: usize, order: &dyn Fn(usize, usize) -> Ordering) -> Vec<usize> {
+fn places(len: usize, order: &mut dyn FnMut(usize, usize) -> Ordering) -> Vec<usize> {
     if (1..len).all(|at| order(at - 1, at).is_le()) {
         return vec![];
     }
     let mut sorted: Vec<usize> = (0..len).collect();
-    crate::values::arrange(&mut sorted, &mut |a, b| order(a, b));
+    crate::values::arrange(&mut sorted, order);
     let mut places = vec![0; len];
     for (place, &at) in sorted.iter().enumerate() {
         places[at] = place;

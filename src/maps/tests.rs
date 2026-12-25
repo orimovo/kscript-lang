@@ -134,7 +134,7 @@ fn a_list_sorts_as_with_the_standard_sort() {
         assert_eq!(ours, std);
         // Equal items keep their order.
         let mut pairs: Vec<_> = (0..length).map(|at| (dice.roll(9), at)).collect();
-        arrange(&mut pairs, &|a, b| a.0.cmp(&b.0));
+        arrange(&mut pairs, &mut |a, b| a.0.cmp(&b.0));
         assert!(pairs.is_sorted());
     }
 }
@@ -153,7 +153,7 @@ fn a_long_list_sorts_as_with_the_standard_sort_in_any_order() {
     for key in shapes {
         let mut ours: Vec<_> = (0..many).map(|at| (key(at), at)).collect();
         let mut std = ours.clone();
-        arrange(&mut ours, &|a, b| a.0.cmp(&b.0));
+        arrange(&mut ours, &mut |a, b| a.0.cmp(&b.0));
         std.sort_by_key(|pair| pair.0);
         assert!(ours == std);
     }

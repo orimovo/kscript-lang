@@ -162,7 +162,7 @@ impl Graph<'_> {
                 };
                 found.push((id, name.clone(), file(module)));
             }
-            crate::maps::arrange(&mut found, &|a, b| a.2.cmp(&b.2));
+            crate::maps::arrange(&mut found, &mut |a, b| a.2.cmp(&b.2));
             return Ok(found);
         }
         let owner = package.dependencies.contains_key(what).then(|| {
