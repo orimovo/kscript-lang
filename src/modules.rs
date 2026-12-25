@@ -715,7 +715,7 @@ const HTTP_ADAPTERS: [&str; 5] = [
     "525f0f4f1e7266052a1aeab3869501419b55fd3810a49e4b8a9a17a8feef99b8",
     "0b3bab2f7083a35352c605c46a51eb90305135f6b61e5d7c3731474608311978",
     "0af0613f68c24d35e7ea93788f07c392bab9c94faea705b458f533f3a6fa5c89",
-    "737ea5e2a1e4ae071d6c405ca2c8cb00c873c5f0d0b033b3595b12f72c3f9847",
+    "2f86a4e2ed5f098e3a3f8908307867cfe15707dbf06b3902a93d9bb166f0ea96",
 ];
 
 /// The adapters that tell the program which site a request came to:
@@ -747,6 +747,15 @@ fn session_policy(modules: &[Module]) -> Result<()> {
         return Err(error(
             "KS_MANIFEST",
             &format!("http.{key} needs kscript/http 0.3.0-rc.10 or later"),
+        ));
+    }
+    let limits = |module: &Module| {
+        module.host_adapter() && HTTP_ADAPTERS[4..].contains(&module.source.digest())
+    };
+    if declared("formLimit") && ignored(limits) {
+        return Err(error(
+            "KS_MANIFEST",
+            "http.formLimit needs kscript/http 0.3.0-rc.15 or later",
         ));
     }
     if declared("sessionSameSite") && ignored(Module::host_adapter) {
@@ -6489,6 +6498,7 @@ mod tests {
             r#""http":{"sessionSameSite":["Lax"]}"#,
             r#""http":{"sessionSameSite":["Strict"]}"#,
             r#""http":{"origin":"https://shop.example"}"#,
+            r#""http":{"formLimit":"64KB"}"#,
             r#""environments":{"staging":{"origin":"https://shop.example"}}"#,
         ] {
             let policy = format!("1,{policy},");
