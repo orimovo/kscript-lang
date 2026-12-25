@@ -1713,7 +1713,10 @@ export fn run(self: Spec, data: map): string {\n    let ok = self->handle(data) 
 #[test]
 fn an_uncalled_block_of_another_file_says_to_call_it() {
     let p = Project::new();
-    p.put("badges.kscript", "import './badge.kscript' as tag\nexport tag Ready {}\n");
+    p.put(
+        "badges.kscript",
+        "import './badge.kscript' as tag\nexport tag Ready {}\n",
+    );
     let source = "import './badges.kscript' as all\nimport './badge.kscript' as tag\nfn shown(badge: tag.Badge): string => badge.title\necho shown(all.Ready)\n";
     p.put("main.test.kscript", source);
     let diagnostic = p.invoke("check", &[], "KS_TYPE");
