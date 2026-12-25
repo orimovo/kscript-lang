@@ -14,6 +14,12 @@ impl Base {
         Self(dir)
     }
 
+    /// Windows takes no slash in a path that begins as this one does.
+    fn at(&self, name: &str) -> PathBuf {
+        let parts = name.split('/');
+        parts.fold(self.0.clone(), |path, part| path.join(part))
+    }
+
     fn of(&self, app: &str, kind: &str) -> Result<PathBuf, &'static str> {
         folder(app, kind, Some(&self.0))
     }
@@ -29,7 +35,7 @@ impl Drop for Base {
 fn each_application_and_kind_has_a_folder_of_its_own() {
     let base = Base::new("own");
     let config = base.of("acme/notes", "config").unwrap();
-    assert_eq!(config, base.0.join("acme/notes/config"));
+    assert_eq!(config, base.at("acme/notes/config"));
     assert!(config.join(MARKER).is_file());
     assert_eq!(base.of("acme/notes", "config"), Ok(config.clone()));
     assert_ne!(base.of("acme/notes", "data").unwrap(), config);
@@ -37,7 +43,7 @@ fn each_application_and_kind_has_a_folder_of_its_own() {
     #[cfg(unix)]
     for made in ["acme", "acme/notes", "acme/notes/config"] {
         use std::os::unix::fs::PermissionsExt;
-        let mode = fs::metadata(base.0.join(made)).unwrap().permissions();
+        let mode = fs::metadata(base.at(made)).unwrap().permissions();
         assert_eq!(mode.mode() & 0o777, 0o700);
     }
 }
@@ -45,7 +51,7 @@ fn each_application_and_kind_has_a_folder_of_its_own() {
 #[test]
 fn a_folder_of_another_program_stays_as_it_is() {
     let base = Base::new("taken");
-    let other = base.0.join("acme/notes");
+    let other = base.at("acme/notes");
     fs::create_dir_all(&other).unwrap();
     fs::write(other.join("mail.db"), "theirs").unwrap();
     assert_eq!(base.of("acme/notes", "data"), Err("KS_APP_FOLDER"));
@@ -54,7 +60,7 @@ fn a_folder_of_another_program_stays_as_it_is() {
     fs::remove_file(other.join("mail.db")).unwrap();
     assert!(base.of("acme/notes", "data").is_ok());
     // A file has the name.
-    fs::write(base.0.join("file"), "").unwrap();
+    fs::write(base.at("file"), "").unwrap();
     assert_eq!(base.of("file/notes", "data"), Err("KS_APP_FOLDER"));
 }
 
@@ -77,17 +83,17 @@ fn a_name_never_leads_out_of_the_folders() {
 fn a_link_below_the_folder_of_the_system_is_refused() {
     use std::os::unix::fs::symlink;
     let base = Base::new("links");
-    let elsewhere = base.0.join("elsewhere");
+    let elsewhere = base.at("elsewhere");
     fs::create_dir(&elsewhere).unwrap();
-    symlink(&elsewhere, base.0.join("acme")).unwrap();
+    symlink(&elsewhere, base.at("acme")).unwrap();
     assert_eq!(base.of("acme/notes", "data"), Err("KS_APP_FOLDER"));
     // A marker that is a link says nothing.
-    fs::create_dir_all(base.0.join("b/notes")).unwrap();
-    fs::write(base.0.join("real"), "").unwrap();
-    symlink(base.0.join("real"), base.0.join("b/notes").join(MARKER)).unwrap();
+    fs::create_dir_all(base.at("b/notes")).unwrap();
+    fs::write(base.at("real"), "").unwrap();
+    symlink(base.at("real"), base.at("b/notes").join(MARKER)).unwrap();
     assert_eq!(base.of("b/notes", "data"), Err("KS_APP_FOLDER"));
     // The person's own link to another disk is followed.
-    symlink(&elsewhere, base.0.join("disk")).unwrap();
-    let made = folder("acme/notes", "data", Some(&base.0.join("disk"))).unwrap();
-    assert_eq!(made, elsewhere.join("acme/notes/data"));
+    symlink(&elsewhere, base.at("disk")).unwrap();
+    let made = folder("acme/notes", "data", Some(&base.at("disk"))).unwrap();
+    assert_eq!(made, base.at("elsewhere/acme/notes/data"));
 }

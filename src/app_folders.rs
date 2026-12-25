@@ -83,10 +83,12 @@ fn system(kind: &str) -> (Option<PathBuf>, &'static str) {
 
 /// A folder that only this user may look into, or the one that is there.
 fn make(path: &Path) -> Checked<()> {
-    let mut new = fs::DirBuilder::new();
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut new, 0o700);
-    match new.create(path) {
+    let made =
+        std::os::unix::fs::DirBuilderExt::mode(&mut fs::DirBuilder::new(), 0o700).create(path);
+    #[cfg(not(unix))]
+    let made = fs::create_dir(path);
+    match made {
         Err(error) if error.kind() != io::ErrorKind::AlreadyExists => Err(TAKEN),
         Err(_) if !metadata(path).is_ok_and(|meta| meta.is_dir()) => Err(TAKEN),
         _ => Ok(()),
