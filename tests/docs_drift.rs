@@ -297,7 +297,7 @@ const FRAGMENT_CEILING: usize = 31;
 /// Libraries that reach a service program, which a project grants by name.
 const SERVICES: &[&str] = &[
     "ai", "auth", "cache", "client", "database", "desktop", "job", "mail", "oidc", "orm", "queue",
-    "shared", "sql", "worker",
+    "session", "shared", "sql", "worker",
 ];
 
 /// Libraries the pinned catalogue does not hold yet. Their examples are
@@ -480,9 +480,10 @@ fn kscript_examples_check_and_fragments_do_not_grow() {
                 }
             }
             let mut record = serde_json::json!({"path": name});
-            if granted && name == "routes" {
+            if granted && ["routes", "session"].contains(&name.as_str()) {
                 record["listen"] = true.into();
-            } else if granted && SERVICES.contains(&name.as_str()) {
+            }
+            if granted && SERVICES.contains(&name.as_str()) {
                 record["service"] = true.into();
                 // A download also needs the right to write files.
                 if name == "client" && source.contains("client.download(") {
