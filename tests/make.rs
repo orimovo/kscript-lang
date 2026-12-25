@@ -70,12 +70,16 @@ fn every_template_can_be_generated_and_checked() {
         );
         // These templates require explicit dependencies. Check their
         // runnable forms in tests/projects.rs with the installed catalogue.
-        if matches!(kind, "route" | "env" | "migration" | "schedule" | "window") {
+        if matches!(
+            kind,
+            "route" | "env" | "migration" | "schedule" | "seeder" | "window"
+        ) {
             let source = fs::read_to_string(project.0.join(file)).unwrap();
             assert!(source.contains(match kind {
                 "route" => r#"get(path: "/blog-post") => "Hello BlogPost""#,
                 "schedule" => r#"schedule.run(words, ["#,
                 "migration" => r#"export migration blogPost {"#,
+                "seeder" => r#"export seeder blogPost {"#,
                 "window" => r#"ui.window("BlogPost", 0, view"#,
                 _ => r#"name: "blog-post""#,
             }));
@@ -416,6 +420,13 @@ fn the_name_of_a_folder_is_one_word_of_the_next_command() {
         let readme = fs::read_to_string(work.0.join(name).join("README.md")).unwrap();
         assert!(!readme.lines().any(|line| line == "# own"));
     }
+}
+
+#[test]
+fn a_plain_seeder_says_which_library_it_needs() {
+    let work = Work::new();
+    let made = work.make(&["seeder", "books"], true);
+    assert_eq!(made["missing"], serde_json::json!(["kscript/database"]));
 }
 
 /// The generated files run in tests/desktop_make.py of kscript-libraries, with

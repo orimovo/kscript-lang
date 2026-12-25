@@ -168,6 +168,8 @@ const PLANNED: &[&str] = &[
     "--all",
     "--at",
     "--lock",
+    // Of `kscript db`, which a library reads.
+    "--seed",
     "--offline",
     "--release",
     "--compiler",
@@ -304,7 +306,7 @@ const SERVICES: &[&str] = &[
 
 /// Libraries the pinned catalogue does not hold yet. Their examples are
 /// checked from the first catalogue that does. Then take the name out.
-const NEXT: &[&str] = &["session"];
+const NEXT: &[&str] = &["clock", "session"];
 /// Versions that a `kscript next` example needs. It is checked from the first
 /// catalogue that holds them. Then change its tag and take the line out.
 const NEWER: &[(&str, &str)] = &[

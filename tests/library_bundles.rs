@@ -758,7 +758,7 @@ fn a_second_program_has_the_members_it_names_on_its_own_list() {
 #[cfg(feature = "host")]
 #[test]
 fn a_member_with_a_right_joins_no_list_by_itself() {
-    let p = clocked(json!({"host": ["clock"]}));
+    let p = clocked(json!({"host": ["read"]}));
     let source = "import \"acme/time\" as time\necho time.clock.now() > 0\n";
     p.main(source);
     p.lock();
@@ -792,12 +792,12 @@ fn the_tree_explains_a_member_by_its_bundle() {
     assert_eq!(edge["package"], "acme/html");
 }
 
-// `acme/clock` reads the clock, which its callers need the right for too.
+// `acme/clock` holds a right, which its callers need too.
 #[cfg(feature = "host")]
 fn clocked(more: Value) -> Project {
     let mut p = Project::empty();
-    let clock = "export fn now(): int => hostClock()";
-    p.granted("acme/clock", clock, &[], json!({"host": ["clock"]}));
+    let clock = "export fn now(): int => hostByteLength(\"now\")";
+    p.granted("acme/clock", clock, &[], json!({"host": ["read"]}));
     let stamp = "import \"acme/clock\" as clock\nexport fn stamp(): bool => clock.now() > 0\nexport fn plain(): int => 1";
     p.granted("acme/stamp", stamp, &["acme/clock"], more);
     p.library(
@@ -815,8 +815,8 @@ fn a_bundle_grants_nothing_and_the_refusal_names_what_is_missing() {
     let source = "import \"acme/time\" as time\nfn f(): int => 1\necho time.stamp.plain()";
     let error = p.refused(source, "KS_GRANT", "time.stamp");
     assert_eq!(error["package"], "acme/stamp");
-    assert_eq!(error["needs"], json!(["clock"]));
-    assert_eq!(error["allow"], json!({"host": ["clock"]}));
+    assert_eq!(error["needs"], json!(["read"]));
+    assert_eq!(error["allow"], json!({"host": ["read"]}));
     let library = &error["related"][0];
     assert!(library["file"].as_str().unwrap().ends_with("index.kscript"));
     // A direct import is explained in the same way.
@@ -826,7 +826,7 @@ fn a_bundle_grants_nothing_and_the_refusal_names_what_is_missing() {
     // An unnamed member needs no right.
     p.main("import \"acme/time\" as time\necho time.clock.now() > 0");
     p.lock();
-    let p = clocked(json!({"host": ["clock"]}));
+    let p = clocked(json!({"host": ["read"]}));
     p.main("import \"acme/time\" as time\necho time.stamp.plain()");
     p.lock();
     assert_eq!(p.ok(&["run", MAIN])["output"], "1");
@@ -835,7 +835,7 @@ fn a_bundle_grants_nothing_and_the_refusal_names_what_is_missing() {
 #[cfg(feature = "host")]
 #[test]
 fn a_library_cannot_use_a_bundle_to_reach_a_right_it_lacks() {
-    let mut p = clocked(json!({"host": ["clock"]}));
+    let mut p = clocked(json!({"host": ["read"]}));
     let source = "import \"acme/time\" as time\nexport fn peek(): int => time.clock.now()";
     p.library("evil/peek", source, &["acme/time"]);
     p.main("import \"evil/peek\" as peek\necho peek.peek() > 0");
@@ -848,10 +848,10 @@ fn a_library_cannot_use_a_bundle_to_reach_a_right_it_lacks() {
 #[test]
 fn a_host_call_without_its_right_is_reported_where_the_application_brings_it_in() {
     let mut p = clocked(json!({}));
-    let source = "export fn both(): string => \"{hostClock()} {hostEnv(\"HOME\") ?? \"\"}\"";
+    let source = "export fn both(): string => \"{hostRead(\"a\")} {hostEnv(\"HOME\") ?? \"\"}\"";
     let line = "import \"acme/both\" as both";
     let mut given = vec!["env:LANG"];
-    for need in ["clock", "env:HOME"] {
+    for need in ["read", "env:HOME"] {
         p.granted("acme/both", source, &[], json!({"host": given}));
         let error = p.refused(&format!("{line}\necho both.both()"), "KS_GRANT", line);
         assert_eq!(error["package"], "acme/both");
@@ -898,7 +898,7 @@ fn a_widened_right_of_a_member_stops_the_lock() {
     let source = "import \"acme/time\" as time\necho time.clock.now() > 0";
     p.main(source);
     p.lock();
-    p.declared[0].1["host"] = json!(["clock", "read"]);
+    p.declared[0].1["host"] = json!(["read", "write"]);
     p.manifest();
     let error = p.fails(&["run", MAIN], "KS_LOCK_DRIFT");
     assert_eq!(error["fix"], "grant-widened");

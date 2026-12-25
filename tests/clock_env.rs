@@ -1,6 +1,7 @@
 #![cfg(feature = "host")]
-//! `hostClock` and `hostEnv`: delegated in the manifest, granted at run time,
-//! and the value never reaches a tool's output or a built program.
+//! `hostEnv`: delegated in the manifest, granted at run time, and the value
+//! never reaches a tool's output or a built program. `hostClock` and
+//! `hostRandom` need no right in any package.
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf, process::Command, process::Output};
 
@@ -243,9 +244,6 @@ return hostEnv(name) }"#,
         r#"export fn token(): string? => hostEnv("APP_TOKEN")
 export fn now(): int => hostClock()"#,
     );
-    // A delegation without the clock cannot read it.
-    project.grant(json!(["env:APP_TOKEN"]));
-    assert_eq!(project.code(&["lock", "main.kscript"]), "KS_GRANT");
     for bad in ["env:*", "env:", "env:lower", "env"] {
         project.grant(json!(["clock", bad]));
         assert_eq!(
@@ -278,4 +276,207 @@ if token != null {
         project.code(&["run", "main.kscript", "--read-env", "APP_TOKEN"]),
         "KS_EMAIL"
     );
+}
+
+// The library of these tests: the time, and `count` random bytes as text.
+const FREE: &str = "export fn now(): int => hostClock()
+export fn bytes(count: int): string => hostRandom(count)";
+
+#[test]
+fn every_package_reads_the_clock_and_random_bytes_without_a_right() {
+    let project = Project::new("free", json!(["clock"]));
+    // No "host" entry at all, and an old one for the clock changes nothing.
+    let plain = r#"{"schemaVersion":1,"dependencies":{"acme/config":{"path":"config"}}}"#;
+    let old = json!({"schemaVersion":1,"dependencies":{
+        "acme/config":{"path":"config","host":["clock"]}}});
+    project.library(FREE);
+    project.write(
+        "main.kscript",
+        r#"import "acme/config" as config
+echo config.now()
+echo config.bytes(16)
+echo config.bytes(16)
+"#,
+    );
+    for manifest in [plain.to_owned(), old.to_string()] {
+        project.write("kscript.json", &manifest);
+        let _ = fs::remove_file(project.0.join("kscript.lock"));
+        project.ok(&["lock", "main.kscript"]);
+        let app = project
+            .0
+            .join(format!("app{}", std::env::consts::EXE_SUFFIX));
+        let app = app.to_str().unwrap();
+        let _ = fs::remove_file(app);
+        project.ok(&["build", "main.kscript", "--out", app]);
+        for vm in [true, false] {
+            let before = now();
+            let output = if vm {
+                project.ok(&["run", "main.kscript"])
+            } else {
+                project.command(app).output().unwrap()
+            };
+            assert!(output.status.success(), "{output:?}");
+            let output = lines(&output, vm);
+            assert!((before..=now()).contains(&output[0].parse().unwrap()));
+            for drawn in &output[1..3] {
+                assert_eq!(drawn.len(), 32);
+                assert!(drawn.bytes().all(|b| b"0123456789abcdef".contains(&b)));
+            }
+            assert_ne!(output[1], output[2]);
+        }
+    }
+    project.write("kscript.json", plain);
+    for (count, ok) in [(-1, false), (0, false), (65536, true), (65537, false)] {
+        project.write(
+            "main.kscript",
+            &format!("import \"acme/config\" as config\nlet drawn = config.bytes({count})\n"),
+        );
+        if ok {
+            project.ok(&["run", "main.kscript"]);
+        } else {
+            let code = project.code(&["run", "main.kscript"]);
+            assert_eq!(code, "KS_VALUE_LIMIT", "{count}");
+        }
+    }
+    // The files of the application have no primitive. They go through a package.
+    for call in ["hostClock()", "hostRandom(16)"] {
+        project.write("main.kscript", &format!("echo {call}"));
+        assert_eq!(
+            project.code(&["check", "main.kscript"]),
+            "KS_CALL",
+            "{call}"
+        );
+    }
+}
+
+#[test]
+fn random_bytes_cost_a_step_each() {
+    let project = Project::new("cost", json!(["clock"]));
+    project.library(FREE);
+    project.write(
+        "kscript.json",
+        r#"{"schemaVersion":1,"dependencies":{"acme/config":{"path":"config"}}}"#,
+    );
+    // 100 calls fit in the 50 million steps of a run, and 1,000 do not. One
+    // step for each call would let both of them pass.
+    for (calls, ok) in [(100, true), (1_000, false)] {
+        project.write(
+            "main.kscript",
+            &format!(
+                "import \"acme/config\" as config
+var left = {calls}
+while left > 0 {{
+  let drawn = config.bytes(65536)
+  left = left - 1
+}}
+"
+            ),
+        );
+        let _ = fs::remove_file(project.0.join("kscript.lock"));
+        project.ok(&["lock", "main.kscript"]);
+        let app = project
+            .0
+            .join(format!("app{}", std::env::consts::EXE_SUFFIX));
+        let app = app.to_str().unwrap();
+        let _ = fs::remove_file(app);
+        project.ok(&["build", "main.kscript", "--out", app]);
+        for vm in [true, false] {
+            let output = if vm {
+                project.cli(&["run", "main.kscript"]).output().unwrap()
+            } else {
+                project.command(app).output().unwrap()
+            };
+            if ok {
+                assert!(output.status.success(), "{output:?}");
+            } else {
+                assert_eq!(failure(&output), "KS_STEP_LIMIT");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_package_without_an_entry_gets_nothing_else() {
+    let project = Project::new("nothing", json!(["clock"]));
+    project.write(
+        "main.kscript",
+        "import \"acme/config\" as config\nlet x = config.f()\n",
+    );
+    let calls = [
+        r#"hostEnv("HOME")"#,
+        r#"hostRead("a")"#,
+        r#"hostWrite("a", "b")"#,
+        r#"hostDelete("a", false)"#,
+        r#"hostExchange("a", "b")"#,
+        r#"hostReceive("a")"#,
+        r#"hostProcess(["a"], "")"#,
+        r#"hostService(["a"])"#,
+        r#"hostAsk("a")"#,
+    ];
+    for call in calls {
+        project.library(&format!("export fn f(): any => {call}"));
+        // Nothing was given, or only the clock of an older manifest.
+        let plain = r#"{"schemaVersion":1,"dependencies":{"acme/config":{"path":"config"}}}"#;
+        project.write("kscript.json", plain);
+        assert_eq!(project.code(&["lock", "main.kscript"]), "KS_CALL", "{call}");
+        project.grant(json!(["clock"]));
+        assert_eq!(
+            project.code(&["lock", "main.kscript"]),
+            "KS_GRANT",
+            "{call}"
+        );
+    }
+}
+
+#[cfg(feature = "testing")]
+#[test]
+fn a_test_holds_the_clock_until_its_case_ends() {
+    let project = Project::new("held", json!(["clock"]));
+    let manifest = |name: &str| {
+        project.write(
+            "kscript.json",
+            &json!({"schemaVersion":1,"dependencies":{name:{"path":"config"}}}).to_string(),
+        );
+        project.write(
+            "config/kscript.json",
+            &json!({"schemaVersion":1,"name":name,"kind":"library","version":"1.0.0",
+                "exports":{".":"index.kscript"},"capabilities":[],"dependencies":{}})
+            .to_string(),
+        );
+        project.library(
+            "export fn now(): int => hostClock()
+export fn hold(at: int?) { hostSetClock(at) }",
+        );
+    };
+    manifest("kscript/clock");
+    project.write(
+        "held.test.kscript",
+        r#"import "kscript/clock" as clock
+fn testHeld() {
+    clock.hold(1000)
+    assert(clock.now() == 1000)
+    clock.hold(null)
+    assert(clock.now() > 1000)
+    clock.hold(2000)
+}
+fn testTheNextCaseHasTheRealTime() {
+    assert(clock.now() > 2000)
+}
+"#,
+    );
+    let output = project.ok(&["test", "held.test.kscript"]);
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["result"]["passed"], 2, "{report}");
+    project.write(
+        "main.kscript",
+        "import \"kscript/clock\" as clock\nclock.hold(1)\n",
+    );
+    assert_eq!(project.code(&["run", "main.kscript"]), "KS_TEST_ONLY");
+    // Only the clock library can hold it.
+    manifest("acme/config");
+    project.write(
+        "main.kscript",
+        "import \"acme/config\" as config\necho config.now()\n",
+    );
+    assert_eq!(project.code(&["check", "main.kscript"]), "KS_CALL");
 }

@@ -61,6 +61,8 @@ fn execute(graph: &[modules::Module], broken: &mut dyn FnMut(Value) -> Value) ->
     crate::slots::clear();
     #[cfg(feature = "host")]
     crate::settings::clear();
+    #[cfg(feature = "host")]
+    crate::system::real_clock();
     crate::checked::thrown();
     let mut output = Output::held();
     let result = code.program.run_to(
