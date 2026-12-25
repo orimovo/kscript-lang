@@ -443,7 +443,7 @@ The HTTP adapter sends strict headers, same-origin redirects and no cross-site c
 | Compiled into the program, and in the lock as `http.origin:…` and `http.origin.staging:…` | A change is reviewed as a new right |
 | `Host` is compared with it byte by byte and never copied into an answer. `X-Forwarded-Host` is not read | A visitor chooses both |
 | A dependency manifest with `http` or `environments` is `KS_MANIFEST` | A package must not choose whose cookies count |
-| `http://localhost`, `127.0.0.1` and `[::1]` count only in a run from source, in the environment `dev` or `local`, from a loopback peer without a proxy header. The compiler writes `false` into every other program | Cookies on `http` have no `Secure` |
+| `http://localhost`, `127.0.0.1` and `[::1]` count only in a run from source, in the environment `dev` or `local`, from a loopback peer without a proxy header. A tunnel that adds none is not noticed. The compiler writes `false` into every other program | Cookies on `http` have no `Secure` |
 | It needs `kscript/http` 0.3.0-rc.8. An older adapter with this key is `KS_MANIFEST` | It would ignore the key |
 
 Tests: `tests/http_policy.rs`, `modules::site`, and `tests/signed_in.py` of kscript-libraries.

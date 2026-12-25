@@ -126,6 +126,7 @@ routes {
 | GET or HEAD to the address, not from another site | The handler runs |
 | Any other method, with `Origin` of the site and the proof of a page in the field `csrf` or the header `X-CSRF-Token` | The handler runs |
 | Without that proof, with two different ones, to another host, or with a bearer token beside it | 401. The handler does not run |
+| ⚠️ A link on another site, such as webmail, also for a signed-in person | 401. Such a page takes the request and asks [`auth.fromLink`](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-auth/README.md#a-link-from-webmail) first |
 
 ### Sign in on your own computer
 
@@ -151,7 +152,7 @@ MAIL  ada@example.com  Sign in to localhost
 
 - The program runs from its source. A built program never accepts `http`, whatever a setting says.
 - The environment is `local` or `dev`.
-- The browser is on this computer. ⚠️ A container, a forwarded port or a proxy that says so in a header counts as another computer.
+- The browser is on this computer. A container, or a proxy that says so in a header, counts as another one. ⚠️ A tunnel without such a header, such as `ssh -R` or the port forwarding of an editor, counts as this one: whoever reaches it can use your local accounts.
 
 Without an address and without localhost, `kscript serve` says at the start that sign-in needs one, and every sign-in page fails.
 
@@ -267,7 +268,7 @@ Sign-out uses `oidc.logout(request, origin, csrf)` with the token from `oidc.vie
 
 ## Passkeys
 
-A person can sign up and sign in with a fingerprint, a face or a PIN on their own device. It can be the only way in, or an extra one beside a password.
+A person can sign up and sign in with a fingerprint, a face or a PIN on their own device. It can be the only way in, or an extra one beside a password. An account always has an address, also without a password.
 
 | Step | Where |
 | --- | --- |
@@ -276,7 +277,7 @@ A person can sign up and sign in with a fingerprint, a face or a PIN on their ow
 | 3. Serve the script | A copy of `client/passkey.js` of `kscript/auth`. It works under `script-src 'self'` |
 | 4. Write the forms | [Options, helpers and a page to copy](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-auth/README.md#passkeys), or start from the [example](https://github.com/orimovo/kscript-libraries/tree/main/examples/passkeys) |
 
-⚠️ No mailed link opens an account that has only passkeys. A person who lost the device gets a link that waits for 24 hours, and the address gets a second link to stop it.
+⚠️ No mailed link opens an account that has only passkeys. A person who lost the device gets a link that waits for 24 hours, and the address gets a second link to stop it. The lost passkey works until the person removes it from the list.
 
 ## Protect routes and records
 
