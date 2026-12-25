@@ -74,7 +74,7 @@ def project(catalog, folder):
         dependencies["kscript/" + name] = {
             "path": package, **({"listen": True} if name in LISTEN else {}),
             **({"service": True} if name in SERVICE else {})}
-    manifest = {"schemaVersion": 1, "main": "main.kscript", "dependencies": dependencies}
+    manifest = {"schemaVersion": 1, "main": "main.kscript", "http": {"origin": ORIGIN}, "dependencies": dependencies}
     (folder / "kscript.json").write_text(json.dumps(manifest), encoding="utf-8")
     public = folder / "public"
     public.mkdir()
@@ -873,10 +873,25 @@ def a_change_needs_this_site_and_its_proof(site, _):
     cookie = submit(site, "/login", guest, dict(ACCOUNT, csrf=proof)).all("set-cookie")[0].split(";")[0]
     proof = signed(site, cookie)[1]
     good = dict(csrf=proof)
+    # An address of this computer is not this site, unless a person develops there.
+    nearby = [dict(Host=name, Origin="http://" + name) for name in ("localhost", "127.0.0.1")]
     for headers in [dict(Origin="https://evil.test"), dict(Origin="null"), dict(Origin=None), dict(Origin="http://" + HOST),
                     dict(Origin=ORIGIN + ".evil.test"), {"Sec-Fetch-Site": "cross-site"}, {"Sec-Fetch-Site": "same-site"},
-                    dict(Host="evil.test"), dict(Authorization="Bearer " + "0" * 64)]:
+                    dict(Host="evil.test"), dict(Authorization="Bearer " + "0" * 64), *nearby]:
         assert submit(site, "/change", cookie, good, **headers).status == 403, headers
+    # Such a program does not even take the IPv6 one as a Host.
+    assert submit(site, "/change", cookie, good, Host="[::1]", Origin="http://[::1]").status == 400
+    # Reading a session and signing in ask the same of the address.
+    for headers in [dict(Host="evil.test"), dict(Origin="https://evil.test"), {"Sec-Fetch-Site": "cross-site"},
+                    {"Sec-Fetch-Site": "same-site"}, *nearby]:
+        reply = site.get("/session", Cookie=cookie, **headers)
+        assert reply.status == 403 and not reply.all("set-cookie"), ("/session", headers)
+    _, entry, guest = signed(site)
+    for headers in [dict(Origin="https://evil.test"), dict(Origin="null"), dict(Origin=None), dict(Host="evil.test"),
+                    {"Sec-Fetch-Site": "cross-site"}, *nearby]:
+        reply = submit(site, "/login", guest, dict(ACCOUNT, csrf=entry), **headers)
+        assert reply.status == 403 and not reply.all("set-cookie"), ("/login", headers)
+    assert submit(site, "/login", guest, dict(ACCOUNT, csrf=entry)).status == 200
     for fields in [{}, dict(csrf=""), dict(csrf="0" * 64), dict(csrf=signed(site)[1])]:
         assert submit(site, "/change", cookie, fields).status == 403, fields
     assert submit(site, "/change", None, good).status == 403
