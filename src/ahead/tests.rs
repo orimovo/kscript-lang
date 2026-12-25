@@ -327,7 +327,10 @@ fn a_helper_is_lent_reads_and_nothing_else() {
                 "hostServiceSave",
                 vec![list("http.download"), text("b.txt"), Val::Duration(1000)],
             ),
-            ("hostProcess", vec![list("a"), Val::Duration(1000)]),
+            (
+                "hostProcess",
+                vec![list("a"), Val::Duration(1000), Val::Null],
+            ),
             ("hostEnv", vec![text("HOME")]),
             ("hostSend", vec![text("a"), text("")]),
             ("hostReceive", vec![text("a")]),
