@@ -71,7 +71,7 @@ Store `user.subject` as the owner of records. Compare it on every read and write
 
 ## Browser sign-in
 
-Unreleased: this part needs `kscript/auth` 0.1.0-rc.13 and `kscript/http` 0.3.0-rc.8.
+Unreleased: this part needs `kscript/auth` 0.1.0-rc.15 and `kscript/http` 0.3.0-rc.8.
 
 Browsers use a cookie and a CSRF token. Name the public address in the root `kscript.json` and run `kscript lock`. It decides whose cookies count, so it is never taken from a request.
 
