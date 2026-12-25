@@ -2403,6 +2403,17 @@ pub(crate) fn push(mut stream: &TcpStream, bytes: &[u8]) -> Checked<usize> {
     push_with(bytes, &mut |part| stream.write(part))
 }
 
+/// A client closed the connection before it had the whole answer.
+const LEFT: &str = "LEFT";
+
+fn left(error: &io::Error) -> bool {
+    use io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset, NotConnected};
+    matches!(
+        error.kind(),
+        BrokenPipe | ConnectionAborted | ConnectionReset | NotConnected
+    )
+}
+
 fn push_with(bytes: &[u8], write: &mut dyn FnMut(&[u8]) -> io::Result<usize>) -> Checked<usize> {
     let mut sent = 0;
     while sent < bytes.len() {
@@ -2411,6 +2422,7 @@ fn push_with(bytes: &[u8], write: &mut dyn FnMut(&[u8]) -> io::Result<usize>) ->
             Ok(n) => sent += n,
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) if left(&e) => return Err(LEFT),
             Err(_) => return Err("KS_IO"),
         }
     }
@@ -2443,6 +2455,20 @@ impl Host {
     /// sends what the client takes at once: the host does the rest, so a client
     /// that reads slowly holds nobody up.
     fn deliver(
+        &mut self,
+        connection: Connection,
+        parts: [&[u8]; 2],
+        rest: Option<crate::files::Rest>,
+        deadline: Instant,
+    ) -> Checked<()> {
+        match self.reply(connection, parts, rest, deadline) {
+            // A visitor who left is no failed request.
+            Err(LEFT) => Ok(()),
+            other => other,
+        }
+    }
+
+    fn reply(
         &mut self,
         connection: Connection,
         parts: [&[u8]; 2],
@@ -3235,7 +3261,7 @@ pub(crate) fn end(stream: &TcpStream) -> Checked<()> {
 fn hang_up(mut stream: &TcpStream) -> Checked<()> {
     stream
         .shutdown(std::net::Shutdown::Write)
-        .map_err(|_| "KS_IO")?;
+        .map_err(|e| if left(&e) { LEFT } else { "KS_IO" })?;
     // Hardly any client has sent more, so only those who did cost a large buffer.
     if !matches!(stream.read(&mut [0; 64]), Ok(1..)) {
         return Ok(());
