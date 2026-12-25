@@ -193,6 +193,7 @@ struct Host {
     exec: crate::process::Programs,
     provider: Option<PathBuf>,
     service: crate::service::Service,
+    own: crate::own::Own,
     read: Option<PathBuf>,
     write: Option<PathBuf>,
     // What is there may change. `write` is then the same folder.
@@ -248,6 +249,8 @@ struct Host {
     deadline: Option<Instant>,
     // Operator budget for a whole run. Unlike `deadline` it never marks a request.
     until: Option<Instant>,
+    /// What `--deadline` said, for each job of a worker.
+    budget: Option<Duration>,
     steps: Option<usize>,
 }
 
@@ -343,6 +346,13 @@ pub fn check_deadline() -> Checked<()> {
         return Err(STOPPED);
     }
     Ok(())
+}
+
+/// Gives the next job of a worker the whole time of `--deadline`.
+pub fn renew() {
+    HOST.with_borrow_mut(|host| {
+        host.until = host.budget.map(|budget| Instant::now() + budget);
+    });
 }
 
 /// A person started this command and can stop it, so one call may take as long
@@ -762,7 +772,8 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
         match flag.as_str() {
             "--deadline" if host.until.is_none() => {
                 let seconds = budget(value, MAX_RUN_SECONDS)?;
-                host.until = Some(Instant::now() + Duration::from_secs(seconds));
+                host.budget = Some(Duration::from_secs(seconds));
+                host.until = host.budget.map(|budget| Instant::now() + budget);
             }
             "--steps" if host.steps.is_none() => {
                 let steps = budget(value, MAX_RUN_STEPS)?;
@@ -796,6 +807,7 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
             "--connect" if host.connect.is_none() => {
                 host.connect = Some(crate::connect::grant(value)?)
             }
+            "--service" if host.own.grant(value)? => {}
             "--service" if host.provider.is_none() => {
                 host.provider = Some(crate::process::grant(value)?)
             }
@@ -849,7 +861,7 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
         // Replacing a granted program would grant every other one.
         let programs = host.exec.iter().map(|(_, path)| path);
         let mut programs = programs.chain(&host.provider);
-        if programs.any(|program| program.starts_with(edit)) {
+        if programs.any(|program| program.starts_with(edit)) || host.own.within(edit) {
             return Err(DENIED.into());
         }
     }
@@ -1061,6 +1073,29 @@ fn with_peer(seen: Option<crate::proxy::Seen>, into: Val) -> Val {
     Val::Map(map)
 }
 
+/// A window is for the one person at this computer: no service has one. A wait
+/// without an end would hold its worker, and a guarded call gives it new steps.
+pub(crate) fn alone() -> Checked<()> {
+    let served = |host: &Host| {
+        host.serve || host.workers.is_some() || host.listen.is_some() || host.deadline.is_some()
+    };
+    match crate::ahead::helping() || HOST.with_borrow(served) {
+        true => Err(DENIED),
+        false => Ok(()),
+    }
+}
+
+fn own(program: &str, fields: &Val, wait: bool) -> Checked<Val> {
+    alone()?;
+    let reply = HOST.with_borrow_mut(|host| host.own.call(program, fields, wait, host.until));
+    // The end of the run cuts a wait short.
+    reply.map_err(|code| check_run().err().unwrap_or(code))
+}
+
+pub(crate) fn own_gone() -> bool {
+    HOST.with_borrow_mut(|host| host.own.gone())
+}
+
 pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     let count = match name {
         "hostSettingReady" => 0,
@@ -1082,6 +1117,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostReadLines" => 4,
         "hostClock" | "hostTerminal" | "hostInRequest" | "hostCookies" => 0,
         "hostPeer" => 1,
+        "hostOwn" | "hostOwnWait" if crate::own::HERE => 2,
         #[cfg(feature = "testing")]
         crate::test_app::CALL => 1,
         _ => return Err(DENIED.into()),
@@ -1097,6 +1133,15 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     // Nothing hidden leaves the program: reveal it where it is sent.
     if args.as_slice().iter().any(Val::holds_hidden) {
         return Err("KS_HIDDEN".into());
+    }
+    if crate::own::HERE {
+        if let ("hostOwn" | "hostOwnWait", [Val::Str(program), fields]) = (name, args.as_slice()) {
+            return own(program, fields, name == "hostOwnWait").map_err(str::to_owned);
+        }
+        // Closing the window ends work that goes on after it.
+        if own_gone() {
+            return Err("KS_SERVICE".into());
+        }
     }
     if let ("hostAsk" | "hostAskHidden", [Val::Str(question)]) = (name, args.as_slice()) {
         return ask(question, name == "hostAskHidden").map_err(str::to_owned);

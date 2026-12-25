@@ -1028,6 +1028,19 @@ impl<'a> Lexer<'a> {
             tag: false,
         }
     }
+    /// The same place in a text that begins with this one.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    fn on<'b>(&self, source: &'b str) -> Lexer<'b> {
+        Lexer {
+            source,
+            pos: self.pos,
+            view: self.view,
+            parens: self.parens,
+            slash: self.slash,
+            chain: self.chain,
+            tag: self.tag,
+        }
+    }
     fn rest(&self) -> &'a str {
         &self.source[self.pos..]
     }
@@ -5666,6 +5679,77 @@ pub(crate) fn parse_source(source: &str, allow_assert: bool) -> Result<Vec<Stmt>
     let mut parser = Parser::new(source, 0, 0)?;
     parser.allow_assert = allow_assert;
     parser.statements(true)
+}
+
+/// The statements from the byte `from` on, as if they stood after `earlier`.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn typed(source: &str, from: usize, earlier: &[Stmt]) -> Result<Vec<Stmt>> {
+    let mut parser = Parser::new(source, from, 0)?;
+    parser.allow_assert = false;
+    let new = parser.statements(true)?;
+    let mut all = earlier.to_vec();
+    all.extend(new);
+    derive::finish(&mut all);
+    Ok(all.split_off(earlier.len()))
+}
+
+/// Reads what is typed line by line, each token once, and says whether it goes
+/// on: a bracket, a text block or a comment is still open, or it ends with an
+/// operator.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) struct Typing {
+    /// Behind the last token, without the text.
+    lexer: Lexer<'static>,
+    depth: usize,
+    operator: bool,
+}
+
+#[cfg(all(feature = "host", feature = "ide"))]
+impl Default for Typing {
+    fn default() -> Self {
+        Self {
+            lexer: Lexer::new("", 0),
+            depth: 0,
+            operator: false,
+        }
+    }
+}
+
+#[cfg(all(feature = "host", feature = "ide"))]
+impl Typing {
+    /// `source` is what the last call had, with more lines after it.
+    pub(crate) fn goes_on(&mut self, source: &str) -> bool {
+        const OPERATORS: [&str; 30] = [
+            "=", "+", "-", "*", "/", "%", "**", "==", "!=", "===", "!==", "<=", ">=", "&&", "||",
+            "and", "or", "??", "=>", "->", ",", ".", "+=", "-=", "*=", "/=", "%=", ":", "|", "?.",
+        ];
+        // These need what follows them, so no line can end with one.
+        const OPEN: [&str; 5] = [
+            "Missing */",
+            "Unterminated text block",
+            "Expected newline after opening fence",
+            "Expected } to close this view, or a { in it is still open",
+            "A tag is not closed",
+        ];
+        loop {
+            let mut lexer = self.lexer.on(source);
+            let token = match lexer.next(0) {
+                Err(e) => return OPEN.iter().any(|message| e["message"] == *message),
+                Ok(token) if token.text.is_empty() => return self.depth > 0 || self.operator,
+                Ok(token) => token,
+            };
+            if !token.comment() {
+                match token.text {
+                    "(" | "[" | "{" => self.depth += 1,
+                    ")" | "]" | "}" if self.depth == 0 => return false,
+                    ")" | "]" | "}" => self.depth -= 1,
+                    _ => {}
+                }
+                self.operator = OPERATORS.contains(&token.text);
+            }
+            self.lexer = lexer.on("");
+        }
+    }
 }
 
 /// Every syntax mistake of a file that has one, in the order they were met.

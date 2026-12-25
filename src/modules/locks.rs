@@ -470,6 +470,7 @@ fn rights(files: &Files) -> Value {
             ("listenDelegated", "listen"),
             ("writeDelegated", "write"),
             ("editDelegated", "edit"),
+            ("handlersDelegated", "handlers"),
         ] {
             if m[key] == true {
                 held[label] = json!(true);
@@ -534,9 +535,9 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
     };
     if !lock_exists(&path)? {
         #[cfg(feature = "host")]
-        let rights = modules
-            .iter()
-            .any(|m| m.grants.any() || m.listen_access || m.write_access || m.edit_access);
+        let rights = modules.iter().any(|m| {
+            m.grants.any() || m.listen_access || m.may_write() || m.may_edit() || m.handlers
+        });
         #[cfg(not(feature = "host"))]
         let rights = false;
         if demand == Demand::Always || demand == Demand::Rights && rights {
@@ -648,6 +649,11 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
             e["grant"] = json!(wider);
             return Err(e);
         }
+    }
+    // It is no program of the project, so it has no list and writes none.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    if modules[0].path.ends_with(super::shell::FILE) {
+        return Ok(data);
     }
     // Less authority waits for the main program or its own command. A test
     // file never gets a list of its own.
@@ -1064,6 +1070,7 @@ pub fn why(modules: &[Module], package: &str) -> Result<Value> {
         "listenDelegated",
         "writeDelegated",
         "editDelegated",
+        "handlersDelegated",
     ] {
         if manifest[key] == true {
             detail[key] = json!(true);

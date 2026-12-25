@@ -1,3 +1,8 @@
-export enum {{Name}}Action { increment, reset }
+import "kscript/desktop" as ui
 
-export fn update(count: int, action: {{Name}}Action): int => action == {{Name}}Action.reset ? 0 : count + 1
+fn view(count: int): ui.Element => ui.column([
+    ui.text("{count}", size: 32, align: "center"),
+    ui.button("Add one", fn() => count + 1, primary),
+])
+
+ui.window("{{Name}}", 0, view, width: 320, height: 160)

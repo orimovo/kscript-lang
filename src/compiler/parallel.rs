@@ -122,7 +122,7 @@ impl Compiler<'_, '_> {
 
 impl Context<'_> {
     // A record type for the result, so each field keeps its own kind.
-    fn record(&mut self, fields: BTreeMap<String, String>) -> usize {
+    pub(super) fn record(&mut self, fields: BTreeMap<String, String>) -> usize {
         if let Some(&id) = self.record_ids.get(&fields) {
             return id;
         }

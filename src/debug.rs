@@ -320,7 +320,7 @@ pub(crate) fn rights(flags: &[String]) -> Result<(), String> {
 }
 
 /// The flag that allows a host operation, with a value to start from.
-fn right(operation: &str) -> Option<[&'static str; 2]> {
+pub(crate) fn right(operation: &str) -> Option<[&'static str; 2]> {
     Some(match operation {
         "hostRead" | "hostReadBytes" | "hostReadLines" | "hostStat" | "hostList" => {
             ["--read", "data"]
@@ -329,7 +329,9 @@ fn right(operation: &str) -> Option<[&'static str; 2]> {
         "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => ["--edit", "data"],
         "hostEnv" => ["--read-env", "NAME"],
         "hostExchange" | "hostRedisRead" => ["--connect", "127.0.0.1:5432"],
-        "hostService" | "hostServiceRead" => ["--service", "/path/to/program"],
+        "hostService" | "hostServiceRead" | "hostServiceBytes" | "hostServiceSave"
+        | "hostServiceReplace" => ["--service", "/path/to/program"],
+        "hostOwn" | "hostOwnWait" => ["--service", "desktop=/path/to/program"],
         "hostProcess" => ["--exec", "/path/to/program"],
         "hostReceive" | "hostReceiveBytes" | "hostSend" | "hostSocket" => {
             ["--listen", "127.0.0.1:8000"]

@@ -5,6 +5,7 @@ use crate::{
     values::{MAX_BYTES, Val},
 };
 use std::{
+    ffi::OsString,
     io::{Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -97,6 +98,8 @@ impl Drop for Permit {
 }
 struct Channel {
     child: Option<Child>,
+    /// The thread that reads. It ends with the program at the other end.
+    reader: thread::JoinHandle<()>,
     permit: Arc<Permit>,
     requests: mpsc::Sender<Vec<u8>>,
     responses: mpsc::Receiver<Vec<u8>>,
@@ -122,6 +125,22 @@ impl Drop for Channel {
     }
 }
 
+/// Set by `kscript worker`: Ctrl-C lets a running job finish, and the terminal
+/// sends it to every program of the group, so the provider gets its own.
+#[cfg(feature = "ide")]
+pub(crate) static APART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(feature = "ide")]
+fn apart(command: &mut Command) {
+    if !APART.load(Ordering::Relaxed) {
+        return;
+    }
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(command, 0);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(command, 0x200);
+}
+
 fn receive(output: &mut impl Read) -> Option<Vec<u8>> {
     let mut header = [0; 4];
     output.read_exact(&mut header).ok()?;
@@ -135,24 +154,60 @@ fn receive(output: &mut impl Read) -> Option<Vec<u8>> {
 }
 
 impl Channel {
-    fn start(path: &Path, helper: Option<usize>) -> Checked<Self> {
+    fn start(
+        path: &Path,
+        helper: Option<usize>,
+        environment: Vec<(OsString, OsString)>,
+    ) -> Checked<Self> {
         let permit = Arc::new(Permit::take(helper)?);
         let mut command = Command::new(path);
         command
             .current_dir(path.parent().ok_or(IO)?)
             .env_clear()
+            .envs(environment)
             .envs([crate::system::FRAMES])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        #[cfg(feature = "ide")]
+        apart(&mut command);
         let mut child = crate::process::start(&mut command).map_err(|_| IO)?;
-        let mut input = child.stdin.take().unwrap();
-        let mut output = child.stdout.take().unwrap();
+        let input = child.stdin.take().unwrap();
+        let output = child.stdout.take().unwrap();
+        Self::over(input, output, Some(child), permit)
+    }
+
+    /// Without a child the other end is the program that started this one.
+    fn over(
+        mut input: impl Write + Send + 'static,
+        mut output: impl Read + Send + 'static,
+        child: Option<Child>,
+        permit: Arc<Permit>,
+    ) -> Checked<Self> {
         let (requests, rx) = mpsc::channel::<Vec<u8>>();
         let (sent, expected) = mpsc::channel();
         let (tx, responses) = mpsc::channel();
+        let held = Arc::clone(&permit);
+        // One reply is read for each frame sent, never one more. Nobody can ask
+        // the system whether a parent still runs, so there it reads on: the end
+        // of the stream tells.
+        let on = cfg!(feature = "own") && child.is_none();
+        let reader = thread::Builder::new()
+            .spawn(move || {
+                let _permit = held;
+                while on || expected.recv().is_ok() {
+                    let Some(response) = receive(&mut output) else {
+                        break;
+                    };
+                    if on && expected.recv().is_err() || tx.send(response).is_err() {
+                        break;
+                    }
+                }
+            })
+            .map_err(|_| IO)?;
         let channel = Self {
-            child: Some(child),
+            child,
+            reader,
             permit: Arc::clone(&permit),
             requests,
             responses,
@@ -163,10 +218,9 @@ impl Channel {
         // At most one outstanding request, and a cancel behind it. A child
         // that never drains its stdin or stalls midway through a reply cannot
         // block the caller.
-        let held = Arc::clone(&permit);
         thread::Builder::new()
             .spawn(move || {
-                let _permit = held;
+                let _permit = permit;
                 for request in rx {
                     if input
                         .write_all(&request)
@@ -179,26 +233,14 @@ impl Channel {
                 }
             })
             .map_err(|_| IO)?;
-        // One reply is read for each frame sent, never one more.
-        thread::Builder::new()
-            .spawn(move || {
-                let _permit = permit;
-                for () in expected {
-                    let Some(response) = receive(&mut output) else {
-                        break;
-                    };
-                    if tx.send(response).is_err() {
-                        break;
-                    }
-                }
-            })
-            .map_err(|_| IO)?;
         Ok(channel)
     }
 
     fn ended(&mut self) -> bool {
-        let state = self.child.as_mut().map(Child::try_wait);
-        !matches!(state, Some(Ok(None)))
+        match &mut self.child {
+            Some(child) => !matches!(child.try_wait(), Ok(None)),
+            None => self.reader.is_finished(),
+        }
     }
 
     // The writing thread frees it.
@@ -461,6 +503,10 @@ fn encode(args: &Val, beside: usize) -> Checked<(&[Val], Vec<u8>)> {
     let Val::List(fields) = args else {
         return Err("KS_TYPE");
     };
+    Ok((fields, texts(fields, beside)?))
+}
+
+fn texts(fields: &[Val], beside: usize) -> Checked<Vec<u8>> {
     if fields.is_empty() || fields.len() + beside > MAX_FIELDS {
         return Err(LIMIT);
     }
@@ -474,7 +520,7 @@ fn encode(args: &Val, beside: usize) -> Checked<(&[Val], Vec<u8>)> {
         }
         put(&mut encoded, s);
     }
-    Ok((fields, encoded))
+    Ok(encoded)
 }
 
 fn lacking() -> Reply {
@@ -527,7 +573,7 @@ impl Service {
             self.channel = None;
         }
         if self.channel.is_none() {
-            self.channel = Channel::start(path, Some(*workers)).ok();
+            self.channel = Channel::start(path, Some(*workers), vec![]).ok();
         }
         let answers = self
             .channel
@@ -617,6 +663,47 @@ impl Service {
         })
     }
 
+    /// A call of a library's own program: see `own.rs`. Without a path that is
+    /// the one that started this program. The last field can hold
+    /// bytes. What is too large is not sent, and the program goes on.
+    #[allow(dead_code)]
+    pub fn own(
+        &mut self,
+        path: Option<&Path>,
+        environment: fn() -> Vec<(OsString, OsString)>,
+        args: &Val,
+        deadline: Instant,
+    ) -> Checked<Reply> {
+        let Val::List(fields) = args else {
+            return Err("KS_TYPE");
+        };
+        let (fields, data) = match &fields[..] {
+            [fields @ .., Val::Bytes(data)] => (fields, Some(&data[..])),
+            fields => (fields, None),
+        };
+        let request = frame(&[], &texts(fields, 1)?, data)?;
+        if self.channel.is_none() {
+            self.channel = Some(match path {
+                Some(path) => Channel::start(path, None, environment())?,
+                #[cfg(feature = "own")]
+                None => {
+                    let permit = Arc::new(Permit::take(None)?);
+                    Channel::over(std::io::stdout(), std::io::stdin(), None, permit)?
+                }
+                #[cfg(not(feature = "own"))]
+                None => return Err(IO),
+            });
+        }
+        let answer = self.channel.as_ref().unwrap().exchange(request, deadline);
+        answer.inspect_err(|_| self.channel = None)
+    }
+
+    /// Whether the program it led to is not running any more.
+    #[allow(dead_code)]
+    pub fn ended(&mut self) -> bool {
+        self.channel.as_mut().is_none_or(Channel::ended)
+    }
+
     /// Runs one exchange, and ends a provider that is no longer in step.
     fn with<T>(
         &mut self,
@@ -629,7 +716,7 @@ impl Service {
         }
         if self.channel.is_none() {
             let helper = self.helper.as_ref().map(|(workers, _)| *workers);
-            self.channel = Some(Channel::start(path, helper)?);
+            self.channel = Some(Channel::start(path, helper, vec![])?);
         }
         let channel = self.channel.as_mut().unwrap();
         run(channel).map_err(|(code, keep)| {

@@ -141,7 +141,7 @@ flowchart LR
 
 The optional [host](../src/system.rs) supplies text file and explicitly granted stream operations. A project cannot acquire them by renaming a library or editing a wrapper. Calls into pinned adapters are restricted to the application's own files, with the explicit service delegation described below for libraries. The [denial tests](../tests/io.rs) include transitive calls. Ordinary libraries remain free to manipulate data supplied by the caller. The lock protects dependency integrity. It grants no rights.
 
-[Deferred block methods](language.md#library-defined-contracts) are checked at declaration and invocation. The compiler checks every implementation of a signature against each library that can invoke it, including calls through application helpers. This conservative check can reject an unprivileged library even when a particular request would never reach the privileged method. Keep request policies pure and pass the data they need. The [authority regression](../tests/typed_blocks.rs) checks denial before execution. Method identities are private to one execution. A map with the same fields cannot supply a missing required method.
+[Deferred block methods](language.md#library-defined-contracts) are checked at declaration and invocation. The compiler checks every implementation of a signature against each library that can invoke it, including calls through application helpers, callbacks, add-ons and contracts. It looks only at library code that this program can reach, so a program that sends a job needs no right for its handler. What it cannot follow counts as reached, so it can still reject an unprivileged library even when a particular request would never reach the privileged method. The [handler tests](../tests/app_file_grants.rs) try each way. Keep request policies pure and pass the data they need. The [authority regression](../tests/typed_blocks.rs) checks denial before execution. Method identities are private to one execution. A map with the same fields cannot supply a missing required method.
 
 `--public DIR` publishes every file below a directory through `http.serveFile` in `kscript/http`. Only that reviewed adapter can call `hostFileInfo` and `hostSendFile`, so no package or application code can use the folder to read files. Application files and a dependency given `listen` can call `serveFile`, which only answers the current request. With kscript/routes a `GET` for which no route exists gets the file with that name, but only in a program that sends no file itself. Where any module other than kscript/routes and kscript/http names `routes.files`, the type `routes.Files` or `http.serveFile`, used or not, the compiler leaves automatic serving off for the whole program. A file that is also below `--read` is never served automatically, because the program can answer with it after a check of its own. A handler or an `after:` that writes the `asset` of a `web.Response` itself fails with 500 while automatic serving is on. So a guarded file has no second address. Tests: `tests/static_files.py` of kscript-libraries and [`tests/app_bootstrap.rs`](../tests/app_bootstrap.rs). A name is up to 200 bytes in 8 parts, exactly as the folder lists it, so another spelling is no file on any system. No part starts with a dot, and `\`, `:` and control characters are refused, also as a percent escape. Links are refused, and hard links on Unix only. `--public` may not overlap `--write`. Up to 16 MiB a file streams under the hash used for its `ETag`. A larger one has its size and time instead, and no hash. All carry `nosniff` and `default-src 'none'`. A transfer gets 5 s without progress and, overall, 5 s plus one second per 128 KiB, at most 30 s. The host sends it, so a slow reader holds no worker. A file rewritten in place during a send is cut short; replace files by renaming.
 
@@ -319,6 +319,8 @@ A [bundle](packages.md#decision-one-import-for-several-libraries) offers other l
 | A member that hides a name of the file | The alias is reserved, and a bare member name is never a value |
 | A member that takes the place of `bootstrap { }`, so that route files and their guards drop out | No member can have that name: `KS_REEXPORT` |
 | A changed member or bundle file | `KS_LOCK_DRIFT`. A pinned package is checked before it is read |
+| `lib add` or `lib update` that brings a package with rights | Neither gives one. They list what each package asks for. Only a right typed after `--allow` is written, and only for a package that asks for it |
+| An update that replaces your own changes, or another package with the same name | Only a folder whose files match its pin is replaced. The versions come from the signed catalogue of the installed release |
 | A right left behind | `lib remove` takes the declaration and its grants away together and prints them, also when the package itself is broken |
 | Many or circular bundles | The usual limits: depth 32, 256 modules, `KS_IMPORT_CYCLE` |
 
@@ -963,7 +965,7 @@ On the first run of a newly built program, Windows can take longer than usual to
 
 ## Optional service processes
 
-The host feature adds `--service ABSOLUTE_FILE` for a trusted, separately installed provider. Ordinary KScript packages cannot invoke the primitive. The compiler checks the reviewed `kscript/service` adapter. In the root application manifest, mark each trusted wrapper and each intermediate library that needs to call it with `"service": true` on its dependency record. Check the full graph and lock it before running. The application's own files are trusted. Neither installation nor a manifest alone starts a process.
+The host feature adds `--service ABSOLUTE_FILE` for a trusted, separately installed provider. Ordinary KScript packages cannot invoke the primitive. The compiler checks the reviewed `kscript/service` adapter. In the root application manifest, mark each trusted wrapper and each intermediate library that needs to call it with `"service": true` on its dependency record. Check the full graph and lock it before running. The application's own files are trusted. Neither installation nor a manifest alone starts a process, with one exception: the [window program](#a-librarys-own-program) of `kscript/desktop`.
 
 ```mermaid
 flowchart LR
@@ -982,6 +984,72 @@ A service grant covers **every enabled operation** in the provider. Enable only 
 A protocol failure or timeout discards the channel without replaying a request. A write may already have committed. Check its outcome before retrying. Use a supervisor or container to bound OS resources and to clean up descendants. Service permissions are independent of file, network and process grants. The provider has its own policy for external resources.
 
 **Shared state.** A connection has a fresh VM, so a cache, a lock or a rate limit needs state outside it. The `kscript/shared` package in kscript-libraries keeps it in the provider's `shared` store, under the same `--service` and `"service": true` grants. It adds no runtime primitive. The provider owns the clock. Lock leases expire, because a fatal limit skips `finally`, and a write fenced by a lease is refused once another holder could have it. Waits and database timeouts stay inside the request deadline. Full lock and limit tables refuse new keys. Keys and lease tokens are stored as digests, values as plain text. Every service-enabled library shares the key space. The [provider documentation](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md) owns the limits.
+
+### A library's own program
+
+`kscript/desktop` shows its windows with a program of its own. It runs beside `--service`, so a window and a database work in one application.
+
+| Rule | How it is kept |
+| --- | --- |
+| Only `kscript/desktop` starts it, and only this program | The compiler has the list of packages and writes the program's name. `hostOwn` anywhere else is refused |
+| It has to be the package that the application names | A copy that a library brings is a package like any other: no window, and no function of the application with its rights |
+| It starts without a flag | The person ran a script that opens a window. Opening one gives the script no right |
+| It is the program of the library release | The catalogue has its digest. The host checks the file at every start: `KS_CATALOG` |
+| Production never downloads it | A missing program is `KS_WINDOW` when `--env`, `KSCRIPT_ENV` or the project's `.env` names `prod` or `production`. `--env` and `KSCRIPT_ENV` download it only with `dev`, `local` or `ci` |
+| It learns little about the person | No arguments. On Linux what finds the screen (`DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, `XDG_RUNTIME_DIR`, the session bus), `HOME` and the language. On Windows the folders of the system and of the user. On macOS nothing. An ordinary provider still gets none of these |
+| A web worker opens no window and guards no function | `KS_GRANT` for `hostOwn` and `hostGuard`, also in a built program with `--serve`. Each guard has its own steps, so a service could otherwise work without an end |
+
+| Where the program comes from | Checked against |
+| --- | --- |
+| `--service desktop=/absolute/path` | Nothing: the person named it, as with any `--service` |
+| `~/.kscript/programs/SHA256/` | The digest in the catalogue, at every start |
+| The library release | The same, before it is kept |
+
+⚠️ Not covered: somebody who can write to your home folder can change the file between the check and the start. They could change `kscript` itself as well.
+
+⚠️ A project can point `kscript/desktop` at its own copy of the package. That copy gets a window and the functions the application gave it, and no other right.
+
+**Handlers.** A button calls a function of the application, from inside the package. Such a function keeps the rights of the application.
+
+| Function that `kscript/desktop` calls | Rights |
+| --- | --- |
+| Written in the application's own files | Those of the application: the flags of the run and the services it was given |
+| Written in another package, without a host call | Needs none |
+| Written in another package, with a host call | `KS_GRANT` until `kscript/desktop` has the same right in `kscript.json` |
+
+A library of yours can get the same with `"handlers": true` in the application's manifest. The lock records it and `kscript lib why` shows it. Without it the [older rule](language.md#function-values-and-callbacks) holds: a library that calls functions needs every right that any function value of the application uses.
+
+**A packaged app.** `kscript build --app` puts the script's program and the window program together. The person opens the window program, and that starts the script. Nobody types a flag, so the rights come from the app.
+
+| Question | Answer |
+| --- | --- |
+| Who grants | The maker, under `app.rights` in `kscript.json`. The person accepts it by opening the app |
+| Where it is seen | The build prints each right. The app shows them under About, and with `--about` in a terminal |
+| Does `app.rights` count for `kscript FILE`, `serve` or a plain build | Never. The host reads the key only as an object of at most the size of a manifest, and only in an application |
+| What is granted without a word there | A window, and nothing else |
+| What a file right can name | One folder: the app's own, or one of five of the person. Never a path. On Linux a named folder that is the home folder itself, as a disabled one is, counts as missing |
+| Can words after the app's name add a right | No. They come after `--` and reach the script as words |
+| What is checked at each opening | The SHA-256 of the script's program, of kscript-services and of its settings. Another one never starts |
+| Can the script change its own rights | Not through `edit` or `write`: the app refuses to open from inside that folder. An app that may edit the whole home folder may start no program and no service |
+| Where kscript-services stands | In the cache folder of the person, outside of `data`, with settings only they can read |
+| `--service desktop=-` | The program that started this one is the window program. Only the runtime of a packaged app knows it, and only when its input carries frames. It gives no right |
+| The parts for another system | The window program and the services by the signed catalogue. The runtime by the checksums of the KScript release with the version of the command, over HTTPS |
+
+⚠️ The digests find a broken or half-changed app. They do not stop somebody who can write to the app: they can change `app.json` as well. Only a signature of the maker would, and there is none. On macOS the ad-hoc signature shows a change to `codesign`, and says nothing about who made the app.
+
+⚠️ About and `--about` show what the app says of itself. An app is a program of its maker, so a dishonest maker can make it say less. `app.rights` limits the script, not the maker.
+
+⚠️ The settings of a service are a file in the app. The build warns when they hold a password or the address of a database.
+
+⚠️ The runtime of another system is not covered by a signature yet, as the [installers](install.md) are not either. Files from `--parts DIR` are not checked: the person who builds named them.
+
+Checks: `an_app_speaks_to_the_program_that_opened_it` in the same tests, and `tests/app_program.py` in kscript-libraries, which builds an app, looks into it with the tools of the system, opens it and breaks it.
+
+**Time.** A wait for a person has no limit, and each one gives the 50,000,000 steps of the run back. `--deadline` still ends the run. After each wait, every call first makes sure that the program still runs, else `KS_SERVICE`, so a script whose window is gone does not go on working. This holds in a packaged app too, where the window program is the parent. A script that calls nothing is stopped by the window program when the person closes the window.
+
+**Failures.** `hostGuard` gives the package the failure of a handler instead of ending the run. A step limit is such a failure. These still end the run: no memory left, `KS_TIMEOUT` and the loss of the window program.
+
+Checks: `cargo test --locked --features host,fast-build --test it -- own_program`, for the command and both kinds of built program. An independent review was done on 25 December. The [scratch pad](../SCRATCHPAD.md) has what is left.
 
 ### A transaction that stays open
 
@@ -1109,6 +1177,55 @@ Sign-in is a library and provider feature. The compiler and the production CLI h
 | Forms | The same origin and a per-session CSRF token |
 | Signed notices | `jti` required and accepted once. A deletion notice ends that account's sessions |
 | Grant | Any library with `"service": true` can call `oidc.*`, including ending an account's sessions. Use a separate provider configuration per trust boundary |
+
+## Jobs and their handlers
+
+A handler of a job is the application's code. It runs with the application's rights only when the application calls it.
+
+| Who calls it | Rights | Guard |
+| --- | --- | --- |
+| `Resize->handle(item)` in a file of the application | Those of the application | A library cannot write this for a job it was given, and a job that its file does not export is private. The fields are checked first |
+| `kscript worker`, also built | Those of the application, so the flags of that command | The compiler writes the calls into a file of the application. `kscript/worker` takes and settles jobs, and never calls a handler |
+| `->dispatch(..)` with `--jobs now` | Those of the application | Only a dispatch in a file of the application is changed. Refused with `serve`, `build` and in production |
+| A `worker` block, or anything else in a library | Those of the library | `KS_GRANT` when the handler needs more |
+
+| Threat | Guard |
+| --- | --- |
+| A stored job names another handler, or no job | Only a job of the main program's files runs, by its exact name. Two jobs with one name are `KS_DUPLICATE` |
+| A stored payload with other fields | It passes the checks of the job's record first. A refused one fails without running |
+| A job that never ends | Each job has a step budget of its own. The worker shows the error and goes on |
+| Secrets in a log | The worker shows the name, number and attempt of a job and the type of an error, never a field or a message. Only `kscript queue show` shows fields |
+| A command that reads or deletes other people's jobs | `kscript queue` needs `--service` like every program, knows only the queues of this project, asks before it deletes many, and is refused in [production](settings.md#choose-an-environment) |
+
+## The local service
+
+`--service local` starts the `kscript-services` beside `kscript`, with settings and a queue in `.kscript/services` of the project.
+
+| Threat | Guard |
+| --- | --- |
+| Another program in its place | Its SHA-256 must be the one that the installed library release lists. A project, `PATH` and the network are never asked |
+| A project that brings a changed copy | The copy and its settings are written again at each start when they differ |
+| Settings that point elsewhere | They name one file, the queue of this project. There is no database, mail or key in them |
+| A link, a hard link or a folder of somebody else at one of these paths | Refused, also for `.kscript` itself |
+| Another user of the machine | The folder has mode 0700 and its files 0600. On Windows it has the rights of the project folder |
+| A program that changes the service it uses | Refused when a folder of `--edit` contains it |
+| Use on a server | Refused in the environment `prod` or `production` and in `kscript build` |
+
+Tests: [worker.rs](../tests/worker.rs), [local_service.rs](../tests/local_service.rs) and, in kscript-libraries, `worker_command.py`.
+
+## Lines typed in the shell
+
+[`kscript shell`](shell.md) runs what somebody types, with the checks of a file.
+
+| About | Rule |
+| --- | --- |
+| Rights | Only the flags of the start. A line, an import or a pasted text cannot add one |
+| Packages | The versions, digests and rights in `kscript.lock`. A package that asks for more than the lock says is refused, and the shell never writes the lock |
+| Hidden values | `<hidden>` at any depth, also as the value of a line. Reading one needs `->reveal()`, as in a file |
+| Private fields and sealed types | A line is a file of its own. It cannot read a `private` field of an imported type or make a sealed one |
+| A checked value | Keeps its proof for the lines after it, and loses it when its type is declared again. `any` data that only looks like a struct gets none |
+| What is kept | Variables in memory, inside `--memory`. Nothing is written to disk |
+| Production | Not in the production `kscript`. The developer command refuses in [production](settings.md#choose-an-environment), also when `.env` names it |
 
 ## Plain runs of a web entry
 

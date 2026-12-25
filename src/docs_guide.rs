@@ -156,6 +156,7 @@ pub(crate) const CHAPTERS: &[Chapter] = &[
         "docs/convert.md"
     ),
     chapter!("testing", "Test and debug", "Testing", "docs/testing.md"),
+    chapter!("shell", "Test and debug", "The shell", "docs/shell.md"),
     chapter!(
         "debugging",
         "Test and debug",
@@ -266,6 +267,10 @@ pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
         "KSCRIPT_UPDATE_VERSION",
         "Internal: the updater passes the running version to its helper.",
     ),
+    (
+        "KSCRIPT_WORKER_HELPER",
+        "Internal: set for the processes that `kscript worker --workers` starts.",
+    ),
     #[cfg(debug_assertions)]
     (
         "KSCRIPT_TEST_NO_OPT",
@@ -310,6 +315,10 @@ pub(crate) const SETTINGS: &[(&str, &str)] = &[
         "Commands the package provides to `kscript run`.",
     ),
     ("kscript", "The compiler range the package needs."),
+    (
+        "app",
+        "The name, version, id, icon, files and rights of a packaged desktop app.",
+    ),
 ];
 
 fn commands() -> Vec<Value> {

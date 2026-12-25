@@ -107,6 +107,7 @@ An environment is a name under `"environments"` in `kscript.json`, or a block of
 - A run in a terminal says it on one line of standard error: `ENV staging - chosen with --env`. With `--json` the result has `environment` and `reason`.
 - `production` and `prod` are never chosen for a run. Name them with `--env` or `KSCRIPT_ENV`. That holds when it is the only one, when its file is here and for `environment production(default)`. [`kscript deploy`](packages.md#environment-and-deployment-commands) takes the only target there is.
 - `--env none` runs without an environment and without its file. `.env` still counts.
+- An environment that extends `production` counts as production for `kscript shell`, `worker` and `queue`, `--jobs now` and `--service local`. Give one that you develop in a parent of its own.
 - Two `.env.NAME` files and no other hint stop with `KS_ENV_CHOICE`, which has the names.
 - A name nobody declared is `KS_ENVIRONMENT`.
 - `prod`, `dev`, `local` and `ci` also choose which packages may be imported. See [environments and packages](packages.md#install-and-select-tools).

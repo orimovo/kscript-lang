@@ -14,6 +14,8 @@ use std::{
     rc::Rc,
 };
 
+#[cfg(all(feature = "host", feature = "ide"))]
+mod at_once;
 #[cfg(feature = "host")]
 mod blocks;
 #[cfg(feature = "lsp")]
@@ -25,6 +27,8 @@ mod grants;
 #[cfg(feature = "host")]
 pub(crate) mod http;
 pub(crate) mod index;
+#[cfg(all(feature = "host", feature = "ide"))]
+mod jobs;
 #[cfg(feature = "host")]
 mod live;
 mod locks;
@@ -34,10 +38,16 @@ pub(crate) use manifest::{escaped, nearest};
 mod members;
 pub(crate) mod mistakes;
 mod named;
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) mod shell;
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) use at_once::{at_once, take_at_once};
 #[cfg(feature = "ide")]
 pub(crate) use blocks::load_call;
 #[cfg(feature = "host")]
 pub(crate) use grants::Grants;
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) use jobs::{WORK, Worker, load_worker};
 #[cfg(all(feature = "host", feature = "ide"))]
 pub(crate) use locks::file_name as lock_name;
 #[cfg(feature = "lsp")]
@@ -128,6 +138,13 @@ pub struct Module {
     write_access: bool,
     #[cfg(feature = "host")]
     edit_access: bool,
+    // May run what the application's own files gave it, with their rights.
+    #[cfg(feature = "host")]
+    handlers: bool,
+    // The application itself names this package and its folder. A name alone
+    // says nothing: any library can bring a package called like another one.
+    #[cfg(feature = "host")]
+    chosen: bool,
     #[cfg(feature = "host")]
     pub(crate) grants: Grants,
 }
@@ -349,6 +366,18 @@ impl Module {
         refusal
     }
 
+    /// A refusal to run a function of the application with its rights.
+    pub(crate) fn lacks_handlers(&self, at: (usize, usize)) -> Value {
+        let mut refusal = syntax::diagnostic_at(
+            "KS_GRANT",
+            "This library calls a function of the application that uses a right the library does not have",
+            at.0,
+            at.1,
+        );
+        self.wants(&mut refusal, vec![], &[("handlers", true)]);
+        refusal
+    }
+
     /// Records the package a refusal is about, the rights it `needs`, and what
     /// the application may add to its declaration to `allow` them.
     pub(crate) fn wants(&self, refusal: &mut Value, host: Vec<String>, adapters: &[(&str, bool)]) {
@@ -379,6 +408,21 @@ impl Module {
     /// The manifest lets this package replace files.
     pub(crate) fn may_edit(&self) -> bool {
         self.edit_access || self.grants.edits()
+    }
+
+    /// The program that belongs to this package: see `own.rs`. The application
+    /// has none, whatever its name is, nor has a package that only a library
+    /// brought.
+    pub(crate) fn program(&self) -> Option<&'static str> {
+        let package = self.package().filter(|_| self.chosen && !self.local)?;
+        let owner = crate::own::OWNERS.iter().find(|(name, _)| *name == package);
+        owner.map(|(_, program)| *program)
+    }
+
+    /// Whether the application's functions keep its rights when this package
+    /// calls them, as its button handlers do.
+    pub(crate) fn runs_handlers(&self) -> bool {
+        self.handlers || self.program().is_some()
     }
 
     #[cfg(feature = "host")]
@@ -510,11 +554,20 @@ fn grant_place(modules: &[Module], e: &Value) -> Option<Value> {
     for (field, value) in e["allow"].as_object()? {
         add = format!("{add}, \"{field}\": {value}");
     }
-    let help = format!(
-        "{package} needs {}. To allow it, add {} to \"{package}\" in kscript.json, then run kscript lib get and kscript lock.",
-        words.join(", "),
-        add.trim_start_matches(", ")
-    );
+    let help = if words.is_empty() {
+        // The function is one of the application, which a library calls.
+        let own = match package {
+            "kscript/job" => "run your jobs with kscript worker, which needs no worker(..) block",
+            _ => "do this in your own code",
+        };
+        format!("No right in kscript.json lets {package} do this. Instead, {own}.")
+    } else {
+        format!(
+            "{package} needs {}. To allow it, add {} to \"{package}\" in kscript.json, then run kscript lib get and kscript lock.",
+            words.join(", "),
+            add.trim_start_matches(", ")
+        )
+    };
     let mut e = e.clone();
     e["related"] = json!([{"file": e["file"], "start": e["start"], "end": e["end"]}]);
     e["file"] = json!(module.path.to_string_lossy());
@@ -758,7 +811,7 @@ pub(crate) mod commands;
 const SELECTION: &str = "kscript.libs.lock";
 const DEV_LABELS: [&str; 2] = ["dev", "local"];
 const FMT_LABELS: [&str; 2] = ["dev", "ci"];
-const MAX_BYTES: u64 = 4 * 1024 * 1024;
+pub(crate) const MAX_BYTES: u64 = 4 * 1024 * 1024;
 
 /// No path resolution, file reads, implicit imports or ambient project.
 #[cfg(any(feature = "mcp", feature = "lsp"))]
@@ -814,6 +867,10 @@ fn isolated(path: PathBuf, source: &str, stmts: Vec<Stmt>) -> Module {
         write_access: false,
         #[cfg(feature = "host")]
         edit_access: false,
+        #[cfg(feature = "host")]
+        handlers: false,
+        #[cfg(feature = "host")]
+        chosen: false,
         #[cfg(feature = "host")]
         grants: Grants::default(),
         source: source.into(),
@@ -1013,6 +1070,10 @@ fn catalogue_visit(
         #[cfg(feature = "host")]
         edit_access: analysis,
         #[cfg(feature = "host")]
+        handlers: analysis,
+        #[cfg(feature = "host")]
+        chosen: true,
+        #[cfg(feature = "host")]
         grants: Grants::default(),
     });
     let mut imports = BTreeMap::new();
@@ -1138,9 +1199,6 @@ fn read(path: &Path, budget: &mut u64) -> Result<String> {
 // Manifest paths always descend. A source can also use ../ up to its
 // own package root. Reject Windows drive prefixes and alternate streams
 // on every host so an accepted import stays portable.
-/// The C# manifest key that `main` and `paths` replace.
-const RENAMED_ENTRY_KEY: &str = "app";
-
 pub(crate) fn local_path(path: &str) -> bool {
     path.len() <= 1024
         && path.split('/').all(|part| {
@@ -1207,6 +1265,7 @@ struct Dependency {
     listen: bool,
     write: bool,
     edit: bool,
+    handlers: bool,
     #[cfg(feature = "host")]
     grants: Grants,
     // Only source libraries have a local path. Tools never enter a source graph.
@@ -1233,6 +1292,7 @@ impl Dependency {
         let service = fields.get("service");
         let listen = fields.get("listen");
         let (write, edit) = (fields.get("write"), fields.get("edit"));
+        let handlers = fields.get("handlers");
         #[cfg(feature = "host")]
         let grants = match fields.get("host") {
             None => Grants::default(),
@@ -1244,7 +1304,7 @@ impl Dependency {
             Some(_) => return Err(manifest_error()),
         };
         if shared.is_some_and(|v| v != true || application || !identity(id))
-            || [service, listen, write, edit]
+            || [service, listen, write, edit, handlers]
                 .into_iter()
                 .flatten()
                 .any(|v| v != true || !application || !fields.contains_key("path"))
@@ -1279,6 +1339,7 @@ impl Dependency {
                 + usize::from(listen.is_some())
                 + usize::from(write.is_some())
                 + usize::from(edit.is_some())
+                + usize::from(handlers.is_some())
         {
             return Err(manifest_error());
         }
@@ -1327,6 +1388,7 @@ impl Dependency {
             listen: listen.is_some(),
             write: write.is_some(),
             edit: edit.is_some(),
+            handlers: handlers.is_some(),
             #[cfg(feature = "host")]
             grants,
             tool_version: value["version"].as_str().map(str::to_owned),
@@ -1537,11 +1599,12 @@ impl Package {
     fn validate(&mut self, text: &str, expected: Option<&str>) -> Result<()> {
         let data: Value = serde_json::from_str(text).map_err(|_| manifest_error())?;
         let fields = data.as_object().ok_or_else(manifest_error)?;
-        // A C# project names its program here.
-        if fields.contains_key(RENAMED_ENTRY_KEY) {
+        // A C# project names its program here. Ours holds what a packaged app is.
+        let older = |app: &Value| app.get("main").is_some() || app.get("paths").is_some();
+        if fields.get("app").is_some_and(older) {
             return Err(error(
                 "KS_RENAMED",
-                "kscript.json no longer has app: use a top-level main and paths",
+                "kscript.json no longer has a main in app: use a top-level main and paths",
             ));
         }
         if data["schemaVersion"] != 1
@@ -1550,7 +1613,9 @@ impl Package {
             || ["http", "settings", "environments"]
                 .iter()
                 .any(|k| fields.contains_key(*k) && (!cfg!(feature = "host") || expected.is_some()))
-            || (expected.is_some() && fields.contains_key("devDependencies"))
+            || (expected.is_some()
+                && (fields.contains_key("devDependencies") || fields.contains_key("app")))
+            || fields.get("app").is_some_and(|app| !app.is_object())
             || fields.get("capabilities").is_some_and(|v| v != &json!([]))
         {
             return Err(manifest_error());
@@ -1963,6 +2028,12 @@ struct Graph<'a> {
     seen: BTreeMap<PathBuf, Option<usize>>,
     packages: BTreeMap<String, Rc<Package>>,
     budget: u64,
+    /// The files that a shell has read, and those that this line reads.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    texts: Option<(shell::Texts, shell::Texts)>,
+    /// The library whose command this program is.
+    #[cfg(feature = "host")]
+    command: Option<String>,
     // The next module visited is a route file an `app` block lists, which
     // may hold one top-level block.
     #[cfg(feature = "host")]
@@ -1996,6 +2067,10 @@ impl<'a> Graph<'a> {
             seen: BTreeMap::new(),
             packages,
             budget: MAX_BYTES,
+            #[cfg(all(feature = "host", feature = "ide"))]
+            texts: None,
+            #[cfg(feature = "host")]
+            command: None,
             #[cfg(feature = "host")]
             part: false,
             #[cfg(feature = "host")]
@@ -2142,6 +2217,10 @@ impl<'a> Graph<'a> {
         if let Some(reads) = &mut self.reads {
             return reads.read(path, &mut self.budget);
         }
+        #[cfg(all(feature = "host", feature = "ide"))]
+        if let Some((known, new)) = &mut self.texts {
+            return shell::read(path, known, new, &mut self.budget);
+        }
         read(path, &mut self.budget)
     }
 
@@ -2248,6 +2327,7 @@ impl<'a> Graph<'a> {
         let listen_access = direct.is_some_and(|d| d.listen);
         let write_access = direct.is_some_and(|d| d.write);
         let edit_access = direct.is_some_and(|d| d.edit);
+        let handlers = direct.is_some_and(|d| d.handlers);
         #[cfg(feature = "host")]
         let grants = direct.map(|d| d.grants.clone()).unwrap_or_default();
         #[cfg(feature = "host")]
@@ -2261,6 +2341,7 @@ impl<'a> Graph<'a> {
             (listen_access, "listenDelegated"),
             (write_access, "writeDelegated"),
             (edit_access, "editDelegated"),
+            (handlers, "handlersDelegated"),
         ] {
             if given && let Some(info) = manifest.as_mut() {
                 Rc::make_mut(info)[key] = json!(true);
@@ -2294,6 +2375,10 @@ impl<'a> Graph<'a> {
             write_access,
             #[cfg(feature = "host")]
             edit_access,
+            #[cfg(feature = "host")]
+            handlers,
+            #[cfg(feature = "host")]
+            chosen: direct.is_some(),
             #[cfg(feature = "host")]
             grants,
             path: path.clone(),
@@ -2702,6 +2787,12 @@ pub(crate) fn selected_pin(root: &Path, name: &str) -> Result<bool> {
 }
 
 #[cfg(feature = "host")]
+pub(crate) fn depends(root: &Path, name: &str) -> Result<bool> {
+    let app = Package::load(root.to_owned(), None, PathBuf::new())?;
+    Ok(app.dependencies.contains_key(name))
+}
+
+#[cfg(feature = "host")]
 pub(crate) fn app_main(root: &Path) -> Result<Option<PathBuf>> {
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;
     Ok((!app.entry.as_os_str().is_empty()).then_some(app.entry))
@@ -2770,12 +2861,18 @@ fn spelled(typed: PathBuf) -> PathBuf {
 #[cfg(any(feature = "testing", feature = "mcp"))]
 pub(crate) const EXAMPLE: &str = ".example.test.kscript";
 
-/// Loads source that has no file as the entry of an application.
+/// Loads source that has no file as the entry of an application, or without
+/// source the entry that is there.
 #[cfg(feature = "ide")]
-fn probe(app: &Rc<Package>, omit: Labels, source: String) -> Result<Vec<Module>> {
+fn probe(app: &Rc<Package>, omit: Labels, source: Option<String>) -> Result<Vec<Module>> {
     let mut graph = Graph::new(app, omit, true, None);
-    graph.text = Some(source);
+    let file = source.is_none();
+    graph.text = source;
     graph.visit(app, app.entry.clone(), 0)?;
+    #[cfg(feature = "host")]
+    if file {
+        graph.find_blocks()?;
+    }
     link_factories(&mut graph.modules)?;
     Ok(graph.modules)
 }
@@ -3039,6 +3136,8 @@ pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
     // After it, so that a member of a bundle reads as one name.
     #[cfg(feature = "host")]
     index::auto_files(graph);
+    #[cfg(all(feature = "host", feature = "ide"))]
+    at_once::link(graph);
     crate::compiler::link_marks(graph);
     Ok(())
 }
@@ -3364,26 +3463,31 @@ impl BlockRefs<'_> {
             return;
         };
         let typed = typed(alias);
+        let alias = alias.clone();
         for arg in header(args) {
             if let E::List(items) = &mut arg.value.kind {
                 for item in items {
-                    self.inline(item, typed, depth);
+                    self.inline(item, &alias, typed, depth);
                 }
             } else {
-                self.inline(&mut arg.value, typed, depth);
+                self.inline(&mut arg.value, &alias, typed, depth);
             }
         }
     }
 
-    fn inline(&self, slot: &mut syntax::Expr, typed: bool, depth: usize) {
+    /// Any library's block can name another of its own, such as the queue of
+    /// `deadLetter: Lost`.
+    fn inline(&self, slot: &mut syntax::Expr, alias: &str, typed: bool, depth: usize) {
         use syntax::E;
         let (start, end) = (slot.start, slot.end);
         if self.imported(slot).is_some() {
             slot.kind = E::Call(Box::new(slot.clone()), vec![]);
         } else if let E::Name(name) = &slot.kind
-            && typed
             && depth < 4
             && let Some((_, block)) = self.blocks.iter().find(|(n, _)| n == name)
+            && (typed
+                || matches!(&block.kind, E::Scope(target, ..)
+                    if matches!(&target.kind, E::Name(own) if own == alias)))
         {
             let mut block = block.clone();
             self.function(&mut block, &|_| true, depth + 1);
@@ -3887,6 +3991,8 @@ fn link_views(graph: &mut [Module]) -> Result<()> {
                 layout: None,
                 refused: None,
             }),
+            #[cfg(all(feature = "host", feature = "ide"))]
+            jobs: None,
             mask: None,
         };
         for (at, stmt) in module.stmts.iter_mut().enumerate() {

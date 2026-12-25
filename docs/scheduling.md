@@ -29,12 +29,12 @@ kscript schedule --service /srv/app/bin/kscript-services
 | --- | --- |
 | `kscript schedule` | Keeps running, does what is due and says so. Ctrl-C ends it |
 | `kscript schedule once` | Does what is due and ends, for cron or a systemd timer |
-| `kscript schedule list` | Shows each task and when it is next. Changes nothing |
+| `kscript schedule list` | Shows each task and when it is next, also one with `every`. Changes nothing |
 | `kscript schedule run clean-up` | Does one task now |
 
-`schedule.job` puts a job in its queue, and a worker does it. `schedule.call` runs a function in the scheduler itself, for short work. Many servers can run the same scheduler: each time goes to one of them.
+`schedule.job` puts a job in its queue, and [`kscript worker`](queues.md#run-the-jobs) does it. `schedule.call` runs a function in the scheduler itself, for short work. Many servers can run the same scheduler: each time goes to one of them.
 
-`schedule.run` needs `kscript/schedule` 0.1.0-rc.2.
+`schedule.run` needs `kscript/schedule` 0.1.0-rc.2. The next time of an `every` task needs 0.1.0-rc.4 and `kscript-services` 0.1.0-rc.24. While you develop, `--service local` uses [a queue of the project](queues.md#the-local-queue).
 
 ### What the command does
 

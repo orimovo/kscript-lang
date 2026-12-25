@@ -35,6 +35,11 @@ mod lines;
 mod mapped;
 mod memory;
 mod name;
+#[cfg(feature = "own")]
+mod own;
+#[cfg(all(feature = "host", not(feature = "own")))]
+#[path = "own/none.rs"]
+mod own;
 #[cfg(feature = "host")]
 mod packed;
 mod problems;
@@ -303,7 +308,10 @@ pub fn start(bytes: &'static [u8]) {
         }
         failures::watch(&program.rules);
         launch(&options, &program.rules, || {
-            system::run(|| program.run(), || || program.run(), |fault| &fault.code)
+            words::turns(&program.rules, || {
+                system::renew();
+                system::run(|| program.run(), || || program.run(), |fault| &fault.code)
+            })
         });
     }
 }

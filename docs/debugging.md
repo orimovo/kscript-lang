@@ -27,7 +27,7 @@ echo order
 echo "order {order.id} has {order.lines.length} lines"
 ```
 
-Hidden values print as `<hidden>`, so secrets do not reach your terminal.
+Hidden values print as `<hidden>`, so secrets do not reach your terminal. To try a line without a file, use [the shell](shell.md).
 
 ## Step through in the terminal
 
@@ -195,6 +195,8 @@ It speaks the Debug Adapter Protocol over standard input and output. Send `initi
 | Rights for the public network, more than one worker, or asking a person in a terminal | Use `kscript serve` or `kscript run` |
 | Change a value while paused | Edit the script and start again |
 | Pause inside one host call, such as a long download | It pauses at the next statement |
+| Stop inside the function of a button or another part of a [window](desktop.md) | Call the function from the script itself while you look at it |
+| Fetch the window program | Start it with `--service desktop=/absolute/path/to/kscript-desktop` |
 | Production and CI are refused (`KS_DEBUG_ENVIRONMENT`) | Use `--env dev`, which is what it takes by itself, or `--env local` |
 | No debugger in a CLI built without it (`KS_DEBUG_UNAVAILABLE`) | Install the developer profile |
 | Log messages end after 1 MiB in a session | Add a condition to the breakpoint |

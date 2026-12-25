@@ -133,7 +133,7 @@ A correct program compiles once, and stops at its first mistake if it has one. [
 | --- | --- | --- | --- |
 | Linux | Existing release target | Existing release target | glibc 2.36, Debian 12's ([built](../tools/debian12.sh) and [tested](../tests/installer/debian12.sh) there). Linux x64 production is static musl |
 | Windows | Existing release target | New target | Paths, Unicode, process semantics, installer and signing |
-| macOS | Existing release target | Existing release target | Intel and Apple Silicon execution, app bundles, signing and notarisation |
+| macOS | Existing release target | Existing release target | Intel and Apple Silicon execution, [app bundles](desktop.md#make-an-app-to-open-with-a-double-click), signing and notarisation |
 
 The [current release matrix](https://github.com/orimovo/kscript/blob/master/.github/workflows/release.yml) describes build targets. Confirm actual hardware, minimum OS versions, SDK licences, linker availability and native smoke coverage for each. Track compiler host and executable target separately. Add ARM32 and RISC-V only when toolchains, test hardware and support ownership exist. Do not promise every CPU.
 

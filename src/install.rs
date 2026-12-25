@@ -4,6 +4,7 @@
 //! them. `lib add` chooses the ones of the installed catalogue, all or none,
 //! and gives no package a permission. It only says which are needed, by
 //! compiling each library as the application would.
+use super::change::{Change, folder, missing, untouched};
 use super::*;
 
 /// One package as the catalogue or a local folder holds it.
@@ -33,7 +34,7 @@ impl Release {
         })
     }
 
-    fn version(&self) -> &str {
+    pub(super) fn version(&self) -> &str {
         self.info["version"].as_str().unwrap_or_default()
     }
 
@@ -51,7 +52,7 @@ impl Release {
     }
 
     /// The paths and texts of the package's files.
-    fn files(&self) -> Result<Vec<(&str, &str)>> {
+    pub(super) fn files(&self) -> Result<Vec<(&str, &str)>> {
         let names = part_names(&self.info)?;
         if names.len() != self.parts.len() {
             return Err(manifest_error());
@@ -78,7 +79,7 @@ impl Release {
     }
 
     /// Whether the project wants exactly this version and these bytes.
-    fn pinned(&self, dep: &Dependency) -> bool {
+    pub(super) fn pinned(&self, dep: &Dependency) -> bool {
         dep.pin.is_none() || dep.pin.as_ref() == self.declaration().get("pin")
     }
 
@@ -89,7 +90,7 @@ impl Release {
         commands.is_some_and(|all| all.values().any(|spec| !spec["program"].is_string()))
     }
 
-    fn declaration(&self) -> Value {
+    pub(super) fn declaration(&self) -> Value {
         let mut dep = json!({
             "path": folder(&self.id),
             "pin": {
@@ -107,73 +108,6 @@ impl Release {
     }
 }
 
-/// Where a project keeps a package.
-fn folder(id: &str) -> String {
-    format!("libraries/{}", id.replace('/', "-"))
-}
-
-/// The files and folders one command has made. Dropped before `keep`, it
-/// removes those and nothing else: a folder only when it is empty.
-#[derive(Default)]
-struct Made(Vec<PathBuf>);
-
-impl Made {
-    fn dir(&mut self, parent: &Path, name: &str) -> Result<PathBuf> {
-        let new = missing(&parent.join(name));
-        let path = dir(parent, name)?;
-        if new {
-            self.0.push(path.clone());
-        }
-        Ok(path)
-    }
-
-    fn store(&mut self, path: PathBuf, bytes: &[u8]) -> Result<()> {
-        // `store` creates the file, so a failure after that leaves ours.
-        let new = missing(&path);
-        let saved = store(&path, bytes);
-        if new {
-            self.0.push(path);
-        }
-        saved
-    }
-
-    /// Follows a folder of ours to its new name.
-    fn rename(&mut self, from: &Path, to: &Path) -> Result<()> {
-        fs::rename(from, to).map_err(|_| denied())?;
-        for path in &mut self.0 {
-            if let Ok(rest) = path.strip_prefix(from) {
-                // Joining an empty path would add a slash.
-                *path = to.components().chain(rest.components()).collect();
-            }
-        }
-        Ok(())
-    }
-
-    /// Leaves what is in a folder there, whatever happens next.
-    fn leave(&mut self, folder: &Path) {
-        self.0.retain(|path| !path.starts_with(folder));
-    }
-
-    fn keep(mut self) {
-        self.0.clear();
-    }
-}
-
-impl Drop for Made {
-    fn drop(&mut self) {
-        for path in self.0.iter().rev() {
-            // One of the two applies. Neither follows a link.
-            if fs::remove_file(path).is_err() {
-                let _ = fs::remove_dir(path);
-            }
-        }
-    }
-}
-
-fn missing(path: &Path) -> bool {
-    matches!(path.symlink_metadata(), Err(e) if e.kind() == ErrorKind::NotFound)
-}
-
 pub(super) const CHANGED: &str =
     "Review the existing dependency or local package before changing versions";
 
@@ -183,17 +117,24 @@ pub(super) fn conflict(id: &str, message: &str) -> Value {
     e
 }
 
-/// Writes a new manifest and the selection that goes with it, or neither.
-pub(super) fn publish(root: &Path, data: &Value, omit: &[String]) -> Result<()> {
+/// The application as this manifest describes it, which nobody wrote yet, and
+/// its text. `entry` stands for a file that need not be there.
+pub(super) fn described(root: &Path, data: &Value, entry: PathBuf) -> Result<(Package, String)> {
     let next = serde_json::to_string_pretty(data).unwrap() + "\n";
     if next.len() > 65536 {
         return Err(manifest_error());
     }
-    let mut check = Package::load(root.to_owned(), None, PathBuf::new())?;
-    let new = check.manifest.is_none();
-    check.dependencies.clear();
-    check.dependency_roots.clear();
-    check.validate(&next, None)?;
+    let mut app = Package::load(root.to_owned(), None, entry)?;
+    app.dependencies.clear();
+    app.dependency_roots.clear();
+    app.validate(&next, None)?;
+    Ok((app, next))
+}
+
+/// Writes a new manifest and the selection that goes with it, or neither.
+pub(super) fn publish(root: &Path, data: &Value, omit: &[String]) -> Result<()> {
+    let (_, next) = described(root, data, PathBuf::new())?;
+    let new = !has_manifest(root)?;
     let path = root.join(MANIFEST);
     let old = match new {
         true => None,
@@ -228,7 +169,7 @@ fn of(id: &str, mut e: Value) -> Value {
 }
 
 /// The packages a manifest lets the application choose.
-fn shares(info: &Value) -> impl Iterator<Item = &String> {
+pub(super) fn shares(info: &Value) -> impl Iterator<Item = &String> {
     let dependencies = info["dependencies"].as_object().into_iter().flatten();
     dependencies
         .filter(|(_, dep)| dep["shared"] == true)
@@ -236,8 +177,15 @@ fn shares(info: &Value) -> impl Iterator<Item = &String> {
 }
 
 /// Installs a package with the shared packages it needs and the project lacks.
-/// A package the project has already is never changed.
-pub(super) fn install(root: &Path, first: Release, libraries: Option<&Catalogue>) -> Result<Value> {
+/// A package the project has already is never changed. `allow` names the rights
+/// that the person who typed the command gives to those that ask for them.
+pub(super) fn install(
+    root: &Path,
+    first: Release,
+    libraries: Option<&Catalogue>,
+    allow: &[String],
+) -> Result<Value> {
+    let mut change = Change::begin(root)?;
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;
     let omit: Vec<_> = app.selection(false)?.into_iter().collect();
     let mut data = manifest(root, &app)?;
@@ -263,11 +211,18 @@ pub(super) fn install(root: &Path, first: Release, libraries: Option<&Catalogue>
         };
         if let Some(dep) = app.dependencies.get(&id) {
             let ours = dep.path.as_ref() == Some(&folder(&id));
-            if is_named && !ours {
-                return Err(conflict(&id, CHANGED));
-            }
             // A copy that the project lost comes back, the same bytes only.
             let lost = ours && missing(&root.join(folder(&id)));
+            if is_named && !(ours && release.as_ref().is_some_and(|r| r.pinned(dep))) {
+                let mut e = conflict(&id, CHANGED);
+                let had = dep.pin.as_ref().and_then(|pin| pin["version"].as_str());
+                if ours && release.is_some_and(|r| update::newer(r.version(), had)) {
+                    e["help"] = json!(format!(
+                        "Run kscript lib update {id} to move to the version of this release."
+                    ));
+                }
+                return Err(e);
+            }
             let back = |r: &Release| is_named || lost && r.pinned(dep);
             if let Some(release) = release.take_if(|r| back(r)) {
                 let status = if lost { "added" } else { "present" };
@@ -314,13 +269,8 @@ pub(super) fn install(root: &Path, first: Release, libraries: Option<&Catalogue>
         data["dependencies"][&id] = release.declaration();
         new.push(release);
     }
-    let mut made = Made::default();
-    let libs = made.dir(root, "libraries")?;
-    let stage = made.dir(&libs, &format!(".add-{}", std::process::id()))?;
-    let mut staged = vec![];
     for release in &new {
-        let slug = release.id.replace('/', "-");
-        let place = libs.join(&slug);
+        let place = root.join(folder(&release.id));
         if !missing(&place) {
             // A link, or a folder with a file missing, is no copy of it either.
             if !release.holds(&place).unwrap_or_default() {
@@ -328,26 +278,28 @@ pub(super) fn install(root: &Path, first: Release, libraries: Option<&Catalogue>
             }
             continue;
         }
-        let temp = made.dir(&stage, &slug)?;
-        made.dir(&temp, "src")?;
-        for (name, text) in release.files()? {
-            made.store(temp.join(name), text.as_bytes())?;
-        }
-        staged.push((temp, place, listed.contains(&release.id)));
-    }
-    for (temp, place, listed) in staged {
-        made.rename(&temp, &place)?;
         // The manifest names this copy already, so it is no leftover of an add
         // that fails. A project that lost several gets them back one by one.
-        if listed {
-            made.leave(&place);
+        let stays = listed.contains(&release.id);
+        change.stage(release, stays)?;
+    }
+    let ids: Vec<&str> = items.iter().filter_map(|i| i["package"].as_str()).collect();
+    let mut check = Check::new(root, &data, &change, &omit)?;
+    for id in &ids {
+        let source = format!("import {} as it\n", json!(id));
+        let Some(e) = check.refusal(Some(source))? else {
+            continue;
+        };
+        // It may only compile inside a program, unless an older copy that the
+        // project keeps is in the way.
+        let kept: Vec<&Value> = items.iter().filter(|i| i["status"] == "kept").collect();
+        if !kept.is_empty() {
+            return Err(unfit(&wanted, &kept, change.named(e)));
         }
     }
-    let _ = fs::remove_dir(&stage);
-    publish(root, &data, &omit)?;
-    made.keep();
-    let ids: Vec<&str> = items.iter().filter_map(|i| i["package"].as_str()).collect();
-    let needs = needs(root, &ids, &omit)?;
+    let mut needs = check.needs;
+    let given = give(&mut data, &mut needs, &ids, allow)?;
+    change.commit(&data, &omit)?;
     let members: Vec<_> = members
         .into_iter()
         .map(|(member, id)| {
@@ -357,7 +309,98 @@ pub(super) fn install(root: &Path, first: Release, libraries: Option<&Catalogue>
             item
         })
         .collect();
-    Ok(json!({"installed": items, "members": members, "needs": needs}))
+    let mut reply = json!({"installed": items, "members": members, "needs": needs});
+    if !allow.is_empty() {
+        reply["allowed"] = json!(given);
+    }
+    Ok(reply)
+}
+
+/// Why a library cannot work with the copies that the project keeps.
+fn unfit(wanted: &str, kept: &[&Value], cause: Value) -> Value {
+    let older = |item: &&&Value| {
+        let release = item["catalogue"].as_str().unwrap_or_default();
+        update::newer(release, item["version"].as_str())
+    };
+    let older: Vec<&str> = kept
+        .iter()
+        .filter(older)
+        .filter_map(|item| item["package"].as_str())
+        .collect();
+    let id = older.first().copied().or(kept[0]["package"].as_str());
+    let mut e = conflict(
+        id.unwrap_or_default(),
+        "The new library does not work with the version of this one in the project",
+    );
+    e["help"] = json!(match older.is_empty() {
+        true => format!(
+            "Nothing was changed. The project is ahead of this KScript release. Run kscript update, then add {wanted} again."
+        ),
+        false => format!(
+            "Nothing was changed. Run kscript lib update {}, then add {wanted} again.",
+            older.join(" ")
+        ),
+    });
+    e["outdated"] = json!(older);
+    e["also"] = json!([cause]);
+    e
+}
+
+/// The declaration of a package in a manifest.
+pub(super) fn declared<'a>(data: &'a mut Value, id: &str) -> Option<&'a mut Value> {
+    let field = ["dependencies", "devDependencies"]
+        .into_iter()
+        .find(|field| data[*field].get(id).is_some())?;
+    data[field].get_mut(id)
+}
+
+/// Writes the rights that were typed into the declarations that ask for them,
+/// takes those out of `needs` and says who has them now.
+fn give(
+    data: &mut Value,
+    needs: &mut Vec<Value>,
+    ids: &[&str],
+    allow: &[String],
+) -> Result<Vec<Value>> {
+    let mut given = vec![];
+    for right in allow {
+        // Typed again, it changes nothing.
+        let mut has = |id: &&str| declared(data, id).is_some_and(|dep| dep[right] == true);
+        let mut asked = ids.iter().any(&mut has);
+        for item in needs.iter_mut() {
+            let Some(value) = item["allow"].as_object_mut().and_then(|a| a.remove(right)) else {
+                continue;
+            };
+            asked = true;
+            if let Some(names) = item["needs"].as_array_mut() {
+                names.retain(|name| name != right);
+            }
+            let id = item["package"].as_str().unwrap_or_default();
+            if let Some(dep) = declared(data, id) {
+                dep[right] = value;
+                given.push(json!({"package": id, "right": right}));
+            }
+        }
+        if !asked {
+            let mut e = error("KS_USAGE", "No package asks for this right");
+            e["argument"] = json!(right);
+            let rights: BTreeSet<&str> = needs
+                .iter()
+                .flat_map(|item| item["needs"].as_array().into_iter().flatten())
+                .filter_map(Value::as_str)
+                .collect();
+            e["help"] = json!(match rights.is_empty() {
+                true => "Nothing was changed. Leave out --allow.".to_owned(),
+                false => format!(
+                    "Nothing was changed. These are asked for: {}.",
+                    rights.into_iter().collect::<Vec<_>>().join(", ")
+                ),
+            });
+            return Err(e);
+        }
+    }
+    needs.retain(|item| item["needs"].as_array().is_some_and(|n| !n.is_empty()));
+    Ok(given)
 }
 
 /// The members a library's entry file offers, each with its identity.
@@ -370,58 +413,98 @@ fn offers(source: &str) -> Vec<(String, String)> {
     stmts.into_iter().filter_map(line).collect()
 }
 
-/// The permissions these packages lack in this project. Each is compiled as
-/// if the application imported it, and a refusal names what is missing. That
-/// one is then assumed, in memory only, to find the next.
-fn needs(root: &Path, ids: &[&str], omit: &[String]) -> Result<Vec<Value>> {
-    let root = root.canonicalize().map_err(|_| denied())?;
-    let entry = root.join(".lib-add.kscript");
-    let mut app = Rc::new(Package::load(root, None, entry)?);
-    let mut found: Vec<Value> = vec![];
-    for id in ids {
-        while let Some(e) = refusal(&app, id, omit) {
-            let (Some(package), Some(allow)) = (e["package"].as_str(), e["allow"].as_object())
-            else {
-                break;
-            };
-            // A right that is assumed already did not help.
-            let app = Rc::get_mut(&mut app).ok_or_else(manifest_error)?;
-            let Some(dep) = app.dependencies.get_mut(package) else {
-                break;
-            };
-            let more = allow.contains_key("listen") && !dep.listen
-                || allow.contains_key("service") && !dep.service;
-            if !more {
-                break;
-            }
-            dep.listen |= allow.contains_key("listen");
-            dep.service |= allow.contains_key("service");
-            let at = match found.iter().position(|item| item["package"] == package) {
-                Some(at) => at,
-                None => {
-                    found.push(json!({"package": package, "needs": [], "allow": {}}));
-                    found.len() - 1
-                }
-            };
-            for (right, value) in allow {
-                found[at]["allow"][right] = value.clone();
-                if let Some(list) = found[at]["needs"].as_array_mut() {
-                    list.push(json!(right));
-                }
-            }
-        }
-    }
-    Ok(found)
+/// Compiles programs of the application as a change would leave it. A refusal
+/// names a right that a package lacks. That one is then assumed, in memory
+/// only, to find the next.
+pub(super) struct Check {
+    app: Rc<Package>,
+    omit: Labels,
+    /// Each package that lacks a right, with what would allow it.
+    pub(super) needs: Vec<Value>,
 }
 
-/// Why the compiler refuses an application that only imports `id`.
-fn refusal(app: &Rc<Package>, id: &str, omit: &[String]) -> Option<Value> {
-    let source = format!("import {} as it\n", json!(id));
-    let omit = omit.iter().cloned().collect();
-    let modules = probe(app, omit, source).ok()?;
-    crate::compiler::compile(&modules)
-        .err()
-        .filter(|e| e["code"] == "KS_GRANT")
+impl Check {
+    pub(super) fn new(root: &Path, data: &Value, change: &Change, omit: &[String]) -> Result<Self> {
+        let root = root.canonicalize().map_err(|_| denied())?;
+        let entry = root.join(".lib-add.kscript");
+        let (mut app, _) = described(&root, data, entry)?;
+        change.show(&mut app);
+        Ok(Self {
+            app: Rc::new(app),
+            omit: omit.iter().cloned().collect(),
+            needs: vec![],
+        })
+    }
+
+    /// The main program instead of a text.
+    pub(super) fn enter(&mut self, main: PathBuf) -> Result<()> {
+        Rc::get_mut(&mut self.app).ok_or_else(manifest_error)?.entry = main;
+        Ok(())
+    }
+
+    /// Why this program does not compile, besides the rights it lacks.
+    pub(super) fn refusal(&mut self, source: Option<String>) -> Result<Option<Value>> {
+        while let Some(e) = self.compile(source.clone()) {
+            if e["code"] != "KS_GRANT" || !self.assume(&e)? {
+                return Ok(Some(e));
+            }
+        }
+        Ok(None)
+    }
+
+    fn compile(&self, source: Option<String>) -> Option<Value> {
+        let modules = match probe(&self.app, self.omit.clone(), source) {
+            Ok(modules) => modules,
+            Err(e) => return Some(e),
+        };
+        let first = crate::compiler::compile(&modules).err()?;
+        if first["code"] == "KS_GRANT" {
+            return Some(first);
+        }
+        Some(crate::compiler::mistakes(&modules).err().unwrap_or(first))
+    }
+
+    /// Whether the package has a right now that it lacked.
+    fn assume(&mut self, refusal: &Value) -> Result<bool> {
+        let (Some(package), Some(allow)) =
+            (refusal["package"].as_str(), refusal["allow"].as_object())
+        else {
+            return Ok(false);
+        };
+        let app = Rc::get_mut(&mut self.app).ok_or_else(manifest_error)?;
+        let Some(dep) = app.dependencies.get_mut(package) else {
+            return Ok(false);
+        };
+        let mut more = false;
+        for (right, has) in [
+            ("listen", &mut dep.listen),
+            ("service", &mut dep.service),
+            ("write", &mut dep.write),
+            ("edit", &mut dep.edit),
+        ] {
+            more |= allow.contains_key(right) && !*has;
+            *has |= allow.contains_key(right);
+        }
+        // Assumed already, and it did not help.
+        if !more {
+            return Ok(false);
+        }
+        let found = &mut self.needs;
+        let at = match found.iter().position(|item| item["package"] == package) {
+            Some(at) => at,
+            None => {
+                found.push(json!({"package": package, "needs": [], "allow": {}}));
+                found.len() - 1
+            }
+        };
+        for (right, value) in allow {
+            found[at]["allow"][right] = value.clone();
+            if let Some(list) = found[at]["needs"].as_array_mut() {
+                list.push(json!(right));
+            }
+        }
+        Ok(true)
+    }
 }
 
 /// An installed package, with who needs it and who offers it.
@@ -477,7 +560,11 @@ fn grants(dep: &Dependency) -> Vec<String> {
     let mut grants = vec![];
     #[cfg(feature = "host")]
     grants.extend(dep.grants.names());
-    for (name, given) in [("listen", dep.listen), ("service", dep.service)] {
+    for (name, given) in [
+        ("listen", dep.listen),
+        ("service", dep.service),
+        ("handlers", dep.handlers),
+    ] {
         if given {
             grants.push(name.to_owned());
         }
@@ -493,6 +580,7 @@ fn required_by<'a>(id: &str, all: &'a [Installed]) -> Vec<&'a str> {
 /// Reads why the project has a package. Compiles and changes nothing.
 pub(crate) fn why(id: &str) -> Result<Value> {
     let root = Path::new(".");
+    Change::recover(root)?;
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;
     let dep = app.dependencies.get(id).ok_or_else(|| undeclared(id))?;
     let all = installed(root, &app, &[])?;
@@ -516,6 +604,10 @@ pub(crate) fn why(id: &str) -> Result<Value> {
 /// the pin, and the folder while it still holds what was installed.
 pub(crate) fn remove(ids: &[String]) -> Result<Value> {
     let root = Path::new(".");
+    let _change = match missing(&root.join("libraries")) {
+        true => None,
+        false => Some(Change::begin(root)?),
+    };
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;
     let omit: Vec<_> = app.selection(true)?.into_iter().collect();
     let mut data = manifest(root, &app)?;
@@ -593,22 +685,4 @@ pub(crate) fn remove(ids: &[String]) -> Result<Value> {
     }
     unused.sort_unstable();
     Ok(json!({"removed": removed, "unused": unused}))
-}
-
-/// The files of a folder that holds exactly what its pin names.
-fn untouched(place: &Path, pin: &Value) -> Option<Vec<String>> {
-    // Never delete through a link.
-    for folder in [place.parent()?, place, &place.join("src")] {
-        regular(folder).ok().filter(|meta| meta.is_dir())?;
-    }
-    let text = |name: &str| read(&place.join(name), &mut (4 * 1024 * 1024)).ok();
-    let manifest = text(MANIFEST)?;
-    let info: Value = serde_json::from_str(&manifest).ok()?;
-    let mut files = vec!["src/index.kscript".to_owned()];
-    files.extend(part_names(&info).ok()?.into_iter().map(str::to_owned));
-    let parts: Vec<String> = files[1..].iter().map(|f| text(f)).collect::<Option<_>>()?;
-    let source = package_digest(&text(&files[0])?, &parts);
-    let same = pin["manifestSha256"] == digest(&manifest) && pin["sourceSha256"] == source;
-    files.push(MANIFEST.into());
-    same.then_some(files)
 }

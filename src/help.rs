@@ -77,7 +77,9 @@ Permissions for host programs
   --exec [NAME=]ABSOLUTE_FILE
                        Allow one program (up to 8 times)
   --read-env NAME      Allow reading one environment variable (repeatable)
-  --service FILE       Grant a trusted service by absolute path
+  --service FILE       Grant a trusted service by absolute path, or 'local'
+                       for a queue of this project while you develop
+  --jobs now           Run each job where it is dispatched, without a service
   --connect IP:PORT    Allow an outbound connection
   --listen 127.0.0.1:PORT
   --listen-public IPV4:PORT
@@ -144,6 +146,8 @@ Examples
         "build" if cfg!(feature = "fast-build") => {
             r#"kscript build FILE (--out PATH | --session) [--fast | --native [--release]]
               [--target x86_64-unknown-linux-musl] [--locked]
+  kscript build [FILE] --app [--out DIR] [--target NAME,...] [--service PATH]
+              [--parts DIR] [--locked]
 
   --out PATH   Write a new executable without replacing an existing file
   --session    Read one JSON request per line, e.g. {"out":"demo"}
@@ -152,30 +156,46 @@ Examples
   --release    With --out and --native: a smaller executable, slower to build
   --locked     Verify the dependency lock before each build
 
-Example
-  kscript build main.kscript --out demo"#
+Desktop apps, for a script with windows
+  --app        Make something a person opens with a double click, with the name,
+               the icon and the rights under app in kscript.json
+  --out DIR    Where it goes (default dist, beside kscript.json)
+  --target     macos-arm64, macos-x64, windows-x64, windows-arm64, linux-x64
+               or linux-arm64. The default is this system
+  --service    kscript-services, for an app with that right
+  --parts DIR  A folder with the programs of a release, instead of the network
+
+Examples
+  kscript build main.kscript --out demo
+  kscript build --app
+  kscript build --app --target macos-arm64,windows-x64"#
         }
         "build" => {
             "kscript build FILE (--out PATH [--native --release] | --session) [--locked]\n\nThis minimal CLI uses rustc. Install the developer CLI for bundled builds."
         }
         "lib" => {
             r#"kscript lib list [--global]
-  kscript lib add PACKAGE[@VERSION] [--global]
+  kscript lib add PACKAGE[@VERSION] [--allow RIGHT,...] [--global]
+  kscript lib update [PACKAGE...] [--dry-run] [--anyway]
   kscript lib remove PACKAGE...
   kscript lib why PACKAGE
   kscript lib get [--global] [--omit=LABEL,...]
 
   list, ls  Show project libraries or global tools without changing selection
   add       Add a package from the installed catalogue or a local directory,
-            with the packages it needs. Lists the permissions they need and
-            gives none
+            with the packages it needs. Lists the rights they need and gives
+            none but those after --allow: service, listen, write, edit
+  update    Move libraries up to the versions of this KScript release. Changes
+            nothing when the main program would not compile, except with
+            --anyway. Needs no network and gives no rights
   remove    Take packages out of the project with their permissions
   why       Show which libraries need a package and which offer it as a member
   get       Save the selection for the current manifest
 
 Examples
   kscript lib add kscript/html
-  kscript lib add kscript/ide
+  kscript lib add kscript/worker --allow service
+  kscript lib update --dry-run
   kscript lib list --global
   kscript lib get --omit=dev,local,ci"#
         }
@@ -217,17 +237,59 @@ Run the scheduled tasks of schedule.kscript, beside kscript.json.
   list         Show each task and when it is next
   run NAME     Do one task now
 
-The options are those of 'kscript help run'. A queue needs --service FILE.
+The options are those of 'kscript help run'. A queue needs --service FILE,
+or --service local while you develop.
 
 Example
   kscript schedule --service /srv/app/kscript-services"#
+        }
+        #[cfg(all(feature = "host", feature = "ide"))]
+        "shell" => {
+            r#"kscript shell [OPTIONS]
+
+Type a line and see its value. Later lines see the imports, functions, types
+and variables of earlier ones. A line that fails changes no variable.
+End with exit or Ctrl-D.
+
+It has no rights except those that you give here, and no line can add one:
+  --read DIR, --write DIR, --edit DIR, --read-env NAME, --connect IP:PORT,
+  --service FILE, --exec FILE. 'kscript help run' explains them.
+  --memory SIZE, --deadline SECONDS and --steps N set the limits.
+
+Lines can also come from a pipe. The exit code is then 1 if one failed.
+
+Examples
+  kscript shell --read .
+  echo '1 + 1' | kscript shell"#
+        }
+        #[cfg(all(feature = "host", feature = "ide"))]
+        "worker" => {
+            r#"kscript worker [WORDS] [OPTIONS]
+  kscript build worker --out FILE [--locked]
+
+Run the jobs of the project's queues: every job of a file that the main
+program imports. Ctrl-C lets the running job finish. Press it again to stop now.
+
+  (no words)     Keep running and wait for jobs
+  once           Do the jobs that are ready and end
+  list           Show the queues and their jobs
+  --queue A,B    Only these queues, the first one first
+  --workers N    Work on up to N jobs at once (1..16, default 1)
+  --json         One JSON line for each job
+
+The other options are those of 'kscript help run'. A handler has the rights
+that you give here. Build the worker to run it in production.
+
+Example
+  kscript worker --service local --read covers"#
         }
         #[cfg(feature = "host")]
         "make" => {
             r#"kscript make [--list]
   kscript make TYPE NAME[,NAME...] [--dry-run]
   kscript make templates [TYPE...] [--dry-run]
-  kscript make app DIR [--web|--api|--fullstack]
+  kscript make component NAME --for window [--dry-run]
+  kscript make app DIR [--web|--api|--fullstack|--desktop]
   kscript make app DIR --issues [--dry-run]
   kscript make lib NAME DIR
 
@@ -262,7 +324,8 @@ Rights, for every test of this run
   --write DIR       Create files in DIR
   --edit DIR        Create and change files in DIR
   --read-env NAME   Read one variable. Repeat it for more
-  --service FILE    Use the service program FILE
+  --service FILE    Use the service program FILE, or 'local' for a fresh queue
+  --jobs now        Run each job where it is dispatched, without a service
   --temp-data       With fresh data for each test file, deleted afterwards
 
 Nothing in a project gives a test a right. Examples in the code get none.
@@ -448,7 +511,9 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
         {
             let serve = "  serve       Serve an HTTP application on loopback by default\n";
             let schedule = "  schedule    Run the scheduled tasks of schedule.kscript\n";
-            text = text.replace(serve, &format!("{serve}{schedule}"));
+            let worker = "  worker      Run the jobs of the project's queues\n";
+            let shell = "  shell       Type lines and see their values\n";
+            text = text.replace(serve, &format!("{serve}{schedule}{worker}{shell}"));
         }
         let commands = crate::modules::commands::discovery();
         // A library command owns its name, so the core line would list it twice.

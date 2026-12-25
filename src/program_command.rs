@@ -34,6 +34,7 @@ pub fn run(command: &str, args: &[String], human: bool) -> Result<Option<ExitCod
     modules::environment::ask(&mut vec![], &mut false)?;
     graph[0].start_environment()?;
     let mut compiled = compiler::compile(&graph)?;
+    crate::not_in_production()?;
     compiled.program.arm_reads();
     compiled.program.lend();
     system::configure(&options).map_err(|code| failure(&code))?;
