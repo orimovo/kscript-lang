@@ -5151,7 +5151,8 @@ impl Compiler<'_, '_> {
                     "hostBodyBytes" if adapter => (3, "bytes"),
                     "hostBodySave" if adapter => (2, "bool"),
                     "hostPeer" if adapter => (0, "map?"),
-                    "hostNote" if adapter => (2, "bool"),
+                    "hostNote" | "hostCookie" if adapter => (2, "bool"),
+                    "hostCookies" if adapter => (0, "string"),
                     "hostRead" | "hostReceive" => (1, "string"),
                     "hostReadBytes" => (3, "bytes"),
                     "hostReceiveBytes" => (1, "string?"),
@@ -5201,6 +5202,8 @@ impl Compiler<'_, '_> {
                             | "hostPeer"
                             | "hostNote"
                             | "hostRoute"
+                            | "hostCookie"
+                            | "hostCookies"
                     );
                 if !files && (explicit || grants.any()) && !grants.allows(n) {
                     let mut refusal = err(
@@ -5720,7 +5723,10 @@ impl Compiler<'_, '_> {
             self.hold_contracts(owner, g, &mut inferred);
             // `fn read<T>(key: string): T?` gives what its caller asks for,
             // and null for a value that is something else.
-            let open = g.result.as_deref().and_then(|result| result.strip_suffix('?'));
+            let open = g
+                .result
+                .as_deref()
+                .and_then(|result| result.strip_suffix('?'));
             if let (Some(open), Some((_, place))) = (open, placed)
                 && !g.record
                 && g.vars.iter().any(|v| v == open)

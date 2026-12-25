@@ -17,6 +17,7 @@ use std::{
 
 const FRAME: usize = 64 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(5);
+const COOKIES: usize = 8;
 /// How long a worker keeps what the host has no room to send.
 pub(crate) const ROOM: Duration = Duration::from_secs(2);
 // The longest run deadline an operator can set.
@@ -199,6 +200,8 @@ struct Host {
     ask: bool,
     // Static files the HTTP adapter may serve, and their remembered hashes.
     assets: Option<PathBuf>,
+    /// By name and domain, what `hostCookie` keeps for the answer.
+    cookies: Vec<(String, String)>,
     files: crate::files::Files,
     listen: Option<SocketAddrV4>,
     listener: Option<Arc<OnceLock<Checked<TcpListener>>>>,
@@ -865,8 +868,8 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
         | "hostPrintError" | "hostRoute" => 1,
         "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete"
-        | "hostNote" => 2,
-        "hostClock" | "hostTerminal" | "hostPeer" | "hostInRequest" => 0,
+        | "hostNote" | "hostCookie" => 2,
+        "hostClock" | "hostTerminal" | "hostPeer" | "hostInRequest" | "hostCookies" => 0,
         #[cfg(feature = "testing")]
         crate::test_app::CALL => 1,
         _ => return Err(DENIED.into()),
@@ -1040,6 +1043,21 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             host.route.clear();
             host.route.push_str(pattern);
             Ok(Val::Bool(true))
+        }
+        // The lines that every answer to this request carries. Without a line it
+        // says whether there is still an answer to come.
+        ("hostCookie", [Val::Str(name), Val::Str(line)]) => {
+            let cookies = &mut host.cookies;
+            cookies.retain(|(known, _)| **known != **name);
+            let room = host.stream.is_some() && cookies.len() < COOKIES;
+            if room && !line.is_empty() {
+                cookies.push((name.to_string(), line.to_string()));
+            }
+            Ok(Val::Bool(room))
+        }
+        ("hostCookies", []) => {
+            let lines: String = host.cookies.iter().map(|(_, line)| &**line).collect();
+            Ok(Val::Str(lines.into()))
         }
         ("hostSocket", [Val::Map(request)]) => host.socket(request, deadline),
         ("hostReceive", [Val::Str(delimiter)]) => host.receive(delimiter, deadline),
@@ -1718,6 +1736,7 @@ impl Host {
         self.deadline = Some(until);
         // What an earlier request left behind says nothing about this one.
         crate::runtime::failed();
+        self.cookies.clear();
         crate::runtime::until(until);
         crate::memory::accepted(until);
         until
@@ -1971,6 +1990,7 @@ impl Host {
         self.near = false;
         self.asked.clear();
         self.route.clear();
+        self.cookies.clear();
         BODY.take();
         if let Some(id) = self.current.take() {
             self.sockets.release(id);
