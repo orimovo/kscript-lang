@@ -134,6 +134,44 @@ def table():
                       f" | {us:.1f} us and {sleeps:.2f} sleeps a request")
 
 
+def bursts(trials=12, rounds=4, count=512):
+    """The load of the whole comparison: all servers are up, and each is asked 512 requests in turn."""
+    rps = collections.defaultdict(list)
+    used = collections.defaultdict(lambda: collections.defaultdict(lambda: [0, 0]))
+    walls = collections.Counter()
+    for t in range(trials):
+        order = list(SERVERS)
+        order = order[t % len(order):] + order[:t % len(order)]
+        up = {name: start(name) for name in order}
+        took = collections.Counter()
+        for r in range(rounds):
+            for name in order[r % len(order):] + order[:r % len(order)]:
+                p, addr = up[name]
+                before = threads(p.pid)
+                out = load(addr, count)
+                after = threads(p.pid)
+                took[name] += out["wallNs"]
+                for key, v in after.items():
+                    was = before.get(key, (0, 0, 0))
+                    total = used[name][key[0]]
+                    total[0] += v[0] - was[0]
+                    total[1] += v[1] - was[1]
+        for name, ns in took.items():
+            rps[name].append(count * rounds * 1e9 / ns)
+            walls[name] += ns
+        for p, _ in up.values():
+            stop(p)
+    print(f"\n== bursts of {count} requests, all servers up, {trials} trials of {count * rounds}")
+    for name in SERVERS:
+        shares = [(a / b - 1) * 100 for a, b in zip(rps[name], rps["Go"])]
+        server = sum(on for on, _ in used[name].values()) / walls[name]
+        print(f"BROW {name} | req/s {statistics.median(rps[name]):.0f} | to Go {statistics.median(shares):+.1f}% | processors used while loaded: server {server:.2f}")
+        for role, (on, waiting) in sorted(used[name].items()):
+            if name != "Go" and on / walls[name] > .005:
+                many = 3 if role == "built" and name.endswith("4 workers") else 1
+                print(f"BTHREAD {name} | {role} x{many} | each: on a processor {100 * on / walls[name] / many:.1f}%, waiting for one {100 * waiting / walls[name] / many:.1f}%")
+
+
 def reason(stack):
     text = " ".join(stack)
     for title, pattern in (("accept4: no connection waiting", r"sys_accept4|do_accept|inet_csk_accept"),
@@ -196,6 +234,7 @@ def trace(name, seconds=1.5):
     stacks = collections.defaultdict(collections.Counter)
     running, cpu_time, cpu_since = {}, collections.Counter(), {}
     first, last = seen[0][0], seen[-1][0]
+    queued, waited = {}, collections.defaultdict(list)
 
     def change(tid, now, new):
         if tid in roles:
@@ -211,6 +250,9 @@ def trace(name, seconds=1.5):
                 wakers[roles[target], state[target], "idle" if tid == 0 else roles.get(tid, comm)] += 1
                 change(target, now, "waiting for a processor")
                 woken_at[target] = now
+                t = re.search(r"target_cpu=(\d+)", detail)
+                there = running.get(int(t[1]), "unknown") if t else "unknown"
+                queued[target] = (now, "woken, its processor was idle" if there == "idle" else f"woken, its processor ran {there}")
             continue
         m = next((m for r in SWITCH if (m := r.search(detail))), None)
         if not m:
@@ -222,12 +264,16 @@ def trace(name, seconds=1.5):
         cpu_since[cpu] = now
         if prev in roles:
             if prev_state.startswith("R"):
+                queued[prev] = (now, "pushed off by " + running[cpu])
                 change(prev, now, "waiting for a processor")
             else:
                 why = "asleep: " + reason(stack)
                 stacks[roles[prev], why][" < ".join(s for s in stack[:14] if s != "[unknown]")] += 1
                 change(prev, now, why)
         if nxt in roles:
+            if nxt in queued:
+                at, kind = queued.pop(nxt)
+                waited[roles[nxt], kind].append((now - at) * 1e6)
             if nxt in woken_at:
                 latency[roles[nxt]].append((now - woken_at.pop(nxt)) * 1e6)
             change(nxt, now, "on a processor")
@@ -255,6 +301,10 @@ def trace(name, seconds=1.5):
         values.sort()
         print(f"WAKE {role}: {len(values) / requests:.2f} a request, from waking to running: median {values[len(values) // 2]:.1f} us,"
               f" p90 {values[len(values) * 9 // 10]:.1f} us, sum {sum(values) / requests:.1f} us a request")
+    for (role, kind), v in sorted(waited.items(), key=lambda x: (x[0][0], -sum(x[1]))):
+        v.sort()
+        print(f"QUEUE {role} | {kind} | {len(v) / requests:.2f} a request | median {v[len(v) // 2]:.1f} us, p90 {v[len(v) * 9 // 10]:.1f} us | {sum(v) / requests:.1f} us a request")
+    print(f"PERREQ one request every {1e6 / traced:.1f} us")
     for (role, why, by), c in wakers.most_common(14):
         print(f"WAKER {role} | {why} | by {by} | {c / requests:.2f} a request")
     for (role, why), found in stacks.items():
@@ -284,5 +334,6 @@ def trace(name, seconds=1.5):
             print(f"  MW {did} | {100 * t / whole:.1f}%")
 
 
+bursts()
 table()
 trace("KScript 1 worker")
