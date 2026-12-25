@@ -805,6 +805,7 @@ Executed: `tests/moments.rs`, `tests/web_addresses.rs`, `tests/clock_and_random.
 | Names in a built program | Only paths from the folder of the main file. `--no-places` has none. A visitor sees none |
 | A line of the log | No hidden value, no line end or control character of a value, 16 KiB. A field cannot replace one of the logger's own: `log::named` gives it an underscore, also when that name is taken |
 | The line of a failed request, `log::failed` and `system::told` | Method when it is a usual one, status, type or code, `file:line` of the program, time. No address, query, header, body, visitor or text of the error. A thrown type can hold anything, so only a short name passes |
+| `log::ready`, before a service writes | No request waits for whoever reads the log. A pipe that another program fills before the start can still hold up a start on Windows |
 | `hostLog` without a right | A package learns nothing from it and writes nowhere else. `hostLogged` is `KS_TEST_ONLY` |
 
 Executed on macOS, in the VM and as built programs: the tests named in [the progress file](progress/2026-12-24-scripts.md#errors-limits-and-the-log). Not run: Windows, a real collector of log lines.
