@@ -30,6 +30,14 @@ The POSIX bootstrap can also run from a local file with curl or wget and a syste
 
 The default root is `~/.kscript`. Pass `--root DIR` or `-Root DIR` to override it. Default installs persist the bin directory in the zsh, Bash, sh or fish startup configuration or in the Windows user PATH. Open a new terminal. A child process cannot update an existing POSIX shell, so use the printed activation command for that shell. Custom roots and `--no-modify-path` or `-NoModifyPath` skip persistent edits. The installer verifies the staged version and profile before replacing its managed bin directory. It preserves unrelated configuration, rejects linked or unmanaged bin directories and restores the prior installation on a failed promotion. Stop busy executables before upgrading on Windows.
 
+| In the bin directory of an installation | Upgrade | Uninstall |
+| --- | --- | --- |
+| Your own file, such as `kscript-services` and its settings | Kept, with the same content and rights | Left and named. Move it out before you install there again |
+| A file with a name that the installer uses | Replaced | Removed |
+| A link, junction or folder of your own | Refused, with its name. Move it out | Left and named |
+
+Setup deletes only the files that it installs, never a folder with something else in it. After an interrupted or failed upgrade, `.kscript-setup` in the root can hold your files. Move them out before you delete it.
+
 ## Pin a release and library catalogue
 
 The default commands install the catalogue pinned by the release, the one [catalogue.json](../catalogue.json) named when it was cut. To pin a compiler release with a specific catalogue, use the release tag in the script URL and `--libraries-tag` (`-LibrariesTag` on Windows). The tags are listed on the [compiler](https://github.com/orimovo/kscript-lang/releases) and [libraries](https://github.com/orimovo/kscript-libraries/releases) release pages. A preview catalogue can include prerelease packages. If a newer signed catalogue is already installed, the installer refuses to replace it with an older one, so pass its tag or a later one.

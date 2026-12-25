@@ -141,7 +141,7 @@ A `kscript/` package never takes that list. What it may do through a reviewed ad
 | `"edit": true` | The same over a file that is there, below `--edit` |
 | `"handlers": true` | Call functions of the application [with the rights of the application](security.md#a-librarys-own-program). `kscript/desktop` may without it |
 
-The same list delegates the [clock and named environment variables](security.md#clock-and-environment), as in `"host":["clock","env:API_KEY"]`. Adding a name needs `kscript lock` again. Put the value in `.env`, or allow the one of your shell with `--read-env API_KEY`.
+The same list delegates [named environment variables](security.md#clock-and-environment), as in `"host":["env:API_KEY"]`. The clock and random bytes need no entry. Adding a name needs `kscript lock` again. Put the value in `.env`, or allow the one of your shell with `--read-env API_KEY`.
 
 In `main.kscript`, write `import "acme/config" as config` and then `echo config.greeting()`.
 
@@ -160,7 +160,7 @@ Removing the runtime grant produces `KS_GRANT`. Editing the library invalidates 
 The compiler reads such a line and checks the folder against it. **Nothing fetches yet**: `lib add`, `restore` and `update` for these packages are planned.
 
 ```text
-"acme/slugs": {"version": "1.2.0", "commit": "<40 hex>", "sha256": "<64 hex>", "host": ["clock"]}
+"acme/slugs": {"version": "1.2.0", "commit": "<40 hex>", "sha256": "<64 hex>", "host": ["env:API_KEY"]}
 ```
 
 | Rule | Detail |
@@ -456,6 +456,7 @@ export fn command(words: list<string>): map {
 | Where it may stand | As the whole body of a library function without parameters |
 | `command(words)` | Gets every word after the name. Returns `text`, and if it likes `exitCode` and `files` |
 | `files` | New files as `{path: "migrations/0002_x.kscript", text: ".."}`, in a folder of the library. All of them or none, and never over one that is there |
+| What the command prints | `echo`, also in a block of the project that it runs. Without a terminal it goes to standard error, so that standard output is one JSON document |
 | The project's own program | Is checked and locked as usual, and does not run |
 | Rights | None without a flag: `--service`, `--connect`, `--read`, `--read-env`, `--exec`. Also `--deadline` and `--memory`. Every word after `--` goes to the library |
 | Time | One call may take as long as the run, 15 minutes or `--deadline` |

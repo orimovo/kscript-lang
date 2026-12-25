@@ -65,9 +65,14 @@ if (!(Test-KScriptDirectory $directory)) { Write-Output 'KScript is already abse
 
 # Share the native setup lock. CreateNew fails if setup left a directory or
 # another remover holds the file. Never clean a previous installation backup.
-$lock = [IO.FileStream]::new([IO.Path]::Combine($Root, '.kscript-setup'),
-    [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None,
-    4096, [IO.FileOptions]::DeleteOnClose)
+$lockPath = [IO.Path]::Combine($Root, '.kscript-setup')
+try {
+    $lock = [IO.FileStream]::new($lockPath,
+        [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None,
+        4096, [IO.FileOptions]::DeleteOnClose)
+} catch {
+    throw "Cannot acquire setup lock $lockPath. After an interrupted setup it can hold your own files: look inside and move them out before you delete it. ($($_.Exception.Message))"
+}
 try {
     $bin = [IO.Path]::Combine($Root, 'bin')
     if (!(Test-KScriptDirectory $bin)) { Write-Output 'KScript is already absent.'; return }
@@ -97,6 +102,11 @@ try {
         $env:Path = Remove-KScriptPath $env:Path $bin
     }
     [IO.File]::Delete($marker)
-    if (![IO.Directory]::GetFileSystemEntries($bin).Length) { [IO.Directory]::Delete($bin) }
+    $left = [IO.Directory]::GetFileSystemEntries($bin)
+    if (!$left.Length) { [IO.Directory]::Delete($bin) }
     Write-Output "Removed KScript from $bin."
+    if ($left.Length) {
+        Write-Output "Left in $bin, not installed by KScript. Move these out before you install here again:"
+        foreach ($entry in $left) { [IO.Path]::GetFileName($entry) }
+    }
 } finally { $lock.Dispose() }

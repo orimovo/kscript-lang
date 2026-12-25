@@ -35,6 +35,8 @@ const DENIED: &str = "KS_GRANT";
 // once all of its request is in. No program sees this.
 const STOPPED: &str = "KS_CANCELLED";
 const LIMIT: &str = "KS_VALUE_LIMIT";
+/// The most random bytes of one call.
+const MAX_RANDOM_BYTES: usize = 65536;
 const MISSING: &str = "KS_FILE_MISSING";
 const MAX_NOTES: usize = 10_000;
 const MAX_ENV: usize = 16;
@@ -1221,7 +1223,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         "hostExchange" | "hostWrite" | "hostSend" | "hostBodyAccept" | "hostBodySave"
         | "hostServiceBytes" => 2,
         "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
-        | "hostPrintError" | "hostRoute" => 1,
+        | "hostPrintError" | "hostRoute" | "hostRandom" | "hostSetClock" => 1,
         "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete"
         | "hostNote" | "hostTell" | "hostCookie" | "hostReadOrNull" => 2,
         "hostSeal" => 3,
@@ -1266,8 +1268,8 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     }
     // Before the first receive, all workers must follow the same startup path.
     // In particular do not duplicate an effect for every idle worker.
-    // Reading the clock or a granted variable is not an effect, and a line on
-    // standard error is one that `echo` has too.
+    // Reading the clock, random bytes or a granted variable is not an effect,
+    // and a line on standard error is one that `echo` has too.
     if parallel()
         && !deadline_active()
         && !matches!(
@@ -1276,6 +1278,7 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                 | "hostByteLength"
                 | "hostInRequest"
                 | "hostClock"
+                | "hostRandom"
                 | "hostEnv"
                 | "hostTerminal"
                 | "hostPrintError"
@@ -1377,12 +1380,10 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                 Val::List(args),
             ],
         ) => host.app(app, kind, name, args, deadline),
-        ("hostClock", []) => SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .ok()
-            .and_then(|d| i64::try_from(d.as_millis()).ok())
-            .map(Val::Int)
-            .ok_or("KS_IO"),
+        ("hostClock", []) => clock(),
+        ("hostRandom", [Val::Int(count)]) => random(*count),
+        ("hostSetClock", [Val::Int(at)]) => set_clock(Some(*at)),
+        ("hostSetClock", [Val::Null]) => set_clock(None),
         ("hostNote", [Val::Str(name), value]) => NOTES.with_borrow_mut(|notes| {
             let before = match value {
                 Val::Null => notes.get(&**name).cloned(),
@@ -1673,6 +1674,92 @@ pub(crate) fn open_text(
     (found.len() <= MAX_BYTES as u64)
         .then_some(file)
         .ok_or(LIMIT)
+}
+
+/// `None` outside `kscript test`. Inside it, the time that a case holds the clock at.
+#[cfg(feature = "testing")]
+static TEST_CLOCK: std::sync::Mutex<Option<Option<i64>>> = std::sync::Mutex::new(None);
+
+#[cfg(feature = "testing")]
+fn test_clock() -> std::sync::MutexGuard<'static, Option<Option<i64>>> {
+    TEST_CLOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Each case of a test starts at the real time.
+#[cfg(feature = "testing")]
+pub(crate) fn real_clock() {
+    *test_clock() = Some(None);
+}
+
+fn set_clock(_at: Option<i64>) -> Result<Val, &'static str> {
+    #[cfg(feature = "testing")]
+    if let Some(held) = test_clock().as_mut() {
+        *held = _at;
+        return Ok(Val::Bool(true));
+    }
+    Err("KS_TEST_ONLY")
+}
+
+fn clock() -> Result<Val, &'static str> {
+    #[cfg(feature = "testing")]
+    if let Some(Some(at)) = *test_clock() {
+        return Ok(Val::Int(at));
+    }
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_millis()).ok())
+        .map(Val::Int)
+        .ok_or("KS_IO")
+}
+
+/// Bytes from the system's secure source as hexadecimal digits. There is no
+/// other source: without it the program stops.
+/// The steps that `hostRandom` costs beyond its own: one for each byte asked.
+/// A count that it refuses draws nothing.
+pub(crate) fn random_steps(stack: &[Val]) -> usize {
+    match stack.last() {
+        Some(&Val::Int(count)) => usize::try_from(count)
+            .ok()
+            .filter(|count| *count <= MAX_RANDOM_BYTES)
+            .unwrap_or(0),
+        _ => 0,
+    }
+}
+
+fn random(count: i64) -> Result<Val, &'static str> {
+    let count = usize::try_from(count)
+        .ok()
+        .filter(|count| (1..=MAX_RANDOM_BYTES).contains(count))
+        .ok_or(LIMIT)?;
+    let mut bytes = vec![0; count];
+    entropy(&mut bytes).ok_or("KS_ENTROPY")?;
+    let digit = |half: u8| char::from(b"0123456789abcdef"[usize::from(half)]);
+    let hex: String = bytes
+        .iter()
+        .flat_map(|byte| [digit(byte >> 4), digit(byte & 15)])
+        .collect();
+    Ok(Val::Str(hex.into()))
+}
+
+#[cfg(unix)]
+fn entropy(into: &mut [u8]) -> Option<()> {
+    let mut source = std::fs::File::open("/dev/urandom").ok()?;
+    std::io::Read::read_exact(&mut source, into).ok()
+}
+
+// `ProcessPrng`, which needs `unsafe` when called from this crate.
+#[cfg(all(windows, feature = "host"))]
+fn entropy(into: &mut [u8]) -> Option<()> {
+    getrandom::fill(into).ok()
+}
+
+// A `--native` build on Windows has no crates to take it from.
+#[cfg(not(any(unix, all(windows, feature = "host"))))]
+fn entropy(_into: &mut [u8]) -> Option<()> {
+    None
 }
 
 /// When a file last changed, in milliseconds since 1970 as `hostClock` counts.

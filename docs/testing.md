@@ -101,7 +101,7 @@ A failed helper throws `TestFailure`. The report shows your line that called it 
 
 `kscript lib add kscript/test-app` lets a test open pages, follow links and stay the same visitor. Nothing listens.
 
-```kscript next
+```kscript test
 import "kscript/test-app" as app
 
 fn testOrder() {
@@ -168,6 +168,21 @@ fn testMorning() {
     test.equal(greeting(Fixed(value: 9)), "Morning")
 }
 ```
+
+## Fix the date and time
+
+`clock.freeze` of `kscript/clock` holds the clock until the case ends, also for the libraries that read it. `at` is Unix time in milliseconds, and `null` goes back to the real time.
+
+```kscript test
+import "kscript/clock" as clock
+
+fn testNewYearsEve() {
+    clock.freeze(at: 1767225599000)
+    assert(clock.today() == {year: 2025, month: 12, day: 31})
+}
+```
+
+Providers keep their own clocks: a lock, a queue or a database query still sees the real time.
 
 ## Give a setting another value
 

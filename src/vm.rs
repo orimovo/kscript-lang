@@ -913,6 +913,9 @@ impl Program {
                 #[cfg(feature = "host")]
                 Host(k) => {
                     output.send()?;
+                    if &*strings[k] == "hostRandom" {
+                        charge!(crate::system::random_steps(&stack));
+                    }
                     let value = crate::system::call(&strings[k], &mut stack)?;
                     // What came before the wait is over: a window may stay open.
                     if crate::own::HERE && &*strings[k] == "hostOwnWait" {

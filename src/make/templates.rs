@@ -202,7 +202,7 @@ pub(super) const TEMPLATES: &[(&str, &str, &str, &str)] = &[
     (
         "seeder",
         "database/seeders/{{file}}.kscript",
-        "Initial records for an id and name table",
+        "Rows that fill the database, for kscript db seed",
         include_str!("stubs/seeder.kscript"),
     ),
     (

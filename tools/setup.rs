@@ -9,7 +9,9 @@ mod path;
 mod version;
 
 use std::{
-    env, fs,
+    env,
+    ffi::OsString,
+    fs,
     io::{self, Write},
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
@@ -38,6 +40,10 @@ const EXTENSION: &str = "kscript-ide.vsix";
 const INDEX: &str = "kscript-registry-v1.json";
 const SIGNATURE: &str = "kscript-registry-v1.sig";
 const MARKER: &str = ".kscript-install";
+// The names that setup installs. A file of any other name is not ours.
+const OURS: [&str; 8] = [
+    MARKER, CLI, FORMATTER, STYLES, EXTENSION, CATALOG, INDEX, SIGNATURE,
+];
 const PRODUCTION: bool = cfg!(production);
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -53,7 +59,8 @@ fn linked(metadata: &fs::Metadata) -> bool {
     metadata.is_symlink()
 }
 
-/// Permit only an absent, empty or managed bin directory.
+/// Permit only an absent, empty or managed bin directory. A managed one may
+/// hold ordinary files of others, which an upgrade keeps.
 fn check_destination(bin: &Path) -> Result<bool> {
     let meta = match bin.symlink_metadata() {
         Ok(meta) => meta,
@@ -66,25 +73,95 @@ fn check_destination(bin: &Path) -> Result<bool> {
     let unmanaged = || format!("Refusing to replace unmanaged files in {}", bin.display());
     let mut empty = true;
     let mut marked = false;
+    let mut refused = None;
     for entry in fs::read_dir(bin)? {
         let entry = entry?;
         let meta = entry.path().symlink_metadata()?;
         let name = entry.file_name();
-        if linked(&meta)
-            || !meta.is_file()
-            || ![MARKER, CLI, FORMATTER, STYLES, EXTENSION, CATALOG, INDEX, SIGNATURE]
-                .iter()
-                .any(|n| name == *n)
-        {
-            return Err(unmanaged().into());
-        }
         empty = false;
         marked |= name == MARKER;
+        if linked(&meta) || !meta.is_file() {
+            refused = Some(entry.path());
+        }
     }
     if !empty && !marked {
         return Err(unmanaged().into());
     }
+    if let Some(path) = refused {
+        return Err(format!(
+            "Refusing {}: it is a link, a folder or a special file. Move it out of {}, then run setup again.",
+            path.display(),
+            bin.display()
+        )
+        .into());
+    }
     Ok(true)
+}
+
+/// Move a file to a free name, and never replace what has the name. A second
+/// name for the file, then the first one goes, keeps its bytes and rights.
+fn place(from: &Path, to: &Path) -> io::Result<()> {
+    match fs::hard_link(from, to) {
+        Ok(()) => waiting(from, || fs::remove_file(from)),
+        // Some disks and owners allow no second name.
+        Err(_) => take(from, to),
+    }
+}
+
+/// The same by a rename, which would replace what has the name: hold it first.
+fn take(from: &Path, to: &Path) -> io::Result<()> {
+    fs::File::create_new(to)?;
+    rename(from, to).inspect_err(|_| {
+        let _ = fs::remove_file(to);
+    })
+}
+
+/// Move the files of others from the old folder into the new one. This works
+/// while one of them runs.
+fn carry(from: &Path, to: &Path, moved: &mut Vec<OsString>) -> io::Result<()> {
+    // List first: moving entries out of a folder can upset reading it.
+    let names = fs::read_dir(from)?
+        .map(|entry| Ok(entry?.file_name()))
+        .collect::<io::Result<Vec<_>>>()?;
+    for name in names {
+        if OURS.iter().any(|n| name == *n) {
+            continue;
+        }
+        let target = to.join(&name);
+        match place(&from.join(&name), &target) {
+            Ok(()) => moved.push(name),
+            // Our name in other letters, where the file system ignores case.
+            Err(e)
+                if e.kind() == io::ErrorKind::AlreadyExists
+                    && OURS.iter().any(|n| name.eq_ignore_ascii_case(n)) => {}
+            Err(e) => {
+                let message = format!("Cannot move a file to {} ({e})", target.display());
+                return Err(io::Error::other(message));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Delete an installation that was set aside: the files that setup installs, one
+/// by one, and then the folder. Anything else stays on disk, also what arrives
+/// meanwhile, because nothing here deletes a folder with what is in it.
+fn remove_previous(previous: &Path) -> io::Result<()> {
+    for name in OURS {
+        let file = previous.join(name);
+        match waiting(&file, || fs::remove_file(&file)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    // Waiting empties no folder that holds something of others.
+    let theirs = fs::read_dir(previous)?.any(|entry| {
+        entry.is_ok_and(|e| !OURS.iter().any(|n| e.file_name().eq_ignore_ascii_case(n)))
+    });
+    if theirs {
+        return fs::remove_dir(previous);
+    }
+    waiting(previous, || fs::remove_dir(previous))
 }
 
 // An exclusive directory under the install root keeps renames on one volume
@@ -103,7 +180,7 @@ impl Work {
             builder
         };
         builder.create(&path).map_err(|e| {
-            format!("Cannot create {} ({e}). If setup was interrupted, check for a previous installation in this directory before retrying.", path.display())
+            format!("Cannot create {} ({e}). After an interrupted setup it can hold your own files beside the previous installation. Look inside and move them out before you delete it.", path.display())
         })?;
         Ok(Self(path))
     }
@@ -250,18 +327,18 @@ fn verify(stage: &Path) -> Result<Option<String>> {
     Ok((!tag.is_empty()).then(|| tag.to_owned()))
 }
 
-/// Windows refuses to move a file, or a directory holding one, while another
-/// process has it open. Scanners do that briefly to a just-run executable, so
-/// wait for them. A lock that stays still fails the install.
-fn rename(from: &Path, to: &Path) -> io::Result<()> {
+/// Windows refuses to move or delete a file, or a directory holding one, while
+/// another process has it open. Scanners do that briefly to a just-run
+/// executable, so wait for them. A lock that stays still fails the install.
+fn waiting(path: &Path, mut step: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     let start = Instant::now();
     let mut delay = Duration::from_millis(10);
     loop {
-        match fs::rename(from, to) {
-            // Access denied and sharing violation.
+        match step() {
+            // Access denied, sharing violation and a deletion still pending.
             Err(e)
                 if cfg!(windows)
-                    && matches!(e.raw_os_error(), Some(5 | 32))
+                    && matches!(e.raw_os_error(), Some(5 | 32 | 145))
                     && start.elapsed() < Duration::from_secs(10) =>
             {
                 // Say so before waiting: stopping mid-swap leaves a manual restore.
@@ -270,7 +347,7 @@ fn rename(from: &Path, to: &Path) -> io::Result<()> {
                     let _ = writeln!(
                         io::stderr(),
                         "Waiting for another process to release {}. Do not stop setup.",
-                        from.display()
+                        path.display()
                     );
                 }
                 std::thread::sleep(delay);
@@ -281,17 +358,28 @@ fn rename(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
+fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    waiting(from, || fs::rename(from, to))
+}
+
 fn replace(bin: &Path, stage: &Path) -> Result<()> {
     let previous = stage.with_file_name("previous");
     let upgrading = check_destination(bin)?;
     if upgrading {
-        rename(bin, &previous).map_err(|e| format!("Cannot move aside {} ({e})", bin.display()))?;
+        rename(bin, &previous).map_err(|e| {
+            format!(
+                "Cannot move aside {} ({e}). Stop programs that run from this folder, then run setup again.",
+                bin.display()
+            )
+        })?;
         // The move can wait on a lock, and `previous` is deleted below, so
         // check again what was actually moved.
         if let Err(error) = check_destination(&previous) {
             rename(&previous, bin).map_err(|e| {
                 format!("{error}. Restore {} to {} ({e}).", previous.display(), bin.display())
             })?;
+            // Name the file where the user finds it again.
+            check_destination(bin)?;
             return Err(error);
         }
     }
@@ -307,10 +395,42 @@ fn replace(bin: &Path, stage: &Path) -> Result<()> {
         return Err(format!("Cannot install into {} ({error})", bin.display()).into());
     }
     if upgrading {
-        fs::remove_dir_all(&previous).map_err(|e| {
+        let mut moved = Vec::new();
+        if let Err(error) = carry(&previous, bin, &mut moved) {
+            // The new folder held files that others could reach. It goes
+            // aside, never back into the staging folder that gets deleted.
+            let failed = stage.with_file_name("failed");
+            for name in &moved {
+                // One that cannot go back, as its name is taken now, stays in
+                // the folder that is set aside.
+                let _ = place(&bin.join(name), &previous.join(name));
+            }
+            rename(bin, &failed)
+                .and_then(|()| rename(&previous, bin))
+                .map_err(|restore| {
+                    format!(
+                        "Upgrade failed ({error}). Rollback failed ({restore}). {} holds your own files and KScript. Move them back to {} before you delete it.",
+                        previous.parent().unwrap_or(&previous).display(),
+                        bin.display()
+                    )
+                })?;
+            let mut message = format!(
+                "Cannot keep the other files in {} ({error}).",
+                bin.display()
+            );
+            if remove_previous(&failed).is_err() {
+                message += &format!(
+                    " Some of your files are in {}. Move them out before you delete it.",
+                    failed.display()
+                );
+            }
+            return Err(message.into());
+        }
+        remove_previous(&previous).map_err(|e| {
             format!(
-                "KScript was installed. Could not remove {} ({e}).",
-                previous.display()
+                "KScript was installed. Could not remove {} ({e}). Your own files can be in it. Move them to {} before you delete it.",
+                previous.display(),
+                bin.display()
             )
         })?;
     }
@@ -744,9 +864,9 @@ mod tests {
                 fs::write(catalogue, bytes)?;
             }
         }
-        fs::write(bin.join("unmanaged"), "keep")?;
+        fs::create_dir(bin.join("unmanaged"))?;
         assert!(upgrade("0.0.1").is_err());
-        fs::remove_file(bin.join("unmanaged"))?;
+        fs::remove_dir(bin.join("unmanaged"))?;
         assert_eq!(fs::read_to_string(bin.join(CLI))?, "old");
         let catalogue = fs::read(bin.join(CATALOG)).ok();
         upgrade("0.0.1")?;
@@ -881,19 +1001,30 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn file_added_while_waiting_is_never_deleted() -> Result<()> {
-        let root = Root::new();
-        let (bin, work, stage) = staged_upgrade(&root.0)?;
-        let added = bin.join("mytool.exe");
-        let release = hold(bin.join(CLI), {
-            let added = added.clone();
-            move || fs::write(added, "keep").unwrap()
-        });
-        assert!(replace(&bin, &stage).is_err());
-        release.join().unwrap();
-        assert_eq!(fs::read_to_string(added)?, "keep");
-        assert_eq!(fs::read_to_string(bin.join(CLI))?, "old");
-        assert!(!work.0.join("previous").exists());
+    fn what_is_added_while_waiting_is_never_deleted() -> Result<()> {
+        for folder in [false, true] {
+            let root = Root::new();
+            let (bin, work, stage) = staged_upgrade(&root.0)?;
+            let added = bin.join("mytool.exe");
+            let release = hold(bin.join(CLI), {
+                let added = added.clone();
+                move || {
+                    if folder {
+                        fs::create_dir(&added).unwrap();
+                        fs::write(added.join("data"), "keep").unwrap();
+                    } else {
+                        fs::write(added, "keep").unwrap();
+                    }
+                }
+            });
+            assert_eq!(replace(&bin, &stage).is_err(), folder);
+            release.join().unwrap();
+            let kept = if folder { added.join("data") } else { added };
+            assert_eq!(fs::read_to_string(kept)?, "keep");
+            let cli = if folder { "old" } else { "new" };
+            assert_eq!(fs::read_to_string(bin.join(CLI))?, cli);
+            assert!(!work.0.join("previous").exists());
+        }
         Ok(())
     }
 
@@ -953,11 +1084,246 @@ mod tests {
         fs::create_dir(&bin)?;
         fs::write(bin.join(CLI), "unmanaged")?;
         assert!(install(&root.0, false).is_err());
-        fs::write(bin.join(MARKER), "0.0.1\n")?;
-        fs::write(bin.join("other"), "keep")?;
+        fs::remove_file(bin.join(CLI))?;
+        // Without our marker, a file of another name is refused too.
+        fs::write(bin.join(FOREIGN), "keep")?;
         assert!(install(&root.0, false).is_err());
-        assert_eq!(fs::read_to_string(bin.join(CLI))?, "unmanaged");
-        assert_eq!(fs::read_to_string(bin.join("other"))?, "keep");
+        assert_eq!(fs::read_to_string(bin.join(FOREIGN))?, "keep");
+        assert_eq!(fs::read_dir(&bin)?.count(), 1);
+        assert!(!root.0.join(".kscript-setup").exists());
+        Ok(())
+    }
+
+    const FOREIGN: &str = if cfg!(windows) {
+        "kscript-services.exe"
+    } else {
+        "kscript-services"
+    };
+
+    /// Put files of others beside a managed installation.
+    fn add_foreign(bin: &Path) -> Result<()> {
+        fs::write(bin.join(FOREIGN), "not ours")?;
+        fs::write(bin.join("kscript-services.json"), "{}")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(bin.join(FOREIGN), fs::Permissions::from_mode(0o710))?;
+        }
+        Ok(())
+    }
+
+    fn check_foreign(bin: &Path) -> Result<()> {
+        assert_eq!(fs::read_to_string(bin.join(FOREIGN))?, "not ours");
+        assert_eq!(fs::read_to_string(bin.join("kscript-services.json"))?, "{}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = bin.join(FOREIGN).metadata()?.permissions().mode();
+            assert_eq!(mode & 0o7777, 0o710);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn upgrades_keep_files_of_others() -> Result<()> {
+        let root = Root::new();
+        let bin = root.0.join("bin");
+        install(&root.0, false)?;
+        let installed = fs::read_dir(&bin)?.count();
+        add_foreign(&bin)?;
+        // An update, a second update, then the installer run again.
+        for _ in 0..2 {
+            fs::write(bin.join(MARKER), "0.0.1\n")?;
+            fs::write(bin.join(CLI), "old")?;
+            install_with(&root.0, false, None, false, Some("0.0.1"))?;
+            check_foreign(&bin)?;
+            assert_ne!(fs::read(bin.join(CLI))?, b"old");
+        }
+        install(&root.0, false)?;
+        check_foreign(&bin)?;
+        assert_eq!(fs::read_dir(&bin)?.count(), installed + 2);
+        assert!(!root.0.join(".kscript-setup").exists());
+        Ok(())
+    }
+
+    /// The names that setup installs stay its own, whoever wrote the file.
+    #[test]
+    fn a_file_with_one_of_our_names_is_replaced() -> Result<()> {
+        let root = Root::new();
+        let bin = root.0.join("bin");
+        fs::create_dir(&bin)?;
+        fs::write(bin.join(MARKER), "0.0.1\n")?;
+        fs::write(bin.join(STYLES), "not ours")?;
+        // Our name too, where the file system ignores the case of letters.
+        fs::write(bin.join(CLI.to_uppercase()), "not ours")?;
+        install(&root.0, false)?;
+        assert_ne!(fs::read(bin.join(CLI))?, b"not ours");
+        assert_eq!(bin.join(STYLES).exists(), !PRODUCTION);
+        assert!(PRODUCTION || fs::read(bin.join(STYLES))? != b"not ours");
+        Ok(())
+    }
+
+    #[test]
+    fn a_failure_in_the_middle_keeps_files_of_others() -> Result<()> {
+        // The staged folder is missing, or it claims a name that is taken.
+        for claimed in [false, true] {
+            let root = Root::new();
+            let bin = root.0.join("bin");
+            fs::create_dir(&bin)?;
+            fs::write(bin.join(MARKER), "0.0.1\n")?;
+            fs::write(bin.join(CLI), "old")?;
+            add_foreign(&bin)?;
+            let work = Work::create(&root.0)?;
+            let stage = work.0.join("bin");
+            if claimed {
+                fs::create_dir(&stage)?;
+                fs::write(stage.join(CLI), "new")?;
+                fs::write(stage.join("kscript-services.json"), "staged")?;
+            }
+            let failure = replace(&bin, &stage).unwrap_err().to_string();
+            assert_eq!(fs::read_to_string(bin.join(CLI))?, "old");
+            check_foreign(&bin)?;
+            assert_eq!(fs::read_dir(&bin)?.count(), 4);
+            assert!(!work.0.join("previous").exists());
+            drop(work);
+            // What stood in the new folder reached it during the swap. It stays
+            // on disk, and the failure says where.
+            let kept = root.0.join(".kscript-setup/failed/kscript-services.json");
+            assert_eq!(kept.is_file(), claimed);
+            if claimed {
+                assert_eq!(fs::read_to_string(&kept)?, "staged");
+                assert!(failure.contains(".kscript-setup"), "{failure}");
+                assert!(!kept.with_file_name(CLI).exists());
+            } else {
+                assert!(!root.0.join(".kscript-setup").exists());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn deleting_the_old_installation_spares_everything_else() -> Result<()> {
+        let root = Root::new();
+        let previous = root.0.join("previous");
+        fs::create_dir(&previous)?;
+        remove_previous(&previous)?;
+        assert!(!previous.exists());
+        // A folder that took one of our names after the check. Windows would
+        // first wait for it, as for a file that is in use.
+        fs::create_dir(&previous)?;
+        if cfg!(unix) {
+            let folder = previous.join(STYLES);
+            fs::create_dir(&folder)?;
+            fs::write(folder.join("mine"), "keep")?;
+            assert!(remove_previous(&previous).is_err());
+            assert_eq!(fs::read_to_string(folder.join("mine"))?, "keep");
+            fs::remove_dir_all(&folder)?;
+        }
+        // And a new file of another name.
+        fs::write(previous.join(CLI), "old")?;
+        fs::write(previous.join("mine"), "keep")?;
+        assert!(remove_previous(&previous).is_err());
+        assert_eq!(fs::read_to_string(previous.join("mine"))?, "keep");
+        assert!(!previous.join(CLI).exists());
+        Ok(())
+    }
+
+    /// A program creates a file while setup moves one there under that name.
+    #[test]
+    fn a_move_never_replaces_a_file_that_arrives_meanwhile() -> Result<()> {
+        let root = Root::new();
+        for turn in 0..600 {
+            // Fresh folders, so that no turn waits for a deletion of the last.
+            let from = root.0.join(format!("from {turn}"));
+            let to = root.0.join(format!("to {turn}"));
+            fs::create_dir(&from)?;
+            fs::create_dir(&to)?;
+            let (old, new) = (from.join("state"), to.join("state"));
+            fs::write(&old, "older")?;
+            let start = std::sync::Barrier::new(2);
+            let arrived = std::thread::scope(|scope| {
+                let writer = scope.spawn(|| {
+                    start.wait();
+                    // Each turn comes a little later, to meet every step.
+                    let wait = Duration::from_nanos(turn % 600 * 200);
+                    let began = Instant::now();
+                    while began.elapsed() < wait {}
+                    fs::File::create_new(&new).map(|mut file| file.write_all(b"newer"))
+                });
+                start.wait();
+                let _ = carry(&from, &to, &mut Vec::new());
+                writer.join().unwrap().is_ok()
+            });
+            if arrived {
+                assert_eq!(fs::read_to_string(&new)?, "newer", "turn {turn}");
+                assert_eq!(fs::read_to_string(&old)?, "older");
+            } else {
+                assert_eq!(fs::read_to_string(&new)?, "older");
+                assert!(!old.exists());
+            }
+        }
+        Ok(())
+    }
+
+    /// Where a disk or an owner allows no second name for a file.
+    #[test]
+    fn a_move_by_rename_takes_only_a_free_name() -> Result<()> {
+        let root = Root::new();
+        let (from, to) = (root.0.join("from"), root.0.join("to"));
+        fs::write(&from, "moved")?;
+        fs::write(&to, "keep")?;
+        assert!(take(&from, &to).is_err());
+        assert_eq!(fs::read_to_string(&from)?, "moved");
+        assert_eq!(fs::read_to_string(&to)?, "keep");
+        fs::remove_file(&to)?;
+        take(&from, &to)?;
+        assert_eq!(fs::read_to_string(&to)?, "moved");
+        assert!(!from.exists());
+        // A move that fails leaves no empty file behind.
+        fs::remove_file(&to)?;
+        assert!(take(&from, &to).is_err());
+        assert!(!to.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn links_and_folders_beside_are_refused_by_name() -> Result<()> {
+        let root = Root::new();
+        let bin = root.0.join("bin");
+        let other = root.0.join("other");
+        fs::create_dir(&other)?;
+        fs::create_dir(&bin)?;
+        fs::write(bin.join(MARKER), "0.0.1\n")?;
+        fs::write(bin.join(CLI), "old")?;
+        let beside = bin.join("beside");
+        let refused = || {
+            let error = install(&root.0, false).unwrap_err().to_string();
+            assert!(error.contains("beside"), "{error}");
+            assert_eq!(fs::read_to_string(bin.join(CLI)).unwrap(), "old");
+            assert!(!root.0.join(".kscript-setup").exists());
+        };
+        fs::create_dir(&beside)?;
+        refused();
+        fs::remove_dir(&beside)?;
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&other, &beside)?;
+            refused();
+            fs::remove_file(&beside)?;
+        }
+        #[cfg(windows)]
+        {
+            // A junction needs no extra privilege.
+            let made = Command::new("cmd.exe")
+                .args(["/d", "/c", "mklink", "/J", "bin\\beside", "other"])
+                .current_dir(&root.0)
+                .stdout(Stdio::null())
+                .status()?;
+            assert!(made.success() && linked(&beside.symlink_metadata()?));
+            refused();
+            fs::remove_dir(&beside)?;
+        }
+        install(&root.0, false)?;
         Ok(())
     }
 

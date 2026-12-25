@@ -120,6 +120,27 @@ class Uninstall(unittest.TestCase):
         for file in keep:
             self.assertEqual(file.read_bytes(), b"user data")
 
+    def test_removal_names_what_it_leaves(self):
+        self.install()
+        foreign = self.bin / "kscript-services"
+        foreign.write_bytes(b"not ours")
+        other = self.home / "outside"
+        other.mkdir()
+        beside = self.bin / "beside"
+        if os.name == "nt":
+            self.invoke("cmd.exe", "/d", "/c", "mklink", "/J", beside, other)
+        else:
+            beside.symlink_to(other)
+        output = self.remove()
+        for file in (foreign, beside):
+            self.assertIn(file.name.encode(), output)
+        self.assertEqual(foreign.read_bytes(), b"not ours")
+        self.assertEqual({p.name for p in self.bin.iterdir()}, {foreign.name, beside.name})
+        self.assertTrue(other.is_dir())
+        # With the marker gone the folder is not ours, so nothing is listed or touched.
+        self.assertNotIn(foreign.name.encode(), self.remove())
+        self.assertTrue(foreign.exists())
+
     def test_custom_root_and_path_opt_out(self):
         profile = self.home / ".profile"
         profile.write_bytes(snippet("POSIX"))

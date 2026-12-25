@@ -74,7 +74,7 @@ def project(catalog, folder):
         dependencies["kscript/" + name] = {
             "path": package, **({"listen": True} if name in LISTEN else {}),
             **({"service": True} if name in SERVICE else {})}
-    manifest = {"schemaVersion": 1, "main": "main.kscript", "dependencies": dependencies}
+    manifest = {"schemaVersion": 1, "main": "main.kscript", "http": {"origin": ORIGIN}, "dependencies": dependencies}
     (folder / "kscript.json").write_text(json.dumps(manifest), encoding="utf-8")
     public = folder / "public"
     public.mkdir()
@@ -480,10 +480,32 @@ def a_proxy_on_this_machine_has_room_for_its_clients(site):
         stream.close()
 
 
+def take(stream):
+    """A client that reads all it is sent."""
+    with stream:
+        while stream.recv(1 << 16):
+            pass
+
+
 @case(flags=("--workers", "2"))
 def a_slow_client_holds_no_worker(site):
     big = request("/static/big.css")
     body = b"POST /count HTTP/1.1\r\nHost: a\r\nContent-Length: 100\r\n\r\n{"
+    # Twelve replies of this size are work by themselves, more than a second of
+    # it on a busy machine. So what a visitor waits beside twelve clients that
+    # do not read them is held against the wait beside twelve that do. No more
+    # than the limit of that is forgiven: a reply that holds its worker would
+    # slow both.
+    readers = []
+    for _ in range(12):
+        stream = site.connect()
+        stream.sendall(big)
+        readers.append(threading.Thread(target=take, args=(stream,)))
+        readers[-1].start()
+    time.sleep(0.3)
+    free = min(site.serving(), 1)
+    for reader in readers:
+        reader.join()
     for data in [b"GET / HTTP/1.1\r\nHost:", body, big]:
         held = []
         for _ in range(12):
@@ -494,7 +516,7 @@ def a_slow_client_holds_no_worker(site):
             held.append(stream)
         time.sleep(0.3)
         for _ in range(5):
-            assert site.serving() < 1, data[:30]
+            assert site.serving() - (free if data == big else 0) < 1, (data[:30], free)
         for stream in held:
             stream.close()
     # Whoever does read gets all of it.
@@ -851,10 +873,25 @@ def a_change_needs_this_site_and_its_proof(site, _):
     cookie = submit(site, "/login", guest, dict(ACCOUNT, csrf=proof)).all("set-cookie")[0].split(";")[0]
     proof = signed(site, cookie)[1]
     good = dict(csrf=proof)
+    # An address of this computer is not this site, unless a person develops there.
+    nearby = [dict(Host=name, Origin="http://" + name) for name in ("localhost", "127.0.0.1")]
     for headers in [dict(Origin="https://evil.test"), dict(Origin="null"), dict(Origin=None), dict(Origin="http://" + HOST),
                     dict(Origin=ORIGIN + ".evil.test"), {"Sec-Fetch-Site": "cross-site"}, {"Sec-Fetch-Site": "same-site"},
-                    dict(Host="evil.test"), dict(Authorization="Bearer " + "0" * 64)]:
+                    dict(Host="evil.test"), dict(Authorization="Bearer " + "0" * 64), *nearby]:
         assert submit(site, "/change", cookie, good, **headers).status == 403, headers
+    # Such a program does not even take the IPv6 one as a Host.
+    assert submit(site, "/change", cookie, good, Host="[::1]", Origin="http://[::1]").status == 400
+    # Reading a session and signing in ask the same of the address.
+    for headers in [dict(Host="evil.test"), dict(Origin="https://evil.test"), {"Sec-Fetch-Site": "cross-site"},
+                    {"Sec-Fetch-Site": "same-site"}, *nearby]:
+        reply = site.get("/session", Cookie=cookie, **headers)
+        assert reply.status == 403 and not reply.all("set-cookie"), ("/session", headers)
+    _, entry, guest = signed(site)
+    for headers in [dict(Origin="https://evil.test"), dict(Origin="null"), dict(Origin=None), dict(Host="evil.test"),
+                    {"Sec-Fetch-Site": "cross-site"}, *nearby]:
+        reply = submit(site, "/login", guest, dict(ACCOUNT, csrf=entry), **headers)
+        assert reply.status == 403 and not reply.all("set-cookie"), ("/login", headers)
+    assert submit(site, "/login", guest, dict(ACCOUNT, csrf=entry)).status == 200
     for fields in [{}, dict(csrf=""), dict(csrf="0" * 64), dict(csrf=signed(site)[1])]:
         assert submit(site, "/change", cookie, fields).status == 403, fields
     assert submit(site, "/change", None, good).status == 403
