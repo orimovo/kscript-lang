@@ -1,6 +1,6 @@
 # Accounts: a taken address, and links from other sites
 
-Unreleased. Decided by the owner on 25 December. Security-relevant: it needs an independent review of `services/src/identity` and `kscript/auth` in kscript-libraries. The code is there, in `kscript/auth` 0.1.0-rc.21 and `kscript-services`. Release both together.
+Unreleased. Decided by the owner on 25 December. Security-relevant: `services/src/identity` and `kscript/auth` in kscript-libraries have had [an independent review](#independent-review). The code is there, in `kscript/auth` 0.1.0-rc.21 and `kscript-services`. Release both together.
 
 ## Somebody signed up with my address and a passkey
 
@@ -35,3 +35,27 @@ Unreleased. Decided by the owner on 25 December. Security-relevant: it needs an 
 | That the tests see a fault | 13 broken forms of the library and 13 of the provider, each red |
 | Chromium: a link on another site opens the page of the signed-in person, a form there signs nobody out | `tests/accounts.py --browser`, by hand on macOS. Red with the library of before |
 | Not checked | Safari and Firefox |
+
+## Independent review
+
+25 December, by a reader who wrote none of it. No way into another account and no write behind a link was found, so no program code changed. New tests cover what had none.
+
+| Tried | Result | Test in kscript-libraries |
+| --- | --- | --- |
+| Capitals in the address, and similar addresses with a dot, a `+` or a longer domain | The link goes to the stored address and reaches that account only | `a_link_reaches_an_address_in_any_letter_case_and_no_similar_one` |
+| A sign-in, a proof and a sign-up that the stranger began before the link | All refused after it | `what_a_stranger_began_before_the_link_ends_with_it` |
+| A link that ended, was used, is for something else or went to another mailbox | Refused. Nothing changes. The end of a reset link had no test | `a_link_that_ended_or_was_replaced_changes_nothing` |
+| Four links at once, and one link four times at once | One wins | `one_of_several_links_at_once_takes_the_account` |
+| `Accounts.login` behind a link on another site | Refused. This had no test | `tests/accounts.test.kscript` |
+| A guest's values and passkey options behind such a link, also with a fresh cookie | Nothing. This had no test | `tests/sessions.test.kscript` |
+| One of the `Sec-Fetch` headers sent twice | 400 or 401 | `tests/signed_in.py` |
+| A redirect over a third site, and a form that only asks, in Chromium | The page, signed in, without a cookie in the answer | `tests/accounts.py --browser`, by hand on macOS |
+
+19 broken forms of the provider ran in one build. Three of them had no test: the end of a reset link, and the purpose and the address of a code. With `a_link_that_ended_or_was_replaced_changes_nothing` each of the 19 has a red test. 13 broken forms of `kscript/auth` from the build and ten new ones are red too.
+
+⚠️ Left as they are, and in the README of `kscript/auth`:
+
+- Somebody who keeps asking for mails, or a stranger who keeps signing out everywhere, can hold up the owner's link. Neither gets in by it. The same is true of every mailed link.
+- Open web sockets, and rows that the program keeps by `subject`, outlive the link.
+- An operator's `setAddress` makes an address unconfirmed, so a link mailed to the new one opens the account and removes its passkeys.
+- A page on another site that moves on by itself counts like a click. It can only read as the person, on their own screen.
