@@ -69,6 +69,17 @@ echo uuid.new() == uuid.new()"#,
 }
 
 #[test]
+fn a_program_without_a_date_is_built_too() {
+    let package = "export fn roll(): int => hostRandom(5, 5)";
+    let app = "echo uuid.v7().version\necho uuid.new().version\necho tools.roll()";
+    let program = with_package(app, package, &["random"]);
+    let binary = program.0.join("native.exe");
+    program.invoke("build", &["--out", binary.to_str().unwrap(), "--native"], 0);
+    let output = std::process::Command::new(binary).output().unwrap();
+    assert_eq!(output.stdout, b"7\n4\n5\n", "{output:?}");
+}
+
+#[test]
 fn a_package_needs_the_right() {
     for (body, right) in [
         ("fn f(): any => datetime.now()", "clock"),

@@ -403,6 +403,7 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
             } else {
                 r#"use crate::{domain::Domain, values::Val};
                 #[derive(Clone, Copy, Debug, PartialEq)] pub struct Moment { pub ms: i64, pub offset: i16 }
+                pub fn at(_: i64, _: i16) -> Result<Val, &'static str> { Err("KS_DATE") }
                 pub fn parse_date(_: &str) -> Result<i32, &'static str> { Err("KS_TYPE") }
                 pub fn parse_moment(_: &str) -> Result<Moment, &'static str> { Err("KS_TYPE") }
                 pub fn write_date(_: i32, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { Ok(()) }
