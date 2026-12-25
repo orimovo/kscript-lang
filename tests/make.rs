@@ -66,10 +66,11 @@ fn every_template_can_be_generated_and_checked() {
         );
         // These templates require explicit dependencies. Check their
         // runnable forms in tests/projects.rs with the installed catalogue.
-        if matches!(kind, "route" | "env" | "migration" | "window") {
+        if matches!(kind, "route" | "env" | "migration" | "schedule" | "window") {
             let source = fs::read_to_string(project.0.join(file)).unwrap();
             assert!(source.contains(match kind {
                 "route" => r#"get(path: "/blog-post") => "Hello BlogPost""#,
+                "schedule" => r#"schedule.run(words, ["#,
                 "migration" => r#"export migration blogPost {"#,
                 "window" => r#"ui.window("BlogPost", 0, view"#,
                 _ => r#"name: "blog-post""#,
@@ -127,6 +128,34 @@ fn custom_source_never_controls_paths_or_runs_at_generation() {
     project.make(&["model", "Customer,Invoice"], true);
     assert!(project.0.join("models/invoice.kscript").exists());
     assert!(project.0.join("models/customer.kscript").exists());
+}
+/// With the settings library, `make config` writes a settings block. The names
+/// go into a file to share, and no value does.
+#[test]
+fn settings_of_a_project_come_with_their_names() {
+    let project = Work::new();
+    let plain = project.make(&["config", "Shop", "--dry-run"], true);
+    assert_eq!(plain["files"], serde_json::json!(["config/shop.kscript"]));
+    let digest = "a".repeat(64);
+    let pin = serde_json::json!({"version":"0.1.0","manifestSha256":digest,"sourceSha256":digest});
+    let manifest = serde_json::json!({"schemaVersion":1,"dependencies":{
+        "kscript/settings":{"path":"libraries/kscript-settings","pin":pin}}});
+    fs::write(project.0.join("kscript.json"), manifest.to_string()).unwrap();
+    project.make(&["config", "Shop"], true);
+    let read = |file: &str| fs::read_to_string(project.0.join(file)).unwrap();
+    let source = read("config/shop.kscript");
+    assert!(source.contains("settings Shop {") && source.contains("hidden string"));
+    let names = read(".env.example");
+    assert!(names.lines().all(|line| line.ends_with('=')), "{names}");
+    // A list that somebody keeps is left alone.
+    fs::write(project.0.join(".env.example"), "OWN=\n").unwrap();
+    project.make(&["config", "Other"], true);
+    assert_eq!(read(".env.example"), "OWN=\n");
+    // A new project keeps the files with values out of its repository.
+    project.make(&["app", "demo"], true);
+    let ignored = read("demo/.gitignore");
+    let rules: Vec<_> = ignored.lines().filter(|l| !l.starts_with('#')).collect();
+    assert_eq!(rules, [".env*", "!.env.example"]);
 }
 #[test]
 #[cfg(unix)]

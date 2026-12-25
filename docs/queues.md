@@ -127,7 +127,7 @@ queue Reading(retries: 3, backoff: 30s, lease: 60s, deadLetter: Dead, labels: {t
 | `lease` | 60s | How long a taken job is reserved |
 | `deadLetter` | none | Queue that receives failures |
 | `labels` | none | Up to eight entries, copied into the dead letter |
-| `driver` | `service` | The only choice. There is no Redis queue |
+| `driver` | `service` | The only choice. Where the jobs are kept is up to `kscript-services.json`: a file, PostgreSQL, or Redis and Valkey from `kscript-services` 0.1.0-rc.21 ([choose one](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md#where-jobs-are-kept)) |
 
 ### Look at failed jobs
 

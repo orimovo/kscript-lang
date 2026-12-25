@@ -16,7 +16,7 @@ const LIB: &str = r#"export struct Member {
 export json MemberApi for Member strict {
     name: "full_name"
 }
-export error Missing { id: int }
+export error Missing(status: 404, exposed) { id: int }
 export enum Auth { token(value: string), anonymous }
 export fn signedIn(id: int): bool => id > 0
 export fn show(id: int): int->can(signedIn) => id
@@ -77,6 +77,23 @@ fn declared_names_complete_where_only_they_fit() {
             "json Api for User strict {\n    id: \"a\"\n    ▏\n}",
             json!([]),
         ),
+        ("json Api for User {\n    id: ▏\n}", json!([])),
+        (
+            "struct Team {\n    lead: User\n    all?: list<User>\n}\njson TeamApi for Team {\n    lead: ▏\n}",
+            json!(["UserApi"]),
+        ),
+        (
+            "struct Team {\n    lead: User\n    all?: list<User>\n}\njson TeamApi for Team {\n    lead: \"a\", all: \"b\" with U▏\n}",
+            json!(["UserApi"]),
+        ),
+        ("let all = \"\"->parseJson([▏])", json!(["UserApi"])),
+        (
+            "fn f(all: list<User>) => all->toJson([Use▏])",
+            json!(["UserApi"]),
+        ),
+        ("error Taken(▏", json!(["status: ", "exposed"])),
+        ("export error Taken(status: 409, ▏) {}", json!(["exposed"])),
+        ("fn f(error: int) => g(error, ▏", json!([])),
         ("try {} catch ▏", json!(["Gone"])),
         ("fn f() { throw Go▏", json!(["Gone"])),
         ("fn f(id: int): int->can(▏) => id", json!(["open"])),
@@ -184,7 +201,7 @@ fn the_agent_guide_uses_the_declared_syntax() {
     let index = fs::read_to_string(project.0.join(".kscript/agents/index.md")).unwrap();
     for text in [
         "json MemberApi for Member strict`",
-        "error Missing { id: int }`",
+        "error Missing(status: 404, exposed) { id: int }`",
         "enum Auth { token(value: string), anonymous }`",
         "fn show(id: int): int->can(signedIn)`",
     ] {

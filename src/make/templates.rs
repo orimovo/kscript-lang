@@ -189,8 +189,8 @@ pub(super) const TEMPLATES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "schedule",
-        "schedules/{{file}}.kscript",
-        "Hourly task eligibility check",
+        "schedule.kscript",
+        "Scheduled tasks for kscript schedule",
         include_str!("stubs/schedule.kscript"),
     ),
     (

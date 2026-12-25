@@ -159,6 +159,30 @@ echo 'abc'->indexOf('x', not last)";
         assert_eq!(project.compare(expected, 0), result);
     }
 
+    #[test]
+    fn an_error_keeps_its_status_at_its_name() {
+        let project = Project::new();
+        let source = "error   A( status:409 , exposed )\nexport error B (status: http . gone){id:int}\njson C for D {a:\"x.y\",b: \"z\"  with E}\nstruct F { a: list<string> =[], b: map={} }\nroutes { post(\"/\", save)->reads( C ) }";
+        let expected = "error A(status: 409, exposed)
+export error B(status: http.gone) {
+    id: int
+}
+json C for D {
+    a: \"x.y\",
+    b: \"z\" with E
+}
+struct F {
+    a: list<string> = [],
+    b: map = { }
+}
+routes {
+    post(\"/\", save)->reads(C)
+}";
+        let result = project.compare(source, 0);
+        assert_eq!(result["result"]["formatted"], expected);
+        assert_eq!(project.compare(expected, 0), result);
+    }
+
     // The file on disk ends with a line break, and so does the result.
     #[test]
     fn line_breaks_blank_lines_and_the_last_line_stay_as_written() {

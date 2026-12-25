@@ -1,7 +1,0 @@
-import "kscript/http" as http
-
-// For earlier catalogues without named HTTP status codes.
-export const ok: http.StatusCode = 200
-export const notFound: http.StatusCode = 404
-export const methodNotAllowed: http.StatusCode = 405
-export const unprocessableContent: http.StatusCode = 422

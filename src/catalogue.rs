@@ -18,7 +18,7 @@ const INDEX: &str = "kscript-registry-v1.json";
 const SIGNATURE: &str = "kscript-registry-v1.sig";
 const REGISTRY: &str = "orimovo/kscript-libraries";
 /// The release build fixes the publisher's Ed25519 key. A build without one
-/// accepts an unsigned catalogue, as every release before signing did.
+/// accepts an unsigned catalogue.
 /// An empty value, as Actions passes for an unset variable, means no key.
 const PUBLISHER: Option<&str> = match option_env!("KSCRIPT_CATALOGUE_PUBLIC_KEY") {
     Some(key) if !key.is_empty() => Some(key),
@@ -215,18 +215,14 @@ impl Catalogue {
     }
 
     #[cfg(feature = "ide")]
-    pub(crate) fn chrome(&self, bundled_version: &str) -> Result<Option<&Value>> {
-        let index = self.0.get("artifacts");
+    pub(crate) fn chrome(&self) -> Result<&Value> {
+        let asset = &self.0["artifacts"]["chrome"];
         let (manifest, _) = self.package("kscript/chrome")?;
         let info: Value = serde_json::from_str(manifest).map_err(|_| invalid())?;
-        match index {
-            Some(assets) if assets["chrome"]["version"] == info["version"] => {
-                Ok(Some(&assets["chrome"]))
-            }
-            // Offline catalogue builds have source packages but no release index.
-            None if info["version"] == bundled_version => Ok(None),
-            _ => Err(invalid()),
+        if asset["version"] != info["version"] {
+            return Err(invalid());
         }
+        Ok(asset)
     }
 
     #[cfg(feature = "ide")]
@@ -265,15 +261,11 @@ impl Catalogue {
         }
         #[cfg(feature = "host")]
         for name in ["http", "io", "net", "process", "redis", "service"] {
-            if name == "service"
-                && !self.0["files"]
-                    .as_object()
-                    .is_some_and(|files| files.keys().any(|k| k.starts_with("kscript-service/")))
-            {
-                continue; // Pre-service catalogue.
-            }
             let id = format!("kscript/{name}");
             let (raw, entry) = self.package(&id)?;
+            if name == "redis" && !connects(entry) {
+                continue; // From 0.2.0 it asks kscript/service and has no host right of its own.
+            }
             let manifest: Value = serde_json::from_str(raw).map_err(|_| invalid())?;
             let mut hashes = json!({});
             let parts = crate::modules::part_names(&manifest)?;
@@ -300,6 +292,12 @@ impl Catalogue {
     }
 }
 
+/// Whether a source names a host call that needs `connect`.
+#[cfg(all(feature = "ide", feature = "host"))]
+fn connects(source: &str) -> bool {
+    source.contains("hostExchange") || source.contains("hostRedisRead")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,6 +307,15 @@ mod tests {
     // A throwaway test key. Never a release key.
     const SEED: [u8; 32] = [7; 32];
     const CATALOGUE: &[u8] = br#"{"schemaVersion":1,"files":{}}"#;
+
+    #[cfg(all(feature = "ide", feature = "host"))]
+    #[test]
+    fn a_redis_library_needs_a_review_only_for_host_calls_of_its_own() {
+        assert!(!connects("import \"kscript/service\" as service\n"));
+        for call in ["hostExchange(a, b)", "hostRedisRead([a])"] {
+            assert!(connects(&format!("export fn f(): string => {call}\n")));
+        }
+    }
 
     fn key_hex(key: &SigningKey) -> String {
         key.verifying_key()

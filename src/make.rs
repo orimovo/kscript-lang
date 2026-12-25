@@ -116,22 +116,28 @@ fn generate(root: &Path, kind: &str, args: &[String]) -> Result<BTreeMap<String,
             return Err(invalid());
         }
     } else {
-        let (kind, input) = match args {
-            [input] => (kind, input),
+        let (kind, args) = match args {
             [input, flag, place] if kind == "component" && flag == "--for" => {
-                match place.as_str() {
-                    "page" => (kind, input),
-                    "window" => (LOOK.0, input),
+                let kind = match place.as_str() {
+                    "page" => kind,
+                    "window" => LOOK.0,
                     _ => return Err(invalid()),
-                }
+                };
+                (kind, std::slice::from_ref(input))
             }
-            _ => return Err(invalid()),
+            _ => (kind, args),
         };
         let &(_, pattern, _, source) = TEMPLATES
             .iter()
             .chain([&LOOK])
             .find(|t| t.0 == kind)
             .ok_or_else(invalid)?;
+        // One file of its kind needs no name. The editor asks for one anyway.
+        let input = match args {
+            [input] => input.as_str(),
+            [] if !pattern.contains("{{file}}") => "Only",
+            _ => return Err(invalid()),
+        };
         let template = format!("_templates/{kind}.kscript");
         parents(root, &template, false)?;
         let path = root.join(&template);
@@ -146,6 +152,12 @@ fn generate(root: &Path, kind: &str, args: &[String]) -> Result<BTreeMap<String,
             source.to_owned()
         };
         let named = kind == "env" && !custom && modules::selected_pin(root, "kscript/run")?;
+        let typed = kind == "config" && !custom && modules::selected_pin(root, "kscript/settings")?;
+        // Names only: a value of someone's own machine goes into .env.
+        if typed && !exists(&root.join(".env.example"))? {
+            let names = "PORT=\nMAIL_FROM=\nDATABASE_URL=\n";
+            files.insert(".env.example".to_owned(), names.to_owned());
+        }
         for input in input.split(',') {
             if files.len() >= 32 {
                 return Err(invalid());
@@ -161,6 +173,8 @@ fn generate(root: &Path, kind: &str, args: &[String]) -> Result<BTreeMap<String,
                 && crate::syntax::parse(&format!("let {file} = 0")).is_ok()
             {
                 include_str!("make/stubs/named-env.kscript")
+            } else if typed {
+                include_str!("make/stubs/settings-config.kscript")
             } else {
                 &body
             };

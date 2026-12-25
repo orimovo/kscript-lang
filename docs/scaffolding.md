@@ -30,7 +30,7 @@ Open [the page](http://127.0.0.1:8080/) or [the invoice API](http://127.0.0.1:80
 
 ### The issue tracker
 
-⚠️ Unreleased. The files come from the [library example](https://github.com/orimovo/kscript-libraries/tree/main/examples/issues-web), so it also needs a catalogue that has them. An older one answers `KS_CATALOG`.
+⚠️ Unreleased. The files come from the [library example](https://github.com/orimovo/kscript-libraries/tree/main/examples/issues-web).
 
 ```sh
 kscript make app tracker --issues --dry-run
@@ -81,18 +81,19 @@ kscript make model Invoice,Customer
 kscript make guard InvoiceOwner
 kscript make middleware Access
 kscript make test Invoice
+kscript make schedule
 kscript test
 ```
 
 `kscript make window Notes` writes a [window](desktop.md) to run with `kscript windows/notes.kscript`. `kscript make component NoteCard --for window` writes a component that draws itself in one. Both name the packages that the project still needs.
 
-Open `_components/invoice-card.kscript` and import the component in a page as needed. Generators leave permissions and dependencies unchanged. The deployment command discovers generated environment files automatically. Inspect each file before use. The generators produce source code. For example, generating a job creates its data and state transitions. It does not start a background worker.
+Open `_components/invoice-card.kscript` and import the component in a page as needed. Generators leave permissions and dependencies unchanged. The deployment command discovers generated environment files automatically. Inspect each file before use. The generators produce source code. For example, generating a job creates its data and state transitions. It does not start a background worker. `kscript make schedule` takes no name: it writes the one `schedule.kscript` that [`kscript schedule`](scheduling.md) runs.
 
 The guard checks whether a verified subject owns a record. The middleware turns a policy decision and public failure status into a typed guard. Wire them into the [middleware pipeline](https://github.com/orimovo/kscript-libraries/tree/main/libraries/kscript-middleware) before the controller runs. Scope database writes to the same identity.
 
 ## Generate routes and environments
 
-Use a development build and matching catalogue. New API and full-stack projects with `kscript/routes` include a public [text route](packages.md#text-routes) at `/ping`. The entry receives each request once. It passes the request into the block for `/ping` and uses the existing dispatcher for HTML and JSON. Older catalogues omit the extra endpoint.
+Use a development build and matching catalogue. New API and full-stack projects include a public [text route](packages.md#text-routes) at `/ping`. The entry receives each request once. It passes the request into the block for `/ping` and uses the existing dispatcher for HTML and JSON.
 
 In one of these projects, generate a **separate entry** for a public status endpoint.
 
@@ -101,7 +102,7 @@ kscript make route Status
 kscript serve status.routes.kscript
 ```
 
-Visit [the status endpoint](http://127.0.0.1:8000/status) for `Hello Status`. The entry gets its own list in the [lock of the project](packages.md#one-lock-for-a-project). To add the endpoint to the application, copy the handler into its block and include `/status` in the path check that selects the block.
+Visit [the status endpoint](http://127.0.0.1:8000/status) for `Hello Status`. The entry gets its own list in the [lock of the project](packages.md#one-lock-for-a-project). To add the endpoint to the application, copy the handler and its route into `routes/site.kscript`.
 
 To generate a [Docker target](packages.md#environment-and-deployment-commands), start in a project without a staging target.
 
@@ -115,6 +116,21 @@ kscript deploy --env staging --plan
 For a [named environment](packages.md#named-run-environments), add `kscript/run` with `kscript lib add kscript/run` before generating the file. With both packages pinned, the built-in template creates `environment staging` with a typed `build` function. Inspect its runtime with `kscript run --env staging --plan` and the Compose command with `kscript deploy --env staging --plan`. Installing Docker alone keeps the direct registration. Names containing hyphens also use a direct registration because they cannot be identifiers.
 
 Review `environments/staging.kscript` and replace its placeholder image digest before deployment. The generated block registers the name `staging`. Run `kscript deploy --lock` after reviewing the inputs. Refresh any application locks affected by the manifest change.
+
+## Generate settings
+
+```sh
+kscript lib add kscript/settings@rc
+kscript make config Shop
+kscript env main.kscript
+```
+
+| File | Holds |
+| --- | --- |
+| `config/shop.kscript` | `export settings Shop { .. }` with [typed settings](settings.md). Import it and read `Shop.port` |
+| `.env.example` | The names of the variables, without values. An existing file stays as it is |
+
+Without `kscript/settings` in the project the file holds a plain interface with default values. Each new project has a `.gitignore` that keeps `.env` files out of the repository, except `.env.example`.
 
 ## Customise a template
 

@@ -152,7 +152,7 @@ pub(crate) fn analyze(program: &Program, ops: &[Op]) -> Option<Plan> {
             Method(k, arity) => {
                 depth = depth.checked_sub(arity + 1)?;
                 match key(k) {
-                    "before" | "after" | "trim" | "upper" | "lower" | "toString" => Text,
+                    "before" | "after" | "trim" | "upper" | "lower" | "title" | "toString" => Text,
                     "count" | "countOf" | "indexOf" => Integer,
                     "toInt" if arity == 0 => Integer,
                     _ => return None,

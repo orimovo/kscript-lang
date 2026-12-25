@@ -203,6 +203,33 @@ fn a_command_runs_in_the_project_and_the_main_program_does_not() {
 }
 
 #[test]
+fn a_command_has_the_settings_of_the_project() {
+    let p = Project::new("settings");
+    p.put(
+        "kscript.json",
+        r#"{"schemaVersion":1,"dependencies":{"acme/cards":{"path":"libs/cards"},"acme/deck":{"path":"libs/deck"},"acme/settings":{"path":"libs/settings","host":["settings"]}}}"#,
+    );
+    p.put(
+        "libs/settings/kscript.json",
+        r#"{"schemaVersion":1,"name":"acme/settings","kind":"library","version":"1.0.0","exports":{".":"index.kscript"}}"#,
+    );
+    p.put(
+        "libs/settings/index.kscript",
+        include_str!("support/stand_ins/settings.kscript"),
+    );
+    p.put(
+        "main.kscript",
+        &format!(
+            "import \"acme/settings\" as settings\n{MAIN}settings App {{ token: hidden string }}\n"
+        ),
+    );
+    p.run(&["lock", "main.kscript", "--env", "dev"]);
+    assert_eq!(p.code(&["deck", "status"]), "KS_SETTING");
+    p.put(".env", "TOKEN=made-up\n");
+    assert!(p.output(&["deck", "status"]).starts_with("status|"));
+}
+
+#[test]
 fn a_command_writes_new_files_of_the_project_only() {
     let p = Project::new("files");
     p.put("main.kscript", MAIN);

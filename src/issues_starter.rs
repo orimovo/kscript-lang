@@ -37,6 +37,7 @@ pub(crate) fn create(root: &Path, dry: bool) -> Result<Value> {
             "This library catalogue has no issue tracker. Install a newer one",
         ));
     }
+    files.push(starters::ignored());
     let public = files.iter().any(|(name, _)| name.starts_with("public/"));
     let manifest: Value = serde_json::from_str(libs.file(&format!("{PREFIX}kscript.json"))?)
         .map_err(|_| invalid())?;

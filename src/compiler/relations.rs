@@ -32,9 +32,12 @@ pub(super) struct Links {
 
 /// The name a library gives the hidden table: both columns, in order.
 fn table(one: &str, other: &str) -> String {
-    let mut names = [column(one), column(other)];
-    names.sort();
-    names.join("_")
+    let (one, other) = (column(one), column(other));
+    if one < other {
+        format!("{one}_{other}")
+    } else {
+        format!("{other}_{one}")
+    }
 }
 
 /// What a relation's parentheses say, each with its place.
