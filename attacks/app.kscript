@@ -1,0 +1,28 @@
+import "kscript/http" as http
+
+let req = http.receive()
+if req.status != 200 {
+    let _ = http.respond(req, req.status)
+} else if req.path == "/health" {
+    let _ = http.respond(req, 200, "ok")
+} else if req.path == "/big" {
+    let _ = http.respond(req, 200, 'a'->repeat(900000))
+} else if req.path == "/work" {
+    var n = 0
+    for i in 0..60000 { n = n + i % 7 }
+    let _ = http.respond(req, 200, "{n}")
+} else if req.path == "/hold" {
+    let p0 = "0"->repeat(900000)
+    let p1 = "1"->repeat(900000)
+    let p2 = "2"->repeat(900000)
+    let p3 = "3"->repeat(900000)
+    let p4 = "4"->repeat(900000)
+    let p5 = "5"->repeat(900000)
+    var n = 0
+    for i in 0..20000 { n = n + i % 7 }
+    let _ = http.respond(req, 200, "{p0.length + p1.length + p2.length + p3.length + p4.length + p5.length + n}")
+} else if req.path == "/echo" {
+    let _ = http.respond(req, 200, "{req.body.length}")
+} else {
+    let _ = http.respond(req, 404)
+}

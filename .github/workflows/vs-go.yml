@@ -16,10 +16,10 @@ jobs:
           - { on: ubuntu-24.04-arm, copy: 1 }
     name: ${{ matrix.on }} ${{ matrix.copy }}
     runs-on: ${{ matrix.on }}
-    timeout-minutes: 45
+    timeout-minutes: 90
     env:
       # NAME=COMMIT each. All of them and Go run in the same job.
-      REFS: ${{ matrix.refs || 'main=7805aa904e8e059afb81c5236d2d7ec61d03bd8d ten=967ff4b7def8a3db04e8387c66ea9aef80307847 eleven=4c9104c5671cb90e5de75273a26e0e078ebefddd' }}
+      REFS: ${{ matrix.refs || 'main=9d2ec0e45252852f3abe9424772dc236e9feaef6 before=9d593b8b75cac24ecd0dcc9a05be10e37c5de391 now=7c1794689c7ef6b95ca19d929334125d04a825fc' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -47,6 +47,10 @@ jobs:
         run: |
           cp -R loads "$RUNNER_TEMP/loads"; cd "$RUNNER_TEMP/work"
           TRIALS=20 python3 -B "$RUNNER_TEMP/loads/loads.py" $(for e in $REFS; do echo "${e%%=*}/kscript"; done)
+      - name: Attacks on a running server
+        run: |
+          cp -R attacks "$RUNNER_TEMP/attacks"; cd "$RUNNER_TEMP/work"
+          bash "$RUNNER_TEMP/attacks/all.sh" $(for e in $REFS; do echo "${e%%=*}"; done)
       - name: System calls of a request, counted in the kernel
         if: ${{ matrix.on == 'ubuntu-24.04' && matrix.copy == 1 }}
         run: |
