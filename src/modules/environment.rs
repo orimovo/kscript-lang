@@ -238,7 +238,32 @@ pub(crate) fn asks_production(args: &[String]) -> bool {
 /// or a launch setup chose it.
 #[cfg(feature = "ide")]
 pub(crate) fn production() -> bool {
-    chosen().is_some_and(|(name, _)| guarded(&name))
+    let name = STATE.with_borrow(|s| {
+        let chosen = s.chosen.as_ref().and_then(|(_, c)| c.name.clone());
+        chosen.or_else(|| s.asked.as_ref().map(|(name, _)| name.clone()))
+    });
+    name.is_some_and(|name| extends_production(&name))
+}
+
+/// Production, or a launch setup that takes everything from it.
+#[cfg(feature = "ide")]
+fn extends_production(name: &str) -> bool {
+    STATE.with_borrow(|s| {
+        let setups = s.setups.as_array().map_or(&[][..], Vec::as_slice);
+        let mut name = name;
+        // One step for each setup is enough, also for a circle.
+        for _ in 0..=setups.len() {
+            if guarded(name) {
+                return true;
+            }
+            let setup = setups.iter().find(|setup| setup["name"] == name);
+            match setup.and_then(|setup| setup["extends"].as_str()) {
+                Some(parent) => name = parent,
+                None => return false,
+            }
+        }
+        false
+    })
 }
 
 /// Whether an environment runs only when a person names it.
@@ -249,22 +274,34 @@ pub(crate) fn guarded(name: &str) -> bool {
 /// Whether the program of these words runs in production, asked before it is
 /// compiled: another process may do that, and what is for development should
 /// not even be prepared. A `.env` file counts when nothing goes before it.
-#[cfg(feature = "ide")]
+#[cfg(all(feature = "host", feature = "ide"))]
 pub(crate) fn heads_for_production(args: &[String]) -> Result<bool> {
     if asks_production(args) || production() {
         return Ok(true);
     }
-    let settled = STATE.with_borrow(|s| s.chosen.is_some() || s.asked.is_some());
     // Behind `--` stand the words of a script, which choose nothing.
     let mut options = args.iter().take_while(|s| *s != "--");
-    let named = options.any(|s| s == "--env") || env::var_os("KSCRIPT_ENV").is_some();
-    if settled || named || args.first().is_some_and(|s| s == "test") {
-        return Ok(false);
-    }
     let file = args.iter().take(2).find(|s| s.ends_with(".kscript"));
     let root = project(file.map(String::as_str))?;
-    let (mut base, broken) = lines(&root, ".env", &Lines::new())?;
-    Ok(noted(&mut base, &broken)?.is_some_and(|name| guarded(&name)))
+    let settled = STATE.with_borrow(|s| s.chosen.is_some() || s.asked.is_some());
+    let name = if options.any(|s| s == "--env") {
+        options.next().cloned()
+    } else if let Ok(name) = env::var("KSCRIPT_ENV") {
+        Some(name)
+    } else if settled || args.first().is_some_and(|s| s == "test") {
+        None
+    } else {
+        let (mut base, broken) = lines(&root, ".env", &Lines::new())?;
+        noted(&mut base, &broken)?
+    };
+    let Some(name) = name else {
+        return Ok(false);
+    };
+    // Only `launch` has read the launch setups, and not for each command.
+    if !guarded(&name) && STATE.with_borrow(|s| s.setups.is_null()) {
+        setups(super::commands::launch_setups(&root)?);
+    }
+    Ok(extends_production(&name))
 }
 
 /// Take `--env NAME`, or a `KSCRIPT_ENV` that is not one of the CLI's own

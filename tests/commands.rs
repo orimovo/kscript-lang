@@ -1153,7 +1153,9 @@ fn nothing_for_development_runs_in_production() {
     fs::write(p.0.join("main.kscript"), "echo 'main'").unwrap();
     let source = r#"import "kscript/run" as environment
 environment local(default) { fn build(setup: Setup) => setup->run(as: script) }
-environment production { fn build(setup: Setup) => setup->run(as: script) }"#;
+environment production { fn build(setup: Setup) => setup->run(as: script) }
+environment live(extends: production) { fn build(setup: Setup) => setup }
+environment later(extends: live) { fn build(setup: Setup) => setup }"#;
     fs::write(p.0.join("environments.kscript"), source).unwrap();
     p.invoke(&["deploy", "--lock"], true);
     let code = |words: &[&str], variable: Option<&str>| {
@@ -1176,7 +1178,7 @@ environment production { fn build(setup: Setup) => setup->run(as: script) }"#;
     let env = p.0.join(".env");
     for (words, refused) in commands {
         let refused = Some(refused);
-        for name in ["prod", "production"] {
+        for name in ["prod", "production", "live", "later"] {
             let named = [words, &["--env", name]].concat();
             assert_eq!(code(&named, None).as_deref(), refused, "{named:?}");
             let output = code(words, Some(name));

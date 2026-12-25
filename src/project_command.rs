@@ -655,6 +655,45 @@ pub(crate) fn launch(
     Ok(result)
 }
 
+/// The project whose launch setups `kscript run` knows, and who reads them.
+#[cfg(feature = "host")]
+#[allow(clippy::type_complexity)]
+fn launches(root: PathBuf) -> Result<Option<(Rc<Package>, Labels, BTreeMap<String, Value>)>> {
+    if !has_manifest(&root)?
+        || !(lock_exists(&root.join("kscript.command-deploy.lock"))?
+            || root
+                .join("environments")
+                .try_exists()
+                .map_err(|_| denied())?
+            || root
+                .join("environments.kscript")
+                .try_exists()
+                .map_err(|_| denied())?)
+    {
+        return Ok(None);
+    }
+    let app = Rc::new(Package::load(root, None, PathBuf::new())?);
+    if !app.dependencies.contains_key("kscript/run") {
+        return Ok(None);
+    }
+    let omit = app.selection(false)?;
+    let specs = providers(&app, &omit, "deploy")?;
+    if !specs.contains_key("kscript/run") {
+        return Ok(None);
+    }
+    Ok(Some((app, omit, specs)))
+}
+
+/// The launch setups of a project as `kscript run --list` has them, for the
+/// commands that start nothing from them.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn launch_setups(root: &Path) -> Result<Value> {
+    let Some((app, omit, specs)) = launches(root.to_owned())? else {
+        return Ok(Value::Null);
+    };
+    Ok(registry::Registry::discover(&app, &omit, &specs)?.list("run"))
+}
+
 #[cfg(feature = "host")]
 fn prepare(
     args: &mut Vec<String>,
@@ -693,28 +732,9 @@ fn prepare(
             return Ok(None);
         }
     }
-    if !has_manifest(&root)?
-        || !(lock_exists(&root.join("kscript.command-deploy.lock"))?
-            || root
-                .join("environments")
-                .try_exists()
-                .map_err(|_| denied())?
-            || root
-                .join("environments.kscript")
-                .try_exists()
-                .map_err(|_| denied())?)
-    {
+    let Some((app, omit, specs)) = launches(root)? else {
         return Ok(None);
-    }
-    let app = Rc::new(Package::load(root, None, PathBuf::new())?);
-    if !app.dependencies.contains_key("kscript/run") {
-        return Ok(None);
-    }
-    let omit = app.selection(false)?;
-    let specs = providers(&app, &omit, "deploy")?;
-    if !specs.contains_key("kscript/run") {
-        return Ok(None);
-    }
+    };
     if shorthand || matches!(first, "" | "--env") {
         args.insert(0, "run".into());
     }

@@ -284,3 +284,39 @@ fn it_is_for_development_and_out_of_reach_of_an_edit() {
     );
     assert!(output.status.success(), "{output:?}");
 }
+
+#[test]
+fn an_environment_that_extends_production_is_production() {
+    crate::support::needs_released_catalogue!();
+    let place = Place::new("extends");
+    place.put(
+        "app/environments.kscript",
+        r#"import "kscript/run" as environment
+environment here(default) { run(as: script) }
+environment production { run(as: script) }
+environment live(extends: production) { run(as: script) }
+environment later(extends: live) { run(as: script) }"#,
+    );
+    for words in [
+        &["lib", "add", "kscript/run"][..],
+        &["deploy", "--lock"],
+        &["lock", "main.kscript"],
+    ] {
+        // The one of the test has the real packages.
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kscript"));
+        let output = command.current_dir(place.at("app")).args(words).output();
+        assert!(output.as_ref().unwrap().status.success(), "{output:?}");
+    }
+    // `schedule` hands the file to another program, and reads no launch setup.
+    for words in [&RUN[..], &["schedule"], &["schedule", "main.kscript"]] {
+        for name in ["live", "later"] {
+            place.refused(&[words, &["--env", name]].concat());
+            place.put("app/.env", &format!("KSCRIPT_ENV={name}\n"));
+            place.refused(words);
+            fs::remove_file(place.at("app/.env")).unwrap();
+            assert!(!place.at("app/.kscript").exists(), "{words:?} {name}");
+        }
+    }
+    place.put("app/.env", "KSCRIPT_ENV=here\n");
+    place.ok();
+}

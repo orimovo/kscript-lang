@@ -1694,6 +1694,8 @@ fn chosen(args: &mut Vec<String>, elsewhere: &str) -> Result<(Vec<String>, bool)
     let mut taken = false;
     modules::commands::launch(&mut run, &mut taken, &mut None)?;
     modules::environment::ask(&mut run, &mut taken)?;
+    // Only now is it known which launch setup takes everything from production.
+    while_developing(&named, elsewhere)?;
     let dev = !taken && environment(&mut run)? != "prod";
     Ok((named, dev))
 }
