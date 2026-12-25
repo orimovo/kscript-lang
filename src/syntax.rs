@@ -540,6 +540,25 @@ pub enum Markup {
     /// that declares them, not a view library.
     #[cfg(feature = "host")]
     Input,
+    /// How many bytes the files of the record of this name may hold, or 0.
+    #[cfg(feature = "host")]
+    Files(String),
+    /// The kind of a control, for the input of this name in this record, whose
+    /// type it has to fit.
+    #[cfg(feature = "host")]
+    Fits(String, String),
+    /// What a page sends back as text: the value of an action's input, or what
+    /// a control shows.
+    Given,
+    /// The value of the component field of this name as the JSON that the page
+    /// keeps. `true` when an action or a control is known to change it, so that
+    /// a type that cannot leave the server is an error here.
+    #[cfg(feature = "host")]
+    Keep(String, bool),
+    /// A value that the page passed to a component, or what these properties of
+    /// it lead to, such as `issue.id`. It is signed and never written.
+    #[cfg(feature = "host")]
+    Passed(String),
 }
 
 /// The parameter of a shorthand callback such as `.active` or `->trim()`.

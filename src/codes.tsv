@@ -179,6 +179,7 @@ KS_RETURN_TYPE	Redundant result type on a fence function	A function whose body r
 KS_ROUTE_NAME	Route name needs literal arguments	A named route nested in groups needs literal arguments in every enclosing group so its path can be built.	Use literal path arguments in the named route and its groups.
 KS_ROUTE_PARAM	Route segment and parameter disagree	A guarded route parameter must match a :name segment, and a typed segment must match the parameter of the same name.	Add or type the :name<Type> segment, or change the parameter to match it.
 KS_SCOPE	Import or function declared in a nested scope	Imports and functions must be declared at the top level of a module.	Move the import or function to the top level of the file.
+KS_SECRET	Secret is too short	KSCRIPT_SECRET signs what a page carries. A short one can be guessed.	Set KSCRIPT_SECRET to at least 32 random characters, such as the output of openssl rand -hex 32, or leave it out. Without it each start makes its own, and pages from before a restart ask for the action again.
 KS_SEMVER	Invalid version number	Versions must be semantic versions such as 1.2.3 with no leading zeros.	Write the version as MAJOR.MINOR.PATCH using plain digits.
 KS_SEMVER_RANGE	Invalid version or selector	Package versions and selectors must be valid semantic versions or ranges.	Use a valid version such as 1.2.3 or a range such as ^1.2.
 KS_SERVE	Entry did not handle the request	kscript serve needs the entry to receive an HTTP request and respond.	Make the entry an HTTP handler that calls http.receive().

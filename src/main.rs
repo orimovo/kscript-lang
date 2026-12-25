@@ -88,6 +88,8 @@ mod runtime;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod schedule;
 #[cfg(feature = "host")]
+mod seal;
+#[cfg(feature = "host")]
 mod service;
 #[cfg(feature = "host")]
 mod settings;

@@ -1,83 +1,114 @@
 # Components
 
-A component is a typed state, a view and the actions a page may call. Forms post to your server, so it works without JavaScript.
+A component is a live piece of a page: some values, a view and the actions a visitor may run. It keeps its own values between clicks. You write no store, no route, no token and no JavaScript.
 
 Components come from [kscript/component](https://kscript.orimovo.co.uk/docs/lib/component/). They are experimental and need the developer `kscript`. For plain pages, use [views](web.md).
 
 ## Smallest component
 
-````kscript
+````kscript service
 import "kscript/component" as component
-import "kscript/html" as html
-import "kscript/http" as http
-import "kscript/query" as query
-import "kscript/router" as router
+import "kscript/routes" as routes
 import "kscript/view" as view
-import "kscript/web" as web
 
 component Counter {
-    count: int
+    count: int = 0
 
-    action add(by: int) => {count: count + by}
+    action add() => {count: count + 1}
 
     ```html
-    <form on:submit={add}><input name="by" value="1"><button>Count: {count}</button></form>
+    <button on:click={add}>Count is {count}</button>
     ```
 }
 
-let key = component.key("counter", "a"->repeat(64), 0)
-let shown = Counter.view({count: 1}, key)
-let next = Counter.apply({count: 1}, Counter.Action.add, {by: "2"})
-echo next.count
+fn home() => ```html
+    <h1>Hello</h1>{Counter()}
+```
+
+routes { get("/", home) }
 ````
 
-It prints `3`. The extra imports are the packages that `kscript/component` uses. Listing them lets one file check on its own. In a project, add them with `kscript lib add`.
+`{Counter()}{Counter(count: 5)}` puts two on the page. Each keeps its own count.
+
+Add the packages with `kscript lib add`, and [one line of policy](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-component/README.md) so that the browser may load the script. Without the script, each button is a plain form that loads the page again.
 
 | Generated | Meaning |
 | --- | --- |
+| `Counter(count: 5)` | The live component as markup. Name the fields to start from. One with a default may be left out |
 | `Counter.Action` | An enum of the `action` methods. Nothing else can be called from a page |
-| `Counter.apply(state, action, input)` | Returns the next state. It stores nothing |
-| `Counter.view(state, key)` | The markup. The key is needed when the view has `on:submit` |
+| `Counter.apply(state, action, input)` | Runs an action and returns the next state, for a test or a script |
+| `Counter.view(state)` | The markup of that state. A page needs `Counter(..)`: only that one can be pressed |
 
-## Write actions and inputs
-
-````kscript
-import "kscript/component" as component
-import "kscript/html" as html
-import "kscript/http" as http
-import "kscript/query" as query
-import "kscript/router" as router
-import "kscript/view" as view
-import "kscript/web" as web
-
-type Title with [string] { max: 80 }
-
-component Rename {
-    title: string
-    computed caption(): string => "Rename {title}"
-    action rename(title: Title) => {title: title->toString()}
-    action clear() => {title: "Untitled"}
-
-    ```html
-    <form on:submit={rename}>
-      <label>{caption()} <input bind={title} value="{title}"></label><button>Save</button>
-    </form>
-    <button on:click={clear}>Clear</button>
-    ```
-}
-````
+## Run an action
 
 | Write | Meaning |
 | --- | --- |
 | `action name(...)` | Returns only the fields it changes. A plain `fn` is private |
-| `<form on:submit={name}>` | A real POST form for one action, with its hidden fields |
-| `<input bind={title}>` | Names an input of that action. A form binds all of them or none |
-| `on={clear}` or `on:click={clear}` | A submit button for an action with no inputs |
-| `action add(by: int, live: bool, tags: list<string>)` | Inputs are read [like form fields](language.md#read-a-form). A blank `int` is refused |
+| `on:click={add}`, or `on={add}` | A button that runs it |
+| `on:click={remove(item.id)}` | With values that the page chose. No form for each row |
+| `<form on:submit={save}>` | With what the visitor typed. Each parameter needs one input |
+| `on:click={draw}` | Only draws again |
 | `computed name(): Type` | A value worked out from fields, read as `{name()}` |
 | `->can(policy)` | Refuses an action unless the policy allows it |
 
-A bad input is a `Validation` failure and the action does not run. `component.inputErrors(err)` turns it into a map of field names to failed checks. See [component actions](language.md#component-actions) for the full rules.
+````kscript more
+struct Item { id: int, name: string }
+
+fn stock(): list<Item> => [{id: 1, name: "Tea"}, {id: 2, name: "Bread"}]
+
+component Basket {
+    gone: list<int> = []
+    computed items(): list<Item> => stock()->filter(fn(item) => not (item.id in gone))
+
+    action remove(id: int) => {gone: gone->push(id)}
+
+    ```html
+    <ul><k:for item in items()>
+      <li data-key="{item.id}">{item.name} <button on:click={remove(item.id)}>Remove {item.name}</button></li>
+    </k:for></ul>
+    ```
+}
+````
+
+The server runs `remove(1)` only if the page, drawn again for this visitor, still offers that button. Nobody can send `remove(99)`.
+
+## Read inputs
+
+`bind={title}` is the parameter `title` in a form, and the field `title` anywhere else.
+
+````kscript more
+fn books(): list<string> => ["Dune", "Emma", "Ulysses"]
+
+component Search {
+    query: string = ""
+    computed found(): list<string> => books()->filter(fn(title) => title->lower()->contains(query->lower()))
+
+    ```html
+    <label>Search <input type="search" bind.live={query} bind.address></label>
+    <ul><k:for title in found()><li>{title}</li></k:for></ul>
+    ```
+}
+````
+
+| Write | When it is sent |
+| --- | --- |
+| `bind={query}` | With the next press |
+| `bind.live={query}` | 250 ms after the last key. At once for a select or a tick box |
+| `bind.live.500ms={query}` | After your own wait |
+| `bind.change={query}` | When the value is complete |
+| `bind.blur={title}` | When the visitor leaves the input, to check it |
+| `bind.live={query} bind.address` | Also puts the value in the address, so that a link keeps it |
+
+| Control | Type |
+| --- | --- |
+| Text, `textarea`, a date | `string`, `int`, `float` or a type with rules |
+| `type="number"` | `int`, `float`, or `int?` when it may be blank |
+| One tick box | `bool` |
+| Tick boxes with a `value`, `select multiple` | A list |
+| Radio buttons, `select` | An enum, `string` or `int` |
+| `type="file"` | `http.Upload`, or a list of them with `multiple` |
+
+A control that cannot send its type is a build error that names the one to use. `{error(title)}` shows what is wrong with an input. The [package guide](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-component/README.md) has a whole form and files with progress.
 
 ## Give it a window or terminal look
 
@@ -114,65 +145,46 @@ let done = ui.window("Recipe", card, RecipeCard.ui)
 
 A library draws components when it exports `look`. See [looks](language.md#looks-for-windows-and-terminals) for the rules.
 
-## Handle the post safely
+## What the server checks
 
-Your server does the trust work. In order:
+A press posts to the page itself. The page function runs again with its guards, for the visitor who asks.
 
-1. Check the session, CSRF token and origin. [Sign-in](auth.md) does this with `auth.browserPost`.
-2. Load the state from your own store. Never build it from the request.
-3. Split the posted values with `component.submission(values, ["csrf", "revision"])`.
-4. Turn the action text into `Counter.Action`, then call `apply`.
-5. Write the result only if the stored revision still matches.
-6. Redirect, or show the page again.
-
-`component.form(path, controls, content)` wraps a view in a form that posts to your own path, with your tokens as hidden fields.
-
-## Update in place (optional)
-
-`component.enhanced` or `component.region` marks a part of a page. A small script then sends the same form and swaps the answer in. It never guesses a result or retries a POST. Without the script the form still works.
-
-| Server side | Use |
+| Rule | Reason |
 | --- | --- |
-| `component.asked(request, id)` | True when the script wants one component |
-| `component.partial(content, status)` | Answer with just that component |
-| `component.policy` | The `Content-Security-Policy` to declare and send |
+| Only what the page offers now can run | A button that is gone, disabled or for someone else answers 403 |
+| Changed fields travel in the page, signed | They fit only this component, page and visitor, for 12 hours |
+| What the page passed in and an action reads must still be the same | Else 409, and the page is drawn again. So `Row(id: 1)` never removes the row that took its place |
+| ⚠️ Signed is not secret | A visitor can read a changed field in the source of the page |
+| A `hidden` or `private` field, and a model that is not exposed, never travel | An action that changes one does not build. Keep the id instead |
+| ⚠️ The page function runs twice for each press | Change data in actions only |
 
-The script is `component.js`, served from your own site. The issue tracker template ships it in `public/`. See it all working with:
-
-```sh
-kscript make app tracker --issues
-```
+Set `KSCRIPT_SECRET` to at least 32 random characters when you run more than one process, or want open pages to outlive a restart. See [security](security.md#live-components).
 
 ## Share between files
 
-`export component` lets another file use the state type, `Action`, `apply` and `view`. Its private methods stay private.
+`export component` lets another file use the component, its state type, `Action`, `apply` and `view`. Its private methods stay private.
 
 ## Test a component
 
-Actions are plain functions. Call `apply` and assert on the result.
+Actions are plain functions. Call `apply` and check the result.
 
 ````kscript test
 import "kscript/component" as component
-import "kscript/html" as html
-import "kscript/http" as http
-import "kscript/query" as query
-import "kscript/router" as router
 import "kscript/view" as view
-import "kscript/web" as web
 
 component Counter {
-    count: int
+    count: int = 0
 
-    action add(by: int) => {count: count + by}
+    action add() => {count: count + 1}
 
     ```html
-    <button>{count}</button>
+    <button on:click={add}>{count}</button>
     ```
 }
 
 fn testAdd() {
-    let next = Counter.apply({count: 1}, Counter.Action.add, {by: "4"})
-    assert(next.count == 5)
+    let now: Counter = {count: 1}
+    assert(Counter.apply(now, Counter.Action.add, {}).count == 2)
 }
 ````
 
@@ -184,6 +196,6 @@ Save it as `counter.test.kscript` and run `kscript test`.
 | --- | --- |
 | Grant | None for the component itself. Routes need `"listen": true` |
 | Build | `component` blocks need a developer build. The production `kscript` does not lower them |
-| Not available | No `on:keydown`, drag, timers, file uploads or client state |
+| State | At most 16 KiB for each component. Keep an id and read the rest when the page is drawn |
+| Not available yet | Timers, keys, dragging, and one component inside another |
 | Markup | No `formaction`, `formmethod` or `<base>` in a component view (`KS_VIEW`) |
-| Trust | Input is checked before `->can`, so bad input from a refused caller shows `Validation` |

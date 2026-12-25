@@ -5213,6 +5213,26 @@ impl Compiler<'_, '_> {
         Ok(kind.into())
     }
     fn check_access(&self, owner: usize, id: usize, at: Span) -> Result<()> {
+        #[cfg(feature = "host")]
+        self.check_steering(owner, id, at)?;
+        self.reachable(owner, id, at)
+    }
+    /// The page functions of the component library belong to the code that the
+    /// compiler writes, also when a package declares the component.
+    #[cfg(feature = "host")]
+    fn check_steering(&self, owner: usize, id: usize, at: Span) -> Result<()> {
+        let modules = &self.cx.modules;
+        let open = ["block", "field", "member"];
+        if !modules[owner].draws()
+            || modules[self.module].steers()
+            || open.contains(&self.cx.functions[id - 1].1.name.as_str())
+        {
+            return Ok(());
+        }
+        let message = "Only the application and the pages that it draws may call this";
+        Err(err("KS_GRANT", at, message))
+    }
+    fn reachable(&self, owner: usize, id: usize, at: Span) -> Result<()> {
         if self.cx.entry == Some(id) {
             return Err(err(
                 "KS_ENTRY_CALL",
@@ -5261,6 +5281,10 @@ impl Compiler<'_, '_> {
             return self.value_call(target, args);
         }
         let lifted: String;
+        // No source can write this alias.
+        #[cfg(feature = "host")]
+        let generated = matches!(&target.kind, E::Property(library, ..)
+            if matches!(&library.kind, E::Name(alias) if alias.starts_with('@')));
         let (owner, name) = match &target.kind {
             // What it runs has the rights of the test and no listener, so the
             // package needs none.
@@ -5281,6 +5305,23 @@ impl Compiler<'_, '_> {
                 let key = self.key(n);
                 self.emit(Op::Host(key));
                 return Ok("map".into());
+            }
+            #[cfg(feature = "host")]
+            E::Name(n)
+                if self.module != 0
+                    && matches!(n.as_str(), "hostNote" | "hostSeal")
+                    && self.cx.modules[self.module].draws() =>
+            {
+                let count = if n == "hostNote" { 2 } else { 3 };
+                if args.len() != count || args.iter().any(|a| a.label.is_some()) {
+                    return Err(err("KS_ARGUMENT", span(target), "Invalid host operands"));
+                }
+                for arg in args {
+                    self.expr(&arg.value)?;
+                }
+                let key = self.key(n);
+                self.emit(Op::Host(key));
+                return Ok(if count == 2 { "any" } else { "string?" }.into());
             }
             #[cfg(feature = "host")]
             E::Name(n)
@@ -5462,6 +5503,7 @@ impl Compiler<'_, '_> {
                     if self.find(alias).is_ok() {
                         return self.value_call(target, args);
                     }
+                    let alias = alias.trim_start_matches('@');
                     // `Book.update(ctx, book)` and `Counter.increment(state)` call
                     // the function a block lifted (F14 B, F16 B).
                     lifted = format!("{alias}.{n}");
@@ -5486,7 +5528,11 @@ impl Compiler<'_, '_> {
         let id = *self.cx.names[owner]
             .get(name.as_str())
             .ok_or_else(|| self.unknown_call(owner, target, name, args))?;
-        self.check_access(owner, id, span(target))?;
+        #[cfg(feature = "host")]
+        if !generated {
+            self.check_steering(owner, id, span(target))?;
+        }
+        self.reachable(owner, id, span(target))?;
         #[cfg(feature = "host")]
         self.check_override(owner, name, args)?;
         if let Some(args) = self.index_values(owner, id, args)? {

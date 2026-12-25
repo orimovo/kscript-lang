@@ -116,11 +116,25 @@ pub(crate) enum Piece {
     Bool(String, Range),
     /// `title={note}`: omitted when the value is null.
     Nullable(String, Range),
-    /// `on={close}` in a component: the action's name.
+    /// `on={close}` in a component whose library draws no live page: the
+    /// action's name.
     Control(Range),
-    /// The end of `<form on:submit={rename}>`: the form's hidden fields and
-    /// the action's name.
-    Submit(Range),
+    /// The end of `<button on:click={remove(item.id)}`: the call, and whether
+    /// the button is disabled.
+    Press(Range, Option<Given>),
+    /// `<form on:submit={rename}`, with the inputs that its controls bind and
+    /// whether one of them sends files.
+    Open(Range, Vec<String>, bool),
+    /// The hidden fields of that form, after its start tag.
+    Hidden,
+    /// `</form>` of that form.
+    Close,
+    /// The end of the tag of a control with `bind={title}`.
+    Field(Box<Field>),
+    /// The content of `<textarea bind={notes}>`.
+    Area(Range),
+    /// `{error(title)}`.
+    Problem(Range),
     Block(Directive, Range, Range),
     Else,
     End,
@@ -129,6 +143,28 @@ pub(crate) enum Piece {
     Head,
     /// The view writes its own `<body>` and `</body>`.
     Body,
+}
+
+/// What an attribute beside `bind` holds.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Given {
+    Text(String),
+    Code(Range),
+}
+
+/// A control with `bind={title}`, or an option of such a select.
+#[cfg_attr(test, derive(Debug))]
+pub(crate) struct Field {
+    /// The input of the action, or the field of the component.
+    pub input: Range,
+    /// `text`, `secret`, `area`, `flag`, `many`, `one`, `select`, `selects`,
+    /// `option`, `file` or `files`.
+    pub kind: &'static str,
+    /// The value that a tick box of several, a radio button or an option sends.
+    pub choice: Option<Given>,
+    pub disabled: Option<Given>,
+    /// When to send it: the words after `bind.`, each after a space.
+    pub words: String,
 }
 
 #[cfg_attr(test, derive(Debug))]
@@ -263,16 +299,18 @@ fn holds_brace(text: &str) -> bool {
 /// What a component gives its view beside its fields.
 #[derive(Default)]
 pub(crate) struct Component<'a> {
-    /// Each action and its declared inputs.
-    pub actions: Vec<(&'a str, Vec<&'a str>)>,
+    pub name: &'a str,
+    pub fields: Vec<&'a str>,
+    /// Each action and its declared inputs, and whether one must be given.
+    pub actions: Vec<(&'a str, Vec<(&'a str, bool)>)>,
     /// Values the markup reads as `{name()}`.
     pub computed: Vec<&'a str>,
-    /// The library that writes the hidden fields of a form.
-    pub forms: Option<&'a str>,
+    /// The library that draws live pages, and the words it knows after `bind.`.
+    pub live: Option<(&'a str, &'a str)>,
 }
 
 impl Component<'_> {
-    fn action(&self, name: &str) -> Option<&[&str]> {
+    pub(crate) fn action(&self, name: &str) -> Option<&[(&'_ str, bool)]> {
         let found = self.actions.iter().find(|(action, _)| *action == name)?;
         Some(&found.1)
     }
@@ -283,10 +321,15 @@ impl Component<'_> {
 struct Form {
     /// Open blocks when it started.
     depth: usize,
-    /// How much of `bound` and `named` came before it.
+    /// How much of `bound` came before it.
     bound: usize,
-    named: usize,
+    /// Its [`Piece::Open`].
+    piece: usize,
 }
+
+/// A control that was bound: its input, whether it is one of several choices,
+/// and whether it is always drawn.
+struct Bound(Range, bool, bool);
 
 /// What the literal attributes of a `link`, `meta` or `script` say its address
 /// or content is. A later attribute only ever makes it stricter.
@@ -306,10 +349,15 @@ enum Sink {
 /// The attributes of a control that say how its value is sent.
 #[derive(Default)]
 struct Sent {
+    press: Option<Range>,
     bind: Option<Range>,
+    words: String,
     name: Option<Range>,
     kind: Option<Range>,
-    /// `form`, `multiple` or `disabled`.
+    value: Option<Range>,
+    disabled: Option<Range>,
+    multiple: Option<Range>,
+    /// `form`, `checked` or `selected`, which `bind` writes.
     odd: Option<Range>,
 }
 
@@ -337,9 +385,11 @@ struct Scan<'a> {
     open: Form,
     /// The body of a `k:raw`, which is copied as written.
     raw: bool,
-    /// The inputs written `bind={…}` and the names written by hand.
-    bound: Vec<Range>,
-    named: Vec<Range>,
+    bound: Vec<Bound>,
+    /// The input of the open `<select bind={…}>`, and of a `<textarea>` whose
+    /// tag has just been read.
+    chosen: Option<Range>,
+    area: Option<Range>,
     sent: Sent,
     /// Whether the first `type` of the tag being read is one of [`DATA`].
     data: Option<bool>,
@@ -353,7 +403,7 @@ struct Scan<'a> {
     blocks: Vec<Block>,
 }
 
-impl Scan<'_> {
+impl<'a> Scan<'a> {
     #[inline(never)]
     fn reject(&self, message: &'static str, from: usize, to: usize) -> Bad {
         Box::new(Rejection {
@@ -413,112 +463,337 @@ impl Scan<'_> {
         }
     }
 
-    /// Whether the component declares this action.
-    fn acts(&self, name: &str) -> bool {
-        self.component.is_some_and(|c| c.action(name).is_some())
+    /// `{remove}` or `{remove(item.id)}`, whose brace is at `at`.
+    fn call(&self, at: usize, close: usize) -> Result<(), Bad> {
+        let code = &self.source[at + 1..close];
+        let name = word(code);
+        let rest = &code[name.len()..];
+        // `draw` changes nothing but the fields that inputs bind.
+        if !(self.acts(name) || name == "draw") {
+            let mut rejection = self.unknown("The component has no such action", at, close + 1);
+            let actions = self.component().into_iter().flat_map(|c| &c.actions);
+            let names: Vec<&str> = actions.map(|(name, _)| *name).collect();
+            if !names.is_empty() {
+                let names = names.join(", ");
+                rejection.message = format!("No such action. The component has {names}").into();
+            }
+            return Err(rejection);
+        }
+        if rest.is_empty() || rest.starts_with('(') && rest.ends_with(')') {
+            return Ok(());
+        }
+        Err(self.reject(
+            "Write an action, as in {add} or {remove(item.id)}",
+            at,
+            close + 1,
+        ))
     }
 
-    /// A control with `bind={title}` sends one value under that input's name.
-    fn control(&mut self, tag: &str) -> Result<(), Bad> {
+    /// The component of this markup.
+    fn component(&self) -> Option<&'a Component<'a>> {
+        self.component.filter(|_| crate::view_html::HOST)
+    }
+
+    /// Whether the component declares this action.
+    fn acts(&self, name: &str) -> bool {
+        self.component().is_some_and(|c| c.action(name).is_some())
+    }
+
+    /// The library that draws live pages, in a typed view.
+    fn live(&self) -> Option<&str> {
+        let live = self.component().filter(|_| !self.raw)?.live?;
+        Some(live.1)
+    }
+
+    /// An attribute beside `bind`: one text, or one slot.
+    fn given(&self, (from, to): Range) -> Result<Given, Bad> {
+        let text = &self.source[from..to];
+        if opens(self.source, from) && self.close(from)? + 1 == to {
+            return Ok(Given::Code((from + 1, to - 1)));
+        }
+        if holds_brace(text) || text.contains('&') {
+            return Err(self.reject("Write this value as one text or one {value}", from, to));
+        }
+        Ok(Given::Text(text.replace("\\{", "{")))
+    }
+
+    fn flagged(&self, flag: Option<Range>) -> Result<Option<Given>, Bad> {
+        flag.map(|at| match opens(self.source, at.0) {
+            true => self.given(at),
+            false => Ok(Given::Text(String::new())),
+        })
+        .transpose()
+    }
+
+    /// The end of a start tag, whose last attribute ends at `at`.
+    fn control(&mut self, tag: &str, at: usize) -> Result<(), Bad> {
         let sent = std::mem::take(&mut self.sent);
-        if self.submit.is_none() || !listed("input textarea select button", tag) {
+        if self.component().is_none() {
             return Ok(());
         }
         let source = self.source;
+        let disabled = self.flagged(sent.disabled)?;
+        if let Some(call) = sent.press {
+            self.flush(at);
+            self.push(Piece::Press(call, disabled.clone()), at, at)?;
+        }
+        if tag == "option"
+            && let Some(input) = self.chosen
+        {
+            let Some(value) = sent.value else {
+                return Err(self.reject("Give each option of a bound select a value", at, at));
+            };
+            if let Some((from, to)) = sent.odd {
+                return Err(self.reject("bind on the select writes this", from, to));
+            }
+            let choice = Some(self.given(value)?);
+            return self.field(input, "option", choice, disabled, String::new(), at);
+        }
         let Some(bind) = sent.bind else {
-            self.named.extend(sent.name);
+            if !sent.words.is_empty() {
+                return Err(self.reject("This word follows a bind={name}", at, at));
+            }
+            // What the form sends is what its controls bind.
+            if self.submit.is_some()
+                && listed("input textarea select button", tag)
+                && let Some((from, to)) = sent.name
+                && self.component().is_some_and(|c| c.live.is_some())
+            {
+                return Err(self.reject("Write bind={name} here, not name", from, to));
+            }
             return Ok(());
         };
-        if let Some((from, to)) = sent.name
-            && source[from..to] != source[bind.0..bind.1]
-        {
-            return Err(self.reject("bind writes the name of its input", from, to));
-        }
-        if let Some((from, to)) = sent.kind
-            && !listed(
-                "date datetime-local email hidden month number password search tel text time url week",
-                &source[from..to].to_ascii_lowercase(),
-            )
-        {
-            return Err(self.reject("bind needs an input that sends its text", from, to));
+        if let Some((from, to)) = sent.name {
+            return Err(self.reject("bind writes the name", from, to));
         }
         if let Some((from, to)) = sent.odd {
-            return Err(self.reject("bind needs an input that sends one value here", from, to));
+            return Err(self.reject("bind writes this", from, to));
         }
-        self.bound.push(bind);
+        let several = sent.multiple.is_some();
+        if let Some((from, to)) = sent.multiple.filter(|m| opens(source, m.0)) {
+            return Err(self.reject("Write multiple without a value here", from, to));
+        }
+        let typed = sent.kind.map_or("text", |(a, b)| &source[a..b]);
+        let kind = match (tag, &*typed.to_ascii_lowercase()) {
+            ("textarea", _) => "area",
+            ("select", _) if several => "selects",
+            ("select", _) => "select",
+            (_, "checkbox") if sent.value.is_some() => "many",
+            (_, "checkbox") => "flag",
+            (_, "radio") if sent.value.is_some() => "one",
+            (_, "radio") => {
+                return Err(self.reject("Give each radio button a value", bind.0, bind.1));
+            }
+            (_, "file") if self.submit.is_none() => {
+                return Err(self.reject(
+                    "A file is sent by a form: put this in a <form on:submit={name}>",
+                    bind.0,
+                    bind.1,
+                ));
+            }
+            (_, "file") if several => "files",
+            (_, "file") => "file",
+            (_, "password") => "secret",
+            (_, kind)
+                if listed(
+                    "color date datetime-local email hidden month number range search tel text time url week",
+                    kind,
+                ) =>
+            {
+                "text"
+            }
+            _ => {
+                let (from, to) = sent.kind.unwrap_or(bind);
+                return Err(self.reject("bind needs an input that sends a value", from, to));
+            }
+        };
+        let choice = matches!(kind, "many" | "one");
+        if let Some((from, to)) = sent.value
+            && !choice
+        {
+            return Err(self.reject(
+                "bind writes the value. Give the component a field of this name to start with one",
+                from,
+                to,
+            ));
+        }
+        if matches!(kind, "secret" | "file" | "files")
+            && sent
+                .words
+                .split(' ')
+                .any(|w| w != "change" && w != "blur" && !w.is_empty())
+        {
+            return Err(self.reject("This input is sent with its form alone", bind.0, bind.1));
+        }
+        // Inside a block it can be left out or drawn again.
+        let always = self.blocks.len()
+            == if self.submit.is_some() {
+                self.open.depth
+            } else {
+                0
+            };
+        let first = if self.submit.is_some() {
+            self.open.bound
+        } else {
+            0
+        };
+        let name = &source[bind.0..bind.1];
+        if self.bound[first..]
+            .iter()
+            .any(|b| &source[b.0.0..b.0.1] == name && (b.1 != choice || !choice && b.2 && always))
+        {
+            return Err(self.reject("This input is already bound", bind.0 - 1, bind.1 + 1));
+        }
+        self.bound.push(Bound(bind, choice, always));
+        if (kind == "file" || kind == "files")
+            && let Some(Piece::Open(_, _, files)) = self.pieces.get_mut(self.open.piece)
+        {
+            *files = true;
+        }
+        match tag {
+            "select" => self.chosen = Some(bind),
+            "textarea" => self.area = Some(bind),
+            _ => {}
+        }
+        let choice = sent.value.map(|value| self.given(value)).transpose()?;
+        self.field(bind, kind, choice, disabled, sent.words, at)
+    }
+
+    fn field(
+        &mut self,
+        input: Range,
+        kind: &'static str,
+        choice: Option<Given>,
+        disabled: Option<Given>,
+        words: String,
+        at: usize,
+    ) -> Result<(), Bad> {
+        self.flush(at);
+        let field = Field {
+            input,
+            kind,
+            choice,
+            disabled,
+            words,
+        };
+        self.push(Piece::Field(Box::new(field)), at, at)
+    }
+
+    /// Whether the open form's action, or else the component, has this input.
+    fn declares(&self, from: usize, to: usize) -> Result<(), Bad> {
+        let input = &self.source[from..to];
+        let component = self.component().into_iter();
+        let (what, names): (_, Vec<&str>) = match self.submit {
+            Some((from, to)) => {
+                let action = word(&self.source[from..to]);
+                let inputs = component.filter_map(|c| c.action(action)).flatten();
+                (
+                    "The action has no such input",
+                    inputs.map(|(name, _)| *name).collect(),
+                )
+            }
+            None => {
+                let fields = component.flat_map(|c| &c.fields);
+                ("The component has no such field", fields.copied().collect())
+            }
+        };
+        if names.contains(&input) {
+            return Ok(());
+        }
+        let mut rejection = self.unknown(what, from - 1, to + 1);
+        if !names.is_empty() {
+            rejection.message = format!("{what}. It has {}", names.join(", ")).into();
+        }
+        Err(rejection)
+    }
+
+    /// The words of `bind.live.address`.
+    fn words(&mut self, attribute: &str, from: usize, to: usize) -> Result<(), Bad> {
+        let known = self.live().unwrap_or_default().to_owned();
+        for word in attribute.split('.').skip(1) {
+            let digits = word.bytes().take_while(u8::is_ascii_digit).count();
+            let wait = (1..=5).contains(&digits) && matches!(&word[digits..], "ms" | "s");
+            if !wait && !known.split(' ').any(|k| k == word && !k.is_empty()) {
+                let mut rejection = self.reject("Unknown word after bind", from, to);
+                rejection.message = format!(
+                    "Unknown word after bind. Use {} or a wait such as 500ms",
+                    known.replace(' ', ", ")
+                )
+                .into();
+                return Err(rejection);
+            }
+            self.sent.words.push(' ');
+            self.sent.words.push_str(word);
+        }
         Ok(())
     }
 
-    /// `bind={title}`, whose brace is at `at`: the name is written here unless
-    /// the tag already has it.
-    fn bind(&mut self, tag: &str, name: usize, at: usize, close: usize) -> Result<usize, Bad> {
-        let source = self.source;
-        let (input, end) = (&source[at + 1..close], close + 1);
-        let Some((from, to)) = self.submit else {
-            return Err(self.reject("bind needs a <form on:submit={name}> around it", name, end));
-        };
+    /// `bind={title}`, whose brace is at `at`. The library writes what it needs
+    /// at the end of the tag.
+    fn bind(
+        &mut self,
+        tag: &str,
+        attribute: &str,
+        name: usize,
+        at: usize,
+        close: usize,
+    ) -> Result<usize, Bad> {
+        let end = close + 1;
+        if self.live().is_none() {
+            return Err(self.reject(
+                "bind needs a component library that draws live pages",
+                name,
+                end,
+            ));
+        }
         if !listed("input textarea select", tag) {
             return Err(self.reject("Only input, textarea and select take bind=", name, end));
         }
         if self.select || !self.foreign.is_empty() {
             return Err(self.reject("bind cannot be inside a select, svg or math", name, end));
         }
-        // Inside a block the input could be absent or repeated.
-        if self.blocks.len() != self.open.depth {
-            return Err(self.reject("bind cannot be inside a k: block of its form", name, end));
-        }
-        let inputs = self.component.and_then(|c| c.action(&source[from..to]));
-        if !inputs.is_some_and(|inputs| inputs.contains(&input)) {
-            return Err(self.unknown("The action declares no such input", at, end));
-        }
-        let mut before = self.bound[self.open.bound..].iter();
-        if self.sent.bind.is_some() || before.any(|&(a, b)| &source[a..b] == input) {
+        self.declares(at + 1, close)?;
+        if self.sent.bind.is_some() {
             return Err(self.reject("This input is already bound", at, end));
         }
+        self.words(attribute, name, at)?;
         self.flush(name);
-        if self.sent.name.is_none() {
-            self.pieces.push(Piece::Static(format!("name=\"{input}\"")));
-            // A name after this one would be a second.
-            self.sent.name = Some((at + 1, close));
-        }
         self.from = end;
         self.sent.bind = Some((at + 1, close));
         Ok(end)
     }
 
-    /// The end of `<form on:submit={…}>`. A form that binds one input binds
-    /// them all, so none is forgotten or sent twice.
-    fn complete(&self, action: Range) -> Result<(), Bad> {
+    /// The end of `<form on:submit={…}>`.
+    fn complete(&mut self) {
         let source = self.source;
-        let text = |&(a, b): &Range| &source[a..b];
-        let bound = &self.bound[self.open.bound..];
-        if bound.is_empty() {
-            return Ok(());
+        let inputs = self.bound.drain(self.open.bound..);
+        let names = inputs.map(|b| source[b.0.0..b.0.1].to_owned()).collect();
+        if let Some(Piece::Open(_, bound, _)) = self.pieces.get_mut(self.open.piece) {
+            *bound = names;
         }
-        let given = &self.named[self.open.named..];
-        // What these spell is only known to a browser or once it runs.
-        if let Some(&(from, to)) = given.iter().find(|n| text(n).contains(['&', '{'])) {
-            return Err(self.reject("Write this name in full beside bind", from, to));
+    }
+
+    /// `{error(title)}` at `at`, unless the component computes its own.
+    fn problem(&mut self, at: usize) -> Result<Option<usize>, Bad> {
+        if self.live().is_none() || self.names.iter().any(|n| n == "error") {
+            return Ok(None);
         }
-        if let Some(&(from, to)) = given
-            .iter()
-            .find(|n| bound.iter().any(|b| text(b) == text(n)))
-        {
-            return Err(self.reject("This input is already bound", from, to));
+        let close = self.close(at)?;
+        let code = &self.source[at + 1..close];
+        let Some(name) = code
+            .strip_prefix("error(")
+            .and_then(|c| c.strip_suffix(')'))
+        else {
+            return Ok(None);
+        };
+        let from = at + 1 + "error(".len();
+        self.declares(from, from + name.len())?;
+        if !self.foreign.is_empty() {
+            return Err(self.reject("A slot cannot appear inside svg or math", at, close + 1));
         }
-        let inputs = self.component.and_then(|c| c.action(text(&action)));
-        if inputs
-            .into_iter()
-            .flatten()
-            .any(|input| !bound.iter().any(|b| text(b) == *input))
-        {
-            return Err(self.reject(
-                "Bind every input of the action, or none",
-                action.0 - 1,
-                action.1 + 1,
-            ));
-        }
-        Ok(())
+        self.flush(at);
+        self.push(Piece::Problem((from, from + name.len())), at, close + 1)?;
+        Ok(Some(close + 1))
     }
 
     fn unknown(&self, message: &'static str, from: usize, to: usize) -> Bad {
@@ -598,6 +873,11 @@ impl Scan<'_> {
     /// A slot in element text.
     fn unit(&mut self, at: usize) -> Result<usize, Bad> {
         self.head_text(at, at + 1)?;
+        if !self.select
+            && let Some(end) = self.problem(at)?
+        {
+            return Ok(end);
+        }
         // Markup built elsewhere could hold what a select refuses, so here a
         // slot is escaped and `Html` is a type error.
         let site = if self.select {
@@ -766,7 +1046,7 @@ impl Scan<'_> {
                 }
             }
             "page" => {
-                if self.component.is_some() {
+                if self.component().is_some() {
                     return Err(self.reject("A component is part of a page", at, end));
                 }
                 if self.count != 0 || !source[..at].trim().is_empty() {
@@ -845,7 +1125,8 @@ impl Scan<'_> {
             open: Form::default(),
             raw: true,
             bound: vec![],
-            named: vec![],
+            chosen: None,
+            area: None,
             sent: Sent::default(),
             data: None,
             sink: Sink::Unknown,
@@ -868,8 +1149,6 @@ impl Scan<'_> {
             return Err(self.reject("k:raw holds complete markup", at, to));
         }
         self.form = body.form;
-        let outer = |(a, b): Range| (from + a, from + b);
-        self.named.extend(body.named.into_iter().map(outer));
         // The empty text on each side takes the trimming of the outer text.
         for text in ["", &source[from..to], ""] {
             self.pieces.push(Piece::Static(text.to_owned()));
@@ -991,10 +1270,13 @@ impl Scan<'_> {
                 }
                 if closes(source, at, "select") {
                     self.select = false;
+                    self.chosen = None;
                 }
                 if closes(source, at, "form") {
-                    if let Some(action) = self.submit.take() {
-                        self.complete(action)?;
+                    if self.submit.take().is_some() && self.live().is_some() {
+                        self.complete();
+                        self.flush(next);
+                        self.push(Piece::Close, next, next)?;
                     }
                     self.form = false;
                 }
@@ -1016,11 +1298,9 @@ impl Scan<'_> {
         if name == "template" && outer.is_some() {
             return Err(self.reject("An on:submit form holds no template", at, next));
         }
-        if outer.is_none()
-            && let Some(action) = self.submit
-        {
+        if outer.is_none() && self.submit.is_some() {
             self.flush(next);
-            self.push(Piece::Submit(action), next, next)?;
+            self.push(Piece::Hidden, next, next)?;
         }
         if !self.foreign.is_empty() {
             // An svg icon's description: literal text with no markup or slot.
@@ -1065,6 +1345,13 @@ impl Scan<'_> {
             "textarea" | "title" => {
                 let end = self.rcdata(next, &name)?;
                 self.foreign_body(next, end)?;
+                if let Some(input) = self.area.take() {
+                    if !source[next..end].trim().is_empty() {
+                        return Err(self.reject("bind writes this text", next, end));
+                    }
+                    self.flush(next);
+                    self.push(Piece::Area(input), next, end)?;
+                }
                 Ok(end)
             }
             _ => Ok(next),
@@ -1291,7 +1578,7 @@ impl Scan<'_> {
             return Err(self.reject("A slot cannot name a tag", start, at));
         }
         let name = source[start + 1..at].to_ascii_lowercase();
-        if name == "base" && self.component.is_some() {
+        if name == "base" && self.component().is_some() {
             return Err(self.reject("A component holds no base element", start, at));
         }
         if name == "form" && self.submit.is_some() {
@@ -1304,6 +1591,7 @@ impl Scan<'_> {
             return Err(self.reject("k:page writes this", start, at));
         }
         self.sent = Sent::default();
+        let mut last = at;
         self.data = None;
         self.relied = false;
         self.sink = if name == "script" {
@@ -1319,7 +1607,7 @@ impl Scan<'_> {
                 return Err(self.reject("A tag is not closed", start, start + 1));
             }
             if bytes[at] == b'>' {
-                self.control(&name)?;
+                self.control(&name, last)?;
                 return Ok((at + 1, name));
             }
             let from = at;
@@ -1341,15 +1629,18 @@ impl Scan<'_> {
                 return Err(self.reject("Write this attribute before the slot", from, at));
             }
             // `on:submit` comes first, so it is known here.
-            if name == "form" && attribute == "method" && self.submit.is_some() {
-                return Err(self.reject("on:submit writes the method", from, at));
+            if name == "form"
+                && self.submit.is_some()
+                && listed("method action enctype", &attribute)
+            {
+                return Err(self.reject("on:submit writes this", from, at));
             }
             // A component's forms carry a token, which these send elsewhere or
             // put in the address.
-            if self.component.is_some() && listed("formaction formmethod", &attribute) {
+            if self.component().is_some() && listed("formaction formmethod", &attribute) {
                 return Err(self.reject("The form decides where it posts", from, at));
             }
-            if listed("form multiple disabled", &attribute) {
+            if listed("form checked selected", &attribute) {
                 self.sent.odd.get_or_insert((from, at));
             }
             let mut value = (from, at);
@@ -1357,9 +1648,23 @@ impl Scan<'_> {
                 at += 1;
             }
             // As text these would leave a control that does nothing.
-            let named =
-                !self.raw && self.component.is_some() && listed("on:click bind", &attribute);
+            let named = !self.raw
+                && self.component().is_some()
+                && (listed("on:click bind", &attribute) || attribute.starts_with("bind."));
             if bytes.get(at) != Some(&b'=') {
+                last = value.1;
+                match attribute.as_str() {
+                    "disabled" => self.sent.disabled = Some(value),
+                    "multiple" => self.sent.multiple = Some(value),
+                    _ => {}
+                }
+                // A word of the `bind` beside it.
+                if named && attribute.starts_with("bind.") && self.live().is_some() {
+                    self.words(&attribute, value.0, value.1)?;
+                    self.flush(value.0);
+                    self.from = value.1;
+                    continue;
+                }
                 if named {
                     return Err(self.reject("Write the name in braces", from, value.1));
                 }
@@ -1426,6 +1731,7 @@ impl Scan<'_> {
                 }
                 None => {}
             }
+            last = at;
             // A browser would read a reference as the character it names.
             if self.page != Document::Absent
                 && (name == "meta" && listed("name property http-equiv", &attribute)
@@ -1442,17 +1748,10 @@ impl Scan<'_> {
                 self.sink = sink;
             }
             match attribute.as_str() {
-                "name" if self.sent.name.is_none() || self.sent.bind.is_some() => {
-                    // After `bind` this is a second name, whatever it says.
-                    if self.sent.bind.is_some() {
-                        return Err(self.reject(
-                            "Write name before bind, or leave it out",
-                            from,
-                            at,
-                        ));
-                    }
-                    self.sent.name = Some(value);
-                }
+                "name" => self.sent.name = self.sent.name.or(Some(value)),
+                "value" => self.sent.value = self.sent.value.or(Some(value)),
+                "disabled" => self.sent.disabled = self.sent.disabled.or(Some(value)),
+                "multiple" => self.sent.multiple = self.sent.multiple.or(Some(value)),
                 "type" => {
                     self.sent.kind = self.sent.kind.or(Some(value));
                     self.data
@@ -1515,13 +1814,15 @@ impl Scan<'_> {
             tail.starts_with("/>") || tail.bytes().next().is_some_and(|b| blank(b) || b == b'>');
         let flag = listed(BOOLEAN, attribute);
         // Only a component declares actions.
-        if self.component.is_some() && attribute == "bind" {
-            return self.bind(tag, name, at, close);
+        if self.component().is_some() && (attribute == "bind" || attribute.starts_with("bind.")) {
+            return self.bind(tag, attribute, name, at, close);
         }
         let submit = attribute == "on:submit";
         // `on:click` names the event of the only control a page has: a button.
         let control = (submit || listed("on on:click", attribute))
-            && self.component.is_some_and(|c| !c.actions.is_empty());
+            && self
+                .component()
+                .is_some_and(|c| c.live.is_some() || !c.actions.is_empty());
         let takes =
             (flag || control || names(attribute)) && retired(&self.source[at + 1..close]).is_none();
         if !ends || !takes {
@@ -1531,8 +1832,20 @@ impl Scan<'_> {
             return Err(self.reject("A slot cannot appear inside svg or math", at, end));
         }
         if control {
-            self.handler(at, close)?;
+            let live = self.live().is_some();
+            if live {
+                self.call(at, close)?;
+            } else {
+                self.handler(at, close)?;
+            }
             if submit {
+                if !live {
+                    return Err(self.reject(
+                        "on:submit needs a component library that draws live pages",
+                        name,
+                        end,
+                    ));
+                }
                 // The library reads the start of the tag, so this comes first.
                 let start = self.source[..name].trim_end();
                 if tag != "form" || !start.ends_with("<form") {
@@ -1550,22 +1863,27 @@ impl Scan<'_> {
                     ));
                 }
                 self.flush(start.len());
-                self.pieces
-                    .push(Piece::Static(" method=\"post\"".to_owned()));
-                self.from = end;
-                self.submit = Some((at + 1, close));
+                let call = (at + 1, close);
+                self.push(Piece::Open(call, vec![], false), at, end)?;
+                self.submit = Some(call);
                 self.open = Form {
                     depth: self.blocks.len(),
                     bound: self.bound.len(),
-                    named: self.named.len(),
+                    piece: self.pieces.len() - 1,
                 };
                 return Ok(end);
             }
             if tag != "button" {
                 return Err(self.reject("Only a button takes on=", at, end));
             }
-            if self.submit.is_some() {
-                return Err(self.reject("The form already names its action", at, end));
+            if live {
+                if self.sent.press.is_some() {
+                    return Err(self.reject("A button has one action", at, end));
+                }
+                self.flush(name);
+                self.from = end;
+                self.sent.press = Some((at + 1, close));
+                return Ok(end);
             }
         }
         self.flush(name);
@@ -1860,7 +2178,8 @@ pub(crate) fn check(
         open: Form::default(),
         raw: false,
         bound: vec![],
-        named: vec![],
+        chosen: None,
+        area: None,
         sent: Sent::default(),
         data: None,
         sink: Sink::Unknown,
@@ -1945,7 +2264,10 @@ mod tests {
     const SLOTS: &[&str] = &["count", "label", "book"];
     fn handlers() -> Component<'static> {
         Component {
-            actions: vec![("increment", vec![]), ("rename", vec!["title", "count"])],
+            actions: vec![
+                ("increment", vec![]),
+                ("rename", vec![("title", true), ("count", true)]),
+            ],
             ..Component::default()
         }
     }
