@@ -300,7 +300,7 @@ impl Lower<'_> {
                 Some(code) if self.form.is_some() => self.inputs(component, code),
                 _ => component.name.to_owned(),
             };
-            return self.markup(Markup::Fits(record, _input.to_owned()), kind);
+            return self.markup(Markup::Fits(Box::new((record, _input.to_owned()))), kind);
         }
         kind
     }
@@ -460,7 +460,7 @@ impl Lower<'_> {
             };
             let told = node(
                 E::Markup(
-                    Markup::Told(action.clone(), open, listener),
+                    Markup::Told(Box::new((action.clone(), open, listener))),
                     self.alias.into(),
                     Box::new(named),
                 ),

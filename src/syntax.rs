@@ -546,7 +546,7 @@ pub enum Markup {
     /// The kind of a control, for the input of this name in this record, whose
     /// type it has to fit.
     #[cfg(feature = "host")]
-    Fits(String, String),
+    Fits(Box<(String, String)>),
     /// What a page sends back as text: the value of an action's input, or what
     /// a control shows.
     Given,
@@ -568,10 +568,20 @@ pub enum Markup {
     #[cfg(feature = "host")]
     Part(&'static str),
     /// `on:done.Row.more`: the name of that component, once it has this action
-    /// with these inputs, for the named action that listens.
+    /// with these inputs, for the named action that listens. In a box, because
+    /// every expression is as large as the largest kind.
     #[cfg(feature = "host")]
-    Told(String, Vec<(String, bool)>, String),
+    Told(Box<Told>),
 }
+
+/// The action, its inputs, and the action that listens.
+#[cfg(feature = "host")]
+pub type Told = (String, Vec<(String, bool)>, String);
+
+// Reading nested source takes stack for each level, and Windows gives the main
+// thread 1 MiB. A larger part belongs in a box.
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(size_of::<Markup>() <= 48);
 
 /// The parameter of a shorthand callback such as `.active` or `->trim()`.
 pub const IMPLICIT: &str = "#it";

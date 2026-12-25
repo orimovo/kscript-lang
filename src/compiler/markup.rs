@@ -42,7 +42,8 @@ impl Compiler<'_, '_> {
             return self.bind_call(owner, id, &args, None);
         }
         #[cfg(feature = "host")]
-        if let Markup::Told(action, open, listener) = kind {
+        if let Markup::Told(heard) = kind {
+            let (action, open, listener) = &**heard;
             return self.told(action, open, listener, value);
         }
         #[cfg(feature = "host")]
@@ -52,7 +53,8 @@ impl Compiler<'_, '_> {
             return Ok("int".into());
         }
         #[cfg(feature = "host")]
-        if let Markup::Fits(record, input) = kind {
+        if let Markup::Fits(control) = kind {
+            let (record, input) = &**control;
             let hidden = self.fitting(record, input, value)?;
             // What was typed into it is not written back, as for a password.
             if hidden

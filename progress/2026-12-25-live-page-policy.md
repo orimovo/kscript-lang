@@ -34,3 +34,15 @@ Tried in Chromium on a page with `script-src 'self'`, with `kscript/http` 0.3.0-
 | --- | --- |
 | `cargo test --locked --features host --test it -- only_routes_sends` | The rule in the compiler, with stand-ins for the packages |
 | `python3 -B tests/live.py CLI --browser` in kscript-libraries | `policies` asks 23 kinds of answer, `sent` 22 downloads and, in the browser, 66 scripts, `chosen` 24 programs. VM and built program |
+
+## Deeply nested source on Windows
+
+CI run 51756137429 failed in two Windows jobs. `shell::odd_input_is_an_error_and_no_end` ended with a stack overflow, and `doc_attributes::hostile_attribute_and_doc_input_fails_cheaply` got no answer from `kscript check`, most likely for the same reason. The live components had made each syntax node 24 bytes larger, as `Markup::Told` held 72 bytes. `Told` and `Fits` are in a box now, and a check in `src/syntax.rs` stops the build when `Markup` is larger than 48 bytes.
+
+| Developer build on macOS, least stack for 5,000 open brackets | `kscript shell` | `kscript check` |
+| --- | ---: | ---: |
+| Main (9d2ec0e4) | 1,079 KiB | 1,094 KiB |
+| Before the repair | 1,156 KiB | 1,172 KiB |
+| Now | 1,079 KiB | 1,094 KiB |
+
+A release build of main takes 149 KiB for `kscript check`, so only developer builds come near the limit. Main itself has little room left on Windows.
