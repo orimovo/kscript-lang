@@ -1,0 +1,53 @@
+name: Profile of health
+on:
+  push:
+    branches: [perf/health-vs-go]
+    paths: [.github/workflows/health-profile.yml, profile.py]
+permissions:
+  contents: read
+jobs:
+  profile:
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 45
+    env:
+      REF: 6c914105
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: lscpu | grep -E 'Model name|^CPU\(s\)'; go version; uname -r
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends valgrind > /dev/null
+          perf version || sudo apt-get install -y "linux-tools-$(uname -r)" > /dev/null
+          valgrind --version; perf version
+      - name: Build, with the names kept in built programs
+        run: |
+          full=$(git rev-parse "origin/perf/health-split")
+          echo "profiled commit $REF, branch head $full"
+          git worktree add --detach "$RUNNER_TEMP/src" "$REF"
+          cd "$RUNNER_TEMP/src"
+          sed -i 's/"-Cstrip=symbols",/"-Cstrip=none",/' build.rs
+          python3 -B tools/catalogue.py fetch --output target
+          cargo build --locked --release --features host,debug,ide,mcp,fast-build --bin kscript
+          w="$RUNNER_TEMP/work"; mkdir -p "$w"
+          cp target/release/kscript target/kscript-libraries-v1.json benchmarks/http/health.kscript benchmarks/http/health.go benchmarks/http/client.go "$w"
+          cd "$w"
+          export KSCRIPT_CATALOG="$w/kscript-libraries-v1.json" KSCRIPT_HOME="$w/config" KSCRIPT_ENV=prod
+          ./kscript make app app --web > /dev/null
+          cp health.kscript app/
+          printf 'import "kscript/http" as http\n\nlet _ = http.receive()\n' > app/receive.kscript
+          (cd app && ../kscript lock health.kscript > /dev/null && ../kscript build health.kscript --out ../built --locked)
+          (cd app && ../kscript lock receive.kscript > /dev/null && ../kscript build receive.kscript --out ../receive --locked)
+          go build -o health-go health.go
+          go build -o client client.go
+      - name: Profile
+        run: |
+          sudo sysctl -w net.netfilter.nf_conntrack_max=1048576 net.netfilter.nf_conntrack_tcp_timeout_time_wait=5 kernel.kptr_restrict=0 kernel.perf_event_paranoid=-1 || true
+          python3 -B profile.py "$RUNNER_TEMP/work"
