@@ -365,7 +365,8 @@ fn text(root: &Path, file: &str) -> Result<String> {
     };
     let here = env::current_dir().map_err(|_| outside())?;
     let mut inside = PathBuf::new();
-    let path = here.join(file);
+    // Windows programs also write a whole path in this way.
+    let path = here.join(file.strip_prefix(r"\\?\").unwrap_or(file));
     for part in path.strip_prefix(root).map_err(|_| outside())?.components() {
         match part {
             Component::Normal(name) => inside.push(name),

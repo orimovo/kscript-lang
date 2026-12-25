@@ -207,6 +207,7 @@ fn the_sample_is_a_small_file_of_the_project() {
     let out = work.0.with_extension("json");
     fs::write(&out, good).unwrap();
     let name = out.file_name().unwrap().to_str().unwrap();
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut refused = vec![
         out.to_str().unwrap().to_owned(),
         format!("../{name}"),
