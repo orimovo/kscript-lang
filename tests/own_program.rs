@@ -861,21 +861,30 @@ fn a_command_without_the_program_says_how_to_give_it() {
     unused.prints(&[], &["1"]);
 }
 
-#[test]
-fn a_command_finds_the_program_of_its_library_release() {
-    let project = Project::new("found", "echo desk.ask([\"say\"]).ok");
-    assert!(project.cli(&["lock", "main.kscript"]).status.success());
-    let hash = format!("{:x}", Sha256::digest(PROGRAM));
-    let file = json!({
-        "name": "kscript-desktop", "tag": "catalog/1.1", "size": PROGRAM.len(), "sha256": hash,
-    });
-    let system = match std::env::consts::OS {
+fn system() -> &'static str {
+    match std::env::consts::OS {
         "macos" if cfg!(target_arch = "aarch64") => "macos-arm64",
         "macos" => "macos-x64",
         _ if cfg!(target_arch = "aarch64") => "linux-arm64",
         _ => "linux-x64",
-    };
-    project.catalogue(json!({"desktop": {system: file}}));
+    }
+}
+
+/// The `programs` of a catalogue whose window program is `PROGRAM`.
+fn listed() -> Value {
+    let hash = format!("{:x}", Sha256::digest(PROGRAM));
+    let file = json!({
+        "name": "kscript-desktop", "tag": "catalog/1.1", "size": PROGRAM.len(), "sha256": hash,
+    });
+    json!({"desktop": {system(): file}})
+}
+
+#[test]
+fn a_command_finds_the_program_of_its_library_release() {
+    let project = Project::new("found", "echo desk.ask([\"say\"]).ok");
+    assert!(project.cli(&["lock", "main.kscript"]).status.success());
+    let (system, hash) = (system(), format!("{:x}", Sha256::digest(PROGRAM)));
+    project.catalogue(listed());
     // A production run gets nothing from the network, however it became one.
     // What is fetched is told first, with the system it is for.
     let refused = |output: Output| {
@@ -889,11 +898,14 @@ fn a_command_finds_the_program_of_its_library_release() {
     let manifest = project.0.join("kscript.json");
     let plain = fs::read_to_string(&manifest).unwrap();
     let mut named: Value = serde_json::from_str(&plain).unwrap();
-    named["environments"] = json!({"production": {}});
+    named["environments"] = json!({"production": {}, "live": {}});
     fs::write(&manifest, named.to_string()).unwrap();
     assert!(project.cli(&["lock", "main.kscript"]).status.success());
     refused(project.cli(&["main.kscript", "--env", "production"]));
-    for name in ["prod", "production"] {
+    // Without the developer tools, a command cannot see what "live" is.
+    let names = ["prod", "production", "live"];
+    let known = if cfg!(feature = "ide") { 2 } else { 3 };
+    for name in &names[..known] {
         let mut shell = project.command(env!("CARGO_BIN_EXE_kscript"));
         shell.env("KSCRIPT_ENV", name).arg("main.kscript");
         refused(shell.output().unwrap());
@@ -919,6 +931,59 @@ fn a_command_finds_the_program_of_its_library_release() {
     let output = project.cli(&["main.kscript"]);
     assert!(told(&output).contains("KS_CATALOG"), "{output:?}");
     assert!(!marker.exists());
+}
+
+/// A project can call its production anything. Such a run fetches nothing
+/// either, however the name was chosen.
+#[test]
+#[cfg(feature = "ide")]
+fn a_production_of_the_project_fetches_no_program() {
+    crate::support::needs_released_catalogue!();
+    let project = Project::new("live", "echo desk.ask([\"say\"]).ok");
+    let released = fs::read_to_string(std::env::var("KSCRIPT_CATALOG").unwrap()).unwrap();
+    let mut catalogue: Value = serde_json::from_str(&released).unwrap();
+    catalogue["programs"] = listed();
+    project.put("kscript-libraries-v1.json", &catalogue.to_string());
+    let done = |args: &[&str]| {
+        let output = project.cli(args);
+        assert!(output.status.success(), "{args:?}: {output:?}");
+    };
+    done(&["lib", "add", "kscript/run"]);
+    let environments = "import \"kscript/run\" as environment
+environment local(default) { fn build(setup: Setup) => setup->run(as: script) }
+environment production { fn build(setup: Setup) => setup->run(as: script) }
+environment live(extends: production) { fn build(setup: Setup) => setup }
+environment later(extends: live) { fn build(setup: Setup) => setup }";
+    project.put("environments.kscript", environments);
+    done(&["deploy", "--lock"]);
+    done(&["lock", "main.kscript"]);
+    let refused = |args: &[&str], variable: Option<&str>| {
+        let mut command = project.command(env!("CARGO_BIN_EXE_kscript"));
+        command.envs(variable.map(|name| ("KSCRIPT_ENV", name)));
+        let output = command.arg("main.kscript").args(args).output().unwrap();
+        let ways = format!("{args:?} {variable:?}: {output:?}");
+        assert!(told(&output).contains("KS_WINDOW"), "{ways}");
+        assert!(!told(&output).contains(system()), "{ways}");
+    };
+    for name in ["production", "live", "later"] {
+        refused(&["--env", name], None);
+        refused(&[], Some(name));
+        // The shell of a production host cannot be talked into another one.
+        refused(&["--env", "local"], Some(name));
+        project.put(".env", &format!("KSCRIPT_ENV={name}\n"));
+        refused(&[], None);
+        fs::remove_file(project.0.join(".env")).unwrap();
+    }
+    // Its file is here, or it is the default.
+    project.put(".env.live", "");
+    refused(&[], None);
+    fs::remove_file(project.0.join(".env.live")).unwrap();
+    let marked = environments
+        .replace("local(default)", "local")
+        .replace("live(", "live(default, ");
+    project.put("environments.kscript", &marked);
+    done(&["deploy", "--lock"]);
+    refused(&[], None);
 }
 
 /// Answers the calls of a packaged program, as the window program that started

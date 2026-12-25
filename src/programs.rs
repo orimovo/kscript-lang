@@ -37,9 +37,7 @@ pub(crate) fn offline() {
 
 /// The project's `.env` file can name one too, and is read later.
 pub(crate) fn is_offline() -> bool {
-    let named = crate::modules::environment::chosen();
-    OFFLINE.load(Relaxed)
-        || named.is_some_and(|(name, _)| crate::modules::environment::guarded(&name))
+    OFFLINE.load(Relaxed) || crate::modules::environment::fetches_nothing()
 }
 
 /// The name of this system in the catalogue and in `--target`.
@@ -211,8 +209,8 @@ fn keep(folder: &Path, path: &Path, bytes: &[u8]) -> std::result::Result<(), ()>
     done.map_err(drop)
 }
 
-/// The options that give the rights of a host call. `src/docs.rs` tests that
-/// each call has one.
+/// The options that give the rights of a host call, for a window, `build --app`
+/// and `kscript shell`. `src/docs.rs` tests that each call has one.
 pub(crate) fn options(call: &str) -> &'static [&'static str] {
     match call {
         "hostRead" | "hostReadBytes" | "hostReadLines" | "hostStat" | "hostList" => {

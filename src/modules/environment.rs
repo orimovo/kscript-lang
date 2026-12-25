@@ -263,6 +263,34 @@ fn extends_production(name: &str) -> bool {
     })
 }
 
+/// Whether this run fetches no program. A launch setup that takes everything
+/// from production is production here too, whatever chose it, and one that
+/// cannot be read counts as one.
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) fn fetches_nothing() -> bool {
+    let root = STATE.with_borrow(|s| {
+        let root = s.chosen.as_ref().map(|(root, _)| root.clone());
+        root.filter(|_| s.setups.is_null())
+    });
+    if let Some(root) = root {
+        let Ok((list, _)) = super::commands::launch_setups(&root) else {
+            return true;
+        };
+        setups(list);
+    }
+    production() || env::var("KSCRIPT_ENV").is_ok_and(|name| extends_production(&name))
+}
+
+/// This build reads no launch setups, so any other name can be production.
+#[cfg(all(feature = "host", not(feature = "ide")))]
+pub(crate) fn fetches_nothing() -> bool {
+    let ambient = env::var("KSCRIPT_ENV").ok();
+    let names = chosen().map(|(name, _)| name).into_iter().chain(ambient);
+    names
+        .into_iter()
+        .any(|name| !["dev", "local", "ci"].contains(&&*name))
+}
+
 /// Whether an environment runs only when a person names it. A name in capitals
 /// is none, and whoever writes it means this one.
 pub(crate) fn guarded(name: &str) -> bool {

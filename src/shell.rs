@@ -121,25 +121,6 @@ fn show(value: &Val, kind: &Kind) {
     let _ = writeln!(std::io::stdout().lock(), "{text}  {kind}");
 }
 
-/// The flag of the start that gives a refused operation.
-fn flag(operation: &str) -> Option<(&'static str, &'static str)> {
-    Some(match operation {
-        "hostRead" | "hostReadBytes" | "hostStat" | "hostList" | "hostFileInfo" => {
-            ("--read", "--read DIR")
-        }
-        "hostWrite" | "hostCreateFolder" | "hostServiceSave" => ("--write", "--write DIR"),
-        "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete"
-        | "hostServiceReplace" => ("--edit", "--edit DIR"),
-        "hostEnv" => ("--read-env", "--read-env NAME"),
-        "hostExchange" => ("--connect", "--connect IP:PORT"),
-        "hostService" | "hostServiceRead" | "hostServiceBytes" | "hostRedisRead" => {
-            ("--service", "--service FILE")
-        }
-        "hostProcess" => ("--exec", "--exec FILE"),
-        _ => return None,
-    })
-}
-
 impl Session {
     fn open(dev: bool) -> Result<Self> {
         Ok(Self {
@@ -325,16 +306,16 @@ fn listed(new: &mut [Stmt], kept: &[Stmt]) {
 /// The report of a run that failed. A missing right names its flag.
 fn refused(line: &lines::Line, fault: Fault) -> Value {
     let program = &line.compiled.program;
-    let operation = match program.bodies[fault.body].ops.get(fault.pc) {
-        Some(Op::Host(name)) => flag(&program.strings[*name]),
-        _ => None,
+    let options = match program.bodies[fault.body].ops.get(fault.pc) {
+        Some(Op::Host(name)) => crate::programs::options(&program.strings[*name]),
+        _ => &[],
     };
     let mut error = line.compiled.report(fault);
     if matches!(error["code"].as_str(), Some("KS_GRANT" | "KS_EDIT")) {
         let mut start = "with the right that it needs".to_owned();
-        if let Some((flag, form)) = operation {
-            error["flag"] = json!(flag);
-            start = format!("as kscript shell {form}");
+        if let Some(last) = options.last() {
+            error["flag"] = json!(last.split(' ').next());
+            start = format!("as kscript shell {}", options.join(" "));
         }
         error["help"] = json!(format!(
             "No line can add a right. Leave the shell and start it again {start}."
