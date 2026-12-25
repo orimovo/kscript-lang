@@ -10,5 +10,5 @@ for n in "$@"; do
 done
 cd "$H"
 run() { for n in "$@"; do python3 -B attack.py "$W/$n/kscript" "$n" $CASES; done; }
-CASES="gsplit gload gburst gflood gmemory"; run "$@"; run "$@"
-CASES="slow half smuggle cut idle reader"; run "$1" "${@: -1}"
+CASES="gflood gload gsplit gsparse"; run "$@"; run "$@"
+CASES="slow half smuggle cut idle reader"; run "${@: -1}"

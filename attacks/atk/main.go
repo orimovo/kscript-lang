@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"math/rand"
 	"net"
 	"os"
 	"sort"
@@ -158,6 +159,31 @@ func main() {
 		for _, c := range held {
 			c.Close()
 		}
+	case "sparse": // SECONDS CLIENTS MAXGAPus: requests now and then, whole and in pieces
+		s, w := &sum{codes: map[string]int{}}, &sync.WaitGroup{}
+		for i := 0; i < num(4); i++ {
+			w.Add(1)
+			r := rand.New(rand.NewSource(int64(i)))
+			go func() {
+				defer w.Done()
+				for !stop.Load() {
+					time.Sleep(time.Duration(r.Intn(3000)) * time.Microsecond)
+					s.add(ask("/health", time.Duration(r.Intn(2)*r.Intn(num(5)))*time.Microsecond))
+				}
+			}()
+		}
+		time.Sleep(time.Duration(num(3)) * time.Second)
+		stop.Store(true)
+		w.Wait()
+		over := map[int]int{}
+		for _, d := range s.v {
+			for _, ms := range []int{2, 4, 20, 40, 1000} {
+				if d > time.Duration(ms)*time.Millisecond {
+					over[ms]++
+				}
+			}
+		}
+		fmt.Println(show(s.v), s.codes, "over ms:", over)
 	case "burst":
 		s, w := &sum{codes: map[string]int{}}, &sync.WaitGroup{}
 		for i := 0; i < num(3); i++ {

@@ -297,6 +297,9 @@ def c_gflood(way, w):
         for h in (32, 200): yield f"{h} that say nothing, 8 on /health", atk(s, "held", 3, h, 8, "/health")
     with Server(way, w, "--socket-per-ip", "16") as s:
         for f in (100, 300): yield f"{f} at once that say nothing until refused", atk(s, "refused", 3, f, 0, "/health").split(";")[0]
+def c_gsparse(way, w):
+    with Server(way, w) as s:
+        for c in (2, 5, 12): yield f"{c} now and then", atk(s, "sparse", 8, c, 400)
 def c_gmemory(way, w):
     for m in ("32MB", "64MB", "128MB"):
         with Server(way, w, "--memory", m) as s:
