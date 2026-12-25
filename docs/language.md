@@ -355,7 +355,7 @@ The [HTTP chapter](http.md#ask-the-database-about-a-form) has a whole example. T
 | Two records of the model, a record from the query or from a segment that only the budget reads, or `->asks` where nothing asks | `KS_ROUTE_PARAM` |
 | An `ask` line in a struct inside the body, or in one struct of a union body | `KS_TYPE`: nobody would run it |
 
-⚠️ Keep the `unique` index and `->orRefuse()`. Two requests can both find a value free, and the index decides.
+⚠️ Keep the `unique` index. Two requests can both find a value free. The index decides, and `create` answers 422 at the same field.
 
 `describe` lists `asks: [{field, ask, in, column}]`, with `column` null for the key. Completion offers the fields, the words, the models and their fields. The hooks are in the [block table](#typed-blocks-from-libraries). Tests: `tests/asks.rs`.
 
@@ -1991,7 +1991,7 @@ The line in the plan is `post("/books", store)->refused(bookPage)`, with `fn boo
 | --- | --- |
 | The declared types | `refusal(self, err: map?): Form?` turns the failure into the form to show. `null` gives the answer of a route without a page, so a client that wants JSON gets it |
 | A body that cannot be read | The same with `err` null. The library keeps the status, such as 413 |
-| The handler: a thrown `Validation` with a list in `errors` | The same. `web.refuse` and `saved->orRefuse()` throw one. Without `errors` it goes to `fail` |
+| The handler: a thrown `Validation` with a list in `errors` | The same. `web.refuse` and a refused `Book->create(…)` throw one. Without `errors` it goes to `fail` |
 | A guard, a path value, any other failure | No page. It answers as before |
 
 | Rule | Detail |
