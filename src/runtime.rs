@@ -675,6 +675,7 @@ thread_local! {
 }
 
 /// What a service knows of a failure. The message is for its developer alone.
+#[cfg_attr(not(feature = "host"), allow(dead_code))]
 pub struct Failed {
     pub kind: String,
     pub message: String,

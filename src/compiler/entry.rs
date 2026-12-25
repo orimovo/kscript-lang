@@ -247,6 +247,7 @@ impl Compiled {
         }
         let names: Vec<_> = files.into_iter().map(|(_, name, _)| name).collect();
         let table = names.join("\t") + &table;
+        #[cfg_attr(not(feature = "host"), allow(unused_mut))]
         let mut rule = note(words::TRACE, table);
         #[cfg(feature = "host")]
         {
