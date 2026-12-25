@@ -98,7 +98,8 @@ pub fn run(file: &str, options: &[String], dev: bool, human: bool) -> Result<()>
     if here.is_empty() {
         return Err(failed("Apps cannot be built on this system"));
     }
-    let loaded = modules::load(Path::new(file), dev)?;
+    let all = |first| modules::mistakes::program(first, Path::new(file), dev);
+    let loaded = modules::load(Path::new(file), dev).map_err(all)?;
     modules::lock_auto(&loaded, asked.locked)?;
     let root = loaded[0].project.root.clone();
     let settings = fs::read(root.join("kscript.json"))
@@ -106,7 +107,7 @@ pub fn run(file: &str, options: &[String], dev: bool, human: bool) -> Result<()>
         .and_then(|text| serde_json::from_slice::<Value>(&text).ok())
         .map_or(Value::Null, |mut manifest| manifest["app"].take());
     let rights = settings["rights"].clone();
-    let program = crate::image(&loaded)?;
+    let program = crate::image(&loaded, &all)?;
     if !matches!(program.kind, image::Kind::Own) {
         return Err(failed(
             "This script opens no window. Build it without --app",

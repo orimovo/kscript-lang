@@ -24,7 +24,7 @@ const FILE: &str = "kscript-libraries-v1.json";
 pub struct Package {
     name: String,
     version: String,
-    commands: Vec<(String, String)>,
+    commands: Vec<(String, Value)>,
     capabilities: Vec<String>,
     files: Vec<(String, String)>,
     shared: Vec<String>,
@@ -52,6 +52,14 @@ impl Package {
     /// Declares a command and the export that runs it.
     pub fn command(mut self, name: &str, export: &str) -> Self {
         self.commands.push((name.into(), export.into()));
+        self
+    }
+
+    /// Declares a command that runs as a program in the project.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    pub fn program(mut self, name: &str, function: &str) -> Self {
+        self.commands
+            .push((name.into(), json!({"program": function})));
         self
     }
 

@@ -1,0 +1,116 @@
+//! `kscript db migrate`: a command that a library runs as a program inside
+//! the project. The library sees the project's models and files as the main
+//! program does. What the main program itself does never runs.
+use super::*;
+use std::collections::BTreeMap;
+
+/// Options of KScript that give the command a right or a limit. Every other
+/// word is for the command.
+const OPTIONS: [&str; 7] = [
+    "--service",
+    "--connect",
+    "--read",
+    "--read-env",
+    "--exec",
+    "--deadline",
+    "--memory",
+];
+const FILES: usize = 64;
+
+pub fn run(command: &str, args: &[String], human: bool) -> Result<Option<ExitCode>> {
+    let Some(program) = modules::commands::program(command)? else {
+        return Ok(None);
+    };
+    let root = env::current_dir()
+        .and_then(|dir| dir.canonicalize())
+        .map_err(|_| diagnostic("KS_INPUT", "Cannot read the project folder"))?;
+    let entry = modules::app_main(&root)?.unwrap_or_else(|| root.join("main.kscript"));
+    let (options, words) = split(args)?;
+    // The command has the packages of the program, checked by the same lock.
+    modules::lock_auto(&modules::load(&entry, true)?, false)?;
+    let graph = modules::load_call(&entry, &program.library, &program.function, &words)?;
+    let mut compiled = compiler::compile(&graph)?;
+    compiled.program.arm_reads();
+    compiled.program.lend();
+    system::configure(&options).map_err(|code| failure(&code))?;
+    system::attended();
+    runtime::printing(runtime::Printing::Held);
+    let text = system::run(
+        || compiled.program.run_all().map(|(text, _)| text),
+        // Only `--workers` makes one, which a command does not take.
+        || || Ok(String::new()),
+        |fault| &fault.code,
+    )
+    .map_err(|fault| compiled.report(fault))?;
+    let bad = || diagnostic("KS_COMMAND_RESULT", "The library returned no valid result");
+    let answer: Value = serde_json::from_str(&text).map_err(|_| bad())?;
+    let written = files(&root, &program.folders, &answer["files"]).ok_or_else(bad)??;
+    let status = match &answer["exitCode"] {
+        Value::Null => runtime::exit_code(),
+        code => code
+            .as_u64()
+            .and_then(|n| u8::try_from(n).ok())
+            .ok_or_else(bad)?,
+    };
+    let said = answer["text"].as_str().ok_or_else(bad)?;
+    if human {
+        for line in said.lines() {
+            println!("{}", terminal::clean(line));
+        }
+    } else {
+        let mut result = answer.clone();
+        result["files"] = json!(written);
+        result["exitCode"] = json!(status);
+        println!("{}", json!({"schemaVersion":1,"result":result}));
+    }
+    Ok(Some(ExitCode::from(status)))
+}
+
+/// The options of KScript, and the words of the command.
+fn split(args: &[String]) -> Result<(Vec<String>, Vec<String>)> {
+    let (mut options, mut words) = (vec![], vec![]);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        if arg == "--" {
+            words.extend(args.cloned());
+            break;
+        }
+        if OPTIONS.contains(&arg.as_str()) {
+            let value = args.next().ok_or_else(|| {
+                diagnostic("KS_COMMAND_USAGE", &format!("Write a value after {arg}"))
+            })?;
+            options.extend([arg.clone(), value.clone()]);
+        } else {
+            words.push(arg.clone());
+        }
+    }
+    Ok((options, words))
+}
+
+/// Writes the new source files the command made, all of them or none. They go
+/// to the folders of the library, and cannot change a file that is there.
+fn files(
+    root: &Path,
+    folders: &BTreeMap<String, String>,
+    files: &Value,
+) -> Option<Result<Vec<String>>> {
+    let list = match files {
+        Value::Null => return Some(Ok(vec![])),
+        list => list.as_array().filter(|list| list.len() <= FILES)?,
+    };
+    let mut sources = BTreeMap::new();
+    for file in list {
+        let path = file["path"].as_str()?;
+        let text = file["text"].as_str()?;
+        let (folder, name) = path.split_once('/')?;
+        let dir = folders.get(folder)?;
+        if !modules::local_path(name) || name.contains('/') || !name.ends_with(".kscript") {
+            return None;
+        }
+        let path = format!("{dir}/{name}");
+        if sources.insert(path, text.to_owned()).is_some() {
+            return None;
+        }
+    }
+    Some(make::write(root, &sources).map(|()| sources.into_keys().collect()))
+}

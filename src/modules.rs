@@ -15,11 +15,18 @@ use std::{
 };
 
 #[cfg(feature = "host")]
+mod blocks;
+#[cfg(feature = "lsp")]
+pub(crate) mod buffers;
+#[cfg(feature = "host")]
 mod grants;
 pub(crate) mod index;
 mod locks;
 mod members;
+pub(crate) mod mistakes;
 mod named;
+#[cfg(feature = "ide")]
+pub(crate) use blocks::load_call;
 #[cfg(feature = "host")]
 pub(crate) use grants::Grants;
 #[cfg(feature = "lsp")]
@@ -29,6 +36,7 @@ pub(crate) use locks::{Demand, Mode, lock_auto, lock_program, verify, why};
 pub(crate) use locks::{Reached, lock_tests};
 use members::Loader;
 pub(crate) use members::{Member, word};
+use mistakes::Mistakes;
 #[cfg(feature = "lsp")]
 #[path = "modules/open.rs"]
 pub(crate) mod open;
@@ -328,7 +336,12 @@ impl Module {
 /// or the first use of a bundle's member. The library's own place stays as
 /// `related`.
 #[cold]
-pub(crate) fn explained(modules: &[Module], e: Value) -> Value {
+pub(crate) fn explained(modules: &[Module], mut e: Value) -> Value {
+    if let Some(also) = e.get_mut("also").and_then(Value::as_array_mut) {
+        for other in also {
+            *other = explained(modules, other.take());
+        }
+    }
     #[cfg(feature = "lsp")]
     let e = open::suggested(modules, e);
     #[cfg(feature = "host")]
@@ -790,13 +803,18 @@ pub(crate) fn memory_source(source: &str, test: bool) -> Result<Module> {
             stmt.end,
         ));
     }
-    Ok(Module {
-        path: if test {
-            "<buffer>.test.kscript"
-        } else {
-            "<embedded>"
-        }
-        .into(),
+    let path = if test {
+        "<buffer>.test.kscript"
+    } else {
+        "<embedded>"
+    };
+    Ok(isolated(path.into(), source, stmts))
+}
+
+/// A module that no project holds.
+fn isolated(path: PathBuf, source: &str, stmts: Vec<Stmt>) -> Module {
+    Module {
+        path,
         #[cfg(feature = "lsp")]
         parts: Vec::new(),
         #[cfg(feature = "lsp")]
@@ -828,7 +846,7 @@ pub(crate) fn memory_source(source: &str, test: bool) -> Result<Module> {
         #[cfg(feature = "host")]
         brought: vec![],
         stmts,
-    })
+    }
 }
 // The first statement of a contract file that is not a declaration. The
 // constructor a record generates is one: it returns its parameters, whose
@@ -1139,7 +1157,7 @@ fn read(path: &Path, budget: &mut u64) -> Result<String> {
 // Manifest paths always descend. A source can also use ../ up to its
 // own package root. Reject Windows drive prefixes and alternate streams
 // on every host so an accepted import stays portable.
-fn local_path(path: &str) -> bool {
+pub(crate) fn local_path(path: &str) -> bool {
     path.len() <= 1024
         && path.split('/').all(|part| {
             !part.is_empty()
@@ -1394,6 +1412,11 @@ fn member_count(text: &str) -> usize {
     count
 }
 
+/// The last part of a folder's path is the name a project uses for it.
+fn folder_name(folder: &str) -> &str {
+    folder.rsplit('/').next().unwrap_or(folder)
+}
+
 // A script selected by a manifest must share its directory, package and lock.
 fn script_name(value: &Value) -> Option<&str> {
     value
@@ -1408,6 +1431,10 @@ fn command_spec(value: &Value) -> bool {
         })
     };
     function(value)
+        // A program in the project, `{"program": "command"}`.
+        || (cfg!(feature = "host")
+            && value.as_object().is_some_and(|m| m.len() == 1)
+            && function(&value["program"]))
         || (value.as_object().is_some_and(|m| m.len() == 4)
             && function(&value["handler"])
             && function(&value["export"])
@@ -1584,12 +1611,13 @@ impl Package {
             for f in list.ok_or_else(manifest_error)? {
                 let f = f
                     .as_str()
-                    .filter(|f| identifier_part(f) && f.len() <= 64)
+                    .filter(|f| f.split('/').all(identifier_part) && f.len() <= 64)
                     .ok_or_else(manifest_error)?;
+                let name = folder_name(f);
                 // These names already mean something to the project.
-                if self.folders.iter().any(|g| g == f)
+                if self.folders.iter().any(|g| folder_name(g) == name)
                     || matches!(
-                        f,
+                        name,
                         "routes" | "policies" | "bootstrap" | "tests" | "src" | "libraries"
                     )
                 {
@@ -1774,6 +1802,16 @@ impl Package {
     }
 }
 
+/// Whether the manifest names the assistant server, whatever this computer selects.
+#[cfg(feature = "host")]
+pub(crate) fn declares_mcp(root: &Path) -> Result<bool> {
+    let app = Package::load(root.to_owned(), None, PathBuf::new())?;
+    Ok(app
+        .dependencies
+        .get(MCP)
+        .is_some_and(|dep| dep.path.is_none()))
+}
+
 /// Verify the tool declaration without loading any source libraries.
 pub fn require_mcp(root: &Path) -> Result<()> {
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;
@@ -1915,6 +1953,10 @@ struct Graph<'a> {
     partial: Option<Vec<Stmt>>,
     /// Source text for an entry that is not a file (`kscript test` examples).
     text: Option<String>,
+    /// The mistakes so far, whose statements this read leaves out.
+    mistakes: Option<&'a mut Mistakes>,
+    #[cfg(feature = "lsp")]
+    reads: Option<&'a mut buffers::Reads>,
     modules: Vec<Module>,
     // A pending index marks the current DFS chain, distinguishing cycles
     // from a shared dependency that has already been parsed.
@@ -1947,6 +1989,9 @@ impl<'a> Graph<'a> {
             dev,
             partial,
             text: None,
+            mistakes: None,
+            #[cfg(feature = "lsp")]
+            reads: None,
             modules: Vec::new(),
             seen: BTreeMap::new(),
             packages,
@@ -2082,7 +2127,38 @@ impl<'a> Graph<'a> {
         Ok(loaded)
     }
 
+    fn parse(&mut self, path: &Path, source: &str, test: bool) -> Result<Vec<Stmt>> {
+        let parsed = syntax::parse_source(source, test);
+        let Some(mistakes) = &mut self.mistakes else {
+            return parsed.map_err(|e| at(e, path, None));
+        };
+        let mut stmts = parsed.map_err(|_| mistakes.broken(path, source, test))?;
+        mistakes.apply(path, source, &mut stmts);
+        Ok(stmts)
+    }
+
+    fn read(&mut self, path: &Path) -> Result<String> {
+        #[cfg(feature = "lsp")]
+        if let Some(reads) = &mut self.reads {
+            return reads.read(path, &mut self.budget);
+        }
+        read(path, &mut self.budget)
+    }
+
     fn visit(&mut self, package: &Package, path: PathBuf, depth: usize) -> Result<usize> {
+        #[cfg(feature = "lsp")]
+        if let Some(reads) = &mut self.reads {
+            reads.enter(&path);
+            let done = self.visit_file(package, path, depth);
+            if let Some(reads) = &mut self.reads {
+                reads.leave();
+            }
+            return done;
+        }
+        self.visit_file(package, path, depth)
+    }
+
+    fn visit_file(&mut self, package: &Package, path: PathBuf, depth: usize) -> Result<usize> {
         #[cfg(feature = "host")]
         let part = std::mem::take(&mut self.part);
         #[cfg(feature = "host")]
@@ -2099,12 +2175,12 @@ impl<'a> Graph<'a> {
         }
         let source = match self.text.take() {
             Some(text) => text,
-            None => read(&path, &mut self.budget)?,
+            None => self.read(&path)?,
         };
         let mut parts = Vec::new();
         if path == package.entry {
             for file in &package.parts {
-                parts.push(read(file, &mut self.budget).map_err(|e| at(e, file, None))?);
+                parts.push(self.read(file).map_err(|e| at(e, file, None))?);
             }
         }
         if path == package.entry
@@ -2123,15 +2199,14 @@ impl<'a> Graph<'a> {
         let mut stmts = if let Some(stmts) = self.partial.take() {
             stmts
         } else {
-            syntax::parse_source(&source, is_test_source(&path)).map_err(|e| at(e, &path, None))?
+            self.parse(&path, &source, is_test_source(&path))?
         };
         let mut manifest = package.manifest.clone();
         let mut part_starts = Vec::new();
         if !parts.is_empty() {
             let mut hashes = BTreeMap::new();
             for (file, text) in package.parts.iter().zip(&parts) {
-                let declarations =
-                    syntax::parse_source(text, false).map_err(|e| at(e, file, None))?;
+                let declarations = self.parse(file, text, false)?;
                 if let Some(stmt) = code_in(&declarations) {
                     let code = match stmt.kind {
                         S::Reexport { .. } => "KS_REEXPORT",
@@ -2334,18 +2409,31 @@ impl<'a> Graph<'a> {
         targets: &mut BTreeSet<usize>,
     ) -> Result<()> {
         let bad = |m: &str| error("KS_FOLDER", m);
-        let mut names: Vec<String> = self
+        let mut folders: Vec<String> = self
             .packages
             .iter()
             .filter(|(n, _)| package.dependencies.contains_key(*n))
             .flat_map(|(_, p)| p.folders.iter().cloned())
             .collect();
-        names.sort();
-        names.dedup();
+        folders.sort();
+        folders.dedup();
+        let mut names: BTreeMap<&str, &str> = BTreeMap::new();
+        for folder in &folders {
+            let name = folder_name(folder);
+            if names.insert(name, folder).is_some() {
+                return Err(bad(&format!(
+                    "Two libraries look for {name} in different folders"
+                )));
+            }
+        }
         // Another program of the project need not use every folder.
         let main = self.project.main();
         let other = main.is_some_and(|main| package.root.join(main) != path);
-        if let Some(extra) = package.paths.keys().find(|k| !other && !names.contains(k)) {
+        if let Some(extra) = package
+            .paths
+            .keys()
+            .find(|k| !other && !names.contains_key(k.as_str()))
+        {
             return Err(bad(&format!(
                 "paths names a folder that no imported library declares: {extra}"
             )));
@@ -2354,9 +2442,9 @@ impl<'a> Graph<'a> {
             .root
             .canonicalize()
             .map_err(|_| bad("Unreadable project root"))?;
-        for name in names {
-            let configured = package.paths.get(&name);
-            let dir = configured.map_or(name.as_str(), String::as_str);
+        for (name, folder) in names {
+            let configured = package.paths.get(name);
+            let dir = configured.map_or(folder, String::as_str);
             let full = package.root.join(dir);
             let found = full
                 .symlink_metadata()
@@ -2460,6 +2548,7 @@ impl<'a> Graph<'a> {
                 Some((old.start, old.start + "app".len())),
             );
             e["fix"] = json!("bootstrap");
+            e["certain"] = json!(true);
             return Err(e);
         }
         let Some(pos) = stmts.iter().position(is_app) else {
@@ -2501,7 +2590,8 @@ impl<'a> Graph<'a> {
                 "policies" => false,
                 name if child.args.len() == 1
                     && self.packages.iter().any(|(n, p)| {
-                        package.dependencies.contains_key(n) && p.folders.iter().any(|f| f == name)
+                        package.dependencies.contains_key(n)
+                            && p.folders.iter().any(|f| folder_name(f) == name)
                     }) =>
                 {
                     let relative = if spec.starts_with("./") {
@@ -2651,10 +2741,23 @@ fn application(path: &Path) -> Result<(Rc<Package>, Option<PathBuf>)> {
 }
 
 pub fn load_with(path: &Path, partial: Option<Vec<Stmt>>, dev: bool) -> Result<Vec<Module>> {
+    load_without(path, partial, dev, None)
+}
+
+/// `load`, without what the mistakes so far spoil.
+pub(crate) fn load_without(
+    path: &Path,
+    partial: Option<Vec<Stmt>>,
+    dev: bool,
+    mistakes: Option<&mut Mistakes>,
+) -> Result<Vec<Module>> {
     let (app, library) = application(path)?;
     let mut graph = Graph::new(&app, app.selection(false)?, dev, partial);
+    graph.mistakes = mistakes;
     graph.within(library);
     graph.visit(&app, app.entry.clone(), 0)?;
+    #[cfg(feature = "host")]
+    graph.find_blocks()?;
     link_factories(&mut graph.modules)?;
     #[cfg(feature = "host")]
     session_policy(&graph.modules)?;
@@ -2678,7 +2781,7 @@ fn spelled(typed: PathBuf) -> PathBuf {
 }
 
 /// The file that an example is taken for: a test beside its source.
-#[cfg(feature = "testing")]
+#[cfg(any(feature = "testing", feature = "mcp"))]
 pub(crate) const EXAMPLE: &str = ".example.test.kscript";
 
 /// Loads source that has no file as the entry of an application.
@@ -2696,17 +2799,24 @@ fn probe(app: &Rc<Package>, omit: Labels, source: String) -> Result<Vec<Module>>
 /// is written to disk.
 #[cfg(feature = "testing")]
 pub(crate) fn load_beside(sibling: &Path, source: &str) -> Result<Vec<Module>> {
-    let input = || error("KS_INPUT", "Cannot read source file");
-    if source.len() as u64 > MAX_BYTES {
-        return Err(error("KS_MODULE_LIMIT", "Module exceeds size limit"));
-    }
     let dir = sibling
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
+    load_text(dir, EXAMPLE, source)
+}
+
+/// Loads source as if it were the file `name` in `dir`. It is never written.
+#[cfg(any(feature = "testing", feature = "mcp"))]
+pub(crate) fn load_text(dir: &Path, name: &str, source: &str) -> Result<Vec<Module>> {
+    let input = || error("KS_INPUT", "Cannot read source file");
+    if source.len() as u64 > MAX_BYTES {
+        return Err(error("KS_MODULE_LIMIT", "Module exceeds size limit"));
+    }
     let dir = dir.canonicalize().map_err(|_| input())?;
-    let entry = dir.join(EXAMPLE);
-    let stmts = syntax::parse_source(source, true).map_err(|e| at(e, &entry, None))?;
+    let entry = dir.join(name);
+    let stmts =
+        syntax::parse_source(source, is_test_source(&entry)).map_err(|e| at(e, &entry, None))?;
     let (app, library) = program_package(dir, entry)?;
     let omit = app.selection(false)?;
     let app = Rc::new(app);
@@ -2714,6 +2824,8 @@ pub(crate) fn load_beside(sibling: &Path, source: &str) -> Result<Vec<Module>> {
     graph.within(library);
     graph.text = Some(source.to_owned());
     graph.visit(&app, app.entry.clone(), 0)?;
+    #[cfg(feature = "host")]
+    graph.find_blocks()?;
     link_factories(&mut graph.modules)?;
     Ok(graph.modules)
 }
@@ -2889,6 +3001,8 @@ pub(crate) fn example_import(file: &Path) -> Option<String> {
 /// An exported named block is a zero-argument factory. Use the same qualified
 /// result as an explicit function returning the imported builder's interface.
 pub(crate) fn link_factories(graph: &mut [Module]) -> Result<()> {
+    #[cfg(feature = "host")]
+    blocks::none(graph);
     link_builders(graph)?;
     index::link(graph)?;
     link_block_types(graph);
@@ -3826,6 +3940,7 @@ fn link_views(graph: &mut [Module]) -> Result<()> {
                 layout: None,
                 refused: None,
             }),
+            mask: None,
         };
         for (at, stmt) in module.stmts.iter_mut().enumerate() {
             walk.stmt(stmt);
@@ -5407,6 +5522,8 @@ pub(crate) fn block_type(
     if record.members.is_empty() && record.with.is_empty() {
         return None;
     }
+    let rules = children.iter().filter_map(|c| c.rule.as_deref().cloned());
+    record.rules.extend(rules);
     // `id: orm.Id` gives the model its own ID type. The first such field is
     // the model's; the library's rules carry over.
     let own = id(alias).and_then(|(decl, listed)| {
@@ -5430,6 +5547,7 @@ pub(crate) fn block_type(
     field.name += ".Field";
     field.base = "enum".into();
     field.spans.clear();
+    field.rules.clear();
     let stmt = |kind| Stmt {
         start: value.start,
         end: value.end,
@@ -5758,6 +5876,7 @@ fn builder_steps(
             && child.method.is_none()
             && child.children.is_none()
             && child.body.is_none()
+            && child.rule.is_none()
             && child.modifiers.is_empty();
         if !plain {
             return Err(syntax::diagnostic_at(

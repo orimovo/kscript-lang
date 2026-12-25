@@ -68,6 +68,7 @@ pub(crate) fn compile_builder(
         #[cfg(feature = "debug")]
         None,
         None,
+        false,
         |c| {
             let id = *c.cx.names[0]
                 .get(builder)

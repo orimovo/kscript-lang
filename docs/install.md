@@ -126,10 +126,10 @@ cd demo
 kscript lib get
 kscript main.kscript
 kscript run main.kscript
-kscript fmt main.kscript --env dev
+kscript fmt
 ```
 
-Direct invocation prints the program output. In a terminal, `kscript run main.kscript` also displays the output. Use `kscript run main.kscript --json` for a structured reply. Editors can start the language server with `kscript lsp --env dev`. To serve the read-only model catalogue, use `kscript mcp --env local` in the starter. Both commands wait for requests over standard input.
+Direct invocation prints the program output. In a terminal, `kscript run main.kscript` also displays the output. Use `kscript run main.kscript --json` for a structured reply. Editors can start the language server with `kscript lsp --env dev`. To serve [assistants](mcp.md), use `kscript mcp --env local` in the starter. Both commands wait for requests over standard input.
 
 Run `kscript make app site --web` with the developer profile for a [working component and HTTP example](packages.md#web-starter). These workflows run in the included VM. The developer CLI builds a [standalone application](compiler.md#self-contained-builds) with `kscript build main.kscript --out demo` without Rust. The optional `--native` backend and the minimal production CLI’s build command require Rust. Use `demo.exe` on Windows.
 

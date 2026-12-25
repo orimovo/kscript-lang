@@ -2,7 +2,7 @@
 
 ## Implementation status
 
-Updated 22 December 2026. **5 of 9 implemented** in this repository. An experiment on another backend counts as evidence for testing an idea here.
+Updated 24 December 2026. **6 of 10 implemented** in this repository. An experiment on another backend counts as evidence for testing an idea here.
 
 | ID | Suggestion | Status | Milestone | Evidence or next acceptance test |
 | --- | --- | --- | --- | --- |
@@ -15,6 +15,7 @@ Updated 22 December 2026. **5 of 9 implemented** in this repository. An experime
 | 7 | [Prune unreachable library functions from fast images](#7-prune-unreachable-library-functions-from-fast-images) | Implemented | 4 | 400 unused functions: fast image −246 KB. [Pass](src/prune.rs), [test](tests/fast_build.rs), [measurement](evidence/2026-12-18/fast-image-pruning.json) |
 | 8 | [Entropy-coded runtime sources](#8-entropy-code-the-runtime-sources-embedded-for-native-builds) | Implemented | 4 | −28,864 CLI bytes. [Codec](src/pack_codec.rs), [native build tests](tests/native.rs), [measurements](evidence/2026-12-17/runtime-source-pack.json) |
 | 9 | [Drop unwind tables and duplicate map sorts](#9-drop-unwind-tables-and-duplicate-map-sorts) | Implemented | 4 | −290,896 CLI bytes (CI). [Link script](build.rs), [`ordered`](src/values.rs), [test](src/values/tests.rs), [measurements](docs/performance.md#trimming-the-cli-without-slowing-it), [raw data](evidence/2026-12-22/cli-trim.json) |
+| 10 | [Small requests](#10-do-no-work-that-a-small-request-does-not-need) | Implemented | 4 | 38,971 fewer instructions for a health request on x86-64 (−17.3%), 15,905 on arm64 (−7.9%). [Host](src/sockets.rs), [values](src/values.rs), [tests](src/system/tests.rs), [raw data](evidence/2026-12-24/request-instructions.json) |
 
 Update the row and the numbered entry in the same change as the implementation. Use **Proposed**, **In progress**, **Implemented**, **Rejected** or **Superseded**. An implemented row links to code and regression tests. Keep any remaining measurement gaps visible.
 
@@ -128,6 +129,19 @@ Define cancellation at the host interface. Preserve cancellation before work sta
 | Result | musl CLI 2,966,296 → 2,675,400 bytes in CI. No workload slower or heavier |
 | Limits | The tables go only from musl release builds. Next candidates: packed relocations after a Rust upgrade (−114,880), identical code folding (−64,928) |
 | Reproduce | [Measurements and rejected options](docs/performance.md#trimming-the-cli-without-slowing-it) |
+
+## 10. Do no work that a small request does not need
+
+**Status:** Implemented.
+
+| Question | Result |
+| --- | --- |
+| Problem | "starter fast / request health" went from 201,608 to about 224,000 instructions. [Measured](evidence/2026-12-24/request-instructions.json): #267 added 17,805, #259 with #266 added 7,613, everything since stays between 221,602 and 224,820 |
+| Cause | Each read of a request cleared 8,192 bytes, and the second read only learns that nothing is left. Closing cleared 4,096 more. On x86-64 `memset` counted 20,550 instructions for each request |
+| Result | x86-64: health −17.3%, page −10.2%, html −11.0%, template −5.4%, json −14.0%. arm64: health −7.9%, page −4.9%, html −5.5%, template −2.8%, json −6.6%. The program grew by 136 bytes on x86-64 |
+| Limits | Clearing 20 KB is fast, so the counted instructions fall more than the time does. Three measurements of processor time on arm64 showed no clear difference |
+| Next | The baseline can go down to the figures of CI run 51678173691. Reading a short text checks its UTF-8 each time (about 5,600), which needs another way to store it |
+| Reproduce | [Commands, steps and what did not help](progress/2026-12-24-request-instructions.md) |
 
 ## How to decide whether Rust beats the competition
 

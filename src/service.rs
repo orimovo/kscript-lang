@@ -33,6 +33,9 @@ const READ: &str = "read";
 /// Before the mark, if the provider lists it: an id and the time left, so that
 /// the read can be stopped without stopping the provider.
 const WITHIN: &str = "within";
+/// Before `sql.begin`: this host sends `done` when the run or request ends,
+/// however it ends. A provider begins no transaction without it.
+const HELD: &str = "held";
 /// Listed by a provider that takes and returns bytes behind the text fields.
 const BYTES: &str = "bytes";
 /// Listed by one that gives a large answer in parts. An id and the time left
@@ -104,6 +107,8 @@ struct Channel {
     known: Option<Known>,
     /// The last read. A cancel names it, so a late one matches no other.
     id: u64,
+    /// The run began a transaction, so the provider is told when it ends.
+    held: bool,
 }
 /// What a provider lists as its features.
 #[derive(Clone, Copy)]
@@ -190,6 +195,7 @@ impl Channel {
             responses,
             known: None,
             id: 0,
+            held: false,
         };
         // At most one outstanding request, and a cancel behind it. A child
         // that never drains its stdin or stalls midway through a reply cannot
@@ -469,6 +475,11 @@ fn reads(fields: &[Val]) -> bool {
     }
 }
 
+/// Whether a call opens a transaction, also when the program writes the mark.
+fn begins(fields: &[Val]) -> bool {
+    matches!(fields.first(), Some(Val::Str(op)) if matches!(&**op, "sql.begin" | HELD))
+}
+
 /// The text fields of a call, with room for `beside` others in the frame.
 fn encode(args: &Val, beside: usize) -> Checked<(&[Val], Vec<u8>)> {
     let Val::List(fields) = args else {
@@ -509,6 +520,20 @@ impl Service {
     pub fn help(&mut self, workers: usize) {
         let path = self.helper.take().map(|(_, path)| path);
         self.helper = Some((workers, path.unwrap_or_default()));
+    }
+
+    /// The run or request is over. What it left open must not become part of
+    /// the next one, so a provider that does not answer goes.
+    pub fn done(&mut self) {
+        let Some(channel) = self.channel.as_mut().filter(|channel| channel.held) else {
+            return;
+        };
+        channel.held = false;
+        let told = frame(&["done"], &[], None)
+            .and_then(|request| channel.exchange(request, Instant::now() + GRACE));
+        if told.is_err() {
+            self.channel = None;
+        }
     }
 
     /// Whether a helper thread has a provider that answers. Asked before it
@@ -554,7 +579,8 @@ impl Service {
         if read && matches!(args, Val::List(fields) if !reads(fields)) {
             return Err("KS_READ_ONLY");
         }
-        let (fields, encoded) = encode(args, if read { 4 } else { 0 })?;
+        let begins = matches!(args, Val::List(fields) if begins(fields));
+        let (fields, encoded) = encode(args, if read { 4 } else { usize::from(begins) })?;
         let bytes = matches!(fields.first(), Some(Val::Str(op)) if &**op == "http.requestBytes");
         self.with(path, deadline, |channel| {
             if bytes
@@ -568,7 +594,9 @@ impl Service {
             if read {
                 return channel.read(&encoded, deadline);
             }
-            frame(&[], &encoded, None)
+            let mark: &[&str] = if begins { &[HELD] } else { &[] };
+            channel.held |= begins;
+            frame(mark, &encoded, None)
                 .and_then(|request| channel.exchange(request, deadline))
                 .map_err(|code| (code, false))
         })
@@ -583,9 +611,10 @@ impl Service {
         data: &[u8],
         deadline: Instant,
     ) -> Checked<Reply> {
-        let (_, encoded) = encode(args, 1)?;
+        let (fields, encoded) = encode(args, 1)?;
         self.with(path, deadline, |channel| {
             let lost = |code| (code, false);
+            channel.held |= begins(fields);
             if !channel.features(deadline).map_err(lost)?.bytes {
                 return Ok(lacking());
             }
@@ -819,6 +848,7 @@ while :; do
         broken) failed; printf '\001\000\000\000x' ;;
         esac ;;
     *slow*) ;;
+    done) [ -e silent ] || empty ;;
     *) empty ;;
     esac
 done
@@ -904,6 +934,41 @@ done
             "features within 1 ms read sql.query fast within 2 ms read sql.query slow \
              cancel 2 within 3 ms read sql.query after"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_run_that_began_a_transaction_says_when_it_is_over() {
+        let provider = Stoppable::new("held");
+        let mut service = Service::default();
+        let write = |service: &mut Service, fields: &[&str]| {
+            let fields = fields.iter().map(|s| Val::Str((*s).into())).collect();
+            let args = Val::List(Shared::new(fields));
+            let path = provider.0.join("provider");
+            service.call(&path, &args, false, Instant::now() + PATIENT)
+        };
+        // Nothing to end, and nothing starts for it.
+        service.done();
+        assert!(service.channel.is_none());
+        assert!(write(&mut service, &["sql.execute", "one"]).is_ok());
+        service.done();
+        assert!(write(&mut service, &["sql.begin", "5000"]).is_ok());
+        assert!(write(&mut service, &["sql.execute", "two"]).is_ok());
+        service.done();
+        service.done();
+        // The mark is the host's own word.
+        assert!(write(&mut service, &["held", "sql.begin"]).is_ok());
+        service.done();
+        assert_eq!(
+            provider.frames().join(" "),
+            "sql.execute one held sql.begin 5000 sql.execute two done held held sql.begin done"
+        );
+        assert_eq!(provider.starts(), 1);
+        // One that does not answer is stopped, and its transaction with it.
+        assert!(write(&mut service, &["sql.begin", "5000"]).is_ok());
+        std::fs::write(provider.0.join("silent"), "").unwrap();
+        service.done();
+        assert!(service.channel.is_none());
     }
 
     #[cfg(unix)]

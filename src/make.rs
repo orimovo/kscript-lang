@@ -182,7 +182,7 @@ fn generate(root: &Path, kind: &str, args: &[String]) -> Result<BTreeMap<String,
     Ok(files)
 }
 
-fn write(root: &Path, files: &BTreeMap<String, String>) -> Result<()> {
+pub(crate) fn write(root: &Path, files: &BTreeMap<String, String>) -> Result<()> {
     let mut created = Vec::new();
     for (name, source) in files {
         let path = root.join(name);
