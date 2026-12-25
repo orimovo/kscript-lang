@@ -388,3 +388,23 @@ fn files(root: &Path) -> Vec<PathBuf> {
     found.sort();
     found
 }
+
+#[cfg(unix)]
+#[test]
+fn the_name_of_a_folder_is_one_word_of_the_next_command() {
+    crate::support::needs_released_catalogue!();
+    let work = Work::new();
+    for name in ["a;touch own", "a'b $(touch own)", "a\n# own"] {
+        let made = work.make(&["app", name, "--api", "--database", "none"], true);
+        let step = made["next"][0].as_str().unwrap();
+        let shell = Command::new("sh")
+            .current_dir(&work.0)
+            .args(["-c", &format!("{step} && ls kscript.json")])
+            .output()
+            .unwrap();
+        assert!(shell.status.success(), "{shell:?}");
+        assert!(!work.0.join("own").exists());
+        let readme = fs::read_to_string(work.0.join(name).join("README.md")).unwrap();
+        assert!(!readme.lines().any(|line| line == "# own"));
+    }
+}

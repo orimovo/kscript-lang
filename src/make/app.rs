@@ -420,7 +420,7 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
         notes.push("README.md says how to start PostgreSQL".to_owned());
     }
     let mut next = vec![
-        format!("cd {}", root.display()),
+        format!("cd {}", typed(root)),
         format!("kscript test{}", choices.service()),
         choices.serve(),
     ];
@@ -442,6 +442,20 @@ fn make(root: &Path, choices: &Choices, dry: bool) -> Result<Value> {
     Ok(result)
 }
 
+/// A path as a person types it in a shell, where each other character than
+/// these can have a meaning of its own.
+fn typed(path: &Path) -> String {
+    let text = path.display().to_string();
+    let plain = |c: char| c.is_alphanumeric() || "-_./\\:~+@".contains(c);
+    if text.chars().all(plain) && !text.starts_with('~') {
+        return text;
+    }
+    match cfg!(windows) {
+        true => format!("\"{text}\""),
+        false => format!("'{}'", text.replace('\'', r"'\''")),
+    }
+}
+
 /// The settings of the database, with a password or with none to share.
 fn values(root: &Path, password: &str) -> String {
     let base = slug(root).replace('-', "_");
@@ -461,6 +475,12 @@ fn password() -> Option<String> {
 
 fn readme(root: &Path, choices: &Choices) -> String {
     let name = root.file_name().and_then(|n| n.to_str()).unwrap_or("app");
+    // One line of text, whatever the folder is called.
+    let name = name.replace(|c: char| c.is_control() || "`<>[]#*".contains(c), " ");
+    let name = match name.trim() {
+        "" => "app",
+        name => name,
+    };
     let site = format!("http://127.0.0.1:{}", choices.port);
     let mut text = format!("# {name}\n\n");
     if choices.database == "postgres" {
