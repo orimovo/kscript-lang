@@ -1048,7 +1048,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         if name == "agents" {
             return agents::run(rest, environment != "prod", json_mode, human);
         }
-        terminal::result(&args, &make::run(rest)?, human);
+        terminal::result(&args, &make::run(rest, human)?, human);
         return Ok(ExitCode::SUCCESS);
     }
     if let [action, file, options @ ..] = args.as_slice()

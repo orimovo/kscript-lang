@@ -1,0 +1,568 @@
+//! Every file of one command is made in a private copy of the project first.
+//! Only what compiles there is written, all of it or nothing.
+use super::words::{answer, attended, refused};
+use super::*;
+use std::process::{Command, Stdio};
+
+/// What the generated code imports. No other package gets a right from here.
+const PACKAGES: [&str; 20] = [
+    "kscript/auth",
+    "kscript/component",
+    "kscript/convert",
+    "kscript/database",
+    "kscript/html",
+    "kscript/http",
+    "kscript/json",
+    "kscript/middleware",
+    "kscript/migration",
+    "kscript/orm",
+    "kscript/policy",
+    "kscript/query",
+    "kscript/router",
+    "kscript/routes",
+    "kscript/service",
+    "kscript/sql",
+    "kscript/test",
+    "kscript/test-app",
+    "kscript/view",
+    "kscript/web",
+];
+const LOCKS: [(&str, &[&str]); 2] = [
+    ("kscript.lock", &["lock"]),
+    ("kscript.dev.lock", &["lock", "--env", "dev"]),
+];
+const COPY_FILES: usize = 20_000;
+const COPY_BYTES: u64 = 256 << 20;
+
+#[derive(Default)]
+pub(super) struct Plan {
+    /// Files that do not exist yet.
+    pub new: BTreeMap<String, String>,
+    /// The old and the new text of a file that changes.
+    pub changed: BTreeMap<String, (String, String)>,
+    /// How many routes a file gets.
+    pub routes: BTreeMap<String, usize>,
+    /// Text that the user wrote keeps its layout.
+    pub written: Vec<String>,
+    pub migration: bool,
+    pub notes: Vec<String>,
+    pub next: Vec<String>,
+    /// Only these files are checked, and not the whole project.
+    pub alone: bool,
+}
+
+/// A copy of the project that is gone when the command ends.
+struct Stage(PathBuf);
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn failed(what: &str) -> Value {
+    refused("Cannot prepare the files", what)
+}
+
+impl Stage {
+    fn new(root: &Path) -> Result<Self> {
+        let unable = |_| failed("The folder for temporary files does not work");
+        let base = env::temp_dir().canonicalize().map_err(unable)?;
+        let mut made = None;
+        for i in 0..100 {
+            let path = base.join(format!("kscript-make-{}-{i}", std::process::id()));
+            let mut dir = fs::DirBuilder::new();
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut dir, 0o700);
+            if dir.create(&path).is_ok() {
+                made = Some(Self(path));
+                break;
+            }
+        }
+        let stage = made.ok_or_else(|| failed("The folder for temporary files does not work"))?;
+        copy(root, &stage.0, &mut 0, &mut 0)?;
+        Ok(stage)
+    }
+
+    fn put(&self, file: &str, text: &str) -> Result<()> {
+        let path = self.0.join(file);
+        let made = path.parent().map(fs::create_dir_all);
+        let made = made.transpose().map(|_| ());
+        made.and_then(|()| fs::write(&path, text))
+            .map_err(|_| failed("The folder for temporary files does not work"))
+    }
+
+    fn read(&self, file: &str) -> Result<String> {
+        fs::read_to_string(self.0.join(file)).map_err(|_| conflict())
+    }
+
+    /// Runs this command line tool in the copy. A refusal names the files of
+    /// the project.
+    fn call(&self, root: &Path, args: &[&str]) -> Result<Value> {
+        let tool = env::current_exe().map_err(|_| conflict())?;
+        let out = Command::new(tool)
+            .current_dir(&self.0)
+            .env_remove("KSCRIPT_ENV")
+            .args(args)
+            .arg("--json")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .map_err(|_| conflict())?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let written = |path: &Path| {
+            let text = json!(path.to_string_lossy()).to_string();
+            text[1..text.len() - 1].to_owned()
+        };
+        let text = text.replace(&written(&self.0), &written(root));
+        let data: Value = serde_json::from_str(&text)
+            .map_err(|_| failed("Run kscript check to see what is wrong with the project"))?;
+        if let Some(e) = data["diagnostics"].as_array().and_then(|d| d.first())
+            && data["result"].is_null()
+        {
+            return Err(e.clone());
+        }
+        Ok(data["result"].clone())
+    }
+}
+
+/// Copies what the compiler may read. Hidden files, links, data and the
+/// configuration of a provider stay where they are.
+fn copy(from: &Path, to: &Path, files: &mut usize, bytes: &mut u64) -> Result<()> {
+    for entry in fs::read_dir(from).map_err(|_| conflict())? {
+        let path = entry.map_err(|_| conflict())?.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let Ok(meta) = modules::regular(&path) else {
+            continue;
+        };
+        if name.starts_with('.')
+            || name.starts_with("kscript-services")
+            || matches!(name, "target" | "node_modules")
+            || name.ends_with(".lock")
+        {
+            continue;
+        }
+        if meta.is_dir() {
+            fs::create_dir(to.join(name)).map_err(|_| conflict())?;
+            copy(&path, &to.join(name), files, bytes)?;
+            continue;
+        }
+        if meta.len() > 4 << 20 {
+            continue;
+        }
+        *files += 1;
+        *bytes += meta.len();
+        if *files > COPY_FILES || *bytes > COPY_BYTES {
+            return Err(failed(
+                "The project has too many files. Write this file by hand",
+            ));
+        }
+        fs::copy(&path, to.join(name)).map_err(|_| conflict())?;
+    }
+    Ok(())
+}
+
+/// The text files below `dir`, by their path from `root`.
+fn gather(root: &Path, dir: &Path, files: &mut BTreeMap<String, String>) -> Result<()> {
+    for entry in fs::read_dir(dir).map_err(|_| conflict())? {
+        let path = entry.map_err(|_| conflict())?.path();
+        if path.is_dir() {
+            gather(root, &path, files)?;
+        } else if let (Ok(text), Ok(name)) = (fs::read_to_string(&path), path.strip_prefix(root)) {
+            let parts: Vec<_> = name.iter().filter_map(|p| p.to_str()).collect();
+            files.insert(parts.join("/"), text);
+        }
+    }
+    Ok(())
+}
+
+impl Plan {
+    fn text(&self, file: &str) -> Option<&String> {
+        let changed = self.changed.get(file).map(|(_, new)| new);
+        self.new.get(file).or(changed)
+    }
+
+    /// The packages that the new code imports.
+    fn packages(&self) -> Vec<String> {
+        let mut found = vec![];
+        let mut texts: Vec<&String> = self.new.values().collect();
+        texts.extend(self.changed.values().map(|(_, new)| new));
+        for line in texts.iter().flat_map(|t| t.lines()) {
+            let name = line
+                .strip_prefix("import \"")
+                .and_then(|l| l.split('"').next());
+            if let Some(name) = name.filter(|n| PACKAGES.contains(n))
+                && !found.iter().any(|f| f == name)
+            {
+                found.push(name.to_owned());
+            }
+        }
+        if self.migration {
+            found.extend([
+                "kscript/database".to_owned(),
+                "kscript/migration".to_owned(),
+            ]);
+        }
+        found.sort();
+        found.dedup();
+        found
+    }
+
+    /// Puts the packages that are missing into the copy, after a yes.
+    fn libraries(&mut self, root: &Path, stage: &Stage, add: bool, human: bool) -> Result<()> {
+        let old = stage.read("kscript.json")?;
+        let manifest: Value = serde_json::from_str(&old).map_err(|_| conflict())?;
+        let has = |name: &String| !manifest["dependencies"][name.as_str()].is_null();
+        let missing: Vec<_> = self.packages().into_iter().filter(|p| !has(p)).collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let mut before = BTreeMap::new();
+        gather(&stage.0, &stage.0, &mut before)?;
+        let mut rights: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for name in &missing {
+            let result = stage.call(root, &["lib", "add", name])?;
+            for need in result["needs"].as_array().into_iter().flatten() {
+                let package = need["package"].as_str().unwrap_or_default();
+                let list = need["needs"].as_array().into_iter().flatten();
+                let list = list.filter_map(Value::as_str).map(str::to_owned);
+                rights.insert(package.to_owned(), list.collect());
+            }
+        }
+        let listed: Vec<_> = missing
+            .iter()
+            .map(|name| json!({"package":name,"needs":rights.get(name).cloned().unwrap_or_default()}))
+            .collect();
+        let only = ["listen", "service"];
+        if rights.iter().any(|(name, list)| {
+            !PACKAGES.contains(&name.as_str()) || list.iter().any(|r| !only.contains(&r.as_str()))
+        }) {
+            let mut e = refused(
+                "A library needs a right that this command never gives",
+                "Add the library with kscript lib add and review its rights",
+            );
+            e["libraries"] = json!(rights);
+            return Err(e);
+        }
+        let told: Vec<_> = rights
+            .iter()
+            .map(|(name, list)| format!("{name} needs {}", list.join(" and ")))
+            .collect();
+        let mut yes = add;
+        if !yes && human && attended() {
+            println!("The project lacks {}.", missing.join(", "));
+            for line in &told {
+                println!("  {line}");
+            }
+            let typed = answer("Add them and give these rights in kscript.json? [y/N] ")?;
+            yes =
+                typed.is_some_and(|t| t.eq_ignore_ascii_case("y") || t.eq_ignore_ascii_case("yes"));
+        }
+        if !yes {
+            let mut help = missing
+                .iter()
+                .map(|name| format!("kscript lib add {name}"))
+                .collect::<Vec<_>>()
+                .join("; ");
+            for (name, list) in &rights {
+                help.push_str(&format!(
+                    "; {name} needs \"{}\": true in kscript.json",
+                    list.join("\": true, \"")
+                ));
+            }
+            let mut e = refused(
+                "The project lacks libraries that the new files import",
+                &format!("Run the command again with --add, or run: {help}"),
+            );
+            e["libraries"] = json!(listed);
+            e["rights"] = json!(rights);
+            return Err(e);
+        }
+        let mut manifest: Value =
+            serde_json::from_str(&stage.read("kscript.json")?).map_err(|_| conflict())?;
+        for (name, list) in &rights {
+            for right in list {
+                manifest["dependencies"][name][right] = json!(true);
+            }
+        }
+        let text = serde_json::to_string_pretty(&manifest).map_err(|_| conflict())? + "\n";
+        stage.put("kscript.json", &text)?;
+        self.changed.insert("kscript.json".into(), (old, text));
+        let mut after = BTreeMap::new();
+        gather(&stage.0, &stage.0, &mut after)?;
+        for (file, text) in after {
+            if !before.contains_key(&file) && file.starts_with("libraries/") {
+                self.written.push(file.clone());
+                self.new.insert(file, text);
+            }
+        }
+        self.notes.push(format!("Added {}", missing.join(", ")));
+        self.notes.extend(told);
+        Ok(())
+    }
+
+    /// The migration for all models of the project, from the library.
+    fn migrate(
+        &mut self,
+        root: &Path,
+        stage: &Stage,
+        entry: &str,
+        models: &[String],
+    ) -> Result<()> {
+        // The command of the library sees a model that a program imports, and
+        // no route may lead to this one yet.
+        let source = stage.read(entry)?;
+        let mut lines = String::new();
+        for (i, model) in models.iter().enumerate() {
+            lines.push_str(&format!("import \"./{model}\" as makeModel{i}\n"));
+        }
+        stage.put(entry, &format!("{lines}{source}"))?;
+        stage.call(root, &["lock", entry, "--env", "dev"])?;
+        let made = stage.call(root, &["db", "make"])?;
+        stage.put(entry, &source)?;
+        let text = made["text"].as_str().unwrap_or_default();
+        let files: Vec<_> = made["files"].as_array().into_iter().flatten().collect();
+        if made["exitCode"].as_u64() != Some(0) {
+            let mut e = refused("No migration can be written yet", text);
+            e["questions"] = json!(text);
+            return Err(e);
+        }
+        if files.is_empty() {
+            self.notes
+                .push("The migrations hold this table already".into());
+        }
+        for file in files.iter().filter_map(|f| f.as_str()) {
+            self.new.insert(file.to_owned(), stage.read(file)?);
+            self.written.push(file.to_owned());
+        }
+        Ok(())
+    }
+
+    /// Refreshes the locks of the project where the new code brings neither a
+    /// package nor a right.
+    fn locks(&mut self, root: &Path, stage: &Stage) -> Result<()> {
+        for (name, args) in LOCKS {
+            let path = root.join(name);
+            if !exists(&path)? || !modules::regular(&path)?.is_file() {
+                continue;
+            }
+            let old = fs::read_to_string(&path).map_err(|_| conflict())?;
+            for (other, _) in LOCKS {
+                let _ = fs::remove_file(stage.0.join(other));
+            }
+            stage.put(name, &old)?;
+            let command = format!("kscript {}", args.join(" "));
+            let Ok(result) = stage.call(root, args) else {
+                self.next.push(command);
+                continue;
+            };
+            let more = |line: &Value| !line["added"].is_null() || !line["rights"].is_null();
+            let programs = result["programs"].as_array();
+            if programs.into_iter().flatten().any(more) {
+                self.next.push(command);
+                continue;
+            }
+            let new = stage.read(name)?;
+            if new != old {
+                self.changed.insert(name.to_owned(), (old, new));
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks the whole plan, and writes it unless this is a dry run.
+    pub fn finish(
+        mut self,
+        root: &Path,
+        words: &super::words::Words,
+        human: bool,
+    ) -> Result<Value> {
+        for file in self.new.keys() {
+            parents(root, file, false)?;
+            if exists(&root.join(file))? {
+                let mut e = conflict();
+                e["file"] = json!(file);
+                e["message"] = json!(format!("This path exists already: {file}"));
+                return Err(e);
+            }
+        }
+        for (file, (old, _)) in &self.changed {
+            unchanged(root, file, old)?;
+        }
+        let main = modules::app_main(root)?;
+        let main = main.and_then(|m| m.file_name().and_then(|n| n.to_str()).map(str::to_owned));
+        let stage = Stage::new(root)?;
+        if let Some(main) = main.as_deref().filter(|_| !self.alone) {
+            // A project that is broken already says so first.
+            stage.call(root, &["lock", main, "--env", "dev"])?;
+            fs::remove_file(stage.0.join("kscript.dev.lock")).map_err(|_| conflict())?;
+        }
+        self.libraries(root, &stage, words.has("--add"), human)?;
+        for (file, text) in &mut self.new {
+            if !self.written.contains(file) {
+                *text = crate::syntax::format(text).map_err(|mut e| {
+                    e["file"] = json!(file);
+                    e
+                })?;
+            }
+        }
+        for file in self.new.keys().chain(self.changed.keys()) {
+            if let Some(text) = self.text(file) {
+                stage.put(file, text)?;
+            }
+        }
+        if self.migration {
+            let entry = main.clone().ok_or_else(|| {
+                refused(
+                    "The project has no main.kscript",
+                    "A migration belongs to a program",
+                )
+            })?;
+            let mut models = BTreeMap::new();
+            if stage.0.join("models").is_dir() {
+                gather(&stage.0, &stage.0.join("models"), &mut models)?;
+            }
+            let models: Vec<_> = models
+                .into_keys()
+                .filter(|f| f.ends_with(".kscript") && !f.ends_with(".test.kscript"))
+                .collect();
+            self.migrate(root, &stage, &entry, &models)?;
+        }
+        let mut checked: Vec<_> = self
+            .new
+            .keys()
+            .filter(|f| f.ends_with(".kscript") && !f.starts_with("libraries/"))
+            .cloned()
+            .collect();
+        if !self.alone {
+            checked.extend(main);
+        }
+        for file in &checked {
+            // A file of routes or a migration compiles with the program.
+            let part = file.starts_with("routes/") || file.starts_with("database/migrations/");
+            if !part {
+                stage.call(root, &["lock", file, "--env", "dev"])?;
+            }
+            crate::syntax::parse(&stage.read(file)?)?;
+        }
+        if !self.alone {
+            self.locks(root, &stage)?;
+        }
+        drop(stage);
+        if !words.dry {
+            self.write(root)?;
+        }
+        Ok(self.report(root, words.dry))
+    }
+
+    fn report(self, root: &Path, dry: bool) -> Value {
+        let shown = |file: &&String| !file.starts_with("libraries/");
+        let files: Vec<_> = self.new.keys().filter(shown).collect();
+        let mut changed = vec![];
+        for (file, (old, new)) in &self.changed {
+            if file.ends_with(".lock") {
+                continue;
+            }
+            let mut old = old.lines().peekable();
+            let mut lines = vec![];
+            for (i, line) in new.lines().enumerate() {
+                if old.peek() == Some(&line) {
+                    old.next();
+                } else {
+                    lines.push(json!({"line":i + 1,"text":line}));
+                }
+            }
+            let routes = self.routes.get(file).copied().unwrap_or_default();
+            changed.push(json!({"file":file,"routes":routes,"lines":lines}));
+        }
+        let mut result = json!({
+            "directory":root,"files":files,"changed":changed,"notes":self.notes,
+            "next":self.next,"dryRun":dry
+        });
+        if dry {
+            let texts: BTreeMap<_, _> = self.new.iter().filter(|(f, _)| shown(f)).collect();
+            result["preview"] = json!(texts);
+        }
+        result
+    }
+
+    /// Writes all files, or takes back what this run wrote.
+    fn write(&self, root: &Path) -> Result<()> {
+        let mut made: Vec<(String, Option<&String>)> = vec![];
+        let result = self.write_each(root, &mut made);
+        if result.is_err() {
+            for (file, old) in made.iter().rev() {
+                let path = root.join(file);
+                // Somebody else's change since then stays.
+                let ours = fs::read_to_string(&path).ok();
+                if ours.as_ref() != self.text(file) {
+                    continue;
+                }
+                let _ = match old {
+                    Some(old) => replace(root, file, old),
+                    None => fs::remove_file(path).map_err(|_| conflict()),
+                };
+            }
+        }
+        result
+    }
+
+    fn write_each<'a>(
+        &'a self,
+        root: &Path,
+        made: &mut Vec<(String, Option<&'a String>)>,
+    ) -> Result<()> {
+        for (file, text) in &self.new {
+            parents(root, file, true)?;
+            let path = root.join(file);
+            let mut new = fs::File::create_new(&path).map_err(|_| conflict())?;
+            made.push((file.clone(), None));
+            if new.write_all(text.as_bytes()).is_err() {
+                // It is not the whole text, so the undo would not know it.
+                drop(new);
+                let _ = fs::remove_file(&path);
+                return Err(conflict());
+            }
+        }
+        for (file, (old, new)) in &self.changed {
+            unchanged(root, file, old)?;
+            replace(root, file, new)?;
+            made.push((file.clone(), Some(old)));
+        }
+        Ok(())
+    }
+}
+
+/// The file is a plain file of the project and holds this text.
+fn unchanged(root: &Path, file: &str, text: &str) -> Result<()> {
+    parents(root, file, false)?;
+    let path = root.join(file);
+    if modules::regular(&path)?.is_file() && fs::read_to_string(&path).is_ok_and(|now| now == text)
+    {
+        return Ok(());
+    }
+    Err(conflict())
+}
+
+/// Puts a new text in place of a file in one step, with its permissions.
+fn replace(root: &Path, file: &str, text: &str) -> Result<()> {
+    let path = root.join(file);
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(conflict)?;
+    let temp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    let mut out = fs::File::create_new(&temp).map_err(|_| conflict())?;
+    let done = out
+        .write_all(text.as_bytes())
+        .and_then(|()| out.sync_all())
+        .and_then(|()| fs::metadata(&path))
+        .and_then(|meta| fs::set_permissions(&temp, meta.permissions()))
+        .and_then(|()| fs::rename(&temp, &path));
+    done.map_err(|_| {
+        let _ = fs::remove_file(&temp);
+        conflict()
+    })
+}

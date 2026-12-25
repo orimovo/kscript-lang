@@ -1,6 +1,11 @@
 // Developer-only, offline generators. A project may override source text,
 // never the destination pattern or the set of operations.
+mod edit;
+mod fields;
+mod kinds;
+mod plan;
 mod templates;
+mod words;
 use crate::json::json;
 use crate::{Result, modules, terminal};
 use serde_json::Value;
@@ -104,6 +109,21 @@ fn parents(root: &Path, name: &str, create: bool) -> Result<()> {
     Ok(())
 }
 
+/// The template of the project for this type, if there is one.
+fn custom(root: &Path, kind: &str) -> Result<Option<String>> {
+    let template = format!("_templates/{kind}.kscript");
+    parents(root, &template, false)?;
+    let path = root.join(&template);
+    if !exists(&path)? {
+        return Ok(None);
+    }
+    let meta = modules::regular(&path)?;
+    if !meta.is_file() || meta.len() > 65536 {
+        return Err(invalid());
+    }
+    fs::read_to_string(path).map(Some).map_err(|_| conflict())
+}
+
 fn generate(root: &Path, kind: &str, args: &[String]) -> Result<BTreeMap<String, String>> {
     let mut files = BTreeMap::new();
     if kind == "templates" {
@@ -119,19 +139,9 @@ fn generate(root: &Path, kind: &str, args: &[String]) -> Result<BTreeMap<String,
         let [input] = args else { return Err(invalid()) };
         let &(_, pattern, _, source) =
             TEMPLATES.iter().find(|t| t.0 == kind).ok_or_else(invalid)?;
-        let template = format!("_templates/{kind}.kscript");
-        parents(root, &template, false)?;
-        let path = root.join(&template);
-        let custom = exists(&path)?;
-        let body = if custom {
-            let meta = modules::regular(&path)?;
-            if !meta.is_file() || meta.len() > 65536 {
-                return Err(invalid());
-            }
-            fs::read_to_string(path).map_err(|_| conflict())?
-        } else {
-            source.to_owned()
-        };
+        let own = custom(root, kind)?;
+        let custom = own.is_some();
+        let body = own.unwrap_or_else(|| source.to_owned());
         let named = kind == "env" && !custom && modules::selected_pin(root, "kscript/run")?;
         for input in input.split(',') {
             if files.len() >= 32 {
@@ -188,18 +198,17 @@ pub(crate) fn write(root: &Path, files: &BTreeMap<String, String>) -> Result<()>
     Ok(())
 }
 
-pub(crate) fn run(args: &[String]) -> Result<Value> {
+pub(crate) fn run(args: &[String], human: bool) -> Result<Value> {
     if args.is_empty() || args == ["--list"] {
         let templates:Vec<_>=TEMPLATES.iter().map(|(key,path,description,_)|json!({"type":key,"path":path,"description":description})).collect();
         return Ok(
             json!({"templates":templates,"projects":["app","lib"],"profiles":["web","api","fullstack","issues"]}),
         );
     }
-    let dry = args.last().is_some_and(|s| s == "--dry-run");
-    let [kind, rest @ ..] = &args[..args.len() - usize::from(dry)] else {
+    let [kind, rest @ ..] = args else {
         return Err(invalid());
     };
-    if kind == "project" && !dry {
+    if kind == "project" {
         let (dir, profile) = match rest {
             [dir] => (dir, "app"),
             [dir, flag] => (dir, flag.strip_prefix("--").ok_or_else(invalid)?),
@@ -207,10 +216,37 @@ pub(crate) fn run(args: &[String]) -> Result<Value> {
         };
         return crate::starters::create(profile, Path::new(dir), false);
     }
+    if kind != "templates" && !TEMPLATES.iter().any(|t| t.0 == kind) {
+        return Err(invalid());
+    }
     let root = project()?;
-    let files = generate(&root, kind, rest)?;
+    if kind == "templates" {
+        let dry = rest.iter().any(|s| s == "--dry-run");
+        let names: Vec<_> = rest.iter().filter(|s| *s != "--dry-run").cloned().collect();
+        return samples(&root, kind, &names, dry);
+    }
+    let mut words = words::Words::parse(kind, rest)?;
+    words.ask(human)?;
+    let made = kinds::plan(&root, &words).and_then(|plan| match plan {
+        Some(plan) => plan.finish(&root, &words, human),
+        None => samples(&root, kind, words.name.as_slice(), words.dry),
+    });
+    made.map_err(|mut e| {
+        // The path of a file as the user knows it, from the project.
+        if let Some(file) = e["file"].as_str().map(PathBuf::from)
+            && file.is_relative()
+        {
+            e["file"] = json!(root.join(file));
+        }
+        e
+    })
+}
+
+/// Files with the plain text of a template.
+fn samples(root: &Path, kind: &str, names: &[String], dry: bool) -> Result<Value> {
+    let files = generate(root, kind, names)?;
     if !dry {
-        write(&root, &files)?;
+        write(root, &files)?;
     }
     let mut result =
         json!({"directory":root,"files":files.keys().collect::<Vec<_>>(),"dryRun":dry});
@@ -223,7 +259,7 @@ pub(crate) fn run(args: &[String]) -> Result<Value> {
 pub(crate) fn display(result: &Value) {
     if result["templates"].is_array() {
         println!(
-            "KScript Make\n\n  kscript make TYPE NAME [--dry-run]\n  kscript make app DIR [--web|--api|--fullstack|--issues]\n  kscript make lib NAME DIR\n"
+            "KScript Make\n\n  kscript make TYPE NAME [name:type ...] [--dry-run]\n  kscript make model Book title:string pages:int --all\n  kscript make route /about --view About\n  kscript make app DIR [--web|--api|--fullstack|--issues]\n  kscript make lib NAME DIR\n"
         );
         for &(key, path, description, _) in TEMPLATES {
             println!(
@@ -246,6 +282,37 @@ pub(crate) fn display(result: &Value) {
                 println!("Created  {path}");
             }
         }
+    }
+    let dry = result["dryRun"] == true;
+    for item in result["changed"].as_array().into_iter().flatten() {
+        let file = terminal::clean(item["file"].as_str().unwrap_or_default());
+        let lines = item["lines"].as_array().map_or(&[][..], Vec::as_slice);
+        match item["routes"].as_u64() {
+            Some(1) if !dry => println!("Added a route to  {file}"),
+            Some(n) if n > 1 && !dry => println!("Added {n} routes to  {file}"),
+            _ if dry => println!("Would change  {file}"),
+            _ => println!("Changed  {file}"),
+        }
+        for line in lines.iter().filter(|_| dry) {
+            let text = terminal::clean(line["text"].as_str().unwrap_or_default());
+            println!("  {}  {text}", line["line"]);
+        }
+    }
+    let texts = |key: &str| {
+        let items = result[key].as_array().into_iter().flatten();
+        items
+            .filter_map(Value::as_str)
+            .map(terminal::clean)
+            .collect::<Vec<_>>()
+    };
+    if result["changed"].is_array() {
+        for note in texts("notes") {
+            println!("{note}");
+        }
+        for step in texts("next") {
+            println!("Next: {step}");
+        }
+        return;
     }
     // A starter that needs grants names them. Creating it grants nothing.
     let texts = |key: &str| {

@@ -303,7 +303,7 @@ fn commands() -> Result<String> {
     let mut text = format!(
         "{GENERATED}# KScript {VERSION} CLI\n\n## File generators\n\nPreview with `kscript make TYPE NAME --dry-run`.\n\n"
     );
-    let list = make::run(&[])?;
+    let list = make::run(&[], false)?;
     for t in list["templates"].as_array().unwrap() {
         writeln!(
             text,
