@@ -160,6 +160,27 @@ impl Drop for Work {
     }
 }
 
+/// `kscript db seed` imports every seeder, so a model's must be a block when
+/// the database library of the catalogue runs blocks.
+#[test]
+fn a_model_gets_the_seeder_that_the_database_library_runs() {
+    crate::support::needs_released_catalogue!();
+    let (_, catalogue) = crate::support::catalogue().unwrap();
+    let manifest = catalogue["files"]["kscript-database/kscript.json"].as_str();
+    let blocks = manifest.is_some_and(|m| m.contains("database/seeders"));
+    let outer = Work::empty();
+    outer.make(&["app", "shop", "--api"]);
+    let work = Work(outer.0.join("shop"));
+    let made = work.make(&["model", "Book", "title:string", "--all", "--add"]);
+    let seeder = work.read("database/seeders/books.kscript");
+    assert_eq!(seeder.contains("export seeder books"), blocks);
+    let next = made["next"].as_array().unwrap().iter();
+    let seeds = next.filter(|line| line.as_str().unwrap().contains("db seed books"));
+    assert_eq!(seeds.count(), usize::from(blocks), "{made}");
+    // The database command now imports the seeder that is there.
+    work.make(&["model", "Pen", "name:string", "--all", "--add"]);
+}
+
 #[test]
 fn each_word_becomes_a_field() {
     let work = Work::new();

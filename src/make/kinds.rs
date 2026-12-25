@@ -261,6 +261,24 @@ fn place(kind: &str, file: &str) -> Result<String> {
     Ok(found.1.replace("{{file}}", file))
 }
 
+/// `kscript db seed` imports every seeder, so a seeder is a block where the
+/// database library runs blocks. With an older library the file runs. The
+/// installed library says which, else the one that would be added.
+fn seeder_blocks(root: &Path) -> bool {
+    let read = |path: std::path::PathBuf| std::fs::read_to_string(path).ok();
+    let installed = read(root.join("kscript.json")).and_then(|text| {
+        let project: serde_json::Value = serde_json::from_str(&text).ok()?;
+        let path = project["dependencies"]["kscript/database"]["path"].as_str()?;
+        read(root.join(path).join("kscript.json"))
+    });
+    let manifest = installed.or_else(|| {
+        let catalogue = crate::catalogue::Catalogue::load().ok()?;
+        let manifest = catalogue.file("kscript-database/kscript.json").ok()?;
+        Some(manifest.to_owned())
+    });
+    manifest.is_some_and(|text| text.contains("\"database/seeders\""))
+}
+
 impl Build<'_> {
     /// Adds a file. A template of the project takes the place of `text`.
     fn put(
@@ -857,15 +875,32 @@ impl Build<'_> {
         for (name, file) in &rows.models {
             imports.name(relative(&path, file), name);
         }
+        let blocks = seeder_blocks(self.view.root);
         let mut body = rows.lines.clone();
         body.push(format!("{name}->create({values})"));
-        let text = format!(
-            "{}// Run this again whenever you like. It adds nothing to a table with rows.\nif {name}->count() == 0 {{\n{}}}\n",
-            imports.text(),
-            lines(&body)
-        );
+        let guard = format!("if {name}->count() == 0 {{\n{}}}\n", lines(&body));
+        let (text, run) = if blocks {
+            // The block's name is the import of the library.
+            imports
+                .packages
+                .insert("kscript/database".to_owned(), "seeder".to_owned());
+            let inner: Vec<_> = guard.lines().map(str::to_owned).collect();
+            let run = format!("fn run() {{\n{}}}\n", lines(&inner));
+            let run: Vec<_> = run.lines().map(str::to_owned).collect();
+            let text = format!(
+                "{}// Run it with: kscript db seed {file}\n// It adds nothing to a table with rows.\nexport seeder {} {{\n{}}}\n",
+                imports.text(),
+                camel(file),
+                lines(&run)
+            );
+            (text, format!("kscript db seed {file} {SERVICE}"))
+        } else {
+            let again = "Run this again whenever you like. It adds nothing to a table with rows.";
+            let text = format!("{}// {again}\n{guard}", imports.text());
+            (text, format!("kscript {path} {SERVICE}"))
+        };
         self.put("seeder", file, name, &lower(name), text)?;
-        self.plan.next.push(format!("kscript {path} {SERVICE}"));
+        self.plan.next.push(run);
         Ok(())
     }
 

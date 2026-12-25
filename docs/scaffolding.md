@@ -259,7 +259,7 @@ kscript lock --tests
 kscript test --service local
 ```
 
-`kscript-services` is the [program that holds the database](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md). The test makes its own data and throws it away. To see the pages of your own database, run `kscript db migrate`, the seeder and `kscript serve`, each with the same `--service`. The command prints these lines too.
+`kscript-services` is the [program that holds the database](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md). The test makes its own data and throws it away. To see the pages of your own database, run `kscript db migrate`, `kscript db seed` and `kscript serve`, each with the same `--service`. The command prints the lines that fit your libraries.
 
 | Flag | File | On its own |
 | --- | --- | --- |
@@ -287,7 +287,7 @@ kscript test --service local
 | What a request may set | ⚠️ Every field of the model that is not `hidden`, also one such as `admin`. They are listed in `BookInput`, in the controller. Take out what only you decide |
 | `hidden` fields | Not taken from a request and not in an answer. One without a default stops the command |
 | The list, `GET /books` | It asks no policy and shows every row |
-| Seeder | Adds one example book, and nothing when the table has rows |
+| Seeder | `kscript db seed` runs it. It adds one example book, and nothing when the table has rows |
 | Together or not at all | Every file is compiled in a copy of the project first. If one cannot be written, the others are taken back |
 
 ### Missing libraries
