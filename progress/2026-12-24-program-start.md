@@ -24,21 +24,23 @@ One program for all threads replaces the copies. The types allow it because the 
 
 ## Figures
 
-x86-64 musl on GitHub, libraries of catalog/576.1. Before is main `bce8fb84` with the request work (kscript-libraries run 51691141073, which has the newest libraries). After is run 51691730078.
+x86-64 musl on GitHub, libraries of catalog/576.1. Before is main `bce8fb84` with the request work (kscript-libraries run 51691141073, which has the newest libraries). After is run 51695683906. An earlier run of the same change, 51691730078, had 745,038 and 724,176.
 
 | Application | Figure | Old baseline | Before | After | Change |
 | --- | --- | ---: | ---: | ---: | ---: |
-| starter fast | startup | 924,940 | 1,090,574 | 745,038 | −31.7% |
-| starter fast | start and one health | | 1,282,786 | 929,723 | −27.5% |
-| starter fast | request health | 205,299 | 192,212 | 184,685 | −3.9% |
-| starter fast | request page | 439,837 | 366,752 | 354,618 | −3.3% |
-| starter fast | peak KiB | 3,772 | 4,052 | 3,892 | −3.9% |
-| issues fast | startup | 951,958 | 1,073,869 | 724,176 | −32.6% |
-| issues fast | start and one html | | 1,409,304 | 1,044,304 | −25.9% |
-| issues fast | request html | 339,959 | 335,435 | 320,128 | −4.6% |
-| issues fast | request template | 1,013,297 | 860,511 | 824,446 | −4.2% |
-| issues fast | request json | 275,565 | 265,848 | 254,909 | −4.1% |
-| issues fast | peak KiB | 3,860 | 4,116 | 3,956 | −3.9% |
+| starter fast | startup | 924,940 | 1,090,574 | 742,053 | −32.0% |
+| starter fast | start and one health | | 1,282,786 | 926,953 | −27.7% |
+| starter fast | request health | 205,299 | 192,212 | 184,900 | −3.8% |
+| starter fast | request page | 439,837 | 366,752 | 354,742 | −3.3% |
+| starter fast | peak KiB | 3,772 | 4,052 | 4,020 | −0.8% |
+| issues fast | startup | 951,958 | 1,073,869 | 725,636 | −32.4% |
+| issues fast | start and one html | | 1,409,304 | 1,046,044 | −25.8% |
+| issues fast | request html | 339,959 | 335,435 | 320,408 | −4.5% |
+| issues fast | request template | 1,013,297 | 860,511 | 823,422 | −4.3% |
+| issues fast | request json | 275,565 | 265,848 | 254,979 | −4.1% |
+| issues fast | peak KiB | 3,860 | 4,116 | 4,072 | −1.1% |
+
+The peak of one worker is the same within the spread of the runners: it was 3,892 and 3,956 in the earlier run.
 
 Workers, macOS arm64. The instructions count the kernel too. Smallest of 7 starts and of 3 for memory.
 
@@ -48,7 +50,7 @@ Workers, macOS arm64. The instructions count the kernel too. Smallest of 7 start
 | 4 workers | 26,470,682 → 23,375,980 | 2,608 → 1,968 KB |
 | 8 workers | 30,460,476 → 24,275,824 | 3,600 → 2,160 KB |
 
-The Linux command (`--features host`, musl) went from 3,615,184 to 3,616,304 bytes: +1,120.
+The Linux command (`--features host`, musl) went from 3,615,184 to 3,616,304 bytes: +1,120. With #348 merged in, from 3,851,376 to 3,852,560: +1,184.
 
 ## What is checked, and when
 

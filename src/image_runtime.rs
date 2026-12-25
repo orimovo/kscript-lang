@@ -25,6 +25,7 @@ mod domain;
 mod email;
 #[cfg(feature = "host")]
 mod files;
+mod form;
 mod gc;
 mod host;
 mod memory;
@@ -55,7 +56,7 @@ use vm::{Body, Op, Program};
 
 /// A text of the program: a constant, or a part of a rule. It lies in the image,
 /// so it takes no memory of its own and every thread can read it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Name(&'static str);
 type Constant = Name;
 impl From<&'static str> for Name {

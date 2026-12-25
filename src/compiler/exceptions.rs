@@ -16,7 +16,41 @@ pub(super) struct Region {
     pending: Vec<(Exit, usize)>,
 }
 
+/// Where a handler starts and what it takes, for a debugger that has to know
+/// whether anything will catch an exception. A filter with `if` may take it.
+#[cfg(feature = "debug")]
+pub(crate) struct Handler {
+    pub at: usize,
+    kinds: Vec<Option<String>>,
+    passes_refusal: bool,
+}
+#[cfg(feature = "debug")]
+impl Handler {
+    pub fn takes(&self, kind: &str) -> bool {
+        !(self.passes_refusal && kind == "Forbidden")
+            && self.kinds.iter().any(|kinds| {
+                kinds.as_deref().is_none_or(|kinds| {
+                    kinds
+                        .split('|')
+                        .any(|part| part.rsplit('.').next() == Some(kind))
+                })
+            })
+    }
+}
+
 impl Compiler<'_, '_> {
+    /// The handler that starts here takes one of these.
+    #[cfg(feature = "debug")]
+    pub(super) fn note_handler<'k>(&mut self, kinds: impl IntoIterator<Item = Option<&'k str>>) {
+        let passes_refusal = self.wraps();
+        if let Some(info) = &mut self.debug {
+            info.handlers.push(Handler {
+                at: self.body.ops.len(),
+                kinds: kinds.into_iter().map(|k| k.map(str::to_owned)).collect(),
+                passes_refusal,
+            });
+        }
+    }
     pub(super) fn leave_region(&mut self, exit: Exit) -> bool {
         let Some(region) = self.regions.last() else {
             return false;
@@ -316,6 +350,8 @@ impl Compiler<'_, '_> {
         self.emit(Op::Unguard);
         let end = self.emit(Op::Jump(0));
         self.patch(guard);
+        #[cfg(feature = "debug")]
+        self.note_handler([kind]);
         self.scopes.push(HashMap::new());
         let slot = self.declare("err", "map".into(), false)?;
         self.emit(Op::Store(slot));
@@ -394,6 +430,8 @@ impl Compiler<'_, '_> {
         let failed_entry = self.facts.clone();
         let mut success = vec![self.emit(Op::Jump(0))];
         self.patch(guard);
+        #[cfg(feature = "debug")]
+        self.note_handler(catches.iter().map(|catch| catch.kind.as_deref()));
         // A catch may itself throw. Save the original independently of
         // the handler's local binding for a bare rethrow.
         self.emit(Op::Store(payload));
@@ -437,6 +475,8 @@ impl Compiler<'_, '_> {
         self.emit(Op::Unguard);
         self.emit(Op::Load(payload));
         self.patch(second);
+        #[cfg(feature = "debug")]
+        self.note_handler([]);
         self.emit(Op::Store(payload));
         self.emit(Op::Int(-1));
         self.emit(Op::Store(mode));

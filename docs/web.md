@@ -157,6 +157,49 @@ routes {
 
 A post with a missing field answers 422. A redirect after a post stops a reload from posting twice.
 
+A form sends only text. The struct says what each field is:
+
+| Field | In the form | Reads as |
+| --- | --- | --- |
+| `pages: int`, `price: float` | `<input name="pages">` | A number |
+| `lent: bool` | `<input type="checkbox" name="lent">` | `true` when ticked, else `false` |
+| `tags: list<string>` | Checkboxes or a multiple select with one name | A list, also of one value or none |
+| `by?: int` | Left blank | Not sent |
+
+See [the full rules](language.md#read-a-form).
+
+### Show a refused form again
+
+`->refused(page)` calls a page of yours with what was typed and a message for each field. A client that did not post from a browser gets JSON. Needs `kscript/routes` 0.6.0-rc.7 and a KScript after 0.16.0.
+
+````kscript fragment
+struct NewBook { title: string with { min: 1 }, pages: int, code: hidden string }
+
+view BookPage(form: web.Form) {
+    ```html
+    <form method="post" action="/books">
+      <input name="title" value="{form->old("title")}"> <p>{form->message("title")}</p>
+      <input name="pages" value="{form->old("pages")}"> <p>{form->message("pages")}</p>
+      <input name="code" type="password"> <p>{form->message("code")}</p>
+      <button>Add</button>
+    </form>
+    ```
+}
+
+fn create(input: NewBook): routes.Redirect {
+    if input.title == "Dune" => web.refuse("title", "That title is taken")
+    return routes.redirect(books)
+}
+
+routes {
+    post("/books", create)->refused(BookPage)
+}
+````
+
+To say "that email is taken" beside the other problems, let the type [ask the database](http.md#ask-the-database-about-a-form).
+
+⚠️ A `hidden` or `private` field is never shown again. Mark a field that holds a secret `hidden`. The [guide of kscript/routes](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-routes/README.md#show-a-refused-form-again) has every case.
+
 ⚠️ A plain form has no CSRF protection. Anything that changes data for a signed-in person needs a token and an origin check. Use [sign-in](auth.md), which gives you both.
 
 For forms that update one part of a page, see [components](components.md).
