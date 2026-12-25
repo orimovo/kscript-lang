@@ -35,11 +35,8 @@ pub const FAILED: u8 = 76;
 pub fn repeat(rules: &mut [Rule]) {
     for rule in rules.iter_mut().filter(|rule| rule.base == MAIN) {
         rule.name = TURNS.into();
-        rule.fields = rule
-            .fields
-            .values()
-            .map(|v| ("log".into(), v.clone()))
-            .collect();
+        let kinds = std::mem::take(&mut rule.fields).into_values();
+        rule.fields = kinds.map(|kind| ("log".into(), kind)).collect();
         rule.text = ["command", "queue", "log"].map(Into::into).to_vec();
     }
 }
