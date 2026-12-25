@@ -341,6 +341,27 @@ Use `ordered` for a new map from an iterator of pairs. Both keep the last value 
 | Keep the maps of the standard library in values and in everything a built program carries | One insertion into the middle of a `maps::BTreeMap` moves what comes after it |
 | Fill a `maps::BTreeMap` with `collect`, `extend` or `ordered` when a file or a package decides how many names come in. Fill a `HashMap` first where a loop looks names up | They sort once. In a loop of `insert`, names in falling order each move all the others |
 
+25 December, base `7805aa90`, 2,867,688 bytes. The same local musl builds, each row on top of the rows before it.
+
+| Change | musl | Why it was there |
+| --- | ---: | --- |
+| `arrange` in [values.rs](../src/values.rs) sorts the numbers of the items, and `maps::sort` puts the items in their places | −23,072 | Six more sorts had come in, about 5 KB each |
+| A link in a `///` comment looks for its name directly | −3,488 | It made a map of all names of the file for each link |
+| `table!` in [values.rs](../src/values.rs) for the methods, the fields and the words from other languages | −22,592 | Each text in a table costs 40 bytes besides its letters: place, length and the address to correct at startup |
+| One hasher in [maps.rs](../src/maps.rs), one `Token::error` | −5,184 | Both were copied into their callers |
+| `made` in values.rs for `keys`, `entries`, `zip`, `split` and the parts of a map or a text | −4,064 | Each copied the loop of `list`. An iterator that only copies items still has its own |
+| `{data:#}` in place of `to_string_pretty` in production | −2,112 | The command has the first writer anyway |
+| Together | −60,512 | 2,807,176 bytes |
+
+A native Linux program that calls a method is 24,960 bytes smaller through the tables. One that calls none stays the same.
+
+| Rule | Reason |
+| --- | --- |
+| Sort with `maps::sort` or `maps::arrange`, also one short list. In values and everything a built program carries, `values::arrange` | `sort`, `sort_by` and `sort_unstable` each bring about 5 KB for a new kind of item |
+| Carry a constant table of short texts with `table!`. Write its rows as before | 40 bytes for each text. The plain table takes no room when only `table!` reads it |
+
+One function for every `format!` saved 190 bytes, so it is not there: the bytes are the arguments of each place, not the work.
+
 | Checked against main at `1c3323ea` on GitHub | Result |
 | --- | --- |
 | Heap calls and bytes of the 11 gated workloads, bytes of the built programs | Equal |
@@ -364,6 +385,7 @@ The review of this change found long lists in falling order that took much longe
 | --- | ---: | --- |
 | Packed relocations on glibc (`-z pack-relative-relocs`) | −121,734 | Only glibc 2.36 and later start such a program. The developer command starts on 2.34 today, so on Ubuntu 22.04 too. The [platform contract](compiler.md#platform-contract) would allow it |
 | Packed relocations on musl | about −115,000 | See above: the loader of musl 1.2.3 cannot read them |
+| Fields of a rule from `maps.rs` in the compiler | about −12,000 | Four branches change `refinement.rs`. Built programs keep the maps of the standard library, so each crate needs a name for its own |
 | A boxed error in the compiler (`Result<T, Value>`) | up to −80,000 | Changes most functions of the compiler |
 | One function that makes a `String` from a literal | about −40,000 | Changes about 1,150 places |
 | The same link settings on Linux ARM64 | not measured | `rustc` does not use its LLD there by default |
