@@ -619,20 +619,20 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         )
         .unwrap();
         for item in &rule.text {
-            write!(source, "name::Name({item:?}),").unwrap();
+            write!(source, "Name({item:?}),").unwrap();
         }
         source.push_str("],variants:vec![");
         for member in &rule.variants {
-            write!(source, "name::Name({member:?}),").unwrap();
+            write!(source, "Name({member:?}),").unwrap();
         }
         source.push_str("],fields:");
         // An empty one needs no code that fills a map.
         if rule.fields.is_empty() {
             source.push_str("Default::default()");
         } else {
-            source.push_str("pairs(&[");
+            source.push_str("Fields(&[");
             for (key, kind) in &rule.fields {
-                write!(source, "({key:?},{kind:?}),").unwrap();
+                write!(source, "(Name({key:?}),Name({kind:?})),").unwrap();
             }
             source.push_str("])");
         }
@@ -640,19 +640,19 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         if rule.optional.is_empty() {
             source.push_str("Default::default()");
         } else {
-            source.push_str("names(&[");
+            source.push_str("Names(&[");
             for key in &rule.optional {
-                write!(source, "{key:?},").unwrap();
+                write!(source, "Name({key:?}),").unwrap();
             }
             source.push_str("])");
         }
         source.push_str(",checks:vec![");
         for term in &rule.checks {
-            write!(source, "name::Name({term:?}),").unwrap();
+            write!(source, "Name({term:?}),").unwrap();
         }
         write!(
             source,
-            "],name:name::Name({:?}),hidden:{}}},",
+            "],name:Name({:?}),hidden:{}}},",
             rule.name, rule.hidden
         )
         .unwrap();

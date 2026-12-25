@@ -140,6 +140,8 @@ static HEAP: &stats_alloc::StatsAlloc<std::alloc::System> = &stats_alloc::INSTRU
 type Constant = std::rc::Rc<str>;
 /// A text of a rule.
 type Name = String;
+type Names = std::collections::BTreeSet<Name>;
+type Fields = std::collections::BTreeMap<Name, Name>;
 /// The locals that a call fills or a function value keeps, one list for each.
 type Layouts = Vec<Vec<usize>>;
 

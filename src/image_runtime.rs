@@ -65,6 +65,8 @@ use refinement::Rule;
 use vm::{Body, Op, Program};
 
 type Constant = Name;
+type Names = std::collections::BTreeSet<Name>;
+type Fields = std::collections::BTreeMap<Name, Name>;
 
 #[global_allocator]
 static HEAP: meter::Meter = meter::Meter;

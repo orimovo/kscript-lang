@@ -1,19 +1,10 @@
 use values::Val;
-use name::Name;
+use name::{Fields, Name, Names};
 use runtime::{LIMIT,boolean};
 
 // Data the program never changes, so requests, workers and helper threads read
 // one copy.
 static RULES: std::sync::OnceLock<Vec<refinement::Rule>> = std::sync::OnceLock::new();
-
-// Without the sort that `collect` brings, and one copy of the code.
-fn names(list: &'static [&str]) -> std::collections::BTreeSet<Name> {
-    values::distinct(list.iter().map(|text| Name(text)))
-}
-
-fn pairs(list: &'static [(&str, &str)]) -> std::collections::BTreeMap<Name, Name> {
-    values::ordered(list.iter().map(|(key, kind)| (Name(key), Name(kind))))
-}
 
 struct State {
     methods: runtime::MethodScope,
