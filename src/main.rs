@@ -1681,8 +1681,9 @@ fn while_developing(args: &[String], elsewhere: &str) -> Result<()> {
 #[cfg(all(feature = "host", feature = "ide"))]
 fn chosen(args: &mut Vec<String>, elsewhere: &str) -> Result<(Vec<String>, bool)> {
     let mut named = vec![];
-    // Wherever it stands among the rights.
-    if let Some(at) = args.iter().position(|arg| arg == "--env") {
+    // Wherever it stands among the rights. Behind `--` it is only a word.
+    let mut options = args.iter().take_while(|arg| *arg != "--");
+    if let Some(at) = options.position(|arg| arg == "--env") {
         if at + 1 == args.len() {
             return Err(usage());
         }
@@ -1694,8 +1695,6 @@ fn chosen(args: &mut Vec<String>, elsewhere: &str) -> Result<(Vec<String>, bool)
     let mut taken = false;
     modules::commands::launch(&mut run, &mut taken, &mut None)?;
     modules::environment::ask(&mut run, &mut taken)?;
-    // Only now is it known which launch setup takes everything from production.
-    while_developing(&named, elsewhere)?;
     let dev = !taken && environment(&mut run)? != "prod";
     Ok((named, dev))
 }

@@ -319,4 +319,24 @@ environment later(extends: live) { run(as: script) }"#,
     }
     place.put("app/.env", "KSCRIPT_ENV=here\n");
     place.ok();
+    fs::remove_file(place.at("app/.env")).unwrap();
+    fs::remove_dir_all(place.at("app/.kscript")).unwrap();
+    let all = [&["schedule"][..], &["shell"], &["worker"], &RUN];
+    // The shell of a production host cannot be talked into another one.
+    for words in all {
+        let output = Command::new(place.at("bin/kscript"))
+            .current_dir(place.at("app"))
+            .env("KSCRIPT_ENV", "live")
+            .args([words, &["--service", "local", "--env", "here"]].concat())
+            .output()
+            .unwrap();
+        let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(data["diagnostics"][0]["code"], "KS_LOCAL_SERVICE", "{data}");
+    }
+    // Its file is here, so it runs without being named.
+    place.put("app/.env.live", "");
+    for words in all {
+        place.refused(words);
+    }
+    assert!(!place.at("app/.kscript").exists());
 }

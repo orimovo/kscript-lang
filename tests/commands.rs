@@ -1195,6 +1195,47 @@ environment later(extends: live) { fn build(setup: Setup) => setup }"#;
             fs::remove_file(&env).unwrap();
         }
         assert_ne!(code(words, None).as_deref(), refused, "{words:?}");
+        // The shell of a production host cannot be talked into another one.
+        for name in ["production", "live"] {
+            let other = [words, &["--env", "local"]].concat();
+            let output = code(&other, Some(name));
+            assert_eq!(output.as_deref(), refused, "{other:?} {name}");
+        }
+        // Whoever writes it in capitals means production. A run says that no
+        // launch setup has that name.
+        if words[0] != "run" {
+            fs::write(&env, "KSCRIPT_ENV=Production\n").unwrap();
+            assert_eq!(code(words, None).as_deref(), refused, "{words:?}");
+            fs::remove_file(&env).unwrap();
+        }
+        // A word behind `--` chooses nothing.
+        let word = [words, &["--", "--env", "live"]].concat();
+        assert_ne!(code(&word, None).as_deref(), refused, "{word:?}");
+    }
+    // Nobody named one, and it is production all the same: its file is here,
+    // or it is the default.
+    fs::write(p.0.join(".env.live"), "").unwrap();
+    for (words, refused) in commands {
+        assert_eq!(code(words, None).as_deref(), Some(refused), "{words:?}");
+    }
+    fs::remove_file(p.0.join(".env.live")).unwrap();
+    let marked = source
+        .replace("local(default)", "local")
+        .replace("live(", "live(default, ");
+    fs::write(p.0.join("environments.kscript"), marked).unwrap();
+    p.invoke(&["deploy", "--lock"], true);
+    for (words, refused) in commands {
+        assert_eq!(code(words, None).as_deref(), Some(refused), "{words:?}");
+    }
+    // Only kscript.json says which is the default.
+    let p = Project::new("production-default");
+    let manifest = json!({"schemaVersion":1,"environments":{"live":{"default":true},"local":{}}});
+    fs::write(p.0.join("kscript.json"), manifest.to_string()).unwrap();
+    p.invoke(&["lib", "add", "kscript/run"], true);
+    let unmarked = source.replace("local(default)", "local");
+    fs::write(p.0.join("environments.kscript"), unmarked).unwrap();
+    for words in ["shell", "worker"] {
+        assert_eq!(p.invoke(&[words], false), "KS_TOOL_ENVIRONMENT", "{words}");
     }
 }
 

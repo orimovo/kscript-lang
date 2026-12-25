@@ -32,7 +32,7 @@ pub(crate) fn dispatch(command: &str, args: &[String]) -> Result<Option<Value>> 
     let Some(spec) = selected.values().next() else {
         return Ok(None);
     };
-    if environment::asks_production(&[]) {
+    if environment::asks_production() {
         return Err(error(
             "KS_TOOL_ENVIRONMENT",
             "Developer commands are disabled in production",
@@ -685,13 +685,20 @@ fn launches(root: PathBuf) -> Result<Option<(Rc<Package>, Labels, BTreeMap<Strin
 }
 
 /// The launch setups of a project as `kscript run --list` has them, for the
-/// commands that start nothing from them.
+/// commands that start nothing from them, and the one that runs without a name.
 #[cfg(all(feature = "host", feature = "ide"))]
-pub(crate) fn launch_setups(root: &Path) -> Result<Value> {
+pub(crate) fn launch_setups(root: &Path) -> Result<(Value, Option<String>)> {
     let Some((app, omit, specs)) = launches(root.to_owned())? else {
-        return Ok(Value::Null);
+        return Ok((Value::Null, None));
     };
-    Ok(registry::Registry::discover(&app, &omit, &specs)?.list("run"))
+    let registry = registry::Registry::discover(&app, &omit, &specs)?;
+    let first = match registry.dotenv_target() {
+        Ok(None) => registry.select(None, "--env").ok().map(|(n, _)| n.into()),
+        here => here.ok().flatten(),
+    };
+    // Nobody lands in production by leaving out a name.
+    let first = first.filter(|name: &String| !environment::guarded(name));
+    Ok((registry.list("run"), first))
 }
 
 #[cfg(feature = "host")]
