@@ -21,7 +21,7 @@ system=${SYSTEM:-debian:bookworm-slim}
 git -C "$repo" fetch -q origin
 commit=$(git -C "$repo" rev-parse --verify "${1:-origin/main}^{commit}")
 echo "COMMIT $commit"
-git -C "$repo" merge-base --is-ancestor "$commit" origin/main || { echo "Not a commit of main" >&2; exit 1; }
+git -C "$repo" merge-base --is-ancestor "$commit" origin/main || git -C "$repo" merge-base --is-ancestor "$commit" origin/feat/release-0.17.0 || { echo "Not a commit of main" >&2; exit 1; }
 
 work=${TRY_WORK:-$(mktemp -d /tmp/kscript-try.XXXXXX)}
 mkdir -p "$work"
