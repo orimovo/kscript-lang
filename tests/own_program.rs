@@ -139,16 +139,19 @@ impl Project {
     }
 
     fn start(&self, program: &str, args: &[&str]) -> Output {
-        Command::new(program)
+        self.command(program).args(args).output().unwrap()
+    }
+
+    fn command(&self, program: &str) -> Command {
+        let mut command = Command::new(program);
+        command
             .current_dir(&self.0)
             .env_remove("KSCRIPT_ENV")
             .env("KSCRIPT_HOME", self.0.join("home"))
             .env("DISPLAY", ":99")
             .env("KSCRIPT_CATALOG", self.0.join("kscript-libraries-v1.json"))
-            .env("APP_TOKEN", "not for a window")
-            .args(args)
-            .output()
-            .unwrap()
+            .env("APP_TOKEN", "not for a window");
+        command
     }
 
     fn cli(&self, args: &[&str]) -> Output {
@@ -781,11 +784,33 @@ fn a_command_finds_the_program_of_its_library_release() {
         _ => "linux-x64",
     };
     project.catalogue(json!({"desktop": {system: file}}));
-    // A production run gets nothing from the network.
+    // A production run gets nothing from the network, however it became one.
+    // What is fetched is told first, with the system it is for.
+    let refused = |output: Output| {
+        assert!(told(&output).contains("KS_WINDOW"), "{output:?}");
+        assert!(told(&output).contains("--service desktop="), "{output:?}");
+        let fetched = String::from_utf8_lossy(&output.stderr);
+        assert!(!fetched.contains(system), "{fetched}");
+    };
     let production = ["main.kscript", "--env", "prod"];
-    let output = project.cli(&production);
-    assert!(told(&output).contains("KS_WINDOW"), "{output:?}");
-    assert!(told(&output).contains("--service desktop="), "{output:?}");
+    refused(project.cli(&production));
+    let manifest = project.0.join("kscript.json");
+    let plain = fs::read_to_string(&manifest).unwrap();
+    let mut named: Value = serde_json::from_str(&plain).unwrap();
+    named["environments"] = json!({"production": {}});
+    fs::write(&manifest, named.to_string()).unwrap();
+    assert!(project.cli(&["lock", "main.kscript"]).status.success());
+    refused(project.cli(&["main.kscript", "--env", "production"]));
+    for name in ["prod", "production"] {
+        let mut shell = project.command(env!("CARGO_BIN_EXE_kscript"));
+        shell.env("KSCRIPT_ENV", name).arg("main.kscript");
+        refused(shell.output().unwrap());
+        project.put(".env", &format!("KSCRIPT_ENV={name}\n"));
+        refused(project.cli(&["main.kscript"]));
+        fs::remove_file(project.0.join(".env")).unwrap();
+    }
+    fs::write(&manifest, plain).unwrap();
+    assert!(project.cli(&["lock", "main.kscript"]).status.success());
     // It is there, so nothing else has to be typed.
     let place = format!("home/programs/{hash}/KScript");
     project.put(&place, PROGRAM);

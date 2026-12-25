@@ -929,7 +929,7 @@ A protocol failure or timeout discards the channel without replaying a request. 
 | Only `kscript/desktop` starts it, and only this program | The compiler has the list of packages and writes the program's name. `hostOwn` anywhere else is refused |
 | It starts without a flag | The person ran a script that opens a window. Opening one gives the script no right |
 | It is the program of the library release | The catalogue has its digest. The host checks the file at every start: `KS_CATALOG` |
-| Production never downloads it | With `KSCRIPT_ENV=prod` or `--env prod` a missing program is `KS_WINDOW` |
+| Production never downloads it | A missing program is `KS_WINDOW` when `--env`, `KSCRIPT_ENV` or the project's `.env` names `prod` or `production`. `--env` and `KSCRIPT_ENV` download it only with `dev`, `local` or `ci` |
 | It learns little about the person | No arguments. On Linux what finds the screen (`DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, `XDG_RUNTIME_DIR`, the session bus), `HOME` and the language. On Windows the folders of the system and of the user. On macOS nothing. An ordinary provider still gets none of these |
 | A web worker opens no window and guards no function | `KS_GRANT` for `hostOwn` and `hostGuard`, also in a built program with `--serve`. Each guard has its own steps, so a service could otherwise work without an end |
 

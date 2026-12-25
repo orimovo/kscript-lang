@@ -119,6 +119,12 @@ The other computer needs no KScript. The window program and the script are insid
 
 ⚠️ `"edit": "home"` lets the script change everything of the person. The app does not start from inside the folder it may edit or write, because it could then give itself more rights.
 
+| [Settings](settings.md) of the script | In the app |
+| --- | --- |
+| `settings` in `kscript.json` | Packed into it |
+| `environments` | The one of `kscript build --app --env NAME`. Without `--env` none, whatever this computer has |
+| `.env` and `.env.NAME` | Never read, neither at the build nor where the app starts. Name a variable under `rights.env` instead |
+
 ⚠️ A person can read what is in the app: the settings of the service, with a password in them, are a file inside.
 
 ### The first opening on another computer
@@ -173,7 +179,9 @@ jobs:
 | One click, one tick, one drawing | 50,000,000 steps |
 | The whole run | None, unless you give `--deadline SECONDS` |
 
-A handler that fails, or takes too many steps, shows a message in the window. The window stays open with the state it had.
+A handler that fails, or takes too many steps, shows a message in the window. The window stays open with the state it had. The terminal also lists each field that was refused, and never a value.
+
+A [command of a library](packages.md#a-command-that-works-in-the-project) and a web worker cannot open a window: `KS_GRANT`.
 
 ## Who may do what
 

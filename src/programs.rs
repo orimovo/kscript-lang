@@ -27,16 +27,19 @@ const FILE: &str = if cfg!(windows) {
     "KScript"
 };
 
-/// Set by an explicit production environment, which never downloads.
+/// Set by `--env` or the shell when they name a production environment, which
+/// never downloads.
 static OFFLINE: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn offline() {
     OFFLINE.store(true, Relaxed);
 }
 
-#[cfg(feature = "fast-build")]
+/// The project's `.env` file can name one too, and is read later.
 pub(crate) fn is_offline() -> bool {
+    let named = crate::modules::environment::chosen();
     OFFLINE.load(Relaxed)
+        || named.is_some_and(|(name, _)| crate::modules::environment::guarded(&name))
 }
 
 /// The name of this system in the catalogue and in `--target`.
@@ -127,7 +130,7 @@ pub(crate) fn found(
         let _ = fs::remove_file(&path);
         return Err(altered(called));
     }
-    if OFFLINE.load(Relaxed) {
+    if is_offline() {
         return Err(refused(
             "KS_WINDOW",
             &format!("A production run downloads no {called}"),
