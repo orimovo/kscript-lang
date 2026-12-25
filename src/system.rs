@@ -275,7 +275,9 @@ fn failed(stream: &TcpStream, short: bool) {
         b"HTTP/1.1 500 Internal Server Error\r\n\
             Content-Length: 0\r\nConnection: close\r\n\r\n"
     };
-    if send(TimedSocket(stream, until), reply, until).is_ok() {
+    if stream.set_nonblocking(false).is_ok()
+        && send(TimedSocket(stream, until), reply, until).is_ok()
+    {
         let _ = end(stream);
     }
 }
@@ -1625,7 +1627,7 @@ impl Host {
         }
         let sockets = self.sockets.clone();
         let done = |stream: TcpStream| {
-            end(&stream)?;
+            hang_up(&stream)?;
             // This place among the replies is free while the rest goes by.
             if unread {
                 sockets.linger(stream);
@@ -1876,7 +1878,6 @@ impl Host {
             body,
             ..
         } = ready;
-        stream.set_nonblocking(false).map_err(|_| "KS_IO")?;
         self.begin();
         BODY.set(body.map(Into::into));
         let again = next.then(|| head.clone());
@@ -1977,6 +1978,9 @@ impl Host {
         let bytes = if pending.len() == size {
             pending
         } else {
+            let socket = &stream.socket;
+            // One that the host accepted never waits by itself.
+            socket.set_nonblocking(false).map_err(|_| "KS_IO")?;
             let input = pending
                 .as_slice()
                 .chain(TimedSocket(&stream.socket, deadline));
@@ -2179,11 +2183,16 @@ pub(crate) fn find(bytes: &[u8], delimiter: &[u8]) -> Option<usize> {
 // A close with unread input can reset the connection on macOS and discard
 // a queued reply. Half-close first, then discard only bytes already available.
 // Never wait for a peer to close or let a sender occupy a worker indefinitely.
-pub(crate) fn end(mut stream: &TcpStream) -> Checked<()> {
+pub(crate) fn end(stream: &TcpStream) -> Checked<()> {
+    stream.set_nonblocking(true).map_err(|_| "KS_IO")?;
+    hang_up(stream)
+}
+
+/// The same for one that never waits.
+fn hang_up(mut stream: &TcpStream) -> Checked<()> {
     stream
         .shutdown(std::net::Shutdown::Write)
         .map_err(|_| "KS_IO")?;
-    stream.set_nonblocking(true).map_err(|_| "KS_IO")?;
     // Hardly any client has sent more, so only those who did cost a large buffer.
     if !matches!(stream.read(&mut [0; 64]), Ok(1..)) {
         return Ok(());
