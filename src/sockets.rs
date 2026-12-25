@@ -241,6 +241,16 @@ struct Inner {
     wake: Condvar,
 }
 
+impl Inner {
+    /// One copy of the code, as many threads begin with it.
+    #[inline(never)]
+    fn lock(&self) -> MutexGuard<'_, Table> {
+        let mut table = self.table.lock().unwrap_or_else(|e| e.into_inner());
+        table.refresh();
+        table
+    }
+}
+
 /// Limits for the whole host.
 struct Limits {
     idle: Duration,
@@ -317,7 +327,7 @@ pub struct Claim {
 
 impl Drop for Claim {
     fn drop(&mut self) {
-        let mut table = self.inner.table.lock().unwrap_or_else(|e| e.into_inner());
+        let mut table = self.inner.lock();
         table.release_ip(self.ip);
         // Only a connection that waits for its address gains by this.
         let parked = !table.parked.is_empty();
@@ -489,8 +499,7 @@ impl Running {
 impl Drop for Running {
     fn drop(&mut self) {
         if let Some(inner) = self.inner.upgrade() {
-            let mut table = inner.table.lock().unwrap_or_else(|e| e.into_inner());
-            table.refresh();
+            let mut table = inner.lock();
             table.idle(self.since);
         }
     }
@@ -1288,29 +1297,23 @@ impl Table {
     }
 
     /// Reads requests a little at a time. One that is too slow, too big, not
-    /// text or cut off is dropped, and no worker ever waits for one.
-    fn read_heads(&mut self) -> bool {
+    /// text or cut off is dropped, and no worker ever waits for one. A worker
+    /// that is done with a request looks only at the last few that began just
+    /// now, and so finds the next ones without the reactor.
+    fn read_heads(&mut self, worker: bool) -> bool {
         let mut active = false;
-        for head in std::mem::take(&mut self.heads) {
-            let (read, rest) = self.read_head(head);
+        let from = self.heads.len().saturating_sub(FRESH);
+        for head in self.heads.split_off(if worker { from } else { 0 }) {
+            let old = self.now.saturating_sub(head.since) >= POLL_FRESH_FOR;
+            let (read, rest) = if worker && old {
+                (false, Some(head))
+            } else {
+                self.read_head(head)
+            };
             active |= read;
             self.heads.extend(rest);
         }
         active
-    }
-
-    /// The same for the latest few that began just now. A worker that is done
-    /// with a request finds the next ones this way, without the reactor.
-    fn read_fresh(&mut self) {
-        let from = self.heads.len().saturating_sub(FRESH);
-        for head in self.heads.split_off(from) {
-            let rest = if self.now.saturating_sub(head.since) < POLL_FRESH_FOR {
-                self.read_head(head).1
-            } else {
-                Some(head)
-            };
-            self.heads.extend(rest);
-        }
     }
 
     /// Whether anything came, and the request if it is not all here yet.
@@ -1564,7 +1567,7 @@ impl Table {
         self.shed();
         self.shed_message();
         self.pick();
-        let mut active = self.read_heads();
+        let mut active = self.read_heads(false);
         active |= self.write_replies();
         self.drain_refused();
         if !scan {
@@ -2236,9 +2239,7 @@ fn strings(options: &BTreeMap<String, Val>, name: &str, limit: usize) -> Checked
 
 impl Sockets {
     fn lock(&self) -> MutexGuard<'_, Table> {
-        let mut table = self.0.table.lock().unwrap_or_else(|e| e.into_inner());
-        table.refresh();
-        table
+        self.0.lock()
     }
 
     /// The next event for a socket with no event running. Marks the socket
@@ -2276,7 +2277,7 @@ impl Sockets {
             table.turn = !table.turn;
             if table.ready.is_empty() && !table.heads.is_empty() {
                 table.refresh();
-                table.read_fresh();
+                table.read_heads(true);
             }
             // Short of memory it waits for others to end, but not longer than
             // `time`: sockets free memory only when somebody takes their
@@ -2948,7 +2949,7 @@ fn read_files(due: &Receiver<()>, inner: &std::sync::Weak<Inner>) {
         // It can have ended while it waited.
         let next = || {
             let inner = inner.upgrade()?;
-            let mut table = inner.table.lock().unwrap_or_else(|e| e.into_inner());
+            let mut table = inner.lock();
             let reply = table.due.pop_front()?;
             table.reading = Some(reply.kept());
             Some(reply)
@@ -2960,8 +2961,7 @@ fn read_files(due: &Receiver<()>, inner: &std::sync::Weak<Inner>) {
         let Some(inner) = inner.upgrade() else {
             return;
         };
-        let mut table = inner.table.lock().unwrap_or_else(|e| e.into_inner());
-        table.refresh();
+        let mut table = inner.lock();
         table.reading = None;
         if goes_on {
             // Its client did not wait for nothing.
@@ -2997,14 +2997,12 @@ fn accept(listener: TcpListener, inner: std::sync::Weak<Inner>) {
         };
         match accepted {
             Ok((stream, peer)) => {
-                let lock = || inner.table.lock().unwrap_or_else(|e| e.into_inner());
-                let mut table = lock();
+                let mut table = inner.lock();
                 if table.resting > 0 {
                     drop(table);
                     follows(&stream);
-                    table = lock();
+                    table = inner.lock();
                 }
-                table.refresh();
                 let ready = table.ready.len();
                 table.admit(stream, peer.ip());
                 let done = table.ready.len() > ready;
@@ -3021,11 +3019,7 @@ fn accept(listener: TcpListener, inner: std::sync::Weak<Inner>) {
                 // The next one stays in the system's queue.
                 while full {
                     thread::sleep(POLL_MAX);
-                    full = inner
-                        .table
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .closed();
+                    full = inner.lock().closed();
                 }
             }
             // Out of descriptors, for example. Others may end meanwhile.
@@ -3048,7 +3042,7 @@ fn reactor(inner: Arc<Inner>) {
     let mut pause = POLL_MIN;
     let mut looked = Instant::now();
     let mut buffered = 0;
-    let mut table = inner.table.lock().unwrap_or_else(|e| e.into_inner());
+    let mut table = inner.lock();
     table.refresh();
     let mut last_scan = table.now;
     let mut last_active = table.now;
@@ -3098,7 +3092,7 @@ fn reactor(inner: Arc<Inner>) {
             drop(table);
             buffered = crate::memory::outside();
             looked = Instant::now();
-            table = inner.table.lock().unwrap_or_else(|e| e.into_inner());
+            table = inner.lock();
         }
         table.dozes = pause == POLL_EMPTY;
         let (guard, result) = inner

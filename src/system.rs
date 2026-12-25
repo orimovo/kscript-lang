@@ -1562,10 +1562,10 @@ pub(crate) fn plain(part: &str) -> bool {
 
 /// Sends what the client takes right now.
 pub(crate) fn push(mut stream: &TcpStream, bytes: &[u8]) -> Checked<usize> {
-    push_with(bytes, |part| stream.write(part))
+    push_with(bytes, &mut |part| stream.write(part))
 }
 
-fn push_with(bytes: &[u8], mut write: impl FnMut(&[u8]) -> io::Result<usize>) -> Checked<usize> {
+fn push_with(bytes: &[u8], write: &mut dyn FnMut(&[u8]) -> io::Result<usize>) -> Checked<usize> {
     let mut sent = 0;
     while sent < bytes.len() {
         match write(&bytes[sent..bytes.len().min(sent + FRAME)]) {
@@ -1586,7 +1586,7 @@ fn push_part(stream: &TcpStream, bytes: &[u8]) -> Checked<usize> {
     // No signal when the client has gone, and more to come.
     const FLAGS: i32 = 0x4000 | 0x8000;
     let socket = socket2::SockRef::from(stream);
-    push_with(bytes, |part| socket.send_with_flags(part, FLAGS))
+    push_with(bytes, &mut |part| socket.send_with_flags(part, FLAGS))
 }
 
 #[cfg(not(all(target_os = "linux", feature = "host")))]
