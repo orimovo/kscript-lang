@@ -314,8 +314,12 @@ impl Drop for Claim {
     fn drop(&mut self) {
         let mut table = self.inner.table.lock().unwrap_or_else(|e| e.into_inner());
         table.release_ip(self.ip);
+        // Only a connection that waits for its address gains by this.
+        let parked = !table.parked.is_empty();
         drop(table);
-        self.inner.wake.notify_all();
+        if parked {
+            self.inner.wake.notify_all();
+        }
     }
 }
 
