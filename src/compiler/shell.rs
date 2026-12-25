@@ -299,7 +299,11 @@ fn marked(value: &Val, marks: &BTreeMap<u32, u32>) -> Option<Val> {
         Val::Map(items) => {
             let new: Vec<_> = items.values().map(|item| marked(item, marks)).collect();
             let old = items.mark();
-            let mark = marks.get(&old).copied().unwrap_or(old);
+            // The number of a type that has no name would now be another type.
+            let mark = marks.get(&old).copied().unwrap_or(match old & !FLAGS {
+                0 | gc::TAGGED => old,
+                _ => 0,
+            });
             (mark != old || new.iter().any(Option::is_some)).then(|| {
                 let written = items.written().cloned();
                 let mut items = items.clone();
@@ -453,9 +457,11 @@ impl Compiler<'_, '_> {
 
     /// Every type a value may be marked as.
     fn marks(&self) -> BTreeMap<u32, Kind> {
-        let named = self.cx.type_ids.iter().flat_map(|ids| ids.values());
-        let ids = named.chain(self.cx.instance_of.keys());
-        ids.map(|&id| (id as u32 + 2, self.cx.kept_kind(&format!("#{id}"))))
+        let ids = 0..self.cx.program.rules.len();
+        let kinds = ids.map(|id| (id as u32 + 2, self.cx.kept_type(id)));
+        kinds
+            .filter(|(_, part)| !matches!(part, Part::Text(_) | Part::List(_)))
+            .map(|(mark, part)| (mark, Kind(vec![part])))
             .collect()
     }
 }

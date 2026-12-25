@@ -652,7 +652,8 @@ fn announce(line: std::fmt::Arguments) {
     if crate::runtime::told("console", &format!("{line}\n")) {
         return;
     }
-    let _ = writeln!(io::stderr(), "{line}");
+    // Every worker waits while this is said, and nobody may read it.
+    crate::runtime::report(line);
 }
 
 /// Runs a program for each connection that `next` hands over, as `run` does

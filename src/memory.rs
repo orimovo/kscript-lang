@@ -701,7 +701,8 @@ pub fn arguments(options: &[String]) -> Result<(), &'static str> {
 }
 
 /// How many of `wanted` workers the budget has room for, each with a program
-/// of its own the size of this thread's.
+/// of its own the size of this thread's. A built program is there only once, so
+/// for its workers this keeps more free than they need.
 #[allow(dead_code)]
 pub fn workers(wanted: usize) -> usize {
     let mut pool = pool();

@@ -395,7 +395,8 @@ pub(crate) fn run(args: &[String], human: bool) -> Result<ExitCode> {
         error["help"] = "Start the shell on your own machine.".into();
         return Err(error);
     }
-    let (mut options, given) = words::split(args.to_vec()).map_err(misfit)?;
+    let given: Vec<String> = args.to_vec();
+    let (mut options, given) = words::split(given).map_err(misfit)?;
     options.retain(|flag| flag != "--json");
     let ours = |flag: &String| !flag.starts_with("--") || OPTIONS.contains(&flag.as_str());
     if !given.is_empty() || !options.iter().all(ours) {

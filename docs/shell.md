@@ -34,7 +34,7 @@ An error also shows the place and a fix, as `kscript run` does. The example shor
 | `list->push(4)` for a `var` | Changes the variable, as in a file |
 | An open bracket, comment or text block, or an operator at the end | `...` asks for the rest. Two empty lines give up |
 | `} else {` | Keep it on one line. After a `}` alone the block is complete |
-| `exit` or Ctrl-D | Ends the shell |
+| `exit` or Ctrl-D | Ends the shell. Ctrl-C does too, also in the middle of a line that runs |
 
 ## Give it rights
 
