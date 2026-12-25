@@ -653,3 +653,41 @@ fn the_example_of_the_chapter_is_true() {
     assert!(shown.len() > 4 && !codes.is_empty());
     assert_eq!((run.codes(), &run.lines[..]), (codes, &shown[..]));
 }
+
+/// A pipe may never end its line, and what it sends is not kept without end.
+#[test]
+fn a_line_that_never_ends_ends_the_shell() {
+    let project = Project::new("shell-endless");
+    for piece in ["a", "\u{20ac}", "[\n"] {
+        let mut child = shell(&project, &[]).spawn().unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let chunk = piece.repeat(1 << 16);
+        let mut sent = 0;
+        // Far more than any file may have, unless the shell stops reading.
+        while sent < 64 << 20 && input.write_all(chunk.as_bytes()).is_ok() {
+            sent += chunk.len();
+        }
+        assert!(sent < 64 << 20, "{piece:?}");
+        drop(input);
+        let done = child.wait_with_output().unwrap();
+        assert!(!done.status.success());
+        // As the last word of any command.
+        let error: Value = serde_json::from_slice(&done.stdout).unwrap();
+        assert_eq!(error["diagnostics"][0]["code"], "KS_MODULE_LIMIT");
+    }
+}
+
+/// Each token of a block is read once, however many lines it has.
+#[test]
+fn a_long_block_is_read_in_one_go() {
+    let project = Project::new("shell-block");
+    let block = |lines: usize| format!("let xs = [\n{}1]\nxs->last()\n", "1,\n".repeat(lines));
+    let time = |lines: usize| {
+        let from = std::time::Instant::now();
+        assert_eq!(give(shell(&project, &[]), &block(lines)).ok().len(), 1);
+        from.elapsed()
+    };
+    let (short, long) = (time(500), time(8_000));
+    // Read again for each line it would take 256 times as long.
+    assert!(long < short * 100, "{short:?} {long:?}");
+}

@@ -325,6 +325,29 @@ fn an_update_needs_a_project_and_a_development_command() {
     assert_eq!(reply["diagnostics"][0]["code"], "KS_TOOL_ENVIRONMENT");
 }
 
+/// One name moves alone, and what it needs then does not come along silently.
+#[test]
+fn an_update_of_one_library_that_needs_a_newer_other_says_so() {
+    let page = library(PAGE, "0.9.0", OLD, &[WIRE]);
+    let mut app = App::new(before().add(page));
+    app.ok(&["lib", "add", PAGE]);
+    app.catalogue = after().build();
+    let state = app.state();
+    // There is no main program that could show it.
+    let error = app.fails(&["lib", "update", PAGE], "KS_PACKAGE_CONFLICT");
+    assert_eq!(error[0]["package"], WIRE);
+    assert_eq!(error[0]["outdated"], json!([WIRE]));
+    assert_eq!(app.state(), state);
+    let reply = app.ok(&["lib", "update", PAGE, "--anyway"]);
+    assert_eq!(reply["compiles"], false);
+    app.ok(&["lib", "update", WIRE]);
+    app.put(
+        "main.kscript",
+        "import \"kscript/page\" as page\necho page.send()",
+    );
+    app.prints("2");
+}
+
 /// A second command waits for nobody, and a change that was cut short is
 /// repaired by the next one.
 #[test]

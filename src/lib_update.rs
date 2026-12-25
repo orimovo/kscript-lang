@@ -43,6 +43,19 @@ fn refused(id: &str, reason: &str) -> Value {
     e
 }
 
+/// Why a library cannot move without another that the project keeps.
+fn alone(id: &str, kept: &[String], cause: Value) -> Value {
+    let message = "The new version does not work with the version of this library in the project";
+    let mut e = conflict(&kept[0], message);
+    let more = kept.join(" ");
+    e["help"] = json!(format!(
+        "Nothing was changed. Move them together: kscript lib update {id} {more}"
+    ));
+    e["outdated"] = json!(kept);
+    e["also"] = json!([cause]);
+    e
+}
+
 pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value> {
     let root = Path::new(".");
     let libraries = Catalogue::load()?;
@@ -147,8 +160,11 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
         }
     }
     let mut ids: Vec<String> = vec![];
+    // What each of them needs of the packages that the project has.
+    let mut beside: Vec<(String, String)> = vec![];
     while let Some(release) = queue.pop_front() {
         for id in shares(&release.info) {
+            beside.push((release.id.clone(), id.clone()));
             if data["dependencies"].get(id).is_some()
                 || app.dependencies.contains_key(id)
                 || !id.starts_with("kscript/")
@@ -173,14 +189,30 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
     if !ids.is_empty() {
         let mut check = Check::new(root, &data, &change, &omit)?;
         for id in &ids {
-            // A library that only compiles inside a program is no problem.
-            check.refusal(Some(format!("import {} as it\n", json!(id))))?;
+            let source = format!("import {} as it\n", json!(id));
+            let Some(e) = check.refusal(Some(source))? else {
+                continue;
+            };
+            // It may only compile inside a program, unless an older copy that
+            // stays is in the way.
+            let behind = |other: &String| {
+                let dep = app.dependencies.get(other);
+                let had = dep.and_then(|dep| dep.pin.as_ref()?["version"].as_str());
+                let release = Release::read(&libraries, other);
+                !ids.contains(other) && release.is_ok_and(|r| newer(r.version(), had))
+            };
+            let needed = beside.iter().filter(|(user, _)| user == id);
+            let needed = needed.map(|(_, other)| other).filter(|other| behind(other));
+            let kept: Vec<String> = needed.cloned().collect();
+            if !kept.is_empty() && problems.is_null() {
+                problems = alone(id, &kept, change.named(e));
+            }
         }
         let main = match app.entry.as_os_str().is_empty() {
             true => root.join("main.kscript"),
             false => app.entry.clone(),
         };
-        if main.is_file() {
+        if problems.is_null() && main.is_file() {
             let real = main.canonicalize().map_err(|_| denied())?;
             check.enter(real)?;
             if let Some(e) = check.refusal(None)? {
@@ -188,6 +220,9 @@ pub(crate) fn update(names: &[String], dry: bool, anyway: bool) -> Result<Value>
             }
         }
         needs = check.needs;
+    }
+    if problems["outdated"].is_array() && !anyway {
+        return Err(problems);
     }
     if !problems.is_null() && !anyway {
         let mut e = error(

@@ -769,7 +769,7 @@ pub(crate) mod commands;
 const SELECTION: &str = "kscript.libs.lock";
 const DEV_LABELS: [&str; 2] = ["dev", "local"];
 const FMT_LABELS: [&str; 2] = ["dev", "ci"];
-const MAX_BYTES: u64 = 4 * 1024 * 1024;
+pub(crate) const MAX_BYTES: u64 = 4 * 1024 * 1024;
 
 /// No path resolution, file reads, implicit imports or ambient project.
 #[cfg(any(feature = "mcp", feature = "lsp"))]

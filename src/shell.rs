@@ -16,7 +16,7 @@ use serde_json::Value;
 use std::{
     collections::{BTreeSet, HashSet},
     env,
-    io::{BufRead, ErrorKind, IsTerminal, Write},
+    io::{BufRead, ErrorKind, IsTerminal, Read, Write},
     path::Path,
     process::ExitCode,
 };
@@ -362,15 +362,25 @@ fn say(mut error: Value, entry: &Path, human: bool) {
 }
 
 /// Reads what belongs together: a line, or a block up to its closing bracket.
+/// More than `modules::MAX_BYTES` is one that never ends, and is not kept.
 fn read(asks: bool) -> std::io::Result<Option<String>> {
     let mut text = String::new();
+    let mut typing = syntax::Typing::default();
     loop {
         if asks {
             print!("{}", if text.is_empty() { "ks> " } else { "... " });
             let _ = std::io::stdout().flush();
         }
         let start = text.len();
-        if std::io::stdin().lock().read_line(&mut text)? == 0 {
+        let room = (modules::MAX_BYTES + 1).saturating_sub(start as u64);
+        let mut line = vec![];
+        let mut input = std::io::stdin().lock().take(room);
+        input.read_until(b'\n', &mut line)?;
+        if (start + line.len()) as u64 > modules::MAX_BYTES {
+            return Err(ErrorKind::FileTooLarge.into());
+        }
+        text.push_str(std::str::from_utf8(&line).map_err(|_| ErrorKind::InvalidData)?);
+        if line.is_empty() {
             if asks {
                 println!();
             }
@@ -378,7 +388,7 @@ fn read(asks: bool) -> std::io::Result<Option<String>> {
         }
         // Two empty lines leave a block that was opened by mistake.
         let gave_up = asks && text[..start].ends_with("\n\n") && text[start..].trim().is_empty();
-        if gave_up || !syntax::goes_on(&text) {
+        if gave_up || !typing.goes_on(&text) {
             text.truncate(text.trim_end_matches(['\r', '\n']).len());
             return Ok(Some(text));
         }
@@ -421,6 +431,12 @@ pub(crate) fn run(args: &[String], human: bool) -> Result<ExitCode> {
             Ok(Some(text)) => session.line(&text),
             Err(e) if e.kind() == ErrorKind::InvalidData => {
                 Err(diagnostic("KS_INPUT", "The line is not UTF-8 text"))
+            }
+            Err(e) if e.kind() == ErrorKind::FileTooLarge => {
+                let message = "A line or block is larger than a file may be";
+                let mut error = diagnostic("KS_MODULE_LIMIT", message);
+                error["help"] = "Put a long program into a file and use kscript run.".into();
+                return Err(error);
             }
             Err(_) => return Err(diagnostic("KS_IO", "Cannot read the next line")),
         };
