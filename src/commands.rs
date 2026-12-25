@@ -26,6 +26,10 @@ pub(crate) use tools_registry::{available, discovery, registrations};
 mod install;
 pub(crate) use install::{remove, why};
 
+#[cfg(feature = "host")]
+#[path = "auth_starter.rs"]
+pub(crate) mod auth;
+
 const IDE: &str = "kscript/ide";
 use crate::catalogue::Catalogue;
 

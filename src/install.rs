@@ -51,7 +51,7 @@ impl Release {
     }
 
     /// The paths and texts of the package's files.
-    fn files(&self) -> Result<Vec<(&str, &str)>> {
+    pub(super) fn files(&self) -> Result<Vec<(&str, &str)>> {
         let names = part_names(&self.info)?;
         if names.len() != self.parts.len() {
             return Err(manifest_error());
@@ -89,7 +89,7 @@ impl Release {
         commands.is_some_and(|all| all.values().any(|spec| !spec["program"].is_string()))
     }
 
-    fn declaration(&self) -> Value {
+    pub(super) fn declaration(&self) -> Value {
         let mut dep = json!({
             "path": folder(&self.id),
             "pin": {
@@ -170,7 +170,7 @@ impl Drop for Made {
     }
 }
 
-fn missing(path: &Path) -> bool {
+pub(super) fn missing(path: &Path) -> bool {
     matches!(path.symlink_metadata(), Err(e) if e.kind() == ErrorKind::NotFound)
 }
 
@@ -228,7 +228,7 @@ fn of(id: &str, mut e: Value) -> Value {
 }
 
 /// The packages a manifest lets the application choose.
-fn shares(info: &Value) -> impl Iterator<Item = &String> {
+pub(super) fn shares(info: &Value) -> impl Iterator<Item = &String> {
     let dependencies = info["dependencies"].as_object().into_iter().flatten();
     dependencies
         .filter(|(_, dep)| dep["shared"] == true)

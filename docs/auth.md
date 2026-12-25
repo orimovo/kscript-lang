@@ -2,6 +2,24 @@
 
 KScript signs people in with its own accounts ([kscript/auth](https://kscript.orimovo.co.uk/docs/lib/auth/)) or with an OpenID Connect provider ([kscript/oidc](https://kscript.orimovo.co.uk/docs/lib/oidc/)). A separate service program keeps passwords, sessions and secrets away from your code.
 
+## Start with one command
+
+```sh
+kscript make app shop
+cd shop
+kscript make auth
+```
+
+It writes the pages to sign up, sign in, ask for a new password, confirm an address and look after an account. Do the three things that it shows: add its line to `main.kscript`, lock, and serve.
+
+```sh
+echo 'bootstrap { routes("auth.kscript") }' >> main.kscript
+kscript lock main.kscript
+kscript serve main.kscript --service local
+```
+
+Open the address that is shown, with `/sign-up` behind it. [What the command makes](#the-pages-of-kscript-make-auth).
+
 ## Choose a way
 
 | You want | Use |
@@ -137,7 +155,43 @@ MAIL  ada@example.com  Sign in to localhost
 
 Without an address and without localhost, `kscript serve` says at the start that sign-in needs one, and every sign-in page fails.
 
-### The pages
+### The pages of kscript make auth
+
+Unreleased: this part needs `kscript/auth` 0.1.0-rc.17.
+
+| Command | Makes |
+| --- | --- |
+| `kscript make auth` | Accounts with an address and a password |
+| `kscript make auth --passkeys` | Accounts with only a [passkey](#passkeys), a page for a lost one, and `public/passkey.js`. Serve with `--public public` |
+| `kscript make auth --api` | Also a page with the tokens of the account, `GET /api/me`, and `POST /api/tokens` for `{"address", "password", "name"}`. With `--passkeys` a person makes the token on the page |
+| Any of them with `--dry-run` | Nothing. It shows what it would do |
+
+| File | Holds |
+| --- | --- |
+| `auth.kscript` | The routes and what they do. The sign-in time is at the top |
+| `auth-views.kscript` | The pages. Put the head and the look of your site in `Site` |
+| `auth.test.kscript` | A test of the pages, for `kscript test` |
+| `main.kscript` | Only when the project has no program yet |
+
+They are your files from then on. Rename a page in both of the first two files, except the ones that [mailed links open](#sign-in-on-your-own-computer).
+
+| In `kscript.json` | Why |
+| --- | --- |
+| The packages that the files import | As `kscript lib add` does. A package that you have stays as it is |
+| `"service": true` on `kscript/auth`, `"listen": true` on `kscript/routes` | To ask the program that keeps the accounts, and to serve |
+| `http.referrerPolicy`, and with `--passkeys` `http.contentSecurityPolicy` | A browser hides where a form comes from without the first. The second lets one script of your site run |
+| `environments.local` | Sign-in at `http://localhost`. It becomes the default when no other environment is |
+
+- The command changes all of it or nothing. It stops at a file with one of these names, and at a link in place of a file or a folder. There is no `--force`: move your file first.
+- A value of yours that says something else stays. The command shows the line to change.
+- It gives no right to a run. You still type `--service` and `--public`, and review the lock.
+- Set `http.origin` before the first build, then run `kscript lib get` and `kscript lock main.kscript`. A built program without it signs nobody in.
+
+⚠️ An account with only a passkey needs a confirmed address before a mailed link can help its owner. The account page asks for it.
+
+Left out: a page to change the address, sign-in with a mailed link, names in place of addresses, and backup codes. The [account example](https://github.com/orimovo/kscript-libraries/tree/main/examples/accounts) has the first two.
+
+### Write the pages yourself
 
 On `GET`, call `auth.browser(request)`. It gives the identity, the token and any cookie to send. On `POST`, the `auth.browser...` helpers check the site, cookie and token.
 

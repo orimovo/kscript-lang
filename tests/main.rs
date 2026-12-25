@@ -85,6 +85,7 @@ mod literal_defaults;
 mod local_service;
 mod lsp;
 mod make;
+mod make_auth;
 mod managed_run;
 mod match_coverage;
 mod mathlib;

@@ -1147,6 +1147,17 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         if name == "agents" {
             return agents::run(rest, environment != "prod", json_mode, human);
         }
+        #[cfg(feature = "ide")]
+        if let [kind, flags @ ..] = rest
+            && kind == "auth"
+        {
+            let made = modules::commands::auth::make(flags)?;
+            match human {
+                true => modules::commands::auth::display(&made),
+                false => terminal::result(&args, &made, human),
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
         terminal::result(&args, &make::run(rest)?, human);
         return Ok(ExitCode::SUCCESS);
     }
