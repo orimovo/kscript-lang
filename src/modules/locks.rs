@@ -470,6 +470,7 @@ fn rights(files: &Files) -> Value {
             ("listenDelegated", "listen"),
             ("writeDelegated", "write"),
             ("editDelegated", "edit"),
+            ("handlersDelegated", "handlers"),
         ] {
             if m[key] == true {
                 held[label] = json!(true);
@@ -534,9 +535,9 @@ pub(crate) fn verify(modules: &[Module], test: bool, mode: Mode, demand: Demand)
     };
     if !lock_exists(&path)? {
         #[cfg(feature = "host")]
-        let rights = modules
-            .iter()
-            .any(|m| m.grants.any() || m.listen_access || m.write_access || m.edit_access);
+        let rights = modules.iter().any(|m| {
+            m.grants.any() || m.listen_access || m.may_write() || m.may_edit() || m.handlers
+        });
         #[cfg(not(feature = "host"))]
         let rights = false;
         if demand == Demand::Always || demand == Demand::Rights && rights {
@@ -1069,6 +1070,7 @@ pub fn why(modules: &[Module], package: &str) -> Result<Value> {
         "listenDelegated",
         "writeDelegated",
         "editDelegated",
+        "handlersDelegated",
     ] {
         if manifest[key] == true {
             detail[key] = json!(true);

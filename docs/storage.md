@@ -38,6 +38,7 @@ The file holds `Copied tea`.
 | `--read DIR` | Reading files, listing folders and asking what is there |
 | `--write DIR` | Creating files and folders. Nothing that is there changes |
 | `--edit DIR` | Creating, replacing, extending, moving and deleting |
+| `--app-data` | All of that, in the [folders of your own program](#folders-of-your-own-program) only |
 
 Paths in your code are relative to these folders. A built program takes the same flags.
 
@@ -46,7 +47,7 @@ Paths in your code are relative to these folders. A built program takes the same
 | `KS_GRANT` | No flag for this, a name outside the folder, or a link |
 | `KS_EXISTS` | `writeText` never writes over a file |
 | `KS_EDIT` | The call changes something and there is only `--write` |
-| `KS_FILE_MISSING` | Nothing has the name. Use `readTextOrNull` or `exists` first |
+| `KS_FILE_MISSING` | Nothing has the name. Use `readTextOrNull` when that can happen |
 
 ## Change files
 
@@ -78,6 +79,46 @@ kscript tidy.kscript --read data --edit data
 | `delete(name, all)` | A folder with something in it needs `all` |
 
 All calls are in the [reference](https://kscript.orimovo.co.uk/docs/lib/io/).
+
+### Several programs, one file
+
+| At the same time | What you can rely on |
+| --- | --- |
+| One replaces, others read | Each reads all of the old text or all of the new |
+| Several append | Every text is kept, in one piece. Which comes first is open. A reader can see the start of a long one |
+| Several create, copy or move a file to one name | One gets the name, the others `KS_EXISTS` |
+| Two read a number, add one and replace it | ⚠️ One of the two is lost: these are two steps. Append a line for each, or use a [database](database.md) |
+
+This holds on Linux and macOS, on a disk of the computer itself. On Windows it holds between KScript programs. ⚠️ Another program there, such as an editor, can hold a file so that nobody replaces, moves or deletes it: the call tries for a second and then stops with `KS_IO`.
+
+## Folders of your own program
+
+⚠️ Needs a KScript newer than 0.16.0.
+
+`io.app` gives the folder that the system keeps for your program: `config`, `data`, `cache`, `state` or `logs`.
+
+```sh
+kscript notes.kscript --app-data
+```
+
+| In the script | What it does |
+| --- | --- |
+| `let settings = io.app("config")` | The folder. The first call makes it |
+| `settings->readOrNull("theme.txt")` | The text of a file, or null at the first start |
+| `settings->replace("theme.txt", "dark")` | Replaces the file in one step, or creates it |
+| `io.app("logs")->append("notes.log", line)` | Adds to a log |
+
+| Question | Answer |
+| --- | --- |
+| Where is it? | `~/.config/acme/notes` on Linux, `~/Library/Application Support/acme/notes` on macOS, `%APPDATA%\acme\notes` on Windows. `.path` has it |
+| Which name? | `name` in `kscript.json`. Without one there it is `kscript/` and the file name of the script |
+| Another kind, such as `io.app("temp")`? | An error when you build |
+| What does the flag allow? | These five folders and [nothing else](security.md#folders-of-an-application) |
+| In a test? | `kscript test --app-data` gives each test file empty ones |
+
+⚠️ On macOS `config`, `data` and `state` are one folder. Use other file names in each.
+
+A whole script and all calls: [kscript/io](https://github.com/orimovo/kscript-libraries/blob/main/libraries/kscript-io/README.md#folders-of-your-program).
 
 ## Pictures and other bytes
 
@@ -140,7 +181,7 @@ To choose who may have a file, answer from a handler with [`routes.file`](http.m
 - With `--edit` a script can change any file in the folder. Do not allow the folder that your scripts are in.
 - There is no cloud bucket support. [`client.download`](http.md#files-of-other-servers) fetches a file into the `--write` folder.
 - Links are refused.
-- Use folders that only your program and its operator can change. The checks [cannot stop](security.md#changing-files) another process swapping a folder during a call.
+- Use folders that only your program and its operator can change. The checks [cannot stop](security.md#changing-files) everything that another process can do during a call.
 
 For records you need to change or query, use a [database](database.md).
 

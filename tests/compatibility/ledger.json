@@ -165,8 +165,8 @@
     "migration": "Verify transactions, rollback, binding and cancellation in a separate provider."
   },
   "Desktop application": {
-    "status": "deferred",
+    "status": "changed",
     "fixture": "samples/scripts/counter.kscript",
-    "migration": "The counter requires a UI package, event callbacks and a supported window host."
+    "migration": "Write the window as a function from its state to ui.column and other elements of kscript/desktop, and open it with ui.window. The counter, Life Lab and the recipe card are in examples/desktop of kscript-libraries."
   }
 }

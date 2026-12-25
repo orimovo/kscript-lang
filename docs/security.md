@@ -151,29 +151,35 @@ Decided 24 December (user): `--write` never touches a file that is there, and `-
 
 | Flag | Permits below the folder | Host operations |
 | --- | --- | --- |
-| `--read DIR` | Text files up to 1 MiB, the [lines of a longer one](#lines-of-a-file), other files in parts of up to 1 MiB, and whether something is there, its size and time, and what a folder holds. A file of any size [as an answer](#files-from-outside) | `hostRead`, `hostReadBytes`, `hostReadLines`, `hostStat`, `hostList`, `hostSendRange` |
+| `--read DIR` | Text files up to 1 MiB, the [lines of a longer one](#lines-of-a-file), other files in parts of up to 1 MiB, and whether something is there, its size and time, and what a folder holds. A file of any size [as an answer](#files-from-outside) | `hostRead`, `hostReadBytes`, `hostReadOrNull`, `hostReadLines`, `hostStat`, `hostList`, `hostSendRange` |
 | `--write DIR` | New files and folders. With `--read`, copies of files up to 64 MiB. What a visitor or another server sent, [as a new file](#files-from-outside) | `hostWrite`, `hostCreateFolder`, `hostCopy`, `hostBodyAccept`, `hostBodySave`, `hostServiceSave` |
 | `--edit DIR` | The same as `--write`, and replacing, extending, moving and deleting | `hostReplace`, `hostAppend`, `hostMove`, `hostDelete`, `hostServiceReplace` |
 
 | Rule | Detail |
 | --- | --- |
-| Names | One relative grammar for every operation and for both ends of a move or copy. No `..`, absolute path, drive, stream, device name or trailing dot, and no name of the host's own unfinished files (`.kscript-*.tmp`), which a listing leaves out too. The whole name is checked before the disk, so a name outside the folder gives `KS_GRANT` whether or not something is there |
-| Links | Symbolic links, junctions, special files and, on Unix, files with a second name are never read, followed, changed, moved or deleted: `KS_GRANT`. A listing leaves them out and counts them |
+| Names | One relative grammar for every operation and for both ends of a move or copy. No `..`, absolute path, drive, stream, device name or trailing dot, and no name of the host's own files (`.kscript-*.tmp` for an unfinished one, `.kscript-app`), in no spelling that a disk of Linux or macOS takes for one of them. A listing leaves them out too. The whole name is checked before the disk, so a name outside the folder gives `KS_GRANT` whether or not something is there |
+| Links | Symbolic links, junctions, special files and, on Unix, files with a second name are never read, followed, changed, moved or deleted: `KS_GRANT`. A listing leaves them out and counts them. Only a second name of the host itself in the same folder is no reason to refuse: a new file has it for a moment, and it says which file it belongs to. It counts when neither name has changed for 50 ms, so nobody can pass off another one as it. An open file is used only when it still has the name of the call, so a second name that goes at that moment does not hide a file from outside |
+| Swapped at that moment | On Linux and macOS a file is opened without following a link and without waiting for a pipe. A folder below the granted one is opened too, and what follows starts from the opened folder: a link that takes its place later leads nowhere |
 | Nothing there | `KS_FILE_MISSING`, only for a name inside a granted folder |
 | Granted folders | Neither they nor a folder that holds one can be moved or deleted |
 | One folder | `--write` beside `--edit` must name the same folder. The program of `--exec` or `--service` may not be inside it, because replacing that program would grant any other. `--public` may not overlap it |
 | Replacing | The text goes to a new file beside the old one, to the disk, and then takes the name in one step. A crash can leave a `.kscript-*.tmp` file behind, never half a file. The new file keeps the permissions, not the owner or extended attributes. A file you may not write is refused |
-| Creating | Also in one step: the name appears when all of the file is there, and never takes the place of another. Reading a name while it is written gives `KS_FILE_MISSING`, not half a file. ⚠️ A disk that gives a file one name only, such as exFAT, shows it empty for a moment |
-| Appending | Not one step: a full disk can keep the first part |
-| Moving | Never over something that is there |
+| Creating and copying | Also in one step: the name appears when all of the file is there, and never takes the place of another. Reading a name while it is written gives `KS_FILE_MISSING`, not half a file. ⚠️ A disk that gives a file one name only, such as exFAT, shows it empty for a moment |
+| Appending | One write at the end of the file, wherever that is by then, so two texts never mix. Not one step: a full disk can keep the first part, and a reader can see it |
+| Two programs at once | A call that meets a name which another one changes at that moment looks again, for a second at most. Then it is `KS_FILE_CHANGED`, or `KS_IO` for a file that a program on Windows holds. Size, age and rights are those of the file that was opened, never of the look before it. [What a script can rely on](storage.md#several-programs-one-file) |
+| Moving and deleting | One program did it, also when several try at once. On Windows they take turns with a hidden name in the folder, so a program there must be allowed to create a file in it. Never over something that is there, also when it comes at the same moment. For that a file first takes its new name with a link to a name of the host, on Windows with an empty hidden file, which every call waits for |
 | Deleting | A folder that holds something needs `all`, else `KS_NOT_EMPTY`. All of it is looked at first (at most 100,000 names, 64 folders deep), so a link inside refuses the call before anything is gone |
 | Listing | In byte order of the names, up to 768 KiB and 64 folders deep. Each item counts as its name and 96 bytes, so about 6,000 items fit. `more` is true when it ends early. A folder with more than 100,000 names is `KS_VALUE_LIMIT`. A name can hold control characters. Print one that somebody else chose with `terminal.text` |
 
 ⚠️ What these checks cannot prevent:
 
-- Another program that swaps a folder on the path between the check and the call. A file that is opened is compared with the one that was checked, on Unix. A folder on the way to it is not. Grant folders that only you can change. This is unsuitable for hostile directory trees.
-- Something that takes the free name of a move at that same moment. It is then replaced.
+- Another program that swaps a folder on the path between the check and the call, on Windows, on Linux without `/proc`, and on macOS disks that open nothing by its number, such as exFAT and FAT. Everywhere: one that swaps the granted folder itself or a folder above it. Grant folders that only you can change.
+- A folder that somebody moves out of the granted one during a call. The call still ends in it.
+- A file that somebody moves in, and does not only link, for a moment. While it is there it is a file of the folder.
+- A folder that is moved can take the place of an empty one that another program makes at that same moment.
+- A program that is killed in the middle of a move can leave the link that held the new name. Every call then gives `KS_FILE_CHANGED` for that name. Nothing is lost: delete the link by hand.
 - Hard links on Windows.
+- Windows: a short name such as `KSCRIP~1.TMP`, where the disk makes them, can reach a file of the host in the folder. Never one outside it.
 - A script that changes what decides over it. Grant a folder that holds data, not one with your scripts, `kscript.json`, `kscript.lock` or programs that you start later.
 - The five seconds of a host call end between calls to the system, not inside one. A deletion that has started runs to its end, and one that fails can leave a part.
 
@@ -193,6 +199,28 @@ Tests: [files](../tests/edit_files.rs), [host rules](../src/disk/tests.rs).
 ⚠️ A change of the same file in its middle, more than 64 bytes before or anywhere behind the next line, is not noticed when the file is not shorter. The loop then reads what is there now.
 
 Tests: [host rules](../src/lines/tests.rs).
+
+#### Folders of an application
+
+`--app-data` permits the five folders that the system keeps for one application, to read and to change. `io.app` of `kscript/io` is the only way to them, through `hostApp(kind, operation, operands)`.
+
+| Rule | Detail |
+| --- | --- |
+| Name | `name` of the root project, else `kscript/` and the file name of the script. The compiler writes it into the program, so no code gives another one and a renamed executable keeps it. Letters, digits, `-`, `_`, `.` and spaces, and no device name of Windows: `KS_APP_NAME` |
+| Who | Files of the application. A package gets `KS_GRANT` when it is locked, also for a folder that it was given, and no manifest can allow it. Only the reviewed library may write the host call |
+| New folder | Mode 0700 on Unix, with an empty file `.kscript-app`. No program can see, change or create that file |
+| A folder that is there | Used with that file in it, or when it is empty. Anything else is `KS_APP_FOLDER`, and stays as it is. So is a folder whose marker got lost: only a person can put it back. It keeps the rights and the owner that it has |
+| Links | Followed up to the folder of the system, such as `~/.config` on another disk. From the first part of the name on a link is `KS_APP_FOLDER` |
+| Names of files | As [above](#changing-files). The folders of `--read`, `--write` and `--edit` take no part in the call |
+| `--public`, `--exec`, `--service` | A public folder that overlaps, or a program inside, is `KS_GRANT` at the call |
+| Another place | `KSCRIPT_APP_DATA`, an absolute folder. Set by who starts the program, never by a script. Choose one that nobody else can write to: in `/tmp` another user can make the folder first |
+| No home folder | `KS_APP_FOLDER` |
+
+⚠️ The name is not proof of who wrote the program. A project of somebody else that calls itself `acme/notes`, started with `--app-data`, gets the folders of your `acme/notes`. The same holds for two scripts with one file name.
+
+A folder that somebody deletes while the program runs is made again, empty, at the next call.
+
+Tests: [host rules](../src/app_folders/tests.rs), and `tests/app_folders.py` in kscript-libraries.
 
 #### Files from outside
 
@@ -237,11 +265,12 @@ Tests: [bodies](../src/bodies.rs), [host rules](../src/system/tests.rs), [provid
 
 | Rule | Detail |
 | --- | --- |
-| Source | Only the command line of `kscript test`: `--read`, `--write`, `--edit`, `--read-env` and `--service`, with the checks of `kscript run`. No file of a project or package gives one |
+| Source | Only the command line of `kscript test`: `--read`, `--write`, `--edit`, `--read-env`, `--app-data` and `--service`, with the checks of `kscript run`. No file of a project or package gives one |
 | Reach | Every test file and case of that run, and the [app they ask](#asking-the-app-of-a-test). An `@example` gets none |
 | Refused | A listener, `--connect`, `--exec`, `--public` and budgets are `KS_USAGE`. Production stays `KS_TEST_ENVIRONMENT` |
 | Report | `grants` in JSON names the rights. The value of a variable never appears |
 | `--temp-data` | The service program runs from a [private copy](testing.md#a-database-for-each-test-file) with a configuration that the host writes. The one beside your program is not read |
+| `--app-data` | Never the folders of the person. A private one in the temporary folder of the system takes their place, new for each test file |
 
 Tests: [test_grants.rs](../tests/test_grants.rs).
 
@@ -332,7 +361,7 @@ For a new non-`kscript/` package, the application can [delegate specific operati
 
 | Application delegation | Operations available to that package entry | Additional runtime limit |
 | --- | --- | --- |
-| `read` | `hostRead`, `hostReadBytes`, `hostReadLines`, `hostStat`, `hostList` | `--read DIR` |
+| `read` | `hostRead`, `hostReadBytes`, `hostReadOrNull`, `hostReadLines`, `hostStat`, `hostList` | `--read DIR` |
 | `write` | `hostWrite`, `hostCreateFolder`, and `hostCopy` together with `read` | `--write DIR` or `--edit DIR` |
 | `edit` | `hostReplace`, `hostAppend`, `hostMove`, `hostDelete` | `--edit DIR` |
 | `ask` | `hostAsk`, `hostAskHidden`, and the questions of `kscript/terminal` | [Who may ask](#asking-a-person) |
@@ -491,6 +520,31 @@ The provider uses [rustls server certificate verification](https://docs.rs/rustl
 ### What would count as more secure?
 
 Compare the same operations with the same initial privileges. For example, try an unreviewed dependency edit with the lock unchanged, observe whether an import can have side effects, and test access to an ungranted resource. Record the exact compiler, flags, failure stage and observed side effects. A passing KScript test demonstrates that particular property only. Comparative results need equivalent tests on the other platforms.
+
+## Files inside a built program
+
+`build.files` in the `kscript.json` of an application puts files of the project into what `kscript build` makes. The build prints each one.
+
+```json
+{"schemaVersion": 1, "build": {"files": ["pages", "pictures/logo.png", "data/rates.csv"]}}
+```
+
+⚠️ The program cannot read them yet: that is the second step. It reads nothing without a flag that it did not read without one before.
+
+| Question | Answer |
+| --- | --- |
+| What goes in | Each listed file, and the files of a listed folder. Nothing else. The list has the form of [`app.files`](desktop.md#make-an-app-to-open-with-a-double-click) |
+| Settings files | `.env`, `.env.NAME`, `NAME.env`, `.envrc` and their copies, in any case, stop the build, listed or inside a folder. `.env.example` stays out |
+| Hidden names | Listed, they stop the build. Inside a listed folder they stay out, and the build names them (not `.DS_Store`) |
+| Links | A symbolic link or junction, on the way or inside, stops the build. So does a file with a second name, which Windows cannot show, and a folder that becomes a link while the build reads it |
+| Names | With `/`, inside the project and spelt as on disk: no `..`, `\`, `:`, absolute path, or dot or space at the end |
+| Limits | 256 names, 4,096 files and folders, 32 deep. 16 MB with the program, and 1 MB for a program with a window |
+| Which builds | The usual one, `--session` and `--app`. `--native` refuses, as does a command built without `fast-build`. A command without host calls, such as the production one, refuses a `kscript.json` with `build`, as with `settings` |
+| Who decides | The owner of the project. A library cannot have `build` |
+
+⚠️ Whoever has the program can read every file in it. A secret under another name, such as `keys.json`, goes in when it is listed. The project must not change while it is built.
+
+Checks: [the build tests](../tests/built_files.rs).
 
 ## Tagged enums: unmarked data is rejected
 
@@ -939,7 +993,7 @@ On the first run of a newly built program, Windows can take longer than usual to
 
 ## Optional service processes
 
-The host feature adds `--service ABSOLUTE_FILE` for a trusted, separately installed provider. Ordinary KScript packages cannot invoke the primitive. The compiler checks the reviewed `kscript/service` adapter. In the root application manifest, mark each trusted wrapper and each intermediate library that needs to call it with `"service": true` on its dependency record. Check the full graph and lock it before running. The application's own files are trusted. Neither installation nor a manifest alone starts a process.
+The host feature adds `--service ABSOLUTE_FILE` for a trusted, separately installed provider. Ordinary KScript packages cannot invoke the primitive. The compiler checks the reviewed `kscript/service` adapter. In the root application manifest, mark each trusted wrapper and each intermediate library that needs to call it with `"service": true` on its dependency record. Check the full graph and lock it before running. The application's own files are trusted. Neither installation nor a manifest alone starts a process, with one exception: the [window program](#a-librarys-own-program) of `kscript/desktop`.
 
 ```mermaid
 flowchart LR
@@ -958,6 +1012,72 @@ A service grant covers **every enabled operation** in the provider. Enable only 
 A protocol failure or timeout discards the channel without replaying a request. A write may already have committed. Check its outcome before retrying. Use a supervisor or container to bound OS resources and to clean up descendants. Service permissions are independent of file, network and process grants. The provider has its own policy for external resources.
 
 **Shared state.** A connection has a fresh VM, so a cache, a lock or a rate limit needs state outside it. The `kscript/shared` package in kscript-libraries keeps it in the provider's `shared` store, under the same `--service` and `"service": true` grants. It adds no runtime primitive. The provider owns the clock. Lock leases expire, because a fatal limit skips `finally`, and a write fenced by a lease is refused once another holder could have it. Waits and database timeouts stay inside the request deadline. Full lock and limit tables refuse new keys. Keys and lease tokens are stored as digests, values as plain text. Every service-enabled library shares the key space. The [provider documentation](https://github.com/orimovo/kscript-libraries/blob/main/services/README.md) owns the limits.
+
+### A library's own program
+
+`kscript/desktop` shows its windows with a program of its own. It runs beside `--service`, so a window and a database work in one application.
+
+| Rule | How it is kept |
+| --- | --- |
+| Only `kscript/desktop` starts it, and only this program | The compiler has the list of packages and writes the program's name. `hostOwn` anywhere else is refused |
+| It has to be the package that the application names | A copy that a library brings is a package like any other: no window, and no function of the application with its rights |
+| It starts without a flag | The person ran a script that opens a window. Opening one gives the script no right |
+| It is the program of the library release | The catalogue has its digest. The host checks the file at every start: `KS_CATALOG` |
+| Production never downloads it | A missing program is `KS_WINDOW` when `--env`, `KSCRIPT_ENV` or the project's `.env` names `prod` or `production`. `--env` and `KSCRIPT_ENV` download it only with `dev`, `local` or `ci` |
+| It learns little about the person | No arguments. On Linux what finds the screen (`DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, `XDG_RUNTIME_DIR`, the session bus), `HOME` and the language. On Windows the folders of the system and of the user. On macOS nothing. An ordinary provider still gets none of these |
+| A web worker opens no window and guards no function | `KS_GRANT` for `hostOwn` and `hostGuard`, also in a built program with `--serve`. Each guard has its own steps, so a service could otherwise work without an end |
+
+| Where the program comes from | Checked against |
+| --- | --- |
+| `--service desktop=/absolute/path` | Nothing: the person named it, as with any `--service` |
+| `~/.kscript/programs/SHA256/` | The digest in the catalogue, at every start |
+| The library release | The same, before it is kept |
+
+⚠️ Not covered: somebody who can write to your home folder can change the file between the check and the start. They could change `kscript` itself as well.
+
+⚠️ A project can point `kscript/desktop` at its own copy of the package. That copy gets a window and the functions the application gave it, and no other right.
+
+**Handlers.** A button calls a function of the application, from inside the package. Such a function keeps the rights of the application.
+
+| Function that `kscript/desktop` calls | Rights |
+| --- | --- |
+| Written in the application's own files | Those of the application: the flags of the run and the services it was given |
+| Written in another package, without a host call | Needs none |
+| Written in another package, with a host call | `KS_GRANT` until `kscript/desktop` has the same right in `kscript.json` |
+
+A library of yours can get the same with `"handlers": true` in the application's manifest. The lock records it and `kscript lib why` shows it. Without it the [older rule](language.md#function-values-and-callbacks) holds: a library that calls functions needs every right that any function value of the application uses.
+
+**A packaged app.** `kscript build --app` puts the script's program and the window program together. The person opens the window program, and that starts the script. Nobody types a flag, so the rights come from the app.
+
+| Question | Answer |
+| --- | --- |
+| Who grants | The maker, under `app.rights` in `kscript.json`. The person accepts it by opening the app |
+| Where it is seen | The build prints each right. The app shows them under About, and with `--about` in a terminal |
+| Does `app.rights` count for `kscript FILE`, `serve` or a plain build | Never. The host reads the key only as an object of at most the size of a manifest, and only in an application |
+| What is granted without a word there | A window, and nothing else |
+| What a file right can name | One folder: the app's own, or one of five of the person. Never a path. On Linux a named folder that is the home folder itself, as a disabled one is, counts as missing |
+| Can words after the app's name add a right | No. They come after `--` and reach the script as words |
+| What is checked at each opening | The SHA-256 of the script's program, of kscript-services and of its settings. Another one never starts |
+| Can the script change its own rights | Not through `edit` or `write`: the app refuses to open from inside that folder. An app that may edit the whole home folder may start no program and no service |
+| Where kscript-services stands | In the cache folder of the person, outside of `data`, with settings only they can read |
+| `--service desktop=-` | The program that started this one is the window program. Only the runtime of a packaged app knows it, and only when its input carries frames. It gives no right |
+| The parts for another system | The window program and the services by the signed catalogue. The runtime by the checksums of the KScript release with the version of the command, over HTTPS |
+
+⚠️ The digests find a broken or half-changed app. They do not stop somebody who can write to the app: they can change `app.json` as well. Only a signature of the maker would, and there is none. On macOS the ad-hoc signature shows a change to `codesign`, and says nothing about who made the app.
+
+⚠️ About and `--about` show what the app says of itself. An app is a program of its maker, so a dishonest maker can make it say less. `app.rights` limits the script, not the maker.
+
+⚠️ The settings of a service are a file in the app. The build warns when they hold a password or the address of a database.
+
+⚠️ The runtime of another system is not covered by a signature yet, as the [installers](install.md) are not either. Files from `--parts DIR` are not checked: the person who builds named them.
+
+Checks: `an_app_speaks_to_the_program_that_opened_it` in the same tests, and `tests/app_program.py` in kscript-libraries, which builds an app, looks into it with the tools of the system, opens it and breaks it.
+
+**Time.** A wait for a person has no limit, and each one gives the 50,000,000 steps of the run back. `--deadline` still ends the run. After each wait, every call first makes sure that the program still runs, else `KS_SERVICE`, so a script whose window is gone does not go on working. This holds in a packaged app too, where the window program is the parent. A script that calls nothing is stopped by the window program when the person closes the window.
+
+**Failures.** `hostGuard` gives the package the failure of a handler instead of ending the run. A step limit is such a failure. These still end the run: no memory left, `KS_TIMEOUT` and the loss of the window program.
+
+Checks: `cargo test --locked --features host,fast-build --test it -- own_program`, for the command and both kinds of built program. An independent review was done on 25 December. The [scratch pad](../SCRATCHPAD.md) has what is left.
 
 ### A transaction that stays open
 

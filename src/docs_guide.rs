@@ -208,6 +208,10 @@ pub(crate) const CHAPTERS: &[Chapter] = &[
 /// Environment variables the CLI reads, each with the build or run context.
 pub(crate) const ENVIRONMENT: &[(&str, &str)] = &[
     (
+        "KSCRIPT_APP_DATA",
+        "An absolute folder that takes the place of the system's for `--app-data`.",
+    ),
+    (
         "KSCRIPT_CATALOG",
         "Path to a catalogue index that replaces the bundled one in a development CLI.",
     ),
@@ -315,6 +319,14 @@ pub(crate) const SETTINGS: &[(&str, &str)] = &[
         "Commands the package provides to `kscript run`.",
     ),
     ("kscript", "The compiler range the package needs."),
+    (
+        "app",
+        "The name, version, id, icon, files and rights of a packaged desktop app.",
+    ),
+    (
+        "build",
+        "The files that a built program carries, as build.files.",
+    ),
 ];
 
 fn commands() -> Vec<Value> {

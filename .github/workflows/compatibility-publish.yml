@@ -14,7 +14,9 @@ permissions:
 
 jobs:
   newest:
-    if: github.event.workflow_run.event != 'push'
+    # Only runs of this repository's own code are acted on. The other jobs need
+    # this one, so they are skipped with it.
+    if: github.event.workflow_run.event != 'push' && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     outputs:

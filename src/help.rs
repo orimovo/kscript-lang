@@ -74,6 +74,7 @@ Permissions for host programs
   --read DIR           Allow reads below a directory
   --write DIR          Allow new files below a directory
   --edit DIR           Also allow replacing, moving and deleting there
+  --app-data           The program's own folders for settings, data and logs
   --exec [NAME=]ABSOLUTE_FILE
                        Allow one program (up to 8 times)
   --read-env NAME      Allow reading one environment variable (repeatable)
@@ -143,6 +144,8 @@ Examples
         "build" if cfg!(feature = "fast-build") => {
             r#"kscript build FILE (--out PATH | --session) [--fast | --native [--release]]
               [--target x86_64-unknown-linux-musl] [--locked]
+  kscript build [FILE] --app [--out DIR] [--target NAME,...] [--service PATH]
+              [--parts DIR] [--locked]
 
   --out PATH   Write a new executable without replacing an existing file
   --session    Read one JSON request per line, e.g. {"out":"demo"}
@@ -151,8 +154,19 @@ Examples
   --release    With --out and --native: a smaller executable, slower to build
   --locked     Verify the dependency lock before each build
 
-Example
-  kscript build main.kscript --out demo"#
+Desktop apps, for a script with windows
+  --app        Make something a person opens with a double click, with the name,
+               the icon and the rights under app in kscript.json
+  --out DIR    Where it goes (default dist, beside kscript.json)
+  --target     macos-arm64, macos-x64, windows-x64, windows-arm64, linux-x64
+               or linux-arm64. The default is this system
+  --service    kscript-services, for an app with that right
+  --parts DIR  A folder with the programs of a release, instead of the network
+
+Examples
+  kscript build main.kscript --out demo
+  kscript build --app
+  kscript build --app --target macos-arm64,windows-x64"#
         }
         "build" => {
             "kscript build FILE (--out PATH [--native --release] | --session) [--locked]\n\nThis minimal CLI uses rustc. Install the developer CLI for bundled builds."
@@ -272,7 +286,8 @@ Example
             r#"kscript make [--list]
   kscript make TYPE NAME[,NAME...] [--dry-run]
   kscript make templates [TYPE...] [--dry-run]
-  kscript make app DIR [--web|--api|--fullstack]
+  kscript make component NAME --for window [--dry-run]
+  kscript make app DIR [--web|--api|--fullstack|--desktop]
   kscript make app DIR --issues [--dry-run]
   kscript make lib NAME DIR
 
@@ -310,6 +325,7 @@ Rights, for every test of this run
   --service FILE    Use the service program FILE, or 'local' for a fresh queue
   --jobs now        Run each job where it is dispatched, without a service
   --temp-data       With fresh data for each test file, deleted afterwards
+  --app-data        The program's own folders, fresh for each test file
 
 Nothing in a project gives a test a right. Examples in the code get none.
 --locked stops when the lock of the tests is missing or old. Write it with
@@ -376,6 +392,7 @@ Without a file, serve the debug adapter protocol for an editor. A launch
 request cannot give a right. Name each one here, as for kscript run:
 
 --read, --write, --edit DIR    Files below DIR
+--app-data                     The program's own folders
 --read-env NAME                An environment variable
 --connect HOST:PORT            One address
 --service, --exec PROGRAM      One program, by its absolute path

@@ -770,32 +770,36 @@ fn a_new_file_has_its_name_only_when_it_is_whole() {
         names
     };
     let made = |name: &str, contents: &'static [u8]| {
-        whole(&root, name, until, |file| {
+        whole(&root, name, until, false, |file| {
             assert!(!dir.0.join("new").exists());
             send(file, contents, until)
         })
     };
     assert_eq!(made("new", b"\0one"), Ok(()));
     assert_eq!(fs::read(dir.0.join("new")).unwrap(), b"\0one");
-    assert!(regular(&metadata(&dir.0.join("new")).unwrap()));
+    assert!(metadata(&dir.0.join("new")).unwrap().regular());
     // Another file keeps its name, whenever it came.
-    let taken = whole(&root, "new", until, |_| Ok(()));
+    let taken = whole(&root, "new", until, false, |_| Ok(()));
     assert_eq!(taken, Err("KS_EXISTS"));
-    let raced = whole(&root, "late", until, |file| {
+    let raced = whole(&root, "late", until, false, |file| {
         fs::write(dir.0.join("late"), b"theirs").unwrap();
         send(file, b"ours", until)
     });
     assert_eq!(raced, Err("KS_EXISTS"));
     assert_eq!(fs::read(dir.0.join("late")).unwrap(), b"theirs");
-    let failed = whole(&root, "half", until, |file| {
+    let failed = whole(&root, "half", until, false, |file| {
         send(file, b"some", until)?;
         Err::<(), _>("KS_STREAM")
     });
     assert_eq!(failed, Err("KS_STREAM"));
     for name in ["../out", "/out", "a/../b", ".kscript-1.tmp", "CON"] {
-        assert_eq!(whole(&root, name, until, |_| Ok(())), Err(DENIED), "{name}");
+        assert_eq!(
+            whole(&root, name, until, false, |_| Ok(())),
+            Err(DENIED),
+            "{name}"
+        );
     }
-    assert_eq!(whole(&None, "new", until, |_| Ok(())), Err(DENIED));
+    assert_eq!(whole(&None, "new", until, false, |_| Ok(())), Err(DENIED));
     assert_eq!(names(), ["late", "new", "sub"]);
 }
 
@@ -816,13 +820,13 @@ fn a_file_that_gets_its_name_is_not_refused() {
                     if file == FILES {
                         break;
                     }
-                    let found = existing(&root, &file.to_string(), until).map(drop);
+                    let found = opened(&root, &file.to_string(), until).map(drop);
                     assert!(matches!(found, Ok(()) | Err(MISSING)), "{found:?}");
                 }
             });
         }
         for file in 0..FILES {
-            whole(&root, &file.to_string(), until, |_| Ok(())).unwrap();
+            whole(&root, &file.to_string(), until, false, |_| Ok(())).unwrap();
             now.store(file + 1, std::sync::atomic::Ordering::Relaxed);
         }
     });
@@ -830,7 +834,7 @@ fn a_file_that_gets_its_name_is_not_refused() {
     #[cfg(unix)]
     {
         fs::hard_link(dir.0.join("0"), dir.0.join("other")).unwrap();
-        assert_eq!(existing(&root, "0", until).map(drop), Err(DENIED));
+        assert_eq!(opened(&root, "0", until).map(drop), Err(DENIED));
     }
 }
 

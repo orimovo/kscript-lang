@@ -159,6 +159,8 @@ impl Graph<'_> {
             listen_access: false,
             write_access: false,
             edit_access: false,
+            handlers: false,
+            chosen: false,
             grants: Grants::default(),
         };
         self.modules.push(work);

@@ -5,6 +5,8 @@
 #[cfg(feature = "host")]
 mod ahead;
 #[cfg(feature = "host")]
+mod app_folders;
+#[cfg(feature = "host")]
 mod asking;
 mod assign;
 #[cfg(feature = "host")]
@@ -33,6 +35,11 @@ mod lines;
 mod mapped;
 mod memory;
 mod name;
+#[cfg(feature = "own")]
+mod own;
+#[cfg(all(feature = "host", not(feature = "own")))]
+#[path = "own/none.rs"]
+mod own;
 #[cfg(feature = "host")]
 mod packed;
 mod problems;

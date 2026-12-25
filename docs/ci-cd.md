@@ -61,10 +61,12 @@ A change to the language can break every library while all tests here pass. The 
 | Question | Answer |
 | --- | --- |
 | Which tests | [test_packages.sh](https://github.com/orimovo/kscript-libraries/blob/main/tools/test_packages.sh) and [test_services.sh](https://github.com/orimovo/kscript-libraries/blob/main/tools/test_services.sh) on kscript-libraries main, so a test they gain runs here too. [ecosystem.py](../tools/ecosystem.py) goes on after a failure and names each broken package |
+| In which jobs | Three, side by side: `deaths` has the test that kills workers, `queues` the other long tests of the queue, and `rest` everything else, so a new test is never left out. The lists are in [ecosystem.py](../tools/ecosystem.py) |
+| What a job says | Each test as it starts, and again with its time as it ends. A job that stops at its limit has the name of the test that ran |
 | A test that fails now and then | It runs once more. If it passes then, the run shows a warning and passes. After three failures nothing is repeated |
 | For which changes | Any that can reach a library: `src/`, the build files and `examples/`. Not documents, tests, tools or the site. The list is in [ci_platforms.py](../tools/ci_platforms.py), and a path it does not know runs them |
 | What it builds | Nothing of the compiler: it takes the CLI of the `package` job. The native service comes from a cache that only main fills, and is built when the libraries have changed it |
-| What it costs | 2.3 runner minutes and no longer wait: it starts beside the other package checks and ends before the slowest test job. When it builds the service, 3.4 to 4.8 runner minutes and up to a minute longer |
+| What it costs | The `deaths` job takes about 12 minutes and the two others about 7 (estimated 25 December, not yet measured). Each may take 25 |
 | A branch without a PR | `gh workflow run branch.yml -R orimovo/kscript-libraries -f compiler=BRANCH` |
 | A change that the libraries must follow | Change the libraries first, so that they work with both compilers, then merge here |
 | When the libraries are broken on their own main | The job fails for every language change until they are repaired. The push run of [compatibility.yml](../.github/workflows/compatibility.yml) shows whether main fails too |
@@ -139,7 +141,7 @@ The `deploy` job sends the built site to [its environments](../site/README.md#pa
 2. Leave **dry-run** checked first. Review the commit, proposed version and five-file diff in the run summary. This read-only job checks both Cargo manifests, both lock entries, the two installer pins and tag availability. It skips packaging and publication.
 3. To publish, run again from the same `main` with the explicit reviewed version and clear **dry-run**. The workflow stages a temporary branch, runs the full compiler CI suite on that commit and builds both profiles on Linux, macOS and Windows for x64 and ARM64. All six runners must pass installation checks.
 
-The [publisher](../tools/publish_release.sh) reconstructs the version change from the original commit, checks the candidate tree, reserves a fresh tag and checks 25 asset digests (24 programs and the editor extension) plus `SHA256SUMS` before opening the GitHub prerelease. All releases remain previews, including versions without a suffix. After downloading and checking every file, it opens a pull request into `main` from the tested commit's `release/kscript-*` branch. It never writes to `main`, which takes changes only through a pull request.
+The [publisher](../tools/publish_release.sh) reconstructs the version change from the original commit, checks the candidate tree, reserves a fresh tag and checks 31 asset digests (24 programs, the six [runtimes of packaged apps](desktop.md#build-for-other-systems) and the editor extension) plus `SHA256SUMS` before opening the GitHub prerelease. All releases remain previews, including versions without a suffix. After downloading and checking every file, it opens a pull request into `main` from the tested commit's `release/kscript-*` branch. It never writes to `main`, which takes changes only through a pull request.
 
 GitHub starts no workflow for a tag that a workflow made, so the last job of **Cut release** starts [docs.yml](../.github/workflows/docs.yml) on the new tag. It is the only release job with `actions: write`. If the release job fails after publishing, or you ran `release.yml` by hand, start it yourself: `gh workflow run docs.yml --ref vX.Y.Z`. A version with a suffix, such as `-rc.1`, has no documentation set.
 

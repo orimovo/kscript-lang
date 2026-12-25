@@ -32,6 +32,9 @@ pub enum Kind {
     Copy,
     #[cfg(feature = "host")]
     Host,
+    /// With `own.rs`.
+    #[cfg(feature = "host")]
+    Own,
 }
 pub struct Image {
     pub kind: Kind,
@@ -167,7 +170,8 @@ impl Encoder {
     }
 }
 
-pub fn emit(program: &Program) -> crate::Result<Image> {
+/// `beside` is what else goes into the slot of the program.
+pub fn emit(program: &Program, beside: usize) -> crate::Result<Image> {
     let scalar = scalar_output(program);
     let mut encoder = Encoder::default();
     if scalar {
@@ -190,7 +194,7 @@ pub fn emit(program: &Program) -> crate::Result<Image> {
             }
         });
         if let Some(bytes) = all.and_then(|()| encoder.image())
-            && bytes.len() <= crate::image_codec::INLINE
+            && bytes.len() + beside <= crate::image_codec::INLINE
         {
             return Ok(Image {
                 kind: Kind::Scalar,
@@ -204,7 +208,9 @@ pub fn emit(program: &Program) -> crate::Result<Image> {
         .ok_or_else(|| crate::diagnostic("KS_NATIVE_LIMIT", "Generated program too large"))?;
     let kind = Kind::Pure;
     #[cfg(feature = "host")]
-    let kind = if program
+    let kind = if program.owns() {
+        Kind::Own
+    } else if program
         .bodies
         .iter()
         .flat_map(|b| &b.ops)

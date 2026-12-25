@@ -19,6 +19,33 @@ Observation and reproduction command
 Evidence, remaining checks and next owner
 ```
 
+### DESKTOP-1 · Windows and handler rights · Reviewed, Windows run owed
+
+24 December, reviewed 25 December · Desktop apps · `feat/desktop-apps`. Files: `src/own.rs`, `src/programs.rs`, `src/service.rs`, `src/compiler/scoped.rs` (`check_deferred_grants`, `uses_host`, `RIGHTS`), `src/modules/locks.rs`.
+
+| Change to review | Rule it must keep |
+| --- | --- |
+| `kscript/desktop` starts its program without a flag | Only that package, only the program with the digest in the catalogue, never a download in production |
+| Functions of the application keep their rights when a package with `handlers` calls them | No other package gets a right through a function value |
+| Functions of the window's package need no right from a library that calls them | They reach the window only |
+| A packaged app: `src/app_build.rs`, `desktop=-` in `src/own.rs`, `Service::own` without a child, and `desktop/src/{app,opened,pack}.rs` in kscript-libraries | Rights come only from `app.rights`, never count for `kscript FILE`, and every program is checked before it starts |
+| `kscript build --app --target` gets a runtime from the KScript release | Only the version of this command, and only with the digest in its `SHA256SUMS`. That list has no signature yet |
+| `hostGuard` turns a failure into a value | Memory, the deadline and a lost program still end the run |
+
+Executed on macOS: 15 ways to hand a library's file right to the window package, each refused at `kscript lock`. Guards in a service. Odd names, icons and paths with `codesign`. A lost window program, a cut download, 100,000 events in one window. Fixes and tests are in the [progress file](progress/2026-12-24-desktop-apps.md).
+
+Read again after main went in, by somebody who made none of the choices: [what was attacked and repaired](progress/2026-12-25-desktop-merge-review.md).
+
+Read only: `release.yml`, `libraries.yml`, everything for Windows. Not tried: a hostile `app.json` on Windows, where `%APPDATA%` is a link, and a real download.
+
+| Left open | Effect |
+| --- | --- |
+| An `id` can be that of another program | The app shares its data folder. The build cannot know |
+| Old window programs stay in `~/.kscript/programs` | Disk space only |
+| A cut `app.pack` can leave a `.kscript-PID` folder beside the output | Disk space only |
+
+Open: a function of another package that reaches a service, as in `kscript/queue`, `kscript/job` and `kscript/schedule`, makes the build ask for `"service": true` on `kscript/desktop`. That gives the window package more than it needs.
+
 ### OLD-1 · Code for earlier native versions · Reviewed
 
 24 December · Compiler maintainers · `perf/drop-old-version-code`. Files: `src/modules.rs` (`REVIEWED`, `session_policy`, `view_plan`), `src/views.rs`, `src/view_html.rs`.
@@ -853,8 +880,10 @@ Not run: Windows, Linux, a real VS Code window, the library tests with this bran
 | --- | --- |
 | A package gets a function of the application called through `terminal.askAs` only with every right that the function needs. The application itself needs none | `passed_functions`, `check_deferred_grants` in `src/compiler/scoped.rs`, `packages` in `tests/terminal.py` of kscript-libraries |
 | `--exec` can name eight programs, `keep:` passes a variable only with `--read-env`, and a package cannot say how a program runs | `named`, `chosen`, `run` in `src/process.rs`, `hostProcess` in `src/compiler.rs` and in `src/system.rs` |
+| `--app-data` gives the folders of one application and nothing else, never to a package. A folder of another program is not taken over | `src/app_folders.rs`, `app` in `src/system.rs`, `app_name` in `src/modules.rs`, `APP_DATA` in `src/compiler/scoped.rs` |
+| A name below a granted folder is a `Place`: on Linux and macOS its folder is open and its path starts there. Work with the `Place`, never with a path put together again from names. Inside `settled` use `look`, not `metadata`, so that one second stays one second | `Place`, `resolve`, `look` in `src/system.rs`, `a_folder_that_is_swapped_for_a_link_leads_nowhere_else` in `src/disk/tests.rs` |
 | `hostReadLines` checks and opens the name at each call and gives `KS_FILE_CHANGED` when it belongs to another file now | `src/lines.rs`, `src/lines/tests.rs` |
 | A `for` calls the `part()` of the file that declares the struct with the checks of a written call | `part_method`, `each_part` in `src/compiler/iteration.rs` |
 | Only the result of a `fn` with a written type can be caught. Any other check stays fatal | `typed` of `Lambda`, `late` of `Handler` in `src/compiler/scoped.rs` |
 
-Reviewed on 25 December by somebody who built none of it: [what was attacked and repaired](progress/2026-12-25-script-files-review.md). Open: `askAs` cannot ask again when `toInt()` meets a number that is too large, until such a failure has a name on `feat/scripts`.
+Reviewed on 25 December by somebody who built none of it: [what was attacked and repaired](progress/2026-12-25-script-files-review.md). `--app-data` had [a reading of its own](progress/2026-12-25-app-folders-review.md) on the same day. Open: `askAs` cannot ask again when `toInt()` meets a number that is too large, until such a failure has a name on `feat/scripts`.

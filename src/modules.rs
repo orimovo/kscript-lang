@@ -36,6 +36,7 @@ pub(crate) use manifest::{escaped, nearest};
 mod members;
 pub(crate) mod mistakes;
 mod named;
+mod publisher;
 #[cfg(all(feature = "host", feature = "ide"))]
 pub(crate) mod shell;
 #[cfg(all(feature = "host", feature = "ide"))]
@@ -134,6 +135,13 @@ pub struct Module {
     write_access: bool,
     #[cfg(feature = "host")]
     edit_access: bool,
+    // May run what the application's own files gave it, with their rights.
+    #[cfg(feature = "host")]
+    handlers: bool,
+    // The application itself names this package and its folder. A name alone
+    // says nothing: any library can bring a package called like another one.
+    #[cfg(feature = "host")]
+    chosen: bool,
     #[cfg(feature = "host")]
     pub(crate) grants: Grants,
 }
@@ -321,6 +329,18 @@ impl Module {
         refusal
     }
 
+    /// A refusal to run a function of the application with its rights.
+    pub(crate) fn lacks_handlers(&self, at: (usize, usize)) -> Value {
+        let mut refusal = syntax::diagnostic_at(
+            "KS_GRANT",
+            "This library calls a function of the application that uses a right the library does not have",
+            at.0,
+            at.1,
+        );
+        self.wants(&mut refusal, vec![], &[("handlers", true)]);
+        refusal
+    }
+
     /// Records the package a refusal is about, the rights it `needs`, and what
     /// the application may add to its declaration to `allow` them.
     pub(crate) fn wants(&self, refusal: &mut Value, host: Vec<String>, adapters: &[(&str, bool)]) {
@@ -353,6 +373,21 @@ impl Module {
         self.edit_access || self.grants.edits()
     }
 
+    /// The program that belongs to this package: see `own.rs`. The application
+    /// has none, whatever its name is, nor has a package that only a library
+    /// brought.
+    pub(crate) fn program(&self) -> Option<&'static str> {
+        let package = self.package().filter(|_| self.chosen && !self.local)?;
+        let owner = crate::own::OWNERS.iter().find(|(name, _)| *name == package);
+        owner.map(|(_, program)| *program)
+    }
+
+    /// Whether the application's functions keep its rights when this package
+    /// calls them, as its button handlers do.
+    pub(crate) fn runs_handlers(&self) -> bool {
+        self.handlers || self.program().is_some()
+    }
+
     #[cfg(feature = "host")]
     pub(crate) fn http_adapter(&self) -> bool {
         self.host_adapter()
@@ -360,6 +395,11 @@ impl Module {
                 .manifest
                 .as_ref()
                 .is_some_and(|m| m["name"] == "kscript/http")
+    }
+
+    #[cfg(feature = "host")]
+    pub(crate) fn files_adapter(&self) -> bool {
+        self.package() == Some("kscript/io") && self.host_adapter()
     }
 
     /// The one library that reads the application's settings, or a package the
@@ -522,6 +562,29 @@ pub(crate) fn policy_lines(root: &Module) -> String {
     lines.join("\n")
 }
 
+/// The name of the folders that the system keeps for an application: that of
+/// its project, or `kscript/FILE` for a script of its own. Empty when neither
+/// tells it from another application.
+#[cfg(feature = "host")]
+pub(crate) fn app_name(root: &Module) -> String {
+    let file = root.path.file_stem().and_then(|stem| stem.to_str());
+    let file = file.filter(|stem| !matches!(*stem, "main" | "index"));
+    let name = match (root.package(), file) {
+        (Some(name), _) => name.to_owned(),
+        (_, Some(file)) => format!("kscript/{file}"),
+        _ => String::new(),
+    };
+    // A folder of this name has to work on every system.
+    let fits = |part: &str| {
+        let known = |c: char| c.is_ascii_alphanumeric() || "-_. ".contains(c);
+        crate::system::plain(part) && !part.starts_with(['.', ' ']) && part.chars().all(known)
+    };
+    match name.split('/').all(fits) {
+        true => name,
+        false => String::new(),
+    }
+}
+
 // Only the reviewed adapter is known to apply `http.sessionSameSite`. Another
 // one could ignore it and send Lax cookies, so the application is refused.
 #[cfg(feature = "host")]
@@ -557,7 +620,7 @@ type Adapter = (
 // change validation just as an implementation can.
 #[cfg(feature = "host")]
 #[rustfmt::skip]
-const REVIEWED: [Adapter; 18] = [
+const REVIEWED: [Adapter; 19] = [
     ("kscript/http", "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505", &[
         ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
         ("types.kscript", "adad1408254bd6bd9f74cfdb959345c57a262e72c9502fe8845bb8527e9f246d"),
@@ -591,6 +654,8 @@ const REVIEWED: [Adapter; 18] = [
     ("kscript/io", "24296f8b7e39a85e4f5558ad08f97c13f1d3955997551afcaa8aa3798bf43cba", &[]),
     // 0.4.0 reads the lines of a file in parts.
     ("kscript/io", "362b510477b2aac8af86d6901f950da7160c54477b5539fddccaf8a214c61506", &[]),
+    // 0.5.0 has the folders of the application.
+    ("kscript/io", "feddeff64e79d04d78991f43e1fb2823c6ed84223446f2a6eaaf8e15a7e868e4", &[]),
     // 0.1.0-rc.1 has no host operation, so it needs no review.
     ("kscript/terminal", "09f40e10a387d7dd463f01cb376605c37e03087900b8c36ce104eded51baf8dd", &[]),
     // 0.1.0-rc.3 asks for a type of the script's own.
@@ -856,6 +921,10 @@ fn isolated(path: PathBuf, source: &str, stmts: Vec<Stmt>) -> Module {
         #[cfg(feature = "host")]
         edit_access: false,
         #[cfg(feature = "host")]
+        handlers: false,
+        #[cfg(feature = "host")]
+        chosen: false,
+        #[cfg(feature = "host")]
         grants: Grants::default(),
         source: source.into(),
         imports: BTreeMap::new(),
@@ -1054,6 +1123,10 @@ fn catalogue_visit(
         #[cfg(feature = "host")]
         edit_access: analysis,
         #[cfg(feature = "host")]
+        handlers: analysis,
+        #[cfg(feature = "host")]
+        chosen: true,
+        #[cfg(feature = "host")]
         grants: Grants::default(),
     });
     let mut imports = BTreeMap::new();
@@ -1179,9 +1252,6 @@ fn read(path: &Path, budget: &mut u64) -> Result<String> {
 // Manifest paths always descend. A source can also use ../ up to its
 // own package root. Reject Windows drive prefixes and alternate streams
 // on every host so an accepted import stays portable.
-/// The C# manifest key that `main` and `paths` replace.
-const RENAMED_ENTRY_KEY: &str = "app";
-
 pub(crate) fn local_path(path: &str) -> bool {
     path.len() <= 1024
         && path.split('/').all(|part| {
@@ -1248,12 +1318,15 @@ struct Dependency {
     listen: bool,
     write: bool,
     edit: bool,
+    handlers: bool,
     #[cfg(feature = "host")]
     grants: Grants,
     // Only source libraries have a local path. Tools never enter a source graph.
     path: Option<String>,
     labels: Labels,
     pin: Option<Value>,
+    // The line of a package from GitHub: see `publisher`.
+    published: Option<Value>,
 }
 
 impl Dependency {
@@ -1274,21 +1347,24 @@ impl Dependency {
         let service = fields.get("service");
         let listen = fields.get("listen");
         let (write, edit) = (fields.get("write"), fields.get("edit"));
+        let handlers = fields.get("handlers");
+        let published = fields.contains_key("sha256") || fields.contains_key("commit");
+        if published && !(application && publisher::line(id, value)) {
+            return Err(manifest_error());
+        }
+        // The application has its files in a folder of the project.
+        let local = published || fields.contains_key("path");
         #[cfg(feature = "host")]
         let grants = match fields.get("host") {
             None => Grants::default(),
-            Some(v)
-                if application && fields.contains_key("path") && !id.starts_with("kscript/") =>
-            {
-                Grants::parse(v)?
-            }
+            Some(v) if application && local && !id.starts_with("kscript/") => Grants::parse(v)?,
             Some(_) => return Err(manifest_error()),
         };
         if shared.is_some_and(|v| v != true || application || !identity(id))
-            || [service, listen, write, edit]
+            || [service, listen, write, edit, handlers]
                 .into_iter()
                 .flatten()
-                .any(|v| v != true || !application || !fields.contains_key("path"))
+                .any(|v| v != true || !application || !local)
         {
             return Err(manifest_error());
         }
@@ -1312,14 +1388,17 @@ impl Dependency {
         let extra = usize::from(grants.any());
         #[cfg(not(feature = "host"))]
         let extra = 0;
+        // Its version, commit and sha256, or one of path, version and shared.
         if fields.len()
-            != 1 + extra
+            != if published { 3 } else { 1 }
+                + extra
                 + usize::from(explicit.is_some())
                 + usize::from(pin.is_some())
                 + usize::from(service.is_some())
                 + usize::from(listen.is_some())
                 + usize::from(write.is_some())
                 + usize::from(edit.is_some())
+                + usize::from(handlers.is_some())
         {
             return Err(manifest_error());
         }
@@ -1331,7 +1410,9 @@ impl Dependency {
             labels.extend(DEV_LABELS.map(str::to_owned));
         }
         let source_mcp = application && id == MCP && fields.contains_key("path");
-        let path = if shared.is_some() {
+        let path = if published {
+            Some(publisher::folder(id))
+        } else if shared.is_some() {
             None
         } else if (matches!(id, MCP | FMT) && !source_mcp)
             || (application
@@ -1368,9 +1449,14 @@ impl Dependency {
             listen: listen.is_some(),
             write: write.is_some(),
             edit: edit.is_some(),
+            handlers: handlers.is_some(),
             #[cfg(feature = "host")]
             grants,
-            tool_version: value["version"].as_str().map(str::to_owned),
+            tool_version: value["version"]
+                .as_str()
+                .filter(|_| !published)
+                .map(str::to_owned),
+            published: published.then(|| value.clone()),
         })
     }
 }
@@ -1578,20 +1664,23 @@ impl Package {
     fn validate(&mut self, text: &str, expected: Option<&str>) -> Result<()> {
         let data: Value = serde_json::from_str(text).map_err(|_| manifest_error())?;
         let fields = data.as_object().ok_or_else(manifest_error)?;
-        // A C# project names its program here.
-        if fields.contains_key(RENAMED_ENTRY_KEY) {
+        // A C# project names its program here. Ours holds what a packaged app is.
+        let older = |app: &Value| app.get("main").is_some() || app.get("paths").is_some();
+        if fields.get("app").is_some_and(older) {
             return Err(error(
                 "KS_RENAMED",
-                "kscript.json no longer has app: use a top-level main and paths",
+                "kscript.json no longer has a main in app: use a top-level main and paths",
             ));
         }
         if data["schemaVersion"] != 1
             || !fields.keys().all(|key| manifest::known(key))
             || member_count(text) != member_count(&data.to_string())
-            || ["http", "settings", "environments"]
+            || ["build", "http", "settings", "environments"]
                 .iter()
                 .any(|k| fields.contains_key(*k) && (!cfg!(feature = "host") || expected.is_some()))
-            || (expected.is_some() && fields.contains_key("devDependencies"))
+            || (expected.is_some()
+                && (fields.contains_key("devDependencies") || fields.contains_key("app")))
+            || fields.get("app").is_some_and(|app| !app.is_object())
             || fields.get("capabilities").is_some_and(|v| v != &json!([]))
         {
             return Err(manifest_error());
@@ -2058,6 +2147,13 @@ impl<'a> Graph<'a> {
         self.library = library;
     }
 
+    /// Whether the application took this package from GitHub.
+    fn published(&self, package: &Package) -> bool {
+        let line = package.name.as_ref();
+        let line = line.and_then(|id| self.app.dependencies.get(id));
+        package.root != self.app.root && line.is_some_and(|dep| dep.published.is_some())
+    }
+
     fn import(
         &mut self,
         package: &Package,
@@ -2066,6 +2162,10 @@ impl<'a> Graph<'a> {
         depth: usize,
     ) -> Result<usize> {
         if spec.starts_with("./") || spec.starts_with("../") {
+            // Its line locks no file beside the manifest, entry and parts.
+            if self.published(package) {
+                return Err(denied());
+            }
             let path = resolve_path(package, from.parent().ok_or_else(denied)?, spec, false)?;
             let library = self.library.as_ref();
             if std::ptr::eq(package, self.app) && library.is_some_and(|l| !path.starts_with(l)) {
@@ -2141,6 +2241,15 @@ impl<'a> Graph<'a> {
         }
         // Re-use the root path, pin, labels and identity checks.
         if shared {
+            // The project's own libraries, and their rights, are not for a
+            // package from GitHub.
+            let theirs = |dep: &Dependency| dep.published.is_none();
+            if self.published(package)
+                && !spec.starts_with("kscript/")
+                && self.app.dependencies.get(spec).is_some_and(theirs)
+            {
+                return Err(publisher::refused());
+            }
             return self.library(self.app, spec);
         }
         let path = dep.path.as_ref().ok_or_else(unavailable)?;
@@ -2164,6 +2273,10 @@ impl<'a> Graph<'a> {
                     "Installed package manifest differs from the selected version",
                 ));
             }
+        }
+        let line = self.app.dependencies.get(spec);
+        if let Some(line) = line.and_then(|dep| dep.published.as_ref()) {
+            publisher::check(&loaded, line)?;
         }
         self.packages.insert(spec.to_owned(), Rc::clone(&loaded));
         Ok(loaded)
@@ -2230,12 +2343,20 @@ impl<'a> Graph<'a> {
             }
         }
         if path == package.entry
-            && let Some(pin) = package
+            && let Some(dep) = package
                 .name
                 .as_ref()
                 .and_then(|id| self.app.dependencies.get(id))
-                .and_then(|dep| dep.pin.as_ref())
-            && package_digest(&source, &parts) != pin["sourceSha256"]
+            && (dep
+                .pin
+                .as_ref()
+                .is_some_and(|pin| package_digest(&source, &parts) != pin["sourceSha256"])
+                || dep.published.as_ref().is_some_and(|line| {
+                    let manifest = package.manifest.as_ref();
+                    let manifest = manifest.and_then(|m| m["sha256"].as_str());
+                    let code = package_digest(&source, &parts);
+                    line["sha256"] != publisher::sha256(manifest.unwrap_or_default(), &code)
+                }))
         {
             return Err(error(
                 "KS_LOCK_DRIFT",
@@ -2294,6 +2415,7 @@ impl<'a> Graph<'a> {
         let listen_access = direct.is_some_and(|d| d.listen);
         let write_access = direct.is_some_and(|d| d.write);
         let edit_access = direct.is_some_and(|d| d.edit);
+        let handlers = direct.is_some_and(|d| d.handlers);
         #[cfg(feature = "host")]
         let grants = direct.map(|d| d.grants.clone()).unwrap_or_default();
         #[cfg(feature = "host")]
@@ -2307,6 +2429,7 @@ impl<'a> Graph<'a> {
             (listen_access, "listenDelegated"),
             (write_access, "writeDelegated"),
             (edit_access, "editDelegated"),
+            (handlers, "handlersDelegated"),
         ] {
             if given && let Some(info) = manifest.as_mut() {
                 Rc::make_mut(info)[key] = json!(true);
@@ -2322,7 +2445,7 @@ impl<'a> Graph<'a> {
             package: !std::ptr::eq(package, self.app),
             #[cfg(feature = "lsp")]
             pinned: self.app.dependencies.values().any(|dep| {
-                dep.pin.is_some()
+                (dep.pin.is_some() || dep.published.is_some())
                     && dep
                         .path
                         .as_ref()
@@ -2340,6 +2463,10 @@ impl<'a> Graph<'a> {
             write_access,
             #[cfg(feature = "host")]
             edit_access,
+            #[cfg(feature = "host")]
+            handlers,
+            #[cfg(feature = "host")]
+            chosen: direct.is_some(),
             #[cfg(feature = "host")]
             grants,
             path: path.clone(),
@@ -2735,6 +2862,12 @@ pub(crate) fn selected_pin(root: &Path, name: &str) -> Result<bool> {
 }
 
 #[cfg(feature = "host")]
+pub(crate) fn depends(root: &Path, name: &str) -> Result<bool> {
+    let app = Package::load(root.to_owned(), None, PathBuf::new())?;
+    Ok(app.dependencies.contains_key(name))
+}
+
+#[cfg(feature = "host")]
 pub(crate) fn app_main(root: &Path) -> Result<Option<PathBuf>> {
     let app = Package::load(root.to_owned(), None, PathBuf::new())?;
     Ok((!app.entry.as_os_str().is_empty()).then_some(app.entry))
@@ -2996,8 +3129,13 @@ pub(crate) fn package_folders(root: &Path) -> Vec<PathBuf> {
     ["dependencies", "devDependencies"]
         .iter()
         .filter_map(|field| manifest[field].as_object())
-        .flat_map(|all| all.values().filter_map(|dep| dep["path"].as_str()))
-        .map(|path| root.join(path))
+        .flat_map(|all| {
+            all.iter()
+                .filter_map(|(id, dep)| match dep["path"].as_str() {
+                    Some(path) => Some(root.join(path)),
+                    None => dep.get("sha256").map(|_| root.join(publisher::folder(id))),
+                })
+        })
         // Under the name it has on disk, as the walk finds it.
         .map(|path| path.canonicalize().unwrap_or(path))
         .collect()

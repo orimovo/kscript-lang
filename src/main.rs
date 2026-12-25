@@ -2,6 +2,10 @@
 mod agents;
 #[cfg(feature = "host")]
 mod ahead;
+#[cfg(all(feature = "host", feature = "fast-build"))]
+mod app_build;
+#[cfg(feature = "host")]
+mod app_folders;
 #[cfg(any(feature = "host", feature = "parallel-exec"))]
 mod arm;
 #[cfg(feature = "host")]
@@ -12,6 +16,8 @@ mod assistant;
 mod backend;
 #[cfg(feature = "host")]
 mod bodies;
+#[cfg(feature = "host")]
+mod built_files;
 #[cfg(any(feature = "lsp", feature = "mcp", feature = "host"))]
 mod catalogue;
 mod checked;
@@ -77,6 +83,8 @@ mod mend;
 mod modules;
 mod naming;
 mod native;
+#[cfg(feature = "host")]
+mod own;
 mod pack_codec;
 #[cfg(any(feature = "host", feature = "parallel-exec"))]
 mod packed;
@@ -85,9 +93,13 @@ mod problems;
 mod process;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod program_command;
+#[cfg(feature = "host")]
+mod programs;
 mod prune;
 mod refinement;
 mod regex;
+#[cfg(feature = "host")]
+mod releases;
 mod runtime;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod schedule;
@@ -320,7 +332,12 @@ fn command(
         return modules::lib_get(&root, &omit);
     }
     if action == "make" && file == "app" {
-        let known = |f: &str| matches!(f, "--web" | "--api" | "--fullstack" | "--issues");
+        let known = |f: &str| {
+            matches!(
+                f,
+                "--web" | "--api" | "--fullstack" | "--desktop" | "--issues"
+            )
+        };
         let dry = extra.len() == 3 && extra[2] == "--dry-run";
         let (directory, profile) = match &extra[..extra.len() - usize::from(dry)] {
             [dir] => (dir, "app"),
@@ -518,6 +535,19 @@ fn command(
             "A web program does not take --jobs now",
         ));
     }
+    #[cfg(feature = "host")]
+    let compiled = std::rc::Rc::new(compiled);
+    // A program with a window needs the window program, and no flag for it.
+    #[cfg(feature = "host")]
+    let with_program;
+    #[cfg(feature = "host")]
+    let extra = if action == "run" && compiled.program.owns() {
+        programs::explain(&compiled);
+        with_program = programs::with_program(&compiled, extra)?;
+        &with_program[..]
+    } else {
+        extra
+    };
     #[cfg(feature = "host")]
     let extra = if action == "run"
         && extra != ["--gc-stats"]
@@ -789,10 +819,16 @@ fn build_session(
         modules::lock_auto(&modules, locked)?;
         let error = |message: String| diagnostic("KS_BUILD", &message);
         let target = Path::new(out);
+        #[cfg_attr(not(feature = "fast-build"), allow(unused_mut))]
+        let mut result = json!({"executable":out});
+        #[cfg(feature = "host")]
+        if !fast {
+            built_files::none(&modules[0].project.root)?;
+        }
         let reused = if fast {
             #[cfg(feature = "fast-build")]
             {
-                fast_build(&modules, target, musl, &mut runtime, &all)?
+                fast_build(&modules, target, musl, &mut runtime, &all, &mut result)?
             }
             #[cfg(not(feature = "fast-build"))]
             return Err(usage());
@@ -808,7 +844,8 @@ fn build_session(
             let (image, entry) = native::split(&compiled.program)?;
             session.build(&image, &entry, target).map_err(error)?
         };
-        Ok(json!({"executable":out,"reused":reused}))
+        result["reused"] = reused.into();
+        Ok(result)
     };
     let mut input = std::io::stdin().lock();
     let mut stdout = std::io::stdout().lock();
@@ -837,14 +874,12 @@ fn build_session(
 }
 
 #[cfg(feature = "fast-build")]
-fn fast_build(
+fn image(
     modules: &[modules::Module],
-    target: &Path,
-    musl: bool,
-    runtime: &mut backend::Fast,
     all: &dyn Fn(Value) -> Value,
-) -> Result<bool> {
-    let source = if host_call(&modules[0]) {
+    beside: usize,
+) -> Result<image::Image> {
+    Ok(if host_call(&modules[0]) {
         let copy = frontend::parse(&modules[0].source)?.lower()?;
         image::Image {
             kind: image::Kind::Copy,
@@ -861,10 +896,31 @@ fn fast_build(
         program.prune();
         #[cfg(feature = "host")]
         program.arm_reads();
-        image::emit(&program)?
-    };
+        image::emit(&program, beside)?
+    })
+}
+
+#[cfg(feature = "fast-build")]
+fn fast_build(
+    modules: &[modules::Module],
+    target: &Path,
+    musl: bool,
+    runtime: &mut backend::Fast,
+    all: &dyn Fn(Value) -> Value,
+    #[cfg_attr(not(feature = "host"), allow(unused_variables))] result: &mut Value,
+) -> Result<bool> {
+    #[cfg(feature = "host")]
+    let carried = built_files::carried(&modules[0].project.root)?;
+    #[cfg(feature = "host")]
+    carried.tell(result);
+    #[cfg(feature = "host")]
+    let files = &carried.pack[..];
+    // Without host calls kscript.json has no `build`.
+    #[cfg(not(feature = "host"))]
+    let files: &[u8] = &[];
+    let source = image(modules, all, files.len())?;
     runtime
-        .link(&source, target, musl)
+        .link(&source, files, target, musl)
         .map_err(|message| diagnostic("KS_BUILD", &message))
 }
 
@@ -1180,6 +1236,10 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
         environment(&mut args)?
     };
     #[cfg(feature = "host")]
+    if environment == "prod" && !implicit {
+        programs::offline();
+    }
+    #[cfg(feature = "host")]
     if let [name, rest @ ..] = args.as_slice()
         && matches!(name.as_str(), "make" | "agents")
         && !(name == "make"
@@ -1203,6 +1263,11 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     {
         #[cfg(feature = "host")]
         modules::environment::mode(modules::environment::Mode::Build);
+        #[cfg(all(feature = "host", feature = "fast-build"))]
+        if options.iter().any(|option| option == "--app") {
+            app_build::run(file, options, environment != "prod", human)?;
+            return Ok(ExitCode::SUCCESS);
+        }
         let locked = options.last().is_some_and(|s| s == "--locked");
         let (flags, musl) = build_target(&options[..options.len() - usize::from(locked)]);
         // Only the final executable of a one-shot native build.
@@ -1259,10 +1324,14 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
             #[cfg(feature = "fast-build")]
             if fast {
                 let mut runtime = backend::Fast::default();
-                fast_build(&loaded, Path::new(out), musl, &mut runtime, &all)?;
-                terminal::result(&args, &json!({"executable":out}), human);
+                let mut result = json!({"executable":out});
+                let out = Path::new(out);
+                fast_build(&loaded, out, musl, &mut runtime, &all, &mut result)?;
+                terminal::result(&args, &result, human);
                 return Ok(ExitCode::SUCCESS);
             }
+            #[cfg(feature = "host")]
+            built_files::none(&loaded[0].project.root)?;
             let code = if host_call(&loaded[0]) {
                 frontend::parse(&loaded[0].source)?.lower()?.rust_source()
             } else {
