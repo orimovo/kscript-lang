@@ -230,7 +230,7 @@ impl Module {
     }
 
     /// The folder of kscript.json.
-    #[cfg(all(feature = "host", feature = "ide"))]
+    #[cfg(feature = "host")]
     pub(crate) fn root(&self) -> &Path {
         &self.project.root
     }

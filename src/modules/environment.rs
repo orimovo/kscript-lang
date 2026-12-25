@@ -241,15 +241,23 @@ pub(crate) fn guarded(name: &str) -> bool {
     GUARDED.contains(&name)
 }
 
-/// Whether nothing names production: no environment, flag or shell.
-pub(crate) fn developing() -> bool {
+/// Whether nothing names production: no environment, flag, shell or `.env` of
+/// this project. A file that cannot be read may name it.
+pub(crate) fn developing(root: &Path) -> bool {
     let shell = env::var("KSCRIPT_ENV").ok();
     let (asked, chosen) = STATE.with_borrow(|s| {
         let chosen = s.chosen.as_ref().and_then(|(_, c)| c.name.clone());
         (s.asked.as_ref().map(|(name, _)| name.clone()), chosen)
     });
-    let mut named = [shell, asked, chosen].into_iter().flatten();
-    named.all(|name| !guarded(&name))
+    let named: Vec<_> = [shell, asked, chosen].into_iter().flatten().collect();
+    if !named.is_empty() {
+        return named.iter().all(|name| !guarded(name));
+    }
+    let file = || {
+        let (mut base, broken) = lines(root, ".env", &Lines::new())?;
+        noted(&mut base, &broken)
+    };
+    file().is_ok_and(|name| name.is_none_or(|name| !guarded(&name)))
 }
 
 /// Take `--env NAME`, or a `KSCRIPT_ENV` that is not one of the CLI's own

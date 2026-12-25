@@ -475,7 +475,7 @@ fn command(
         let port = modules[0].port(chosen).filter(|_| !own);
         let port = port.into_iter();
         // Somebody who watches a terminal develops, unless they run production.
-        let shown = modules::environment::developing();
+        let shown = modules::environment::developing(modules[0].root());
         let watched = std::io::IsTerminal::is_terminal(&std::io::stderr());
         let dev = shown && (watched || extra.iter().any(|flag| flag == "--dev"));
         port.flat_map(|port| ["--port".to_owned(), port.to_string()])
@@ -648,7 +648,7 @@ fn command(
                 #[cfg(feature = "ide")]
                 {
                     let plan = lifecycle.as_ref();
-                    let ours = system::local() && modules::environment::developing();
+                    let ours = system::local() && modules::environment::developing(modules[0].root());
                     let saves = match plan {
                         Some(plan) => plan.reload,
                         None => system::developing() && !locked,
