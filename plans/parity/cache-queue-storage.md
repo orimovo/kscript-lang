@@ -1,6 +1,6 @@
 # Cache, queues and storage: old KScript against native
 
-[All areas](README.md). 68 of 103 work.
+[All areas](README.md). 69 of 103 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -86,7 +86,7 @@
 | 10-080 | List the tasks with their next run, and run one by name now | ✅ Works | medium | `kscript schedule list`, and `kscript schedule run NAME` for one task now. Test: tests/schedule.rs, tests/schedule.py in kscript-libraries |  |  |
 | 10-081 | Run the scheduler inside the web server while developing | 🔨 Partly | low | Name->schedule calls and a worker block after http.respond in the page's own file run what is due after each answer. Or start the scheduler program in a second terminal | No --with-scheduler. Nothing happens while no page is asked for |  |
 | 10-082 | Write the schedule file from the command line | 🔨 Partly | low | `kscript make schedule` writes a `kscript/schedule` program that `kscript schedule` runs. Test: tests/schedule.rs | `make schedule` takes no `--every` |  |
-| 10-083 | The app's own folders for settings, data, cache, state and logs on each system | 🔨 Partly | high | A local package that may read HOME, and /bin/sh to make the folder and to read and write in it: \~/Library/Application Support/Notes on macOS, \~/.config/notes on Linux (about ten lines) | No app folders. A script can only reach its own folder by getting a shell for the whole disk, and the person still types --exec and --read-env at every start. Not on Windows. macOS and Linux only. It takes the one --exec program a run may have, with absolute paths. | A grant for the app's own folder that needs no path, named by the manifest (05-037 asks the same for known folders) |
+| 10-083 | The app's own folders for settings, data, cache, state and logs on each system | ✅ Works, written differently | high | `io.app("config")`, also data, cache, state and logs, of `kscript/io` 0.5.0, with the one flag `--app-data` Test: tests/app_folders.py in kscript-libraries |  |  |
 | 10-084 | Read a text file from a named folder | ✅ Works |  | storage.disk('notes')->path(key) with io.readText, and --read DIR. UTF-8 text up to 1 MiB Test: kscript-libraries libraries/kscript-storage/src/storage.test.kscript |  |  |
 | 10-085 | Read settings as checked, typed data | ✅ Works |  | let settings: Settings = io.readText('settings.json')->parseJson(). CSV and others with kscript/convert Test: kscript-libraries libraries/kscript-storage/src/storage.test.kscript |  |  |
 | 10-086 | Use a default when a file is not there, and ask whether it exists | ✅ Works | high | `io.exists(path)` and `io.readTextOrNull(path)`. Test: tests/io_files.py in kscript-libraries |  |  |
