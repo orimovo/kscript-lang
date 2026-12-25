@@ -28,6 +28,11 @@ export fn command(words: list<string>): map {
     if words->first() == "twice" {
         return {text: "made", files: [{path: "steps/0001_one.kscript", text: "echo 1\n"}]}
     }
+    if words->first() == "say" {
+        echo "on the way"
+        echo "{words->join(" ")}\nand on"
+        return {text: "done"}
+    }
     if words->first() == "fail" {
         return {text: "no", exitCode: 4}
     }
@@ -229,6 +234,25 @@ fn a_command_runs_in_the_project_and_the_main_program_does_not() {
         (code, &data["result"]["exitCode"]),
         (Some(4), &Value::from(4))
     );
+}
+
+#[test]
+fn what_a_command_prints_stands_beside_its_result() {
+    let p = Project::new("command-says");
+    p.put("main.kscript", MAIN);
+    let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
+        .current_dir(&p.0)
+        .env_remove("KSCRIPT_ENV")
+        .args(["deck", "say", "\u{1b}[31m"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    // One document on standard output, and what was printed beside it.
+    let data: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(data["result"]["text"], "done");
+    let said = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(said.lines().count(), 3, "{said:?}");
+    assert!(!said.contains('\u{1b}'), "{said:?}");
 }
 
 /// A project with a setting that has no value yet, and these environments.

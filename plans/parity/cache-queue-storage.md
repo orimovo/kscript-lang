@@ -1,6 +1,6 @@
 # Cache, queues and storage: old KScript against native
 
-[All areas](README.md). 69 of 103 work.
+[All areas](README.md). 70 of 103 work.
 
 | ID | Old feature | Now | Priority | Native today | Still missing | Decision needed |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -19,8 +19,8 @@
 | 10-013 | One cache shared by several servers (Redis or the project's database) | ✅ Works | high | `"shared"` in the provider settings takes a PostgreSQL or a `rediss://` address. Test: tests/shared_state.py in kscript-libraries |  |  |
 | 10-014 | Choose the cache store in the config, a different one for production | ✅ Works, written differently | medium | The store is chosen in `kscript-services.json`, one file for each server. Test: tests/shared_state.py in kscript-libraries |  |  |
 | 10-015 | Named stores and apps that never see each other's keys | ✅ Works |  | Write the name into the key, shared.get('weather:london'). Another app uses another provider file. A prefix is not a security boundary (docs/cache.md, Limits and permissions) Test: kscript-libraries tests/shared_state.py |  |  |
-| 10-016 | Cache inside one run, with a size limit and time limits | ✅ Works |  | kscript/cache memory(capacity) with put, lookup, remember, tags and purge. The caller gives the time, which needs a small library with the clock grant Test: kscript-libraries libraries/kscript-cache/src/cache.test.kscript |  |  |
-| 10-017 | Read the current time for cache and schedule code without extra setup | 🔨 Partly | high | With the provider there: shared.lock("clock", ttl: 1s)?.expiresAt - 1000 is the time in Unix milliseconds, and sql.query("select strftime('%H:%M %w', 'now', 'localtime')") gives local time and weekday. Without it: --exec /bin/date, or your own package with "host": ["clock"] and a lock (docs/security.md#clock-and-environment) | No library says what time it is. Each way needs a provider, a system program or a package of your own, and kscript/cache and kscript/calendar ask the caller for the time (same gap as 02-045) | Same question as 02-045: may kscript/calendar hold the clock right and export now()? |
+| 10-016 | Cache inside one run, with a size limit and time limits | ✅ Works |  | kscript/cache memory(capacity) with put, lookup, remember, tags and purge. The caller gives the time, clock.millis() of kscript/clock Test: kscript-libraries libraries/kscript-cache/src/cache.test.kscript |  |  |
+| 10-017 | Read the current time for cache and schedule code without extra setup | ✅ Works |  | kscript/clock millis() is the time that kscript/cache takes, and now() the one for kscript/calendar nextCron, with no right or provider Test: tests/clock.py (kscript-libraries), tests/clock_env.rs |  |  |
 | 10-018 | HTTP caching: ETag, Cache-Control and whole answers kept | 🔨 Partly | medium | Whole answers can be kept with an add-on, and static files get an ETag. Area 06 rows 06-026 to 06-028 cover the rest | No ETag and 304 for pages and JSON (06-026) |  |
 | 10-019 | Limit how often something happens per key and window, in any script | ✅ Works |  | shared.take(key, limit:, per:) counts and answers allowed, remaining and resetAfter in one step, peek looks without counting, reset clears Test: kscript-libraries tests/shared_state.py |  |  |
 | 10-020 | Run work only while under the limit, else fail with a typed error | ✅ Works |  | A four-line function around shared.take that throws your own TooManyRequests Test: kscript-libraries tests/shared_state.py |  |  |
