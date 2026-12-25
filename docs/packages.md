@@ -434,7 +434,8 @@ export fn command(words: list<string>): map {
 | Rights | None without a flag: `--service`, `--connect`, `--read`, `--read-env`, `--exec`. Also `--deadline` and `--memory`. Every word after `--` goes to the library |
 | Time | One call may take as long as the run, 15 minutes or `--deadline` |
 | Labels | None. `kscript lib add` keeps it an ordinary library, because programs import it too |
-| Production | Refused when `KSCRIPT_ENV` is `prod`. The production CLI has no such commands |
+| Production | Refused in [production](settings.md#choose-an-environment), also when `.env` names it. The production CLI has no such commands |
+| Environment | The one that `kscript run` [chooses](settings.md#choose-an-environment). `KSCRIPT_ENV` can name `local`, `dev` or `ci` here. `--env` is a word for the library |
 
 `kscript help` lists them. A library in the project's own folder needs no pin for this. Tests: [project_blocks.rs](../tests/project_blocks.rs).
 
