@@ -1068,7 +1068,7 @@ fn dispatch(mut args: Vec<String>) -> Result<ExitCode> {
     }
     #[cfg(all(feature = "host", feature = "ide"))]
     {
-        if modules::at_once() {
+        if modules::at_once() || args.iter().any(|arg| arg == "--jobs") {
             runs_jobs(&args)?;
         }
         local_service::expand(&mut args)?;
@@ -1492,7 +1492,15 @@ fn misfit(problem: words::Problem) -> Value {
 fn runs_jobs(args: &[String]) -> Result<()> {
     let first = args.first().map_or("", String::as_str);
     let chosen = env::var_os("KSCRIPT_ENV").is_some() || args.iter().any(|arg| arg == "--env");
-    let error = if !(matches!(first, "run" | "test") || first.ends_with(".kscript")) {
+    let program = matches!(first, "run" | "test") || first.ends_with(".kscript");
+    let error = if !modules::at_once() {
+        // Another command says itself what it takes.
+        if !program {
+            return Ok(());
+        }
+        let help = "Write --jobs now, or leave it out to use the queue.";
+        json!({"code":"KS_USAGE","message":"--jobs takes one value: now","help":help})
+    } else if !program {
         diagnostic(
             "KS_JOBS_NOW",
             "Only kscript run and kscript test take --jobs now",

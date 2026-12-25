@@ -306,10 +306,12 @@ fn foreign(path: &Path) -> Value {
 
 /// A folder that is there, or a new one that only its owner can open.
 fn directory(path: &Path) -> Result<()> {
-    let mut make = fs::DirBuilder::new();
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);
-    match make.create(path) {
+    let made =
+        std::os::unix::fs::DirBuilderExt::mode(&mut fs::DirBuilder::new(), 0o700).create(path);
+    #[cfg(not(unix))]
+    let made = fs::create_dir(path);
+    match made {
         Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(io(path)(e)),
         _ => {}
     }
