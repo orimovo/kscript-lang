@@ -154,7 +154,8 @@ pub(crate) fn programs() -> Vec<(String, String)> {
         let mut budget = MAX_BYTES;
         let mut found = vec![];
         for (library, dep) in &app.dependencies {
-            let Some(path) = &dep.path else {
+            // One from GitHub adds no command.
+            let Some(path) = dep.path.as_ref().filter(|_| dep.published.is_none()) else {
                 continue;
             };
             let manifest = resolve_path(&app, root, path, true)?.join(MANIFEST);
@@ -575,7 +576,9 @@ fn providers(app: &Package, omit: &Labels, command: &str) -> Result<BTreeMap<Str
     let mut selected = BTreeMap::new();
     let mut budget = MAX_BYTES;
     for (name, dep) in &app.dependencies {
-        let Some(path) = &dep.path else {
+        // One from GitHub adds no command. It has no pin either, so it would
+        // pass for the project's own folder below.
+        let Some(path) = dep.path.as_ref().filter(|_| dep.published.is_none()) else {
             continue;
         };
         if !dep.labels.is_disjoint(omit) || command.contains('/') && command != name {
@@ -977,4 +980,27 @@ fn prepare(
         }
     }
     Ok(None)
+}
+
+#[cfg(all(test, feature = "host"))]
+mod tests {
+    use super::*;
+
+    // Commands are read from the manifest of a folder without loading it.
+    #[test]
+    fn a_package_from_github_adds_no_command() {
+        let root = env::temp_dir().join(format!("kscript-provider-{}", std::process::id()));
+        fs::create_dir_all(root.join("libraries/acme.slugs")).unwrap();
+        let line = json!({"version":"1.0.0","commit":"a".repeat(40),"sha256":"b".repeat(64)});
+        let app = json!({"schemaVersion":1,"dependencies":{"acme/slugs":line}});
+        fs::write(root.join(MANIFEST), app.to_string()).unwrap();
+        let library = json!({"schemaVersion":1,"name":"acme/slugs","kind":"library",
+            "version":"1.0.0","commands":{"x":{"program":"run"}}});
+        let folder = root.join("libraries/acme.slugs");
+        fs::write(folder.join(MANIFEST), library.to_string()).unwrap();
+        let app = Rc::new(Package::load(root.clone(), None, PathBuf::new()).unwrap());
+        let found = providers(&app, &Labels::new(), "x");
+        fs::remove_dir_all(&root).unwrap();
+        assert!(found.unwrap().is_empty());
+    }
 }

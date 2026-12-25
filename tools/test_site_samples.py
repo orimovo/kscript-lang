@@ -9,6 +9,7 @@ A window and an HTTP request need a program beside the script. A stand-in takes 
 place: it plays clicks for a window, and sends requests to a server on this computer
 that has a saved answer. test_docs_site.py checks that the page shows these files.
 """
+import html
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
@@ -20,7 +21,7 @@ import sys
 from tempfile import TemporaryDirectory
 from threading import Thread, Timer
 import unittest
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urljoin
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -110,6 +111,9 @@ class Examples(unittest.TestCase):
         """A project with these examples and the libraries they import."""
         sources = {name: (EXAMPLES / name).read_text(encoding="utf-8") for name in names}
         packages = needed(self.files, sources.values())
+        # Newer window libraries need no service. The compiler starts their program.
+        self.windows = "desktop" in packages and "service" not in needed(self.files, ['"kscript/desktop"'])
+        grants = {name: right for name, right in GRANTS.items() if name != "desktop" or not self.windows}
         for path, text in self.files.items():
             if path.partition("/")[0].removeprefix("kscript-") in packages:
                 (self.folder / path).parent.mkdir(parents=True, exist_ok=True)
@@ -117,7 +121,7 @@ class Examples(unittest.TestCase):
         for name, text in sources.items():
             (self.folder / name).write_text(text, encoding="utf-8")
         (self.folder / "kscript.json").write_text(json.dumps({"schemaVersion": 1, "dependencies": {
-            f"kscript/{name}": {"path": f"kscript-{name}", **GRANTS.get(name, {})} for name in sorted(packages)}}), encoding="utf-8")
+            f"kscript/{name}": {"path": f"kscript-{name}", **grants.get(name, {})} for name in sorted(packages)}}), encoding="utf-8")
         self.lock(names[0])
 
     def lock(self, name):
@@ -142,7 +146,7 @@ class Examples(unittest.TestCase):
         (beside / "play").write_text(json.dumps({"events": list(events)}), encoding="utf-8")
         # macOS can hold a new program for seconds before its first start.
         subprocess.run([program], stdin=subprocess.DEVNULL, check=True, timeout=60)
-        out = self.kscript(name, "--service", program)
+        out = self.kscript(name, "--service", f"desktop={program}" if self.windows else program)
         return out, [json.loads(line) for line in (beside / "calls").read_text(encoding="utf-8").splitlines()]
 
     def serve(self, name, *grants):
@@ -163,8 +167,12 @@ class Examples(unittest.TestCase):
                 return f"http://127.0.0.1:{found[1]}/"
         self.fail("the server did not start")
 
+    def live(self):
+        """False with a pinned kscript/component from before components kept their own state."""
+        return "export fn begin(" in self.files["kscript-component/src/index.kscript"]
+
     def test_every_example_compiles(self):
-        names = sorted(path.name for path in EXAMPLES.glob("*.kscript"))
+        names = sorted(path.name for path in EXAMPLES.glob("*.kscript") if self.live() or "todos" not in path.name)
         self.project(*names)
         for name in names:
             with self.subTest(example=name):
@@ -229,26 +237,29 @@ class Examples(unittest.TestCase):
         self.assertTrue(asked[0][1])
 
     def test_todos_adds_an_item_and_counts_it(self):
+        if not self.live():
+            self.skipTest("the pinned kscript/component is older")
         self.project("todos-page.kscript", "todos.kscript")
-        (self.folder / "data").mkdir()
-        address = self.serve("todos-page.kscript", "--read", "data", "--edit", "data")
-
-        def page():
-            return urlopen(address, timeout=10).read().decode()
+        address = self.serve("todos-page.kscript")
+        page = urlopen(address, timeout=10).read().decode()
 
         def add(task):
-            fields = dict(re.findall(r'name="(_\w+)" value="([^"]*)"', page()))
-            sent = Request(address, urlencode({**fields, "task": task}).encode(), {"Origin": address.rstrip("/")})
-            return urlopen(sent, timeout=10).status
+            """What the browser sends without its script: the form that the page wrote."""
+            tags = re.findall(r'<input [^>]*type="hidden"[^>]*>', page)
+            fields = [[html.unescape(re.search(rf' {key}="([^"]*)"', tag)[1]) for key in ("name", "value")] for tag in tags]
+            target = re.search(r'<form [^>]*action="([^"]*)"', page)
+            url = urljoin(address, html.unescape(target[1]) if target else "")
+            sent = Request(url, urlencode({**dict(fields), "task": task}).encode(), {"Origin": address.rstrip("/")})
+            return urlopen(sent, timeout=10).read().decode()
 
-        items = lambda: re.findall(r"<li>(.*?)</li>", page())
-        count = lambda: int(re.search(r"<p>(\d+) ", page())[1])
+        items = lambda: re.findall(r"<li>(.*?)</li>", page)
+        count = lambda: int(re.search(r"<p>(\d+) ", page)[1])
         self.assertEqual((len(items()), count()), (1, 0))
-        self.assertEqual(add("Buy <milk>"), 200)
-        self.assertEqual(add("Tea"), 200)
+        page = add("Buy <milk>")
+        page = add("Tea")
         self.assertEqual((items(), count()), (["Buy &lt;milk&gt;", "Tea"], 2))
         # The browser asks for a text before it sends the form.
-        self.assertRegex(page(), r'<input [^>]*name="task"[^>]* required')
+        self.assertRegex(page, r'<input (?=[^>]*name="task")[^>]* required')
 
     def drawn(self, calls):
         """What the window showed: the tree of each time it was opened or drawn."""

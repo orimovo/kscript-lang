@@ -70,12 +70,13 @@ fn every_template_can_be_generated_and_checked() {
         );
         // These templates require explicit dependencies. Check their
         // runnable forms in tests/projects.rs with the installed catalogue.
-        if matches!(kind, "route" | "env" | "migration" | "schedule") {
+        if matches!(kind, "route" | "env" | "migration" | "schedule" | "window") {
             let source = fs::read_to_string(project.0.join(file)).unwrap();
             assert!(source.contains(match kind {
                 "route" => r#"get(path: "/blog-post") => "Hello BlogPost""#,
                 "schedule" => r#"schedule.run(words, ["#,
                 "migration" => r#"export migration blogPost {"#,
+                "window" => r#"ui.window("BlogPost", 0, view"#,
                 _ => r#"name: "blog-post""#,
             }));
             project.call(&project.0, &["check", file], false);
@@ -407,4 +408,91 @@ fn the_name_of_a_folder_is_one_word_of_the_next_command() {
         let readme = fs::read_to_string(work.0.join(name).join("README.md")).unwrap();
         assert!(!readme.lines().any(|line| line == "# own"));
     }
+}
+
+/// The generated files run in tests/desktop_make.py of kscript-libraries, with
+/// the real packages. This is what a project gets.
+#[test]
+fn windows_components_and_apps_are_generated() {
+    let work = Work::new();
+    let made = work.make(&["window", "Notes"], true);
+    assert_eq!(made["missing"], serde_json::json!(["kscript/desktop"]));
+    let made = work.make(&["component", "NoteCard", "--for", "window"], true);
+    assert_eq!(made["files"][0], "_components/note-card.kscript");
+    assert_eq!(made["missing"].as_array().unwrap().len(), 2);
+    let source = fs::read_to_string(work.0.join("_components/note-card.kscript")).unwrap();
+    assert!(source.contains("component NoteCard {") && source.contains("look ui =>"));
+    let page = work.make(&["component", "Page", "--for", "page"], true);
+    assert!(page["missing"].is_null());
+    work.make(&["component", "Other", "--for", "watch"], false);
+    work.make(&["model", "Other", "--for", "window"], false);
+    // A template of the project is used here too.
+    work.make(&["templates", "component-window"], true);
+    fs::write(
+        work.0.join("_templates/component-window.kscript"),
+        "// {{name}}",
+    )
+    .unwrap();
+    let args = ["component", "Mine", "--for", "window", "--dry-run"];
+    let preview = work.make(&args, true);
+    assert_eq!(preview["preview"]["_components/mine.kscript"], "// mine");
+}
+
+#[test]
+fn a_desktop_app_starts_with_its_name() {
+    let work = Work::new();
+    let library = |source: &str| {
+        let text = fs::read_to_string(crate::support::Catalogue::new().build()).unwrap();
+        let mut data: Value = serde_json::from_str(&text).unwrap();
+        data["files"]["kscript-desktop/kscript.json"] = serde_json::json!({
+            "schemaVersion": 1, "name": "kscript/desktop", "kind": "library",
+            "version": "1.0.0", "exports": {".": "src/index.kscript"},
+        })
+        .to_string()
+        .into();
+        data["files"]["kscript-desktop/src/index.kscript"] = source.into();
+        fs::write(work.0.join("kscript-libraries-v1.json"), data.to_string()).unwrap();
+    };
+    let make = |dir: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_kscript"))
+            .current_dir(&work.0)
+            .env_remove("KSCRIPT_ENV")
+            .env("KSCRIPT_CATALOG", work.0.join("kscript-libraries-v1.json"))
+            .args(["make", "app", dir, "--desktop", "--json"])
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            serde_json::from_slice::<Value>(&out.stdout).unwrap(),
+        )
+    };
+    // The windows came later than the package.
+    library("export fn alert(text: string): string => text\n");
+    let (made, report) = make("my-notes");
+    assert!(!made && report["diagnostics"][0]["code"] == "KS_CATALOG");
+    assert!(!work.0.join("my-notes").exists());
+    library(
+        "export struct Element { kind: string = \"\" }
+
+export fn menu(title: string, items: list<Element>): Element => Element()
+export fn item(label: string, onClick: fn(): any, keys: string = \"\", disabled: bool = false): Element => Element()
+export fn text(value: string, size: int = 0, align: string = \"\"): Element => Element()
+export fn button(label: string, onClick: fn(): any, primary: bool = false): Element => Element()
+export fn column(children: list<Element>): Element => Element()
+export fn window(title: string, state: any, view: function, width: int = 0, height: int = 0): any => state
+",
+    );
+    let (made, report) = make("my-notes");
+    assert!(made, "{report}");
+    let manifest = fs::read_to_string(work.0.join("my-notes/kscript.json")).unwrap();
+    let manifest: Value = serde_json::from_str(&manifest).unwrap();
+    assert_eq!(manifest["app"]["name"], "My notes");
+    assert_eq!(manifest["app"]["id"], "app.kscript.my-notes");
+    let source = fs::read_to_string(work.0.join("my-notes/main.kscript")).unwrap();
+    assert!(source.contains("\"My notes\""));
+    // A name that no app may have.
+    let (made, _) = make("2024");
+    assert!(made);
+    let manifest = fs::read_to_string(work.0.join("2024/kscript.json")).unwrap();
+    assert!(manifest.contains("app.kscript.counter"));
 }

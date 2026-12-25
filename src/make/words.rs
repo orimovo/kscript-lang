@@ -27,6 +27,7 @@ const FLAGS: &[(&str, &[&str])] = &[
             "--api",
             "--fullstack",
             "--web",
+            "--desktop",
             "--issues",
             "--database",
             "--auth",

@@ -24,9 +24,13 @@ pub(crate) mod buffers;
 pub(crate) mod environment;
 #[cfg(feature = "host")]
 mod grants;
+#[cfg(feature = "host")]
+pub(crate) mod http;
 pub(crate) mod index;
 #[cfg(all(feature = "host", feature = "ide"))]
 mod jobs;
+#[cfg(feature = "host")]
+mod live;
 mod locks;
 mod manifest;
 #[cfg(feature = "host")]
@@ -34,6 +38,7 @@ pub(crate) use manifest::{escaped, nearest};
 mod members;
 pub(crate) mod mistakes;
 mod named;
+mod publisher;
 #[cfg(all(feature = "host", feature = "ide"))]
 pub(crate) mod shell;
 #[cfg(all(feature = "host", feature = "ide"))]
@@ -44,6 +49,8 @@ pub(crate) use blocks::load_call;
 pub(crate) use grants::Grants;
 #[cfg(all(feature = "host", feature = "ide"))]
 pub(crate) use jobs::{WORK, Worker, load_worker};
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) use locks::file_name as lock_name;
 #[cfg(feature = "lsp")]
 pub(crate) use locks::recorded;
 pub(crate) use locks::{Demand, Mode, lock_auto, lock_program, verify, why};
@@ -132,6 +139,13 @@ pub struct Module {
     write_access: bool,
     #[cfg(feature = "host")]
     edit_access: bool,
+    // May run what the application's own files gave it, with their rights.
+    #[cfg(feature = "host")]
+    handlers: bool,
+    // The application itself names this package and its folder. A name alone
+    // says nothing: any library can bring a package called like another one.
+    #[cfg(feature = "host")]
+    chosen: bool,
     #[cfg(feature = "host")]
     pub(crate) grants: Grants,
 }
@@ -149,11 +163,24 @@ impl Module {
         dots.find_map(|(at, _)| Some((*self.imports.get(&name[..at])?, &name[at + 1..])))
     }
 
+    /// The package and the file in it, the same on every host.
+    #[cfg(feature = "host")]
+    fn place(&self) -> String {
+        let file = match self.path.strip_prefix(&self.project.root) {
+            Ok(file) if self.local => file.to_string_lossy(),
+            _ => self.path.file_name().unwrap_or_default().to_string_lossy(),
+        };
+        format!("{}:{file}", self.package().unwrap_or_default())
+    }
+
     /// The identity of the package the file belongs to.
     pub(crate) fn package(&self) -> Option<&str> {
         self.manifest.as_ref()?["name"].as_str()
     }
 }
+
+#[cfg(feature = "host")]
+const ROUTES: &str = "kscript/routes";
 
 /// Test status belongs to the defining file, never a directory, import
 /// alias, command-line profile or the caller's suite.
@@ -190,6 +217,43 @@ impl Module {
             }
         }
         Some(manifest)
+    }
+
+    /// What a running site never takes over by itself: the port, what
+    /// kscript.json gives to packages, and the packages. Another one than
+    /// before means a restart.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    pub(crate) fn fixed(modules: &[Self]) -> (String, BTreeMap<PathBuf, (String, bool)>) {
+        let first = &modules[0];
+        let mut manifest = first.pinned_manifest().unwrap_or_default();
+        if let Some(fields) = manifest.as_object_mut() {
+            for key in ["http", "httpPolicy"] {
+                fields.remove(key);
+            }
+        }
+        let chosen = environment::chosen();
+        let port = first.port(chosen.as_ref().map(|(name, _)| name.as_str()));
+        let packages = modules.iter().filter(|m| m.package).map(|m| {
+            let rights = m.grants.any() || m.listen_access || m.write_access || m.edit_access;
+            (
+                m.path.clone(),
+                (m.fingerprint(), rights || m.service_access),
+            )
+        });
+        (digest(&format!("{port:?} {manifest}")), packages.collect())
+    }
+
+    /// Every file it was read from.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    pub(crate) fn files(&self) -> impl Iterator<Item = &Path> {
+        let parts = self.part_starts.iter().map(|(_, part)| part.as_path());
+        parts.chain([self.path.as_path()])
+    }
+
+    /// The folder of kscript.json.
+    #[cfg(feature = "host")]
+    pub(crate) fn root(&self) -> &Path {
+        &self.project.root
     }
 
     /// Choose the environment this program runs in, when the project has any.
@@ -306,6 +370,18 @@ impl Module {
         refusal
     }
 
+    /// A refusal to run a function of the application with its rights.
+    pub(crate) fn lacks_handlers(&self, at: (usize, usize)) -> Value {
+        let mut refusal = syntax::diagnostic_at(
+            "KS_GRANT",
+            "This library calls a function of the application that uses a right the library does not have",
+            at.0,
+            at.1,
+        );
+        self.wants(&mut refusal, vec![], &[("handlers", true)]);
+        refusal
+    }
+
     /// Records the package a refusal is about, the rights it `needs`, and what
     /// the application may add to its declaration to `allow` them.
     pub(crate) fn wants(&self, refusal: &mut Value, host: Vec<String>, adapters: &[(&str, bool)]) {
@@ -338,6 +414,35 @@ impl Module {
         self.edit_access || self.grants.edits()
     }
 
+    /// The program that belongs to this package: see `own.rs`. The application
+    /// has none, whatever its name is, nor has a package that only a library
+    /// brought.
+    pub(crate) fn program(&self) -> Option<&'static str> {
+        let package = self.package().filter(|_| self.chosen && !self.local)?;
+        let owner = crate::own::OWNERS.iter().find(|(name, _)| *name == package);
+        owner.map(|(_, program)| *program)
+    }
+
+    /// Whether this is the `kscript/routes` that the application itself names.
+    /// Neither a file of the application is, whatever it exports, nor a package
+    /// of that name which only a library brought.
+    pub(crate) fn chosen_routes(&self) -> bool {
+        self.chosen && !self.local && self.package() == Some(ROUTES)
+    }
+
+    /// The same, or a file of `kscript/routes` in a test of that library, which
+    /// has no application to name it.
+    fn trusted_routes(&self) -> bool {
+        let tested = !self.package && !self.local && self.package() == Some(ROUTES);
+        self.chosen_routes() || tested
+    }
+
+    /// Whether the application's functions keep its rights when this package
+    /// calls them, as its button handlers do.
+    pub(crate) fn runs_handlers(&self) -> bool {
+        self.handlers || self.program().is_some()
+    }
+
     #[cfg(feature = "host")]
     pub(crate) fn http_adapter(&self) -> bool {
         self.host_adapter()
@@ -347,10 +452,22 @@ impl Module {
                 .is_some_and(|m| m["name"] == "kscript/http")
     }
 
+    #[cfg(feature = "host")]
+    pub(crate) fn files_adapter(&self) -> bool {
+        self.package() == Some("kscript/io") && self.host_adapter()
+    }
+
     /// The one library that reads the application's settings, or a package the
     /// application delegates `settings` to.
     pub(crate) fn settings_library(&self) -> bool {
         self.grants.settings() || self.names_settings() && self.host_adapter()
+    }
+
+    /// Whether a service of this application writes a line for every request.
+    #[cfg(feature = "host")]
+    pub(crate) fn logs_requests(&self) -> bool {
+        let manifest = self.manifest.as_ref();
+        manifest.is_some_and(|m| m["httpPolicy"]["log"].is_array())
     }
 
     /// The package has the name of that library, whatever it holds.
@@ -365,6 +482,33 @@ impl Module {
     pub(crate) fn asks_app(&self) -> bool {
         let manifest = self.manifest.as_ref();
         manifest.is_some_and(|m| m["name"] == crate::test_app::PACKAGE)
+    }
+
+    /// A file of the package that draws components. Only the application picks
+    /// the one package of a name, so the name is enough here too.
+    #[cfg(feature = "host")]
+    pub(crate) fn draws(&self) -> bool {
+        let manifest = self.manifest.as_ref();
+        manifest.is_some_and(|m| m["name"] == "kscript/component")
+    }
+
+    /// Whether this file may call the functions of [`Module::draws`] that say
+    /// what was pressed and what the page keeps. Another package could sign a
+    /// state that no visitor reached.
+    #[cfg(feature = "host")]
+    pub(crate) fn steers(&self) -> bool {
+        self.local || self.draws() || self.trusted_routes()
+    }
+
+    /// Whether this file may call `name` of this module. The wider policy of a
+    /// live page is for the package that knows whether one was drawn, and only
+    /// that package sends a script which a visitor did not write.
+    #[cfg(feature = "host")]
+    pub(crate) fn opens(&self, name: &str, caller: &Module) -> bool {
+        !matches!(name, "respondLive" | "respondScript")
+            || self.package() != Some("kscript/http")
+            || caller.package() == Some("kscript/http")
+            || caller.trusted_routes()
     }
 
     pub(crate) fn host_adapter(&self) -> bool {
@@ -481,19 +625,64 @@ pub(crate) fn policy_lines(root: &Module) -> String {
     lines.join("\n")
 }
 
-// Only the reviewed adapter is known to apply `http.sessionSameSite`. Another
-// one could ignore it and send Lax cookies, so the application is refused.
+/// The name of the folders that the system keeps for an application: that of
+/// its project, or `kscript/FILE` for a script of its own. Empty when neither
+/// tells it from another application.
+#[cfg(feature = "host")]
+pub(crate) fn app_name(root: &Module) -> String {
+    let file = root.path.file_stem().and_then(|stem| stem.to_str());
+    let file = file.filter(|stem| !matches!(*stem, "main" | "index"));
+    let name = match (root.package(), file) {
+        (Some(name), _) => name.to_owned(),
+        (_, Some(file)) => format!("kscript/{file}"),
+        _ => String::new(),
+    };
+    // A folder of this name has to work on every system.
+    let fits = |part: &str| {
+        let known = |c: char| c.is_ascii_alphanumeric() || "-_. ".contains(c);
+        crate::system::plain(part) && !part.starts_with(['.', ' ']) && part.chars().all(known)
+    };
+    match name.split('/').all(fits) {
+        true => name,
+        false => String::new(),
+    }
+}
+
+// 0.3.0-rc.10 has headers for every answer, other sites and body limits, and
+// says what an answer got wrong with `hostTell`. 0.3.0-rc.11 does the same for
+// fewer instructions, and passes its request to `hostPeer`. 0.3.0-rc.13 is that
+// one and 0.3.0-rc.12 below, which knows none of these keys, in one.
+#[cfg(feature = "host")]
+const HTTP_ADAPTERS: [&str; 3] = [
+    "13bf3946f5eb7d5ad86dc3e5c0f9b504a9eeab34b1b77f366d9c1a9b5bfe1eee",
+    "525f0f4f1e7266052a1aeab3869501419b55fd3810a49e4b8a9a17a8feef99b8",
+    "0b3bab2f7083a35352c605c46a51eb90305135f6b61e5d7c3731474608311978",
+];
+
+// Only a reviewed adapter is known to apply the policy of an application.
+// Another one could ignore it and send Lax cookies, so it is refused.
 #[cfg(feature = "host")]
 fn session_policy(modules: &[Module]) -> Result<()> {
-    let declared = modules[0]
-        .manifest
-        .as_ref()
-        .is_some_and(|m| m["httpPolicy"].get("sessionSameSite").is_some());
-    let ignored = modules.iter().any(|module| {
-        let manifest = module.manifest.as_ref();
-        manifest.is_some_and(|m| m["name"] == "kscript/http") && !module.host_adapter()
-    });
-    if declared && ignored {
+    let policy = modules[0].manifest.as_ref().map(|m| &m["httpPolicy"]);
+    let declared = |key: &str| policy.is_some_and(|p| p.get(key).is_some());
+    let across = ["corsOrigins", "headers", "bodyLimit", "uploadLimit"];
+    let newest = across.into_iter().find(|key| declared(key));
+    let ignored = |known: fn(&Module) -> bool| {
+        modules.iter().any(|module| {
+            let manifest = module.manifest.as_ref();
+            manifest.is_some_and(|m| m["name"] == "kscript/http") && !known(module)
+        })
+    };
+    let newer = |module: &Module| {
+        module.host_adapter() && HTTP_ADAPTERS.contains(&digest(&module.source).as_str())
+    };
+    if let Some(key) = newest.filter(|_| ignored(newer)) {
+        return Err(error(
+            "KS_MANIFEST",
+            &format!("http.{key} needs kscript/http 0.3.0-rc.10 or later"),
+        ));
+    }
+    if declared("sessionSameSite") && ignored(Module::host_adapter) {
         return Err(error(
             "KS_MANIFEST",
             "http.sessionSameSite needs a reviewed kscript/http",
@@ -516,7 +705,7 @@ type Adapter = (
 // change validation just as an implementation can.
 #[cfg(feature = "host")]
 #[rustfmt::skip]
-const REVIEWED: [Adapter; 17] = [
+const REVIEWED: [Adapter; 23] = [
     ("kscript/http", "7466ddc79a76831433660b58df0bc5bd6712b7b98f5b53f03dcfd7b3957fe505", &[
         ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
         ("types.kscript", "adad1408254bd6bd9f74cfdb959345c57a262e72c9502fe8845bb8527e9f246d"),
@@ -531,11 +720,32 @@ const REVIEWED: [Adapter; 17] = [
         ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
         ("types.kscript", "bfc54f9f5c317794e0efaf346bc85d363edf0e7e1e8d0ab94099e606ff1d2ef7"),
     ]),
+    ("kscript/http", HTTP_ADAPTERS[0], &[
+        ("status.kscript", "09e4717632283a2e2f97f2fbc7f0084c3bdb376261d394c4592e02844121a837"),
+        ("types.kscript", "2ce598d22a617d3a41592e5ff47e94583409807e112b1454a044ab2bb21d7b1b"),
+    ]),
+    ("kscript/http", HTTP_ADAPTERS[1], &[
+        ("status.kscript", "09e4717632283a2e2f97f2fbc7f0084c3bdb376261d394c4592e02844121a837"),
+        ("types.kscript", "2ce598d22a617d3a41592e5ff47e94583409807e112b1454a044ab2bb21d7b1b"),
+    ]),
+    ("kscript/http", HTTP_ADAPTERS[2], &[
+        ("status.kscript", "09e4717632283a2e2f97f2fbc7f0084c3bdb376261d394c4592e02844121a837"),
+        ("types.kscript", "2ce598d22a617d3a41592e5ff47e94583409807e112b1454a044ab2bb21d7b1b"),
+    ]),
+    // 0.3.0-rc.12 sends the page and the client of live components, and no other script.
+    ("kscript/http", "f8fd2824dd6a2a7845e58818281151739a7732718273e8ac7d449b76ed1ca9af", &[
+        ("status.kscript", "bbb7c91035bce9f97499f597d43d7f065f2e081ff375121b80e80bdf2112aa50"),
+        ("types.kscript", "bfc54f9f5c317794e0efaf346bc85d363edf0e7e1e8d0ab94099e606ff1d2ef7"),
+    ]),
     ("kscript/service", "5ba1af08e1a66169a7018b85107eb9378baa0c70b73c87b8b699eb402ac54f6e", &[
         ("types.kscript", "c0878b349a0c4025197a0a1344dcdb78ae8fd9d3053328c7890d96190ad6024c"),
     ]),
     // 0.1.0-rc.4 carries bytes.
     ("kscript/service", "4847959d7c2752f93ec971aafc26fc0a554fb06b32814bba4e91aef2b344f9b7", &[
+        ("types.kscript", "a7588c26065cf1a83ad2bab20408b451d6ae960804a0d3949238c0b044d93c2c"),
+    ]),
+    // 0.1.0-rc.5 adds `inRequest`.
+    ("kscript/service", "1de79e5f26580eeccf6f5a41f23d59c0cd02a45968f4f466d33648bb3651f7e0", &[
         ("types.kscript", "a7588c26065cf1a83ad2bab20408b451d6ae960804a0d3949238c0b044d93c2c"),
     ]),
     // orimovo.co.uk is built with 0.1.1. Catalogue 542.1 has 0.2.0.
@@ -545,6 +755,8 @@ const REVIEWED: [Adapter; 17] = [
     ("kscript/io", "24296f8b7e39a85e4f5558ad08f97c13f1d3955997551afcaa8aa3798bf43cba", &[]),
     // 0.4.0 reads the lines of a file in parts.
     ("kscript/io", "362b510477b2aac8af86d6901f950da7160c54477b5539fddccaf8a214c61506", &[]),
+    // 0.5.0 has the folders of the application.
+    ("kscript/io", "feddeff64e79d04d78991f43e1fb2823c6ed84223446f2a6eaaf8e15a7e868e4", &[]),
     // 0.1.0-rc.1 has no host operation, so it needs no review.
     ("kscript/terminal", "09f40e10a387d7dd463f01cb376605c37e03087900b8c36ce104eded51baf8dd", &[]),
     // 0.1.0-rc.3 asks for a type of the script's own.
@@ -583,90 +795,6 @@ fn same_files(files: &[(&str, &str)], parts: Option<&Value>) -> bool {
     !files.is_empty()
         && parts.as_object().is_some_and(|o| o.len() == files.len())
         && files.iter().all(|(file, digest)| parts[*file] == *digest)
-}
-
-// The root manifest's `http` object. Every entry is an exact value the
-// reviewed HTTP adapter may emit beyond its strict defaults.
-#[cfg(feature = "host")]
-fn http_policy(policy: &Value) -> bool {
-    let Some(fields) = policy.as_object() else {
-        return false;
-    };
-    fields.iter().all(|(key, values)| {
-        let valid: fn(&str) -> bool = match key.as_str() {
-            "contentSecurityPolicy"
-            | "cacheControl"
-            | "referrerPolicy"
-            | "openerPolicy"
-            | "permissionsPolicy" => header_text,
-            "cookieDomains" => domain_name,
-            "redirectOrigins" => https_origin,
-            "sessionSameSite" => same_site,
-            _ => return false,
-        };
-        let Some(list) = values.as_array() else {
-            return false;
-        };
-        let mut seen = BTreeSet::new();
-        // One answer only, so a manifest can never hold both.
-        let limit = if key == "sessionSameSite" { 1 } else { 16 };
-        (1..=limit).contains(&list.len())
-            && list
-                .iter()
-                .all(|v| v.as_str().is_some_and(|v| valid(v) && seen.insert(v)))
-    })
-}
-
-#[cfg(feature = "host")]
-// The sign-in cookies' SameSite. `None` and other spellings are never accepted.
-fn same_site(value: &str) -> bool {
-    matches!(value, "Lax" | "Strict")
-}
-
-#[cfg(feature = "host")]
-// Printable ASCII only, so a value can never end a header or a policy line.
-fn header_text(value: &str) -> bool {
-    (1..=4096).contains(&value.len())
-        && value.bytes().all(|b| (b' '..=b'~').contains(&b))
-        && value.trim() == value
-}
-
-#[cfg(feature = "host")]
-// A lowercase DNS name with at least two labels. No IP address, wildcard,
-// leading dot or trailing dot.
-fn domain_name(value: &str) -> bool {
-    value.len() <= 253
-        && value.contains('.')
-        && value.split('.').all(|label| {
-            (1..=63).contains(&label.len())
-                && !label.starts_with('-')
-                && !label.ends_with('-')
-                && label
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        })
-        && value
-            .rsplit('.')
-            .next()
-            .is_some_and(|last| last.bytes().any(|b| b.is_ascii_lowercase()))
-}
-
-#[cfg(feature = "host")]
-// `https://host` or `https://host:port` in canonical form. No path, query,
-// user information or default port.
-fn https_origin(value: &str) -> bool {
-    let Some(authority) = value.strip_prefix("https://") else {
-        return false;
-    };
-    match authority.split_once(':') {
-        None => domain_name(authority),
-        Some((host, port)) => {
-            domain_name(host)
-                && port
-                    .parse::<u16>()
-                    .is_ok_and(|p| p != 0 && p != 443 && p.to_string() == port)
-        }
-    }
 }
 
 #[cfg(all(test, feature = "host"))]
@@ -809,6 +937,10 @@ fn isolated(path: PathBuf, source: &str, stmts: Vec<Stmt>) -> Module {
         write_access: false,
         #[cfg(feature = "host")]
         edit_access: false,
+        #[cfg(feature = "host")]
+        handlers: false,
+        #[cfg(feature = "host")]
+        chosen: false,
         #[cfg(feature = "host")]
         grants: Grants::default(),
         source: source.into(),
@@ -1008,6 +1140,10 @@ fn catalogue_visit(
         #[cfg(feature = "host")]
         edit_access: analysis,
         #[cfg(feature = "host")]
+        handlers: analysis,
+        #[cfg(feature = "host")]
+        chosen: true,
+        #[cfg(feature = "host")]
         grants: Grants::default(),
     });
     let mut imports = BTreeMap::new();
@@ -1133,9 +1269,6 @@ fn read(path: &Path, budget: &mut u64) -> Result<String> {
 // Manifest paths always descend. A source can also use ../ up to its
 // own package root. Reject Windows drive prefixes and alternate streams
 // on every host so an accepted import stays portable.
-/// The C# manifest key that `main` and `paths` replace.
-const RENAMED_ENTRY_KEY: &str = "app";
-
 pub(crate) fn local_path(path: &str) -> bool {
     path.len() <= 1024
         && path.split('/').all(|part| {
@@ -1202,12 +1335,15 @@ struct Dependency {
     listen: bool,
     write: bool,
     edit: bool,
+    handlers: bool,
     #[cfg(feature = "host")]
     grants: Grants,
     // Only source libraries have a local path. Tools never enter a source graph.
     path: Option<String>,
     labels: Labels,
     pin: Option<Value>,
+    // The line of a package from GitHub: see `publisher`.
+    published: Option<Value>,
 }
 
 impl Dependency {
@@ -1228,21 +1364,24 @@ impl Dependency {
         let service = fields.get("service");
         let listen = fields.get("listen");
         let (write, edit) = (fields.get("write"), fields.get("edit"));
+        let handlers = fields.get("handlers");
+        let published = fields.contains_key("sha256") || fields.contains_key("commit");
+        if published && !(application && publisher::line(id, value)) {
+            return Err(manifest_error());
+        }
+        // The application has its files in a folder of the project.
+        let local = published || fields.contains_key("path");
         #[cfg(feature = "host")]
         let grants = match fields.get("host") {
             None => Grants::default(),
-            Some(v)
-                if application && fields.contains_key("path") && !id.starts_with("kscript/") =>
-            {
-                Grants::parse(v)?
-            }
+            Some(v) if application && local && !id.starts_with("kscript/") => Grants::parse(v)?,
             Some(_) => return Err(manifest_error()),
         };
         if shared.is_some_and(|v| v != true || application || !identity(id))
-            || [service, listen, write, edit]
+            || [service, listen, write, edit, handlers]
                 .into_iter()
                 .flatten()
-                .any(|v| v != true || !application || !fields.contains_key("path"))
+                .any(|v| v != true || !application || !local)
         {
             return Err(manifest_error());
         }
@@ -1266,14 +1405,17 @@ impl Dependency {
         let extra = usize::from(grants.any());
         #[cfg(not(feature = "host"))]
         let extra = 0;
+        // Its version, commit and sha256, or one of path, version and shared.
         if fields.len()
-            != 1 + extra
+            != if published { 3 } else { 1 }
+                + extra
                 + usize::from(explicit.is_some())
                 + usize::from(pin.is_some())
                 + usize::from(service.is_some())
                 + usize::from(listen.is_some())
                 + usize::from(write.is_some())
                 + usize::from(edit.is_some())
+                + usize::from(handlers.is_some())
         {
             return Err(manifest_error());
         }
@@ -1285,7 +1427,9 @@ impl Dependency {
             labels.extend(DEV_LABELS.map(str::to_owned));
         }
         let source_mcp = application && id == MCP && fields.contains_key("path");
-        let path = if shared.is_some() {
+        let path = if published {
+            Some(publisher::folder(id))
+        } else if shared.is_some() {
             None
         } else if (matches!(id, MCP | FMT) && !source_mcp)
             || (application
@@ -1322,9 +1466,14 @@ impl Dependency {
             listen: listen.is_some(),
             write: write.is_some(),
             edit: edit.is_some(),
+            handlers: handlers.is_some(),
             #[cfg(feature = "host")]
             grants,
-            tool_version: value["version"].as_str().map(str::to_owned),
+            tool_version: value["version"]
+                .as_str()
+                .filter(|_| !published)
+                .map(str::to_owned),
+            published: published.then(|| value.clone()),
         })
     }
 }
@@ -1532,20 +1681,23 @@ impl Package {
     fn validate(&mut self, text: &str, expected: Option<&str>) -> Result<()> {
         let data: Value = serde_json::from_str(text).map_err(|_| manifest_error())?;
         let fields = data.as_object().ok_or_else(manifest_error)?;
-        // A C# project names its program here.
-        if fields.contains_key(RENAMED_ENTRY_KEY) {
+        // A C# project names its program here. Ours holds what a packaged app is.
+        let older = |app: &Value| app.get("main").is_some() || app.get("paths").is_some();
+        if fields.get("app").is_some_and(older) {
             return Err(error(
                 "KS_RENAMED",
-                "kscript.json no longer has app: use a top-level main and paths",
+                "kscript.json no longer has a main in app: use a top-level main and paths",
             ));
         }
         if data["schemaVersion"] != 1
             || !fields.keys().all(|key| manifest::known(key))
             || member_count(text) != member_count(&data.to_string())
-            || ["http", "settings", "environments"]
+            || ["build", "http", "settings", "environments"]
                 .iter()
                 .any(|k| fields.contains_key(*k) && (!cfg!(feature = "host") || expected.is_some()))
-            || (expected.is_some() && fields.contains_key("devDependencies"))
+            || (expected.is_some()
+                && (fields.contains_key("devDependencies") || fields.contains_key("app")))
+            || fields.get("app").is_some_and(|app| !app.is_object())
             || fields.get("capabilities").is_some_and(|v| v != &json!([]))
         {
             return Err(manifest_error());
@@ -1646,9 +1798,18 @@ impl Package {
                 }
                 info["port"] = port;
             }
-            if !http_policy(&policy) {
-                return Err(manifest_error());
-            }
+            let policy = http::policy(&policy).map_err(|(key, help)| {
+                let mut found = manifest::locate(manifest_error(), text, &key, true);
+                if !help.is_empty() {
+                    let name = key.trim_start_matches("/http/");
+                    found["reason"] = json!("value");
+                    found["message"] = json!(format!(
+                        "{name} in kscript.json has a value that is not allowed"
+                    ));
+                    found["help"] = json!(help);
+                }
+                found
+            })?;
             if policy.as_object().is_some_and(|p| !p.is_empty()) || info.get("port").is_none() {
                 info["httpPolicy"] = policy;
             }
@@ -2012,6 +2173,13 @@ impl<'a> Graph<'a> {
         self.library = library;
     }
 
+    /// Whether the application took this package from GitHub.
+    fn published(&self, package: &Package) -> bool {
+        let line = package.name.as_ref();
+        let line = line.and_then(|id| self.app.dependencies.get(id));
+        package.root != self.app.root && line.is_some_and(|dep| dep.published.is_some())
+    }
+
     fn import(
         &mut self,
         package: &Package,
@@ -2020,6 +2188,10 @@ impl<'a> Graph<'a> {
         depth: usize,
     ) -> Result<usize> {
         if spec.starts_with("./") || spec.starts_with("../") {
+            // Its line locks no file beside the manifest, entry and parts.
+            if self.published(package) {
+                return Err(denied());
+            }
             let path = resolve_path(package, from.parent().ok_or_else(denied)?, spec, false)?;
             let library = self.library.as_ref();
             if std::ptr::eq(package, self.app) && library.is_some_and(|l| !path.starts_with(l)) {
@@ -2095,6 +2267,15 @@ impl<'a> Graph<'a> {
         }
         // Re-use the root path, pin, labels and identity checks.
         if shared {
+            // The project's own libraries, and their rights, are not for a
+            // package from GitHub.
+            let theirs = |dep: &Dependency| dep.published.is_none();
+            if self.published(package)
+                && !spec.starts_with("kscript/")
+                && self.app.dependencies.get(spec).is_some_and(theirs)
+            {
+                return Err(publisher::refused());
+            }
             return self.library(self.app, spec);
         }
         let path = dep.path.as_ref().ok_or_else(unavailable)?;
@@ -2118,6 +2299,10 @@ impl<'a> Graph<'a> {
                     "Installed package manifest differs from the selected version",
                 ));
             }
+        }
+        let line = self.app.dependencies.get(spec);
+        if let Some(line) = line.and_then(|dep| dep.published.as_ref()) {
+            publisher::check(&loaded, line)?;
         }
         self.packages.insert(spec.to_owned(), Rc::clone(&loaded));
         Ok(loaded)
@@ -2184,12 +2369,20 @@ impl<'a> Graph<'a> {
             }
         }
         if path == package.entry
-            && let Some(pin) = package
+            && let Some(dep) = package
                 .name
                 .as_ref()
                 .and_then(|id| self.app.dependencies.get(id))
-                .and_then(|dep| dep.pin.as_ref())
-            && package_digest(&source, &parts) != pin["sourceSha256"]
+            && (dep
+                .pin
+                .as_ref()
+                .is_some_and(|pin| package_digest(&source, &parts) != pin["sourceSha256"])
+                || dep.published.as_ref().is_some_and(|line| {
+                    let manifest = package.manifest.as_ref();
+                    let manifest = manifest.and_then(|m| m["sha256"].as_str());
+                    let code = package_digest(&source, &parts);
+                    line["sha256"] != publisher::sha256(manifest.unwrap_or_default(), &code)
+                }))
         {
             return Err(error(
                 "KS_LOCK_DRIFT",
@@ -2248,6 +2441,7 @@ impl<'a> Graph<'a> {
         let listen_access = direct.is_some_and(|d| d.listen);
         let write_access = direct.is_some_and(|d| d.write);
         let edit_access = direct.is_some_and(|d| d.edit);
+        let handlers = direct.is_some_and(|d| d.handlers);
         #[cfg(feature = "host")]
         let grants = direct.map(|d| d.grants.clone()).unwrap_or_default();
         #[cfg(feature = "host")]
@@ -2261,6 +2455,7 @@ impl<'a> Graph<'a> {
             (listen_access, "listenDelegated"),
             (write_access, "writeDelegated"),
             (edit_access, "editDelegated"),
+            (handlers, "handlersDelegated"),
         ] {
             if given && let Some(info) = manifest.as_mut() {
                 Rc::make_mut(info)[key] = json!(true);
@@ -2276,7 +2471,7 @@ impl<'a> Graph<'a> {
             package: !std::ptr::eq(package, self.app),
             #[cfg(feature = "lsp")]
             pinned: self.app.dependencies.values().any(|dep| {
-                dep.pin.is_some()
+                (dep.pin.is_some() || dep.published.is_some())
                     && dep
                         .path
                         .as_ref()
@@ -2294,6 +2489,10 @@ impl<'a> Graph<'a> {
             write_access,
             #[cfg(feature = "host")]
             edit_access,
+            #[cfg(feature = "host")]
+            handlers,
+            #[cfg(feature = "host")]
+            chosen: direct.is_some(),
             #[cfg(feature = "host")]
             grants,
             path: path.clone(),
@@ -2545,8 +2744,14 @@ impl<'a> Graph<'a> {
         else {
             unreachable!()
         };
-        if !args.is_empty() {
-            return Err(at_span(bad(), path, Some((start, end))));
+        // `after:` sees every answer. A guard covers every route.
+        let (mut after, mut guards) = (vec![], vec![]);
+        for arg in std::mem::take(args) {
+            match arg.label.as_deref() {
+                Some("after") => after.push(arg),
+                None | Some("prefix") => return Err(at_span(bad(), path, Some((start, end)))),
+                Some(_) => guards.push(arg),
+            }
         }
         let children = std::mem::take(children);
         let mut library = None;
@@ -2669,10 +2874,17 @@ impl<'a> Graph<'a> {
             return Ok(());
         };
         imports.insert("#routes".into(), lib);
+        if !guards.is_empty() {
+            let mut group = syntax::module_child(id, joined, (start, end));
+            group.name = "group".into();
+            group.args[0].value.kind = E::Str("/".into());
+            group.args.extend(guards);
+            joined = vec![syntax::module_child(id, vec![group], (start, end))];
+        }
         let at = |kind| syntax::Expr { kind, start, end };
         stmts[pos].kind = S::Expr(at(E::Scope(
             Box::new(at(E::Name("#routes".into()))),
-            vec![],
+            after,
             joined,
         )));
         Ok(())
@@ -2686,6 +2898,12 @@ pub(crate) fn selected_pin(root: &Path, name: &str) -> Result<bool> {
         return Ok(false);
     };
     Ok(dep.pin.is_some() && dep.path.is_some() && dep.labels.is_disjoint(&app.selection(false)?))
+}
+
+#[cfg(feature = "host")]
+pub(crate) fn depends(root: &Path, name: &str) -> Result<bool> {
+    let app = Package::load(root.to_owned(), None, PathBuf::new())?;
+    Ok(app.dependencies.contains_key(name))
 }
 
 #[cfg(feature = "host")]
@@ -2950,8 +3168,13 @@ pub(crate) fn package_folders(root: &Path) -> Vec<PathBuf> {
     ["dependencies", "devDependencies"]
         .iter()
         .filter_map(|field| manifest[field].as_object())
-        .flat_map(|all| all.values().filter_map(|dep| dep["path"].as_str()))
-        .map(|path| root.join(path))
+        .flat_map(|all| {
+            all.iter()
+                .filter_map(|(id, dep)| match dep["path"].as_str() {
+                    Some(path) => Some(root.join(path)),
+                    None => dep.get("sha256").map(|_| root.join(publisher::folder(id))),
+                })
+        })
         // Under the name it has on disk, as the walk finds it.
         .map(|path| path.canonicalize().unwrap_or(path))
         .collect()
@@ -3490,10 +3713,12 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
         })
         .collect();
     let html: Vec<bool> = graph.iter().map(|m| exports_html(&m.stmts)).collect();
-    let keys: Vec<Option<String>> = graph.iter().map(|m| form_key(&m.stmts)).collect();
+    let events: Vec<Option<(String, String)>> =
+        graph.iter().map(|m| live::words(&m.stmts)).collect();
     let looks: Vec<Option<LookHook>> = graph.iter().map(|m| look_hook(&m.stmts)).collect();
     for module in graph {
         let imports = &module.imports;
+        let place = module.place();
         let listed = module.stmts.iter().filter_map(|s| match &s.kind {
             S::Import { names, .. } => Some(names),
             _ => None,
@@ -3502,6 +3727,7 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
         let mut lifted = vec![];
         let mut refused = None;
         let mut unknown = None;
+        let mut drawn_names = BTreeSet::new();
         let component = |alias: &str| {
             let owner = *imports.get(alias)?;
             (open[owner] && typed[owner]).then_some(hooks[owner].as_slice())
@@ -3682,10 +3908,10 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                         unknown = Some((at, span, "KS_FIELD", "Unknown component field"));
                     }
                 }
-                let forms = keys[imports[alias]]
+                let drawn = events[imports[alias]]
                     .as_ref()
-                    .map(|key| (alias.as_str(), key));
-                let plan = match view_plan(name, children, imports, &html, forms, stmt.start) {
+                    .map(|(words, on)| (alias.as_str(), words.as_str(), on.as_str()));
+                let mut plan = match view_plan(name, children, imports, &html, drawn, stmt.start) {
                     Ok(plan) => plan,
                     // The markup may only fail because of the name.
                     Err(_) if misnamed => None,
@@ -3694,6 +3920,15 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                         None
                     }
                 };
+                if drawn.is_some()
+                    && let Some(c) = children
+                        .iter()
+                        .find(|c| c.property.is_some() && c.name == "later")
+                {
+                    let message =
+                        "later is the text that stands there while a part loads. Rename the field";
+                    unknown = unknown.or(Some((at, (c.start, c.end), "KS_DUPLICATE", message)));
+                }
                 let acts = methods.iter().any(|m| m.action);
                 if let Some(m) = methods.iter().find(|m| match m.name.as_str() {
                     "apply" => acts,
@@ -3707,6 +3942,10 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                         "KS_DUPLICATE",
                         "Reserved component member",
                     ));
+                }
+                if let Some(live) = plan.as_mut().and_then(|plan| plan.live.as_mut()) {
+                    live.place.clone_from(&place);
+                    drawn_names.insert(name.to_string());
                 }
                 for mut declared in
                     lower_component(name, children, &methods, plan, stmt.start, stmt.end)
@@ -3787,6 +4026,27 @@ fn link_policies(graph: &mut [Module]) -> Result<()> {
                 module.statement_file(at),
                 Some(span),
             ));
+        }
+        // `Counter(count: 5)` draws it. The private factory keeps another
+        // name, since the library's checks of the block are in it.
+        for (_, stmt) in &mut lifted {
+            let S::Fn(draw) = &stmt.kind else {
+                continue;
+            };
+            if !drawn_names.contains(&draw.name) {
+                continue;
+            }
+            let factory = module.stmts.iter_mut().find(|s| {
+                matches!(&s.kind, S::Fn(f) if f.name == draw.name
+                    && f.result.as_deref() == Some(MODEL_FACTORY))
+            });
+            if let Some(factory) = factory {
+                std::mem::swap(factory, stmt);
+                if let S::Fn(f) = &mut stmt.kind {
+                    f.name.push_str(".@block");
+                    f.export = false;
+                }
+            }
         }
         for (shift, (at, stmt)) in lifted.into_iter().enumerate() {
             let at = at + shift + 1;
@@ -3919,22 +4179,6 @@ fn exports_html(stmts: &[Stmt]) -> bool {
     })
 }
 
-/// The type `fields(key: Key)` of a component library takes, when it writes
-/// the hidden fields of a component's forms.
-#[cfg(feature = "host")]
-fn form_key(stmts: &[Stmt]) -> Option<String> {
-    stmts.iter().find_map(|s| match &s.kind {
-        S::Fn(f) if f.export && f.name == "fields" => match f.params.as_slice() {
-            [key] => stmts
-                .iter()
-                .any(|s| matches!(&s.kind, S::Type(t) if t.export && t.name == key.ty))
-                .then(|| key.ty.clone()),
-            _ => None,
-        },
-        _ => None,
-    })
-}
-
 /// Each view and the view it is wrapped in, with where that is written.
 type Layouts = Vec<((usize, String), (usize, String), (PathBuf, (usize, usize)))>;
 
@@ -3985,7 +4229,10 @@ fn reject_stray_views(graph: &[Module]) -> Result<()> {
                 && let Some(child) = children.iter().find(|c| c.name == "#html")
             {
                 return Err(at_span(
-                    error("KS_VIEW", "An html view belongs in a component block"),
+                    error(
+                        "KS_VIEW",
+                        "Import \"kscript/component\" as component to write html in a component",
+                    ),
                     module.statement_file(at),
                     Some((child.start, child.end)),
                 ));
@@ -4034,7 +4281,7 @@ impl Fences<'_> {
         };
         let slots: Vec<&str> = self.scope.iter().map(String::as_str).collect();
         match crate::view_html::lower(body, from, &slots, None, alias, at) {
-            Ok((body, layout, _)) => {
+            Ok(crate::view_html::Lowered { body, layout, .. }) => {
                 // The lowered markup replaces the fence, never a guard, an
                 // add-on or a local.
                 f.body.pop();
@@ -4183,7 +4430,8 @@ fn lower_view_declaration(
         .collect();
     let at = (start, end);
     let lowered = crate::view_html::lower(&source, offset, &slots, None, alias, at);
-    Some(lowered.map(|(body, layout, _)| {
+    Some(lowered.map(|made| {
+        let (body, layout) = (made.body, made.layout);
         locals.extend(body);
         let function = syntax::Function {
             builder: None,
@@ -4215,25 +4463,30 @@ fn fence_text(fence: &syntax::Child) -> (usize, String) {
 /// The members a page may call: only those written `action`.
 #[cfg(feature = "host")]
 fn view_component<'a>(
+    name: &'a str,
     children: &'a [syntax::Child],
-    forms: Option<&'a str>,
+    live: Option<(&'a str, &'a str, &'a str)>,
 ) -> crate::views::Component<'a> {
+    let named = |pick: fn(&syntax::Child) -> bool| {
+        let picked = children.iter().filter(move |c| pick(c));
+        picked.map(|c| c.name.as_str()).collect()
+    };
     let inputs = |c: &'a syntax::Child| {
         let params = c.method.iter().flat_map(|m| &m.params);
-        params.map(|p| p.name.as_str()).collect()
+        params
+            .map(|p| (p.name.as_str(), !p.optional && p.default.is_none()))
+            .collect()
     };
     crate::views::Component {
+        name,
+        fields: named(|c| c.property.is_some()),
         actions: children
             .iter()
             .filter(|c| c.action)
             .map(|c| (c.name.as_str(), inputs(c)))
             .collect(),
-        computed: children
-            .iter()
-            .filter(|c| c.computed)
-            .map(|c| c.name.as_str())
-            .collect(),
-        forms,
+        computed: named(|c| c.computed),
+        live,
     }
 }
 
@@ -4456,7 +4709,7 @@ fn component_locals(name: &str, children: &[syntax::Child], start: usize, end: u
             name: String::new(),
             export: false,
             params: vec![],
-            result: None,
+            result: c.method.as_ref().and_then(|method| method.result.clone()),
             body: vec![stmt(S::Return(Some(call)))],
         };
         // The span is its size to the expansion limit: one call, not the block.
@@ -4539,7 +4792,14 @@ fn exported_components<'a>(
 /// file, and neither does a generated part.
 #[cfg(feature = "host")]
 fn share_component(stmt: &mut Stmt, name: &str, exported: bool, methods: &[&syntax::Child]) {
-    let own = |full: &str| full.strip_prefix(name).map(|rest| rest[1..].to_owned());
+    let own = |full: &str| {
+        Some(
+            full.strip_prefix(name)?
+                .get(1..)
+                .unwrap_or_default()
+                .to_owned(),
+        )
+    };
     match &mut stmt.kind {
         S::Type(t) => t.export = exported && own(&t.name).as_deref() == Some("Action"),
         S::Fn(f) => {
@@ -4672,7 +4932,8 @@ fn lower_component(
         })
     };
     let mut declared = vec![];
-    if !methods.is_empty() {
+    let live = plan.as_ref().is_some_and(|plan| plan.live.is_some());
+    if live || !methods.is_empty() {
         declared.push(stmt(record("Patch", "interface", fields.clone(), true)));
     }
     let actions: Vec<&syntax::Child> = methods.iter().copied().filter(|m| m.action).collect();
@@ -4731,6 +4992,10 @@ fn lower_component(
                 })
             })
             .collect();
+        if child.action && unwritten {
+            live::early(&mut inner.body);
+            live::finish(&mut inner.body, (child.start, child.end));
+        }
         body.append(&mut inner.body);
         inner.body = body;
         let wrapper_params: Vec<Param> = std::iter::once(this(name))
@@ -4748,6 +5013,9 @@ fn lower_component(
                 })
                 .collect(),
         ));
+        if live && child.action {
+            declared.push(live::patched(name, child, call.clone(), (start, end)));
+        }
         let merged = expr(E::Map(
             fields
                 .iter()
@@ -4827,11 +5095,22 @@ fn lower_component(
             end: child.end,
         });
     }
-    if !actions.is_empty() {
-        declared.extend(lower_apply(name, &actions, start, end));
+    if live || !actions.is_empty() {
+        declared.extend(lower_apply(name, &actions, live, start, end));
     }
-    if let Some(plan) = plan {
-        declared.extend(lower_dispatch(name, !actions.is_empty(), plan, start, end));
+    match plan {
+        Some(ViewPlan {
+            result,
+            live: Some(plan),
+            body,
+        }) => {
+            let at = (start, end);
+            declared.extend(live::lower(
+                name, children, &actions, plan, &result, body, at,
+            ));
+        }
+        Some(plan) => declared.extend(lower_dispatch(name, !actions.is_empty(), plan, start, end)),
+        None => {}
     }
     declared
 }
@@ -4841,8 +5120,8 @@ fn lower_component(
 #[cfg(feature = "host")]
 struct ViewPlan {
     result: String,
-    /// The type of the key its `on:submit` forms print.
-    key: Option<String>,
+    /// What a library that draws live pages needs beside it.
+    live: Option<live::Plan>,
     body: Vec<Stmt>,
 }
 
@@ -4853,7 +5132,7 @@ fn view_plan(
     children: &[syntax::Child],
     imports: &BTreeMap<String, usize>,
     html: &[bool],
-    forms: Option<(&str, &String)>,
+    drawn: Option<(&str, &str, &str)>,
     start: usize,
 ) -> std::result::Result<Option<ViewPlan>, crate::views::Rejection> {
     let Some(fence) = children.iter().find(|c| c.name == "#html") else {
@@ -4885,24 +5164,26 @@ fn view_plan(
         .filter(|c| c.property.is_some())
         .map(|c| c.name.as_str())
         .collect();
-    let component = view_component(children, forms.map(|(library, _)| library));
+    let component = view_component(name, children, drawn);
     let at = (start, fence.end);
-    let (built, layout, keyed) =
-        crate::view_html::lower(&source, offset, &fields, Some(&component), alias, at)
-            .map_err(|rejection| helper_control(rejection, &source, offset, children))?;
-    if let Some(layout) = layout {
+    let built = crate::view_html::lower(&source, offset, &fields, Some(&component), alias, at)
+        .map_err(|rejection| helper_control(rejection, &source, offset, children))?;
+    if let Some(layout) = built.layout {
         return Err(reject(
             "A component has no layout. Give its view to a page",
             layout.span,
         ));
     }
     let mut body = component_locals(name, children, at.0, at.1);
-    body.extend(built);
+    body.extend(built.body);
     Ok(Some(ViewPlan {
         result: format!("{alias}.Html"),
-        key: forms
-            .filter(|_| keyed)
-            .map(|(library, key)| format!("{library}.{key}")),
+        live: drawn.map(|(library, ..)| live::Plan {
+            library: library.to_owned(),
+            place: String::new(),
+            calls: built.calls,
+            bound: built.bound,
+        }),
         body,
     }))
 }
@@ -4928,8 +5209,14 @@ fn component_param(name: &str, ty: &str, start: usize, end: usize) -> syntax::Pa
 /// input is a `Validation` failure that lists each one in `errors`, and the
 /// action never runs. Text is read by the declared type ([`syntax::Markup`]).
 #[cfg(feature = "host")]
-fn lower_apply(name: &str, actions: &[&syntax::Child], start: usize, end: usize) -> Vec<Stmt> {
-    use syntax::{Arg, E, Expr, Refinement};
+fn lower_apply(
+    name: &str,
+    actions: &[&syntax::Child],
+    live: bool,
+    start: usize,
+    end: usize,
+) -> Vec<Stmt> {
+    use syntax::{Arg, E, Expr};
     let expr = |kind| Expr { kind, start, end };
     let stmt = |kind| Stmt { kind, start, end };
     let local = |text: &str| expr(E::Name(text.into()));
@@ -4981,35 +5268,19 @@ fn lower_apply(name: &str, actions: &[&syntax::Child], start: usize, end: usize)
         let mut call_args = vec![arg(local("this"))];
         if !method.params.is_empty() {
             let input = format!("{name}.@in_{}", child.name);
-            declared.push(stmt(S::Type(Refinement {
-                sealed: false,
-                export: false,
-                optional: vec![],
-                members: method
+            let members = method.params.iter();
+            // One with a default may stay out.
+            let optional = |p: &&syntax::Param| p.optional || p.default.is_some();
+            declared.push(stmt(S::Type(live::interface(
+                input.clone(),
+                members.map(|p| (p.name.clone(), p.ty.clone())).collect(),
+                method
                     .params
                     .iter()
-                    .map(|p| (p.name.clone(), p.ty.clone()))
+                    .filter(optional)
+                    .map(|p| p.name.clone())
                     .collect(),
-                name: input.clone(),
-                base: "interface".into(),
-                requires: vec![],
-                params: vec![],
-                contract: vec![],
-                pattern: None,
-                min: None,
-                max: None,
-                one_of: false,
-                fold: 0,
-                with: vec![],
-                choices: vec![],
-                spans: vec![],
-                hidden: false,
-                private: vec![],
-                mapping: None,
-                rules: vec![],
-                asked: None,
-                error: false,
-            })));
+            ))));
             let sent = Box::new(local("input"));
             arm.push(stmt(S::Bind {
                 mode: "let".into(),
@@ -5028,15 +5299,44 @@ fn lower_apply(name: &str, actions: &[&syntax::Child], start: usize, end: usize)
                 )),
             }));
             for p in &method.params {
-                call_args.push(arg(property(local("args"), &p.name)));
+                let sent = property(local("args"), &p.name);
+                let left = match (&p.default, p.optional) {
+                    (Some(default), _) => default.clone(),
+                    (None, true) => expr(E::Null),
+                    (None, false) => {
+                        call_args.push(arg(sent));
+                        continue;
+                    }
+                };
+                let given = binary(expr(E::Str(p.name.clone())), "in", local("args"));
+                let either = E::Ternary(Box::new(given), Box::new(sent), Box::new(left));
+                call_args.push(arg(expr(either)));
             }
         }
+        if live {
+            // The inputs are read and nothing else happens.
+            let run = expr(E::Unary("not".into(), Box::new(local("#run"))));
+            let nothing = expr(E::Map(vec![], vec![]));
+            arm.push(stmt(S::If(
+                vec![(run, vec![stmt(S::Return(Some(nothing)))])],
+                vec![],
+            )));
+        }
+        let called = if live { ".@patch:" } else { "." };
         arm.push(stmt(S::Return(Some(expr(E::Call(
-            Box::new(local(&format!("{name}.{}", child.name))),
+            Box::new(local(&format!("{name}{called}{}", child.name))),
             call_args,
         ))))));
-        let case = property(property(local(name), "Action"), &child.name);
+        let case = match live {
+            true => expr(E::Str(child.name.clone())),
+            false => property(property(local(name), "Action"), &child.name),
+        };
         arms.push((binary(local("action"), "==", case), arm));
+    }
+    if live {
+        let draws = actions.iter().any(|a| a.name == "draw");
+        declared.extend(live::apply(name, arms, draws, (start, end)));
+        return declared;
     }
     declared.push(stmt(S::Fn(syntax::Function {
         builder: None,
@@ -5059,7 +5359,7 @@ fn lower_apply(name: &str, actions: &[&syntax::Child], start: usize, end: usize)
 
 /// `Counter.view(this)` builds the view from the state. With actions,
 /// `Counter.dispatch(this, action, input)` is the view of what
-/// `Counter.apply` returns. Both take the key last when a form prints it.
+/// `Counter.apply` returns.
 #[cfg(feature = "host")]
 fn lower_dispatch(name: &str, acts: bool, plan: ViewPlan, start: usize, end: usize) -> Vec<Stmt> {
     use syntax::{Arg, E, Expr};
@@ -5078,12 +5378,7 @@ fn lower_dispatch(name: &str, acts: bool, plan: ViewPlan, start: usize, end: usi
         end,
     };
     let this = || component_param("this", name, start, end);
-    let key = plan
-        .key
-        .as_ref()
-        .map(|ty| component_param(crate::view_html::KEY, ty, start, end));
-    let params = std::iter::once(this()).chain(key.clone()).collect();
-    let mut declared = vec![function("view", params, plan.body.clone())];
+    let mut declared = vec![function("view", vec![this()], plan.body.clone())];
     if acts {
         let call = |of: &str, args: Vec<Expr>| {
             let args = args.into_iter().map(|value| Arg {
@@ -5097,24 +5392,25 @@ fn lower_dispatch(name: &str, acts: bool, plan: ViewPlan, start: usize, end: usi
         };
         let given = ["this", "action", "input"].map(|n| expr(E::Name(n.into())));
         let next = call("apply", given.into());
-        let mut params = vec![
+        let params = vec![
             this(),
             component_param("action", &format!("{name}.Action"), start, end),
             component_param("input", "map", start, end),
         ];
-        let mut shown = vec![next];
-        if let Some(key) = key {
-            shown.push(expr(E::Name(key.name.clone())));
-            params.push(key);
-        }
         let body = vec![Stmt {
-            kind: S::Return(Some(call("view", shown))),
+            kind: S::Return(Some(call("view", vec![next]))),
             start,
             end,
         }];
         declared.push(function("dispatch", params, body));
     }
     declared
+}
+
+/// Whether a component library with these statements draws live pages.
+#[cfg(feature = "host")]
+pub(crate) fn draws_live(stmts: &[Stmt]) -> bool {
+    live::words(stmts).is_some()
 }
 
 #[cfg(feature = "host")]
@@ -5295,7 +5591,9 @@ pub(crate) fn block_type(
             }
         }
     }
-    if record.members.is_empty() && record.with.is_empty() {
+    // A component may show only what it reads when it is drawn.
+    let drawn = children.iter().any(|c| c.name == "#html" || c.look);
+    if record.members.is_empty() && record.with.is_empty() && !drawn {
         return None;
     }
     let rules = children.iter().filter_map(|c| c.rule.as_deref().cloned());
@@ -5336,7 +5634,10 @@ pub(crate) fn block_type(
         .skip(1)
         .filter_map(|arg| header_list(name, export, arg))
         .collect();
-    let mut declared = vec![stmt(S::Type(record)), stmt(S::Type(field))];
+    let mut declared = vec![stmt(S::Type(record))];
+    if !(field.members.is_empty() && field.with.is_empty()) {
+        declared.push(stmt(S::Type(field)));
+    }
     declared.extend(own.map(|own| stmt(S::Type(own))));
     declared.extend(lists.into_iter().map(|list| stmt(S::Type(list))));
     declared.extend(targets.into_iter().map(|target| stmt(S::Type(target))));

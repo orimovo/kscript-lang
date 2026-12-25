@@ -540,7 +540,48 @@ pub enum Markup {
     /// that declares them, not a view library.
     #[cfg(feature = "host")]
     Input,
+    /// How many bytes the files of the record of this name may hold, or 0.
+    #[cfg(feature = "host")]
+    Files(String),
+    /// The kind of a control, for the input of this name in this record, whose
+    /// type it has to fit.
+    #[cfg(feature = "host")]
+    Fits(Box<(String, String)>),
+    /// What a page sends back as text: the value of an action's input, or what
+    /// a control shows.
+    Given,
+    /// The value of the component field of this name as the JSON that the page
+    /// keeps. `true` when an action or a control is known to change it, so that
+    /// a type that cannot leave the server is an error here.
+    #[cfg(feature = "host")]
+    Keep(String, bool),
+    /// A value that the page passed to a component, or what these properties of
+    /// it lead to, such as `issue.id`. It is signed and never written.
+    #[cfg(feature = "host")]
+    Passed(String),
+    /// What names the record that this field of a component holds or points to:
+    /// the value of `id` or `orderId`, or the `id` of the record. Else null.
+    #[cfg(feature = "host")]
+    Names(String),
+    /// A part that the compiler wrote for the component that the first item of
+    /// the list names, called with the rest.
+    #[cfg(feature = "host")]
+    Part(&'static str),
+    /// `on:done.Row.more`: the name of that component, once it has this action
+    /// with these inputs, for the named action that listens. In a box, because
+    /// every expression is as large as the largest kind.
+    #[cfg(feature = "host")]
+    Told(Box<Told>),
 }
+
+/// The action, its inputs, and the action that listens.
+#[cfg(feature = "host")]
+pub type Told = (String, Vec<(String, bool)>, String);
+
+// Reading nested source takes stack for each level, and Windows gives the main
+// thread 1 MiB. A larger part belongs in a box.
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(size_of::<Markup>() <= 48);
 
 /// The parameter of a shorthand callback such as `.active` or `->trim()`.
 pub const IMPLICIT: &str = "#it";
@@ -3432,7 +3473,16 @@ impl<'a> Parser<'a> {
         }
         self.need("with")?;
         self.need("[")?;
+        let written = self.peek();
         let base = self.name()?;
+        if base == "interface" {
+            return Err(diagnostic_at(
+                "KS_TYPE",
+                "Rules need int, handle or string. Write struct for a record",
+                written.start,
+                written.end,
+            ));
+        }
         self.need("]")?;
         let rules = self.type_rules(name, base, false)?;
         Ok(Refinement {

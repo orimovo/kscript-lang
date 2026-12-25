@@ -12,6 +12,7 @@ Choose a new directory. The CLI uses the local library catalogue and needs no ne
 | `kscript make app shop --fullstack` | The same, and a page with a form |
 | `kscript make app invoice` | A command-line application with a typed user, a greeting and a test |
 | `kscript make app site --web` | An HTTP listener with a page, reusable components and a data file |
+| `kscript make app my-notes --desktop` | A window with a counter and a menu, ready for `kscript build --app` ([windows](desktop.md)). Unreleased: an older catalogue answers `KS_CATALOG` |
 | `kscript make app tracker --issues` | An issue tracker with sign-in, SQL, a job and a component that also updates in place |
 | `kscript make lib acme/pricing pricing` | A library with its own manifest and exported function |
 
@@ -136,6 +137,8 @@ kscript make test Invoice
 kscript make schedule
 kscript test
 ```
+
+`kscript make window Notes` writes a [window](desktop.md) to run with `kscript windows/notes.kscript`. `kscript make component NoteCard --for window` writes a component that draws itself in one. Both name the packages that the project still needs.
 
 Open `_components/invoice-card.kscript` and import the component in a page as needed. Generators leave permissions and dependencies unchanged, unless you say yes to [libraries that are missing](#missing-libraries). The deployment command discovers generated environment files automatically. Inspect each file before use. The generators produce source code. For example, generating a job creates its data and state transitions. It does not start a background worker. `kscript make schedule` takes no name: it writes the one `schedule.kscript` that [`kscript schedule`](scheduling.md) runs.
 

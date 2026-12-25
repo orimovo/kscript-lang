@@ -4,6 +4,7 @@
 //! is part of the `host` builds, which can serve.
 #![cfg(feature = "host")]
 
+use crate::support;
 use serde_json::Value;
 use std::{fs, path::PathBuf, process::Command};
 
@@ -411,4 +412,198 @@ fn a_policies_file_cannot_borrow_a_routes_files_rights_or_take_guards() {
     );
     let (_, data) = p.run(&["check", "main.kscript"]);
     assert_eq!(data["diagnostics"][0]["code"], "KS_BOOTSTRAP", "{data}");
+}
+
+// A project whose packages are the reviewed kscript/http and a kscript/routes
+// that has no more than these cases need.
+impl Project {
+    fn package(&self, folder: &str, name: &str, index: &str, dependencies: Value) {
+        let src = self.0.join(folder).join("src");
+        fs::create_dir_all(&src).unwrap();
+        let manifest = serde_json::json!({
+            "schemaVersion": 1, "kind": "library", "name": name, "version": "1.0.0",
+            "exports": {".": "src/index.kscript"}, "dependencies": dependencies,
+        });
+        self.put(&format!("{folder}/kscript.json"), &manifest.to_string());
+        self.put(&format!("{folder}/src/index.kscript"), index);
+        self.put(
+            &format!("{folder}/src/want.kscript"),
+            "export fn want(): string => \"/\"\n",
+        );
+    }
+
+    fn with_files(name: &str) -> Option<Self> {
+        let (_, catalogue) = support::catalogue().filter(|_| support::released())?;
+        let p = Self::new(name);
+        fs::create_dir_all(p.0.join("http/src")).unwrap();
+        for (path, text) in catalogue["files"].as_object().unwrap() {
+            let file = path.strip_prefix("kscript-http/");
+            if let Some(file) = file.filter(|f| *f == "kscript.json" || f.starts_with("src/")) {
+                p.put(&format!("http/{file}"), text.as_str().unwrap());
+            }
+        }
+        let http = serde_json::json!({"kscript/http": {"shared": true}});
+        p.package(
+            "routes-lib",
+            "kscript/routes",
+            &files_library(),
+            http.clone(),
+        );
+        p.package("twin", "acme/routes", &files_library(), http.clone());
+        p.package("shelf", "acme/shelf", SHELF, http.clone());
+        p.package("names", "acme/names", NAMES, serde_json::json!({}));
+        let folders = [
+            ("kscript/http", "http"),
+            ("kscript/routes", "routes-lib"),
+            ("acme/routes", "twin"),
+            ("acme/shelf", "shelf"),
+            ("acme/names", "names"),
+        ];
+        let folders = folders.map(|(name, path)| {
+            let mut package = serde_json::json!({"path": path});
+            if name != "acme/names" {
+                package["listen"] = true.into();
+            }
+            (name.to_owned(), package)
+        });
+        let dependencies: serde_json::Map<String, Value> = folders.into_iter().collect();
+        let manifest = serde_json::json!({"schemaVersion": 1, "dependencies": dependencies});
+        p.put("kscript.json", &manifest.to_string());
+        Some(p)
+    }
+
+    /// The last line of the program.
+    fn last(&self) -> String {
+        self.run(&["lock", "main.kscript"]);
+        let output = self.output(&["run", "main.kscript"]);
+        output.as_str().unwrap().lines().last().unwrap().to_owned()
+    }
+}
+
+fn files_library() -> String {
+    format!(
+        "{LIB}import \"kscript/http\" as web\n\
+         export interface Files {{ prefix: string }}\n\
+         export fn files(rest: string): Files => {{prefix: rest}}\n\
+         export fn sent(asked: web.Request): bool => web.serveFile(asked)\n\
+         export fn handleFiles(value: Files): string => value.prefix\n\
+         export fn autoFiles(): bool => false\n"
+    )
+}
+
+/// Sends files behind a check of its own, under the names of the libraries.
+const SHELF: &str = "import \"kscript/http\" as http\n\
+    export fn serveFile(request: http.Request): bool => http.serveFile(request, \"/private/\")\n\
+    export fn sendPrivate(request: http.Request): bool => serveFile(request)\n\
+    export fn files(): bool => true\n\
+    export fn autoFiles(): bool => false\n";
+
+/// The same names, and nothing is ever sent.
+const NAMES: &str = "export fn serveFile(): bool => true\n\
+    export fn files(): bool => true\n\
+    export fn autoFiles(): bool => false\n";
+
+// kscript/routes answers a path without a route with a file of the public
+// folder only while `autoFiles()` is true.
+#[test]
+fn a_program_that_names_a_files_route_gets_no_automatic_files() {
+    let Some(p) = Project::with_files("auto-files") else {
+        return;
+    };
+    let import = "import \"kscript/routes\" as routes\n";
+    let web = "import \"kscript/http\" as web\n";
+    let shown = |source: &str| {
+        p.put(
+            "main.kscript",
+            &format!("{source}echo routes.autoFiles()\n"),
+        );
+        p.last()
+    };
+    // The library's own mentions do not count.
+    assert_eq!(shown(import), "true");
+    for named in [
+        "fn shelf(): routes.Files => routes.files(\"a\")\n",
+        "fn shelf() => routes.files(\"a\")\n",
+        "fn shelf(): routes.Files => {prefix: \"a\"}\n",
+        "fn shelf(all: list<routes.Files>): int => all.length\n",
+        "interface Shelf { held: routes.Files? }\n",
+        "fn send(): string => routes.handleFiles({prefix: \"a\"})\n",
+    ] {
+        assert_eq!(shown(&format!("{import}{named}")), "false", "{named}");
+    }
+    for sends in [
+        "fn send(request: web.Request): bool => web.serveFile(request)\n",
+        "fn send(all: list<web.Request>): list => all->map(fn(one) => web.serveFile(one))\n",
+        // Whatever the function that does it is called.
+        "export fn serveFile(request: web.Request): bool => web.serveFile(request)\n",
+    ] {
+        assert_eq!(shown(&format!("{import}{web}{sends}")), "false", "{sends}");
+    }
+    // A listed name counts, used or not.
+    let listed = "import \"kscript/routes\" as routes { files }\n";
+    assert_eq!(shown(listed), "false");
+    // A listed route file keeps its own name for the library, while its routes
+    // move into the entry.
+    p.put(
+        "routes/web.kscript",
+        &WEB.replace("../lib.kscript", "kscript/routes"),
+    );
+    let api = API.replace("../lib.kscript", "kscript/routes");
+    let api = api
+        .replace(" as routes", " as assets")
+        .replace("\nroutes {", "\nassets {");
+    p.put("routes/api.kscript", &api);
+    let app = APP.replace("./lib.kscript", "kscript/routes");
+    p.put("main.kscript", &format!("{app}echo routes.autoFiles()\n"));
+    assert_eq!(p.last(), "true");
+    p.put(
+        "routes/api.kscript",
+        &format!("{api}fn shelf(): assets.Files => assets.files(\"a\")\n"),
+    );
+    assert_eq!(p.last(), "false");
+}
+
+// The finished program decides, and never a name that anybody can give.
+#[test]
+fn a_module_that_sends_files_ends_automatic_files_whatever_it_exports() {
+    let Some(p) = Project::with_files("auto-modules") else {
+        return;
+    };
+    p.put("shelf.kscript", SHELF);
+    p.put("names.kscript", NAMES);
+    let shown = |import: &str, code: &str| {
+        let head = "import \"kscript/routes\" as routes\n";
+        let source = format!("{head}{import}\n{code}\necho routes.autoFiles()\n");
+        p.put("main.kscript", &source);
+        p.last()
+    };
+    for from in ["./shelf.kscript", "acme/shelf"] {
+        let whole = format!("import \"{from}\" as shelf");
+        let listed = format!("import \"{from}\" {{ sendPrivate }}");
+        for import in [whole, listed] {
+            assert_eq!(shown(&import, ""), "false", "{import}");
+        }
+    }
+    for from in ["./names.kscript", "acme/names"] {
+        let import = format!("import \"{from}\" as names");
+        let code = "echo names.serveFile() and names.files()";
+        assert_eq!(shown(&import, code), "true", "{from}");
+    }
+}
+
+#[test]
+fn only_the_routes_library_of_the_application_may_send_files_by_itself() {
+    let Some(p) = Project::with_files("auto-twins") else {
+        return;
+    };
+    p.put("twin.kscript", &files_library());
+    let asked = |from: &str| {
+        let source = format!("import \"{from}\" as routes\necho routes.autoFiles()\n");
+        p.put("main.kscript", &source);
+        p.last()
+    };
+    assert_eq!(asked("kscript/routes"), "true");
+    for twin in ["./twin.kscript", "acme/routes"] {
+        assert_eq!(asked(twin), "false", "{twin}");
+    }
 }

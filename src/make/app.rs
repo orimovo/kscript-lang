@@ -7,11 +7,12 @@ use super::words::{Words, answer, attended, bad_word, refused};
 use super::*;
 use std::borrow::Cow;
 
-const KINDS: [(&str, &str); 4] = [
+const KINDS: [(&str, &str); 5] = [
     ("app", "a program for the command line"),
     ("api", "an HTTP API"),
     ("fullstack", "pages and an API"),
     ("web", "one page and a data file"),
+    ("desktop", "a program with a window"),
 ];
 const DATABASES: [&str; 3] = ["sqlite", "postgres", "none"];
 /// The choices of a project that serves an API.
@@ -99,7 +100,7 @@ impl Choices {
             .chain(["issues"])
             .filter(|kind| words.has(&format!("--{kind}")))
             .collect();
-        words.one_of(&["--api", "--fullstack", "--web", "--issues"])?;
+        words.one_of(&["--api", "--fullstack", "--web", "--desktop", "--issues"])?;
         let mut choices = Self {
             kind: given.first().unwrap_or(&"app").to_string(),
             database: DATABASES[0].to_owned(),

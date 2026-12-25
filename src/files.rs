@@ -3,12 +3,10 @@
 // owns types and caching. This module only confines a name, hashes a static
 // file and streams either, cutting the reply short if the file is rewritten
 // before the last frame.
-// As with other grants the tree must be trusted: a directory swapped during a
-// request cannot be prevented with path checks.
 use crate::{
     gc::Shared,
     sha256,
-    system::{changed, existing, metadata, resolve},
+    system::{Found, changed, opened},
     values::Val,
 };
 use std::{
@@ -37,18 +35,41 @@ pub(crate) type Stamp = (u64, Option<std::time::SystemTime>, u64, u64, i64, i64)
 #[derive(Default)]
 pub struct Files(HashMap<PathBuf, (Stamp, String)>);
 
-// Lowercase requests only. This refuses percent escapes, dot files, parent
-// segments, drive and stream syntax and short names. A case-insensitive file
-// system can still answer with a file whose stored name has capitals.
-fn plain(name: &str) -> bool {
-    let part = |part: &str| {
-        !part.starts_with('.')
-            && !part.is_empty()
-            && part
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
-    };
-    name.len() <= MAX_NAME && name.split('/').count() <= MAX_DEPTH && name.split('/').all(part)
+// The name that a request path means, read once. An escape that hides a letter,
+// a slash or a dot is refused, so a check of the raw path sees the same name.
+// Dot files, parent segments, drive and stream syntax are no names.
+fn named(raw: &str) -> Option<String> {
+    let mut name = Vec::with_capacity(raw.len());
+    let mut bytes = raw.bytes();
+    while let Some(byte) = bytes.next() {
+        name.push(if byte == b'%' {
+            let digit = |byte: Option<u8>| char::from(byte?).to_digit(16);
+            let byte = (digit(bytes.next())? * 16 + digit(bytes.next())?) as u8;
+            if byte.is_ascii_alphanumeric() || b"-._~/\\".contains(&byte) {
+                return None;
+            }
+            byte
+        } else {
+            byte
+        });
+    }
+    let name = String::from_utf8(name).ok()?;
+    let part = |part: &str| !part.starts_with('.') && crate::system::plain(part);
+    let fits = name.len() <= MAX_NAME && name.split('/').count() <= MAX_DEPTH;
+    let shown = !name.contains(char::is_control);
+    (fits && shown && name.split('/').all(part)).then_some(name)
+}
+
+// A disk that reads capitals, accents or short names another way must not
+// answer where a server with another disk would not.
+fn stored(root: &Path, name: &str, deadline: Instant) -> bool {
+    let mut folder = root.to_path_buf();
+    name.split('/').all(|part| {
+        let entries = fs::read_dir(&folder).into_iter().flatten().flatten();
+        folder.push(part);
+        let mut entries = entries.take_while(|_| Instant::now() < deadline);
+        entries.any(|entry| entry.file_name() == part)
+    })
 }
 
 pub(crate) fn stamp(meta: &fs::Metadata) -> Stamp {
@@ -62,45 +83,50 @@ pub(crate) fn stamp(meta: &fs::Metadata) -> Stamp {
     (meta.len(), meta.modified().ok(), dev, ino, ctime, nanos)
 }
 
-// Open once and check the handle, so the final component cannot be swapped
-// for a link between the check and the read.
-fn open(root: &Path, name: &str, deadline: Instant) -> Option<(PathBuf, fs::File, fs::Metadata)> {
-    if !plain(name) {
-        return None;
-    }
-    let path = resolve(&Some(root.to_path_buf()), name, deadline).ok()?;
-    let before = metadata(&path).ok()?;
-    if !before.is_file() {
-        return None;
-    }
-    let file = fs::File::open(&path).ok()?;
-    let meta = file.metadata().ok()?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if meta.nlink() != 1 || meta.dev() != before.dev() || meta.ino() != before.ino() {
-            return None;
-        }
-    }
-    meta.is_file().then_some((path, file, meta))
+// The file and what is known of it from its handle, for the names that a visitor
+// may ask for.
+fn asset(root: &Path, name: &str, deadline: Instant) -> Option<(PathBuf, fs::File, Found)> {
+    let (file, found) = opened(&Some(root.to_path_buf()), name, deadline).ok()?;
+    Some((root.join(name), file, found))
 }
 
 impl Files {
-    /// `{size, sha256}` for a servable file, otherwise null. A refused name
-    /// and a missing file give the same answer.
-    pub fn info(&mut self, root: &Path, name: &str, deadline: Instant) -> Checked<Val> {
-        let Some((path, mut file, meta)) = open(root, name, deadline) else {
-            return Ok(Val::Null);
+    /// `{size, sha256, changed}` for a servable file, otherwise null. A refused
+    /// name and a missing file give the same answer, and `note` hears which. The
+    /// hash of a large file is empty.
+    pub fn info(
+        &mut self,
+        root: &Path,
+        raw: &str,
+        deadline: Instant,
+        note: impl Fn(&str),
+    ) -> Checked<Val> {
+        let refused = |why: &str| {
+            note(why);
+            Ok(Val::Null)
         };
-        if meta.len() > MAX_FILE {
-            return Ok(Val::Null);
-        }
+        let Some(name) = named(raw) else {
+            return refused("A name with a dot in front, or that some systems cannot hold");
+        };
+        let Some((path, mut file, meta)) = asset(root, &name, deadline) else {
+            let there = root.join(&name).symlink_metadata();
+            return match there.is_ok_and(|meta| !meta.is_dir()) {
+                true => refused("A link, or a file with a second name"),
+                false => Ok(Val::Null),
+            };
+        };
         let now = stamp(&meta);
         let hash = match self.0.get(&path) {
             // Without identity and change time a stamp can repeat.
             Some((old, hash)) if cfg!(unix) && *old == now => hash.clone(),
             _ => {
-                let hash = digest(&mut file, meta.len(), deadline)?;
+                if !stored(root, &name, deadline) {
+                    return refused("The name on the disk has other capitals or accents");
+                }
+                let hash = match meta.len() {
+                    size if size > MAX_FILE => String::new(),
+                    size => digest(&mut file, size, deadline)?,
+                };
                 self.0.insert(path, (now, hash.clone()));
                 hash
             }
@@ -108,6 +134,7 @@ impl Files {
         Ok(Val::Map(Shared::new(BTreeMap::from([
             ("size".into(), Val::Int(meta.len() as i64)),
             ("sha256".into(), Val::Str(hash.into())),
+            ("changed".into(), Val::Int(changed(&meta))),
         ]))))
     }
 
@@ -119,7 +146,7 @@ impl Files {
         sha256: &str,
         deadline: Instant,
     ) -> Option<(fs::File, Stamp)> {
-        let (path, file, meta) = open(root, name, deadline)?;
+        let (path, file, meta) = asset(root, &named(name)?, deadline)?;
         let (old, hash) = self.0.get(&path)?;
         (*old == stamp(&meta) && hash == sha256).then_some((file, *old))
     }
@@ -134,17 +161,28 @@ fn steady(size: u64) -> Duration {
     STALL + Duration::from_secs(size / MIN_RATE)
 }
 
-/// `length` bytes of a file below the --read folder, unless it is no longer of
-/// this size and age.
+/// Whether a name below the --public folder is also below the --read folder.
+pub(crate) fn below(root: &Path, raw: &str, read: &Option<PathBuf>) -> bool {
+    let both = named(raw).zip(read.as_deref());
+    both.is_some_and(|(name, read)| root.join(name).starts_with(read))
+}
+
+/// A file below the --public folder, which `info` has looked at.
+pub(crate) fn public(root: &Path, raw: &str, deadline: Instant) -> Option<fs::File> {
+    Some(asset(root, &named(raw)?, deadline)?.1)
+}
+
+/// A file below the --read folder.
+pub(crate) fn chosen(root: &Option<PathBuf>, name: &str, deadline: Instant) -> Option<fs::File> {
+    Some(opened(root, name, deadline).ok()?.0)
+}
+
+/// `length` bytes of a file, unless it is no longer of this size and age.
 pub(crate) fn part(
-    root: &Option<PathBuf>,
-    name: &str,
+    mut file: fs::File,
     (from, length): (i64, i64),
     seen: (i64, i64),
-    deadline: Instant,
 ) -> Option<Rest> {
-    let (path, meta) = existing(root, name, deadline).ok()?;
-    let mut file = crate::system::open(&path, fs::OpenOptions::new().read(true), &meta).ok()?;
     let meta = file.metadata().ok()?;
     let same = (i64::try_from(meta.len()).ok()?, changed(&meta)) == seen;
     let (from, left) = (u64::try_from(from).ok()?, u64::try_from(length).ok()?);
@@ -203,8 +241,13 @@ impl Rest {
         buffer.resize(want, 0);
         self.file.read_exact(buffer).map_err(|_| "KS_IO")?;
         self.left -= want as u64;
-        if self.left == 0 && stamp(&self.file.metadata().map_err(|_| "KS_IO")?) != self.seen {
-            return Err("KS_IO");
+        if self.left == 0 {
+            // Not the time of its last change of any kind: a file that another
+            // one replaced meanwhile has a new one and is still whole.
+            let now = stamp(&self.file.metadata().map_err(|_| "KS_IO")?);
+            if (now.0, now.1) != (self.seen.0, self.seen.1) {
+                return Err("KS_IO");
+            }
         }
         Ok(true)
     }

@@ -24,8 +24,10 @@ tag="v$version"
 cd dist
 archives=(kscript-{linux,macos,windows}-{x64,arm64}-{dev,prod}.zip)
 installers=(kscript-setup-{linux,macos}-{x64,arm64}-{dev,prod} kscript-setup-windows-{x64,arm64}-{dev,prod}.exe)
-files=("${archives[@]}" "${installers[@]}")
-test "$(find . -type f | wc -l)" -eq 24
+# What `kscript build --app` puts a program into for another system.
+runtimes=(kscript-runtime-{linux,macos,windows}-{x64,arm64})
+files=("${archives[@]}" "${installers[@]}" "${runtimes[@]}")
+test "$(find . -type f | wc -l)" -eq 30
 # Editors read the extension on its own. It is the one inside every developer archive.
 vsix=kscript-ide.vsix
 unzip -p kscript-linux-x64-dev.zip "$vsix" > "$vsix"

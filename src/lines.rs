@@ -3,7 +3,7 @@
 //! whether the name still belongs to the file that the first call saw.
 use crate::{
     gc::Shared,
-    system::{Checked, existing, fill, open},
+    system::{Checked, fill, opened},
     values::{MAX_BYTES, MAX_ITEMS, Val},
 };
 use std::{
@@ -38,7 +38,9 @@ pub fn call(root: &Option<PathBuf>, args: &[Val], deadline: Instant) -> Checked<
     if seen.is_some_and(|(until, _)| from >= until) {
         return Ok(Val::Null);
     }
-    let (path, meta) = existing(root, name, deadline).map_err(|code| match code {
+    let found = opened(root, name, deadline);
+    // Whatever has the name at the first call is the file. Later no other is.
+    let (mut input, meta) = found.map_err(|code| match code {
         "KS_FILE_MISSING" if seen.is_some() => CHANGED,
         code => code,
     })?;
@@ -52,7 +54,6 @@ pub fn call(root: &Option<PathBuf>, args: &[Val], deadline: Instant) -> Checked<
     if meta.len() < until || known.is_some_and(|(known, _)| known != file) {
         return Err(CHANGED);
     }
-    let mut input = open(&path, fs::OpenOptions::new().read(true), &meta)?;
     let back = from.min(BEFORE);
     let left = until - from;
     // Nearly always enough. A longer line needs all that one value may hold,

@@ -206,7 +206,7 @@ For forms that update one part of a page, see [components](components.md).
 
 ## Static files and CSS
 
-`http.serveFile` sends files below `/static/` from the folder you grant with `--public`. Call it before the routes.
+`http.serveFile` sends files below `/static/` from the folder you grant with `--public`. Call it before the routes. A program that calls it sends files nowhere else. Without the call, [routes send them by themselves](http.md#files-of-your-site).
 
 ```kscript service
 import "kscript/http" as http

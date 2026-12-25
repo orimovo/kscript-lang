@@ -236,6 +236,17 @@ impl Catalogue {
         ))
     }
 
+    /// The file of a library's own program for one system: see `programs.rs`.
+    #[cfg(feature = "host")]
+    pub(crate) fn program(&self, name: &str, target: &str) -> Option<&Value> {
+        self.0.get("programs")?.get(name)?.get(target)
+    }
+
+    #[cfg(all(test, feature = "host"))]
+    pub(crate) fn with(programs: Value) -> Self {
+        Self(json!({"programs": programs}), None)
+    }
+
     #[cfg(feature = "ide")]
     pub(crate) fn chrome(&self) -> Result<&Value> {
         let asset = &self.0["artifacts"]["chrome"];

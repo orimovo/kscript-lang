@@ -478,6 +478,11 @@ fn a_package_needs_the_delegation_for_each_operation() {
     );
     for (right, others, call) in [
         ("read", json!(["write", "edit"]), "hostStat(\"a\")"),
+        (
+            "read",
+            json!(["write", "edit"]),
+            "hostReadOrNull(\"a\", false)",
+        ),
         ("read", json!(["write", "edit"]), "hostList(\"\", true)"),
         ("write", json!(["read", "edit"]), "hostCreateFolder(\"a\")"),
         (

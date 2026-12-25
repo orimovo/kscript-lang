@@ -610,6 +610,8 @@ fn managed_site_swaps_valid_edits_and_stops_once() {
         client.read_to_string(&mut response).unwrap();
         response
     };
+    // A saved change is taken over soon after, by itself.
+    let fresh = || (0..40).any(|_| get().contains("fresh"));
     // A listed route file is covered by the lock. Only the entry is editable
     // without relocking.
     let entry = root.join(entry_of(&root));
@@ -622,7 +624,7 @@ fn managed_site_swaps_valid_edits_and_stops_once() {
     let routes = fs::read_to_string(&site).unwrap();
     fs::write(&site, routes.replace("\"ok\"", "\"fresh\"")).unwrap();
     run(&["lock", entry_of(&root)]);
-    assert!(get().contains("fresh"));
+    assert!(fresh());
     // Nobody reads what it prints. Neither a request nor its end waits.
     let src = fs::read_to_string(&entry).unwrap();
     let much = "for i in 0..10 { echo 'x'->repeat(80000) }";

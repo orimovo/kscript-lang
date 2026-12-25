@@ -11,10 +11,12 @@ use serde_json::Value;
 // a table of texts costs every program that carries it an address per name.
 const KEYS: &str = "n*schemaVersion s*name s*version s*kind samain oapaths llfolders olexports \
     llparts o*dependencies oadevDependencies l*capabilities olcommands oahttp oasettings \
-    oaenvironments slkscript";
-const DEPENDENCY: &str = "s*path s*version l*labels o*pin b*service b*listen l*host blshared";
+    oaenvironments oaapp oabuild slkscript";
+const DEPENDENCY: &str = "s*path s*version l*labels o*pin b*service b*listen \
+    b*write b*edit b*handlers l*host blshared sacommit sasha256";
 const HTTP: &str = "l*contentSecurityPolicy l*cacheControl l*referrerPolicy l*openerPolicy \
-    l*permissionsPolicy l*cookieDomains l*redirectOrigins l*sessionSameSite n*port";
+    l*permissionsPolicy l*cookieDomains l*redirectOrigins l*sessionSameSite n*port \
+    o*headers l*corsOrigins l*corsHeaders l*corsPaths b*corsCredentials s*bodyLimit s*uploadLimit s*log";
 const ENVIRONMENT: &str = "o*settings n*port b*default";
 /// How often a wrong part is looked for by leaving some out.
 const TRIES: usize = 512;

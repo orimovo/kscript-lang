@@ -19,7 +19,8 @@ const HELD: Duration = Duration::from_secs(3);
 
 pub(crate) struct Data {
     root: PathBuf,
-    program: PathBuf,
+    /// The copy of the service program, when the run has one.
+    program: Option<PathBuf>,
     files: usize,
 }
 
@@ -71,7 +72,7 @@ fn stopped(root: PathBuf) -> Result<()> {
 
 impl Data {
     /// Copies `program`, which the run may use already.
-    pub(crate) fn new(program: &str) -> Result<Self> {
+    pub(crate) fn new(program: Option<&str>) -> Result<Self> {
         let temp = std::env::temp_dir().canonicalize().map_err(failed)?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         let now = now.map_err(failed)?.as_nanos();
@@ -79,21 +80,26 @@ impl Data {
         #[cfg(feature = "ide")]
         stopped(root.clone())?;
         private(&root).map_err(failed)?;
-        let name = Path::new(program).file_name().unwrap_or_default();
+        let name = |program| root.join(Path::new(program).file_name().unwrap_or_default());
         let data = Self {
-            program: root.join(name),
+            program: program.map(name),
             root,
             files: 0,
         };
-        fs::copy(program, &data.program).map_err(failed)?;
+        if let (Some(from), Some(to)) = (program, &data.program) {
+            fs::copy(from, to).map_err(failed)?;
+        }
         Ok(data)
     }
 
     /// Fresh files for the next test file, and the program that uses them.
-    pub(crate) fn next(&mut self) -> Result<&str> {
+    pub(crate) fn next(&mut self) -> Result<Option<&str>> {
         self.files += 1;
         let dir = self.folder();
         private(&dir).map_err(failed)?;
+        let Some(program) = &self.program else {
+            return Ok(None);
+        };
         let file = |name: &str| {
             let path = dir.join(format!("{name}.sqlite"));
             let path = path.to_str().map(str::to_owned);
@@ -121,9 +127,19 @@ impl Data {
             .and_then(|mut out| out.write_all(config.to_string().as_bytes()))
             .map_err(failed)?;
         if self.files == 1 {
-            self.start();
+            self.start(program);
         }
-        self.program.to_str().ok_or_else(|| failed("name"))
+        let program = program.to_str().ok_or_else(|| failed("name"))?;
+        Ok(Some(program))
+    }
+
+    /// Where this test file has the folders of the application.
+    pub(crate) fn apps(&self) -> Result<String> {
+        let dir = self.folder().join("app");
+        private(&dir).map_err(failed)?;
+        dir.into_os_string()
+            .into_string()
+            .map_err(|_| failed("name"))
     }
 
     fn folder(&self) -> PathBuf {
@@ -132,8 +148,8 @@ impl Data {
 
     /// Starts it once with nothing to do, so the wait counts against no test.
     /// Whether it works is for the first test that calls it to say.
-    fn start(&self) {
-        let started = Command::new(&self.program)
+    fn start(&self, program: &Path) {
+        let started = Command::new(program)
             .current_dir(&self.root)
             .env_clear()
             .envs([crate::system::FRAMES])

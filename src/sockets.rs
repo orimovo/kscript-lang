@@ -117,6 +117,13 @@ const POLL_MIN: Duration = Duration::from_millis(1);
 const POLL_MAX: Duration = Duration::from_millis(5);
 const POLL_FRESH: Duration = Duration::from_micros(100);
 const POLL_FRESH_FOR: Duration = Duration::from_millis(3);
+/// How many new connections a worker looks at before it waits.
+const FRESH: usize = 8;
+/// A request follows right after its connection. This is less work than to wake
+/// the reactor for it. After a silent client nobody is waited for during `HASTY`:
+/// else one that only connects would hold up all who come after it.
+const FOLLOWS: Duration = Duration::from_micros(50);
+const HASTY: Duration = Duration::from_millis(1);
 const POLL_EMPTY: Duration = Duration::from_millis(50);
 // Else a host at rest would not let its clients' time pass.
 const _: () = assert!(PASS.as_millis() >= 2 * POLL_EMPTY.as_millis());
@@ -134,6 +141,8 @@ const ABNORMAL: u16 = 1006;
 const BAD_DATA: u16 = 1007;
 const POLICY: u16 = 1008;
 const TOO_BIG: u16 = 1009;
+#[cfg(feature = "ide")]
+const RESTART: u16 = 1012;
 const LATER: u16 = 1013;
 
 /// Time since the host started, from a clock that never goes backwards. Every
@@ -236,6 +245,16 @@ struct Inner {
     wake: Condvar,
 }
 
+impl Inner {
+    /// One copy of the code, as many threads begin with it.
+    #[inline(never)]
+    fn lock(&self) -> MutexGuard<'_, Table> {
+        let mut table = self.table.lock().unwrap_or_else(|e| e.into_inner());
+        table.refresh();
+        table
+    }
+}
+
 /// Limits for the whole host.
 struct Limits {
     idle: Duration,
@@ -268,6 +287,8 @@ struct Head {
     bytes: Vec<u8>,
     /// The head once it is complete. `bytes` is then its body.
     head: Option<String>,
+    /// Who asks, once the head says so.
+    seen: Option<crate::proxy::Seen>,
     body: usize,
     /// Its body is too large to read here.
     unread: bool,
@@ -291,6 +312,7 @@ pub struct Ready {
     pub unread: bool,
     /// Such a body once a worker asked for it and all of it is in.
     pub body: Option<crate::bodies::Spool>,
+    pub seen: Option<crate::proxy::Seen>,
     ip: IpAddr,
     since: Time,
 }
@@ -301,6 +323,7 @@ pub struct Upload {
     pub head: String,
     pub claim: Option<Claim>,
     pub incoming: crate::bodies::Incoming,
+    pub seen: Option<crate::proxy::Seen>,
 }
 
 /// A place among its address's connections, given back when the connection
@@ -312,10 +335,14 @@ pub struct Claim {
 
 impl Drop for Claim {
     fn drop(&mut self) {
-        let mut table = self.inner.table.lock().unwrap_or_else(|e| e.into_inner());
+        let mut table = self.inner.lock();
         table.release_ip(self.ip);
+        // Only a connection that waits for its address gains by this.
+        let parked = !table.parked.is_empty();
         drop(table);
-        self.inner.wake.notify_all();
+        if parked {
+            self.inner.wake.notify_all();
+        }
     }
 }
 
@@ -469,14 +496,19 @@ struct Running {
     since: Time,
 }
 
+impl Running {
+    /// For a worker that has the table anyway. Nothing is left to drop.
+    fn end(mut self, table: &mut Table) {
+        self.inner = Weak::new();
+        table.idle(self.since);
+    }
+}
+
 impl Drop for Running {
     fn drop(&mut self) {
         if let Some(inner) = self.inner.upgrade() {
-            let mut table = inner.table.lock().unwrap_or_else(|e| e.into_inner());
-            table.refresh();
-            let ran = table.now.saturating_sub(self.since);
-            table.load.active = table.load.active.saturating_sub(1);
-            table.load.ran = table.load.ran.max(ran);
+            let mut table = inner.lock();
+            table.idle(self.since);
         }
     }
 }
@@ -550,10 +582,16 @@ impl Reply {
 pub enum Next {
     Socket(u64, Val),
     Http(Ready),
+    /// Another program answers from now on.
+    #[cfg(feature = "ide")]
+    Turned,
 }
 
 #[derive(Default)]
 struct Table {
+    /// No worker takes anything while another program takes over.
+    #[cfg(feature = "ide")]
+    paused: bool,
     sockets: BTreeMap<u64, Sock>,
     names: BTreeMap<String, u64>,
     counter: u64,
@@ -568,6 +606,9 @@ struct Table {
     limits: Limits,
     listener: Option<TcpListener>,
     loopback: bool,
+    trust: crate::proxy::Trust,
+    /// Whether the operator was told of a proxy that is not trusted.
+    told: bool,
     /// What ends a head. Only a blank line means HTTP.
     delimiter: Vec<u8>,
     heads: Vec<Head>,
@@ -580,6 +621,14 @@ struct Table {
     /// Large bodies that are in a file or on their way into one.
     uploads: Vec<(IpAddr, Weak<()>)>,
     load: Load,
+    /// Workers that wait on `ready`. A wake costs a call of the system also
+    /// when nobody hears it.
+    resting: usize,
+    /// Since when the reactor waits, unless it soon looks again by itself. It
+    /// knows of no connection that came later.
+    dozes: Option<Time>,
+    /// Whether a client sends or takes much at the moment.
+    flows: bool,
     /// When a worker was last asked for, from those that wait for memory.
     asked: Option<Time>,
     /// Of replies, and of what sockets have to send.
@@ -911,14 +960,30 @@ impl Table {
         self.now = self.clock.now();
     }
 
+    /// A worker is done with what it ran since then.
+    fn idle(&mut self, since: Time) {
+        let ran = self.now.saturating_sub(since);
+        self.load.active = self.load.active.saturating_sub(1);
+        self.load.ran = self.load.ran.max(ran);
+    }
+
     /// Behind a proxy on this machine every client has one address, and nobody
-    /// else can reach a loopback listener. The totals still hold there.
-    fn per_ip(&self) -> usize {
-        self.limits.per_ip.unwrap_or(if self.loopback {
+    /// else can reach a loopback listener. The totals still hold there. A proxy
+    /// that is trusted stands for its visitors, which are counted themselves.
+    fn per_ip(&self, ip: IpAddr) -> usize {
+        if self.trust.is_proxy(ip) {
+            return MAX_HEADS;
+        }
+        let usual = if self.many(ip) {
             MAX_HEADS
         } else {
             DEFAULT_PER_IP
-        })
+        };
+        self.limits.per_ip.unwrap_or(usual)
+    }
+
+    fn many(&self, ip: IpAddr) -> bool {
+        self.loopback && ip.is_loopback() || self.trust.is_proxy(ip)
     }
 
     /// A place for a large body, which ends with what it is given to. Whoever
@@ -926,7 +991,7 @@ impl Table {
     /// for one client has half.
     fn upload_place(&mut self, ip: IpAddr) -> Option<Arc<()>> {
         self.uploads.retain(|(_, place)| place.strong_count() > 0);
-        let one = !self.loopback && self.limits.per_ip.is_none();
+        let one = !self.many(ip) && self.limits.per_ip.is_none();
         let own = self.uploads.iter().filter(|(other, _)| *other == ip);
         if self.uploads.len() == MAX_UPLOADS || one && own.count() == MAX_UPLOADS / 2 {
             return None;
@@ -1167,7 +1232,7 @@ impl Table {
         if (self.loopback && !ip.is_loopback()) || stream.set_nonblocking(true).is_err() {
             return;
         }
-        let limit = self.per_ip();
+        let limit = self.per_ip(ip);
         if !self.closed() && self.ips.get(&ip).copied().unwrap_or(0) < limit {
             return self.start_head(stream, ip);
         }
@@ -1189,6 +1254,7 @@ impl Table {
             first: false,
             bytes: Vec::new(),
             head: None,
+            seen: None,
             body: 0,
             unread: false,
         };
@@ -1247,11 +1313,10 @@ impl Table {
     }
 
     fn unpark(&mut self) {
-        let limit = self.per_ip();
         for (stream, ip, since) in std::mem::take(&mut self.parked) {
             if self.now.saturating_sub(since) > self.limits.head {
                 self.turn_away(&stream, "503 Service Unavailable");
-            } else if !self.closed() && self.ips.get(&ip).copied().unwrap_or(0) < limit {
+            } else if !self.closed() && self.ips.get(&ip).copied().unwrap_or(0) < self.per_ip(ip) {
                 self.start_head(stream, ip);
             } else {
                 self.parked.push_back((stream, ip, since));
@@ -1260,15 +1325,40 @@ impl Table {
     }
 
     /// Reads requests a little at a time. One that is too slow, too big, not
-    /// text or cut off is dropped, and no worker ever waits for one.
-    fn read_heads(&mut self) -> bool {
+    /// text or cut off is dropped, and no worker ever waits for one. A worker
+    /// that is done with a request looks only at the last few that began just
+    /// now, and so finds the next ones without the reactor.
+    fn read_heads(&mut self, worker: bool) -> bool {
         let mut active = false;
-        for head in std::mem::take(&mut self.heads) {
-            let (read, rest) = self.read_head(head);
+        let from = self.heads.len().saturating_sub(FRESH);
+        for head in self.heads.split_off(if worker { from } else { 0 }) {
+            let old = self.now.saturating_sub(head.since) >= POLL_FRESH_FOR;
+            // The rest of a body comes in while the worker does other things.
+            let (read, rest) = if worker && (old || head.head.is_some()) {
+                (false, Some(head))
+            } else {
+                self.read_head(head)
+            };
             active |= read;
             self.heads.extend(rest);
         }
         active
+    }
+
+    /// Whether the reactor sleeps and does not know of a connection, or of one
+    /// whose body is on its way.
+    fn unseen(&self, body: bool) -> bool {
+        let unseen = |head: &Head| self.dozes.is_some_and(|since| head.since >= since);
+        let mut heads = self.heads.iter();
+        heads.any(|head| unseen(head) && (!body || head.head.is_some()))
+    }
+
+    /// Whether a request takes longer to come, and the reactor sleeps since a
+    /// while. A worker reads no such request, however much else it has to do.
+    fn overdue(&self) -> bool {
+        let gone = |since: Time| self.now.saturating_sub(since);
+        let slow = |head: &Head| gone(head.since) >= POLL_FRESH_FOR;
+        self.dozes.is_some() && gone(self.passed) >= POLL_MIN && self.heads.iter().any(slow)
     }
 
     /// Whether anything came, and the request if it is not all here yet.
@@ -1302,6 +1392,7 @@ impl Table {
         }
         let mut buf = std::mem::take(&mut self.piece);
         buf.resize(PIECE, 0);
+        let before = self.arrived;
         for _ in 0..4 {
             let left = head.left();
             if left == 0 {
@@ -1340,6 +1431,7 @@ impl Table {
             }
         }
         self.piece = buf;
+        self.flows |= self.arrived - before >= 4 * PIECE;
         let Some(whole) = verdict else {
             return (active, Some(head));
         };
@@ -1351,6 +1443,7 @@ impl Table {
                 claim: None,
                 unread: head.unread,
                 body: None,
+                seen: head.seen,
                 ip: head.ip,
                 since: self.now,
             }),
@@ -1374,17 +1467,44 @@ impl Table {
             return false;
         };
         let rest = head.bytes.split_off(end);
-        let Ok(text) = String::from_utf8(std::mem::replace(&mut head.bytes, rest)) else {
+        let Ok(mut text) = String::from_utf8(std::mem::replace(&mut head.bytes, rest)) else {
             self.turn_away(&head.stream, "400 Bad Request");
             return false;
         };
         if self.http() {
             (head.body, head.unread) = body(&text);
+            if !self.look_behind(head, &mut text) {
+                return false;
+            }
         }
         head.head = Some(text);
         head.since = self.now;
         head.pace = Pace::new(self.now);
         true
+    }
+
+    /// Who asks behind a proxy. The connection then counts for that visitor, so
+    /// one cannot take the places of all others. False when it has too many.
+    fn look_behind(&mut self, head: &mut Head, text: &mut String) -> bool {
+        let seen = self.trust.read(head.ip, text);
+        head.seen = Some(seen);
+        if seen.forwarded && !seen.proxied && !std::mem::replace(&mut self.told, true) {
+            crate::runtime::report(format_args!(
+                "A request came with X-Forwarded-For, which counts for nothing here. If your own proxy sent it, start with --trust-proxy and its address"
+            ));
+        }
+        let visitor = seen.visitor();
+        if !seen.proxied || self.trust.is_proxy(visitor) {
+            return true;
+        }
+        self.release_ip(std::mem::replace(&mut head.ip, visitor));
+        let count = self.ips.entry(visitor).or_default();
+        *count += 1;
+        let fits = *count <= self.per_ip(visitor);
+        if !fits {
+            self.turn_away(&head.stream, "503 Service Unavailable");
+        }
+        fits
     }
 
     /// Sends what clients have not taken yet.
@@ -1402,6 +1522,7 @@ impl Table {
             let steady = reply.rest.as_ref().is_some_and(|rest| rest.steady());
             let late = steady && reply.behind(now) > crate::files::STALL;
             let mut ended = late || now > reply.until;
+            let before = reply.taken;
             for _ in 0..16 {
                 if ended {
                     break;
@@ -1438,6 +1559,7 @@ impl Table {
                     Err(_) => ended = true,
                 }
             }
+            self.flows |= reply.taken - before >= CHUNK as u64;
             if !ended {
                 self.replies.push(reply);
             } else if let Some(ip) = reply.ip {
@@ -1522,7 +1644,7 @@ impl Table {
         self.shed();
         self.shed_message();
         self.pick();
-        let mut active = self.read_heads();
+        let mut active = self.read_heads(false);
         active |= self.write_replies();
         self.drain_refused();
         if !scan {
@@ -1947,7 +2069,7 @@ impl Table {
 // Standard base64, for the handshake only.
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-fn base64(bytes: &[u8]) -> String {
+pub(crate) fn base64(bytes: &[u8]) -> String {
     let mut out = String::new();
     for chunk in bytes.chunks(3) {
         let n = chunk
@@ -2194,9 +2316,7 @@ fn strings(options: &BTreeMap<String, Val>, name: &str, limit: usize) -> Checked
 
 impl Sockets {
     fn lock(&self) -> MutexGuard<'_, Table> {
-        let mut table = self.0.table.lock().unwrap_or_else(|e| e.into_inner());
-        table.refresh();
-        table
+        self.0.lock()
     }
 
     /// The next event for a socket with no event running. Marks the socket
@@ -2211,10 +2331,13 @@ impl Sockets {
     /// Without `sockets` only a plain request will do.
     pub fn next(&self, time: Duration, sockets: bool) -> Option<Next> {
         let until = Instant::now() + time;
-        // This worker is done with what it had.
-        drop(RUNS.take());
+        // This worker is done with what it had. Another host's is dropped here.
+        let own = |ended: &Running| ended.inner.as_ptr() == Arc::as_ptr(&self.0);
+        let ended = RUNS.take().filter(own);
         let mut table = self.lock();
-        table.refresh();
+        if let Some(ended) = ended {
+            ended.end(&mut table);
+        }
         let now = table.now;
         if let Some(load) = table.load.report(now) {
             drop(table);
@@ -2228,7 +2351,23 @@ impl Sockets {
             table = self.lock();
         }
         loop {
+            #[cfg(feature = "ide")]
+            if table.paused {
+                table = self.rest(table, Duration::from_millis(20));
+                continue;
+            } else if crate::reload::turned() {
+                return Some(Next::Turned);
+            }
             table.turn = !table.turn;
+            if !table.heads.is_empty() {
+                table.refresh();
+                if table.ready.is_empty() {
+                    table.read_heads(true);
+                }
+                if table.unseen(true) || table.overdue() {
+                    self.0.wake.notify_all();
+                }
+            }
             // Short of memory it waits for others to end, but not longer than
             // `time`: sockets free memory only when somebody takes their
             // messages. With no other it goes on at once.
@@ -2260,13 +2399,44 @@ impl Sockets {
             if short {
                 left = left.min(Duration::from_millis(20));
             }
-            table = self
-                .0
-                .ready
-                .wait_timeout(table, left)
-                .unwrap_or_else(|e| e.into_inner())
-                .0;
+            // Whoever is not here yet needs somebody who looks.
+            if table.unseen(false) {
+                self.0.wake.notify_all();
+            }
+            table = self.rest(table, left);
         }
+    }
+
+    /// Waits for work, at most this long.
+    fn rest<'a>(&self, mut table: MutexGuard<'a, Table>, time: Duration) -> MutexGuard<'a, Table> {
+        table.resting += 1;
+        let woken = self.0.ready.wait_timeout(table, time);
+        let mut table = woken.unwrap_or_else(|e| e.into_inner()).0;
+        table.resting -= 1;
+        table
+    }
+
+    /// Does this while no worker has a request. One that takes longer than a
+    /// request may is not waited for. Open sockets belong to the program that
+    /// opened them, so their pages connect again.
+    #[cfg(feature = "ide")]
+    pub fn between(&self, act: impl FnOnce()) {
+        let until = Instant::now() + Duration::from_secs(6);
+        let mut table = self.lock();
+        table.paused = true;
+        while table.load.active > 0 && Instant::now() < until {
+            table = self.rest(table, Duration::from_millis(5));
+        }
+        act();
+        table.refresh();
+        let open: Vec<u64> = table.sockets.keys().copied().collect();
+        for id in open {
+            table.begin_close(id, RESTART, false);
+        }
+        table.paused = false;
+        drop(table);
+        self.0.ready.notify_all();
+        self.0.wake.notify_all();
     }
 
     /// Hands the listener to the host, which then accepts connections and reads
@@ -2370,6 +2540,7 @@ impl Sockets {
                 head,
                 claim,
                 incoming,
+                seen,
             } = upload;
             let done = incoming.receive(&stream);
             let _ = stream.set_nonblocking(true);
@@ -2388,6 +2559,7 @@ impl Sockets {
                         claim: None,
                         unread: false,
                         body: Some(body),
+                        seen,
                         ip,
                         since,
                     });
@@ -2396,9 +2568,12 @@ impl Sockets {
                 (Err("KS_TIMEOUT"), _) => table.turn_away(&stream, "408 Request Timeout"),
                 _ => table.turn_away(&stream, "500 Internal Server Error"),
             }
+            let resting = table.resting > 0;
             drop(table);
             drop(claim);
-            sockets.0.ready.notify_all();
+            if resting {
+                sockets.0.ready.notify_all();
+            }
             sockets.0.wake.notify_all();
         };
         let thread = thread::Builder::new().name("kscript-upload".into());
@@ -2427,6 +2602,11 @@ impl Sockets {
 
     pub fn attached(&self) -> bool {
         self.lock().listener.is_some()
+    }
+
+    /// The proxies to believe about who asks.
+    pub fn trust(&self, trust: crate::proxy::Trust) {
+        self.lock().trust = trust;
     }
 
     /// Sets the operator's limits, each in whole seconds or a count. Each is
@@ -2501,14 +2681,16 @@ impl Sockets {
         if let Some(sock) = table.sockets.get_mut(&id) {
             sock.busy = false;
         }
+        let resting = table.resting > 0;
         drop(table);
-        self.0.ready.notify_all();
+        if resting {
+            self.0.ready.notify_all();
+        }
     }
 
     /// Waits for the reader thread to queue something.
     pub fn wait(&self, time: Duration) {
-        let table = self.lock();
-        let _ = self.0.ready.wait_timeout(table, time);
+        drop(self.rest(self.lock(), time));
     }
 
     /// Checks the head again and registers the socket. A refusal is a status
@@ -2516,11 +2698,15 @@ impl Sockets {
     pub fn upgrade(
         &self,
         stream: &TcpStream,
+        seen: Option<crate::proxy::Seen>,
         remainder: Vec<u8>,
         head: &str,
         options: &BTreeMap<String, Val>,
     ) -> Checked<Val> {
-        let ip = stream.peer_addr().map_err(|_| "KS_IO")?.ip();
+        let ip = match seen {
+            Some(seen) if seen.proxied => seen.visitor(),
+            _ => stream.peer_addr().map_err(|_| "KS_IO")?.ip(),
+        };
         let copy = stream.try_clone().map_err(|_| "KS_IO")?;
         copy.set_nonblocking(true).map_err(|_| "KS_IO")?;
         let _ = copy.set_nodelay(true);
@@ -2578,7 +2764,7 @@ impl Sockets {
             return refuse(FORBIDDEN);
         }
         let mut table = self.lock();
-        if table.sockets.len() >= MAX_SOCKETS || table.sockets_of(ip) >= table.per_ip() {
+        if table.sockets.len() >= MAX_SOCKETS || table.sockets_of(ip) >= table.per_ip(ip) {
             return refuse(UNAVAILABLE);
         }
         let idle = match wanted {
@@ -2886,7 +3072,7 @@ fn read_files(due: &Receiver<()>, inner: &std::sync::Weak<Inner>) {
         // It can have ended while it waited.
         let next = || {
             let inner = inner.upgrade()?;
-            let mut table = inner.table.lock().unwrap_or_else(|e| e.into_inner());
+            let mut table = inner.lock();
             let reply = table.due.pop_front()?;
             table.reading = Some(reply.kept());
             Some(reply)
@@ -2898,8 +3084,7 @@ fn read_files(due: &Receiver<()>, inner: &std::sync::Weak<Inner>) {
         let Some(inner) = inner.upgrade() else {
             return;
         };
-        let mut table = inner.table.lock().unwrap_or_else(|e| e.into_inner());
-        table.refresh();
+        let mut table = inner.lock();
         table.reading = None;
         if goes_on {
             // Its client did not wait for nothing.
@@ -2914,7 +3099,28 @@ fn read_files(due: &Receiver<()>, inner: &std::sync::Weak<Inner>) {
     }
 }
 
+/// Waits a moment for the first bytes, without the table. `silent` is when the
+/// last one came that sent none. Returns whether it looked at all.
+fn follows(stream: &TcpStream, now: Instant, silent: &mut Option<Instant>) -> bool {
+    if silent.is_some_and(|at| now.saturating_duration_since(at) < HASTY)
+        || stream.set_nonblocking(true).is_err()
+    {
+        return false;
+    }
+    *silent = None;
+    let until = Instant::now() + FOLLOWS;
+    while matches!(stream.peek(&mut [0]), Err(e) if e.kind() == io::ErrorKind::WouldBlock) {
+        if Instant::now() >= until {
+            *silent = Some(now);
+            break;
+        }
+        thread::yield_now();
+    }
+    true
+}
+
 fn accept(listener: TcpListener, inner: std::sync::Weak<Inner>) {
+    let mut silent = None;
     loop {
         let accepted = listener.accept();
         let Some(inner) = inner.upgrade() else {
@@ -2922,26 +3128,30 @@ fn accept(listener: TcpListener, inner: std::sync::Weak<Inner>) {
         };
         match accepted {
             Ok((stream, peer)) => {
-                let mut table = inner.table.lock().unwrap_or_else(|e| e.into_inner());
-                table.refresh();
+                let mut table = inner.lock();
+                if table.resting > 0 {
+                    drop(table);
+                    follows(&stream, Instant::now(), &mut silent);
+                    table = inner.lock();
+                }
                 let ready = table.ready.len();
                 table.admit(stream, peer.ip());
                 let done = table.ready.len() > ready;
+                let resting = table.resting > 0;
+                let unseen = table.unseen(!resting);
                 let mut full = table.closed();
                 drop(table);
-                if done {
+                // One that is awake looks again before it rests, also for a
+                // request that is not here yet.
+                if resting && done {
                     inner.ready.notify_one();
-                } else {
+                } else if unseen {
                     inner.wake.notify_all();
                 }
                 // The next one stays in the system's queue.
                 while full {
                     thread::sleep(POLL_MAX);
-                    full = inner
-                        .table
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .closed();
+                    full = inner.lock().closed();
                 }
             }
             // Out of descriptors, for example. Others may end meanwhile.
@@ -2964,7 +3174,7 @@ fn reactor(inner: Arc<Inner>) {
     let mut pause = POLL_MIN;
     let mut looked = Instant::now();
     let mut buffered = 0;
-    let mut table = inner.table.lock().unwrap_or_else(|e| e.into_inner());
+    let mut table = inner.lock();
     table.refresh();
     let mut last_scan = table.now;
     let mut last_active = table.now;
@@ -2988,7 +3198,7 @@ fn reactor(inner: Arc<Inner>) {
             last_active = table.now;
         }
         // Events may have become ready without new input.
-        if !table.ready.is_empty() || !table.sockets.is_empty() {
+        if table.resting > 0 && (!table.ready.is_empty() || !table.sockets.is_empty()) {
             inner.ready.notify_all();
         }
         let empty = table.sockets.is_empty()
@@ -2998,13 +3208,16 @@ fn reactor(inner: Arc<Inner>) {
             && table.refused.is_empty();
         let now = table.now;
         let new = |head: &Head| now.saturating_sub(head.since) < POLL_FRESH_FOR;
-        pause = if table.heads.iter().any(new) {
+        pause = if std::mem::take(&mut table.flows) || table.heads.iter().any(new) {
             // Most clients send their request right after they connect.
             POLL_FRESH
         } else if active {
             POLL_MIN
         } else if empty {
             POLL_EMPTY
+        } else if woken {
+            // Whatever it was woken for goes on in a moment.
+            POLL_FRESH
         } else {
             (pause * 2).min(POLL_MAX)
         };
@@ -3014,13 +3227,19 @@ fn reactor(inner: Arc<Inner>) {
             drop(table);
             buffered = crate::memory::outside();
             looked = Instant::now();
-            table = inner.table.lock().unwrap_or_else(|e| e.into_inner());
+            table = inner.lock();
+        }
+        table.dozes = Some(now).filter(|_| pause > POLL_FRESH);
+        if table.unseen(false) {
+            // It came while the table was free.
+            pause = POLL_FRESH;
         }
         let (guard, result) = inner
             .wake
             .wait_timeout(table, pause)
             .unwrap_or_else(|e| e.into_inner());
         table = guard;
+        table.dozes = None;
         woken = !result.timed_out();
     }
     table.reactor = false;

@@ -409,6 +409,11 @@ impl Context<'_> {
     }
 
     /// The model behind `#id` of a library that opted in, and its mark.
+    #[cfg(feature = "host")]
+    pub(super) fn is_model(&self, id: usize) -> bool {
+        self.model_exposed(id).is_some()
+    }
+
     fn model_exposed(&self, id: usize) -> Option<(&str, bool)> {
         let name = self.declarations.get(id)?.name.as_str();
         let module = (0..self.type_ids.len()).find(|&m| self.type_ids[m].get(name) == Some(&id))?;

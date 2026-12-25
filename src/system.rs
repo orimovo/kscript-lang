@@ -11,12 +11,13 @@ use std::{
     io::{self, Read, Seek, SeekFrom, Write},
     net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, mpsc},
+    sync::{Arc, Condvar, Mutex, OnceLock, mpsc},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const FRAME: usize = 64 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(5);
+const COOKIES: usize = 8;
 /// How long a worker keeps what the host has no room to send.
 pub(crate) const ROOM: Duration = Duration::from_secs(2);
 // The longest run deadline an operator can set.
@@ -31,6 +32,7 @@ const DENIED: &str = "KS_GRANT";
 const STOPPED: &str = "KS_CANCELLED";
 const LIMIT: &str = "KS_VALUE_LIMIT";
 const MISSING: &str = "KS_FILE_MISSING";
+const MAX_NOTES: usize = 10_000;
 const MAX_ENV: usize = 16;
 const MAX_ENV_BYTES: usize = 16 * 1024;
 pub(crate) type Checked<T> = Result<T, &'static str>;
@@ -191,14 +193,19 @@ struct Host {
     exec: crate::process::Programs,
     provider: Option<PathBuf>,
     service: crate::service::Service,
+    own: crate::own::Own,
     read: Option<PathBuf>,
     write: Option<PathBuf>,
     // What is there may change. `write` is then the same folder.
     edit: Option<PathBuf>,
     // Standard input belongs to a person or a pipe, not to a service.
     ask: bool,
+    // The folders of the application itself, and where a test has them.
+    apps: Option<Option<PathBuf>>,
     // Static files the HTTP adapter may serve, and their remembered hashes.
     assets: Option<PathBuf>,
+    /// By name and domain, what `hostCookie` keeps for the answer.
+    cookies: Vec<(String, String)>,
     files: crate::files::Files,
     listen: Option<SocketAddrV4>,
     listener: Option<Arc<OnceLock<Checked<TcpListener>>>>,
@@ -218,13 +225,25 @@ struct Host {
     // What a debugger gives a script in place of the process's variables.
     #[cfg(feature = "debug")]
     given: BTreeMap<String, Option<String>>,
-    #[cfg(any(feature = "ide", feature = "testing"))]
+    trust: crate::proxy::Trust,
+    // A person develops here, and sees why something fails.
+    dev: bool,
+    #[cfg(feature = "testing")]
     pending: Option<(TcpStream, std::net::SocketAddr)>,
     // A test hands over each connection in `pending`. It never listens.
     #[cfg(feature = "testing")]
     private: bool,
     stream: Option<Connection>,
     sockets: crate::sockets::Sockets,
+    // Who asked, and whether that is the developer on this computer.
+    seen: Option<crate::proxy::Seen>,
+    near: bool,
+    // The developer's browser opens a page with this request.
+    #[cfg(feature = "ide")]
+    opened: bool,
+    // Method and address of the request, and the pattern of its route.
+    asked: String,
+    route: String,
     // The socket whose event this request runs, held back from other workers.
     current: Option<u64>,
     // The socket this request upgraded. An error after the upgrade closes it.
@@ -259,6 +278,10 @@ struct Connection {
     claim: Option<crate::sockets::Claim>,
     // The client sends a body that nobody has read.
     unread: bool,
+    // Who asks, as far as the host believes it.
+    seen: Option<crate::proxy::Seen>,
+    // Reads and writes wait, unlike those of a connection as the host has it.
+    waits: bool,
 }
 
 fn http(head: &str) -> bool {
@@ -266,18 +289,31 @@ fn http(head: &str) -> bool {
     line.ends_with(" HTTP/1.1") || line.ends_with(" HTTP/1.0")
 }
 
+/// The host's own answer. The page it can hold is for the developer, and no
+/// page of another site can read it.
+fn bare(status: &str, text: &str) -> String {
+    format!(
+        "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\n\
+            Content-Length: {}\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\n\
+            Cross-Origin-Resource-Policy: same-origin\r\nContent-Security-Policy: default-src 'none'\r\n\
+            Connection: close\r\n\r\n{text}",
+        text.len()
+    )
+}
+
 /// Answers a request whose program ended before it did. Without memory in time
 /// another try is worth it.
-fn failed(stream: &TcpStream, short: bool) {
+fn failed(stream: &TcpStream, short: bool, page: &str) {
     let until = Instant::now() + Duration::from_secs(1);
-    let reply: &[u8] = if short {
-        b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 5\r\n\
-            Content-Length: 0\r\nConnection: close\r\n\r\n"
+    let status = if short {
+        "503 Service Unavailable\r\nRetry-After: 5"
     } else {
-        b"HTTP/1.1 500 Internal Server Error\r\n\
-            Content-Length: 0\r\nConnection: close\r\n\r\n"
+        "500 Internal Server Error"
     };
-    if send(TimedSocket(stream, until), reply, until).is_ok() {
+    let reply = bare(status, page);
+    if stream.set_nonblocking(false).is_ok()
+        && send(TimedSocket(stream, until), reply.as_bytes(), until).is_ok()
+    {
         let _ = end(stream);
     }
 }
@@ -286,6 +322,8 @@ thread_local! {
     static HOST: RefCell<Host> = RefCell::default();
     // What the request in hand brought, for as long as it runs.
     static BODY: RefCell<Option<crate::bodies::Body>> = const { RefCell::new(None) };
+    // What kscript/component remembers for as long as the request runs.
+    static NOTES: RefCell<BTreeMap<String, Val>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 #[cfg(feature = "ide")]
@@ -424,6 +462,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
                 read: host.read.clone(),
                 write: host.write.clone(),
                 edit: host.edit.clone(),
+                apps: host.apps.clone(),
                 assets: host.assets.clone(),
                 listen: host.listen,
                 listener: host.listener.clone(),
@@ -433,6 +472,7 @@ pub fn run<T, E, F: Fn() -> Result<T, E>>(
                 public: host.public,
                 workers: host.workers,
                 sockets: host.sockets.clone(),
+                dev: host.dev,
                 ..Host::default()
             });
             // A host with a lower thread quota can still serve requests with
@@ -489,27 +529,22 @@ fn worker<T, E>(
         let result = execute();
         // A failure can leave a block before its end.
         crate::ahead::finish();
-        let failed = result.is_err();
+        let code = result.as_ref().err().map(&error_code);
         let handled = HOST.with_borrow_mut(|host| {
             host.service.done();
-            if !host.serve || host.deadline.take().is_none() {
-                return false;
-            }
-            let stream = host.stream.take();
-            let short = crate::memory::waited();
-            if failed && let Some(connection) = stream.filter(|c| c.http) {
-                self::failed(&connection.socket, short);
-                // A client that still sends its body would not see the reply.
-                if connection.unread {
-                    host.sockets.linger(connection.socket);
-                }
-            }
-            host.finish(failed);
-            true
+            host.ended(code)
         });
 
         // Between requests the process can be out of memory for a moment. A
         // program that starts is worth another try, one that never did is not.
+        #[cfg(feature = "ide")]
+        if !handled {
+            match crate::reload::after(code) {
+                crate::reload::After::Again => continue,
+                crate::reload::After::Stop => return result,
+                crate::reload::After::End => {}
+            }
+        }
         let short = served
             && result
                 .as_ref()
@@ -522,17 +557,40 @@ fn worker<T, E>(
             std::thread::sleep(Duration::from_millis(50));
         }
         // Say once that it waits, not at every try.
-        let told = std::mem::replace(&mut waiting, !handled) && !handled;
-        // The report of the test says it.
-        #[cfg(feature = "testing")]
-        let told = told || HOST.with_borrow(|host| host.private);
+        let told = std::mem::replace(&mut waiting, !handled) || handled;
         if let Err(error) = result
             && !told
-            && error_code(&error) != STOPPED
         {
             crate::runtime::report(format_args!("Request failed: {}", error_code(&error)));
         }
     }
+}
+
+/// What the thread that reloads a site needs of the host: the public folder,
+/// the connections, and the names of variables the settings may read.
+#[cfg(feature = "ide")]
+pub fn shared() -> (Option<PathBuf>, crate::sockets::Sockets, Vec<String>) {
+    HOST.with_borrow(|h| (h.assets.clone(), h.sockets.clone(), h.env.clone()))
+}
+
+#[cfg(feature = "ide")]
+pub fn only_env(env: Vec<String>) {
+    HOST.set(Host {
+        env,
+        ..Host::default()
+    });
+}
+
+/// Whether changes are taken over while the site runs.
+#[cfg(feature = "ide")]
+pub fn local() -> bool {
+    HOST.with_borrow(|host| !host.public)
+}
+
+/// Whether a person develops here.
+#[cfg(feature = "ide")]
+pub fn developing() -> bool {
+    HOST.with_borrow(|host| host.dev)
 }
 
 pub fn configure(flags: &[String]) -> Result<(), String> {
@@ -542,8 +600,16 @@ pub fn configure(flags: &[String]) -> Result<(), String> {
 /// The rights a person gives to the tests of one file. Nobody is there to ask.
 #[cfg(feature = "testing")]
 pub fn configure_test(flags: &[String]) -> Result<(), String> {
+    // The runner names the folder that takes the place of the system's.
+    let (flags, apps) = match flags {
+        [flags @ .., flag, folder] if flag == "--app-data" => (flags, Some(root(folder)?)),
+        _ => (flags, None),
+    };
     configure_host(flags, false)?;
-    HOST.with_borrow_mut(|host| host.ask = false);
+    HOST.with_borrow_mut(|host| {
+        host.ask = false;
+        host.apps = apps.map(Some);
+    });
     Ok(())
 }
 
@@ -697,6 +763,8 @@ pub fn configure_serve(flags: &[String]) -> Result<(), String> {
 // A failed configuration must revoke all rights and close any old sockets.
 fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
     HOST.set(Host::default());
+    NOTES.take();
+    crate::seal::check()?;
     let mut host = Host {
         serve: serve_command,
         announce_http: serve_command,
@@ -706,6 +774,14 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
     while let Some(flag) = args.next() {
         if flag == "--serve" && !host.serve {
             host.serve = true;
+            continue;
+        }
+        if flag == "--dev" && serve_command {
+            host.dev = true;
+            continue;
+        }
+        if flag == "--app-data" && host.apps.is_none() {
+            host.apps = Some(None);
             continue;
         }
         let value = args
@@ -743,9 +819,14 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
             "--socket-per-ip" if host.socket_per_ip.is_none() => {
                 host.socket_per_ip = Some(budget(value, 256)?);
             }
+            "--trust-proxy" => host.trust.add(value).map_err(|why| {
+                crate::runtime::report(format_args!("{why}"));
+                DENIED
+            })?,
             "--connect" if host.connect.is_none() => {
                 host.connect = Some(crate::connect::grant(value)?)
             }
+            "--service" if host.own.grant(value)? => {}
             "--service" if host.provider.is_none() => {
                 host.provider = Some(crate::process::grant(value)?)
             }
@@ -799,7 +880,7 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
         // Replacing a granted program would grant every other one.
         let programs = host.exec.iter().map(|(_, path)| path);
         let mut programs = programs.chain(&host.provider);
-        if programs.any(|program| program.starts_with(edit)) {
+        if programs.any(|program| program.starts_with(edit)) || host.own.within(edit) {
             return Err(DENIED.into());
         }
     }
@@ -817,12 +898,14 @@ fn configure_host(flags: &[String], serve_command: bool) -> Result<(), String> {
     if !host.serve
         && (host.socket_idle.is_some()
             || host.socket_head.is_some()
-            || host.socket_per_ip.is_some())
+            || host.socket_per_ip.is_some()
+            || !host.trust.is_empty())
     {
         return Err(DENIED.into());
     }
     host.sockets
         .configure(host.socket_idle, host.socket_head, host.socket_per_ip);
+    host.sockets.trust(host.trust.clone());
     // Run budgets are for trusted workers. Request handling keeps its own.
     if (host.serve && host.listen.is_none())
         || (host.workers.is_some() && !host.serve)
@@ -918,7 +1001,7 @@ impl Host {
         let mut hash = crate::sha256::Parts::new();
         let mut reply = None;
         let service = &mut self.service;
-        let write = |file: &fs::File| {
+        let mut write = |file: &fs::File| {
             let mut keep = |part: &[u8]| {
                 hash.add(part);
                 send(file, part, deadline)
@@ -931,7 +1014,9 @@ impl Host {
             let root = Some(&self.edit).filter(|root| root.is_some());
             crate::disk::replace_by(root.ok_or("KS_EDIT")?, file, deadline, write).map(drop)
         } else {
-            whole(&self.write, file, deadline, write)
+            whole(&self.write, file, deadline, false, |file| {
+                write(file).and_then(|()| kept(file))
+            })
         };
         let (code, mut values) = match (done, reply) {
             (Ok(()) | Err(NO_FILE), Some(Reply::Provider(code, values, _))) => (code, values),
@@ -958,6 +1043,55 @@ impl Host {
         Ok(Reply::Provider(code, values, None).value())
     }
 
+    /// An operation on files in a folder of the application itself. The folders
+    /// that were granted take no part in it, so there is nothing to put back.
+    fn app(
+        &self,
+        app: &str,
+        kind: &str,
+        name: &str,
+        args: &[Val],
+        deadline: Instant,
+    ) -> Checked<Val> {
+        let given = self.apps.as_ref().ok_or(DENIED)?;
+        let folder = crate::app_folders::folder(app, kind, given.as_deref())?;
+        // A page or a program that is started may not be one it can change.
+        let programs = self.exec.iter().map(|(_, path)| path);
+        let mut fixed = programs.chain(&self.provider).chain(&self.assets);
+        let public = self.assets.as_ref();
+        if fixed.any(|path| path.starts_with(&folder))
+            || public.is_some_and(|public| folder.starts_with(public))
+        {
+            return Err(DENIED);
+        }
+        let shown = folder
+            .to_str()
+            .map(|path| path.trim_start_matches(r"\\?\").into());
+        let root = Some(folder);
+        let folders = Folders {
+            read: &root,
+            write: &root,
+            edit: &root,
+            public: &None,
+        };
+        match (name, args) {
+            ("path", []) => shown.map(Val::Str).ok_or("KS_UTF8"),
+            ("hostRead", [Val::Str(file)]) => {
+                let file = open_text(&root, file, deadline)?;
+                read_string(file, None, deadline).map(|(text, _)| Val::Str(text.into()))
+            }
+            ("hostReadBytes", [Val::Str(file), Val::Int(from), length]) => {
+                part(&root, file, *from, length, deadline).map(|bytes| Val::Bytes(bytes.into()))
+            }
+            ("hostReadOrNull", [Val::Str(file), Val::Bool(bytes)]) => {
+                read_or_null(&root, file, *bytes, deadline)
+            }
+            ("hostReadLines", args) => crate::lines::call(&root, args, deadline),
+            ("hostWrite", [Val::Str(file), data]) => create(&root, file, data, deadline),
+            (name, args) => crate::disk::call(name, args, &folders, deadline),
+        }
+    }
+
     /// The operations in `AHEAD`, on the caller and on a helper alike.
     fn read(&mut self, name: &str, args: &[Val], deadline: Instant) -> Checked<Reply> {
         match (name, args) {
@@ -966,12 +1100,7 @@ impl Host {
                 read_string(file, None, deadline).map(|(text, _)| Reply::Text(text))
             }
             ("hostReadBytes", [Val::Str(file), Val::Int(from), length]) => {
-                let length = match length {
-                    Val::Null => None,
-                    Val::Int(length) => Some(*length),
-                    _ => return Err("KS_TYPE"),
-                };
-                read_part(&self.read, file, *from, length, deadline).map(Reply::Bytes)
+                part(&self.read, file, *from, length, deadline).map(Reply::Bytes)
             }
             ("hostRedisRead", [args]) => {
                 crate::connect::read(self.connect.ok_or(DENIED)?, args, deadline).map(Reply::Text)
@@ -987,6 +1116,51 @@ impl Host {
     }
 }
 
+/// `ip`, `scheme` and `visitor` of who asks: added to the request that the
+/// adapter passes, or a map of their own. A request that a test made has none.
+fn with_peer(seen: Option<crate::proxy::Seen>, into: Val) -> Val {
+    let Some(seen) = seen else { return into };
+    let mut map = match into {
+        Val::Map(map) => map,
+        _ => Shared::new(BTreeMap::new()),
+    };
+    let ip = Val::Str(seen.ip.to_string().into());
+    // An IPv4 address is its own network.
+    let visitor = match seen.ip {
+        std::net::IpAddr::V4(_) => ip.clone(),
+        std::net::IpAddr::V6(_) => Val::Str(seen.network().into()),
+    };
+    let scheme = Val::Str(if seen.https { "https" } else { "http" }.into());
+    let fields = map.make_mut();
+    fields.insert("ip".to_owned(), ip);
+    fields.insert("scheme".to_owned(), scheme);
+    fields.insert("visitor".to_owned(), visitor);
+    Val::Map(map)
+}
+
+/// A window is for the one person at this computer: no service has one. A wait
+/// without an end would hold its worker, and a guarded call gives it new steps.
+pub(crate) fn alone() -> Checked<()> {
+    let served = |host: &Host| {
+        host.serve || host.workers.is_some() || host.listen.is_some() || host.deadline.is_some()
+    };
+    match crate::ahead::helping() || HOST.with_borrow(served) {
+        true => Err(DENIED),
+        false => Ok(()),
+    }
+}
+
+fn own(program: &str, fields: &Val, wait: bool) -> Checked<Val> {
+    alone()?;
+    let reply = HOST.with_borrow_mut(|host| host.own.call(program, fields, wait, host.until));
+    // The end of the run cuts a wait short.
+    reply.map_err(|code| check_run().err().unwrap_or(code))
+}
+
+pub(crate) fn own_gone() -> bool {
+    HOST.with_borrow_mut(|host| host.own.gone())
+}
+
 pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     let count = match name {
         "hostSettingReady" => 0,
@@ -996,21 +1170,25 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         | "hostReceiveBytes" | "hostByteLength" | "hostFileInfo" | "hostSocket" => 1,
         "hostProcess" | "hostSendFile" | "hostReadBytes" | "hostBodyBytes" | "hostServiceSave"
         | "hostServiceReplace" => 3,
-        "hostSendRange" => 6,
+        "hostSendRange" | "hostSendPublic" => 6,
         "hostReceiveRaw" | "hostBodyParts" => 1,
         "hostExchange" | "hostWrite" | "hostSend" | "hostBodyAccept" | "hostBodySave"
         | "hostServiceBytes" => 2,
         "hostEnv" | "hostStat" | "hostCreateFolder" | "hostAsk" | "hostAskHidden"
-        | "hostPrintError" => 1,
-        "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete" => 2,
-        "hostReadLines" => 4,
-        "hostClock" | "hostTerminal" => 0,
+        | "hostPrintError" | "hostRoute" => 1,
+        "hostList" | "hostCopy" | "hostReplace" | "hostAppend" | "hostMove" | "hostDelete"
+        | "hostNote" | "hostTell" | "hostCookie" | "hostReadOrNull" => 2,
+        "hostSeal" => 3,
+        "hostReadLines" | "hostApp" => 4,
+        "hostClock" | "hostTerminal" | "hostInRequest" | "hostCookies" => 0,
+        "hostPeer" => 1,
+        "hostOwn" | "hostOwnWait" if crate::own::HERE => 2,
         #[cfg(feature = "testing")]
         crate::test_app::CALL => 1,
         _ => return Err(DENIED.into()),
     };
     let start = stack.len().checked_sub(count).ok_or("KS_STACK")?;
-    let args = stack.drain(start..);
+    let mut args = stack.drain(start..);
     // A declared setting is read by every worker alike, may be secret and
     // stays in the program.
     if name.starts_with("hostSetting") {
@@ -1020,6 +1198,15 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     // Nothing hidden leaves the program: reveal it where it is sent.
     if args.as_slice().iter().any(Val::holds_hidden) {
         return Err("KS_HIDDEN".into());
+    }
+    if crate::own::HERE {
+        if let ("hostOwn" | "hostOwnWait", [Val::Str(program), fields]) = (name, args.as_slice()) {
+            return own(program, fields, name == "hostOwnWait").map_err(str::to_owned);
+        }
+        // Closing the window ends work that goes on after it.
+        if own_gone() {
+            return Err("KS_SERVICE".into());
+        }
     }
     if let ("hostAsk" | "hostAskHidden", [Val::Str(question)]) = (name, args.as_slice()) {
         return ask(question, name == "hostAskHidden").map_err(str::to_owned);
@@ -1041,10 +1228,13 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             name,
             "hostReceive"
                 | "hostByteLength"
+                | "hostInRequest"
                 | "hostClock"
                 | "hostEnv"
                 | "hostTerminal"
                 | "hostPrintError"
+                | "hostTell"
+                | "hostRoute"
         )
         && !matches!(args.as_slice(), [Val::Map(m)] if name == "hostSocket" && matches!(m.get("op"), Some(Val::Str(op)) if &**op == "next"))
     {
@@ -1072,8 +1262,13 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
     }
     // A helper thread is lent reads only. The compiler admits nothing else in
     // an entry, and this holds even if it did.
-    if crate::ahead::helping() && name != "hostByteLength" {
+    if crate::ahead::helping() && !matches!(name, "hostByteLength" | "hostInRequest") {
         return Err(DENIED.into());
+    }
+    // Taken by value: a request that nothing else holds is not copied.
+    if name == "hostPeer" {
+        let seen = HOST.with_borrow(|host| host.seen);
+        return Ok(with_peer(seen, args.next().unwrap_or(Val::Null)));
     }
     HOST.with_borrow_mut(|host| match (name, args.as_slice()) {
         ("hostExchange", [Val::Str(data), Val::Str(delimiter)]) => {
@@ -1123,13 +1318,46 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             })
         }
         ("hostProcess", _) => Err("KS_TYPE"),
+        ("hostReadOrNull", [Val::Str(file), Val::Bool(bytes)]) => {
+            read_or_null(&host.read, file, *bytes, deadline)
+        }
         ("hostReadLines", args) => crate::lines::call(&host.read, args, deadline),
+        (
+            "hostApp",
+            [
+                Val::Str(app),
+                Val::Str(kind),
+                Val::Str(name),
+                Val::List(args),
+            ],
+        ) => host.app(app, kind, name, args, deadline),
         ("hostClock", []) => SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .ok()
             .and_then(|d| i64::try_from(d.as_millis()).ok())
             .map(Val::Int)
             .ok_or("KS_IO"),
+        ("hostNote", [Val::Str(name), value]) => NOTES.with_borrow_mut(|notes| {
+            let before = match value {
+                Val::Null => notes.get(&**name).cloned(),
+                _ if notes.len() >= MAX_NOTES => return Err(LIMIT),
+                _ => notes.insert(name.to_string(), value.clone()),
+            };
+            Ok(before.unwrap_or(Val::Null))
+        }),
+        ("hostSeal", [Val::Str(text), stamp, Val::Int(seconds)]) => {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH);
+            let now = now.map_err(|_| "KS_IO")?.as_secs();
+            match stamp {
+                // Never for a stamp, which a visitor sends.
+                Val::Null if *seconds < 0 => Ok(Val::Str(crate::seal::name(text).into())),
+                Val::Null => Ok(Val::Str(crate::seal::sign(text, now).into())),
+                Val::Str(stamp) if crate::seal::holds(text, stamp, now, *seconds) => {
+                    Ok(Val::Str(stamp.clone()))
+                }
+                _ => Ok(Val::Null),
+            }
+        }
         // Read at the call, never at build time. Errors carry codes only. A
         // `.env` file of the project needs no flag, the shell does.
         ("hostEnv", [Val::Str(name)]) => {
@@ -1147,23 +1375,38 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                     .map_err(|_| "KS_UTF8"),
             }
         }
-        ("hostWrite", [Val::Str(file), data]) => {
-            let path = resolve(&host.write, file, deadline)?;
-            let bytes = contents(data)?;
-            let file = fs::File::create_new(&path).map_err(|e| match e.kind() {
-                io::ErrorKind::AlreadyExists => "KS_EXISTS",
-                _ => "KS_IO",
-            })?;
-            if let Err(code) = send(file, bytes, deadline) {
-                fs::remove_file(path).map_err(|_| "KS_CLEANUP")?;
-                return Err(code);
-            }
-            Ok(Val::Bool(true))
-        }
+        ("hostWrite", [Val::Str(file), data]) => create(&host.write, file, data, deadline),
         ("hostTerminal", []) => Ok(crate::asking::screen(host.ask)),
         ("hostPrintError", [Val::Str(text)]) => {
             crate::runtime::report(format_args!("{}", &**text));
             Ok(Val::Bool(true))
+        }
+        // What an answer got wrong is for the developer alone.
+        ("hostTell", [Val::Str(text), Val::Bool(always)]) => {
+            if !text.is_empty() && (*always || host.near) {
+                crate::runtime::report(format_args!("{}", &**text));
+            }
+            Ok(Val::Bool(host.near))
+        }
+        ("hostRoute", [Val::Str(pattern)]) => {
+            host.route.clear();
+            host.route.push_str(pattern);
+            Ok(Val::Bool(true))
+        }
+        // The lines that every answer to this request carries. Without a line it
+        // says whether there is still an answer to come.
+        ("hostCookie", [Val::Str(name), Val::Str(line)]) => {
+            let cookies = &mut host.cookies;
+            cookies.retain(|(known, _)| **known != **name);
+            let room = host.stream.is_some() && cookies.len() < COOKIES;
+            if room && !line.is_empty() {
+                cookies.push((name.to_string(), line.to_string()));
+            }
+            Ok(Val::Bool(room))
+        }
+        ("hostCookies", []) => {
+            let lines: String = host.cookies.iter().map(|(_, line)| &**line).collect();
+            Ok(Val::Str(lines.into()))
         }
         ("hostSocket", [Val::Map(request)]) => host.socket(request, deadline),
         ("hostReceive", [Val::Str(delimiter)]) => host.receive(delimiter, deadline),
@@ -1197,8 +1440,9 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
         ("hostBodySave", [Val::Int(part), Val::Str(file)]) => {
             BODY.with_borrow_mut(|body| {
                 let body = body.as_mut().ok_or("KS_STREAM")?;
-                let saved = whole(&host.write, file, deadline, |file| {
-                    body.copy(*part, file, deadline)
+                let saved = whole(&host.write, file, deadline, false, |file| {
+                    body.copy(*part, file, deadline)?;
+                    kept(file)
                 });
                 // Which names are taken is up to other visitors.
                 match saved {
@@ -1207,10 +1451,38 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
                 }
             })
         }
+        // Whether the few seconds of a request are all there is.
+        ("hostInRequest", []) => Ok(Val::Bool(host.deadline.is_some())),
         ("hostByteLength", [Val::Str(text)]) => Ok(Val::Int(text.len() as i64)),
         ("hostFileInfo", [Val::Str(file)]) => {
-            let root = host.assets.as_deref().ok_or(DENIED)?;
-            host.files.info(root, file, deadline)
+            // `?` asks for a path that no route answers. Without a folder of
+            // files there is just no such file. No visitor can write it here,
+            // because a path ends at a question mark.
+            let (raw, public) = match file.strip_prefix('?') {
+                Some(rest) if host.assets.is_none() => (rest, None),
+                Some(rest) => (rest, host.assets.as_deref()),
+                None => (&**file, Some(host.assets.as_deref().ok_or(DENIED)?)),
+            };
+            let near = host.near;
+            let note = |why: &str| {
+                if near {
+                    crate::runtime::report(format_args!("Not served: {raw}. {why}"));
+                }
+            };
+            let Some(root) = public else {
+                return Ok(Val::Null);
+            };
+            let found = host.files.info(root, raw, deadline, note)?;
+            // The program can read this one itself, and may have a check of its
+            // own before it answers with it. That needs no second address.
+            if raw.len() < file.len()
+                && !matches!(found, Val::Null)
+                && crate::files::below(root, raw, &host.read)
+            {
+                note("It is below the --read folder, so only a route sends it");
+                return Ok(Val::Null);
+            }
+            Ok(found)
         }
         ("hostSendFile", [Val::Str(head), Val::Str(file), Val::Str(sha256)]) => {
             host.listen.ok_or(DENIED)?;
@@ -1224,10 +1496,11 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             let stream = host.stream.take().ok_or("KS_STREAM")?;
             let rest = crate::files::Rest::new(body, seen);
             host.deliver(stream, [head, b""], Some(rest), deadline)?;
+            host.told(head, None);
             Ok(Val::Bool(true))
         }
         (
-            "hostSendRange",
+            "hostSendRange" | "hostSendPublic",
             [
                 Val::Str(head),
                 Val::Str(file),
@@ -1238,20 +1511,25 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             ],
         ) => {
             host.listen.ok_or(DENIED)?;
-            if host.read.is_none() {
-                return Err(DENIED);
-            }
+            let public = name == "hostSendPublic";
+            let root = if public { &host.assets } else { &host.read };
+            let folder = root.as_deref().ok_or(DENIED)?;
             let head = payload(head)?;
             let part = (*from, *length);
+            let found = match public {
+                true => crate::files::public(folder, file, deadline),
+                false => crate::files::chosen(root, file, deadline),
+            };
             // As above when it is no longer the file that was looked at.
             let Some(rest) =
-                crate::files::part(&host.read, file, part, (*size, *changed), deadline)
+                found.and_then(|found| crate::files::part(found, part, (*size, *changed)))
             else {
                 return Ok(Val::Bool(false));
             };
             check(deadline)?;
             let stream = host.stream.take().ok_or("KS_STREAM")?;
             host.deliver(stream, [head, b""], Some(rest), deadline)?;
+            host.told(head, None);
             Ok(Val::Bool(true))
         }
         ("hostSend", [Val::Str(head), body]) => {
@@ -1260,7 +1538,32 @@ pub fn call(name: &str, stack: &mut Vec<Val>) -> Result<Val, String> {
             check(deadline)?;
             let stream = host.stream.take().ok_or("KS_STREAM")?;
             let bytes = [payload(head)?, contents(body)?];
-            host.deliver(stream, bytes, None, deadline)?;
+            let failed = Some(bytes[0])
+                .filter(|head| status(head).is_some_and(|status| status >= 500))
+                .and_then(|_| crate::runtime::failed());
+            // What the program wrote about its own failure gives way to more.
+            let page = failed.as_ref().filter(|failed| !failed.exposed);
+            let page = page.map_or(String::new(), |failed| host.page(status(bytes[0]), failed));
+            let page = match page.as_str() {
+                "" => page,
+                text => {
+                    let line = head.lines().next().unwrap_or("");
+                    bare(line.split_once(' ').map_or("500", |line| line.1), text)
+                }
+            };
+            let sent = if page.is_empty() {
+                bytes
+            } else {
+                [page.as_bytes(), b""]
+            };
+            #[cfg(feature = "ide")]
+            let more = (host.opened && crate::reload::on())
+                .then(|| crate::reload::page::with_script(&sent.concat()))
+                .flatten();
+            #[cfg(feature = "ide")]
+            let sent = more.as_ref().map_or(sent, |more| [more, b""]);
+            host.deliver(stream, sent, None, deadline)?;
+            host.told(bytes[0], failed.as_ref());
             Ok(Val::Bool(true))
         }
         (_, args) => {
@@ -1300,17 +1603,24 @@ fn ask(question: &str, hidden: bool) -> Checked<Val> {
     answer
 }
 
+fn create(root: &Option<PathBuf>, file: &str, data: &Val, deadline: Instant) -> Checked<Val> {
+    let bytes = contents(data)?;
+    whole(root, file, deadline, false, |file| {
+        send(file, bytes, deadline)
+    })?;
+    Ok(Val::Bool(true))
+}
+
 /// The one way a script's file name becomes an open file to read.
 pub(crate) fn open_text(
     root: &Option<PathBuf>,
     name: &str,
     deadline: Instant,
 ) -> Checked<fs::File> {
-    let (path, meta) = existing(root, name, deadline)?;
-    if meta.len() > MAX_BYTES as u64 {
-        return Err(LIMIT);
-    }
-    open(&path, fs::OpenOptions::new().read(true), &meta)
+    let (file, found) = opened(root, name, deadline)?;
+    (found.len() <= MAX_BYTES as u64)
+        .then_some(file)
+        .ok_or(LIMIT)
 }
 
 /// When a file last changed, in milliseconds since 1970 as `hostClock` counts.
@@ -1324,14 +1634,54 @@ pub(crate) fn changed(meta: &fs::Metadata) -> i64 {
         })
 }
 
-pub(crate) fn existing(
+/// A file to read, and what is known of the file that was opened. Its size, its
+/// age and its rights come from here: a look at the name can be one at another
+/// file, which had the name before.
+pub(crate) fn opened(
     root: &Option<PathBuf>,
     name: &str,
     deadline: Instant,
-) -> Checked<(PathBuf, fs::Metadata)> {
-    let path = resolve(root, name, deadline)?;
-    let meta = metadata(&path)?;
-    regular(&meta).then_some((path, meta)).ok_or(DENIED)
+) -> Checked<(fs::File, Found)> {
+    settled(|| {
+        let path = resolve(root, name, deadline)?;
+        open(&path, fs::OpenOptions::new().read(true), &look(&path)?)
+    })
+}
+
+fn part(
+    root: &Option<PathBuf>,
+    name: &str,
+    from: i64,
+    length: &Val,
+    deadline: Instant,
+) -> Checked<Vec<u8>> {
+    let length = match length {
+        Val::Null => None,
+        Val::Int(length) => Some(*length),
+        _ => return Err("KS_TYPE"),
+    };
+    read_part(root, name, from, length, deadline)
+}
+
+/// All of a file as text or bytes, or null when nothing has the name. One look:
+/// a file that was there a moment ago can be gone.
+fn read_or_null(
+    root: &Option<PathBuf>,
+    name: &str,
+    bytes: bool,
+    deadline: Instant,
+) -> Checked<Val> {
+    let found = if bytes {
+        read_part(root, name, 0, None, deadline).map(|bytes| Val::Bytes(bytes.into()))
+    } else {
+        open_text(root, name, deadline)
+            .and_then(|file| read_string(file, None, deadline))
+            .map(|(text, _)| Val::Str(text.into()))
+    };
+    match found {
+        Err(MISSING) => Ok(Val::Null),
+        found => found,
+    }
 }
 
 /// Part of a file as it is, up to its end. Without a length all that is left,
@@ -1345,12 +1695,11 @@ fn read_part(
 ) -> Checked<Vec<u8>> {
     let from = u64::try_from(from).map_err(|_| LIMIT)?;
     let length = length.map(u64::try_from).transpose().map_err(|_| LIMIT)?;
-    let (path, meta) = existing(root, name, deadline)?;
-    let left = meta.len().saturating_sub(from);
+    let (mut file, found) = opened(root, name, deadline)?;
+    let left = found.len().saturating_sub(from);
     if length.unwrap_or(left) > MAX_BYTES as u64 {
         return Err(LIMIT);
     }
-    let mut file = open(&path, fs::OpenOptions::new().read(true), &meta)?;
     let size = length.map_or(left, |length| length.min(left)) as usize;
     if size == 0 {
         return Ok(Vec::new());
@@ -1375,67 +1724,258 @@ pub(crate) fn fill(mut input: impl Read, size: usize, deadline: Instant) -> Chec
     Ok(bytes)
 }
 
-/// Opens the file that was checked, not one that took its place since.
+/// What was checked is not what has the name now.
+pub(crate) const MOVED: &str = "KS_FILE_CHANGED";
+/// Another program holds it, on Windows. Only `settled` sees this.
+const BUSY: &str = "busy";
+/// The system refused, and no reason is known that belongs to this moment.
+/// macOS has some for a folder that is being deleted. Only `settled` sees this.
+const UNSURE: &str = "unsure";
+/// How long a call looks again while others change the same name. A computer
+/// with much to do can stop one of them in the middle for a while.
+const PATIENCE: Duration = Duration::from_secs(1);
+
+/// Checks and acts again while another program changes what has the name, as
+/// each replacement in one step does. One that never ends is told.
+pub(crate) fn settled<T>(act: impl FnMut() -> Checked<T>) -> Checked<T> {
+    patient(&Patience::default(), act)
+}
+
+/// Until when to look again. It begins at the first look that needs another one.
+pub(crate) type Patience = std::cell::Cell<Option<Instant>>;
+
+/// As `settled`, for looks that have one second between them.
+pub(crate) fn patient<T>(until: &Patience, mut act: impl FnMut() -> Checked<T>) -> Checked<T> {
+    let (mut tries, mut unsure) = (0, 0);
+    loop {
+        let code = match act() {
+            Err(code) if [MOVED, BUSY, UNSURE].contains(&code) => code,
+            done => return done,
+        };
+        let end = until.get().unwrap_or_else(|| Instant::now() + PATIENCE);
+        until.set(Some(end));
+        unsure += usize::from(code == UNSURE);
+        // Such as a full disk. The next look says it when something is gone.
+        if Instant::now() >= end || unsure > 3 {
+            return Err(if code == MOVED { code } else { "KS_IO" });
+        }
+        tries += 1;
+        if tries < 100 {
+            std::thread::yield_now();
+        } else {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
+/// The code for a failure after a check, inside `settled`. What the check saw
+/// is gone or something else by now, so the next look says what is wrong.
+pub(crate) fn since(error: io::Error) -> &'static str {
+    #[cfg(unix)]
+    let other = error.raw_os_error();
+    #[cfg(unix)]
+    let other = other.is_some_and(|code| flags::OTHER.contains(&code));
+    #[cfg(not(unix))]
+    let other = false;
+    if other || gone(&error) {
+        MOVED
+    } else if busy(&error) {
+        BUSY
+    } else {
+        UNSURE
+    }
+}
+
+/// Whether something is there no more, or by now.
+fn gone(error: &io::Error) -> bool {
+    use io::ErrorKind::{AlreadyExists, DirectoryNotEmpty, IsADirectory, NotADirectory, NotFound};
+    matches!(
+        error.kind(),
+        NotFound | AlreadyExists | NotADirectory | IsADirectory | DirectoryNotEmpty
+    )
+}
+
+/// How files and folders are opened, in the numbers of each system. Nothing here
+/// follows a link, and nothing waits, as opening a pipe does for its other end.
+#[cfg(target_os = "linux")]
+mod flags {
+    const ARM: bool = cfg!(any(target_arch = "aarch64", target_arch = "arm"));
+    const NO_LINK: i32 = if ARM { 0o100_000 } else { 0o400_000 };
+    pub const FILE: i32 = NO_LINK | 0o4000;
+    /// Only to start from, so a folder that may not be listed is one too.
+    pub const FOLDER: i32 = NO_LINK | if ARM { 0o40_000 } else { 0o200_000 } | 0o10_000_000;
+    /// A pipe or a socket, and a link, where the check saw a file.
+    pub const OTHER: [i32; 2] = [6, 40];
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+mod flags {
+    pub const FILE: i32 = 0x104;
+    pub const FOLDER: i32 = 0x4010_0100;
+    pub const OTHER: [i32; 3] = [6, 62, 102];
+}
+
+/// Whether Windows refuses because of what another program does right now: no
+/// access, as for a file that is being deleted, shared, or locked.
+fn busy(error: &io::Error) -> bool {
+    cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33 | 303))
+}
+
+/// Opens what has the name now, never a link. When it is no file any more it is
+/// `MOVED`, and `settled` looks at the new one. So it is when the open file does
+/// not have this name now: it could be one from outside, whose name here is gone.
 pub(crate) fn open(
     path: &Path,
     options: &fs::OpenOptions,
-    checked: &fs::Metadata,
-) -> Checked<fs::File> {
-    let file = options.open(path).map_err(|_| "KS_IO")?;
-    let meta = file.metadata().map_err(|_| "KS_IO")?;
+    checked: &Found,
+) -> Checked<(fs::File, Found)> {
+    if !checked.regular() {
+        return Err(DENIED);
+    }
+    let mut options = options.clone();
     #[cfg(unix)]
-    let same = {
-        use std::os::unix::fs::MetadataExt;
-        (meta.dev(), meta.ino()) == (checked.dev(), checked.ino())
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, flags::FILE);
+    // A link that came since is opened itself, and found out below.
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, 0x20_0000);
+    let file = options.open(path).map_err(|e| match since(e) {
+        BUSY if checked.permissions().readonly() => "KS_IO",
+        code => code,
+    })?;
+    #[cfg(test)]
+    OPENED.get()(path);
+    let meta = file.metadata().map_err(|_| "KS_IO")?;
+    #[cfg(windows)]
+    if linked(&meta) || held(path, &meta) {
+        return Err(MOVED);
+    }
+    #[cfg(unix)]
+    let alone = {
+        let now = path.symlink_metadata().map_err(since)?;
+        same(&now, &meta) && Found::at(path, now)?.alone
     };
     #[cfg(not(unix))]
-    let same = meta.is_file() == checked.is_file();
-    (same && regular(&meta)).then_some(file).ok_or(DENIED)
+    let alone = true;
+    let found = Found { meta, alone };
+    found.regular().then_some((file, found)).ok_or(MOVED)
 }
 
-/// A file under one name. Another name could be outside the granted folder.
-pub(crate) fn regular(meta: &fs::Metadata) -> bool {
+/// What has a name, seen at one moment.
+pub(crate) struct Found {
+    meta: fs::Metadata,
+    alone: bool,
+}
+
+impl std::ops::Deref for Found {
+    type Target = fs::Metadata;
+    fn deref(&self) -> &fs::Metadata {
+        &self.meta
+    }
+}
+
+impl Found {
+    /// A file under one name. Another name could be outside the granted folder.
+    pub(crate) fn regular(&self) -> bool {
+        self.is_file() && self.alone
+    }
+
+    /// Without a name it was replaced or deleted during the look. With two,
+    /// the other can be the one of the host in the same folder: see `place`.
+    /// Whoever renames a file changes its time, so two names that are found with
+    /// one time were there together, and none is anywhere else. Only when that
+    /// time is over: both are looked at after `fresh`. `meta` is what has the
+    /// name, not what is open: a name can go without a trace in what is left.
     #[cfg(unix)]
-    let one = std::os::unix::fs::MetadataExt::nlink(meta) == 1;
+    fn at(path: &Path, meta: fs::Metadata) -> Checked<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let state = |of: &fs::Metadata| (of.nlink(), of.ctime(), of.ctime_nsec());
+        let still = |path: &Path| {
+            let now = path.symlink_metadata();
+            now.is_ok_and(|now| same(&now, &meta) && state(&now) == state(&meta))
+        };
+        let alone = match meta.nlink() {
+            _ if !meta.is_file() => true,
+            0 => return Err(MOVED),
+            1 => true,
+            2 if fresh(&meta) => return Err(MOVED),
+            2 if !still(path) => return Err(MOVED),
+            2 => still(&path.with_file_name(numbered(&meta))),
+            _ => false,
+        };
+        Ok(Self { meta, alone })
+    }
+
     #[cfg(not(unix))]
-    let one = true;
-    meta.is_file() && one
+    fn at(_: &Path, meta: fs::Metadata) -> Checked<Self> {
+        Ok(Self { meta, alone: true })
+    }
+}
+
+#[cfg(unix)]
+pub(crate) fn same(one: &fs::Metadata, other: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    (one.dev(), one.ino()) == (other.dev(), other.ino())
+}
+
+/// Whether a name of this file changed so recently that the next change could
+/// have the same time. Systems count in steps of up to 10 ms, old disks in whole
+/// seconds.
+#[cfg(unix)]
+fn fresh(meta: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let nanos = u32::try_from(meta.ctime_nsec()).unwrap_or(0);
+    let step = Duration::from_millis(if nanos == 0 { 2000 } else { 50 });
+    let changed = Duration::new(u64::try_from(meta.ctime()).unwrap_or(0), nanos);
+    SystemTime::now() < UNIX_EPOCH + changed + step
+}
+
+#[cfg(windows)]
+fn linked(meta: &fs::Metadata) -> bool {
+    std::os::windows::fs::MetadataExt::file_attributes(meta) & 0x400 != 0
 }
 
 /// What is at a path itself, never where a link leads. `KS_FILE_MISSING` when
 /// the name is free.
-pub(crate) fn metadata(path: &Path) -> Checked<fs::Metadata> {
-    let look = || {
-        path.symlink_metadata().map_err(|e| match e.kind() {
-            io::ErrorKind::NotFound => MISSING,
-            _ => DENIED,
-        })
-    };
-    let mut meta = look()?;
-    // It can have two because it gets its name right now.
-    if meta.is_file() && !regular(&meta) {
-        drop(naming());
-        meta = look()?;
+pub(crate) fn metadata(path: &Path) -> Checked<Found> {
+    settled(|| look(path))
+}
+
+/// One look, for use inside `settled`.
+pub(crate) fn look(path: &Path) -> Checked<Found> {
+    let meta = path.symlink_metadata().map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => MISSING,
+        _ if busy(&e) => BUSY,
+        _ => DENIED,
+    });
+    #[cfg(test)]
+    let meta = SEEN.with_borrow_mut(Vec::pop).map_or(meta, Ok);
+    #[cfg(test)]
+    CHECKED.get()(path);
+    let meta = meta?;
+    if held(path, &meta) {
+        return Err(MOVED);
     }
     #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if meta.file_attributes() & 0x400 != 0 {
-            return Err(DENIED);
-        }
+    if linked(&meta) {
+        return Err(DENIED);
     }
     if meta.is_symlink() {
         return Err(DENIED);
     }
-    #[cfg(test)]
-    CHECKED.get()(path);
-    Ok(meta)
+    Found::at(path, meta)
 }
 
 #[cfg(test)]
 thread_local! {
     /// What a test does to a path between its check and its use.
     pub(crate) static CHECKED: std::cell::Cell<fn(&Path)> = const { std::cell::Cell::new(|_| {}) };
+    /// What a test does to a path that was just opened, before the look at the file.
+    pub(crate) static OPENED: std::cell::Cell<fn(&Path)> = const { std::cell::Cell::new(|_| {}) };
+    /// What a test does to a folder that is just being opened.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) static ENTERED: std::cell::Cell<fn(&Path)> = const { std::cell::Cell::new(|_| {}) };
+    /// What the next looks find, in place of what is there.
+    pub(crate) static SEEN: std::cell::RefCell<Vec<fs::Metadata>> = const { std::cell::RefCell::new(vec![]) };
 }
 
 pub(crate) fn root(value: &str) -> Checked<PathBuf> {
@@ -1463,8 +2003,82 @@ pub(crate) fn root(value: &str) -> Checked<PathBuf> {
     path.canonicalize().map_err(|_| DENIED)
 }
 
-pub(crate) fn resolve(root: &Option<PathBuf>, name: &str, deadline: Instant) -> Checked<PathBuf> {
-    let mut path = root.as_ref().ok_or(DENIED)?.clone();
+/// A name below a granted folder. The folder it is in stays open and the path
+/// starts there, so a folder on the way that is swapped for a link after its
+/// check leads nowhere else.
+#[derive(Clone)]
+pub(crate) struct Place {
+    path: PathBuf,
+    folder: Option<Arc<fs::File>>,
+}
+
+impl std::ops::Deref for Place {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Place {
+    pub(crate) fn new(path: PathBuf) -> Self {
+        Self { path, folder: None }
+    }
+
+    /// A name in this folder.
+    pub(crate) fn below(&self, name: impl AsRef<Path>) -> Self {
+        let (path, folder) = (self.path.join(name), self.folder.clone());
+        Self { path, folder }
+    }
+
+    /// Another name in the folder of this one.
+    fn beside(&self, name: String) -> Self {
+        let (path, folder) = (self.path.with_file_name(name), self.folder.clone());
+        Self { path, folder }
+    }
+
+    /// Opens the folder with this name, never a link. What comes below starts from
+    /// it, wherever it is moved to. For use inside `settled`.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) fn enter(&mut self) -> Checked<()> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut options = fs::OpenOptions::new();
+        options.read(true).custom_flags(flags::FOLDER);
+        let folder = options.open(&self.path).map_err(|e| match e.kind() {
+            io::ErrorKind::PermissionDenied => DENIED,
+            _ => since(e),
+        })?;
+        #[cfg(test)]
+        ENTERED.get()(&self.path);
+        let meta = folder.metadata().map_err(|_| "KS_IO")?;
+        let is = |now: io::Result<fs::Metadata>| now.is_ok_and(|now| same(&now, &meta));
+        #[cfg(target_os = "linux")]
+        let path = {
+            use std::os::fd::AsRawFd;
+            format!("/proc/self/fd/{}", folder.as_raw_fd())
+        };
+        #[cfg(target_os = "macos")]
+        let path = {
+            use std::os::unix::fs::MetadataExt;
+            format!("/.vol/{}/{}", meta.dev(), meta.ino())
+        };
+        if is(fs::metadata(&path)) {
+            self.path = path.into();
+            self.folder = Some(Arc::new(folder));
+            return Ok(());
+        }
+        // Without /proc, and on some disks, there is only the name.
+        is(self.path.symlink_metadata()).then_some(()).ok_or(MOVED)
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    pub(crate) fn enter(&mut self) -> Checked<()> {
+        Ok(())
+    }
+}
+
+/// For use inside `settled`.
+pub(crate) fn resolve(root: &Option<PathBuf>, name: &str, deadline: Instant) -> Checked<Place> {
+    let mut place = Place::new(root.as_ref().ok_or(DENIED)?.clone());
     if name.len() > MAX_BYTES {
         return Err(LIMIT);
     }
@@ -1479,19 +2093,34 @@ pub(crate) fn resolve(root: &Option<PathBuf>, name: &str, deadline: Instant) -> 
     let mut parts = name.split('/').peekable();
     while let Some(part) = parts.next() {
         check(deadline)?;
-        path.push(part);
-        // A file has nothing below it, and a link is refused by `metadata`.
-        if parts.peek().is_some() && !metadata(&path)?.is_dir() {
-            return Err(MISSING);
+        place.path.push(part);
+        // A file has nothing below it, and a link is refused by `look`.
+        if parts.peek().is_some() {
+            if !look(&place)?.is_dir() {
+                return Err(MISSING);
+            }
+            place.enter()?;
         }
     }
-    Ok(path)
+    Ok(place)
 }
 
-/// Held while a finished file has the host's name for it and its own.
-fn naming() -> MutexGuard<'static, ()> {
-    static NAMING: Mutex<()> = Mutex::new(());
-    NAMING.lock().unwrap_or_else(PoisonError::into_inner)
+/// A folder to work in: the granted one, or one below it that was entered.
+pub(crate) fn entered(root: &Option<PathBuf>, folder: &str, deadline: Instant) -> Checked<Place> {
+    settled(|| {
+        let mut path = match folder {
+            "" => Place::new(root.clone().ok_or(DENIED)?),
+            _ => resolve(root, folder, deadline)?,
+        };
+        let found = look(&path)?;
+        if !found.is_dir() {
+            return Err(if found.regular() { MISSING } else { DENIED });
+        }
+        if !folder.is_empty() {
+            path.enter()?;
+        }
+        Ok(path)
+    })
 }
 
 /// A name of the host's own for a file that is not finished.
@@ -1504,60 +2133,192 @@ pub(crate) fn temporary() -> String {
     format!(".kscript-{}-{now}-{unique}.tmp", std::process::id())
 }
 
+/// The name of the host's own that says which file has it. Whoever finds a file
+/// with two names can so tell whether the other one is this.
+#[cfg(unix)]
+fn numbered(meta: &fs::Metadata) -> String {
+    format!(".kscript-{}.tmp", std::os::unix::fs::MetadataExt::ino(meta))
+}
+
+/// A new file in the folder of `path`, under a name of the host's own. A private
+/// one will take the rights of another, and is for its owner alone until then.
+pub(crate) fn beside(path: &Place, private: bool) -> io::Result<(fs::File, Place)> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if private {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    let at = path.beside(temporary());
+    let file = options.open(&*at)?;
+    #[cfg(unix)]
+    if let Ok(meta) = file.metadata() {
+        let named = path.beside(numbered(&meta));
+        if fs::rename(&*at, &*named).is_ok() {
+            return Ok((file, named));
+        }
+    }
+    Ok((file, at))
+}
+
+/// Takes away what is left of a file that did not get its name.
+pub(crate) fn clear<T>(done: Checked<T>, beside: &Path) -> Checked<T> {
+    match fs::remove_file(beside) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err("KS_CLEANUP"),
+        _ => done,
+    }
+}
+
+/// Takes away the host's own name of a file that has two. A program that was
+/// killed can have left it, and then it would stay when the file goes.
+pub(crate) fn single(path: &Place, found: &Found) {
+    #[cfg(unix)]
+    if found.is_file() && std::os::unix::fs::MetadataExt::nlink(&**found) == 2 {
+        let _ = fs::remove_file(&*path.beside(numbered(found)));
+    }
+    #[cfg(not(unix))]
+    let _ = (path, found);
+}
+
+/// Without this a power cut can keep the name of a file and lose the contents.
+pub(crate) fn kept(file: &fs::File) -> Checked<()> {
+    file.sync_all().map_err(|_| "KS_IO")
+}
+
 /// Creates a file that has its name only once all of it is there, and never
 /// takes the name of another.
 pub(crate) fn whole<T>(
     root: &Option<PathBuf>,
     name: &str,
     deadline: Instant,
+    private: bool,
     write: impl FnOnce(&fs::File) -> Checked<T>,
 ) -> Checked<T> {
-    let path = resolve(root, name, deadline)?;
-    match fs::symlink_metadata(&path) {
-        Ok(_) => return Err("KS_EXISTS"),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(_) => return Err("KS_IO"),
-    }
-    let beside = path.with_file_name(temporary());
-    let file = fs::File::create_new(&beside).map_err(|_| "KS_IO")?;
-    let mut _named = None;
+    let free = || {
+        let path = resolve(root, name, deadline)?;
+        match look(&path) {
+            Err(MISSING) => Ok(path),
+            Ok(_) | Err(DENIED) => Err("KS_EXISTS"),
+            Err(code) => Err(code),
+        }
+    };
+    let (file, beside) = settled(|| beside(&free()?, private).map_err(since))?;
     let done = write(&file).and_then(|value| {
-        // Without this a power cut can keep the name and lose the contents.
-        file.sync_all().map_err(|_| "KS_IO")?;
         check(deadline)?;
         drop(file);
-        _named = Some(naming());
-        place(&beside, &path).map(|()| value)
+        settled(|| place(&beside, &free()?).map_err(since)).map(|()| value)
     });
-    match fs::remove_file(&beside) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err("KS_CLEANUP"),
-        _ => done,
-    }
+    clear(done, &beside)
 }
 
 /// Gives a finished file its name, unless something has that name. `from` may
 /// stay behind.
-fn place(from: &Path, to: &Path) -> Checked<()> {
-    let taken = |e: &io::Error| e.kind() == io::ErrorKind::AlreadyExists;
+pub(crate) fn place(from: &Path, to: &Path) -> io::Result<()> {
     match fs::hard_link(from, to) {
-        Ok(()) => return Ok(()),
-        Err(e) if taken(&e) => return Err("KS_EXISTS"),
-        // Some disks give a file one name only. Hold the name first there.
-        Err(_) => {}
+        // Some disks give a file one name only. Not when the folder is gone or
+        // busy: what holds the name could stay in it.
+        Err(e) if !gone(&e) && !busy(&e) => take(from, to),
+        done => done,
     }
-    fs::File::create_new(to).map_err(|e| if taken(&e) { "KS_EXISTS" } else { "KS_IO" })?;
-    fs::rename(from, to).map_err(|_| {
+}
+
+/// What is there to move or delete, and the turn to do it.
+#[cfg(not(windows))]
+pub(crate) fn claim(path: &Path) -> Checked<((), Found)> {
+    Ok(((), look(path)?))
+}
+
+/// Windows tells two programs that move or delete one thing at once that each of
+/// them did it, so they take turns: only a look during the turn counts. The
+/// system deletes the file when the program closes it, also when it is killed.
+#[cfg(windows)]
+pub(crate) fn claim(path: &Path) -> Checked<(fs::File, Found)> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    use std::os::windows::fs::OpenOptionsExt;
+    look(path)?;
+    let mut hash = DefaultHasher::new();
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    // Two names with one hash only wait for each other.
+    name.to_lowercase().hash(&mut hash);
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    // Writes and deletes, shares with nobody, and is deleted when closed.
+    options.access_mode(0x4001_0000).share_mode(0);
+    options.custom_flags(0x0400_0000);
+    let own = format!(".kscript-turn-{:x}.tmp", hash.finish());
+    let turn = options.open(path.with_file_name(own)).map_err(since)?;
+    Ok((turn, look(path)?))
+}
+
+/// Gives a file another name, unless something has that name.
+pub(crate) fn take(from: &Path, to: &Path) -> io::Result<()> {
+    // The system would replace what is there, so hold the name first.
+    hold(to)?;
+    fs::rename(from, to).inspect_err(|_| {
         let _ = fs::remove_file(to);
-        "KS_IO"
     })
 }
 
-/// The name of a file that the host has not finished. No program reaches one,
-/// whatever disk tells capitals apart.
+/// Takes a free name with something that `held` knows, so that nobody reads or
+/// extends it before the file is there.
+pub(crate) fn hold(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    let done = std::os::unix::fs::symlink(temporary(), path);
+    #[cfg(windows)]
+    let done = {
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true).attributes(HELD);
+        options.open(path).map(drop)
+    };
+    match done {
+        // Some disks have no links.
+        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => fs::File::create_new(path).map(drop),
+        done => done,
+    }
+}
+
+/// Hidden and temporary: no program makes an empty file like this one.
+#[cfg(windows)]
+const HELD: u32 = 0x102;
+
+/// Whether a program holds this name for a file that comes in the next moment.
+fn held(path: &Path, meta: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    return meta.is_symlink()
+        && match fs::read_link(path) {
+            Ok(to) => to.to_str().is_some_and(unfinished),
+            // The file came since the look, or the name is free again.
+            Err(e) => matches!(
+                e.kind(),
+                io::ErrorKind::InvalidInput | io::ErrorKind::NotFound
+            ),
+        };
+    #[cfg(windows)]
+    {
+        let _ = path;
+        let attributes = std::os::windows::fs::MetadataExt::file_attributes(meta);
+        meta.is_file() && meta.len() == 0 && attributes & HELD == HELD
+    }
+}
+
+/// The file that says that a folder belongs to an application.
+pub(crate) const MARKER: &str = ".kscript-app";
+
+/// The name of a file that the host has not finished, or its marker. No program
+/// reaches one, whatever disk tells capitals apart. For APFS two more characters
+/// are a K and an S, and HFS+ passes over some that nobody sees.
 pub(crate) fn unfinished(part: &str) -> bool {
-    let is =
-        |found: Option<&str>, name| found.is_some_and(|found| found.eq_ignore_ascii_case(name));
-    is(part.get(..9), ".kscript-") && is(part.get(part.len().saturating_sub(4)..), ".tmp")
+    let unseen = |c: &char| matches!(c, '\u{200c}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{206a}'..='\u{206f}' | '\u{feff}');
+    let plain = |c| match c {
+        '\u{212a}' => 'k',
+        '\u{17f}' => 's',
+        _ => c.to_ascii_lowercase(),
+    };
+    let part: String = part.chars().filter(|c| !unseen(c)).map(plain).collect();
+    part.starts_with(".kscript-") && part.ends_with(".tmp") || part == MARKER
 }
 
 /// Use one relative path grammar across platforms. Exclude Windows drive
@@ -1587,9 +2348,13 @@ pub(crate) fn plain(part: &str) -> bool {
 
 /// Sends what the client takes right now.
 pub(crate) fn push(mut stream: &TcpStream, bytes: &[u8]) -> Checked<usize> {
+    push_with(bytes, &mut |part| stream.write(part))
+}
+
+fn push_with(bytes: &[u8], write: &mut dyn FnMut(&[u8]) -> io::Result<usize>) -> Checked<usize> {
     let mut sent = 0;
     while sent < bytes.len() {
-        match stream.write(&bytes[sent..bytes.len().min(sent + FRAME)]) {
+        match write(&bytes[sent..bytes.len().min(sent + FRAME)]) {
             Ok(0) => return Err("KS_IO"),
             Ok(n) => sent += n,
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
@@ -1600,14 +2365,26 @@ pub(crate) fn push(mut stream: &TcpStream, bytes: &[u8]) -> Checked<usize> {
     Ok(sent)
 }
 
-// Linux can join the tail of a reply and the FIN in one TCP segment.
+/// The same for a part of a reply, of which another part or the end follows.
+/// Linux can join the last one and the FIN in one TCP segment.
 #[cfg(all(target_os = "linux", feature = "host"))]
-fn cork(stream: &TcpStream, on: bool) {
-    let _ = socket2::SockRef::from(stream).set_tcp_cork(on);
+fn push_part(stream: &TcpStream, bytes: &[u8]) -> Checked<usize> {
+    // No signal when the client has gone, and more to come.
+    const FLAGS: i32 = 0x4000 | 0x8000;
+    let socket = socket2::SockRef::from(stream);
+    push_with(bytes, &mut |part| socket.send_with_flags(part, FLAGS))
 }
 
 #[cfg(not(all(target_os = "linux", feature = "host")))]
-fn cork(_: &TcpStream, _: bool) {}
+fn push_part(stream: &TcpStream, bytes: &[u8]) -> Checked<usize> {
+    push(stream, bytes)
+}
+
+/// Sends what the last part left behind, for others who send the rest.
+fn flush(_stream: &TcpStream) {
+    #[cfg(all(target_os = "linux", feature = "host"))]
+    let _ = socket2::SockRef::from(_stream).set_tcp_cork(false);
+}
 
 impl Host {
     /// Sends a reply and closes the connection. In a service this worker only
@@ -1624,6 +2401,7 @@ impl Host {
             socket: stream,
             claim,
             unread,
+            waits,
             ..
         } = connection;
         if !self.sockets.attached() {
@@ -1640,13 +2418,14 @@ impl Host {
             }
             return end(&stream);
         }
-        stream.set_nonblocking(true).map_err(|_| "KS_IO")?;
-        cork(&stream, true);
+        if waits {
+            stream.set_nonblocking(true).map_err(|_| "KS_IO")?;
+        }
         let mut left = Vec::new();
         for bytes in parts {
             // After what the client did not take there is no use in trying.
             let sent = if left.is_empty() {
-                push(&stream, bytes)?
+                push_part(&stream, bytes)?
             } else {
                 0
             };
@@ -1654,7 +2433,7 @@ impl Host {
         }
         let sockets = self.sockets.clone();
         let done = |stream: TcpStream| {
-            end(&stream)?;
+            hang_up(&stream)?;
             // This place among the replies is free while the rest goes by.
             if unread {
                 sockets.linger(stream);
@@ -1672,10 +2451,10 @@ impl Host {
             if !file.next(&mut left)? {
                 return done(stream);
             }
-            let sent = push(&stream, &left)?;
+            let sent = push_part(&stream, &left)?;
             left.drain(..sent);
         }
-        cork(&stream, false);
+        flush(&stream);
         // Without room it stays here until those furthest behind give way. When
         // all keep up this one is cut, so its worker serves others again.
         let until = Instant::now() + ROOM;
@@ -1718,6 +2497,10 @@ impl Host {
                 announce(format_args!("LISTENING {address}"));
                 if self.announce_http {
                     announce(format_args!("Serving http://{address}/"));
+                    #[cfg(feature = "ide")]
+                    if crate::reload::on() {
+                        announce(format_args!("Reloads on a save"));
+                    }
                     if self.public {
                         announce(format_args!("Warning  --listen-public exposes plain HTTP. Use a TLS reverse proxy for public HTTPS."));
                     }
@@ -1744,7 +2527,7 @@ impl Host {
         if delimiter.len() > FRAME {
             return Err(LIMIT);
         }
-        #[cfg(any(feature = "ide", feature = "testing"))]
+        #[cfg(feature = "testing")]
         if let Some((stream, peer)) = self.pending.take() {
             return self.admit(stream, peer, addr, delimiter, deadline, false);
         }
@@ -1759,8 +2542,17 @@ impl Host {
         let (stream, peer) = if serve {
             sockets.attach(listener, addr.ip().is_loopback(), delimiter)?;
             loop {
-                if let Some(crate::sockets::Next::Http(ready)) = sockets.next(turn()?, false) {
-                    return self.accepted(ready, false);
+                match sockets.next(turn()?, false) {
+                    Some(crate::sockets::Next::Http(ready)) => {
+                        #[cfg(feature = "ide")]
+                        let Some(ready) = self.page_asks(ready) else {
+                            continue;
+                        };
+                        return self.accepted(ready, false);
+                    }
+                    #[cfg(feature = "ide")]
+                    Some(crate::sockets::Next::Turned) => return Err(STOPPED),
+                    _ => {}
                 }
             }
         } else {
@@ -1769,10 +2561,48 @@ impl Host {
         self.admit(stream, peer, addr, delimiter, deadline, false)
     }
 
+    // Knows who asks. A page that another computer or another name leads to is
+    // not the developer's own, however this program was started.
+    fn meet(&mut self, seen: Option<crate::proxy::Seen>, head: &str) {
+        self.seen = seen;
+        let line = head.lines().next().unwrap_or_default();
+        let line = line.rsplit_once(' ').map_or(line, |(line, _)| line);
+        let line = line.split_once('?').map_or(line, |(line, _)| line);
+        self.asked.clear();
+        self.asked.push_str(line);
+        let own = |line: &str| {
+            let host = line
+                .split_once(':')
+                .filter(|(name, _)| name.eq_ignore_ascii_case("host"));
+            host.is_some_and(|(_, host)| {
+                let host = host.trim();
+                let port = host
+                    .rsplit_once(':')
+                    .filter(|(_, port)| !port.ends_with(']'));
+                matches!(
+                    port.map_or(host, |p| p.0),
+                    "localhost" | "127.0.0.1" | "[::1]"
+                )
+            })
+        };
+        self.near = self.dev
+            && !self.public
+            && seen.is_some_and(|seen| seen.ip.is_loopback() && !seen.forwarded)
+            && head.lines().skip(1).any(own);
+        #[cfg(feature = "ide")]
+        {
+            let page = |line: &str| line.eq_ignore_ascii_case("sec-fetch-dest: document");
+            self.opened = self.near && self.asked.starts_with("GET ") && head.lines().any(page);
+        }
+    }
+
     // Work is in: the usual budget, no more.
     fn begin(&mut self) -> Instant {
         let until = Instant::now() + TIMEOUT;
         self.deadline = Some(until);
+        // What an earlier request left behind says nothing about this one.
+        crate::runtime::failed();
+        self.cookies.clear();
         crate::runtime::until(until);
         crate::memory::accepted(until);
         until
@@ -1800,11 +2630,20 @@ impl Host {
         if !serve || replay {
             stream.set_nonblocking(false).map_err(|_| "KS_IO")?;
         }
-        let (value, remainder) = read_text(
+        let (mut value, remainder) = read_text(
             TimedSocket(&stream, deadline),
             Some(delimiter.as_bytes()),
             deadline,
         )?;
+        let mut seen = None;
+        if let Val::Str(head) = &value
+            && http(head)
+        {
+            let mut head = head.to_string();
+            seen = Some(self.trust.read(peer.ip(), &mut head));
+            self.meet(seen, &head);
+            value = Val::Str(head.into());
+        }
         let head = match (&value, replay) {
             (Val::Str(head), true) => Some(head.to_string()),
             _ => None,
@@ -1817,6 +2656,8 @@ impl Host {
             head: head.clone(),
             replay: head,
             unread: false,
+            seen,
+            waits: true,
         });
         Ok(value)
     }
@@ -1830,7 +2671,7 @@ impl Host {
             return Err("KS_STREAM");
         }
         self.release();
-        #[cfg(any(feature = "ide", feature = "testing"))]
+        #[cfg(feature = "testing")]
         if let Some((stream, peer)) = self.pending.take() {
             let head = self.admit(stream, peer, addr, "\r\n\r\n", deadline, true)?;
             return Ok(crate::sockets::http(head));
@@ -1856,7 +2697,15 @@ impl Host {
                         self.begin();
                         break Ok(event);
                     }
-                    Some(crate::sockets::Next::Http(ready)) => break self.accepted(ready, true),
+                    Some(crate::sockets::Next::Http(ready)) => {
+                        #[cfg(feature = "ide")]
+                        let Some(ready) = self.page_asks(ready) else {
+                            continue;
+                        };
+                        break self.accepted(ready, true);
+                    }
+                    #[cfg(feature = "ide")]
+                    Some(crate::sockets::Next::Turned) => break Err(STOPPED),
                     None => {}
                 }
             };
@@ -1893,6 +2742,27 @@ impl Host {
         }
     }
 
+    /// Answers a page of this site that asks which version is there. Anybody
+    /// else's request is for the program.
+    #[cfg(feature = "ide")]
+    fn page_asks(&mut self, ready: crate::sockets::Ready) -> Option<crate::sockets::Ready> {
+        self.meet(ready.seen, &ready.head);
+        let own = |line: &str| line.eq_ignore_ascii_case("sec-fetch-site: same-origin");
+        if self.asked != crate::reload::ADDRESS
+            || !(crate::reload::on() && self.near && ready.head.lines().any(own))
+        {
+            return Some(ready);
+        }
+        let until = Instant::now() + Duration::from_secs(1);
+        let reply = bare("200 OK", &crate::reload::answer());
+        if ready.stream.set_nonblocking(false).is_ok()
+            && send(TimedSocket(&ready.stream, until), reply.as_bytes(), until).is_ok()
+        {
+            let _ = end(&ready.stream);
+        }
+        None
+    }
+
     // A connection whose request the host has already read. `next` gives the
     // head again to the library that asks for it.
     fn accepted(&mut self, ready: crate::sockets::Ready, next: bool) -> Checked<Val> {
@@ -1903,9 +2773,10 @@ impl Host {
             claim,
             unread,
             body,
+            seen,
             ..
         } = ready;
-        stream.set_nonblocking(false).map_err(|_| "KS_IO")?;
+        self.meet(seen, &head);
         self.begin();
         BODY.set(body.map(Into::into));
         let again = next.then(|| head.clone());
@@ -1918,6 +2789,8 @@ impl Host {
             replay: again,
             claim,
             unread,
+            seen,
+            waits: false,
         });
         let head = Val::Str(head.into());
         Ok(if next {
@@ -1925,6 +2798,75 @@ impl Host {
         } else {
             head
         })
+    }
+
+    /// Whether the run that ended was one of a request. Its failure has a line,
+    /// and its client an answer.
+    fn ended(&mut self, code: Option<&str>) -> bool {
+        if !self.serve || self.deadline.is_none() {
+            return false;
+        }
+        let stream = self.stream.take();
+        let short = crate::memory::waited();
+        if let Some(code) = code.filter(|code| *code != STOPPED) {
+            let failed = crate::runtime::failed();
+            let failed = failed.unwrap_or_else(|| crate::runtime::Failed {
+                kind: code.to_owned(),
+                message: String::new(),
+                exposed: false,
+                places: Vec::new(),
+            });
+            let mut status = None;
+            if let Some(connection) = stream.filter(|c| c.http) {
+                status = Some(if short { 503 } else { 500 });
+                let page = self.page(status, &failed);
+                self::failed(&connection.socket, short, &page);
+                // A client that still sends its body would not see the reply.
+                if connection.unread {
+                    self.sockets.linger(connection.socket);
+                }
+            }
+            #[cfg(feature = "testing")]
+            let quiet = self.private;
+            #[cfg(not(feature = "testing"))]
+            let quiet = false;
+            // The report of a test says it.
+            if !quiet {
+                self.request(status).tell(Some(&failed));
+            }
+        }
+        self.deadline = None;
+        self.finish(code.is_some());
+        true
+    }
+
+    fn request(&self, status: Option<u16>) -> crate::failures::Told<'_> {
+        let left = self
+            .deadline
+            .map(|until| until.saturating_duration_since(Instant::now()));
+        crate::failures::Told {
+            asked: &self.asked,
+            route: &self.route,
+            status,
+            took: TIMEOUT.saturating_sub(left.unwrap_or(TIMEOUT)),
+            near: self.near,
+        }
+    }
+
+    /// A page about a failure for the developer at this computer, else nothing.
+    fn page(&self, status: Option<u16>, failed: &crate::runtime::Failed) -> String {
+        let shown = self.near && !self.asked.starts_with("HEAD ");
+        let page = crate::failures::PAGE.get().filter(|_| shown);
+        page.map_or(String::new(), |page| page(&self.request(status), failed))
+    }
+
+    /// An answer is out.
+    fn told(&self, head: &[u8], failed: Option<&crate::runtime::Failed>) {
+        #[cfg(feature = "testing")]
+        if self.private {
+            return;
+        }
+        self.request(status(head)).tell(failed);
     }
 
     // The request ended. One that upgraded a socket and then failed leaves
@@ -1940,7 +2882,13 @@ impl Host {
 
     fn release(&mut self) {
         self.upgraded = None;
+        self.seen = None;
+        self.near = false;
+        self.asked.clear();
+        self.route.clear();
+        self.cookies.clear();
         BODY.take();
+        NOTES.take();
         if let Some(id) = self.current.take() {
             self.sockets.release(id);
         }
@@ -1959,9 +2907,13 @@ impl Host {
                 let connection = self.stream.as_ref().ok_or("KS_STREAM")?;
                 let head = connection.head.as_deref().ok_or("KS_STREAM")?;
                 let remainder = connection.remainder.clone().unwrap_or_default();
-                let result = self
-                    .sockets
-                    .upgrade(&connection.socket, remainder, head, request)?;
+                let result = self.sockets.upgrade(
+                    &connection.socket,
+                    connection.seen,
+                    remainder,
+                    head,
+                    request,
+                )?;
                 // The host owns the connection now. Its first event waits
                 // for this request to finish.
                 if let Val::Map(m) = &result
@@ -2006,6 +2958,10 @@ impl Host {
         let bytes = if pending.len() == size {
             pending
         } else {
+            let socket = &stream.socket;
+            // One that the host accepted never waits by itself.
+            socket.set_nonblocking(false).map_err(|_| "KS_IO")?;
+            stream.waits = true;
             let input = pending
                 .as_slice()
                 .chain(TimedSocket(&stream.socket, deadline));
@@ -2058,6 +3014,7 @@ impl Host {
             head: connection.head.take().ok_or("KS_STREAM")?,
             claim: connection.claim.take(),
             incoming,
+            seen: connection.seen,
         };
         let Some(back) = self.sockets.receive(upload)? else {
             return Err(STOPPED);
@@ -2070,6 +3027,8 @@ impl Host {
             http: true,
             claim: back.claim,
             unread: true,
+            seen: back.seen,
+            waits: true,
         });
         Ok(Val::Null)
     }
@@ -2123,7 +3082,7 @@ impl Write for TimedSocket<'_> {
 
 // Keep one deadline across partial transfers. File calls are synchronous
 // and can only be checked between OS operations.
-fn retry<T>(deadline: Instant, mut op: impl FnMut() -> io::Result<T>) -> Checked<T> {
+pub(crate) fn retry<T>(deadline: Instant, mut op: impl FnMut() -> io::Result<T>) -> Checked<T> {
     loop {
         check(deadline)?;
         match op() {
@@ -2208,11 +3167,16 @@ pub(crate) fn find(bytes: &[u8], delimiter: &[u8]) -> Option<usize> {
 // A close with unread input can reset the connection on macOS and discard
 // a queued reply. Half-close first, then discard only bytes already available.
 // Never wait for a peer to close or let a sender occupy a worker indefinitely.
-pub(crate) fn end(mut stream: &TcpStream) -> Checked<()> {
+pub(crate) fn end(stream: &TcpStream) -> Checked<()> {
+    stream.set_nonblocking(true).map_err(|_| "KS_IO")?;
+    hang_up(stream)
+}
+
+/// The same for one that never waits.
+fn hang_up(mut stream: &TcpStream) -> Checked<()> {
     stream
         .shutdown(std::net::Shutdown::Write)
         .map_err(|_| "KS_IO")?;
-    stream.set_nonblocking(true).map_err(|_| "KS_IO")?;
     // Hardly any client has sent more, so only those who did cost a large buffer.
     if !matches!(stream.read(&mut [0; 64]), Ok(1..)) {
         return Ok(());
@@ -2225,6 +3189,12 @@ pub(crate) fn end(mut stream: &TcpStream) -> Checked<()> {
         }
     }
     Ok(())
+}
+
+/// The status in the first line of an answer.
+fn status(head: &[u8]) -> Option<u16> {
+    let digits = head.strip_prefix(b"HTTP/1.1 ")?.get(..3)?;
+    std::str::from_utf8(digits).ok()?.parse().ok()
 }
 
 fn payload(text: &str) -> Checked<&[u8]> {
@@ -2257,63 +3227,3 @@ pub(crate) fn send(mut output: impl Write, mut bytes: &[u8], deadline: Instant) 
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(feature = "ide")]
-pub(crate) fn managed(
-    stopped: fn() -> bool,
-    execute: impl FnMut() -> crate::Result<String>,
-) -> crate::Result<String> {
-    crate::runtime::serving();
-    let result = serve_managed(stopped, execute);
-    crate::ahead::close();
-    crate::runtime::served();
-    result
-}
-
-#[cfg(feature = "ide")]
-fn serve_managed(
-    stopped: fn() -> bool,
-    mut execute: impl FnMut() -> crate::Result<String>,
-) -> crate::Result<String> {
-    let io_error = |_| crate::diagnostic("KS_IO", "Managed listener failed");
-    let listener = HOST
-        .with_borrow_mut(|h| {
-            h.listener()
-                .and_then(|l| l.try_clone().map_err(|_| "KS_IO"))
-        })
-        .map_err(|code| crate::diagnostic(code, "Cannot bind managed listener"))?;
-    listener.set_nonblocking(true).map_err(io_error)?;
-    while !stopped() {
-        let pair = match listener.accept() {
-            Ok(pair) => pair,
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(10));
-                continue;
-            }
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(io_error(e)),
-        };
-        pair.0.set_nonblocking(false).map_err(io_error)?;
-        HOST.with_borrow_mut(|h| h.pending = Some(pair));
-        let result = execute();
-        // As in `worker`: nothing of a failed block reaches the next request.
-        crate::ahead::finish();
-        let handled = HOST.with_borrow_mut(|h| {
-            h.service.done();
-            h.stream = None;
-            h.pending = None;
-            h.deadline.take().is_some()
-        });
-        if !handled {
-            result?;
-            return Err(crate::diagnostic(
-                "KS_SERVE",
-                "Entry did not receive the request",
-            ));
-        }
-        if let Err(err) = result {
-            crate::runtime::report(format_args!("Request failed: {}", err["code"]));
-        }
-    }
-    Ok(String::new())
-}
