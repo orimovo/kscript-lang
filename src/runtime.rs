@@ -494,6 +494,12 @@ pub fn map(stack: &mut Vec<Val>, n: usize) -> Result<Val, String> {
     v.check_text_limits()?;
     Ok(v)
 }
+pub fn map_as(stack: &mut Vec<Val>, n: usize, shape: u32) -> Result<Val, String> {
+    Ok(match map(stack, n)? {
+        Val::Map(items) => Val::Map(items.with_shape(shape)),
+        other => other,
+    })
+}
 // Render short joins into a stack buffer. Spill once on larger output.
 // No fragment is split across buffers or UTF-8 code points.
 struct JoinBuffer {

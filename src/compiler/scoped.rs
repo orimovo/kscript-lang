@@ -1124,6 +1124,7 @@ impl Compiler<'_, '_> {
             placed: None,
             dropped: Default::default(),
             updating: None,
+            plain_call: None,
             returned: (usize::MAX, updates::Back::Other),
             kept: None,
         };

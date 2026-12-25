@@ -791,8 +791,8 @@ fn generate(program: &Program, operands: &mut Operands) -> crate::Result<String>
         }
         write!(
             source,
-            "],name:Name({:?}),hidden:{}}},",
-            rule.name, rule.hidden
+            "],name:Name({:?}),hidden:{},shape:{}}},",
+            rule.name, rule.hidden, rule.shape
         )
         .unwrap();
     }
@@ -1448,6 +1448,7 @@ fn instruction(
         Load(i) => format!("local(&s.locals,base,{i}).clone()"),
         List(n) => format!("runtime::list(&mut s.stack,{n})?"),
         Map(n) => format!("runtime::map(&mut s.stack,{n})?"),
+        MapAs(n, k) => format!("runtime::map_as(&mut s.stack,{n},s.rules[{k}].shape)?"),
         Join(n) => format!("runtime::join(&mut s.stack,{n})?"),
         LocalField(slot, k, optional) => format!(
             "runtime::local_field(local(&s.locals,base,{slot}), {}, {optional}, s.stack.len())?",
@@ -1497,6 +1498,7 @@ fn instruction(
             }
         ),
         Handle(k) => format!("Val::Handle({}.into())", string(k)),
+        IsStruct(k) => format!("{{let v=s.pop()?;Val::Bool(s.rules[{k}].holds(&v))}}"),
         Refine(k, nullable, choice) => {
             format!(
                 "{{let input=s.pop()?;refinement::refine(&s.rules,{k},input,{nullable},{choice})?}}"
@@ -1580,6 +1582,7 @@ fn instruction(
                 Guard(d) => format!("guards.push((s.stack.len(),{d}));"),
                 Unguard => "guards.pop().ok_or(\"KS_STACK\")?;".into(),
                 NotSql => "s.stack.last().ok_or(\"KS_STACK\")?.not_sql()?;".into(),
+                Fail(k) => format!("return Err({}.to_string().into());", string(k)),
                 Raise => {
                     "s.thrown=Some(runtime::raise(s.pop()?,std::iter::once(s.location))?);return Err(\"KS_THROW\".into());"
                         .into()

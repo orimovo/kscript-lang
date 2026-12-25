@@ -78,6 +78,12 @@ pub enum Op {
     /// Refuse an SQL operation in the frame on the stack: see
     /// `compiler/written.rs`.
     NotSql,
+    /// Whether the value on top is a struct of the type of this rule.
+    IsStruct(usize),
+    /// Fail with the code in the string table.
+    Fail(usize),
+    /// `Map` for a struct of the type of this rule, which a call may pick by.
+    MapAs(usize, usize),
     Return,
     Halt,
     /// The first key of a `parallel` block, armed to join its entries.
@@ -867,6 +873,7 @@ impl Program {
                 }
                 List(n) => runtime::list(&mut stack, n)?,
                 Map(n) => runtime::map(&mut stack, n)?,
+                MapAs(n, k) => runtime::map_as(&mut stack, n, self.rules[k].shape)?,
                 Join(n) => runtime::join(&mut stack, n)?,
                 Index => {
                     let idx = pop!();
@@ -937,6 +944,8 @@ impl Program {
                     stack.last().ok_or("KS_STACK")?.not_sql()?;
                     continue;
                 }
+                IsStruct(k) => Val::Bool(self.rules[k].holds(&pop!())),
+                Fail(k) => return Err(strings[k].to_string()),
                 Method(k, n) => {
                     // A debugger may show the variable before it is stored.
                     if !observed

@@ -471,6 +471,11 @@ struct Context<'a> {
     views: Vec<(usize, records::View, usize)>,
     /// The record each such copy checks.
     copies: HashMap<usize, usize>,
+    /// The types whose methods a call picks between when it runs.
+    picked: HashSet<usize>,
+    /// Rules that a declaring file checks its own values with, and the rule
+    /// each was made from.
+    twins: Vec<(usize, usize)>,
     // Trait methods compiled once per composing type, by (type id, method).
     stamped: HashMap<(usize, String), (usize, usize)>,
     // Methods of a composed interface that read fields only a composing type
@@ -726,6 +731,7 @@ fn make_rule(cx: &Context<'_>, owner: usize, decl: &Refinement, at: Span) -> Res
         ));
     }
     let mut rule = Rule {
+        shape: 0,
         base,
         min: decl.min,
         max: decl.max,
@@ -848,6 +854,7 @@ impl<'a> Context<'a> {
             Some(id) => id,
             None => {
                 rules.push(Rule {
+                    shape: 0,
                     base: "list",
                     min: None,
                     max: None,
@@ -881,6 +888,8 @@ impl<'a> Context<'a> {
             returned: vec![],
             views: vec![],
             copies: HashMap::new(),
+            picked: Default::default(),
+            twins: vec![],
             self_only: vec![],
             blocks: vec![],
             names: vec![],
@@ -2541,6 +2550,7 @@ fn compile_with_root(
     }
     #[cfg(feature = "host")]
     cx.check_computed(&sources)?;
+    cx.mark_shapes();
     // Instances may be interned while function bodies compile.
     types.resize(cx.program.rules.len(), Value::Null);
     for (&id, (gid, args)) in &cx.instance_of {
@@ -2660,6 +2670,9 @@ struct Compiler<'a, 'b> {
     dropped: updates::Drops,
     /// The slot a method call is updating.
     updating: Option<usize>,
+    /// The call that is compiled as the built-in, one branch of a call that
+    /// picks when it runs.
+    plain_call: Option<usize>,
     /// Where the last call to a declared function ended, and what it gives.
     returned: (usize, updates::Back),
     /// The other mistakes of this body, when all of them are wanted.
@@ -2708,6 +2721,7 @@ impl<'a, 'b> Compiler<'a, 'b> {
             placed: None,
             dropped: Default::default(),
             updating: None,
+            plain_call: None,
             returned: (usize::MAX, updates::Back::Other),
             kept: None,
             function,
@@ -3899,6 +3913,7 @@ impl Compiler<'_, '_> {
             .position(|r| r.base == "map" && r.numbers == twin.numbers && r.fields == twin.fields);
         found.unwrap_or_else(|| {
             rules.push(twin);
+            self.cx.twins.push((rules.len() - 1, id));
             rules.len() - 1
         })
     }
@@ -3982,7 +3997,11 @@ impl Compiler<'_, '_> {
                 ));
             }
         }
-        self.emit(Op::Map(kept));
+        // A struct written out is checked here, so it is marked as one too.
+        self.emit(match interface {
+            Some(id) => Op::MapAs(kept, id),
+            None => Op::Map(kept),
+        });
         Ok(())
     }
     // Naming a private field by a literal key is naming it. A `private set`
@@ -5047,6 +5066,7 @@ impl Compiler<'_, '_> {
                 if let Some(contract) = self.cx.contract(&t) {
                     return self.contract_call(contract, name, args);
                 }
+                let t = self.written_item(v, &t, name).unwrap_or(t);
                 let mut base = self.cx.underlying(&t);
                 // A tagged value is a map to write out and nothing else.
                 if base == "tagged" && matches!(name.as_str(), "toJson") {
@@ -5106,7 +5126,13 @@ impl Compiler<'_, '_> {
                         return self.bind_call(owner, method, args, Some((&t, v)));
                     }
                 }
-                self.unsure_method(&t, &base, name)?;
+                if self.plain_call != Some(updates::node(e)) {
+                    let types = self.picks(v, &t, &base, name);
+                    if !types.is_empty() {
+                        return self.pick(e, &t, &types);
+                    }
+                }
+                self.unsure_method(&t, name)?;
                 let module = &self.cx.modules[self.module];
                 let candidates = module.imports.iter().filter_map(|(alias, &owner)| {
                     if !module.exposes(alias, name) {

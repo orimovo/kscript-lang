@@ -1,6 +1,25 @@
-//! A built-in never stands in for a type's own method. Where the method cannot
-//! be called from here, or the value may be of such a type, `check` says so.
+//! A built-in never stands in for a type's own method. Where the type of a value
+//! is not written, the call picks when it runs: the value's own method if it is
+//! of a type that has one, else the built-in. Where the type is written and the
+//! method cannot be called from here, `check` says so.
 use super::*;
+
+/// What a call may change before it fails.
+struct Before {
+    mark: updates::Mark,
+    live: usize,
+    scopes: usize,
+    regions: usize,
+    caught: usize,
+    loops: usize,
+    expanding: usize,
+    lambda_depth: usize,
+    catching: bool,
+    deferred: usize,
+    closures: usize,
+    parallel: usize,
+    kept: usize,
+}
 
 impl Context<'_> {
     /// Whether the type `id` declares the method `name`, itself or by `with`.
@@ -13,65 +32,286 @@ impl Context<'_> {
             || self.stamped.contains_key(&(id, name.to_owned()))
     }
 
-    /// A type that declares the method `name`, in `from` or a file it imports,
-    /// also through other files.
-    fn some_type_with(&self, from: usize, name: &str) -> Option<&str> {
-        let (mut seen, mut next) = (vec![from], 0);
-        while let Some(&module) = seen.get(next) {
-            next += 1;
-            let found = self.names[module].keys().filter_map(|key| {
-                let (of, method) = key.strip_prefix('#')?.rsplit_once('.')?;
-                (method == name).then_some(of)
-            });
-            // The same one each time, whatever order the names are kept in.
-            if let Some(of) = found.min() {
-                return Some(of);
-            }
-            for &imported in self.modules[module].imports.values() {
-                if !seen.contains(&imported) {
-                    seen.push(imported);
-                }
+    /// The method `name` of the type `id` and its module, whatever imports.
+    fn own_method(&self, id: usize, name: &str) -> Option<(usize, usize)> {
+        if let Some(&stamp) = self.stamped.get(&(id, name.to_owned())) {
+            return Some(stamp);
+        }
+        let module = self.owner_of(id);
+        let key = format!("#{}.{name}", self.declarations[id].name);
+        let &method = self.names[module].get(key.as_str())?;
+        (!self.self_only.contains(&method)).then_some((module, method))
+    }
+
+    /// Every type of the program that has a method `name`. A file that imports
+    /// none of them can still be given their values.
+    fn types_with(&self, name: &str) -> Vec<usize> {
+        (0..self.declarations.len())
+            .filter(|&id| self.base_of(id) == id && self.program.rules[id].base == "map")
+            .filter(|&id| self.declares(id, name) && self.own_method(id, name).is_some())
+            .collect()
+    }
+
+    /// Give each checked value of a type that a call picks between its type.
+    pub(super) fn mark_shapes(&mut self) {
+        for id in 0..self.program.rules.len() {
+            let base = self.base_of(id);
+            if self.picked.contains(&base) {
+                self.program.rules[id].shape = base as u32 + 1;
             }
         }
-        None
+        for &(twin, of) in &self.twins {
+            self.program.rules[twin].shape = self.program.rules[of].shape;
+        }
+        // A struct that no call picks between is built as any other map.
+        for op in self
+            .program
+            .bodies
+            .iter_mut()
+            .flat_map(|body| &mut body.ops)
+        {
+            if let Op::MapAs(n, k) = *op
+                && self.program.rules[k].shape == 0
+            {
+                *op = Op::Map(n);
+            }
+        }
     }
 }
 
 impl Compiler<'_, '_> {
-    /// For a call that no own method takes: a built-in must not run where the
-    /// value has, or may have, its own method of that name.
-    pub(super) fn unsure_method(&self, t: &str, base: &str, name: &str) -> Result<()> {
-        if let Some(id) = rule_id(t) {
-            let types = match self.cx.program.rules[id].base == UNION {
-                true => self.cx.union_members(id).collect(),
-                false => vec![id],
-            };
-            let Some(&of) = types.iter().find(|&&of| self.cx.declares(of, name)) else {
-                return Ok(());
-            };
-            let owner = self.cx.owner_of(of);
-            let file = self.cx.modules[owner].path.file_name();
-            let from = self.cx.modules[owner]
-                .package()
-                .or_else(|| file.and_then(|name| name.to_str()))
-                .unwrap_or_default();
-            let of = &self.cx.declarations[of].name;
-            let text = format!(
-                "{of} has its own {name}, which this value cannot call here. Import {from} in this file, or narrow the type"
-            );
-            let mut error = err("KS_METHOD", self.at, &text);
-            error["method"] = json!(name);
-            return Err(error);
-        }
+    /// The types whose own `name` a call on `t` may mean, when `t` does not say
+    /// which type the value is.
+    pub(super) fn picks(&mut self, v: &Expr, t: &str, base: &str, name: &str) -> Vec<usize> {
         // JSON is written by the static type, as docs/language.md says.
-        if receiver(base) != "any" || name == "toJson" {
-            return Ok(());
+        if name == "toJson" {
+            return vec![];
         }
-        let Some(of) = self.cx.some_type_with(self.module, name) else {
+        if let Some(id) = rule_id(t)
+            && self.cx.program.rules[id].base == UNION
+        {
+            let mut types: Vec<usize> = self
+                .cx
+                .union_members(id)
+                .map(|of| self.cx.base_of(of))
+                .filter(|&of| self.cx.declares(of, name))
+                .collect();
+            types.sort_unstable();
+            types.dedup();
+            return types;
+        }
+        // Under a declared list or map the item has a written type, though it
+        // reads as `any`.
+        if rule_id(t).is_some() || receiver(base) != "any" || self.path_type(v).is_some() {
+            return vec![];
+        }
+        self.cx.types_with(name)
+    }
+
+    /// The written type of the item at `v`, where its method `name` is called
+    /// by it: a struct that declares one, or a union.
+    pub(super) fn written_item(&self, v: &Expr, t: &str, name: &str) -> Option<String> {
+        if rule_id(t).is_some() || receiver(&self.cx.underlying(t)) != "any" {
+            return None;
+        }
+        let kind = self.path_type(v)?;
+        let id = rule_id(&kind)?;
+        let calls = self.cx.program.rules[id].base == UNION || self.cx.declares(id, name);
+        calls.then(|| kind.trim_end_matches('?').to_owned())
+    }
+
+    /// The type that a declared list or map gives the item at `v`, though the
+    /// item itself reads as `any`.
+    fn path_type(&self, v: &Expr) -> Option<String> {
+        let (root, steps) = updates::target(v);
+        let E::Name(name) = &root.kind else {
+            return None;
+        };
+        if steps.is_empty() {
+            return None;
+        }
+        let binding = self.find(name).ok()?;
+        self.path_kind(&binding, steps.len())
+            .filter(|kind| receiver(&self.cx.underlying(kind)) != "any")
+    }
+
+    /// Emit a call that picks when it runs. The receiver is on the stack.
+    pub(super) fn pick(&mut self, e: &Expr, t: &str, types: &[usize]) -> Result<String> {
+        let E::Method(v, name, args, at) = &e.kind else {
+            unreachable!()
+        };
+        let method = updates::short(name);
+        let first = self.live;
+        let held = self.slot()?;
+        self.emit(Op::Store(held));
+        let (mut done, mut fits, mut hidden) = (vec![], false, false);
+        for &of in types {
+            self.cx.picked.insert(of);
+            self.emit(Op::Load(held));
+            self.emit(Op::IsStruct(of));
+            let next = self.emit(Op::BranchFalse(0));
+            match self.attempt(|c| c.call_own(of, method, args, held, v)) {
+                Ok(kind) => (fits, hidden) = (true, hidden || is_hidden(&kind)),
+                Err(mistake) => self.refuse(mistake)?,
+            }
+            self.emit(Op::Clear(held, held + 1));
+            done.push(self.emit(Op::Jump(0)));
+            self.patch(next);
+        }
+        // The built-in, compiled from the receiver again where that only reads
+        // a binding, so that it can still write to it.
+        let (root, steps) = updates::target(v);
+        let reads = matches!(root.kind, E::Name(_)) && updates::all_simple(&steps);
+        let written;
+        let plain = if reads {
+            self.emit(Op::Clear(held, held + 1));
+            e
+        } else {
+            let holder = "#receiver";
+            let binding = Binding {
+                written: false,
+                slot: held,
+                kind: t.to_owned(),
+                mutable: false,
+                model: None,
+                #[cfg(feature = "debug")]
+                start_pc: self.body.ops.len(),
+            };
+            self.scopes
+                .push(HashMap::from([(holder.to_owned(), binding)]));
+            let read = Expr {
+                kind: E::Name(holder.into()),
+                start: v.start,
+                end: v.end,
+            };
+            written = Expr {
+                kind: E::Method(Box::new(read), name.clone(), args.clone(), *at),
+                start: e.start,
+                end: e.end,
+            };
+            &written
+        };
+        let outer = self.plain_call.replace(updates::node(plain));
+        let built_in = self.attempt(|c| c.expression(plain));
+        self.plain_call = outer;
+        if !reads {
+            self.scopes.pop();
+        }
+        match built_in {
+            Ok(kind) => hidden |= is_hidden(&kind),
+            // Wrong for every type and for the built-in too.
+            Err(mistake) if !fits => return Err(mistake),
+            Err(mistake) => self.refuse(mistake)?,
+        }
+        if !reads {
+            self.emit(Op::Clear(held, held + 1));
+        }
+        for jump in done {
+            self.patch(jump);
+        }
+        self.live = first;
+        self.returned = (usize::MAX, updates::Back::Other);
+        self.result_model = None;
+        Ok(match hidden {
+            true => "hidden any".into(),
+            false => "any".into(),
+        })
+    }
+
+    /// The method of the type `of` on the value in `held`, checked as that type.
+    fn call_own(
+        &mut self,
+        of: usize,
+        name: &str,
+        args: &[Arg],
+        held: usize,
+        v: &Expr,
+    ) -> Result<String> {
+        let (owner, method) = self.cx.own_method(of, name).unwrap_or_default();
+        // A type that its file keeps to itself keeps its methods there too.
+        let declared = self.cx.owner_of(of);
+        if declared != self.module && !self.cx.declarations[of].export {
+            return Err(private_error(self.at));
+        }
+        #[cfg(feature = "host")]
+        if owner != self.module {
+            self.cx.check_grants(self.module, owner, self.at)?;
+        }
+        self.emit(Op::Load(held));
+        self.bind_call(owner, method, args, Some(("any", v)))
+    }
+
+    /// Fail when the branch is taken: the call cannot be made from here.
+    fn refuse(&mut self, mistake: Value) -> Result<()> {
+        let code = mistake["code"].as_str().unwrap_or("KS_METHOD");
+        if code == "KS_LIMIT" {
+            return Err(mistake);
+        }
+        let code = self.key(code);
+        self.emit(Op::Fail(code));
+        Ok(())
+    }
+
+    /// Run `call`, and take back what it emitted if it fails.
+    fn attempt(&mut self, call: impl FnOnce(&mut Self) -> Result<String>) -> Result<String> {
+        let before = Before {
+            mark: self.mark(),
+            live: self.live,
+            scopes: self.scopes.len(),
+            regions: self.regions.len(),
+            caught: self.caught.len(),
+            loops: self.loops.len(),
+            expanding: self.expanding,
+            lambda_depth: self.lambda_depth,
+            catching: self.catching,
+            deferred: self.cx.deferred.len(),
+            closures: self.cx.closures.len(),
+            parallel: self.cx.parallel.len(),
+            kept: self.kept.as_ref().map_or(0, Vec::len),
+        };
+        // Each branch is compiled for the same place.
+        let place = (self.wanted.clone(), self.reads.clone(), self.placed.clone());
+        let result = call(self);
+        (self.wanted, self.reads, self.placed) = place;
+        (self.model, self.receiver_model) = (None, None);
+        if result.is_err() {
+            self.rewind(&before.mark);
+            self.live = before.live;
+            self.scopes.truncate(before.scopes);
+            self.regions.truncate(before.regions);
+            self.caught.truncate(before.caught);
+            self.loops.truncate(before.loops);
+            self.expanding = before.expanding;
+            self.lambda_depth = before.lambda_depth;
+            self.catching = before.catching;
+            self.cx.deferred.truncate(before.deferred);
+            self.cx.closures.truncate(before.closures);
+            self.cx.parallel.truncate(before.parallel);
+            if let Some(kept) = &mut self.kept {
+                kept.truncate(before.kept);
+            }
+        }
+        result
+    }
+
+    /// For a call on a written type that no own method takes: a built-in must
+    /// not run where the value has its own method of that name.
+    pub(super) fn unsure_method(&self, t: &str, name: &str) -> Result<()> {
+        let Some(id) = rule_id(t) else {
             return Ok(());
         };
+        if self.cx.program.rules[id].base == UNION || !self.cx.declares(id, name) {
+            return Ok(());
+        }
+        let owner = self.cx.owner_of(id);
+        let file = self.cx.modules[owner].path.file_name();
+        let from = self.cx.modules[owner]
+            .package()
+            .or_else(|| file.and_then(|name| name.to_str()))
+            .unwrap_or_default();
+        let of = &self.cx.declarations[id].name;
         let text = format!(
-            "The type of this value is not written, and {of} has its own {name}. Write the type, or map for the built-in"
+            "{of} has its own {name}, which this value cannot call here. Import {from} in this file"
         );
         let mut error = err("KS_METHOD", self.at, &text);
         error["method"] = json!(name);
