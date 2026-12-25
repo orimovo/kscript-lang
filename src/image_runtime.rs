@@ -293,7 +293,7 @@ pub fn start(bytes: &'static [u8]) {
     let program = decoded(bytes);
     #[cfg(feature = "host")]
     let program = shared(bytes);
-    let options = words::begin::<{ words::ANYTHING }>(&program.rules);
+    let options = words::begin::<{ words::ANYTHING }>(&program.rules, cfg!(feature = "host"));
     #[cfg(not(feature = "host"))]
     launch(&options, &program.rules, || {
         memory::arguments(&options).map_err(|code| fault(code.into(), 0))?;
@@ -302,7 +302,7 @@ pub fn start(bytes: &'static [u8]) {
     #[cfg(feature = "host")]
     {
         if let Err(code) = system::configure(&options) {
-            runtime::refuse(3, format_args!("{code}"))
+            runtime::refuse(true, 3, format_args!("{code}"))
         }
         launch(&options, &program.rules, || {
             words::turns(&program.rules, || {
@@ -388,7 +388,7 @@ pub fn print_scalars(bytes: &'static [u8]) {
     while !input.end() {
         values.push(next(&mut input).unwrap_or_else(|| invalid()));
     }
-    let options = words::begin::<{ words::NOTHING }>(&[]);
+    let options = words::begin::<{ words::NOTHING }>(&[], false);
     launch(&options, &[], || {
         let mut output = runtime::Output::new();
         let end = 2 * values.len();

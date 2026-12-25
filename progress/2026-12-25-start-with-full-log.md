@@ -38,6 +38,7 @@ Read and tried by somebody who did not write it, on main with 354, macOS arm64, 
 | Service, port taken, nobody reads | Still there after 8 seconds | Code 3 after about a second |
 | Service or plain program, log closed | Crash: abort, or code 101 | Its own code, 2 or 3 |
 | Service, reader comes after 0.4 seconds | The whole reason | The same |
-| Plain program, reader comes after 3 seconds, also with the word `--serve` | The whole reason | The same |
+| Plain program, reader comes after 3 seconds | The whole reason | The same |
+| The same, started with the word `--serve` | The whole reason | Nothing: it ended after a second. Repaired later that day, with the test `a_program_that_is_no_service_waits_for_its_reader` |
 
 A service refuses `--gc-stats` with `KS_GRANT`. So that case of the first test covers refused options, not the line with the statistics.

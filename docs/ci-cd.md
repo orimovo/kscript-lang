@@ -61,12 +61,12 @@ A change to the language can break every library while all tests here pass. The 
 | Question | Answer |
 | --- | --- |
 | Which tests | [test_packages.sh](https://github.com/orimovo/kscript-libraries/blob/main/tools/test_packages.sh) and [test_services.sh](https://github.com/orimovo/kscript-libraries/blob/main/tools/test_services.sh) on kscript-libraries main, so a test they gain runs here too. [ecosystem.py](../tools/ecosystem.py) goes on after a failure and names each broken package |
-| In which jobs | Three, side by side: `deaths` has the test that kills workers, `queues` the other long tests of the queue, and `rest` everything else, so a new test is never left out. The lists are in [ecosystem.py](../tools/ecosystem.py) |
-| What a job says | Each test as it starts, and again with its time as it ends. A job that stops at its limit has the name of the test that ran |
+| In which jobs | Four, side by side. `packages` is the packages list. `deaths` has the test that kills workers, `queues` the other long tests of the queue, and `rest` every other test with a database, so a new one is never left out. The libraries name these parts themselves, in [test_list.sh](https://github.com/orimovo/kscript-libraries/blob/main/tools/test_list.sh), and their own runs use the same |
+| What a job says | Each test as it starts, and again with its time as it ends, then the ten slowest. A test above 2 minutes is a warning in the run. A job that stops at its limit has the name of the test that ran |
 | A test that fails now and then | It runs once more. If it passes then, the run shows a warning and passes. After three failures nothing is repeated |
 | For which changes | Any that can reach a library: `src/`, the build files and `examples/`. Not documents, tests, tools or the site. The list is in [ci_platforms.py](../tools/ci_platforms.py), and a path it does not know runs them |
 | What it builds | Nothing of the compiler: it takes the CLI of the `package` job. The native service comes from a cache that only main fills, and is built when the libraries have changed it |
-| What it costs | The `deaths` job takes about 12 minutes and the two others about 7 (estimated 25 December, not yet measured). Each may take 25 |
+| What it costs | Each job may take 15 minutes. The pull request that changes these jobs has their measured times |
 | A branch without a PR | `gh workflow run branch.yml -R orimovo/kscript-libraries -f compiler=BRANCH` |
 | A change that the libraries must follow | Change the libraries first, so that they work with both compilers, then merge here |
 | When the libraries are broken on their own main | The job fails for every language change until they are repaired. The push run of [compatibility.yml](../.github/workflows/compatibility.yml) shows whether main fails too |
