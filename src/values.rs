@@ -789,8 +789,10 @@ impl Val {
     }
 
     /// Whether comparing or passing on this value would expose a hidden one.
+    #[inline]
     pub(crate) fn holds_hidden(&self) -> bool {
-        self.hidden_within(0)
+        // Every comparison asks, and most are of plain values.
+        matches!(self, Hidden(_) | List(_) | Map(_) | Function(_)) && self.hidden_within(0)
     }
 
     pub(crate) fn hidden_within(&self, depth: usize) -> bool {
@@ -1029,6 +1031,12 @@ impl Val {
             return Ok(());
         }
         match self {
+            // Reading short text as characters checks it, and a size needs none.
+            Str(s) | Uuid(s) | Handle(s) | Email(s) | Path(s) if out.secrets == Secrets::Count => {
+                let size = s.as_bytes().len();
+                out.remaining = out.remaining.checked_sub(size).ok_or(LIMIT)?;
+                Ok(())
+            }
             Str(s) | Uuid(s) | Handle(s) | Email(s) | Path(s) => out.push(s),
             Native(n) => out.format(format_args!("{n}")),
             Bool(b) => out.push(if *b { "true" } else { "false" }),
@@ -1228,7 +1236,8 @@ impl Val {
 
     /// A hidden value answers only `??` and a test for `null`.
     pub fn equality(self, op: &str, right: Self) -> ValueResult {
-        if self != Null && right != Null && (self.holds_hidden() || right.holds_hidden()) {
+        let null = matches!(self, Null) || matches!(right, Null);
+        if !null && (self.holds_hidden() || right.holds_hidden()) {
             return Err(SECRET.into());
         }
         let eq = if op.len() == 3 {
@@ -1257,7 +1266,7 @@ impl Val {
 
     pub fn arithmetic(self, op: &str, right: Self) -> ValueResult {
         match op {
-            "??" => return Ok(if self == Null { right } else { self }),
+            "??" => return Ok(if matches!(self, Null) { right } else { self }),
             // A union arm asks for its member's mark. Source cannot write it.
             "#is" => {
                 return Ok(Bool(matches!(
@@ -2058,15 +2067,12 @@ fn text_method(s: Text, name: &str, args: &[Val]) -> ValueResult {
         ("containsOnly", [Str(allowed)]) => {
             // Avoid allocating a list of characters or repeatedly scanning a long alphabet.
             if allowed.as_bytes().is_ascii() {
-                let mut set = [false; 128];
+                // A place for every byte, so none needs a check of its own.
+                let mut set = [false; 256];
                 for &b in allowed.as_bytes() {
-                    set[b as usize] = true;
+                    set[usize::from(b)] = true;
                 }
-                Ok(Bool(
-                    s.as_bytes()
-                        .iter()
-                        .all(|&b| b.is_ascii() && set[b as usize]),
-                ))
+                Ok(Bool(s.as_bytes().iter().all(|&b| set[usize::from(b)])))
             } else {
                 let set = distinct(allowed.chars());
                 Ok(Bool(s.chars().all(|c| set.contains(&c))))

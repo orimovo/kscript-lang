@@ -276,7 +276,7 @@ def oversized_input_is_refused(site):
         (head + many + b"\r\n", [431]),
         (head + b"X: " + b"a" * 9000 + b"\r\n\r\n", [431]),
         (b"GET /" + b"a" * 9000 + b" HTTP/1.1\r\nHost: a\r\n\r\n", [414]),
-        (b"POST /count HTTP/1.1\r\nHost: a\r\nContent-Length: 600000\r\n\r\n" + b"a" * 600000, [413]),
+        (b"POST /count HTTP/1.1\r\nHost: a\r\nContent-Length: 920000\r\n\r\n" + b"a" * 920_000, [413]),
         # A head that never ends. The plain listener closes without a reply.
         (head + b"X: " + b"a" * 2_000_000, [431, None]),
         (b"\0" * 200_000, [431, 400, None]),
