@@ -159,22 +159,27 @@ Example
         }
         "lib" => {
             r#"kscript lib list [--global]
-  kscript lib add PACKAGE[@VERSION] [--global]
+  kscript lib add PACKAGE[@VERSION] [--allow RIGHT,...] [--global]
+  kscript lib update [PACKAGE...] [--dry-run] [--anyway]
   kscript lib remove PACKAGE...
   kscript lib why PACKAGE
   kscript lib get [--global] [--omit=LABEL,...]
 
   list, ls  Show project libraries or global tools without changing selection
   add       Add a package from the installed catalogue or a local directory,
-            with the packages it needs. Lists the permissions they need and
-            gives none
+            with the packages it needs. Lists the rights they need and gives
+            none but those after --allow: service, listen, write, edit
+  update    Move libraries up to the versions of this KScript release. Changes
+            nothing when the main program would not compile, except with
+            --anyway. Needs no network and gives no rights
   remove    Take packages out of the project with their permissions
   why       Show which libraries need a package and which offer it as a member
   get       Save the selection for the current manifest
 
 Examples
   kscript lib add kscript/html
-  kscript lib add kscript/ide
+  kscript lib add kscript/worker --allow service
+  kscript lib update --dry-run
   kscript lib list --global
   kscript lib get --omit=dev,local,ci"#
         }
@@ -221,6 +226,25 @@ or --service local while you develop.
 
 Example
   kscript schedule --service /srv/app/kscript-services"#
+        }
+        #[cfg(all(feature = "host", feature = "ide"))]
+        "shell" => {
+            r#"kscript shell [OPTIONS]
+
+Type a line and see its value. Later lines see the imports, functions, types
+and variables of earlier ones. A line that fails changes no variable.
+End with exit or Ctrl-D.
+
+It has no rights except those that you give here, and no line can add one:
+  --read DIR, --write DIR, --edit DIR, --read-env NAME, --connect IP:PORT,
+  --service FILE, --exec FILE. 'kscript help run' explains them.
+  --memory SIZE, --deadline SECONDS and --steps N set the limits.
+
+Lines can also come from a pipe. The exit code is then 1 if one failed.
+
+Examples
+  kscript shell --read .
+  echo '1 + 1' | kscript shell"#
         }
         #[cfg(all(feature = "host", feature = "ide"))]
         "worker" => {
@@ -492,7 +516,8 @@ fn print_help(name: Option<&str>, json_mode: bool) -> Result<bool> {
             let serve = "  serve       Serve an HTTP application on loopback by default\n";
             let schedule = "  schedule    Run the scheduled tasks of schedule.kscript\n";
             let worker = "  worker      Run the jobs of the project's queues\n";
-            text = text.replace(serve, &format!("{serve}{schedule}{worker}"));
+            let shell = "  shell       Type lines and see their values\n";
+            text = text.replace(serve, &format!("{serve}{schedule}{worker}{shell}"));
         }
         let commands = crate::modules::commands::discovery();
         // A library command owns its name, so the core line would list it twice.

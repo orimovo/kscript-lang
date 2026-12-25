@@ -288,11 +288,23 @@ fn it_is_for_development_and_out_of_reach_of_an_edit() {
     assert!(production(Some("production"), &local));
     assert!(!production(Some("staging"), &local) && !production(None, &with("staging")));
     place.put("app/kscript.json", &plain);
+    for name in ["prod", "production"] {
+        fs::write(place.at("app/.env"), format!("KSCRIPT_ENV={name}\n")).unwrap();
+        place.refused(&RUN);
+        place.refused(&["schedule"]);
+        // A word of the scheduled program is no environment.
+        place.refused(&["schedule", "--service", "local", "--", "--env", "x"]);
+    }
+    fs::remove_file(place.at("app/.env")).unwrap();
     place.refused(&["build", "main.kscript", "--out", "x"]);
     for folder in ["app", "."] {
         let folder = place.at(folder);
         place.refused(&["run", "main.kscript", "--edit", folder.to_str().unwrap()]);
     }
+    assert!(!place.at("app/.kscript").exists());
+    // Behind `--` it is a word of the script, which takes none.
+    let output = place.run("app", &["run", "main.kscript", "--"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
     assert!(!place.at("app/.kscript").exists());
     let deep = place.at("app/deep");
     let output = place.run(
@@ -433,4 +445,60 @@ fn only_a_private_file_names_a_database_and_only_on_this_machine() {
         settings(&place)["database"],
         json!(place.made().join("database.sqlite"))
     );
+}
+
+#[test]
+fn an_environment_that_extends_production_is_production() {
+    crate::support::needs_released_catalogue!();
+    let place = Place::new("extends");
+    place.put(
+        "app/environments.kscript",
+        r#"import "kscript/run" as environment
+environment here(default) { run(as: script) }
+environment production { run(as: script) }
+environment live(extends: production) { run(as: script) }
+environment later(extends: live) { run(as: script) }"#,
+    );
+    for words in [
+        &["lib", "add", "kscript/run"][..],
+        &["deploy", "--lock"],
+        &["lock", "main.kscript"],
+    ] {
+        // The one of the test has the real packages.
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kscript"));
+        let output = command.current_dir(place.at("app")).args(words).output();
+        assert!(output.as_ref().unwrap().status.success(), "{output:?}");
+    }
+    // `schedule` hands the file to another program, and reads no launch setup.
+    for words in [&RUN[..], &["schedule"], &["schedule", "main.kscript"]] {
+        for name in ["live", "later"] {
+            place.refused(&[words, &["--env", name]].concat());
+            place.put("app/.env", &format!("KSCRIPT_ENV={name}\n"));
+            place.refused(words);
+            fs::remove_file(place.at("app/.env")).unwrap();
+            assert!(!place.at("app/.kscript").exists(), "{words:?} {name}");
+        }
+    }
+    place.put("app/.env", "KSCRIPT_ENV=here\n");
+    place.ok();
+    fs::remove_file(place.at("app/.env")).unwrap();
+    fs::remove_dir_all(place.at("app/.kscript")).unwrap();
+    let all = [&["schedule"][..], &["shell"], &["worker"], &RUN];
+    // The shell of a production host cannot be talked into another one.
+    for words in all {
+        let output = Command::new(place.at("bin/kscript"))
+            .current_dir(place.at("app"))
+            .env("KSCRIPT_ENV", "live")
+            .args([words, &["--service", "local", "--env", "here"]].concat())
+            .output()
+            .unwrap();
+        let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(data["diagnostics"][0]["code"], "KS_LOCAL_SERVICE", "{data}");
+    }
+    // Its file is here, so it runs without being named.
+    place.put("app/.env.live", "");
+    for words in all {
+        place.refused(words);
+    }
+    assert!(!place.at("app/.kscript").exists());
 }

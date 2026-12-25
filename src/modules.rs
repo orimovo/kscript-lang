@@ -35,6 +35,8 @@ mod members;
 pub(crate) mod mistakes;
 mod named;
 #[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) mod shell;
+#[cfg(all(feature = "host", feature = "ide"))]
 pub(crate) use at_once::{at_once, take_at_once};
 #[cfg(feature = "ide")]
 pub(crate) use blocks::load_call;
@@ -751,7 +753,7 @@ pub(crate) mod commands;
 const SELECTION: &str = "kscript.libs.lock";
 const DEV_LABELS: [&str; 2] = ["dev", "local"];
 const FMT_LABELS: [&str; 2] = ["dev", "ci"];
-const MAX_BYTES: u64 = 4 * 1024 * 1024;
+pub(crate) const MAX_BYTES: u64 = 4 * 1024 * 1024;
 
 /// No path resolution, file reads, implicit imports or ambient project.
 #[cfg(any(feature = "host", feature = "mcp", feature = "lsp"))]
@@ -1947,6 +1949,9 @@ struct Graph<'a> {
     seen: BTreeMap<PathBuf, Option<usize>>,
     packages: BTreeMap<String, Rc<Package>>,
     budget: u64,
+    /// The files that a shell has read, and those that this line reads.
+    #[cfg(all(feature = "host", feature = "ide"))]
+    texts: Option<(shell::Texts, shell::Texts)>,
     /// The library whose command this program is.
     #[cfg(feature = "host")]
     command: Option<String>,
@@ -1983,6 +1988,8 @@ impl<'a> Graph<'a> {
             seen: BTreeMap::new(),
             packages,
             budget: MAX_BYTES,
+            #[cfg(all(feature = "host", feature = "ide"))]
+            texts: None,
             #[cfg(feature = "host")]
             command: None,
             #[cfg(feature = "host")]
@@ -2130,6 +2137,10 @@ impl<'a> Graph<'a> {
         #[cfg(feature = "lsp")]
         if let Some(reads) = &mut self.reads {
             return reads.read(path, &mut self.budget);
+        }
+        #[cfg(all(feature = "host", feature = "ide"))]
+        if let Some((known, new)) = &mut self.texts {
+            return shell::read(path, known, new, &mut self.budget);
         }
         read(path, &mut self.budget)
     }
@@ -2746,12 +2757,18 @@ fn spelled(typed: PathBuf) -> PathBuf {
 #[cfg(any(feature = "testing", feature = "mcp"))]
 pub(crate) const EXAMPLE: &str = ".example.test.kscript";
 
-/// Loads source that has no file as the entry of an application.
+/// Loads source that has no file as the entry of an application, or without
+/// source the entry that is there.
 #[cfg(feature = "ide")]
-fn probe(app: &Rc<Package>, omit: Labels, source: String) -> Result<Vec<Module>> {
+fn probe(app: &Rc<Package>, omit: Labels, source: Option<String>) -> Result<Vec<Module>> {
     let mut graph = Graph::new(app, omit, true, None);
-    graph.text = Some(source);
+    let file = source.is_none();
+    graph.text = source;
     graph.visit(app, app.entry.clone(), 0)?;
+    #[cfg(feature = "host")]
+    if file {
+        graph.find_blocks()?;
+    }
     link_factories(&mut graph.modules)?;
     Ok(graph.modules)
 }

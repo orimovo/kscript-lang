@@ -8,10 +8,12 @@ use std::{
     env, fs,
     io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 pub(crate) type Migration = Box<dyn Fn() -> Result<()>>;
 
+static USED: AtomicBool = AtomicBool::new(false);
 const LOCAL: &str = "local";
 const FOLDER: [&str; 2] = [".kscript", "services"];
 const SETTINGS: &str = "kscript-services.json";
@@ -59,6 +61,21 @@ fn asset() -> String {
     format!("kscript-services-{system}-{cpu}{end}")
 }
 
+fn production() -> Value {
+    refused(
+        "The local service is for development",
+        r#"Put kscript-services in a private folder with a kscript-services.json beside it, such as {"jobs":"/srv/app/data/jobs.sqlite"}. Then use --service /srv/app/bin/kscript-services."#.into(),
+    )
+}
+
+/// Refuses to go on in production, which a `.env` file can choose as well.
+pub(crate) fn check() -> Result<()> {
+    match USED.load(Ordering::Relaxed) && modules::environment::production() {
+        true => Err(production()),
+        false => Ok(()),
+    }
+}
+
 /// Puts the program that starts in the place of `--service local`.
 /// The migrations that wait are for the caller, because the database may be
 /// one of the services that it starts first.
@@ -77,11 +94,9 @@ pub(crate) fn expand(args: &mut Vec<String>) -> Result<Option<Migration>> {
     }
     // Only a chosen production environment, as for the other tools.
     if modules::environment::heads_for_production(args)? {
-        return Err(refused(
-            "The local service is for development",
-            r#"Put kscript-services in a private folder with a kscript-services.json beside it, such as {"jobs":"/srv/app/data/jobs.sqlite"}. Then use --service /srv/app/bin/kscript-services."#.into(),
-        ));
+        return Err(production());
     }
+    USED.store(true, Ordering::Relaxed);
     let bytes = program()?;
     let folder = if args[0] == "test" {
         // Each test file gets data of its own, and nothing of the project's.

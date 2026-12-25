@@ -58,6 +58,8 @@ mod queries;
 mod records;
 mod relations;
 mod scoped;
+#[cfg(all(feature = "host", feature = "ide"))]
+pub(crate) mod shell;
 mod suggest;
 mod tables;
 mod unions;

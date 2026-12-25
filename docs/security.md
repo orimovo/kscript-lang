@@ -319,6 +319,8 @@ A [bundle](packages.md#decision-one-import-for-several-libraries) offers other l
 | A member that hides a name of the file | The alias is reserved, and a bare member name is never a value |
 | A member that takes the place of `bootstrap { }`, so that route files and their guards drop out | No member can have that name: `KS_REEXPORT` |
 | A changed member or bundle file | `KS_LOCK_DRIFT`. A pinned package is checked before it is read |
+| `lib add` or `lib update` that brings a package with rights | Neither gives one. They list what each package asks for. Only a right typed after `--allow` is written, and only for a package that asks for it |
+| An update that replaces your own changes, or another package with the same name | Only a folder whose files match its pin is replaced. The versions come from the signed catalogue of the installed release |
 | A right left behind | `lib remove` takes the declaration and its grants away together and prints them, also when the package itself is broken |
 | Many or circular bundles | The usual limits: depth 32, 256 modules, `KS_IMPORT_CYCLE` |
 
@@ -1064,7 +1066,7 @@ A handler of a job is the application's code. It runs with the application's rig
 | A stored payload with other fields | It passes the checks of the job's record first. A refused one fails without running |
 | A job that never ends | Each job has a step budget of its own. The worker shows the error and goes on |
 | Secrets in a log | The worker shows the name, number and attempt of a job and the type of an error, never a field or a message. Only `kscript queue show` shows fields |
-| A command that reads or deletes other people's jobs | `kscript queue` needs `--service` like every program, knows only the queues of this project, asks before it deletes many, and is refused with `KSCRIPT_ENV=prod` |
+| A command that reads or deletes other people's jobs | `kscript queue` needs `--service` like every program, knows only the queues of this project, asks before it deletes many, and is refused in [production](settings.md#choose-an-environment) |
 
 ## The local service
 
@@ -1089,12 +1091,28 @@ Tests: [worker.rs](../tests/worker.rs), [local_service.rs](../tests/local_servic
 
 | Threat | Guard |
 | --- | --- |
-| A new project that everyone can change | The policy says so in its first lines. `kscript make app`, `kscript make docker` and `kscript make deploy` name the file, and each routes file with a changing route that asks no policy |
+| A new project that everyone can change | Its policies refuse guests until you open them. `kscript make docker` and `kscript make deploy` name each open policy, and each routes file with a changing route that asks no policy |
 | A password in the repository | `.env` is new, has mode 0600 and is in `.gitignore`. Neither the output nor `--dry-run` shows it |
-| A password in an image | The image has a list of SQLite files at most. The address of PostgreSQL is a file on the server. `.dockerignore` keeps `.env` files, `.git` and `.kscript` out of the build in every folder, and `kscript/server` also takes them out of what it copies |
+| A password in an image | The image has a list of SQLite files at most. The address of PostgreSQL is a file on the server. `.dockerignore` keeps `.env` files, `.secrets`, `.git` and `.kscript` out of the build in every folder, and `kscript/server` also takes them out of what it copies |
 | Another `kscript-services` in the image | It is downloaded from the release that you name, and the build stops when its SHA-256 differs. It runs as user 65532 |
 | A file that is there already | Never changed. All files of one command are written, or none |
+| The password of a database [beside the application](packages.md#databases-and-other-services) | Always a mounted file, never a variable, argument, label, plan line or lock. `kscript run` gives it only with `--pass-env`, in a folder that others cannot open, and removes it at the end. A server makes its own and names it only to the containers that ask |
+| The image of such a service | Pinned by digest. It is fetched only with `--docker`, and the plan shows the command first |
 | Rights | `make` gives a library `listen` or `service` only after a yes, `--add` or for a new project. It connects to nothing |
+
+## Lines typed in the shell
+
+[`kscript shell`](shell.md) runs what somebody types, with the checks of a file.
+
+| About | Rule |
+| --- | --- |
+| Rights | Only the flags of the start. A line, an import or a pasted text cannot add one |
+| Packages | The versions, digests and rights in `kscript.lock`. A package that asks for more than the lock says is refused, and the shell never writes the lock |
+| Hidden values | `<hidden>` at any depth, also as the value of a line. Reading one needs `->reveal()`, as in a file |
+| Private fields and sealed types | A line is a file of its own. It cannot read a `private` field of an imported type or make a sealed one |
+| A checked value | Keeps its proof for the lines after it, and loses it when its type is declared again. `any` data that only looks like a struct gets none |
+| What is kept | Variables in memory, inside `--memory`. Nothing is written to disk |
+| Production | Not in the production `kscript`. The developer command refuses in [production](settings.md#choose-an-environment), also when `.env` names it |
 
 ## Plain runs of a web entry
 

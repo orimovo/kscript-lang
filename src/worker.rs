@@ -16,17 +16,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Makes a program one that is run again. Its parameters get the names that a
-/// person types, which in the source could be those of an import.
-pub fn repeat(rules: &mut [crate::refinement::Rule]) {
-    for rule in rules.iter_mut().filter(|rule| rule.base == words::MAIN) {
-        rule.name = words::TURNS.into();
-        let kinds = std::mem::take(&mut rule.fields).into_values();
-        rule.fields = kinds.map(|kind| ("log".into(), kind)).collect();
-        rule.text = ["command", "queue", "log"].map(Into::into).to_vec();
-    }
-}
-
 /// After a turn that failed outside a job, such as one without its store.
 const PAUSE: Duration = Duration::from_secs(10);
 const LOOK: Duration = Duration::from_millis(50);
@@ -89,7 +78,7 @@ fn processes(options: &mut Vec<String>) -> Result<usize> {
 struct Helpers(Vec<Child>);
 
 impl Helpers {
-    fn start(count: usize, args: &[String], environment: &str, json: bool) -> Result<Self> {
+    fn start(count: usize, args: &[String], named: &[String], json: bool) -> Result<Self> {
         let mut args = args.to_vec();
         if let Some(at) = args.iter().position(|arg| arg == "--workers") {
             args.drain(at..at + 2);
@@ -102,12 +91,7 @@ impl Helpers {
                 .arg("worker")
                 .args(&args)
                 .args(json.then_some("--json"))
-                .args(
-                    (environment != "prod")
-                        .then_some(["--env", environment])
-                        .into_iter()
-                        .flatten(),
-                );
+                .args(named);
             command.env(HELPER, "1").stdin(Stdio::piped());
             helpers.0.push(command.spawn().map_err(failed)?);
         }
@@ -207,29 +191,18 @@ fn say(error: Value, human: bool) {
 }
 
 pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> {
-    let mut args = [&["worker".to_owned()], args].concat();
-    let mut chosen = env::var_os("KSCRIPT_ENV").is_some();
-    if let Some(at) = args.iter().position(|arg| arg == "--env") {
-        chosen = true;
-        // Wherever it stands among the rights.
-        if at + 2 < args.len() {
-            args[at..].rotate_left(2);
-        }
-    }
-    let environment = crate::environment(&mut args)?;
-    args.remove(0);
-    if chosen && environment == "prod" {
-        let mut error = diagnostic(
-            "KS_TOOL_ENVIRONMENT",
-            "Developer commands are disabled in production",
-        );
-        error["help"] =
-            "Build the worker with kscript build worker --out FILE, and run that file.".into();
-        return Err(error);
-    }
-    let modules::Worker { graph, jobs } = load(environment != "prod", false)?;
+    let mut args = args.to_vec();
+    let (named, dev) = crate::chosen(
+        &mut args,
+        "Build the worker with kscript build worker --out FILE, and run that file.",
+    )?;
+    // The handlers have the settings that `kscript run` of the main program has.
+    modules::environment::mode(modules::environment::Mode::Run);
+    let modules::Worker { graph, jobs } = load(dev, false)?;
+    graph[0].start_environment()?;
     let mut compiled = compiler::compile(&graph)?;
-    repeat(&mut compiled.program.rules);
+    crate::not_in_production()?;
+    crate::repeat(&mut compiled.program.rules);
     compiled.program.arm_reads();
     compiled.program.lend();
     let (mut options, mut given) = words::split(args.clone()).map_err(misfit)?;
@@ -254,8 +227,9 @@ pub(crate) fn run(args: &[String], json: bool, human: bool) -> Result<ExitCode> 
     });
     let mut helpers = Helpers(vec![]);
     if !listing && !helper {
-        helpers = Helpers::start(count, &args, environment, json)?;
+        helpers = Helpers::start(count, &args, &named, json)?;
         if human {
+            modules::environment::announce();
             println!("Working on {}. Stop with Ctrl-C.", jobs.join(", "));
         }
     }

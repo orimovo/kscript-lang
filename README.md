@@ -211,6 +211,7 @@ Start with the [implementation sequence](plans/plan-index.md) for the proposed c
 | [Shapes and masks](docs/shapes.md) | How do I use shapes and masks? |
 | [Converting formats](docs/convert.md) | How do I use converting formats? |
 | [Testing](docs/testing.md) | How do I use testing? |
+| [The shell](docs/shell.md) | How do I try a few lines? |
 | [Debugging](docs/debugging.md) | How do I use debugging? |
 | [Editor](docs/editor.md) | How do I use editor? |
 | [Format and lint](docs/formatting.md) | How do I use format and lint? |

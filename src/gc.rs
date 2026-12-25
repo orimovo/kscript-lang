@@ -11,7 +11,7 @@ pub const TAGGED: u32 = 1;
 pub const MEMBER: u32 = 1 << 31;
 /// Set beside `MEMBER` when the mark only names the member: the value never
 /// had that type's own mark, and a union must not hand it one.
-const UNPROVED: u32 = 1 << 30;
+pub const UNPROVED: u32 = 1 << 30;
 
 /// The mark, without what a union added.
 fn proof(mark: u32) -> u32 {
