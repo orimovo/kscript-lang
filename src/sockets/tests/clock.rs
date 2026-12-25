@@ -439,6 +439,31 @@ fn a_pause_of_the_host_ends_no_turn() {
     assert_eq!(table.sockets.len(), 2);
 }
 
+/// The app has enough messages of the first socket, so the host does not read it.
+#[test]
+fn a_socket_that_was_late_once_does_not_pay_for_the_workers() {
+    for (there, stays) in [(GOES_ON, true), (GOES_ON - 1, false)] {
+        let host = Host::new();
+        let mut clients = two_unfinished(&host);
+        host.sockets.lock().first = Some(clients[0].id);
+        pass(&host, TURN + Duration::from_millis(40));
+        {
+            let mut table = host.sockets.lock();
+            let late = table.sockets.get_mut(&clients[0].id).unwrap();
+            assert!(late.pace.passed);
+            for _ in 0..MAX_PENDING {
+                late.pending.push_back(Event::Message(String::new()));
+            }
+        }
+        clients[0].send_raw(&vec![b'a'; there]);
+        pass(&host, seconds(2));
+        let table = host.sockets.lock();
+        let late = &table.sockets[&clients[0].id];
+        assert_eq!(late.state == State::Open, stays);
+        assert_eq!(late.kept() > 0, stays);
+    }
+}
+
 #[test]
 fn a_socket_that_is_not_read_has_no_turn() {
     for had in [false, true] {
