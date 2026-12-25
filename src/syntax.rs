@@ -3880,6 +3880,11 @@ impl<'a> Parser<'a> {
             .get(self.at + 1)
             .is_some_and(|next| next.word() && !next.newline)
     }
+    // Whether space follows the current token.
+    fn spaced(&self) -> bool {
+        let next = self.tokens.get(self.at + 1);
+        next.is_some_and(|t| t.start > self.peek().end)
+    }
     fn join(&mut self) {
         self.tokens[self.at].left = true;
         self.tokens[self.at].right = true;
@@ -5337,7 +5342,8 @@ impl<'a> Parser<'a> {
                 "<" | ">" | "<=" | ">=" | "in" => 6,
                 "not" if self.ahead(1) == "in" => 6,
                 ".." | "..=" => 7,
-                "+" | "-" if self.peek().newline => break,
+                // `- 2` goes on from the line before, `-2` is its own value.
+                "+" | "-" if self.peek().newline && !self.spaced() => break,
                 "+" | "-" => 8,
                 "*" | "/" | "%" => 9,
                 "**" => 10,

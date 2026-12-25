@@ -1165,6 +1165,16 @@ KScript itself ends with 2 for wrong usage and 3 for an error, so 1 and 4 upward
 
 ## Expressions and control flow
 
+A statement ends with its line, unless the next line goes on from it.
+
+| The next line starts with | It is |
+| --- | --- |
+| `.`, `?.`, `->`, `*`, `==`, `??`, `and` and other operators | The same statement |
+| `+` or `-` and then a space | The same statement: `total` then `- 2` |
+| `-2` or `-x`, with no space | A value of its own, such as the last line of a block that gives it |
+
+A statement that is only a value does nothing, so it is `KS_NO_EFFECT`: a name, a literal, a sum or a comparison alone on a line. A call stays, and so does a line with `??` and `throw`. In the shell, the last value is shown. See the [tests](../tests/no_effect.rs).
+
 `if … else` is an expression when each branch is a single value in braces. It needs an `else`. Keep the ternary for one-line cases. An `else if` chain is a flat list of branches, so its length is limited only by the source size.
 
 ```kscript

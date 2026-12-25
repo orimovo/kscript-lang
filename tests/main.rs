@@ -121,6 +121,7 @@ mod native_rules;
 mod native_text;
 mod native_types;
 mod native_unreachable;
+mod no_effect;
 mod nullability;
 mod optional_fields;
 mod own_program;

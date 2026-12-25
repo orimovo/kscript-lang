@@ -806,6 +806,20 @@ impl Compiler<'_, '_> {
     }
 }
 
+/// Whether `e` only makes a value: nothing runs that a program could notice.
+pub(super) fn idle(e: &Expr) -> bool {
+    match &e.kind {
+        E::Null | E::Bool(_) | E::Int(_) | E::Float(_) | E::Str(_) | E::Handle(_) => true,
+        E::Duration(_) | E::Money(_) | E::Regex(_) | E::Route(..) | E::Name(_) | E::Fn(_) => true,
+        E::Interpolate(parts) | E::List(parts) => parts.iter().all(idle),
+        E::Map(entries, _) => entries.iter().all(|(_, value)| idle(value)),
+        E::Unary(_, x) | E::Property(x, ..) => idle(x),
+        E::Binary(a, _, b) | E::Index(a, b) => idle(a) && idle(b),
+        E::Ternary(a, b, c) => idle(a) && idle(b) && idle(c),
+        _ => false,
+    }
+}
+
 /// A key that costs nothing to compile again and changes nothing.
 fn simple(key: &Expr) -> bool {
     matches!(key.kind, E::Str(_) | E::Int(_) | E::Name(_))

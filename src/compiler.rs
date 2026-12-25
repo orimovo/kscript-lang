@@ -3613,6 +3613,10 @@ impl Compiler<'_, '_> {
                     self.emit(Op::Echo);
                 }
                 S::Expr(e) => {
+                    if updates::idle(e) {
+                        let message = "This line is only a value and does nothing";
+                        return Err(err("KS_NO_EFFECT", span(e), message));
+                    }
                     let mark = self.assigned.len();
                     self.expression_statement(e)?;
                     // Only an `assert` statement always runs.
